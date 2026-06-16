@@ -25,7 +25,7 @@ impl RuntimeCoordinator {
     }
 
     pub(crate) const fn business_command_count(&self) -> usize {
-        8
+        9
     }
 
     pub(crate) async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
@@ -65,6 +65,80 @@ impl RuntimeCoordinator {
         self.services
             .prompt_execution
             .execute_submit_with_skills(executor, session_id, prompt_text, skill_names)
+            .await
+    }
+
+    pub(crate) async fn execute_scheduled_automation_runs(
+        &self,
+        handoff: &dyn crate::stewardship::workflow::schedules::ScheduledAutomationHandoff,
+        request: crate::stewardship::api::ExecuteScheduledAutomationRunsRequest,
+    ) -> Result<crate::stewardship::snapshot::ScheduledAutomationTickResult> {
+        self.services
+            .stewardship
+            .execute_scheduled_automation_runs(handoff, request)
+            .await
+    }
+
+    pub(crate) async fn manual_resume_follow_up(
+        &self,
+        follow_up_task_id: &str,
+        reason: String,
+    ) -> Result<crate::stewardship::snapshot::FollowUpTaskSnapshot> {
+        self.services
+            .stewardship
+            .manual_resume_follow_up(follow_up_task_id, reason)
+            .await
+    }
+
+    pub(crate) async fn draft_resume_follow_up(
+        &self,
+        handoff: &dyn crate::stewardship::workflow::schedules::DraftFollowUpResumeHandoff,
+        request: crate::stewardship::api::DraftFollowUpResumeRequest,
+    ) -> Result<crate::stewardship::snapshot::DraftFollowUpResumeSnapshot> {
+        self.services
+            .stewardship
+            .draft_resume_follow_up(handoff, request)
+            .await
+    }
+
+    pub(crate) async fn evaluate_follow_up_triggers(
+        &self,
+        now: time::OffsetDateTime,
+        limit: usize,
+    ) -> Result<crate::stewardship::snapshot::FollowUpSchedulerTickResult> {
+        self.services
+            .stewardship
+            .evaluate_follow_up_triggers(now, limit)
+            .await
+    }
+
+    pub(crate) async fn fire_channel_message_watch_triggers(
+        &self,
+        channel_adapter_id: &str,
+        external_thread_id: &str,
+        external_message_id: &str,
+        now: time::OffsetDateTime,
+    ) -> Result<crate::stewardship::api::NonTimeTriggerFireResult> {
+        self.services
+            .stewardship
+            .fire_channel_message_watch_triggers(
+                channel_adapter_id,
+                external_thread_id,
+                external_message_id,
+                now,
+            )
+            .await
+    }
+
+    pub(crate) async fn fire_task_outcome_watch_triggers(
+        &self,
+        task_id: &zen_agent_domain::TaskId,
+        task_state: &zen_agent_domain::TaskLifecycleState,
+        now: time::OffsetDateTime,
+    ) -> Result<crate::stewardship::api::NonTimeTriggerFireResult> {
+        self.services
+            .stewardship
+            .fire_task_outcome_watch_triggers(task_id, task_state, now)
             .await
     }
 

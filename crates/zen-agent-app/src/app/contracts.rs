@@ -3,7 +3,9 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, TaskRecord,
+    AutonomyLevel, LearningIntent, MemoryEvidenceChunkId, MemoryEvidenceSourceKind,
+    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoal,
+    StewardshipGoalId, TaskId, TaskRecord,
 };
 
 use super::core_types::{
@@ -39,6 +41,91 @@ pub(crate) trait RuntimeEventJournal: Send + Sync {
 #[async_trait]
 pub(crate) trait SessionRuntimeReader: Send + Sync {
     async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>>;
+}
+
+#[async_trait]
+pub(crate) trait MemorySessionReader: Send + Sync {
+    async fn get_memory_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>>;
+}
+
+#[async_trait]
+pub(crate) trait MemoryGoalReader: Send + Sync {
+    async fn get_memory_goal(&self, goal_id: &StewardshipGoalId)
+        -> Result<Option<StewardshipGoal>>;
+}
+
+#[async_trait]
+pub(crate) trait MemoryGoalLinkRecorder: Send + Sync {
+    async fn record_memory_evidence_chunk_link(
+        &self,
+        goal_id: StewardshipGoalId,
+        chunk_id: &MemoryEvidenceChunkId,
+    ) -> Result<()>;
+}
+
+#[async_trait]
+pub(crate) trait LearningTaskReader: Send + Sync {
+    async fn get_learning_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>>;
+}
+
+#[async_trait]
+pub(crate) trait LearningMemoryEvidenceRecorder: Send + Sync {
+    #[allow(clippy::too_many_arguments)]
+    async fn record_learning_memory_evidence(
+        &self,
+        workspace_id: &str,
+        source_text: &str,
+        source_kind: MemoryEvidenceSourceKind,
+        source_identity: String,
+        source_session_id: Option<SessionId>,
+        source_task_id: Option<TaskId>,
+        source_goal_id: Option<String>,
+        score: u8,
+    ) -> Result<()>;
+}
+
+#[async_trait]
+pub(crate) trait LearningGoalLinkRecorder: Send + Sync {
+    async fn record_learning_intent_goal_link(&self, intent: &LearningIntent) -> Result<()>;
+}
+
+pub(crate) trait ReadinessReader: Send + Sync {}
+
+pub(crate) trait DiagnosticsReader: Send + Sync {}
+
+#[async_trait]
+pub(crate) trait ChannelSessionResolver: Send + Sync {
+    async fn create_channel_session(&self) -> Result<SessionRecord>;
+
+    async fn get_channel_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>>;
+}
+
+#[async_trait]
+pub(crate) trait ChannelTaskReader: Send + Sync {
+    async fn latest_channel_task_for_session(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<TaskRecord>>;
+}
+
+#[async_trait]
+pub(crate) trait StewardshipSessionReader: Send + Sync {
+    async fn create_stewardship_session(&self) -> Result<SessionRecord>;
+
+    async fn get_stewardship_session(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<SessionRecord>>;
+}
+
+#[async_trait]
+pub(crate) trait StewardshipChannelReader: Send + Sync {
+    async fn stewardship_channel_exists(&self, adapter_id: &str) -> Result<bool>;
+}
+
+#[async_trait]
+pub(crate) trait StewardshipAutonomyReader: Send + Sync {
+    async fn get_stewardship_autonomy_level(&self, workspace_id: &str) -> Result<AutonomyLevel>;
 }
 
 #[async_trait]

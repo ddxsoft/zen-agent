@@ -30,7 +30,7 @@ async fn runtime_coordinator_registers_migrated_session_commands() -> anyhow::Re
     let snapshot = service.runtime_architecture_snapshot_for_test();
 
     assert!(snapshot.coordinator_initialized);
-    assert_eq!(snapshot.business_command_count, 8);
+    assert_eq!(snapshot.business_command_count, 9);
     Ok(())
 }
 
@@ -344,15 +344,327 @@ fn session_runtime_follow_up_session_lookup_uses_runtime_architecture() {
         .expect("create follow up body");
 
     assert!(
-        body.contains("runtime_architecture")
-            && body.contains("get_session_record")
-            && body.contains("&session_id"),
-        "SessionRuntimeAppService::create_follow_up should verify sessions through RuntimeArchitecture"
+        body.contains("runtime_architecture") && body.contains("create_follow_up(request)"),
+        "SessionRuntimeAppService::create_follow_up should delegate validation to StewardshipService"
     );
     assert!(
-        !body.contains("session_store"),
-        "SessionRuntimeAppService::create_follow_up must not read sessions directly"
+        !body.contains("session_store")
+            && !body.contains("stewardship_store")
+            && !body.contains("get_session_record"),
+        "SessionRuntimeAppService::create_follow_up must not read session/stewardship stores directly"
     );
+}
+
+#[test]
+fn session_runtime_schedule_intent_writes_use_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    for (method, next_method) in [
+        ("create_schedule_intent", "list_schedule_intents"),
+        ("activate_schedule_intent", "set_workspace_autonomy_level"),
+    ] {
+        let body = runtime
+            .split(&format!("pub async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(&format!("pub async fn {next_method}")).next())
+            .unwrap_or_else(|| panic!("{method} body"));
+
+        assert!(
+            body.contains("runtime_architecture") && body.contains(&format!(".{method}(request)")),
+            "SessionRuntimeAppService::{method} should delegate to StewardshipService"
+        );
+        assert!(
+            !body.contains("stewardship_store")
+                && !body.contains("session_store")
+                && !body.contains("gateway_binding_store")
+                && !body.contains("autonomy_store"),
+            "SessionRuntimeAppService::{method} must not access cross-domain stores directly"
+        );
+    }
+}
+
+#[test]
+fn scheduled_automation_uses_stewardship_service_and_narrow_handoff() {
+    let workflow = app_source("stewardship/workflow/schedules.rs");
+    assert!(
+        workflow.contains("trait ScheduledAutomationHandoff"),
+        "scheduled automation workflow must declare a narrow side-effect handoff"
+    );
+    assert!(
+        !workflow.contains("SessionRuntimeAppService"),
+        "scheduled automation workflow must not depend on the compatibility runtime"
+    );
+
+    let service = app_source("app/services/stewardship.rs");
+    let service_body = service
+        .split("pub(crate) async fn execute_scheduled_automation_runs(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("async fn record_goal_memory_link_idempotent")
+                .next()
+        })
+        .expect("StewardshipService execute scheduled automation body");
+    assert!(
+        service_body.contains("execute_due_scheduled_automation_runs")
+            && service_body.contains("upsert_scheduled_automation_run"),
+        "StewardshipService must own scheduled automation selection and persistence"
+    );
+
+    let runtime = app_source("session_runtime.rs");
+    let runtime_body = runtime
+        .split("pub async fn execute_scheduled_automation_runs(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub async fn list_scheduled_automation_runs_for_goal")
+                .next()
+        })
+        .expect("runtime execute scheduled automation body");
+    assert!(
+        runtime_body.contains("runtime_architecture")
+            && runtime_body.contains("execute_scheduled_automation_runs(self, request)"),
+        "compatibility runtime must hand scheduled automation to RuntimeArchitecture"
+    );
+    assert!(
+        !runtime_body.contains("execute_due_scheduled_automation_runs"),
+        "compatibility runtime must not own scheduled automation workflow"
+    );
+
+    let coordinator = app_source("app/coordinator.rs");
+    assert!(
+        coordinator.contains("async fn execute_scheduled_automation_runs")
+            && coordinator.contains(".stewardship")
+            && coordinator.contains(".execute_scheduled_automation_runs(handoff, request)"),
+        "RuntimeCoordinator must represent the scheduled automation handoff"
+    );
+}
+
+#[test]
+fn scoped_scheduled_actions_handoff_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let impl_body = runtime
+        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    ScheduledAutomationHandoff")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait]\nimpl<S, E, T, TE, TC").next())
+        .expect("ScheduledAutomationHandoff impl body");
+    for method in [
+        "execute_scoped_scheduled_channel_send",
+        "execute_scoped_scheduled_tool_execution",
+    ] {
+        assert!(
+            impl_body.contains(&format!("runtime_architecture\n            .{method}")),
+            "ScheduledAutomationHandoff::{method} must delegate to RuntimeArchitecture"
+        );
+        assert!(
+            !impl_body.contains(&format!("SessionRuntimeAppService::{method}")),
+            "ScheduledAutomationHandoff::{method} must not call compatibility runtime helpers"
+        );
+    }
+
+    let composition = app_source("app/composition.rs");
+    for method in [
+        "execute_scoped_scheduled_channel_send",
+        "execute_scoped_scheduled_tool_execution",
+    ] {
+        assert!(
+            composition.contains(&format!("async fn {method}")),
+            "RuntimeArchitecture must expose {method}"
+        );
+    }
+}
+
+#[test]
+fn scheduled_automation_approval_handoff_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let impl_body = runtime
+        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    ScheduledAutomationHandoff")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait]\nimpl<S, E, T, TE, TC").next())
+        .expect("ScheduledAutomationHandoff impl body");
+    assert!(
+        impl_body.contains("runtime_architecture\n            .create_scheduled_automation_approval_request"),
+        "ScheduledAutomationHandoff::create_scheduled_automation_approval_request must delegate to RuntimeArchitecture"
+    );
+    assert!(
+        !impl_body
+            .contains("SessionRuntimeAppService::create_scheduled_automation_approval_request"),
+        "ScheduledAutomationHandoff approval creation must not call compatibility runtime helper"
+    );
+
+    let composition = app_source("app/composition.rs");
+    assert!(
+        composition.contains("async fn create_scheduled_automation_approval_request")
+            && composition.contains(".create_task(")
+            && composition.contains(".request_policy_tool_approval")
+            || composition.contains(".create_approval_request("),
+        "RuntimeArchitecture must own scheduled automation approval task/request creation"
+    );
+}
+
+#[test]
+fn session_runtime_does_not_keep_legacy_scheduled_automation_helpers() {
+    let runtime = app_source("session_runtime.rs");
+    for legacy_helper in [
+        "pub(crate) async fn create_scheduled_automation_approval_request",
+        "pub(crate) async fn execute_scoped_scheduled_channel_send",
+        "pub(crate) async fn execute_scoped_scheduled_tool_execution",
+    ] {
+        assert!(
+            !runtime.contains(legacy_helper),
+            "SessionRuntimeAppService must not keep legacy scheduled automation helper: {legacy_helper}"
+        );
+    }
+}
+
+#[test]
+fn follow_up_resume_is_owned_by_stewardship_service() {
+    let service = app_source("app/services/stewardship.rs");
+    for method in ["manual_resume_follow_up", "draft_resume_follow_up"] {
+        assert!(
+            service.contains(&format!("pub(crate) async fn {method}")),
+            "StewardshipService must own {method}"
+        );
+    }
+    let draft_body = service
+        .split("pub(crate) async fn draft_resume_follow_up(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn execute_scheduled_automation_runs")
+                .next()
+        })
+        .expect("StewardshipService draft resume body");
+    assert!(
+        draft_body.contains("get_follow_up")
+            && draft_body.contains("get_goal")
+            && draft_body.contains("execute_draft_resume"),
+        "StewardshipService must validate stewardship state before the draft handoff"
+    );
+
+    let runtime = app_source("session_runtime.rs");
+    for (method, next_method) in [
+        (
+            "manual_resume_follow_up",
+            "pub async fn draft_resume_follow_up",
+        ),
+        (
+            "draft_resume_follow_up",
+            "async fn execute_draft_resume_handoff",
+        ),
+    ] {
+        let body = runtime
+            .split(&format!("pub async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("{method} body"));
+        assert!(
+            body.contains("runtime_architecture"),
+            "compatibility runtime must delegate {method} to RuntimeArchitecture"
+        );
+        assert!(
+            !body.contains("stewardship_store"),
+            "compatibility runtime must not read stewardship state in {method}"
+        );
+    }
+}
+
+#[test]
+fn trigger_evaluation_is_owned_by_stewardship_service() {
+    let service = app_source("app/services/stewardship.rs");
+    for method in [
+        "evaluate_follow_up_triggers",
+        "fire_channel_message_watch_triggers",
+        "fire_task_outcome_watch_triggers",
+        "fire_non_time_watch_triggers",
+    ] {
+        assert!(
+            service.contains(&format!("fn {method}")) || service.contains(&format!("fn {method}(")),
+            "StewardshipService must own {method}"
+        );
+    }
+
+    let runtime = app_source("session_runtime.rs");
+    let eval_body = runtime
+        .split("pub async fn evaluate_follow_up_triggers(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub async fn execute_scheduled_automation_runs")
+                .next()
+        })
+        .expect("runtime evaluate body");
+    assert!(
+        eval_body.contains("runtime_architecture")
+            && eval_body.contains("evaluate_follow_up_triggers(now, limit)"),
+        "compatibility runtime must delegate evaluate_follow_up_triggers"
+    );
+    assert!(
+        !eval_body.contains("stewardship_store"),
+        "compatibility runtime must not read stewardship state while evaluating triggers"
+    );
+}
+
+#[test]
+fn session_runtime_autonomy_methods_delegate_to_autonomy_service() {
+    let runtime = app_source("session_runtime.rs");
+    for (method, next_method) in [
+        (
+            "set_workspace_autonomy_level",
+            "pub async fn get_workspace_autonomy_level",
+        ),
+        (
+            "get_workspace_autonomy_level",
+            "pub async fn grant_delegation_scope",
+        ),
+        (
+            "grant_delegation_scope",
+            "pub async fn revoke_delegation_scope",
+        ),
+        (
+            "revoke_delegation_scope",
+            "pub async fn list_delegation_scopes",
+        ),
+        ("list_delegation_scopes", "pub async fn decide_autonomy"),
+        ("decide_autonomy", "pub async fn list_autonomy_audit_events"),
+        (
+            "list_autonomy_audit_events",
+            "pub async fn list_follow_ups_for_goal",
+        ),
+    ] {
+        let body = runtime
+            .split(&format!("pub async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("{method} body"));
+        assert!(
+            body.contains("runtime_architecture"),
+            "SessionRuntimeAppService::{method} must delegate to RuntimeArchitecture/AutonomyService"
+        );
+        for forbidden in [
+            "autonomy_store",
+            "policy_evaluator",
+            "AutonomyAuditEvent::new",
+            "DelegationScope::new",
+            "AutonomyDecision::",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "SessionRuntimeAppService::{method} must not inline autonomy implementation: {forbidden}"
+            );
+        }
+    }
+
+    let composition = app_source("app/composition.rs");
+    for method in [
+        "set_workspace_autonomy_level",
+        "get_workspace_autonomy_level",
+        "grant_delegation_scope",
+        "revoke_delegation_scope",
+        "list_delegation_scopes",
+        "decide_autonomy",
+        "list_autonomy_audit_events",
+    ] {
+        assert!(
+            composition.contains(&format!("async fn {method}")),
+            "RuntimeArchitecture must expose autonomy method: {method}"
+        );
+    }
 }
 
 #[test]
@@ -416,14 +728,14 @@ fn session_runtime_channel_ingress_session_lookup_uses_runtime_architecture() {
         .expect("submit channel ingress body");
 
     assert!(
-        body.contains("runtime_architecture")
-            && body.contains("get_session_record")
-            && body.contains("&thread.session_id"),
-        "SessionRuntimeAppService::submit_channel_ingress should load thread sessions through RuntimeArchitecture"
+        body.contains("runtime_architecture") && body.contains("submit_channel_ingress"),
+        "SessionRuntimeAppService::submit_channel_ingress should delegate ingress storage to RuntimeArchitecture/ChannelService"
     );
     assert!(
-        !body.contains("session_store"),
-        "SessionRuntimeAppService::submit_channel_ingress must not read sessions directly"
+        !body.contains("session_store")
+            && !body.contains("gateway_binding_store")
+            && !body.contains("get_session_record"),
+        "SessionRuntimeAppService::submit_channel_ingress must not read channel/session stores directly"
     );
 }
 
@@ -450,7 +762,7 @@ fn session_runtime_model_tool_call_refreshes_task_events_through_runtime_archite
 }
 
 #[test]
-fn session_runtime_remember_session_memory_uses_runtime_architecture() {
+fn session_runtime_remember_session_memory_delegates_to_memory_service() {
     let runtime = app_source("session_runtime.rs");
     let body = runtime
         .split("pub async fn remember_session_memory(")
@@ -463,18 +775,22 @@ fn session_runtime_remember_session_memory_uses_runtime_architecture() {
 
     assert!(
         body.contains("runtime_architecture")
-            && body.contains("get_session_record")
-            && body.contains("&session_id"),
-        "SessionRuntimeAppService::remember_session_memory should load sessions through RuntimeArchitecture"
+            && body
+                .contains(".remember_session_memory(session_id, source_task_id, title, content)")
+            && body.contains(".await"),
+        "SessionRuntimeAppService::remember_session_memory should delegate to MemoryService"
     );
     assert!(
-        !body.contains("session_store"),
-        "SessionRuntimeAppService::remember_session_memory must not read sessions directly"
+        !body.contains("session_store")
+            && !body.contains("get_session_record")
+            && !body.contains("MemoryRecord::new_session")
+            && !body.contains("create_memory"),
+        "SessionRuntimeAppService::remember_session_memory must not inline memory implementation"
     );
 }
 
 #[test]
-fn session_runtime_list_memory_evidence_for_session_uses_runtime_architecture() {
+fn session_runtime_list_memory_evidence_for_session_delegates_to_memory_service() {
     let runtime = app_source("session_runtime.rs");
     let body = runtime
         .split("pub async fn list_memory_evidence_for_session(")
@@ -487,18 +803,20 @@ fn session_runtime_list_memory_evidence_for_session_uses_runtime_architecture() 
 
     assert!(
         body.contains("runtime_architecture")
-            && body.contains("get_session_record")
-            && body.contains("&session_id"),
-        "SessionRuntimeAppService::list_memory_evidence_for_session should load sessions through RuntimeArchitecture"
+            && body.contains(".list_memory_evidence_for_session(session_id, limit)")
+            && body.contains(".await"),
+        "SessionRuntimeAppService::list_memory_evidence_for_session should delegate to MemoryService"
     );
     assert!(
-        !body.contains("session_store"),
-        "SessionRuntimeAppService::list_memory_evidence_for_session must not read sessions directly"
+        !body.contains("session_store")
+            && !body.contains("get_session_record")
+            && !body.contains("MemoryEvidenceQuery"),
+        "SessionRuntimeAppService::list_memory_evidence_for_session must not inline memory evidence implementation"
     );
 }
 
 #[test]
-fn session_runtime_ingest_memory_evidence_for_test_uses_runtime_architecture() {
+fn session_runtime_ingest_memory_evidence_for_test_delegates_to_memory_service() {
     let runtime = app_source("session_runtime.rs");
     let body = runtime
         .split("pub async fn ingest_memory_evidence_for_test(")
@@ -508,18 +826,21 @@ fn session_runtime_ingest_memory_evidence_for_test_uses_runtime_architecture() {
 
     assert!(
         body.contains("runtime_architecture")
-            && body.contains("get_session_record")
-            && body.contains("&session_id"),
-        "SessionRuntimeAppService::ingest_memory_evidence_for_test should load sessions through RuntimeArchitecture"
+            && body.contains(".ingest_memory_evidence_for_test(session_id, goal_id, source_text)")
+            && body.contains(".await"),
+        "SessionRuntimeAppService::ingest_memory_evidence_for_test should delegate to MemoryService"
     );
     assert!(
-        !body.contains("session_store"),
-        "SessionRuntimeAppService::ingest_memory_evidence_for_test must not read sessions directly"
+        !body.contains("session_store")
+            && !body.contains("get_session_record")
+            && !body.contains("build_memory_evidence_ingest_batch")
+            && !body.contains("get_memory_evidence_chunk"),
+        "SessionRuntimeAppService::ingest_memory_evidence_for_test must not inline memory evidence ingest"
     );
 }
 
 #[test]
-fn session_runtime_attempt_session_memory_write_uses_runtime_architecture() {
+fn session_runtime_attempt_session_memory_write_delegates_to_memory_service() {
     let runtime = app_source("session_runtime.rs");
     let body = runtime
         .split("pub async fn attempt_session_memory_write_for_test(")
@@ -529,13 +850,18 @@ fn session_runtime_attempt_session_memory_write_uses_runtime_architecture() {
 
     assert!(
         body.contains("runtime_architecture")
-            && body.contains("get_session_record")
-            && body.contains("&session_id"),
-        "attempt_session_memory_write_for_test should load sessions through RuntimeArchitecture"
+            && body.contains(
+                ".attempt_session_memory_write_for_test(session_id, task_id, title, content)"
+            )
+            && body.contains(".await"),
+        "attempt_session_memory_write_for_test should delegate to MemoryService"
     );
     assert!(
-        !body.contains("session_store"),
-        "attempt_session_memory_write_for_test must not read sessions directly"
+        !body.contains("session_store")
+            && !body.contains("get_session_record")
+            && !body.contains("RuntimeEventKind::ContextSignalEmitted")
+            && !body.contains("memory_write_context_signal_emitted_payload"),
+        "attempt_session_memory_write_for_test must not inline diagnostic event implementation"
     );
 }
 
@@ -1141,14 +1467,15 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         !context_signal_body.contains("ContextSignalEmittedPayload {"),
         "context signal helper must not construct context signal payloads inline"
     );
-    let memory_write_body = runtime
-        .split("pub async fn attempt_session_memory_write_for_test")
+    let memory_service = app_source("app/services/memory.rs");
+    let memory_write_body = memory_service
+        .split("pub(crate) async fn attempt_session_memory_write_for_test")
         .nth(1)
-        .and_then(|tail| tail.split("pub async fn interrupt_session").next())
+        .and_then(|tail| tail.split("async fn list_memory_evidence").next())
         .expect("memory write diagnostic body");
     assert!(
         memory_write_body.contains("PromptExecutionWorkflow::memory_write_context_signal_emitted_payload"),
-        "memory write diagnostic path must delegate context signal payload construction to workflow"
+        "memory write diagnostic path must delegate context signal payload construction to workflow from MemoryService"
     );
     assert!(
         !memory_write_body.contains("ContextSignalEmittedPayload {"),
@@ -3874,12 +4201,12 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("task".to_owned(), 7),
             ("tool".to_owned(), 14),
             ("prompt_execution".to_owned(), 0),
-            ("memory".to_owned(), 2),
+            ("memory".to_owned(), 6),
             ("prompt_context".to_owned(), 4),
-            ("learning".to_owned(), 5),
-            ("channel".to_owned(), 2),
-            ("stewardship".to_owned(), 1),
-            ("autonomy".to_owned(), 1),
+            ("learning".to_owned(), 9),
+            ("channel".to_owned(), 4),
+            ("stewardship".to_owned(), 5),
+            ("autonomy".to_owned(), 2),
         ]
     );
     Ok(())
@@ -3897,6 +4224,1569 @@ fn runtime_services_store_shareable_arc_handles() {
     ] {
         assert!(source.contains(handle), "missing shared handle: {handle}");
     }
+}
+
+#[test]
+fn legacy_domain_services_do_not_retain_full_runtime_after_m3() {
+    for file in [
+        "memory/service.rs",
+        "learning/service.rs",
+        "channel/service.rs",
+        "stewardship/service.rs",
+        "autonomy/service.rs",
+        "extensions/service.rs",
+    ] {
+        let source = app_source(file);
+        for forbidden in [
+            "SessionRuntimeAppService",
+            "RuntimeArchitecture",
+            "RuntimeCoordinator",
+            "RuntimeServices",
+            "RuntimeDependencyHandles",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "{file} must not retain full runtime dependency after M3: {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m3_app_services_own_domain_methods() {
+    for (file, methods) in [
+        (
+            "app/services/memory.rs",
+            [
+                "remember_user_memory",
+                "remember_workspace_memory",
+                "remember_session_memory",
+                "list_memory_evidence_for_session",
+            ]
+            .as_slice(),
+        ),
+        (
+            "app/services/learning.rs",
+            [
+                "list_learning_intents",
+                "review_learning_intent",
+                "route_learning_intent",
+                "list_profile_facts",
+                "accept_skill_candidate",
+                "activate_skill_version",
+            ]
+            .as_slice(),
+        ),
+        (
+            "app/services/channel.rs",
+            [
+                "ensure_builtin_channel_seeds",
+                "submit_channel_ingress",
+                "queue_channel_assistant_response",
+                "tick_channel_delivery",
+            ]
+            .as_slice(),
+        ),
+        (
+            "app/services/stewardship.rs",
+            [
+                "create_stewardship_goal",
+                "create_follow_up",
+                "create_schedule_intent",
+                "execute_scheduled_automation_runs",
+            ]
+            .as_slice(),
+        ),
+        (
+            "app/services/autonomy.rs",
+            [
+                "set_workspace_autonomy_level",
+                "grant_delegation_scope",
+                "decide_autonomy",
+                "list_autonomy_audit_events",
+            ]
+            .as_slice(),
+        ),
+        (
+            "app/services/extensions.rs",
+            [
+                "list_extensions",
+                "list_skill_packages",
+                "open_remote_registry_install_review",
+                "inspect_executable_source_lifecycle",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let source = app_source(file);
+        for method in methods {
+            assert!(
+                source.contains(method),
+                "{file} must own representative M3 domain method: {method}"
+            );
+        }
+    }
+}
+
+#[test]
+fn extension_service_owns_skill_package_listing() {
+    let service = app_source("app/services/extensions.rs");
+    let body = service
+        .split("pub(crate) async fn list_skill_packages(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn open_remote_registry_install_review")
+                .next()
+        })
+        .expect("ExtensionService::list_skill_packages body");
+
+    assert!(
+        !body.contains("requires operator workflow migration"),
+        "ExtensionService::list_skill_packages must not remain a placeholder"
+    );
+    for required in [
+        "list_skill_package_states",
+        "list_skill_packages",
+        "list_skill_authoring_diagnostics",
+        "build_skill_package_summary_snapshot",
+    ] {
+        assert!(
+            body.contains(required),
+            "ExtensionService::list_skill_packages must own {required}"
+        );
+    }
+}
+
+#[test]
+fn legacy_extension_facade_delegates_skill_package_listing() {
+    let facade = app_source("extensions/service.rs");
+    let body = facade
+        .split("pub async fn list_skill_packages(")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn inspect_skill_package").next())
+        .expect("ExtensionsAppService::list_skill_packages body");
+
+    assert!(
+        body.contains("self.runtime.list_skill_packages().await"),
+        "legacy ExtensionsAppService::list_skill_packages must delegate through its bounded runtime facade"
+    );
+    for forbidden in [
+        "skill_package_state_store_ref",
+        "extension_catalog_ref",
+        "build_skill_package_summary_snapshot",
+        "state_records_by_skill_name",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "legacy ExtensionsAppService::list_skill_packages must not inline package listing: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn extension_service_owns_remote_registry_install_review_opening() {
+    let service = app_source("app/services/extensions.rs");
+    let body = service
+        .split("pub(crate) async fn open_remote_registry_install_review(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn inspect_executable_source_lifecycle")
+                .next()
+        })
+        .expect("ExtensionService::open_remote_registry_install_review body");
+
+    assert!(
+        !body.contains("requires operator workflow migration"),
+        "ExtensionService::open_remote_registry_install_review must not remain a placeholder"
+    );
+    for required in [
+        "latest_remote_registry_evidence",
+        "require_remote_catalog_entry",
+        "build_remote_registry_install_review_record",
+        "record_remote_registry_install_review",
+        "build_remote_registry_install_review_snapshot",
+    ] {
+        assert!(
+            body.contains(required),
+            "ExtensionService::open_remote_registry_install_review must own {required}"
+        );
+    }
+}
+
+#[test]
+fn legacy_extension_facade_delegates_remote_registry_install_review_opening() {
+    let facade = app_source("extensions/service.rs");
+    let body = facade
+        .split("pub async fn open_remote_registry_install_review(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub async fn approve_remote_registry_install_review")
+                .next()
+        })
+        .expect("ExtensionsAppService::open_remote_registry_install_review body");
+
+    assert!(
+        body.contains("self.runtime\n            .open_remote_registry_install_review")
+            || body.contains("self.runtime.open_remote_registry_install_review"),
+        "legacy ExtensionsAppService::open_remote_registry_install_review must delegate through its bounded runtime facade"
+    );
+    for forbidden in [
+        "latest_remote_registry_evidence",
+        "require_remote_catalog_entry",
+        "build_remote_registry_install_review_record",
+        "record_remote_registry_install_review",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "legacy ExtensionsAppService::open_remote_registry_install_review must not inline install review opening: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn extension_service_owns_remote_registry_install_review_decisions() {
+    let service = app_source("app/services/extensions.rs");
+    for (method, next_method, required) in [
+        (
+            "approve_remote_registry_install_review",
+            "pub(crate) async fn reject_remote_registry_install_review",
+            [
+                "get_remote_registry_install_review",
+                "approve_review_record",
+                "build_remote_registry_staged_proposal",
+                "record_remote_registry_staged_proposal",
+                "build_remote_registry_install_review_snapshot",
+            ]
+            .as_slice(),
+        ),
+        (
+            "reject_remote_registry_install_review",
+            "pub(crate) async fn inspect_executable_source_lifecycle",
+            [
+                "get_remote_registry_install_review",
+                "reject_review_record",
+                "build_remote_registry_install_review_snapshot",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let body = service
+            .split(&format!("pub(crate) async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionService::{method} body"));
+        for expected in required {
+            assert!(
+                body.contains(expected),
+                "ExtensionService::{method} must own {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn legacy_extension_facade_delegates_remote_registry_install_review_decisions() {
+    let facade = app_source("extensions/service.rs");
+    for (method, next_method) in [
+        (
+            "approve_remote_registry_install_review",
+            "pub async fn reject_remote_registry_install_review",
+        ),
+        (
+            "reject_remote_registry_install_review",
+            "pub async fn list_remote_registry_staged_proposals",
+        ),
+    ] {
+        let body = facade
+            .split(&format!("pub async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionsAppService::{method} body"));
+        assert!(
+            body.contains(&format!(".{method}(")),
+            "legacy ExtensionsAppService::{method} must delegate through its bounded runtime facade"
+        );
+        for forbidden in [
+            "get_remote_registry_install_review",
+            "approve_review_record",
+            "reject_review_record",
+            "record_remote_registry_staged_proposal",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "legacy ExtensionsAppService::{method} must not inline review decision logic: {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn extension_service_owns_remote_registry_staged_proposal_listing() {
+    let service = app_source("app/services/extensions.rs");
+    let body = service
+        .split("pub(crate) async fn list_remote_registry_staged_proposals(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn inspect_executable_source_lifecycle")
+                .next()
+        })
+        .expect("ExtensionService::list_remote_registry_staged_proposals body");
+
+    for required in [
+        "remote_registry_review_store",
+        "list_remote_registry_staged_proposals",
+        "RemoteRegistryStagedProposalQuery",
+        "build_remote_registry_staged_proposal_snapshot",
+    ] {
+        assert!(
+            body.contains(required),
+            "ExtensionService::list_remote_registry_staged_proposals must own {required}"
+        );
+    }
+}
+
+#[test]
+fn legacy_extension_facade_delegates_remote_registry_staged_proposal_listing() {
+    let facade = app_source("extensions/service.rs");
+    let body = facade
+        .split("pub async fn list_remote_registry_staged_proposals(")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn list_skill_packages").next())
+        .expect("ExtensionsAppService::list_remote_registry_staged_proposals body");
+
+    assert!(
+        body.contains("self.runtime\n            .list_remote_registry_staged_proposals")
+            || body.contains("self.runtime.list_remote_registry_staged_proposals"),
+        "legacy ExtensionsAppService::list_remote_registry_staged_proposals must delegate through its bounded runtime facade"
+    );
+    for forbidden in [
+        "remote_registry_review_store",
+        "RemoteRegistryStagedProposalQuery",
+        "build_remote_registry_staged_proposal_snapshot",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "legacy ExtensionsAppService::list_remote_registry_staged_proposals must not inline staged proposal listing: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn extension_service_owns_remote_registry_refresh_and_catalog_reads() {
+    let service = app_source("app/services/extensions.rs");
+    for (method, next_method, required) in [
+        (
+            "refresh_remote_registry",
+            "pub(crate) async fn list_remote_registries",
+            [
+                "list_remote_registry_sources",
+                "remote_registry_catalog_store",
+                "remote_registry_evidence_store",
+                "refresh_registry_catalog",
+                "record_remote_registry_refresh_evidence",
+                "build_remote_registry_refresh_snapshot",
+            ]
+            .as_slice(),
+        ),
+        (
+            "list_remote_registries",
+            "pub(crate) async fn inspect_remote_registry",
+            [
+                "list_remote_registry_sources",
+                "latest_remote_registry_refresh_evidence",
+                "build_remote_registry_source_operator_snapshot",
+            ]
+            .as_slice(),
+        ),
+        (
+            "inspect_remote_registry",
+            "pub(crate) async fn list_remote_catalog_entries",
+            ["list_remote_registries", "registry_id"].as_slice(),
+        ),
+        (
+            "list_remote_catalog_entries",
+            "pub(crate) async fn inspect_remote_catalog_entry",
+            [
+                "latest_remote_registry_evidence",
+                "build_remote_catalog_entry_operator_snapshot",
+            ]
+            .as_slice(),
+        ),
+        (
+            "inspect_remote_catalog_entry",
+            "pub(crate) async fn open_remote_registry_install_review",
+            ["list_remote_catalog_entries", "entry_id"].as_slice(),
+        ),
+    ] {
+        let body = service
+            .split(&format!("pub(crate) async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionService::{method} body"));
+        for expected in required {
+            assert!(
+                body.contains(expected),
+                "ExtensionService::{method} must own {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn legacy_extension_facade_delegates_remote_registry_refresh_and_catalog_reads() {
+    let facade = app_source("extensions/service.rs");
+    for (method, next_method) in [
+        (
+            "refresh_remote_registry",
+            "pub async fn list_remote_registries",
+        ),
+        (
+            "list_remote_registries",
+            "pub async fn inspect_remote_registry",
+        ),
+        (
+            "inspect_remote_registry",
+            "pub async fn list_remote_catalog_entries",
+        ),
+        (
+            "list_remote_catalog_entries",
+            "pub async fn inspect_remote_catalog_entry",
+        ),
+        (
+            "inspect_remote_catalog_entry",
+            "pub async fn open_remote_registry_install_review",
+        ),
+    ] {
+        let body = facade
+            .split(&format!("pub async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionsAppService::{method} body"));
+        assert!(
+            body.contains(&format!(".{method}(")),
+            "legacy ExtensionsAppService::{method} must delegate through its bounded runtime facade"
+        );
+        for forbidden in [
+            "list_remote_registry_sources",
+            "refresh_registry_catalog",
+            "record_remote_registry_refresh_evidence",
+            "build_remote_registry_refresh_snapshot",
+            "build_remote_registry_source_operator_snapshot",
+            "build_remote_catalog_entry_operator_snapshot",
+            "latest_remote_registry_evidence",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "legacy ExtensionsAppService::{method} must not inline remote registry read logic: {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn extension_service_owns_skill_package_inspect_and_file_view() {
+    let service = app_source("app/services/extensions.rs");
+    for (method, next_method, required) in [
+        (
+            "inspect_skill_package",
+            "pub(crate) async fn view_skill_package_file",
+            [
+                "require_skill_package",
+                "skill_package_state_snapshot",
+                "get_skill_authoring_diagnostics",
+                "build_skill_package_inspect_snapshot",
+            ]
+            .as_slice(),
+        ),
+        (
+            "view_skill_package_file",
+            "pub(crate) async fn inspect_executable_source_lifecycle",
+            [
+                "require_skill_package",
+                "view_skill_package_file",
+                "MAX_SKILL_PACKAGE_VIEW_BYTES",
+                "SkillPackageFileViewSnapshot",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let body = service
+            .split(&format!("pub(crate) async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionService::{method} body"));
+        for expected in required {
+            assert!(
+                body.contains(expected),
+                "ExtensionService::{method} must own {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn legacy_extension_facade_delegates_skill_package_inspect_and_file_view() {
+    let facade = app_source("extensions/service.rs");
+    for (method, next_method) in [
+        (
+            "inspect_skill_package",
+            "pub async fn view_skill_package_file",
+        ),
+        (
+            "view_skill_package_file",
+            "pub async fn disable_skill_package",
+        ),
+    ] {
+        let body = facade
+            .split(&format!("pub async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionsAppService::{method} body"));
+        assert!(
+            body.contains(&format!(".{method}(")),
+            "legacy ExtensionsAppService::{method} must delegate through its bounded runtime facade"
+        );
+        for forbidden in [
+            "require_skill_package",
+            "skill_package_state_snapshot",
+            "get_skill_authoring_diagnostics",
+            "view_skill_package_file",
+            "build_skill_package_inspect_snapshot",
+        ] {
+            assert!(
+                !body.contains(forbidden) || forbidden == method,
+                "legacy ExtensionsAppService::{method} must not inline skill package read logic: {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn extension_service_owns_skill_package_state_transitions() {
+    let service = app_source("app/services/extensions.rs");
+    for (method, next_method, required) in [
+        (
+            "disable_skill_package",
+            "pub(crate) async fn enable_skill_package",
+            [
+                "set_skill_package_state",
+                "SkillPackageRuntimeState::Disabled",
+                "disabled_reason",
+            ]
+            .as_slice(),
+        ),
+        (
+            "enable_skill_package",
+            "pub(crate) async fn inspect_executable_source_lifecycle",
+            [
+                "set_skill_package_state",
+                "SkillPackageRuntimeState::Enabled",
+                "None",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let body = service
+            .split(&format!("pub(crate) async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionService::{method} body"));
+        for expected in required {
+            assert!(
+                body.contains(expected),
+                "ExtensionService::{method} must own {expected}"
+            );
+        }
+    }
+
+    let helper = service
+        .split("async fn set_skill_package_state(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("async fn latest_remote_registry_evidence")
+                .next()
+        })
+        .expect("ExtensionService::set_skill_package_state body");
+    for expected in [
+        "require_skill_package",
+        "SkillPackageStateRecord",
+        "upsert_skill_package_state",
+        "skill_package_state_snapshot",
+    ] {
+        assert!(
+            helper.contains(expected),
+            "ExtensionService::set_skill_package_state must own {expected}"
+        );
+    }
+}
+
+#[test]
+fn legacy_extension_facade_delegates_skill_package_state_transitions() {
+    let facade = app_source("extensions/service.rs");
+    for (method, next_method) in [
+        ("disable_skill_package", "pub async fn enable_skill_package"),
+        ("enable_skill_package", "pub async fn explain_skill_package"),
+    ] {
+        let body = facade
+            .split(&format!("pub async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionsAppService::{method} body"));
+        assert!(
+            body.contains(&format!(".{method}(")),
+            "legacy ExtensionsAppService::{method} must delegate through its bounded runtime facade"
+        );
+        for forbidden in [
+            "set_skill_package_state",
+            "SkillPackageStateRecord",
+            "upsert_skill_package_state",
+            "skill_package_state_store_ref",
+        ] {
+            assert!(
+                !body.contains(forbidden) || forbidden == method,
+                "legacy ExtensionsAppService::{method} must not inline skill package state transition logic: {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn extension_service_owns_skill_package_explanation_and_readiness() {
+    let service = app_source("app/services/extensions.rs");
+    for (method, next_method, required) in [
+        (
+            "explain_skill_package",
+            "pub(crate) async fn inspect_skill_package_readiness",
+            [
+                "require_skill_package",
+                "skill_package_state_snapshot",
+                "build_skill_runtime_environment",
+                "evaluate_skill_package_attachment",
+                "SkillPackageExplanationSnapshot",
+            ]
+            .as_slice(),
+        ),
+        (
+            "inspect_skill_package_readiness",
+            "pub(crate) async fn inspect_executable_source_lifecycle",
+            [
+                "list_skill_package_states",
+                "list_skill_packages",
+                "build_skill_runtime_environment",
+                "build_skill_package_readiness_snapshot",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let body = service
+            .split(&format!("pub(crate) async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionService::{method} body"));
+        for expected in required {
+            assert!(
+                body.contains(expected),
+                "ExtensionService::{method} must own {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn legacy_extension_facade_delegates_skill_package_explanation_and_readiness() {
+    let facade = app_source("extensions/service.rs");
+    for (method, next_method) in [
+        (
+            "explain_skill_package",
+            "pub async fn inspect_skill_package_readiness",
+        ),
+        (
+            "inspect_skill_package_readiness",
+            "pub async fn inspect_local_executable_source_readiness_checks",
+        ),
+    ] {
+        let body = facade
+            .split(&format!("pub async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionsAppService::{method} body"));
+        assert!(
+            body.contains(&format!(".{method}(")),
+            "legacy ExtensionsAppService::{method} must delegate through its bounded runtime facade"
+        );
+        for forbidden in [
+            "build_skill_runtime_environment",
+            "evaluate_skill_package_attachment",
+            "build_skill_package_readiness_snapshot",
+            "list_skill_package_states",
+            "tool_registry_ref",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "legacy ExtensionsAppService::{method} must not inline skill package explanation/readiness logic: {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn extension_service_owns_local_executable_source_readiness_checks() {
+    let service = app_source("app/services/extensions.rs");
+    let body = service
+        .split("pub(crate) async fn inspect_local_executable_source_readiness_checks(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn inspect_executable_source_lifecycle")
+                .next()
+        })
+        .expect("ExtensionService::inspect_local_executable_source_readiness_checks body");
+
+    for expected in [
+        "list_skill_package_states",
+        "list_local_executable_sources",
+        "overlay_skill_package_state_on_executable_sources",
+        "build_local_executable_sources_readiness_input",
+        "build_local_executable_sources_readiness_check",
+        "build_local_plugin_executable_readiness_check",
+        "build_skill_executable_readiness_check",
+    ] {
+        assert!(
+            body.contains(expected),
+            "ExtensionService::inspect_local_executable_source_readiness_checks must own {expected}"
+        );
+    }
+}
+
+#[test]
+fn legacy_extension_facade_delegates_local_executable_source_readiness_checks() {
+    let facade = app_source("extensions/service.rs");
+    let body = facade
+        .split("pub async fn inspect_local_executable_source_readiness_checks(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub async fn list_executable_source_lifecycles")
+                .next()
+        })
+        .expect("ExtensionsAppService::inspect_local_executable_source_readiness_checks body");
+
+    assert!(
+        body.contains(".inspect_local_executable_source_readiness_checks("),
+        "legacy ExtensionsAppService::inspect_local_executable_source_readiness_checks must delegate through its bounded runtime facade"
+    );
+    for forbidden in [
+        "list_skill_package_states",
+        "list_local_executable_sources",
+        "overlay_skill_package_state_on_executable_sources",
+        "build_local_executable_sources_readiness_input",
+        "build_local_executable_sources_readiness_check",
+        "build_local_plugin_executable_readiness_check",
+        "build_skill_executable_readiness_check",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "legacy ExtensionsAppService::inspect_local_executable_source_readiness_checks must not inline readiness logic: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn extension_service_owns_executable_source_lifecycle_reads() {
+    let service = app_source("app/services/extensions.rs");
+    for (method, next_method, required) in [
+        (
+            "list_executable_source_lifecycles",
+            "pub(crate) async fn inspect_executable_source_lifecycle",
+            [
+                "local_executable_sources_with_lifecycle_overlay",
+                "executable_lifecycle_store",
+                "latest_executable_source_lifecycle_evidence",
+                "build_executable_source_lifecycle_snapshot",
+                "snapshots.sort_by",
+            ]
+            .as_slice(),
+        ),
+        (
+            "inspect_executable_source_lifecycle",
+            "fn remote_registry_review_store",
+            [
+                "require_local_executable_source",
+                "executable_lifecycle_store",
+                "latest_executable_source_lifecycle_evidence",
+                "build_executable_source_lifecycle_snapshot",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let body = service
+            .split(&format!("pub(crate) async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionService::{method} body"));
+        for expected in required {
+            assert!(
+                body.contains(expected),
+                "ExtensionService::{method} must own {expected}"
+            );
+        }
+        assert!(
+            !body.contains("requires operator workflow migration"),
+            "ExtensionService::{method} must not remain a placeholder"
+        );
+    }
+}
+
+#[test]
+fn legacy_extension_facade_delegates_executable_source_lifecycle_reads() {
+    let facade = app_source("extensions/service.rs");
+    for (method, next_method) in [
+        (
+            "list_executable_source_lifecycles",
+            "pub async fn inspect_executable_source_lifecycle",
+        ),
+        (
+            "inspect_executable_source_lifecycle",
+            "pub async fn enable_executable_source",
+        ),
+    ] {
+        let body = facade
+            .split(&format!("pub async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionsAppService::{method} body"));
+        assert!(
+            body.contains(&format!(".{method}(")),
+            "legacy ExtensionsAppService::{method} must delegate through its bounded runtime facade"
+        );
+        for forbidden in [
+            "local_executable_sources_with_lifecycle_overlay",
+            "require_local_executable_source",
+            "executable_lifecycle_store",
+            "latest_executable_source_lifecycle_evidence",
+            "build_executable_source_lifecycle_snapshot",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "legacy ExtensionsAppService::{method} must not inline lifecycle read logic: {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn extension_service_owns_executable_source_lifecycle_transitions() {
+    let service = app_source("app/services/extensions.rs");
+    for (method, next_method, required) in [
+        (
+            "enable_executable_source",
+            "pub(crate) async fn disable_executable_source",
+            [
+                "record_executable_source_lifecycle_transition",
+                "ExecutableSourceLifecycleAction::Enable",
+                "ExecutableSourceLifecycleReasonCode::OperatorEnabled",
+            ]
+            .as_slice(),
+        ),
+        (
+            "disable_executable_source",
+            "pub(crate) async fn degrade_executable_source",
+            [
+                "record_executable_source_lifecycle_transition",
+                "ExecutableSourceLifecycleAction::Disable",
+                "ExecutableSourceLifecycleReasonCode::OperatorDisabled",
+            ]
+            .as_slice(),
+        ),
+        (
+            "degrade_executable_source",
+            "pub(crate) async fn recover_executable_source",
+            [
+                "record_executable_source_lifecycle_transition",
+                "ExecutableSourceLifecycleAction::Degrade",
+                "ExecutableSourceLifecycleReasonCode::RuntimeDegraded",
+            ]
+            .as_slice(),
+        ),
+        (
+            "recover_executable_source",
+            "pub(crate) async fn record_executable_source_rollback_evidence",
+            [
+                "require_local_executable_source",
+                "ensure_recoverable_manifest",
+                "ExecutableSourceLifecycleAction::Recover",
+                "ExecutableSourceLifecycleReasonCode::RuntimeRecovered",
+            ]
+            .as_slice(),
+        ),
+        (
+            "record_executable_source_rollback_evidence",
+            "fn remote_registry_review_store",
+            [
+                "ExecutableSourceLifecycleAction::RecordRollback",
+                "ExecutableSourceLifecycleReasonCode::RollbackEvidenceRecorded",
+                "request.rollback_posture",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let body = service
+            .split(&format!("pub(crate) async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionService::{method} body"));
+        for expected in required {
+            assert!(
+                body.contains(expected),
+                "ExtensionService::{method} must own {expected}"
+            );
+        }
+    }
+
+    let helper = service
+        .split("async fn record_executable_source_lifecycle_transition(")
+        .nth(1)
+        .and_then(|tail| tail.split("fn remote_registry_review_store").next())
+        .expect("ExtensionService::record_executable_source_lifecycle_transition body");
+    for expected in [
+        "require_local_executable_source",
+        "latest_executable_source_lifecycle_evidence",
+        "build_executable_source_lifecycle_evidence",
+        "record_executable_source_lifecycle_evidence",
+    ] {
+        assert!(
+            helper.contains(expected),
+            "ExtensionService::record_executable_source_lifecycle_transition must own {expected}"
+        );
+    }
+}
+
+#[test]
+fn legacy_extension_facade_delegates_executable_source_lifecycle_transitions() {
+    let facade = app_source("extensions/service.rs");
+    for (method, next_method) in [
+        (
+            "enable_executable_source",
+            "pub async fn disable_executable_source",
+        ),
+        (
+            "disable_executable_source",
+            "pub async fn degrade_executable_source",
+        ),
+        (
+            "degrade_executable_source",
+            "pub async fn recover_executable_source",
+        ),
+        (
+            "recover_executable_source",
+            "pub async fn record_executable_source_rollback_evidence",
+        ),
+        (
+            "record_executable_source_rollback_evidence",
+            "async fn require_local_executable_source",
+        ),
+    ] {
+        let body = facade
+            .split(&format!("pub async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionsAppService::{method} body"));
+        assert!(
+            body.contains(&format!(".{method}(")),
+            "legacy ExtensionsAppService::{method} must delegate through its bounded runtime facade"
+        );
+        for forbidden in [
+            "record_executable_source_lifecycle_transition",
+            "ExecutableSourceLifecycleAction",
+            "ExecutableSourceLifecycleReasonCode",
+            "ensure_recoverable_manifest",
+            "build_executable_source_lifecycle_evidence",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "legacy ExtensionsAppService::{method} must not inline lifecycle transition logic: {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn extension_service_owns_mcp_operator_workflow() {
+    let service = app_source("app/services/extensions.rs");
+    for (method, next_method, required) in [
+        (
+            "list_mcp_servers_for_operator",
+            "pub(crate) async fn inspect_mcp_server_for_operator",
+            [
+                "mcp_operator_config_catalog",
+                "snapshot_for_mcp_config",
+                "snapshot_for_invalid_mcp_config",
+            ]
+            .as_slice(),
+        ),
+        (
+            "inspect_mcp_server_for_operator",
+            "pub(crate) async fn enable_mcp_server_for_operator",
+            [
+                "mcp_operator_config",
+                "snapshot_for_mcp_config",
+                "snapshot_for_invalid_mcp_config",
+            ]
+            .as_slice(),
+        ),
+        (
+            "enable_mcp_server_for_operator",
+            "pub(crate) async fn disable_mcp_server_for_operator",
+            ["set_mcp_server_enabled_override"].as_slice(),
+        ),
+        (
+            "disable_mcp_server_for_operator",
+            "pub(crate) async fn check_mcp_server_for_operator",
+            ["set_mcp_server_enabled_override"].as_slice(),
+        ),
+        (
+            "check_mcp_server_for_operator",
+            "fn mcp_operator_config",
+            [
+                "mcp_operator_store",
+                "get_mcp_server_enabled_override",
+                "mcp_check_trust_block_reason",
+                "build_mcp_check_evidence",
+                "record_mcp_server_check_evidence",
+                "mcp_client",
+                "McpInitializeRequest",
+                "McpListToolsRequest",
+                "McpListResourcesRequest",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let body = service
+            .split(&format!("pub(crate) async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionService::{method} body"));
+        for expected in required {
+            assert!(
+                body.contains(expected),
+                "ExtensionService::{method} must own {expected}"
+            );
+        }
+    }
+
+    let helper = service
+        .split("async fn mcp_check_trust_block_reason(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("async fn set_mcp_server_enabled_override")
+                .next()
+        })
+        .expect("ExtensionService::mcp_check_trust_block_reason body");
+    for expected in [
+        "external_source_trust_policy",
+        "get_trust_policy_for_source",
+        "remote_trust_block_reason",
+    ] {
+        assert!(
+            helper.contains(expected),
+            "ExtensionService::mcp_check_trust_block_reason must own {expected}"
+        );
+    }
+}
+
+#[test]
+fn session_runtime_delegates_mcp_operator_workflow() {
+    let source = app_source("mcp/operator.rs");
+    for (method, next_method) in [
+        (
+            "list_mcp_servers_for_operator",
+            "pub async fn inspect_mcp_server_for_operator",
+        ),
+        (
+            "inspect_mcp_server_for_operator",
+            "pub async fn enable_mcp_server_for_operator",
+        ),
+        (
+            "enable_mcp_server_for_operator",
+            "pub async fn disable_mcp_server_for_operator",
+        ),
+        (
+            "disable_mcp_server_for_operator",
+            "pub async fn check_mcp_server_for_operator",
+        ),
+        ("check_mcp_server_for_operator", "}"),
+    ] {
+        let body = source
+            .split(&format!("pub async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("SessionRuntimeAppService::{method} body"));
+        assert!(
+            body.contains("runtime_architecture"),
+            "SessionRuntimeAppService::{method} must delegate through RuntimeArchitecture"
+        );
+        for forbidden in [
+            "mcp_operator_config_catalog_ref",
+            "mcp_operator_store_ref",
+            "mcp_client_for_operator",
+            "external_source_trust_policy_store_ref",
+            "record_mcp_server_check_evidence",
+            "McpInitializeRequest",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "SessionRuntimeAppService::{method} must not inline MCP operator workflow: {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn extension_service_owns_dependency_preparation_workflow() {
+    let service = app_source("app/services/extensions.rs");
+    for (method, next_method, required) in [
+        (
+            "inspect_dependency_preparation",
+            "pub(crate) fn create_dependency_preparation_proposal",
+            ["LocalDependencyPreparationInspector::new", ".inspect("].as_slice(),
+        ),
+        (
+            "create_dependency_preparation_proposal",
+            "pub(crate) fn review_dependency_preparation_proposal",
+            [
+                "LocalDependencyPreparationInspector::new",
+                ".inspect(",
+                "build_prepare_proposal",
+            ]
+            .as_slice(),
+        ),
+        (
+            "review_dependency_preparation_proposal",
+            "pub(crate) fn run_dependency_preparation_proposal",
+            [
+                "DependencyPreparationReviewDecision::Approved",
+                "DependencyPreparationReasonCode::Approved",
+                "DependencyPreparationReasonCode::Rejected",
+            ]
+            .as_slice(),
+        ),
+        (
+            "run_dependency_preparation_proposal",
+            "pub(crate) async fn refresh_remote_registry",
+            [
+                "DependencyPreparationRunEvidence",
+                "DependencyReadinessState::PolicyBlocked",
+                "DependencyPreparationReasonCode::RunDisabled",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let body = service
+            .split(&format!("pub(crate) fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionService::{method} body"));
+        for expected in required {
+            assert!(
+                body.contains(expected),
+                "ExtensionService::{method} must own {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn readiness_dependency_preparation_delegates_to_extension_service() {
+    let source = app_source("readiness/dependency_preparation.rs");
+    for (method, next_method) in [
+        (
+            "inspect_dependency_preparation",
+            "pub fn create_dependency_preparation_proposal",
+        ),
+        (
+            "create_dependency_preparation_proposal",
+            "pub fn review_dependency_preparation_proposal",
+        ),
+        (
+            "review_dependency_preparation_proposal",
+            "pub fn run_dependency_preparation_proposal",
+        ),
+        ("run_dependency_preparation_proposal", "}"),
+    ] {
+        let body = source
+            .split(&format!("pub fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("readiness::dependency_preparation::{method} body"));
+        assert!(
+            body.contains(&format!("ExtensionService::{method}(")),
+            "readiness::dependency_preparation::{method} must delegate to ExtensionService"
+        );
+        for forbidden in [
+            "LocalDependencyPreparationInspector",
+            "DependencyReadinessState::PolicyBlocked",
+            "DependencyPreparationReasonCode::RunDisabled",
+            "build_prepare_proposal",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "readiness::dependency_preparation::{method} must not inline dependency preparation workflow: {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn extension_service_owns_managed_runtime_bootstrap_and_cache_workflows() {
+    let service = app_source("app/services/extensions.rs");
+    for (method, next_method, required) in [
+        (
+            "run_managed_runtime_bootstrap_workflow",
+            "pub(crate) async fn list_managed_runtime_cache_entries",
+            [
+                "RuntimeBootstrapRequest",
+                "bootstrap_runtime",
+                "RuntimeResolutionState::Ready",
+                "RuntimeResolveRequest",
+                "ManagedRuntimeBootstrapWorkflowOutput",
+            ]
+            .as_slice(),
+        ),
+        (
+            "list_managed_runtime_cache_entries",
+            "pub(crate) async fn inspect_managed_runtime_cache_entry",
+            ["RuntimeCacheLifecycleListRequest", "list_cache_entries"].as_slice(),
+        ),
+        (
+            "inspect_managed_runtime_cache_entry",
+            "pub(crate) async fn verify_managed_runtime_cache_entry",
+            ["RuntimeCacheLifecycleInspectRequest", "inspect_cache_entry"].as_slice(),
+        ),
+        (
+            "verify_managed_runtime_cache_entry",
+            "pub(crate) async fn create_managed_runtime_cache_prune_proposal",
+            ["RuntimeCacheLifecycleVerifyRequest", "verify_cache_entry"].as_slice(),
+        ),
+        (
+            "create_managed_runtime_cache_prune_proposal",
+            "pub(crate) async fn apply_managed_runtime_cache_cleanup",
+            ["RuntimeCachePruneProposalRequest", "create_prune_proposal"].as_slice(),
+        ),
+        (
+            "apply_managed_runtime_cache_cleanup",
+            "pub(crate) async fn refresh_remote_registry",
+            [
+                "RuntimeCacheCleanupEvidence",
+                "RuntimeCacheLifecycleReasonCode::CleanupNoop",
+                "RuntimeCacheCleanupApplyRequest",
+                "apply_cleanup",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let body = service
+            .split(&format!("pub(crate) async fn {method}("))
+            .nth(1)
+            .and_then(|tail| tail.split(next_method).next())
+            .unwrap_or_else(|| panic!("ExtensionService::{method} body"));
+        for expected in required {
+            assert!(
+                body.contains(expected),
+                "ExtensionService::{method} must own {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn readiness_managed_runtime_workflows_delegate_to_extension_service() {
+    for (file, methods) in [
+        (
+            "readiness/managed_runtime_bootstrap.rs",
+            [(
+                "run_managed_runtime_bootstrap_workflow",
+                "}",
+                [
+                    "RuntimeBootstrapRequest",
+                    "RuntimeResolveRequest",
+                    "bootstrap_runtime",
+                    "resolve_runtime",
+                ]
+                .as_slice(),
+            )]
+            .as_slice(),
+        ),
+        (
+            "readiness/managed_runtime_cache_lifecycle.rs",
+            [
+                (
+                    "list_managed_runtime_cache_entries",
+                    "pub async fn inspect_managed_runtime_cache_entry",
+                    ["RuntimeCacheLifecycleListRequest", "list_cache_entries"].as_slice(),
+                ),
+                (
+                    "inspect_managed_runtime_cache_entry",
+                    "pub async fn verify_managed_runtime_cache_entry",
+                    ["RuntimeCacheLifecycleInspectRequest", "inspect_cache_entry"].as_slice(),
+                ),
+                (
+                    "verify_managed_runtime_cache_entry",
+                    "pub async fn create_managed_runtime_cache_prune_proposal",
+                    ["RuntimeCacheLifecycleVerifyRequest", "verify_cache_entry"].as_slice(),
+                ),
+                (
+                    "create_managed_runtime_cache_prune_proposal",
+                    "pub async fn apply_managed_runtime_cache_cleanup",
+                    ["RuntimeCachePruneProposalRequest", "create_prune_proposal"].as_slice(),
+                ),
+                (
+                    "apply_managed_runtime_cache_cleanup",
+                    "}",
+                    [
+                        "RuntimeCacheCleanupApplyRequest",
+                        "RuntimeCacheLifecycleReasonCode::CleanupNoop",
+                    ]
+                    .as_slice(),
+                ),
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let source = app_source(file);
+        for (method, next_method, forbidden) in methods {
+            let body = source
+                .split(&format!("pub async fn {method}("))
+                .nth(1)
+                .and_then(|tail| tail.split(next_method).next())
+                .unwrap_or_else(|| panic!("{file}::{method} body"));
+            assert!(
+                body.contains(&format!("ExtensionService::{method}(")),
+                "{file}::{method} must delegate to ExtensionService"
+            );
+            for forbidden in *forbidden {
+                assert!(
+                    !body.contains(forbidden),
+                    "{file}::{method} must not inline managed runtime workflow: {forbidden}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn extension_service_owns_managed_runtime_status_workflow() {
+    let service = app_source("app/services/extensions.rs");
+    let body = service
+        .split("pub(crate) async fn list_managed_runtime_statuses(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn refresh_remote_registry")
+                .next()
+        })
+        .expect("ExtensionService::list_managed_runtime_statuses body");
+
+    for expected in [
+        "ManagedRuntimeKind::Node",
+        "ManagedRuntimeKind::Python",
+        "RuntimeResolveRequest",
+        "resolve_runtime",
+        "status_from_managed_runtime_evidence",
+    ] {
+        assert!(
+            body.contains(expected),
+            "ExtensionService::list_managed_runtime_statuses must own {expected}"
+        );
+    }
+
+    let helper = service
+        .split("fn status_from_managed_runtime_evidence(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn refresh_remote_registry")
+                .next()
+        })
+        .expect("ExtensionService::status_from_managed_runtime_evidence body");
+    for expected in [
+        "ManagedRuntimeStatusSnapshot",
+        "ManagedRuntimeLatestBootstrapSummary",
+        "resolution_state",
+        "latest_bootstrap",
+    ] {
+        assert!(
+            helper.contains(expected),
+            "ExtensionService::status_from_managed_runtime_evidence must own {expected}"
+        );
+    }
+}
+
+#[test]
+fn readiness_managed_runtime_status_delegates_to_extension_service() {
+    let source = app_source("readiness/managed_runtime_status.rs");
+    let body = source
+        .split("pub async fn list_managed_runtime_statuses(")
+        .nth(1)
+        .and_then(|tail| tail.split("fn status_from_evidence").next())
+        .expect("readiness::managed_runtime_status::list_managed_runtime_statuses body");
+    assert!(
+        body.contains("ExtensionService::list_managed_runtime_statuses("),
+        "readiness::managed_runtime_status::list_managed_runtime_statuses must delegate to ExtensionService"
+    );
+    for forbidden in [
+        "ManagedRuntimeKind::Node",
+        "ManagedRuntimeKind::Python",
+        "RuntimeResolveRequest",
+        "resolve_runtime",
+        "status_from_evidence",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "readiness::managed_runtime_status::list_managed_runtime_statuses must not inline status workflow: {forbidden}"
+        );
+    }
+    assert!(
+        !source.contains("fn status_from_evidence("),
+        "readiness::managed_runtime_status must not keep projection helper after migration"
+    );
+}
+
+#[test]
+fn extension_service_owns_mcp_resource_read_workflow() {
+    let service = app_source("app/services/extensions.rs");
+    let body = service
+        .split("pub(crate) async fn read_mcp_resource(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn refresh_remote_registry")
+                .next()
+        })
+        .expect("ExtensionService::read_mcp_resource body");
+
+    for expected in [
+        "normalize_mcp_resource_uri",
+        "allowed_uri_prefixes",
+        "connection_status",
+        "McpConnectionState::Ready",
+        "McpReadResourceRequest",
+        "read_resource",
+        "McpResourceReadSnapshot",
+        "mcp.resource.read_succeeded",
+    ] {
+        assert!(
+            body.contains(expected),
+            "ExtensionService::read_mcp_resource must own {expected}"
+        );
+    }
+
+    let helper = service
+        .split("pub(crate) fn normalize_mcp_resource_uri(")
+        .nth(1)
+        .and_then(|tail| tail.split("fn operator_workspace_id").next())
+        .expect("ExtensionService::normalize_mcp_resource_uri body");
+    for expected in ["mcp://", "split_once", "server_id"] {
+        assert!(
+            helper.contains(expected),
+            "ExtensionService::normalize_mcp_resource_uri must own {expected}"
+        );
+    }
+}
+
+#[test]
+fn mcp_resource_read_compatibility_delegates_to_extension_service() {
+    let source = app_source("mcp/resource_read.rs");
+    let body = source
+        .split("pub async fn read_mcp_resource(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) fn normalize_resource_uri_for_test")
+                .next()
+        })
+        .expect("mcp::resource_read::read_mcp_resource body");
+    assert!(
+        body.contains("ExtensionService::read_mcp_resource_with_client("),
+        "mcp::resource_read::read_mcp_resource must delegate to ExtensionService"
+    );
+    for forbidden in [
+        "allowed_uri_prefixes",
+        "connection_status",
+        "read_resource",
+        "McpReadinessReasonCode",
+        "McpReadResourceRequest",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "mcp::resource_read::read_mcp_resource must not inline resource read workflow: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn session_runtime_delegates_mcp_resource_read_for_test() {
+    let source = app_source("session_runtime.rs");
+    let body = source
+        .split("pub async fn read_mcp_resource_for_test(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("async fn resolve_visible_tools_for_prompt_mode")
+                .next()
+        })
+        .expect("SessionRuntimeAppService::read_mcp_resource_for_test body");
+    assert!(
+        body.contains("runtime_architecture"),
+        "SessionRuntimeAppService::read_mcp_resource_for_test must delegate through RuntimeArchitecture"
+    );
+    for forbidden in [
+        "mcp_client",
+        "read_mcp_resource(",
+        "MCP client is not configured",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "SessionRuntimeAppService::read_mcp_resource_for_test must not inline MCP resource read workflow: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn m3_operator_services_use_reader_contracts() {
+    let contracts = app_source("app/contracts.rs");
+    assert!(
+        contracts.contains("ReadinessReader") || contracts.contains("ReadinessReader:"),
+        "app contracts must declare service-owned readiness reader contracts"
+    );
+    assert!(
+        contracts.contains("DiagnosticsReader") || contracts.contains("DiagnosticsReader:"),
+        "app contracts must declare service-owned diagnostics reader contracts"
+    );
+
+    for file in ["app/services/readiness.rs", "app/services/diagnostics.rs"] {
+        let source = app_source(file);
+        assert!(
+            !source.contains("SessionRuntimeAppService"),
+            "{file} must not import or call SessionRuntimeAppService"
+        );
+    }
+
+    let readiness = app_source("app/services/readiness.rs");
+    assert!(
+        readiness.contains("Arc<dyn") && readiness.contains("Readiness"),
+        "ReadinessServiceDeps must contain explicit readiness reader trait object fields"
+    );
+    assert!(
+        !readiness.contains("        0\r\n") && !readiness.contains("        0\n"),
+        "ReadinessService::dependency_count must count real reader dependencies after M3"
+    );
+
+    let diagnostics = app_source("app/services/diagnostics.rs");
+    assert!(
+        diagnostics.contains("Arc<dyn") && diagnostics.contains("Diagnostics"),
+        "DiagnosticsServiceDeps must contain explicit diagnostics reader trait object fields"
+    );
+    assert!(
+        !diagnostics.contains("pub(crate) struct DiagnosticsServiceDeps;"),
+        "DiagnosticsServiceDeps must not remain a unit dependency after M3"
+    );
+    assert!(
+        !diagnostics.contains("        0\r\n") && !diagnostics.contains("        0\n"),
+        "DiagnosticsService::dependency_count must count real reader dependencies after M3"
+    );
 }
 use std::{fs, path::PathBuf};
 

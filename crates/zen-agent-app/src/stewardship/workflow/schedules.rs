@@ -1,23 +1,15 @@
 use anyhow::{anyhow, Result};
+use async_trait::async_trait;
 use time::{Date, Duration, Month, OffsetDateTime, Time};
 use uuid::Uuid;
 use zen_agent_domain::{
-    AutonomyLevel, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
+    AutonomyLevel, FollowUpTask, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
     ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunPreview, ScheduleRunReasonCode,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy, WatchTrigger,
-    WatchTriggerState,
+    ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState,
+    SchedulerGatePolicy, StewardshipGoal, WatchTrigger, WatchTriggerState,
 };
-use zen_agent_ports::{
-    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
-};
+use zen_agent_ports::StewardshipStorePort;
 
-use crate::session_runtime::SessionRuntimeAppService;
 use crate::stewardship::{
     api::{
         DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
@@ -25,9 +17,62 @@ use crate::stewardship::{
     },
     snapshot::{
         build_schedule_intent_snapshot, build_schedule_run_preview_snapshot,
-        ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot, ScheduledAutomationTickResult,
+        DraftFollowUpResumeSnapshot, ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot,
     },
 };
+
+#[derive(Debug)]
+pub(crate) struct ScheduledAutomationExecution {
+    pub inspected_count: usize,
+    pub deduped_count: usize,
+    pub missed_count: usize,
+    pub runs: Vec<ScheduledAutomationRun>,
+}
+
+#[async_trait]
+pub(crate) trait DraftFollowUpResumeHandoff: Send + Sync {
+    async fn execute_draft_resume(
+        &self,
+        follow_up: FollowUpTask,
+        goal: StewardshipGoal,
+        request: DraftFollowUpResumeRequest,
+    ) -> Result<DraftFollowUpResumeSnapshot>;
+}
+
+#[async_trait]
+pub(crate) trait ScheduledAutomationHandoff:
+    DraftFollowUpResumeHandoff + Send + Sync
+{
+    async fn create_scheduled_automation_approval_request(
+        &self,
+        goal: &StewardshipGoal,
+        follow_up: &FollowUpTask,
+        trigger: &WatchTrigger,
+        schedule_intent: Option<&ScheduleIntent>,
+        dedupe_key: &str,
+        now: OffsetDateTime,
+    ) -> Result<String>;
+
+    async fn execute_scoped_scheduled_channel_send(
+        &self,
+        goal: &StewardshipGoal,
+        follow_up: &FollowUpTask,
+        trigger: &WatchTrigger,
+        schedule_intent: &ScheduleIntent,
+        dedupe_key: &str,
+        now: OffsetDateTime,
+    ) -> Result<ScheduledAutomationRun>;
+
+    async fn execute_scoped_scheduled_tool_execution(
+        &self,
+        goal: &StewardshipGoal,
+        follow_up: &FollowUpTask,
+        trigger: &WatchTrigger,
+        schedule_intent: &ScheduleIntent,
+        dedupe_key: &str,
+        now: OffsetDateTime,
+    ) -> Result<ScheduledAutomationRun>;
+}
 
 pub use crate::stewardship::snapshot::ParsedScheduleIntent;
 
@@ -115,82 +160,12 @@ pub(crate) async fn reject_schedule_intent_snapshot(
     build_schedule_intent_snapshot(store.upsert_schedule_intent(intent).await?).map(Some)
 }
 
-pub(crate) async fn execute_due_scheduled_automation_runs<
-    S,
-    E,
-    T,
-    TE,
-    TC,
-    AR,
-    BJ,
-    N,
-    P,
-    R,
-    X,
-    M,
-    Y,
-    Z,
-    Q,
-    K,
-    H,
-    I,
-    J,
-    L,
-    G,
-    U,
->(
-    runtime: &SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >,
+pub(crate) async fn execute_due_scheduled_automation_runs(
+    store: &(dyn StewardshipStorePort + Send + Sync),
+    handoff: &dyn ScheduledAutomationHandoff,
     request: ExecuteScheduledAutomationRunsRequest,
-) -> Result<ScheduledAutomationTickResult>
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    let candidates = runtime
-        .stewardship_store()
+) -> Result<ScheduledAutomationExecution> {
+    let candidates = store
         .list_scheduled_automation_candidates(&request.workspace_id, request.limit)
         .await?;
     let inspected_count = candidates.len();
@@ -200,8 +175,7 @@ where
 
     for trigger in candidates {
         let dedupe_key = crate::session_runtime::scheduled_automation_dedupe_key(&trigger);
-        if runtime
-            .stewardship_store()
+        if store
             .get_scheduled_automation_run_by_dedupe_key(&dedupe_key)
             .await?
             .is_some()
@@ -209,27 +183,14 @@ where
             deduped_count += 1;
             continue;
         }
-        let Some(follow_up) = runtime
-            .stewardship_store()
-            .get_follow_up(&trigger.follow_up_task_id)
-            .await?
-        else {
+        let Some(follow_up) = store.get_follow_up(&trigger.follow_up_task_id).await? else {
             continue;
         };
-        let Some(goal) = runtime
-            .stewardship_store()
-            .get_goal(&trigger.goal_id)
-            .await?
-        else {
+        let Some(goal) = store.get_goal(&trigger.goal_id).await? else {
             continue;
         };
         let schedule_intent = match trigger.origin_schedule_intent_id.as_ref() {
-            Some(intent_id) => {
-                runtime
-                    .stewardship_store()
-                    .get_schedule_intent(intent_id)
-                    .await?
-            }
+            Some(intent_id) => store.get_schedule_intent(intent_id).await?,
             None => None,
         };
         let missed_run_policy = schedule_intent
@@ -248,7 +209,7 @@ where
             trigger.scheduler_gate_policy,
             SchedulerGatePolicy::Paused | SchedulerGatePolicy::Throttled
         ) {
-            runtime.build_scheduled_automation_run(
+            build_scheduled_automation_run(
                 &goal,
                 &follow_up,
                 &trigger,
@@ -275,7 +236,7 @@ where
         ) && missed_run_reason.is_some()
         {
             let reason = missed_run_reason.unwrap_or_default();
-            runtime.build_scheduled_automation_run(
+            build_scheduled_automation_run(
                 &goal,
                 &follow_up,
                 &trigger,
@@ -302,7 +263,7 @@ where
                 .as_ref()
                 .map(|intent| &intent.required_autonomy_level)
             {
-                Some(AutonomyLevel::ObserveOnly) | None => runtime.build_scheduled_automation_run(
+                Some(AutonomyLevel::ObserveOnly) | None => build_scheduled_automation_run(
                     &goal,
                     &follow_up,
                     &trigger,
@@ -321,17 +282,21 @@ where
                     request.now,
                 ),
                 Some(AutonomyLevel::DraftOnly) => {
-                    let draft = runtime
-                        .draft_resume_follow_up(DraftFollowUpResumeRequest {
-                            follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
-                            operator_reason: format!(
-                                "scheduled automation trigger {} run {}",
-                                trigger.watch_trigger_id.0, trigger.run_count
-                            ),
-                        })
+                    let draft = handoff
+                        .execute_draft_resume(
+                            follow_up.clone(),
+                            goal.clone(),
+                            DraftFollowUpResumeRequest {
+                                follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+                                operator_reason: format!(
+                                    "scheduled automation trigger {} run {}",
+                                    trigger.watch_trigger_id.0, trigger.run_count
+                                ),
+                            },
+                        )
                         .await?;
                     if draft.status == "DRAFT_CREATED" {
-                        runtime.build_scheduled_automation_run(
+                        build_scheduled_automation_run(
                             &goal,
                             &follow_up,
                             &trigger,
@@ -350,7 +315,7 @@ where
                             request.now,
                         )
                     } else {
-                        runtime.build_scheduled_automation_run(
+                        build_scheduled_automation_run(
                             &goal,
                             &follow_up,
                             &trigger,
@@ -371,7 +336,7 @@ where
                     }
                 }
                 Some(AutonomyLevel::AskBeforeAction) => {
-                    let approval_request_id = runtime
+                    let approval_request_id = handoff
                         .create_scheduled_automation_approval_request(
                             &goal,
                             &follow_up,
@@ -381,7 +346,7 @@ where
                             request.now,
                         )
                         .await?;
-                    runtime.build_scheduled_automation_run(
+                    build_scheduled_automation_run(
                         &goal,
                         &follow_up,
                         &trigger,
@@ -406,7 +371,7 @@ where
                         .and_then(|intent| intent.target_channel_id.as_ref())
                         .is_some()
                     {
-                        runtime
+                        handoff
                             .execute_scoped_scheduled_channel_send(
                                 &goal,
                                 &follow_up,
@@ -420,7 +385,7 @@ where
                         .as_ref()
                         .is_some_and(|intent| !intent.allowed_tools.is_empty())
                     {
-                        runtime
+                        handoff
                             .execute_scoped_scheduled_tool_execution(
                                 &goal,
                                 &follow_up,
@@ -431,7 +396,7 @@ where
                             )
                             .await?
                     } else {
-                        runtime.build_scheduled_automation_run(
+                        build_scheduled_automation_run(
                             &goal,
                             &follow_up,
                             &trigger,
@@ -455,20 +420,75 @@ where
             }
         };
 
-        let run = runtime
-            .stewardship_store()
-            .upsert_scheduled_automation_run(run)
-            .await?;
-        runtime
-            .record_scheduled_automation_goal_memory_link(&run)
-            .await?;
         persisted_runs.push(run);
     }
 
-    let mut result = ScheduledAutomationTickResult::from_runs(inspected_count, &persisted_runs);
-    result.deduped_count = deduped_count;
-    result.missed_count = missed_count;
-    Ok(result)
+    Ok(ScheduledAutomationExecution {
+        inspected_count,
+        deduped_count,
+        missed_count,
+        runs: persisted_runs,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_scheduled_automation_run(
+    goal: &StewardshipGoal,
+    follow_up: &FollowUpTask,
+    trigger: &WatchTrigger,
+    schedule_intent: Option<&ScheduleIntent>,
+    kind: ScheduledAutomationRunKind,
+    state: ScheduledAutomationRunState,
+    dedupe_key: &str,
+    autonomy_decision_kind: &str,
+    approval_request_id: Option<String>,
+    delivery_attempt_id: Option<String>,
+    tool_call_id: Option<String>,
+    draft_task_id: Option<String>,
+    audit_event_id: Option<String>,
+    blocked_reason: String,
+    degraded_reason: String,
+    now: OffsetDateTime,
+) -> ScheduledAutomationRun {
+    ScheduledAutomationRun {
+        scheduled_automation_run_id: zen_agent_domain::ScheduledAutomationRunId(Uuid::new_v4()),
+        workspace_id: schedule_intent
+            .map(|intent| intent.workspace_id.clone())
+            .unwrap_or_else(|| crate::build_bootstrap_workspace().0),
+        goal_id: goal.goal_id.clone(),
+        follow_up_task_id: follow_up.follow_up_task_id.clone(),
+        watch_trigger_id: trigger.watch_trigger_id.clone(),
+        origin_schedule_intent_id: trigger.origin_schedule_intent_id.clone(),
+        trigger_run_count: trigger.run_count,
+        kind,
+        state,
+        dedupe_key: dedupe_key.to_owned(),
+        action_summary: schedule_intent
+            .map(|intent| intent.action_summary.clone())
+            .unwrap_or_else(|| follow_up.action_summary.clone()),
+        autonomy_level: schedule_intent
+            .map(|intent| intent.required_autonomy_level.as_str().to_owned())
+            .unwrap_or_else(|| "OBSERVE_ONLY".to_owned()),
+        autonomy_decision_kind: autonomy_decision_kind.to_owned(),
+        scheduler_gate_policy: trigger.scheduler_gate_policy.as_str().to_owned(),
+        scheduler_gate_reason: trigger
+            .scheduler_gate_reason
+            .as_ref()
+            .map(|reason| reason.as_str().to_owned())
+            .unwrap_or_else(|| "UNKNOWN".to_owned()),
+        prompt_guard_verdict: schedule_intent
+            .map(|intent| intent.prompt_guard_verdict.clone())
+            .unwrap_or_else(|| "ALLOW".to_owned()),
+        approval_request_id,
+        delivery_attempt_id,
+        tool_call_id,
+        draft_task_id,
+        audit_event_id,
+        blocked_reason,
+        degraded_reason,
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 async fn find_related_recurring_trigger(

@@ -15,7 +15,10 @@ use zen_agent_ports::{
 };
 
 use crate::{
-    app::contracts::{RuntimeEventJournal, SessionRuntimeReader},
+    app::contracts::{
+        ChannelSessionResolver, MemorySessionReader, RuntimeEventJournal, SessionRuntimeReader,
+        StewardshipSessionReader,
+    },
     build_bootstrap_workspace,
     session::{
         api::{InterruptSessionResult, ResumeSessionResult},
@@ -326,6 +329,38 @@ impl RuntimeEventJournal for SessionService {
 #[async_trait]
 impl SessionRuntimeReader for SessionService {
     async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>> {
+        self.deps.sessions.get_session(session_id).await
+    }
+}
+
+#[async_trait]
+impl MemorySessionReader for SessionService {
+    async fn get_memory_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>> {
+        self.deps.sessions.get_session(session_id).await
+    }
+}
+
+#[async_trait]
+impl ChannelSessionResolver for SessionService {
+    async fn create_channel_session(&self) -> Result<SessionRecord> {
+        self.create_record().await
+    }
+
+    async fn get_channel_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>> {
+        self.deps.sessions.get_session(session_id).await
+    }
+}
+
+#[async_trait]
+impl StewardshipSessionReader for SessionService {
+    async fn create_stewardship_session(&self) -> Result<SessionRecord> {
+        self.create_record().await
+    }
+
+    async fn get_stewardship_session(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<SessionRecord>> {
         self.deps.sessions.get_session(session_id).await
     }
 }

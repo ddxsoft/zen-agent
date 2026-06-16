@@ -1,11 +1,12 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use zen_agent_domain::PersonalBudgetLimit;
 
-use crate::app::composition::RuntimeOptions;
+use crate::app::{composition::RuntimeOptions, contracts::ReadinessReader};
 
 #[derive(Clone)]
 pub(crate) struct ReadinessServiceDeps {
+    pub reader: Arc<dyn ReadinessReader>,
     pub options: RuntimeOptions,
     pub workspace_root: PathBuf,
     pub session_tool_budget_limit: PersonalBudgetLimit,
@@ -27,10 +28,11 @@ impl ReadinessService {
 
     pub(crate) fn dependency_count(&self) -> usize {
         let _ = (
+            &self.deps.reader,
             &self.deps.options,
             &self.deps.workspace_root,
             &self.deps.session_tool_budget_limit,
         );
-        0
+        1
     }
 }

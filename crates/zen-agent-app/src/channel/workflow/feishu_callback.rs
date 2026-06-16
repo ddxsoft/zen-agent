@@ -25,8 +25,8 @@ pub async fn prepare_callback_ingress<G, V>(
     verifier: &V,
 ) -> anyhow::Result<FeishuCallbackWorkflowStep>
 where
-    G: ChannelStorePort,
-    V: FeishuCallbackVerifierPort,
+    G: ChannelStorePort + ?Sized,
+    V: FeishuCallbackVerifierPort + ?Sized,
 {
     let Some(config) = store
         .get_feishu_channel_config_by_adapter_id(&request.adapter_id)
@@ -234,7 +234,7 @@ async fn record_callback_diagnostic<G>(
     reason: impl Into<String>,
 ) -> anyhow::Result<Option<String>>
 where
-    G: ChannelStorePort,
+    G: ChannelStorePort + ?Sized,
 {
     let Some(channel) = store.get_channel_by_adapter_id(adapter_id).await? else {
         return Ok(None);

@@ -1,19 +1,116 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
-use zen_agent_ports::{
-    ExtensionCatalogPort, McpClientPort, McpOperatorStorePort, RemoteRegistryCatalogPort,
-    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, SkillPackageStateStorePort,
+use anyhow::{anyhow, Result};
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_adapters::LocalDependencyPreparationInspector;
+use zen_agent_domain::{
+    DependencyPreparationDeclaration, DependencyPreparationProposal,
+    DependencyPreparationReasonCode, DependencyPreparationReviewDecision,
+    DependencyPreparationSnapshot, DependencyReadinessState, ExecutableSourceLifecycleAction,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleReasonCode,
+    ExecutableSourceLifecycleSnapshot, ExternalSourceId, ExternalSourceKind, InstallReviewDecision,
+    ManagedRuntimeKind, McpConnectionState, McpOperatorAction, McpOperatorReasonCode,
+    McpOperatorServerRuntimeState, McpReadinessReasonCode, McpServerCheckEvidence,
+    McpServerEnabledOverride, McpServerOperatorSnapshot, RemoteCatalogEntryManifestSnapshot,
+    RemoteRegistryRefreshEvidence, RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence,
+    RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal,
+    RuntimeResolutionEvidence, RuntimeResolutionState, SkillAuthoringDiagnostics,
+    SkillPackageRuntimeState, SkillPackageStateRecord, WorkspaceId,
 };
+use zen_agent_ports::{
+    ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExtensionCatalogPort,
+    ExternalSourceTrustPolicyStorePort, McpClientPort, McpInitializeRequest,
+    McpListResourcesRequest, McpListToolsRequest, McpOperatorStorePort, McpReadResourceRequest,
+    RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryRefreshRequest,
+    RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery, RuntimeBootstrapPort,
+    RuntimeBootstrapRequest, RuntimeCacheCleanupApplyRequest, RuntimeCacheLifecycleInspectRequest,
+    RuntimeCacheLifecycleListRequest, RuntimeCacheLifecyclePort,
+    RuntimeCacheLifecycleVerifyRequest, RuntimeCachePruneProposalRequest, RuntimeResolveRequest,
+    RuntimeResolverPort, SkillPackageStateStorePort, ToolRegistryPort,
+};
+
+use crate::{
+    build_bootstrap_workspace,
+    extensions::{
+        lifecycle::{
+            build_executable_source_lifecycle_evidence, build_executable_source_lifecycle_snapshot,
+            ensure_recoverable_manifest, overlay_executable_lifecycle_on_sources,
+            ExecutableSourceRollbackEvidenceRequest,
+        },
+        snapshot::{
+            ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot,
+            RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
+            RemoteRegistryRefreshSnapshot, RemoteRegistrySourceOperatorSnapshot,
+            RemoteRegistryStagedProposalSnapshot, SkillAuthoringDiagnosticsSnapshot,
+            SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot,
+            SkillPackageInspectSnapshot, SkillPackageReadinessSnapshot, SkillPackageStateSnapshot,
+            SkillPackageSummarySnapshot, SkillSnapshot,
+        },
+        workflow::{
+            approve_review_record, build_remote_catalog_entry_operator_snapshot,
+            build_remote_registry_install_review_record,
+            build_remote_registry_install_review_snapshot, build_remote_registry_refresh_snapshot,
+            build_remote_registry_source_operator_snapshot, build_remote_registry_staged_proposal,
+            build_remote_registry_staged_proposal_snapshot,
+            build_skill_authoring_diagnostics_snapshot, build_skill_package_inspect_snapshot,
+            build_skill_package_readiness_snapshot, build_skill_package_state_snapshot,
+            build_skill_package_summary_snapshot,
+            overlay_skill_package_state_on_executable_sources, reject_review_record,
+            runtime_state_from_snapshot, state_records_by_skill_name, SkillPackageEvidenceSnapshot,
+        },
+    },
+    mcp::operator::{
+        classify_mcp_operator_transport_error, digest_mcp_config, endpoint_summary, error_message,
+        is_remote_mcp_transport, mcp_credential_refs, network_egress_posture,
+        remote_trust_block_reason, runtime_state_for_network, snapshot_for_invalid_mcp_config,
+        tls_policy, McpOperatorConfigCatalogInput, McpOperatorConfigInput,
+    },
+    mcp::{resource_read::ReadMcpResourceRequest, snapshot::McpResourceReadSnapshot},
+    readiness::{
+        dependency_preparation::DependencyPreparationRunEvidence,
+        managed_runtime_bootstrap::{
+            ManagedRuntimeBootstrapWorkflowInput, ManagedRuntimeBootstrapWorkflowOutput,
+        },
+        managed_runtime_cache_lifecycle::{
+            ManagedRuntimeCacheCleanupInput, ManagedRuntimeCacheEntryInput,
+            ManagedRuntimeCacheLifecycleInput,
+        },
+        managed_runtime_status::{
+            ManagedRuntimeLatestBootstrapSummary, ManagedRuntimeStatusInput,
+            ManagedRuntimeStatusSnapshot,
+        },
+    },
+    readiness::{
+        snapshot::ReadinessCheckSnapshot,
+        workflow::{
+            build_local_executable_sources_readiness_check,
+            build_local_executable_sources_readiness_input,
+            build_local_plugin_executable_readiness_check, build_skill_executable_readiness_check,
+        },
+    },
+    session::workflow::skill_attachment::{
+        build_skill_runtime_environment, evaluate_skill_package_attachment,
+        SkillAttachmentDecision, SkillAttachmentPolicy,
+    },
+    shared::time::format_rfc3339,
+};
+
+const MAX_SKILL_PACKAGE_VIEW_BYTES: u64 = 16_384;
 
 #[derive(Clone)]
 pub(crate) struct ExtensionServiceDeps {
     pub catalog: Arc<dyn ExtensionCatalogPort>,
     pub package_state: Arc<dyn SkillPackageStateStorePort>,
+    pub tools: Arc<dyn ToolRegistryPort>,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
+    pub mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
+    pub external_source_trust_policy: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
     pub remote_registry_catalog: Option<Arc<dyn RemoteRegistryCatalogPort>>,
     pub remote_registry_evidence: Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
     pub remote_registry_review: Option<Arc<dyn RemoteRegistryReviewStorePort>>,
+    pub executable_source_lifecycle: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
 }
 
 #[derive(Clone)]
@@ -21,6 +118,7 @@ pub(crate) struct ExtensionService {
     deps: ExtensionServiceDeps,
 }
 
+#[allow(dead_code)]
 impl ExtensionService {
     pub(crate) fn new(deps: ExtensionServiceDeps) -> Self {
         Self { deps }
@@ -34,14 +132,1487 @@ impl ExtensionService {
         let optional_count = [
             self.deps.mcp_client.is_some(),
             self.deps.mcp_operator_store.is_some(),
+            !self.deps.mcp_operator_config_catalog.configs.is_empty()
+                || !self.deps.mcp_operator_config_catalog.errors.is_empty(),
+            self.deps.external_source_trust_policy.is_some(),
             self.deps.remote_registry_catalog.is_some(),
             self.deps.remote_registry_evidence.is_some(),
             self.deps.remote_registry_review.is_some(),
+            self.deps.executable_source_lifecycle.is_some(),
         ]
         .into_iter()
         .filter(|configured| *configured)
         .count();
-        let _ = (&self.deps.catalog, &self.deps.package_state);
-        2 + optional_count
+        let _ = (
+            &self.deps.catalog,
+            &self.deps.package_state,
+            &self.deps.tools,
+        );
+        3 + optional_count
     }
+
+    pub(crate) async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {
+        let gateways = self.deps.catalog.list_gateways().await?;
+        let plugins = self.deps.catalog.list_plugins().await?;
+        let skills = self.deps.catalog.list_skill_packages().await?;
+
+        Ok(ExtensionsCatalogSnapshot {
+            gateways: gateways
+                .into_iter()
+                .map(|gateway| GatewaySnapshot {
+                    name: gateway.name,
+                    description: gateway.description,
+                })
+                .collect(),
+            plugins: plugins
+                .into_iter()
+                .map(|plugin| PluginSnapshot {
+                    name: plugin.name,
+                    description: plugin.description,
+                    allowed_rpcs: plugin.allowed_rpcs,
+                })
+                .collect(),
+            skills: skills
+                .into_iter()
+                .map(|skill| SkillSnapshot {
+                    name: skill.metadata.name,
+                    description: skill.metadata.description,
+                    context_titles: skill
+                        .context_blocks
+                        .into_iter()
+                        .map(|block| block.title)
+                        .collect(),
+                    source: format!("{:?}", skill.source.kind),
+                    format: format!("{:?}", skill.format),
+                    scan_verdict: format!("{:?}", skill.scan.verdict),
+                    is_attachable: skill.is_attachable,
+                    linked_file_count: skill.linked_files.len() as u32,
+                    required_environment_variables: skill.readiness.required_environment_variables,
+                    required_config_keys: skill.readiness.required_config_keys,
+                })
+                .collect(),
+        })
+    }
+
+    pub(crate) async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {
+        let workspace_id = operator_workspace_id();
+        let states = state_records_by_skill_name(
+            self.deps
+                .package_state
+                .list_skill_package_states(&workspace_id)
+                .await?,
+        );
+        let packages = self.deps.catalog.list_skill_packages().await?;
+        let authoring_by_skill = authoring_diagnostics_by_skill_name(
+            self.deps.catalog.list_skill_authoring_diagnostics().await?,
+        );
+
+        Ok(packages
+            .into_iter()
+            .map(|package| {
+                let state = build_skill_package_state_snapshot(
+                    states.get(&package.metadata.name).cloned(),
+                    package.metadata.name.clone(),
+                );
+                let authoring = authoring_by_skill.get(&package.metadata.name).cloned();
+                build_skill_package_summary_snapshot(
+                    package,
+                    state,
+                    SkillPackageEvidenceSnapshot::default(),
+                    authoring,
+                )
+            })
+            .collect())
+    }
+
+    pub(crate) async fn list_mcp_servers_for_operator(
+        &self,
+    ) -> Result<Vec<McpServerOperatorSnapshot>> {
+        let mut snapshots = Vec::new();
+        for config in &self.deps.mcp_operator_config_catalog.configs {
+            snapshots.push(self.snapshot_for_mcp_config(config).await?);
+        }
+        for error in &self.deps.mcp_operator_config_catalog.errors {
+            snapshots.push(snapshot_for_invalid_mcp_config(error));
+        }
+        snapshots.sort_by(|left, right| left.server_id.cmp(&right.server_id));
+        Ok(snapshots)
+    }
+
+    pub(crate) async fn inspect_mcp_server_for_operator(
+        &self,
+        server_id: impl AsRef<str>,
+    ) -> Result<McpServerOperatorSnapshot> {
+        let server_id = server_id.as_ref();
+        if let Some(config) = self.mcp_operator_config(server_id) {
+            return self.snapshot_for_mcp_config(config).await;
+        }
+        if let Some(error) = self
+            .deps
+            .mcp_operator_config_catalog
+            .errors
+            .iter()
+            .find(|error| error.file_name == server_id)
+        {
+            return Ok(snapshot_for_invalid_mcp_config(error));
+        }
+        Err(anyhow!("unknown MCP server: {server_id}"))
+    }
+
+    pub(crate) async fn enable_mcp_server_for_operator(
+        &self,
+        server_id: impl AsRef<str>,
+    ) -> Result<McpServerOperatorSnapshot> {
+        self.set_mcp_server_enabled_override(server_id.as_ref(), true, None)
+            .await
+    }
+
+    pub(crate) async fn disable_mcp_server_for_operator(
+        &self,
+        server_id: impl AsRef<str>,
+        disabled_reason: Option<String>,
+    ) -> Result<McpServerOperatorSnapshot> {
+        self.set_mcp_server_enabled_override(server_id.as_ref(), false, disabled_reason)
+            .await
+    }
+
+    pub(crate) async fn check_mcp_server_for_operator(
+        &self,
+        server_id: impl AsRef<str>,
+    ) -> Result<McpServerCheckEvidence> {
+        let server_id = server_id.as_ref();
+        let config = self
+            .mcp_operator_config(server_id)
+            .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))?;
+        let store = self.mcp_operator_store()?;
+        let workspace_id = build_bootstrap_workspace();
+        let override_record = store
+            .get_mcp_server_enabled_override(&workspace_id, server_id)
+            .await?;
+        let effective_enabled = override_record
+            .as_ref()
+            .map(|record| record.enabled)
+            .unwrap_or(config.enabled);
+        if !effective_enabled {
+            let evidence = self
+                .build_mcp_check_evidence(
+                    config,
+                    McpOperatorServerRuntimeState::Disabled,
+                    McpOperatorReasonCode::ConfigDisabled.as_str().to_owned(),
+                    "MCP server is disabled by configuration or operator override".to_owned(),
+                    "skipped".to_owned(),
+                    0,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                )
+                .await?;
+            store
+                .record_mcp_server_check_evidence(evidence.clone())
+                .await?;
+            return Ok(evidence);
+        }
+
+        if is_remote_mcp_transport(&config.transport) {
+            if let Some(reason_code) = self.mcp_check_trust_block_reason(config).await? {
+                let evidence = self
+                    .build_mcp_check_evidence(
+                        config,
+                        McpOperatorServerRuntimeState::Blocked,
+                        reason_code,
+                        "MCP remote check is blocked by trust policy".to_owned(),
+                        "trust_blocked".to_owned(),
+                        config.timeout_secs.saturating_mul(1000),
+                        None,
+                        0,
+                        0,
+                        0,
+                        0,
+                    )
+                    .await?;
+                store
+                    .record_mcp_server_check_evidence(evidence.clone())
+                    .await?;
+                return Ok(evidence);
+            }
+        }
+
+        if config.transport == "stdio" && config.runtime_kind.is_some() {
+            let runtime_resolution = config.runtime_resolution.clone();
+            if !runtime_resolution
+                .as_ref()
+                .is_some_and(|evidence| evidence.state == RuntimeResolutionState::Ready)
+            {
+                let evidence = self
+                    .build_mcp_check_evidence(
+                        config,
+                        McpOperatorServerRuntimeState::Blocked,
+                        McpOperatorReasonCode::RuntimeSetupNeeded
+                            .as_str()
+                            .to_owned(),
+                        "MCP stdio runtime is not ready".to_owned(),
+                        "runtime_setup_needed".to_owned(),
+                        config.timeout_secs.saturating_mul(1000),
+                        None,
+                        0,
+                        0,
+                        0,
+                        0,
+                    )
+                    .await?;
+                store
+                    .record_mcp_server_check_evidence(evidence.clone())
+                    .await?;
+                return Ok(evidence);
+            }
+        }
+
+        let mcp_client = self
+            .deps
+            .mcp_client
+            .clone()
+            .ok_or_else(|| anyhow!("MCP client is not configured"))?;
+        let timeout_ms = config.timeout_secs.saturating_mul(1000);
+        let init_result = mcp_client
+            .initialize(McpInitializeRequest {
+                server_id: server_id.to_owned(),
+            })
+            .await;
+        let (
+            runtime_state,
+            reason_code,
+            message,
+            startup_result,
+            transport_error_category,
+            tool_count,
+            resource_count,
+        ) = match init_result {
+            Ok(status) => {
+                let tools = mcp_client
+                    .list_tools(McpListToolsRequest {
+                        server_id: server_id.to_owned(),
+                    })
+                    .await;
+                let resources = mcp_client
+                    .list_resources(McpListResourcesRequest {
+                        server_id: server_id.to_owned(),
+                    })
+                    .await;
+                match (tools, resources) {
+                    (Ok(tools), Ok(resources)) => (
+                        McpOperatorServerRuntimeState::Ready,
+                        McpOperatorReasonCode::CheckSucceeded.as_str().to_owned(),
+                        status.message,
+                        "initialized".to_owned(),
+                        None,
+                        tools.len() as u32,
+                        resources.len() as u32,
+                    ),
+                    (tools, resources) => (
+                        McpOperatorServerRuntimeState::Degraded,
+                        McpOperatorReasonCode::CatalogDegraded.as_str().to_owned(),
+                        format!(
+                            "MCP catalog check failed after initialize: tools={} resources={}",
+                            error_message(tools.err()),
+                            error_message(resources.err())
+                        ),
+                        "initialized_catalog_degraded".to_owned(),
+                        None,
+                        0,
+                        0,
+                    ),
+                }
+            }
+            Err(error) => {
+                let (reason_code, transport_error_category) =
+                    classify_mcp_operator_transport_error(&error);
+                (
+                    McpOperatorServerRuntimeState::Degraded,
+                    reason_code.as_str().to_owned(),
+                    format!("MCP initialize failed: {error}"),
+                    "failed".to_owned(),
+                    Some(transport_error_category),
+                    0,
+                    0,
+                )
+            }
+        };
+
+        let evidence = self
+            .build_mcp_check_evidence(
+                config,
+                runtime_state,
+                reason_code,
+                message,
+                startup_result,
+                timeout_ms,
+                transport_error_category,
+                tool_count,
+                resource_count,
+                0,
+                0,
+            )
+            .await?;
+        store
+            .record_mcp_server_check_evidence(evidence.clone())
+            .await?;
+        Ok(evidence)
+    }
+
+    fn mcp_operator_config(&self, server_id: &str) -> Option<&McpOperatorConfigInput> {
+        self.deps
+            .mcp_operator_config_catalog
+            .configs
+            .iter()
+            .find(|config| config.server_id == server_id)
+    }
+
+    fn mcp_operator_store(&self) -> Result<&dyn McpOperatorStorePort> {
+        self.deps
+            .mcp_operator_store
+            .as_deref()
+            .ok_or_else(|| anyhow!("MCP operator store is not configured"))
+    }
+
+    async fn mcp_check_trust_block_reason(
+        &self,
+        config: &McpOperatorConfigInput,
+    ) -> Result<Option<String>> {
+        let Some(store) = self.deps.external_source_trust_policy.as_deref() else {
+            return Ok(Some("mcp.trust.missing_policy".to_owned()));
+        };
+        let source_id = ExternalSourceId::new(format!("mcp.{}", config.server_id))?;
+        let Some(policy) = store
+            .get_trust_policy_for_source(ExternalSourceKind::Mcp, &source_id)
+            .await?
+        else {
+            return Ok(Some("mcp.trust.missing_policy".to_owned()));
+        };
+        Ok(remote_trust_block_reason(&policy, &config.transport))
+    }
+
+    async fn set_mcp_server_enabled_override(
+        &self,
+        server_id: &str,
+        enabled: bool,
+        disabled_reason: Option<String>,
+    ) -> Result<McpServerOperatorSnapshot> {
+        self.mcp_operator_config(server_id)
+            .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))?;
+        let store = self.mcp_operator_store()?;
+        let workspace_id = build_bootstrap_workspace();
+        store
+            .set_mcp_server_enabled_override(McpServerEnabledOverride {
+                workspace_id: workspace_id.0,
+                server_id: server_id.to_owned(),
+                enabled,
+                disabled_reason: if enabled { None } else { disabled_reason },
+                updated_at: now_rfc3339()?,
+            })
+            .await?;
+        self.inspect_mcp_server_for_operator(server_id).await
+    }
+
+    async fn snapshot_for_mcp_config(
+        &self,
+        config: &McpOperatorConfigInput,
+    ) -> Result<McpServerOperatorSnapshot> {
+        let store = self.mcp_operator_store()?;
+        let workspace_id = build_bootstrap_workspace();
+        let override_record = store
+            .get_mcp_server_enabled_override(&workspace_id, &config.server_id)
+            .await?;
+        let latest_check = store
+            .latest_mcp_server_check_evidence(&workspace_id, &config.server_id)
+            .await?;
+        let enabled = override_record
+            .as_ref()
+            .map(|record| record.enabled)
+            .unwrap_or(config.enabled);
+        let runtime_state = if !enabled {
+            McpOperatorServerRuntimeState::Disabled.as_str().to_owned()
+        } else {
+            latest_check
+                .as_ref()
+                .map(|check| check.runtime_state.clone())
+                .unwrap_or_else(|| McpOperatorServerRuntimeState::Enabled.as_str().to_owned())
+        };
+        let reason_code = if !enabled {
+            McpOperatorReasonCode::ConfigDisabled.as_str().to_owned()
+        } else {
+            latest_check
+                .as_ref()
+                .map(|check| check.reason_code.clone())
+                .unwrap_or_else(|| McpOperatorReasonCode::ConfigReady.as_str().to_owned())
+        };
+        Ok(McpServerOperatorSnapshot {
+            server_id: config.server_id.clone(),
+            display_name: config.display_name.clone(),
+            enabled,
+            transport: config.transport.clone(),
+            endpoint_summary: endpoint_summary(config.endpoint_url.as_deref()),
+            network_egress_posture: network_egress_posture(
+                config,
+                runtime_state_for_network(&runtime_state),
+            ),
+            tls_policy: tls_policy(config.endpoint_url.as_deref()),
+            runtime_state,
+            reason_code,
+            config_digest: digest_mcp_config(config),
+            startup_policy: config.startup_policy.clone(),
+            read_only: config.read_only,
+            credential_refs: config.env_keys.clone(),
+            trust_state: config.trust_state.clone(),
+            allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
+            allowed_resource_uri_prefixes: config.allowed_resource_uri_prefixes.clone(),
+            latest_check: latest_check.clone(),
+            next_action: Some(
+                if enabled {
+                    McpOperatorAction::Check
+                } else {
+                    McpOperatorAction::Enable
+                }
+                .as_str()
+                .to_owned(),
+            ),
+            runtime_resolution: latest_check
+                .as_ref()
+                .and_then(|check| check.runtime_resolution.clone())
+                .or_else(|| config.runtime_resolution.clone()),
+        })
+    }
+
+    async fn build_mcp_check_evidence(
+        &self,
+        config: &McpOperatorConfigInput,
+        runtime_state: McpOperatorServerRuntimeState,
+        reason_code: impl Into<String>,
+        message: String,
+        startup_result: String,
+        timeout_ms: u64,
+        transport_error_category: Option<String>,
+        tool_count: u32,
+        resource_count: u32,
+        degraded_resource_count: u32,
+        degraded_tool_count: u32,
+    ) -> Result<McpServerCheckEvidence> {
+        Ok(McpServerCheckEvidence {
+            evidence_id: Uuid::new_v4().to_string(),
+            workspace_id: build_bootstrap_workspace().0,
+            server_id: config.server_id.clone(),
+            config_digest: digest_mcp_config(config),
+            runtime_state: runtime_state.as_str().to_owned(),
+            reason_code: reason_code.into(),
+            message,
+            credential_refs: mcp_credential_refs(config),
+            trust_state: config.trust_state.clone(),
+            startup_result,
+            timeout_ms,
+            tool_count,
+            resource_count,
+            degraded_resource_count,
+            degraded_tool_count,
+            transport: config.transport.clone(),
+            endpoint_summary: endpoint_summary(config.endpoint_url.as_deref()),
+            network_egress_posture: network_egress_posture(config, runtime_state),
+            tls_policy: tls_policy(config.endpoint_url.as_deref()),
+            response_byte_bound: config.max_response_bytes,
+            transport_error_category,
+            redaction_marker: "credential_refs_only".to_owned(),
+            checked_at: now_rfc3339()?,
+            runtime_resolution: config.runtime_resolution.clone(),
+        })
+    }
+
+    pub(crate) fn inspect_dependency_preparation(
+        workspace_root: &Path,
+        declaration: DependencyPreparationDeclaration,
+    ) -> Result<DependencyPreparationSnapshot> {
+        LocalDependencyPreparationInspector::new().inspect(workspace_root, declaration)
+    }
+
+    pub(crate) fn create_dependency_preparation_proposal(
+        workspace_root: &Path,
+        declaration: DependencyPreparationDeclaration,
+    ) -> Result<DependencyPreparationProposal> {
+        let inspector = LocalDependencyPreparationInspector::new();
+        let snapshot = inspector.inspect(workspace_root, declaration)?;
+        inspector.build_prepare_proposal(&snapshot)
+    }
+
+    pub(crate) fn review_dependency_preparation_proposal(
+        mut proposal: DependencyPreparationProposal,
+        decision: DependencyPreparationReviewDecision,
+    ) -> DependencyPreparationProposal {
+        proposal.review_decision = Some(decision);
+        proposal.reason_code = match decision {
+            DependencyPreparationReviewDecision::Approved => {
+                DependencyPreparationReasonCode::Approved
+            }
+            DependencyPreparationReviewDecision::Rejected => {
+                DependencyPreparationReasonCode::Rejected
+            }
+        };
+        proposal
+    }
+
+    pub(crate) fn run_dependency_preparation_proposal(
+        proposal: &DependencyPreparationProposal,
+    ) -> DependencyPreparationRunEvidence {
+        DependencyPreparationRunEvidence {
+            proposal_id: proposal.proposal_id.clone(),
+            state: DependencyReadinessState::PolicyBlocked.as_str().to_owned(),
+            reason_code: DependencyPreparationReasonCode::RunDisabled
+                .as_str()
+                .to_owned(),
+            message: "Dependency preparation run is disabled in v0.7.9-M2.".to_owned(),
+        }
+    }
+
+    pub(crate) async fn run_managed_runtime_bootstrap_workflow(
+        bootstrapper: &dyn RuntimeBootstrapPort,
+        resolver: &dyn RuntimeResolverPort,
+        input: ManagedRuntimeBootstrapWorkflowInput,
+    ) -> Result<ManagedRuntimeBootstrapWorkflowOutput> {
+        let bootstrap = bootstrapper
+            .bootstrap_runtime(RuntimeBootstrapRequest {
+                kind: input.kind,
+                config: input.config.clone(),
+                source_policy: input.source_policy,
+            })
+            .await?;
+
+        let resolved = if bootstrap.state == RuntimeResolutionState::Ready {
+            Some(
+                resolver
+                    .resolve_runtime(RuntimeResolveRequest {
+                        kind: input.kind,
+                        config: input.config,
+                    })
+                    .await?,
+            )
+        } else {
+            None
+        };
+
+        Ok(ManagedRuntimeBootstrapWorkflowOutput {
+            bootstrap,
+            resolved,
+        })
+    }
+
+    pub(crate) async fn list_managed_runtime_cache_entries(
+        lifecycle: &dyn RuntimeCacheLifecyclePort,
+        input: ManagedRuntimeCacheLifecycleInput,
+    ) -> Result<Vec<RuntimeCacheEntrySnapshot>> {
+        lifecycle
+            .list_cache_entries(RuntimeCacheLifecycleListRequest {
+                config: input.config,
+            })
+            .await
+    }
+
+    pub(crate) async fn inspect_managed_runtime_cache_entry(
+        lifecycle: &dyn RuntimeCacheLifecyclePort,
+        input: ManagedRuntimeCacheEntryInput,
+    ) -> Result<RuntimeCacheEntrySnapshot> {
+        lifecycle
+            .inspect_cache_entry(RuntimeCacheLifecycleInspectRequest {
+                config: input.config,
+                cache_key: input.cache_key,
+            })
+            .await
+    }
+
+    pub(crate) async fn verify_managed_runtime_cache_entry(
+        lifecycle: &dyn RuntimeCacheLifecyclePort,
+        input: ManagedRuntimeCacheEntryInput,
+    ) -> Result<RuntimeCacheEntrySnapshot> {
+        lifecycle
+            .verify_cache_entry(RuntimeCacheLifecycleVerifyRequest {
+                config: input.config,
+                cache_key: input.cache_key,
+            })
+            .await
+    }
+
+    pub(crate) async fn create_managed_runtime_cache_prune_proposal(
+        lifecycle: &dyn RuntimeCacheLifecyclePort,
+        input: ManagedRuntimeCacheLifecycleInput,
+    ) -> Result<RuntimeCachePruneProposal> {
+        lifecycle
+            .create_prune_proposal(RuntimeCachePruneProposalRequest {
+                config: input.config,
+            })
+            .await
+    }
+
+    pub(crate) async fn apply_managed_runtime_cache_cleanup(
+        lifecycle: &dyn RuntimeCacheLifecyclePort,
+        input: ManagedRuntimeCacheCleanupInput,
+    ) -> Result<RuntimeCacheCleanupEvidence> {
+        if !input.apply {
+            return Ok(RuntimeCacheCleanupEvidence {
+                proposal_id: input.proposal.proposal_id,
+                applied: false,
+                deleted_cache_keys: Vec::new(),
+                skipped_cache_keys: input
+                    .proposal
+                    .entries
+                    .into_iter()
+                    .map(|entry| entry.cache_key)
+                    .collect(),
+                reason_code: RuntimeCacheLifecycleReasonCode::CleanupNoop,
+                operator_hint: Some("Cleanup requires explicit operator intent.".to_owned()),
+            });
+        }
+
+        lifecycle
+            .apply_cleanup(RuntimeCacheCleanupApplyRequest {
+                config: input.config,
+                proposal: input.proposal,
+            })
+            .await
+    }
+
+    pub(crate) async fn list_managed_runtime_statuses(
+        resolver: &dyn RuntimeResolverPort,
+        input: ManagedRuntimeStatusInput,
+    ) -> Result<Vec<ManagedRuntimeStatusSnapshot>> {
+        let latest_bootstrap = input.latest_bootstrap;
+        let mut statuses = Vec::new();
+        for kind in [ManagedRuntimeKind::Node, ManagedRuntimeKind::Python] {
+            let evidence = resolver
+                .resolve_runtime(RuntimeResolveRequest {
+                    kind,
+                    config: input.config.clone(),
+                })
+                .await?;
+            let enabled = match kind {
+                ManagedRuntimeKind::Node => input.config.node.enabled,
+                ManagedRuntimeKind::Python => input.config.python.enabled,
+            };
+            statuses.push(status_from_managed_runtime_evidence(
+                evidence,
+                enabled,
+                latest_bootstrap
+                    .iter()
+                    .find(|bootstrap| bootstrap.runtime_kind == kind),
+            ));
+        }
+        Ok(statuses)
+    }
+
+    pub(crate) async fn read_mcp_resource(
+        &self,
+        request: ReadMcpResourceRequest,
+    ) -> Result<McpResourceReadSnapshot> {
+        let mcp_client = self
+            .deps
+            .mcp_client
+            .clone()
+            .ok_or_else(|| anyhow!("MCP client is not configured"))?;
+        Self::read_mcp_resource_with_client(mcp_client, request).await
+    }
+
+    pub(crate) async fn read_mcp_resource_with_client(
+        mcp_client: Arc<dyn McpClientPort>,
+        request: ReadMcpResourceRequest,
+    ) -> Result<McpResourceReadSnapshot> {
+        let (normalized_resource_uri, raw_resource_uri) =
+            Self::normalize_mcp_resource_uri(&request.server_id, &request.resource_uri)?;
+        if !request
+            .allowed_uri_prefixes
+            .iter()
+            .any(|prefix| normalized_resource_uri.starts_with(prefix))
+        {
+            return Err(anyhow!(
+                "{}: MCP resource URI is outside allowed prefixes",
+                McpReadinessReasonCode::ResourcePrefixBlocked.as_str()
+            ));
+        }
+
+        let status = mcp_client.connection_status(&request.server_id).await?;
+        if status.state != McpConnectionState::Ready.as_str() {
+            return Err(anyhow!(
+                "MCP server {} is not ready: {}",
+                request.server_id,
+                status.message
+            ));
+        }
+
+        let result = mcp_client
+            .read_resource(McpReadResourceRequest {
+                server_id: request.server_id.clone(),
+                resource_uri: raw_resource_uri,
+                max_result_bytes: request.max_result_bytes,
+            })
+            .await?;
+        let reason_code = "mcp.resource.read_succeeded";
+        let truncation_reason_code = result
+            .truncated
+            .then(|| McpReadinessReasonCode::OutputTruncated.as_str().to_owned());
+        let audit_json = serde_json::json!({
+            "contract_kind": "mcp_resource_read",
+            "server_id": request.server_id,
+            "normalized_resource_uri": normalized_resource_uri,
+            "raw_resource_uri": result.resource_uri,
+            "outcome": "SUCCEEDED",
+            "original_bytes": result.original_bytes,
+            "returned_bytes": result.returned_bytes,
+            "truncated": result.truncated,
+            "reason_code": reason_code,
+            "truncation_reason_code": truncation_reason_code,
+        })
+        .to_string();
+
+        Ok(McpResourceReadSnapshot {
+            server_id: result.server_id,
+            normalized_resource_uri,
+            outcome: "SUCCEEDED".to_owned(),
+            original_bytes: result.original_bytes as u32,
+            returned_bytes: result.returned_bytes as u32,
+            truncated: result.truncated,
+            reason_code: reason_code.to_owned(),
+            truncation_reason_code,
+            reason: "MCP resource read succeeded".to_owned(),
+            audit_json,
+        })
+    }
+
+    pub(crate) fn normalize_mcp_resource_uri(
+        server_id: &str,
+        resource_uri: &str,
+    ) -> Result<(String, String)> {
+        let mcp_prefix = "mcp://";
+        if let Some(rest) = resource_uri.strip_prefix(mcp_prefix) {
+            let (uri_server_id, raw_resource_uri) = rest
+                .split_once('/')
+                .ok_or_else(|| anyhow!("invalid MCP resource URI"))?;
+            if uri_server_id != server_id {
+                return Err(anyhow!("MCP resource URI server does not match request"));
+            }
+            if raw_resource_uri.is_empty() {
+                return Err(anyhow!("invalid MCP resource URI"));
+            }
+            return Ok((resource_uri.to_owned(), raw_resource_uri.to_owned()));
+        }
+
+        Ok((
+            format!("mcp://{server_id}/{resource_uri}"),
+            resource_uri.to_owned(),
+        ))
+    }
+
+    pub(crate) async fn refresh_remote_registry(
+        &self,
+        registry_id: String,
+    ) -> Result<RemoteRegistryRefreshSnapshot> {
+        let sources = self.deps.catalog.list_remote_registry_sources().await?;
+        let source = sources
+            .into_iter()
+            .find(|source| source.registry_id == registry_id)
+            .ok_or_else(|| anyhow!("remote registry source not found"))?;
+        let outcome = self
+            .remote_registry_catalog_store()?
+            .refresh_registry_catalog(RemoteRegistryRefreshRequest { source })
+            .await?;
+        let evidence = self
+            .remote_registry_evidence_store()?
+            .record_remote_registry_refresh_evidence(outcome.evidence)
+            .await?;
+        Ok(build_remote_registry_refresh_snapshot(evidence))
+    }
+
+    pub(crate) async fn list_remote_registries(
+        &self,
+    ) -> Result<Vec<RemoteRegistrySourceOperatorSnapshot>> {
+        let sources = self.deps.catalog.list_remote_registry_sources().await?;
+        let evidence_store = self.deps.remote_registry_evidence.as_deref();
+        let mut snapshots = Vec::with_capacity(sources.len());
+        for source in sources {
+            let latest = match evidence_store {
+                Some(store) => {
+                    store
+                        .latest_remote_registry_refresh_evidence(&source.registry_id)
+                        .await?
+                }
+                None => None,
+            };
+            snapshots.push(build_remote_registry_source_operator_snapshot(
+                source, latest,
+            ));
+        }
+        Ok(snapshots)
+    }
+
+    pub(crate) async fn inspect_remote_registry(
+        &self,
+        registry_id: String,
+    ) -> Result<Option<RemoteRegistrySourceOperatorSnapshot>> {
+        Ok(self
+            .list_remote_registries()
+            .await?
+            .into_iter()
+            .find(|registry| registry.registry_id == registry_id))
+    }
+
+    pub(crate) async fn list_remote_catalog_entries(
+        &self,
+        registry_id: String,
+    ) -> Result<Vec<RemoteCatalogEntryOperatorSnapshot>> {
+        let evidence = self.latest_remote_registry_evidence(&registry_id).await?;
+        Ok(evidence
+            .entries
+            .into_iter()
+            .map(|entry| build_remote_catalog_entry_operator_snapshot(registry_id.clone(), entry))
+            .collect())
+    }
+
+    pub(crate) async fn inspect_remote_catalog_entry(
+        &self,
+        registry_id: String,
+        entry_id: String,
+    ) -> Result<Option<RemoteCatalogEntryOperatorSnapshot>> {
+        Ok(self
+            .list_remote_catalog_entries(registry_id)
+            .await?
+            .into_iter()
+            .find(|entry| entry.entry_id == entry_id))
+    }
+
+    pub(crate) async fn open_remote_registry_install_review(
+        &self,
+        registry_id: String,
+        entry_id: String,
+    ) -> Result<RemoteRegistryInstallReviewSnapshot> {
+        let evidence = self.latest_remote_registry_evidence(&registry_id).await?;
+        let entry = require_remote_catalog_entry(&evidence, &entry_id)?;
+        let now = now_rfc3339()?;
+        let review = build_remote_registry_install_review_record(entry, &registry_id, &now);
+        let review = self
+            .remote_registry_review_store()?
+            .record_remote_registry_install_review(review)
+            .await?;
+        Ok(build_remote_registry_install_review_snapshot(review, entry))
+    }
+
+    pub(crate) async fn approve_remote_registry_install_review(
+        &self,
+        review_id: String,
+        reviewed_by: String,
+        review_note: String,
+    ) -> Result<RemoteRegistryInstallReviewSnapshot> {
+        let store = self.remote_registry_review_store()?;
+        let review = store
+            .get_remote_registry_install_review(&review_id)
+            .await?
+            .ok_or_else(|| anyhow!("remote registry install review not found: {review_id}"))?;
+        if review.decision != InstallReviewDecision::Pending {
+            return Err(anyhow!("remote registry install review is not pending"));
+        }
+        if review.target_kind == "plugin_executable.future_review" {
+            return Err(anyhow!("remote plugin executable staging is deferred"));
+        }
+        let evidence = self
+            .latest_remote_registry_evidence(&review.registry_id)
+            .await?;
+        let entry = require_remote_catalog_entry(&evidence, &review.entry_id)?;
+        let now = now_rfc3339()?;
+        let approved = approve_review_record(review, reviewed_by, review_note, now.clone());
+        let approved = store
+            .record_remote_registry_install_review(approved)
+            .await?;
+        let proposal = build_remote_registry_staged_proposal(&approved, now);
+        store
+            .record_remote_registry_staged_proposal(proposal)
+            .await?;
+        Ok(build_remote_registry_install_review_snapshot(
+            approved, entry,
+        ))
+    }
+
+    pub(crate) async fn reject_remote_registry_install_review(
+        &self,
+        review_id: String,
+        reviewed_by: String,
+        review_note: String,
+    ) -> Result<RemoteRegistryInstallReviewSnapshot> {
+        let store = self.remote_registry_review_store()?;
+        let review = store
+            .get_remote_registry_install_review(&review_id)
+            .await?
+            .ok_or_else(|| anyhow!("remote registry install review not found: {review_id}"))?;
+        if review.decision != InstallReviewDecision::Pending {
+            return Err(anyhow!("remote registry install review is not pending"));
+        }
+        let evidence = self
+            .latest_remote_registry_evidence(&review.registry_id)
+            .await?;
+        let entry = require_remote_catalog_entry(&evidence, &review.entry_id)?;
+        let rejected = reject_review_record(review, reviewed_by, review_note, now_rfc3339()?);
+        let rejected = store
+            .record_remote_registry_install_review(rejected)
+            .await?;
+        Ok(build_remote_registry_install_review_snapshot(
+            rejected, entry,
+        ))
+    }
+
+    pub(crate) async fn list_remote_registry_staged_proposals(
+        &self,
+    ) -> Result<Vec<RemoteRegistryStagedProposalSnapshot>> {
+        Ok(self
+            .remote_registry_review_store()?
+            .list_remote_registry_staged_proposals(RemoteRegistryStagedProposalQuery {
+                registry_id: None,
+                entry_id: None,
+                state: None,
+                limit: 500,
+            })
+            .await?
+            .into_iter()
+            .map(build_remote_registry_staged_proposal_snapshot)
+            .collect())
+    }
+
+    pub(crate) async fn inspect_skill_package(
+        &self,
+        skill_name: String,
+    ) -> Result<SkillPackageInspectSnapshot> {
+        let package = self.require_skill_package(&skill_name).await?;
+        let state = self.skill_package_state_snapshot(&skill_name).await?;
+        let authoring = self
+            .deps
+            .catalog
+            .get_skill_authoring_diagnostics(&skill_name)
+            .await?
+            .map(build_skill_authoring_diagnostics_snapshot);
+        Ok(build_skill_package_inspect_snapshot(
+            package,
+            state,
+            SkillPackageEvidenceSnapshot::default(),
+            authoring,
+        ))
+    }
+
+    pub(crate) async fn view_skill_package_file(
+        &self,
+        skill_name: String,
+        relative_path: String,
+    ) -> Result<SkillPackageFileViewSnapshot> {
+        self.require_skill_package(&skill_name).await?;
+        let view = self
+            .deps
+            .catalog
+            .view_skill_package_file(&skill_name, &relative_path, MAX_SKILL_PACKAGE_VIEW_BYTES)
+            .await?
+            .ok_or_else(|| anyhow!("skill package file not found"))?;
+        Ok(SkillPackageFileViewSnapshot {
+            skill_name: view.skill_name,
+            relative_path: view.relative_path,
+            content: view.content,
+            size_bytes: view.size_bytes,
+            truncated: view.truncated,
+        })
+    }
+
+    pub(crate) async fn disable_skill_package(
+        &self,
+        skill_name: String,
+        disabled_reason: Option<String>,
+    ) -> Result<SkillPackageStateSnapshot> {
+        self.set_skill_package_state(
+            skill_name,
+            SkillPackageRuntimeState::Disabled,
+            disabled_reason,
+        )
+        .await
+    }
+
+    pub(crate) async fn enable_skill_package(
+        &self,
+        skill_name: String,
+    ) -> Result<SkillPackageStateSnapshot> {
+        self.set_skill_package_state(skill_name, SkillPackageRuntimeState::Enabled, None)
+            .await
+    }
+
+    pub(crate) async fn explain_skill_package(
+        &self,
+        skill_name: String,
+    ) -> Result<SkillPackageExplanationSnapshot> {
+        let package = self.require_skill_package(&skill_name).await?;
+        let state = self.skill_package_state_snapshot(&skill_name).await?;
+        let env =
+            build_skill_runtime_environment(self.deps.tools.as_ref(), self.deps.catalog.as_ref())
+                .await?;
+        let policy = SkillAttachmentPolicy {
+            disabled_skill_names: match runtime_state_from_snapshot(&state) {
+                SkillPackageRuntimeState::Disabled => vec![skill_name.clone()],
+                SkillPackageRuntimeState::Enabled => vec![],
+            },
+        };
+        let (attach_decision, reason_code, reason) =
+            match evaluate_skill_package_attachment(package.clone(), &env, &policy) {
+                SkillAttachmentDecision::Attach(_) => (
+                    "attachable".to_owned(),
+                    "attachable".to_owned(),
+                    "skill package is attachable".to_owned(),
+                ),
+                SkillAttachmentDecision::Skip(skipped) => {
+                    ("skipped".to_owned(), skipped.reason_code, skipped.reason)
+                }
+            };
+
+        Ok(SkillPackageExplanationSnapshot {
+            skill_name,
+            runtime_state: state.runtime_state,
+            attach_decision,
+            reason_code,
+            reason,
+            scan_verdict: format!("{:?}", package.scan.verdict),
+            disabled_reason: state.disabled_reason,
+            latest_evidence_kind: None,
+            latest_evidence_reason_code: None,
+            latest_evidence_reason: None,
+        })
+    }
+
+    pub(crate) async fn inspect_skill_package_readiness(
+        &self,
+    ) -> Result<SkillPackageReadinessSnapshot> {
+        let workspace_id = operator_workspace_id();
+        let states = state_records_by_skill_name(
+            self.deps
+                .package_state
+                .list_skill_package_states(&workspace_id)
+                .await?,
+        );
+        let packages = self.deps.catalog.list_skill_packages().await?;
+        let env =
+            build_skill_runtime_environment(self.deps.tools.as_ref(), self.deps.catalog.as_ref())
+                .await?;
+
+        Ok(build_skill_package_readiness_snapshot(
+            packages, states, &env,
+        ))
+    }
+
+    pub(crate) async fn inspect_local_executable_source_readiness_checks(
+        &self,
+    ) -> Result<Vec<ReadinessCheckSnapshot>> {
+        let workspace_id = operator_workspace_id();
+        let states = state_records_by_skill_name(
+            self.deps
+                .package_state
+                .list_skill_package_states(&workspace_id)
+                .await?,
+        );
+        let sources = overlay_skill_package_state_on_executable_sources(
+            self.deps.catalog.list_local_executable_sources().await?,
+            &states,
+        );
+        let input = build_local_executable_sources_readiness_input(sources);
+        Ok(vec![
+            build_local_executable_sources_readiness_check(input.clone()),
+            build_local_plugin_executable_readiness_check(input.clone()),
+            build_skill_executable_readiness_check(input),
+        ])
+    }
+
+    pub(crate) async fn list_executable_source_lifecycles(
+        &self,
+    ) -> Result<Vec<ExecutableSourceLifecycleSnapshot>> {
+        let sources = self
+            .local_executable_sources_with_lifecycle_overlay()
+            .await?;
+        let store = self.executable_lifecycle_store()?;
+        let workspace_id = operator_workspace_id();
+        let mut snapshots = Vec::new();
+        for source in sources {
+            let latest = store
+                .latest_executable_source_lifecycle_evidence(
+                    &workspace_id,
+                    source.source_kind.as_str(),
+                    &source.source_id,
+                )
+                .await?;
+            snapshots.push(build_executable_source_lifecycle_snapshot(&source, latest));
+        }
+        snapshots.sort_by(|left, right| {
+            (left.source_kind.as_str(), left.source_id.as_str())
+                .cmp(&(right.source_kind.as_str(), right.source_id.as_str()))
+        });
+        Ok(snapshots)
+    }
+
+    pub(crate) async fn inspect_executable_source_lifecycle(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> Result<ExecutableSourceLifecycleSnapshot> {
+        let source = self
+            .require_local_executable_source(&source_kind, &source_id)
+            .await?;
+        let latest = self
+            .executable_lifecycle_store()?
+            .latest_executable_source_lifecycle_evidence(
+                &operator_workspace_id(),
+                &source_kind,
+                &source_id,
+            )
+            .await?;
+        Ok(build_executable_source_lifecycle_snapshot(&source, latest))
+    }
+
+    pub(crate) async fn enable_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.record_executable_source_lifecycle_transition(
+            source_kind,
+            source_id,
+            ExecutableSourceLifecycleAction::Enable,
+            ExecutableSourceLifecycleReasonCode::OperatorEnabled,
+            "operator enabled executable source".to_owned(),
+            "none".to_owned(),
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn disable_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+        reason: Option<String>,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.record_executable_source_lifecycle_transition(
+            source_kind,
+            source_id,
+            ExecutableSourceLifecycleAction::Disable,
+            ExecutableSourceLifecycleReasonCode::OperatorDisabled,
+            reason.unwrap_or_else(|| "operator disabled executable source".to_owned()),
+            "none".to_owned(),
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn degrade_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+        reason: String,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.record_executable_source_lifecycle_transition(
+            source_kind,
+            source_id,
+            ExecutableSourceLifecycleAction::Degrade,
+            ExecutableSourceLifecycleReasonCode::RuntimeDegraded,
+            reason,
+            "recoverable".to_owned(),
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn recover_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        let source = self
+            .require_local_executable_source(&source_kind, &source_id)
+            .await?;
+        let latest = self
+            .executable_lifecycle_store()?
+            .latest_executable_source_lifecycle_evidence(
+                &operator_workspace_id(),
+                &source_kind,
+                &source_id,
+            )
+            .await?;
+        ensure_recoverable_manifest(&source, latest.as_ref())?;
+        self.record_executable_source_lifecycle_transition(
+            source_kind,
+            source_id,
+            ExecutableSourceLifecycleAction::Recover,
+            ExecutableSourceLifecycleReasonCode::RuntimeRecovered,
+            "runtime recovered and manifest digest is unchanged".to_owned(),
+            "none".to_owned(),
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn record_executable_source_rollback_evidence(
+        &self,
+        request: ExecutableSourceRollbackEvidenceRequest,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.record_executable_source_lifecycle_transition(
+            request.source_kind,
+            request.source_id,
+            ExecutableSourceLifecycleAction::RecordRollback,
+            ExecutableSourceLifecycleReasonCode::RollbackEvidenceRecorded,
+            request.reason,
+            request.rollback_posture,
+            request.operator_intent_id,
+        )
+        .await
+    }
+
+    fn remote_registry_review_store(&self) -> Result<&dyn RemoteRegistryReviewStorePort> {
+        self.deps
+            .remote_registry_review
+            .as_deref()
+            .ok_or_else(|| anyhow!("remote registry review store is not configured"))
+    }
+
+    fn remote_registry_catalog_store(&self) -> Result<&dyn RemoteRegistryCatalogPort> {
+        self.deps
+            .remote_registry_catalog
+            .as_deref()
+            .ok_or_else(|| anyhow!("remote registry catalog adapter not configured"))
+    }
+
+    fn remote_registry_evidence_store(&self) -> Result<&dyn RemoteRegistryEvidenceStorePort> {
+        self.deps
+            .remote_registry_evidence
+            .as_deref()
+            .ok_or_else(|| anyhow!("remote registry evidence store not configured"))
+    }
+
+    fn executable_lifecycle_store(&self) -> Result<&dyn ExecutableSourceLifecycleStorePort> {
+        self.deps
+            .executable_source_lifecycle
+            .as_deref()
+            .ok_or_else(|| anyhow!("executable source lifecycle store is not configured"))
+    }
+
+    async fn require_local_executable_source(
+        &self,
+        source_kind: &str,
+        source_id: &str,
+    ) -> Result<zen_agent_domain::LocalExecutableSourceSnapshot> {
+        self.local_executable_sources_without_lifecycle_overlay()
+            .await?
+            .into_iter()
+            .find(|source| {
+                source.source_kind.as_str() == source_kind && source.source_id == source_id
+            })
+            .ok_or_else(|| anyhow!("local executable source not found: {source_kind}/{source_id}"))
+    }
+
+    async fn local_executable_sources_without_lifecycle_overlay(
+        &self,
+    ) -> Result<Vec<zen_agent_domain::LocalExecutableSourceSnapshot>> {
+        let workspace_id = operator_workspace_id();
+        let states = state_records_by_skill_name(
+            self.deps
+                .package_state
+                .list_skill_package_states(&workspace_id)
+                .await?,
+        );
+        Ok(overlay_skill_package_state_on_executable_sources(
+            self.deps.catalog.list_local_executable_sources().await?,
+            &states,
+        ))
+    }
+
+    async fn local_executable_sources_with_lifecycle_overlay(
+        &self,
+    ) -> Result<Vec<zen_agent_domain::LocalExecutableSourceSnapshot>> {
+        let workspace_id = operator_workspace_id();
+        let sources = self
+            .local_executable_sources_without_lifecycle_overlay()
+            .await?;
+        let Some(store) = self.deps.executable_source_lifecycle.as_deref() else {
+            return Ok(sources);
+        };
+        let evidence = store
+            .list_executable_source_lifecycle_evidence(ExecutableSourceLifecycleQuery {
+                workspace_id,
+                source_kind: None,
+                source_id: None,
+                limit: 500,
+            })
+            .await?;
+        let latest_by_source = evidence
+            .into_iter()
+            .map(|evidence| {
+                (
+                    (evidence.source_kind.clone(), evidence.source_id.clone()),
+                    evidence,
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        Ok(overlay_executable_lifecycle_on_sources(
+            sources,
+            &latest_by_source,
+        ))
+    }
+
+    async fn record_executable_source_lifecycle_transition(
+        &self,
+        source_kind: String,
+        source_id: String,
+        action: ExecutableSourceLifecycleAction,
+        reason_code: ExecutableSourceLifecycleReasonCode,
+        reason: String,
+        rollback_posture: String,
+        operator_intent_id: Option<String>,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        let source = self
+            .require_local_executable_source(&source_kind, &source_id)
+            .await?;
+        let store = self.executable_lifecycle_store()?;
+        let workspace_id = operator_workspace_id();
+        let previous = store
+            .latest_executable_source_lifecycle_evidence(&workspace_id, &source_kind, &source_id)
+            .await?;
+        let evidence = build_executable_source_lifecycle_evidence(
+            workspace_id.0,
+            &source,
+            previous.as_ref(),
+            action,
+            reason_code,
+            reason,
+            operator_intent_id,
+            rollback_posture,
+        )?;
+        store
+            .record_executable_source_lifecycle_evidence(evidence.clone())
+            .await?;
+        Ok(evidence)
+    }
+
+    async fn set_skill_package_state(
+        &self,
+        skill_name: String,
+        runtime_state: SkillPackageRuntimeState,
+        disabled_reason: Option<String>,
+    ) -> Result<SkillPackageStateSnapshot> {
+        self.require_skill_package(&skill_name).await?;
+        let record = SkillPackageStateRecord {
+            workspace_id: operator_workspace_id(),
+            skill_name: skill_name.clone(),
+            runtime_state,
+            disabled_reason,
+            updated_at: OffsetDateTime::now_utc(),
+        };
+        self.deps
+            .package_state
+            .upsert_skill_package_state(record)
+            .await?;
+        self.skill_package_state_snapshot(&skill_name).await
+    }
+
+    async fn latest_remote_registry_evidence(
+        &self,
+        registry_id: &str,
+    ) -> Result<RemoteRegistryRefreshEvidence> {
+        self.deps
+            .remote_registry_evidence
+            .as_deref()
+            .ok_or_else(|| anyhow!("remote registry evidence store is not configured"))?
+            .latest_remote_registry_refresh_evidence(registry_id)
+            .await?
+            .ok_or_else(|| {
+                anyhow!(
+                    "remote registry has no cached refresh evidence; run explicit refresh first"
+                )
+            })
+    }
+
+    async fn require_skill_package(
+        &self,
+        skill_name: &str,
+    ) -> Result<zen_agent_domain::SkillPackageDescriptor> {
+        self.deps
+            .catalog
+            .get_skill_package(skill_name)
+            .await?
+            .ok_or_else(|| anyhow!("skill package not found: {skill_name}"))
+    }
+
+    async fn skill_package_state_snapshot(
+        &self,
+        skill_name: &str,
+    ) -> Result<SkillPackageStateSnapshot> {
+        let record = self
+            .deps
+            .package_state
+            .get_skill_package_state(&operator_workspace_id(), skill_name)
+            .await?;
+        Ok(build_skill_package_state_snapshot(record, skill_name))
+    }
+}
+
+fn operator_workspace_id() -> WorkspaceId {
+    build_bootstrap_workspace()
+}
+
+fn authoring_diagnostics_by_skill_name(
+    diagnostics: Vec<SkillAuthoringDiagnostics>,
+) -> BTreeMap<String, SkillAuthoringDiagnosticsSnapshot> {
+    diagnostics
+        .into_iter()
+        .map(|diagnostics| {
+            (
+                diagnostics.skill_name.clone(),
+                build_skill_authoring_diagnostics_snapshot(diagnostics),
+            )
+        })
+        .collect()
+}
+
+fn require_remote_catalog_entry<'a>(
+    evidence: &'a RemoteRegistryRefreshEvidence,
+    entry_id: &str,
+) -> Result<&'a RemoteCatalogEntryManifestSnapshot> {
+    evidence
+        .entries
+        .iter()
+        .find(|entry| entry.entry_id == entry_id)
+        .ok_or_else(|| anyhow!("remote catalog entry not found: {entry_id}"))
+}
+
+fn status_from_managed_runtime_evidence(
+    evidence: RuntimeResolutionEvidence,
+    enabled: bool,
+    latest_bootstrap: Option<&RuntimeBootstrapEvidence>,
+) -> ManagedRuntimeStatusSnapshot {
+    ManagedRuntimeStatusSnapshot {
+        runtime_kind: evidence.runtime_kind.as_str().to_owned(),
+        enabled,
+        required_version: evidence.required_version,
+        resolution_state: evidence.state.as_str().to_owned(),
+        resolution_source: evidence.source.as_str().to_owned(),
+        reason_code: evidence.reason_code.as_str().to_owned(),
+        resolved_version: evidence.resolved_version,
+        path_label: evidence.path_label,
+        cache_key: evidence.cache_key,
+        checksum_state: evidence.checksum_state,
+        download_source_label: evidence.download_source_label,
+        operator_hint: evidence.operator_hint,
+        side_effects: evidence.side_effects.as_str().to_owned(),
+        latest_bootstrap: latest_bootstrap.map(|bootstrap| ManagedRuntimeLatestBootstrapSummary {
+            state: bootstrap.state.as_str().to_owned(),
+            reason_code: bootstrap.reason_code.as_str().to_owned(),
+            source: bootstrap.source.as_str().to_owned(),
+            cache_key: bootstrap.cache_key.clone(),
+            checksum_state: bootstrap.checksum_state.clone(),
+            download_source_label: bootstrap.download_source_label.clone(),
+            path_label: bootstrap.path_label.clone(),
+        }),
+    }
+}
+
+fn now_rfc3339() -> Result<String> {
+    format_rfc3339(OffsetDateTime::now_utc())
 }

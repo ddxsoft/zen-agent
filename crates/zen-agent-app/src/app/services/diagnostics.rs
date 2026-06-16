@@ -1,5 +1,11 @@
-#[derive(Clone, Default)]
-pub(crate) struct DiagnosticsServiceDeps;
+use std::sync::Arc;
+
+use crate::app::contracts::DiagnosticsReader;
+
+#[derive(Clone)]
+pub(crate) struct DiagnosticsServiceDeps {
+    pub reader: Arc<dyn DiagnosticsReader>,
+}
 
 #[derive(Clone)]
 pub(crate) struct DiagnosticsService {
@@ -16,7 +22,7 @@ impl DiagnosticsService {
     }
 
     pub(crate) fn dependency_count(&self) -> usize {
-        let _ = &self.deps;
-        0
+        let _ = &self.deps.reader;
+        1
     }
 }

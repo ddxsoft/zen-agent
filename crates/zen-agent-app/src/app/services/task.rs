@@ -21,7 +21,10 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        contracts::{ApprovalCommands, RuntimeEventJournal, TaskCommands},
+        contracts::{
+            ApprovalCommands, ChannelTaskReader, LearningTaskReader, RuntimeEventJournal,
+            TaskCommands,
+        },
         core_types::{
             ApprovalPolicyToolAction, ApprovalResponseResolution, ApprovalResponseResolutionInput,
             ApprovedToolContinuationPreparation, PolicyToolApprovalOutcome,
@@ -1204,5 +1207,25 @@ impl ApprovalCommands for TaskService {
         Ok(PolicyToolApprovalOutcome::WaitingApproval(
             build_approval_request_snapshot(&approval),
         ))
+    }
+}
+
+#[async_trait]
+impl LearningTaskReader for TaskService {
+    async fn get_learning_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>> {
+        self.deps.tasks.get_task(task_id).await
+    }
+}
+
+#[async_trait]
+impl ChannelTaskReader for TaskService {
+    async fn latest_channel_task_for_session(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+    ) -> Result<Option<TaskRecord>> {
+        self.deps
+            .tasks
+            .get_latest_task_for_session(session_id)
+            .await
     }
 }

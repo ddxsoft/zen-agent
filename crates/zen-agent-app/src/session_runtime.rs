@@ -6,75 +6,78 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::{
     classify_shell_command, classify_workspace_path, BuiltinPromptInjectionGuard,
-    BuiltinToolOutputCompactor, EmailChannelAdapter, FeishuChannelAdapter,
+    BuiltinToolOutputCompactor,
 };
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload, AutonomyActionKind,
-    AutonomyAuditEvent, AutonomyAuditEventKind, AutonomyDecision, AutonomyDecisionKind,
-    AutonomyLevel, BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, Channel,
-    ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
-    ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
-    ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass,
-    ChannelState, ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState,
-    ChatCompletionRequest, ChatCompletionResult, CompressionLayer, ContextSignalEmittedPayload,
-    CredentialScope, DelegationScope, DelegationScopeId, DeliveryAttempt, EgressEvent,
-    ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind,
-    FeishuChannelConfig, FeishuChannelReasonCode, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
-    GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, IngressEvent,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantThinkingDeltaPayload,
+    AssistantTurnCompletedPayload, AutonomyActionKind, AutonomyLevel, BackgroundJobId,
+    BackgroundJobLifecycleState, BackgroundJobRecord, ChatCompletionRequest, ChatCompletionResult,
+    CompressionLayer, ContextSignalEmittedPayload, CredentialScope, DelegationScope,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, ExperienceRecord,
+    ExperienceRecordId, ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask,
+    FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
     LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
     LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
     LearningIntentSourceKind, LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk,
     MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecord,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecallCitationPayload,
     MemoryRuntimeState, ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit,
-    PolicyDecisionOutcome, ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
+    ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
-    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
-    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
-    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionLifecycleState, SessionRecord,
-    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
-    SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
-    SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
-    SkillVersion, SkillVersionId, SkillVersionRolloutState, SourceTransport, StewardshipGoal,
-    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SchedulerGatePolicy, SessionId, SessionLifecycleState,
+    SessionRecord, SkillCandidate, SkillCandidateContentBlock, SkillCandidateId,
+    SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
+    SkillContextAttachedPayload, SkillContextBlock, SkillPackageScanVerdict, SkillRegistryEntry,
+    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId,
+    SkillVersionRolloutState, SourceTransport, StewardshipGoal, StewardshipGoalId, TaskEventRecord,
+    TaskId, TaskLifecycleState, TaskRecord, ToolCallCompletedPayload, ToolCallRecord,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
+    WatchTrigger, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort,
-    ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
-    CredentialReadinessQuery, ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort,
-    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
-    FeishuCallbackVerifierPort, FeishuOutboundTransportPort, GatewayBindingStorePort,
-    HookLifecycleObservationRequest, HookLifecycleObserverPort, HookLifecycleReadinessQuery,
-    HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
-    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest,
-    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
+    BudgetUsageQuery, ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort,
+    ContextProjectionStorePort, CredentialPoolPort, CredentialReadinessQuery,
+    ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
+    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
+    FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
+    HookLifecycleObserverPort, HookLifecycleReadinessQuery, HookRegistryPort,
+    LearningIntentStorePort, McpClientPort, McpOperatorStorePort, MemoryEvidenceStorePort,
+    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort,
+    PromptGuardRequest, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
+    RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
+    SessionStorePort, SkillCandidateStorePort, SkillPackageExportRequest,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
+    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
+    ToolRegistryPort, ToolSpecQuery,
 };
 
 pub use crate::app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
+use crate::autonomy::service::AutonomyAppService;
 pub use crate::channel::api::GatewaySubmitPromptResult;
+use crate::channel::service::{ChannelAppService, ChannelRuntimeFacade};
+use crate::extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;
+use crate::extensions::service::{ExtensionsAppService, ExtensionsRuntimeFacade};
 pub use crate::extensions::snapshot::{
-    ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot, SkillSnapshot,
+    ExtensionsCatalogSnapshot, RemoteCatalogEntryOperatorSnapshot,
+    RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
+    RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
+    SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
+    SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
 };
+use crate::learning::service::LearningAppService;
 pub use crate::learning::snapshot::{
     ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
     LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateSnapshot,
     SkillPackageExportSnapshot, SkillRegistryEntrySnapshot,
 };
+use crate::memory::service::MemoryAppService;
 pub use crate::memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
+pub use crate::readiness::snapshot::ReadinessCheckSnapshot;
 pub use crate::session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult};
 use crate::session::context_service::{
     build_prompt_context_snapshot as build_prompt_context_snapshot_from_parts,
@@ -88,6 +91,7 @@ pub use crate::session::snapshot::{
     SessionRuntimeSnapshot, SessionTranscriptSnapshot,
 };
 use crate::session::workflow::prompt_execution::PromptExecutionWorkflow;
+use crate::stewardship::service::{StewardshipAppService, StewardshipRuntimeFacade};
 pub use crate::task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
 use crate::task::service::{ApprovedToolContinuationRunner, TaskAppService, TaskTerminalObserver};
 pub use crate::task::snapshot::{
@@ -152,9 +156,8 @@ use crate::{
     },
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
     autonomy::snapshot::{
-        build_audit_event_snapshot, build_decision_snapshot, build_delegation_scope_snapshot,
-        build_level_snapshot, AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot,
-        AutonomyLevelSnapshot, DelegationScopeSnapshot,
+        AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
+        DelegationScopeSnapshot,
     },
     build_bootstrap_workspace,
     channel::api::{
@@ -169,7 +172,6 @@ use crate::{
         QueuedChannelDeliverySnapshot,
     },
     channel::workflow::feishu_callback as feishu_callback_workflow,
-    channel::workflow::feishu_transport_check as feishu_transport_check_workflow,
     ecosystem::{
         build_local_ecosystem_snapshot, EcosystemSourceProjectionInput,
         EcosystemToolProjectionInput, LocalEcosystemBuildInput,
@@ -198,11 +200,11 @@ use crate::{
     mcp::{
         diagnostics::{build_mcp_tool_invoke_outcome_from_tool_output, McpRuntimeDiagnosticsInput},
         operator::McpOperatorConfigCatalogInput,
-        resource_read::{read_mcp_resource, ReadMcpResourceRequest},
+        resource_read::ReadMcpResourceRequest,
     },
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
-    memory::workflow::write::{admit_memory_record_write, sanitize_memory_write_text},
+    memory::workflow::write::sanitize_memory_write_text,
     readiness::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
@@ -251,13 +253,11 @@ use crate::{
         PromptPressureInput,
     },
     shared::{
-        hashes::{compute_channel_payload_hash, compute_payload_hash},
         parsing::{
             parse_learning_intent_review_state_value, parse_profile_fact_state_value,
             parse_skill_candidate_state_value, parse_skill_registry_entry_state_value,
-            parse_watch_trigger_kind_value,
         },
-        time::{format_optional_timestamp, format_rfc3339, parse_optional_rfc3339},
+        time::format_rfc3339,
     },
     stewardship::api::{
         ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
@@ -268,9 +268,7 @@ use crate::{
         RejectScheduleIntentRequest, ResumeRecurringTriggerRequest,
     },
     stewardship::snapshot::{
-        build_follow_up_snapshot, build_goal_memory_link_snapshot,
-        build_scheduled_automation_run_snapshot, build_stewardship_goal_snapshot,
-        build_watch_trigger_snapshot,
+        build_goal_memory_link_snapshot, build_scheduled_automation_run_snapshot,
     },
     stewardship::snapshot::{
         AggregatedDiagnosticsSnapshot, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
@@ -278,11 +276,7 @@ use crate::{
         ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
         StewardshipGoalSnapshot, WatchTriggerSnapshot,
     },
-    stewardship::workflow::schedules::{
-        compute_next_due_after, execute_due_scheduled_automation_runs,
-        list_upcoming_schedule_snapshots, parse_schedule_intent_text, preview_schedule_snapshot,
-        reject_schedule_intent_snapshot,
-    },
+    stewardship::workflow::schedules::{DraftFollowUpResumeHandoff, ScheduledAutomationHandoff},
     task::diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
     task::diagnostics::{
         build_latest_stuck_reason, latest_channel_prompt_evidence, latest_draft_follow_up_resume,
@@ -622,12 +616,14 @@ pub struct SessionRuntimeAppService<
     background_job_store: BJ,
     memory_store: N,
     context_projection_store: P,
+    #[allow(dead_code)]
     tool_registry: R,
     #[allow(dead_code)]
     tool_executor: X,
     prompt_guard: BuiltinPromptInjectionGuard,
     tool_output_compactor: BuiltinToolOutputCompactor,
     chat_model: M,
+    #[allow(dead_code)]
     policy_evaluator: Y,
     budget_ledger: Z,
     #[allow(dead_code)]
@@ -663,10 +659,6 @@ pub struct SessionRuntimeAppService<
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 {
-    pub(crate) fn stewardship_store(&self) -> &U {
-        &self.stewardship_store
-    }
-
     pub fn new(
         session_store: S,
         runtime_event_store: E,
@@ -946,14 +938,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             .disable_for_test(skill_name);
     }
 
-    pub(crate) fn extension_catalog_ref(&self) -> &K {
-        &self.extension_catalog
-    }
-
-    pub(crate) fn skill_package_state_store_ref(&self) -> &dyn SkillPackageStateStorePort {
-        self.skill_package_state_store.as_ref()
-    }
-
+    #[allow(dead_code)]
     pub(crate) fn tool_registry_ref(&self) -> &R {
         &self.tool_registry
     }
@@ -966,10 +951,6 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self.runtime_architecture
     }
 
-    pub(crate) fn mcp_client_for_operator(&self) -> Option<Arc<dyn McpClientPort>> {
-        self.mcp_client.0.clone()
-    }
-
     pub(crate) fn mcp_operator_store_ref(&self) -> Option<&dyn McpOperatorStorePort> {
         self.mcp_operator_store.0.as_deref()
     }
@@ -978,20 +959,10 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self.mcp_operator_config_catalog
     }
 
-    pub(crate) fn external_source_trust_policy_store_ref(
-        &self,
-    ) -> Option<&dyn ExternalSourceTrustPolicyStorePort> {
-        self.external_source_trust_policy_store.0.as_deref()
-    }
-
     pub(crate) fn executable_source_lifecycle_store_ref(
         &self,
     ) -> Option<&dyn ExecutableSourceLifecycleStorePort> {
         self.executable_source_lifecycle_store.0.as_deref()
-    }
-
-    pub(crate) fn remote_registry_catalog_ref(&self) -> Option<&dyn RemoteRegistryCatalogPort> {
-        self.remote_registry_catalog.0.as_deref()
     }
 
     pub(crate) fn remote_registry_evidence_store_ref(
@@ -1000,6 +971,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         self.remote_registry_evidence_store.0.as_deref()
     }
 
+    #[allow(dead_code)]
     pub(crate) fn remote_registry_review_store_ref(
         &self,
     ) -> Option<&dyn RemoteRegistryReviewStorePort> {
@@ -1109,12 +1081,9 @@ where
         &self,
         request: ReadMcpResourceRequest,
     ) -> Result<McpResourceReadSnapshot> {
-        let mcp_client = self
-            .mcp_client
-            .0
-            .clone()
-            .ok_or_else(|| anyhow!("MCP client is not configured"))?;
-        read_mcp_resource(mcp_client, request).await
+        self.runtime_architecture
+            .read_mcp_resource_for_test(request)
+            .await
     }
 
     async fn resolve_visible_tools_for_prompt_mode(
@@ -1731,17 +1700,9 @@ where
         &self,
         request: CreateStewardshipGoalRequest,
     ) -> Result<StewardshipGoalSnapshot> {
-        let now = OffsetDateTime::now_utc();
-        let goal = StewardshipGoal::new(
-            StewardshipGoalId(Uuid::new_v4()),
-            build_bootstrap_workspace().0,
-            request.title,
-            request.success_criteria,
-            request.stewardship_scope,
-            now,
-        );
-        goal.validate()?;
-        build_stewardship_goal_snapshot(self.stewardship_store.upsert_goal(goal).await?)
+        self.runtime_architecture
+            .create_stewardship_goal(request)
+            .await
     }
 
     pub async fn list_stewardship_goals(
@@ -1749,26 +1710,18 @@ where
         state: Option<String>,
         limit: usize,
     ) -> Result<Vec<StewardshipGoalSnapshot>> {
-        let goals = self
-            .stewardship_store
-            .list_goals(state.as_deref(), limit)
-            .await?;
-        goals
-            .into_iter()
-            .map(build_stewardship_goal_snapshot)
-            .collect()
+        self.runtime_architecture
+            .list_stewardship_goals(state, limit)
+            .await
     }
 
     pub async fn get_stewardship_goal(
         &self,
         goal_id: &str,
     ) -> Result<Option<StewardshipGoalSnapshot>> {
-        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
-        self.stewardship_store
-            .get_goal(&goal_id)
-            .await?
-            .map(build_stewardship_goal_snapshot)
-            .transpose()
+        self.runtime_architecture
+            .get_stewardship_goal(goal_id)
+            .await
     }
 
     pub async fn close_stewardship_goal(
@@ -1776,179 +1729,25 @@ where
         goal_id: &str,
         reason: String,
     ) -> Result<Option<StewardshipGoalSnapshot>> {
-        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
-        let Some(mut goal) = self.stewardship_store.get_goal(&goal_id).await? else {
-            return Ok(None);
-        };
-        goal.close(reason, OffsetDateTime::now_utc());
-        build_stewardship_goal_snapshot(self.stewardship_store.upsert_goal(goal).await?).map(Some)
+        self.runtime_architecture
+            .close_stewardship_goal(goal_id, reason)
+            .await
     }
 
     pub async fn create_follow_up(
         &self,
         request: CreateFollowUpRequest,
     ) -> Result<FollowUpTaskSnapshot> {
-        let goal_id = StewardshipGoalId(Uuid::parse_str(&request.goal_id)?);
-        let Some(goal) = self.stewardship_store.get_goal(&goal_id).await? else {
-            return Err(anyhow!("stewardship goal not found"));
-        };
-        if goal.state.as_str() != "ACTIVE" {
-            return Err(anyhow!("stewardship goal is not active"));
-        }
-        let session_id = SessionId(Uuid::parse_str(&request.session_id)?);
-        if self
-            .runtime_architecture
-            .get_session_record(&session_id)
-            .await?
-            .is_none()
-        {
-            return Err(anyhow!("session not found"));
-        }
-        let now = OffsetDateTime::now_utc();
-        let follow_up = FollowUpTask::new(
-            FollowUpTaskId(Uuid::new_v4()),
-            goal_id,
-            session_id,
-            request.action_summary,
-            now,
-        );
-        follow_up.validate()?;
-        let follow_up = self.stewardship_store.upsert_follow_up(follow_up).await?;
-        self.record_goal_memory_link_idempotent(
-            follow_up.goal_id.clone(),
-            GoalMemoryLinkKind::FollowUpTask,
-            follow_up.follow_up_task_id.0,
-            format!(
-                "Follow-up task {} created for session {}",
-                follow_up.follow_up_task_id.0, follow_up.session_id.0
-            ),
-            format!("FOLLOW_UP_TASK:{}", follow_up.follow_up_task_id.0),
-            80,
-        )
-        .await?;
-        build_follow_up_snapshot(follow_up)
+        self.runtime_architecture.create_follow_up(request).await
     }
 
     pub async fn create_schedule_intent(
         &self,
         request: CreateScheduleIntentRequest,
     ) -> Result<ScheduleIntentSnapshot> {
-        let now = OffsetDateTime::now_utc();
-        let workspace_id = if request.workspace_id.trim().is_empty() {
-            build_bootstrap_workspace().0
-        } else {
-            request.workspace_id.clone()
-        };
-        let guard_verdict = self
-            .prompt_guard
-            .evaluate_prompt(PromptGuardRequest {
-                workspace_id: workspace_id.clone(),
-                session_id: None,
-                task_id: None,
-                source_kind: PromptGuardSourceKind::ScheduleIntent,
-                source_text: request.natural_language.clone(),
-            })
-            .await?;
-        let parsed = parse_schedule_intent_text(&request.natural_language, now);
-        let goal_id = request
-            .goal_id
-            .as_deref()
-            .filter(|value| !value.trim().is_empty())
-            .map(Uuid::parse_str)
-            .transpose()?
-            .map(StewardshipGoalId);
-        let goal_proposal = if goal_id.is_none() {
-            format!("Create goal for schedule intent: {}", parsed.action_summary)
-        } else {
-            String::new()
-        };
-        if let Some(goal_id) = &goal_id {
-            let Some(goal) = self.stewardship_store.get_goal(goal_id).await? else {
-                return Err(anyhow!("stewardship goal not found"));
-            };
-            if goal.state.as_str() != "ACTIVE" {
-                return Err(anyhow!("stewardship goal is not active"));
-            }
-        }
-        if let Some(channel_id) = request.target_channel_id.as_deref() {
-            if !channel_id.trim().is_empty()
-                && self
-                    .gateway_binding_store
-                    .get_channel_by_adapter_id(channel_id)
-                    .await?
-                    .is_none()
-            {
-                return Err(anyhow!("target channel not found"));
-            }
-        }
-        let required_autonomy_level = AutonomyLevel::from_str(&request.required_autonomy_level)?;
-        let workspace_level = self
-            .autonomy_store
-            .get_workspace_autonomy_level(&workspace_id)
-            .await?;
-        let mut intent = ScheduleIntent::new(
-            ScheduleIntentId(Uuid::new_v4()),
-            workspace_id,
-            goal_id.clone(),
-            goal_proposal,
-            parsed.action_summary,
-            parsed.recurrence,
-            parsed.timezone,
-            parsed.next_due_at,
-            ScheduleIntentTargetAction::DraftReport,
-            request
-                .target_channel_id
-                .filter(|value| !value.trim().is_empty()),
-            request.allowed_tools,
-            required_autonomy_level.clone(),
-            request.natural_language,
-            guard_verdict.outcome.as_str(),
-            now,
-        );
-        intent.review_note = parsed.review_note;
-        if guard_verdict.outcome != PromptGuardVerdictOutcome::Allow {
-            intent.block(
-                format!(
-                    "prompt guard {}: {}",
-                    guard_verdict.outcome.as_str(),
-                    guard_verdict.detail
-                ),
-                now,
-            );
-        } else if parsed.state == "CLARIFICATION_NEEDED" {
-            intent.require_clarification(parsed.ambiguous_reason, now);
-        } else if goal_id.is_none() {
-            intent.require_review("schedule intent requires explicit goal confirmation", now);
-        } else if autonomy_rank(&required_autonomy_level) > autonomy_rank(&workspace_level) {
-            intent.require_review(
-                format!(
-                    "required autonomy {} exceeds workspace autonomy {}",
-                    required_autonomy_level.as_str(),
-                    workspace_level.as_str()
-                ),
-                now,
-            );
-        }
-        let persisted = self
-            .stewardship_store
-            .upsert_schedule_intent(intent)
-            .await?;
-        if let Some(goal_id) = persisted.goal_id.clone() {
-            self.record_goal_memory_link_idempotent(
-                goal_id,
-                GoalMemoryLinkKind::ScheduleIntent,
-                persisted.schedule_intent_id.0,
-                format!(
-                    "Schedule intent {} created with {}",
-                    persisted.schedule_intent_id.0,
-                    persisted.recurrence.summary()
-                ),
-                format!("SCHEDULE_INTENT:{}", persisted.schedule_intent_id.0),
-                80,
-            )
-            .await?;
-        }
-        build_schedule_intent_snapshot(persisted)
+        self.runtime_architecture
+            .create_schedule_intent(request)
+            .await
     }
 
     pub async fn list_schedule_intents(
@@ -1957,40 +1756,34 @@ where
         state: Option<String>,
         limit: usize,
     ) -> Result<Vec<ScheduleIntentSnapshot>> {
-        let intents = self
-            .stewardship_store
-            .list_schedule_intents(workspace_id, state.as_deref(), limit)
-            .await?;
-        intents
-            .into_iter()
-            .map(build_schedule_intent_snapshot)
-            .collect()
+        self.runtime_architecture
+            .list_schedule_intents(workspace_id, state, limit)
+            .await
     }
 
     pub async fn get_schedule_intent(
         &self,
         schedule_intent_id: &str,
     ) -> Result<Option<ScheduleIntentSnapshot>> {
-        let schedule_intent_id = ScheduleIntentId(Uuid::parse_str(schedule_intent_id)?);
-        self.stewardship_store
-            .get_schedule_intent(&schedule_intent_id)
-            .await?
-            .map(build_schedule_intent_snapshot)
-            .transpose()
+        self.runtime_architecture
+            .get_schedule_intent(schedule_intent_id)
+            .await
     }
 
     pub async fn preview_schedule(
         &self,
         request: PreviewScheduleRequest,
     ) -> Result<Option<ScheduleRunPreviewSnapshot>> {
-        preview_schedule_snapshot(&self.stewardship_store, request).await
+        self.runtime_architecture.preview_schedule(request).await
     }
 
     pub async fn list_upcoming_schedules(
         &self,
         request: ListUpcomingSchedulesRequest,
     ) -> Result<Vec<ScheduleRunPreviewSnapshot>> {
-        list_upcoming_schedule_snapshots(&self.stewardship_store, request).await
+        self.runtime_architecture
+            .list_upcoming_schedules(request)
+            .await
     }
 
     pub async fn cancel_schedule_intent(
@@ -1998,21 +1791,9 @@ where
         schedule_intent_id: &str,
         reason: String,
     ) -> Result<Option<ScheduleIntentSnapshot>> {
-        let schedule_intent_id = ScheduleIntentId(Uuid::parse_str(schedule_intent_id)?);
-        let Some(mut intent) = self
-            .stewardship_store
-            .get_schedule_intent(&schedule_intent_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        intent.cancel(reason, OffsetDateTime::now_utc());
-        build_schedule_intent_snapshot(
-            self.stewardship_store
-                .upsert_schedule_intent(intent)
-                .await?,
-        )
-        .map(Some)
+        self.runtime_architecture
+            .cancel_schedule_intent(schedule_intent_id, reason)
+            .await
     }
 
     pub async fn approve_schedule_intent(
@@ -2020,28 +1801,17 @@ where
         schedule_intent_id: &str,
         note: String,
     ) -> Result<Option<ScheduleIntentSnapshot>> {
-        let schedule_intent_id = ScheduleIntentId(Uuid::parse_str(schedule_intent_id)?);
-        let Some(mut intent) = self
-            .stewardship_store
-            .get_schedule_intent(&schedule_intent_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        intent.approve(note, OffsetDateTime::now_utc());
-        build_schedule_intent_snapshot(
-            self.stewardship_store
-                .upsert_schedule_intent(intent)
-                .await?,
-        )
-        .map(Some)
+        self.runtime_architecture
+            .approve_schedule_intent(schedule_intent_id, note)
+            .await
     }
 
     pub async fn reject_schedule_intent(
         &self,
         request: RejectScheduleIntentRequest,
     ) -> Result<Option<ScheduleIntentSnapshot>> {
-        reject_schedule_intent_snapshot(&self.stewardship_store, request, OffsetDateTime::now_utc())
+        self.runtime_architecture
+            .reject_schedule_intent(request)
             .await
     }
 
@@ -2049,105 +1819,9 @@ where
         &self,
         request: ActivateScheduleIntentRequest,
     ) -> Result<ActivateScheduleIntentResult> {
-        let schedule_intent_id = ScheduleIntentId(Uuid::parse_str(&request.schedule_intent_id)?);
-        let Some(intent) = self
-            .stewardship_store
-            .get_schedule_intent(&schedule_intent_id)
-            .await?
-        else {
-            return Err(anyhow!("schedule intent not found"));
-        };
-        if intent.state != ScheduleIntentState::Approved {
-            return Err(anyhow!("schedule intent is not approved"));
-        }
-        if intent.review_state.as_str() != "APPROVED" {
-            return Err(anyhow!("schedule intent review is not approved"));
-        }
-        let Some(goal_id) = intent.goal_id.clone() else {
-            return Err(anyhow!("approved schedule intent requires goal id"));
-        };
-        let Some(goal) = self.stewardship_store.get_goal(&goal_id).await? else {
-            return Err(anyhow!("stewardship goal not found"));
-        };
-        if goal.state.as_str() != "ACTIVE" {
-            return Err(anyhow!("stewardship goal is not active"));
-        }
-
-        let existing = self
-            .stewardship_store
-            .list_watch_triggers_for_goal(&goal_id, 100)
-            .await?
-            .into_iter()
-            .find(|trigger| {
-                trigger.origin_schedule_intent_id.as_ref() == Some(&schedule_intent_id)
-                    && trigger.is_recurring()
-                    && trigger.state != WatchTriggerState::Canceled
-            });
-        if let Some(trigger) = existing {
-            return Ok(ActivateScheduleIntentResult {
-                schedule_intent: build_schedule_intent_snapshot_with_trigger_state(intent, true)?,
-                follow_up_task_id: trigger.follow_up_task_id.0.to_string(),
-                watch_trigger_id: trigger.watch_trigger_id.0.to_string(),
-                created: false,
-            });
-        }
-
-        let session = self.create_session_record().await?;
-        let now = OffsetDateTime::now_utc();
-        let follow_up = self
-            .stewardship_store
-            .upsert_follow_up(FollowUpTask::new(
-                FollowUpTaskId(Uuid::new_v4()),
-                goal_id.clone(),
-                session.session_id,
-                intent.action_summary.clone(),
-                now,
-            ))
-            .await?;
-        let trigger = self
-            .stewardship_store
-            .upsert_watch_trigger(WatchTrigger::recurring_time_due(
-                Uuid::new_v4(),
-                goal_id.clone(),
-                follow_up.follow_up_task_id.clone(),
-                schedule_intent_id.clone(),
-                intent.recurrence.clone(),
-                intent.timezone.clone(),
-                intent.next_due_at,
-                now,
-            ))
-            .await?;
-        self.record_goal_memory_link_idempotent(
-            goal_id.clone(),
-            GoalMemoryLinkKind::ScheduleIntent,
-            schedule_intent_id.0,
-            format!(
-                "Schedule intent {} activated by operator: {}",
-                schedule_intent_id.0, request.operator_note
-            ),
-            format!("SCHEDULE_INTENT:{}", schedule_intent_id.0),
-            90,
-        )
-        .await?;
-        self.record_goal_memory_link_idempotent(
-            goal_id,
-            GoalMemoryLinkKind::WatchTrigger,
-            trigger.watch_trigger_id.0,
-            format!(
-                "Recurring watch trigger {} created from schedule intent {}",
-                trigger.watch_trigger_id.0, schedule_intent_id.0
-            ),
-            format!("WATCH_TRIGGER:{}", trigger.watch_trigger_id.0),
-            90,
-        )
-        .await?;
-
-        Ok(ActivateScheduleIntentResult {
-            schedule_intent: build_schedule_intent_snapshot_with_trigger_state(intent, true)?,
-            follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
-            watch_trigger_id: trigger.watch_trigger_id.0.to_string(),
-            created: true,
-        })
+        self.runtime_architecture
+            .activate_schedule_intent(request)
+            .await
     }
 
     pub async fn set_workspace_autonomy_level(
@@ -2155,76 +1829,27 @@ where
         workspace_id: &str,
         level: &str,
     ) -> Result<AutonomyLevelSnapshot> {
-        let level = AutonomyLevel::from_str(level)?;
-        let persisted = self
-            .autonomy_store
-            .set_workspace_autonomy_level(workspace_id, level.clone())
-            .await?;
-        let audit = AutonomyAuditEvent::new(
-            Uuid::new_v4(),
-            workspace_id,
-            AutonomyAuditEventKind::LevelSet,
-            None,
-            None,
-            format!("workspace={workspace_id}; level={}", persisted.as_str()),
-            OffsetDateTime::now_utc(),
-        );
-        self.autonomy_store
-            .record_autonomy_audit_event(audit)
-            .await?;
-        Ok(build_level_snapshot(workspace_id, persisted))
+        self.runtime_architecture
+            .set_workspace_autonomy_level(workspace_id, level)
+            .await
     }
 
     pub async fn get_workspace_autonomy_level(
         &self,
         workspace_id: &str,
     ) -> Result<AutonomyLevelSnapshot> {
-        let level = self
-            .autonomy_store
+        self.runtime_architecture
             .get_workspace_autonomy_level(workspace_id)
-            .await?;
-        Ok(build_level_snapshot(workspace_id, level))
+            .await
     }
 
     pub async fn grant_delegation_scope(
         &self,
         request: GrantDelegationScopeRequest,
     ) -> Result<DelegationScopeSnapshot> {
-        let goal_id = StewardshipGoalId(Uuid::parse_str(&request.goal_id)?);
-        let allowed_actions = request
-            .allowed_actions
-            .iter()
-            .map(|action| AutonomyActionKind::from_str(action))
-            .collect::<Result<Vec<_>>>()?;
-        let scope = DelegationScope::new(
-            DelegationScopeId(Uuid::new_v4()),
-            request.workspace_id.clone(),
-            goal_id,
-            AutonomyLevel::from_str(&request.autonomy_level)?,
-            allowed_actions,
-            request.allowed_tools,
-            request.allowed_channels,
-            request.starts_at,
-            request.expires_at,
-            request.grant_reason,
-        );
-        let persisted = self.autonomy_store.upsert_delegation_scope(scope).await?;
-        let audit = AutonomyAuditEvent::new(
-            Uuid::new_v4(),
-            persisted.workspace_id.clone(),
-            AutonomyAuditEventKind::DelegationGranted,
-            Some(persisted.delegation_scope_id.clone()),
-            None,
-            format!(
-                "workspace={}; goal={}; grant_reason={}",
-                persisted.workspace_id, persisted.goal_id.0, persisted.grant_reason
-            ),
-            OffsetDateTime::now_utc(),
-        );
-        self.autonomy_store
-            .record_autonomy_audit_event(audit)
-            .await?;
-        build_delegation_scope_snapshot(persisted)
+        self.runtime_architecture
+            .grant_delegation_scope(request)
+            .await
     }
 
     pub async fn revoke_delegation_scope(
@@ -2232,28 +1857,9 @@ where
         scope_id: &str,
         reason: String,
     ) -> Result<Option<DelegationScopeSnapshot>> {
-        let scope_id = DelegationScopeId(Uuid::parse_str(scope_id)?);
-        let Some(mut scope) = self.autonomy_store.get_delegation_scope(&scope_id).await? else {
-            return Ok(None);
-        };
-        scope.revoke(reason, OffsetDateTime::now_utc());
-        let persisted = self.autonomy_store.upsert_delegation_scope(scope).await?;
-        let audit = AutonomyAuditEvent::new(
-            Uuid::new_v4(),
-            persisted.workspace_id.clone(),
-            AutonomyAuditEventKind::DelegationRevoked,
-            Some(persisted.delegation_scope_id.clone()),
-            None,
-            format!(
-                "workspace={}; goal={}; revoke_reason={}",
-                persisted.workspace_id, persisted.goal_id.0, persisted.revoke_reason
-            ),
-            OffsetDateTime::now_utc(),
-        );
-        self.autonomy_store
-            .record_autonomy_audit_event(audit)
-            .await?;
-        build_delegation_scope_snapshot(persisted).map(Some)
+        self.runtime_architecture
+            .revoke_delegation_scope(scope_id, reason)
+            .await
     }
 
     pub async fn list_delegation_scopes(
@@ -2262,155 +1868,16 @@ where
         state: Option<String>,
         limit: usize,
     ) -> Result<Vec<DelegationScopeSnapshot>> {
-        let scopes = self
-            .autonomy_store
-            .list_delegation_scopes(workspace_id, state.as_deref(), limit)
-            .await?;
-        scopes
-            .into_iter()
-            .map(build_delegation_scope_snapshot)
-            .collect()
+        self.runtime_architecture
+            .list_delegation_scopes(workspace_id, state, limit)
+            .await
     }
 
     pub async fn decide_autonomy(
         &self,
         request: AutonomyDecisionRequest,
     ) -> Result<AutonomyDecisionSnapshot> {
-        let now = OffsetDateTime::now_utc();
-        let action_kind = AutonomyActionKind::from_str(&request.action_kind)?;
-        let level = self
-            .autonomy_store
-            .get_workspace_autonomy_level(&request.workspace_id)
-            .await?;
-        let scopes = if let Some(goal_id) = &request.goal_id {
-            self.autonomy_store
-                .list_active_delegations_for_goal(
-                    &StewardshipGoalId(Uuid::parse_str(goal_id)?),
-                    now,
-                )
-                .await?
-        } else {
-            Vec::new()
-        };
-
-        let matching_scope = scopes.iter().find(|scope| {
-            scope.covers_action(
-                &action_kind,
-                request.channel_adapter_id.as_deref(),
-                request.tool_name.as_deref(),
-                now,
-            )
-        });
-        let decision = match level {
-            AutonomyLevel::ObserveOnly => {
-                AutonomyDecision::blocked(action_kind, "workspace autonomy is OBSERVE_ONLY", now)
-            }
-            AutonomyLevel::DraftOnly => {
-                if action_kind == AutonomyActionKind::DraftResponse {
-                    AutonomyDecision::draft_only(action_kind, "draft generation only", now)
-                } else {
-                    AutonomyDecision::blocked(action_kind, "workspace autonomy is DRAFT_ONLY", now)
-                }
-            }
-            AutonomyLevel::AskBeforeAction => AutonomyDecision::requires_approval(
-                action_kind,
-                "workspace autonomy requires approval before action",
-                now,
-            ),
-            AutonomyLevel::ScopedAutoAction => {
-                if matching_scope.is_some() {
-                    if action_kind == AutonomyActionKind::ToolExecution {
-                        let Some(tool_name) = request.tool_name.as_deref() else {
-                            return build_decision_snapshot(AutonomyDecision::blocked(
-                                action_kind,
-                                "autonomous tool execution requires tool name evidence",
-                                now,
-                            ));
-                        };
-                        let policy_decision = self
-                            .policy_evaluator
-                            .evaluate_tool_request(ToolPolicyRequest::for_tool(
-                                request.workspace_id.clone(),
-                                request.session_id.as_deref().unwrap_or("autonomy"),
-                                "autonomy",
-                                tool_name,
-                                1,
-                            ))
-                            .await?;
-                        match policy_decision.outcome {
-                            PolicyDecisionOutcome::Allow => AutonomyDecision::allowed(
-                                action_kind,
-                                "active delegation scope matched and tool policy allowed",
-                                now,
-                            ),
-                            PolicyDecisionOutcome::RequireApproval => {
-                                AutonomyDecision::requires_approval(
-                                    action_kind,
-                                    format!(
-                                        "tool policy requires approval: {}",
-                                        policy_decision.reason
-                                    ),
-                                    now,
-                                )
-                            }
-                            PolicyDecisionOutcome::Deny => AutonomyDecision::blocked(
-                                action_kind,
-                                format!("tool policy denied action: {}", policy_decision.reason),
-                                now,
-                            ),
-                        }
-                    } else {
-                        AutonomyDecision::allowed(
-                            action_kind,
-                            "active delegation scope matched",
-                            now,
-                        )
-                    }
-                } else {
-                    AutonomyDecision::blocked(
-                        action_kind,
-                        "no active matching delegation scope; delegation may be missing, revoked, or expired",
-                        now,
-                    )
-                }
-            }
-        };
-
-        let event_kind = match decision.kind {
-            AutonomyDecisionKind::Allowed | AutonomyDecisionKind::DraftOnly => {
-                AutonomyAuditEventKind::DecisionRecorded
-            }
-            AutonomyDecisionKind::RequiresApproval => AutonomyAuditEventKind::ApprovalEscalated,
-            AutonomyDecisionKind::Blocked => AutonomyAuditEventKind::ActionBlocked,
-        };
-        let audit = AutonomyAuditEvent::new(
-            Uuid::new_v4(),
-            request.workspace_id.clone(),
-            event_kind,
-            matching_scope.map(|scope| scope.delegation_scope_id.clone()),
-            Some(decision.clone()),
-            format!(
-                "workspace={}; goal={}; session={}; channel={}; tool={}; delegation_scope={}; request_reason={}",
-                request.workspace_id,
-                request.goal_id.as_deref().unwrap_or(""),
-                request.session_id.as_deref().unwrap_or(""),
-                request.channel_adapter_id.as_deref().unwrap_or(""),
-                request.tool_name.as_deref().unwrap_or(""),
-                matching_scope
-                    .map(|scope| scope.delegation_scope_id.0.to_string())
-                    .unwrap_or_default(),
-                request.reason
-            ),
-            now,
-        );
-        if let Err(error) = self.autonomy_store.record_autonomy_audit_event(audit).await {
-            return build_decision_snapshot(AutonomyDecision::blocked(
-                decision.action_kind,
-                format!("autonomy audit write failed: {error}"),
-                now,
-            ));
-        }
-        build_decision_snapshot(decision)
+        self.runtime_architecture.decide_autonomy(request).await
     }
 
     pub async fn list_autonomy_audit_events(
@@ -2418,11 +1885,9 @@ where
         workspace_id: &str,
         limit: usize,
     ) -> Result<Vec<AutonomyAuditEventSnapshot>> {
-        let events = self
-            .autonomy_store
+        self.runtime_architecture
             .list_autonomy_audit_events(workspace_id, limit)
-            .await?;
-        events.into_iter().map(build_audit_event_snapshot).collect()
+            .await
     }
 
     pub async fn list_follow_ups_for_goal(
@@ -2430,27 +1895,18 @@ where
         goal_id: &str,
         limit: usize,
     ) -> Result<Vec<FollowUpTaskSnapshot>> {
-        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
-        let follow_ups = self
-            .stewardship_store
-            .list_follow_ups_for_goal(&goal_id, limit)
-            .await?;
-        follow_ups
-            .into_iter()
-            .map(build_follow_up_snapshot)
-            .collect()
+        self.runtime_architecture
+            .list_follow_ups_for_goal(goal_id, limit)
+            .await
     }
 
     pub async fn get_follow_up(
         &self,
         follow_up_task_id: &str,
     ) -> Result<Option<FollowUpTaskSnapshot>> {
-        let follow_up_task_id = FollowUpTaskId(Uuid::parse_str(follow_up_task_id)?);
-        self.stewardship_store
-            .get_follow_up(&follow_up_task_id)
-            .await?
-            .map(build_follow_up_snapshot)
-            .transpose()
+        self.runtime_architecture
+            .get_follow_up(follow_up_task_id)
+            .await
     }
 
     pub async fn cancel_follow_up(
@@ -2458,105 +1914,24 @@ where
         follow_up_task_id: &str,
         reason: String,
     ) -> Result<FollowUpTaskSnapshot> {
-        let follow_up_task_id = FollowUpTaskId(Uuid::parse_str(follow_up_task_id)?);
-        let Some(mut follow_up) = self
-            .stewardship_store
-            .get_follow_up(&follow_up_task_id)
-            .await?
-        else {
-            return Err(anyhow!("follow-up task not found"));
-        };
-        let now = OffsetDateTime::now_utc();
-        follow_up.cancel(reason.clone(), now);
-        let triggers = self
-            .stewardship_store
-            .list_watch_triggers_for_goal(&follow_up.goal_id, 100)
-            .await?;
-        for mut trigger in triggers.into_iter().filter(|trigger| {
-            trigger.follow_up_task_id == follow_up_task_id
-                && trigger.state == WatchTriggerState::Active
-        }) {
-            trigger.cancel(reason.clone(), now);
-            self.stewardship_store.upsert_watch_trigger(trigger).await?;
-        }
-        build_follow_up_snapshot(self.stewardship_store.upsert_follow_up(follow_up).await?)
+        self.runtime_architecture
+            .cancel_follow_up(follow_up_task_id, reason)
+            .await
     }
 
     pub async fn explain_follow_up(&self, follow_up_task_id: &str) -> Result<String> {
-        let follow_up_task_id = FollowUpTaskId(Uuid::parse_str(follow_up_task_id)?);
-        let Some(follow_up) = self
-            .stewardship_store
-            .get_follow_up(&follow_up_task_id)
-            .await?
-        else {
-            return Err(anyhow!("follow-up task not found"));
-        };
-        let Some(goal) = self.stewardship_store.get_goal(&follow_up.goal_id).await? else {
-            return Err(anyhow!("stewardship goal not found"));
-        };
-        Ok(format!(
-            "Goal: {}. Success criteria: {}. Stewardship scope: {}. Follow-up: {}. State: {}.",
-            goal.title,
-            goal.success_criteria,
-            goal.stewardship_scope,
-            follow_up.action_summary,
-            follow_up.state.as_str()
-        ))
+        self.runtime_architecture
+            .explain_follow_up(follow_up_task_id)
+            .await
     }
 
     pub async fn create_watch_trigger(
         &self,
         request: CreateWatchTriggerRequest,
     ) -> Result<WatchTriggerSnapshot> {
-        let goal_id = StewardshipGoalId(Uuid::parse_str(&request.goal_id)?);
-        if self.stewardship_store.get_goal(&goal_id).await?.is_none() {
-            return Err(anyhow!("stewardship goal not found"));
-        }
-        let follow_up_task_id = FollowUpTaskId(Uuid::parse_str(&request.follow_up_task_id)?);
-        let Some(follow_up) = self
-            .stewardship_store
-            .get_follow_up(&follow_up_task_id)
-            .await?
-        else {
-            return Err(anyhow!("follow-up task not found"));
-        };
-        if follow_up.goal_id != goal_id {
-            return Err(anyhow!("follow-up does not belong to stewardship goal"));
-        }
-        let now = OffsetDateTime::now_utc();
-        let trigger = WatchTrigger {
-            watch_trigger_id: WatchTriggerId(Uuid::new_v4()),
-            goal_id,
-            follow_up_task_id,
-            kind: parse_watch_trigger_kind_value(&request.kind)?,
-            state: WatchTriggerState::Active,
-            due_at: request.due_at,
-            origin_schedule_intent_id: None,
-            recurrence: None,
-            timezone: String::new(),
-            next_due_at: None,
-            last_fired_at: None,
-            run_count: 0,
-            failure_count: 0,
-            scheduler_gate_policy: SchedulerGatePolicy::Normal,
-            scheduler_gate_reason: None,
-            pause_reason: String::new(),
-            degraded_reason: String::new(),
-            channel_adapter_id: request.channel_adapter_id.unwrap_or_default(),
-            external_thread_id: request.external_thread_id.unwrap_or_default(),
-            task_id: request
-                .task_id
-                .as_deref()
-                .map(Uuid::parse_str)
-                .transpose()?
-                .map(TaskId),
-            fire_reason: String::new(),
-            cancel_reason: String::new(),
-            created_at: now,
-            updated_at: now,
-        };
-        trigger.validate()?;
-        build_watch_trigger_snapshot(self.stewardship_store.upsert_watch_trigger(trigger).await?)
+        self.runtime_architecture
+            .create_watch_trigger(request)
+            .await
     }
 
     pub async fn list_watch_triggers_for_goal(
@@ -2564,123 +1939,45 @@ where
         goal_id: &str,
         limit: usize,
     ) -> Result<Vec<WatchTriggerSnapshot>> {
-        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
-        let triggers = self
-            .stewardship_store
-            .list_watch_triggers_for_goal(&goal_id, limit)
-            .await?;
-        triggers
-            .into_iter()
-            .map(build_watch_trigger_snapshot)
-            .collect()
+        self.runtime_architecture
+            .list_watch_triggers_for_goal(goal_id, limit)
+            .await
     }
 
     pub async fn get_watch_trigger(
         &self,
         watch_trigger_id: &str,
     ) -> Result<Option<WatchTriggerSnapshot>> {
-        let watch_trigger_id = WatchTriggerId(Uuid::parse_str(watch_trigger_id)?);
-        self.stewardship_store
-            .get_watch_trigger(&watch_trigger_id)
-            .await?
-            .map(build_watch_trigger_snapshot)
-            .transpose()
+        self.runtime_architecture
+            .get_watch_trigger(watch_trigger_id)
+            .await
     }
 
     pub async fn pause_recurring_trigger(
         &self,
         request: PauseRecurringTriggerRequest,
     ) -> Result<Option<WatchTriggerSnapshot>> {
-        let watch_trigger_id = WatchTriggerId(Uuid::parse_str(&request.watch_trigger_id)?);
-        let Some(mut trigger) = self
-            .stewardship_store
-            .get_watch_trigger(&watch_trigger_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        if !trigger.is_recurring() {
-            return Err(anyhow!("watch trigger is not recurring"));
-        }
-        trigger.pause(request.reason.clone(), OffsetDateTime::now_utc());
-        let trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
-        self.record_goal_memory_link_idempotent(
-            trigger.goal_id.clone(),
-            GoalMemoryLinkKind::WatchTrigger,
-            trigger.watch_trigger_id.0,
-            format!(
-                "Recurring watch trigger {} paused: {}",
-                trigger.watch_trigger_id.0, request.reason
-            ),
-            format!("WATCH_TRIGGER_PAUSE:{}", trigger.watch_trigger_id.0),
-            85,
-        )
-        .await?;
-        build_watch_trigger_snapshot(trigger).map(Some)
+        self.runtime_architecture
+            .pause_recurring_trigger(request)
+            .await
     }
 
     pub async fn resume_recurring_trigger(
         &self,
         request: ResumeRecurringTriggerRequest,
     ) -> Result<Option<WatchTriggerSnapshot>> {
-        let watch_trigger_id = WatchTriggerId(Uuid::parse_str(&request.watch_trigger_id)?);
-        let Some(mut trigger) = self
-            .stewardship_store
-            .get_watch_trigger(&watch_trigger_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        if !trigger.is_recurring() {
-            return Err(anyhow!("watch trigger is not recurring"));
-        }
-        trigger.resume(OffsetDateTime::now_utc());
-        let trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
-        self.record_goal_memory_link_idempotent(
-            trigger.goal_id.clone(),
-            GoalMemoryLinkKind::WatchTrigger,
-            trigger.watch_trigger_id.0,
-            format!(
-                "Recurring watch trigger {} resumed: {}",
-                trigger.watch_trigger_id.0, request.reason
-            ),
-            format!("WATCH_TRIGGER_RESUME:{}", trigger.watch_trigger_id.0),
-            85,
-        )
-        .await?;
-        build_watch_trigger_snapshot(trigger).map(Some)
+        self.runtime_architecture
+            .resume_recurring_trigger(request)
+            .await
     }
 
     pub async fn cancel_recurring_trigger(
         &self,
         request: CancelRecurringTriggerRequest,
     ) -> Result<Option<WatchTriggerSnapshot>> {
-        let watch_trigger_id = WatchTriggerId(Uuid::parse_str(&request.watch_trigger_id)?);
-        let Some(mut trigger) = self
-            .stewardship_store
-            .get_watch_trigger(&watch_trigger_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        if !trigger.is_recurring() {
-            return Err(anyhow!("watch trigger is not recurring"));
-        }
-        trigger.cancel(request.reason.clone(), OffsetDateTime::now_utc());
-        let trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
-        self.record_goal_memory_link_idempotent(
-            trigger.goal_id.clone(),
-            GoalMemoryLinkKind::WatchTrigger,
-            trigger.watch_trigger_id.0,
-            format!(
-                "Recurring watch trigger {} canceled: {}",
-                trigger.watch_trigger_id.0, request.reason
-            ),
-            format!("WATCH_TRIGGER_CANCEL:{}", trigger.watch_trigger_id.0),
-            85,
-        )
-        .await?;
-        build_watch_trigger_snapshot(trigger).map(Some)
+        self.runtime_architecture
+            .cancel_recurring_trigger(request)
+            .await
     }
 
     pub async fn evaluate_follow_up_triggers(
@@ -2688,233 +1985,18 @@ where
         now: OffsetDateTime,
         limit: usize,
     ) -> Result<FollowUpSchedulerTickResult> {
-        let triggers = self
-            .stewardship_store
-            .list_active_watch_triggers_due_before(now, limit)
-            .await?;
-        let mut fired_trigger_count = 0;
-        let mut ready_follow_up_count = 0;
-        let mut rescheduled_trigger_count = 0;
-        let mut skipped_trigger_count = 0;
-        let mut gated_trigger_count = 0;
-        let mut degraded_trigger_count = 0;
-        for mut trigger in triggers {
-            if trigger.kind != WatchTriggerKind::Time || trigger.due_at.is_none_or(|due| due > now)
-            {
-                continue;
-            }
-            if trigger.is_recurring() {
-                match trigger.scheduler_gate_policy {
-                    SchedulerGatePolicy::Paused => {
-                        trigger.mark_gate_delayed(
-                            SchedulerGatePolicy::Paused,
-                            trigger
-                                .scheduler_gate_reason
-                                .clone()
-                                .unwrap_or(SchedulerGateReason::UserDisabled),
-                            "scheduler gate paused recurring trigger",
-                            now,
-                        );
-                        let trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
-                        self.record_goal_memory_link_idempotent(
-                            trigger.goal_id.clone(),
-                            GoalMemoryLinkKind::WatchTrigger,
-                            trigger.watch_trigger_id.0,
-                            format!(
-                                "Recurring watch trigger {} skipped by scheduler gate PAUSED",
-                                trigger.watch_trigger_id.0
-                            ),
-                            format!(
-                                "WATCH_TRIGGER_GATE:{}:{}:{}",
-                                trigger.watch_trigger_id.0,
-                                trigger.scheduler_gate_policy.as_str(),
-                                format_rfc3339(trigger.updated_at)?
-                            ),
-                            80,
-                        )
-                        .await?;
-                        skipped_trigger_count += 1;
-                        gated_trigger_count += 1;
-                        continue;
-                    }
-                    SchedulerGatePolicy::Throttled => {
-                        let delayed_due = now + Duration::minutes(15);
-                        trigger.due_at = Some(delayed_due);
-                        trigger.next_due_at = Some(delayed_due);
-                        trigger.mark_gate_delayed(
-                            SchedulerGatePolicy::Throttled,
-                            trigger
-                                .scheduler_gate_reason
-                                .clone()
-                                .unwrap_or(SchedulerGateReason::HostPressure),
-                            "scheduler gate throttled recurring trigger",
-                            now,
-                        );
-                        let trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
-                        self.record_goal_memory_link_idempotent(
-                            trigger.goal_id.clone(),
-                            GoalMemoryLinkKind::WatchTrigger,
-                            trigger.watch_trigger_id.0,
-                            format!(
-                                "Recurring watch trigger {} delayed by scheduler gate THROTTLED",
-                                trigger.watch_trigger_id.0
-                            ),
-                            format!(
-                                "WATCH_TRIGGER_GATE:{}:{}:{}",
-                                trigger.watch_trigger_id.0,
-                                trigger.scheduler_gate_policy.as_str(),
-                                format_rfc3339(trigger.updated_at)?
-                            ),
-                            80,
-                        )
-                        .await?;
-                        skipped_trigger_count += 1;
-                        gated_trigger_count += 1;
-                        continue;
-                    }
-                    SchedulerGatePolicy::Aggressive | SchedulerGatePolicy::Normal => {}
-                }
-            }
-            let Some(mut follow_up) = self
-                .stewardship_store
-                .get_follow_up(&trigger.follow_up_task_id)
-                .await?
-            else {
-                continue;
-            };
-            if trigger.is_recurring() {
-                let Some(recurrence) = trigger.recurrence.clone() else {
-                    continue;
-                };
-                let missed_run_policy = match trigger.origin_schedule_intent_id.as_ref() {
-                    Some(intent_id) => self
-                        .stewardship_store
-                        .get_schedule_intent(intent_id)
-                        .await?
-                        .map(|intent| intent.missed_run_policy)
-                        .unwrap_or(ScheduleMissedRunPolicy::RunLatestOnly),
-                    None => ScheduleMissedRunPolicy::RunLatestOnly,
-                };
-                let missed_run_reason = match trigger.due_at {
-                    Some(due_at) => compute_next_due_after(&recurrence, due_at)
-                        .ok()
-                        .filter(|next_after_due| *next_after_due <= now)
-                        .map(|_| {
-                            format!(
-                                "schedule.run.missed policy={} due_at={}",
-                                missed_run_policy.as_str(),
-                                format_rfc3339(due_at).unwrap_or_else(|_| "unknown".to_owned())
-                            )
-                        }),
-                    None => None,
-                };
-                let next_due = match compute_next_due_after(&recurrence, now) {
-                    Ok(next_due) => next_due,
-                    Err(error) => {
-                        trigger.failure_count = trigger.failure_count.saturating_add(1);
-                        trigger.degraded_reason = error.to_string();
-                        let trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
-                        self.record_goal_memory_link_idempotent(
-                            trigger.goal_id.clone(),
-                            GoalMemoryLinkKind::WatchTrigger,
-                            trigger.watch_trigger_id.0,
-                            format!(
-                                "Recurring watch trigger {} degraded: {}",
-                                trigger.watch_trigger_id.0, trigger.degraded_reason
-                            ),
-                            format!(
-                                "WATCH_TRIGGER_DEGRADED:{}:{}",
-                                trigger.watch_trigger_id.0, trigger.failure_count
-                            ),
-                            70,
-                        )
-                        .await?;
-                        degraded_trigger_count += 1;
-                        continue;
-                    }
-                };
-                trigger.mark_recurring_fired("recurring TIME trigger fired", next_due, now);
-                if let Some(missed_run_reason) = missed_run_reason {
-                    trigger.degraded_reason = missed_run_reason;
-                }
-                follow_up.mark_ready("recurring TIME trigger fired", now);
-                rescheduled_trigger_count += 1;
-            } else {
-                trigger.fire("TIME trigger fired", now);
-                follow_up.mark_ready("TIME trigger fired", now);
-            }
-            let persisted_trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
-            let follow_up = self.stewardship_store.upsert_follow_up(follow_up).await?;
-            self.record_goal_memory_link_idempotent(
-                follow_up.goal_id.clone(),
-                GoalMemoryLinkKind::FollowUpTask,
-                follow_up.follow_up_task_id.0,
-                format!(
-                    "Follow-up task {} ready from TIME trigger",
-                    follow_up.follow_up_task_id.0
-                ),
-                format!("FOLLOW_UP_TASK:{}", follow_up.follow_up_task_id.0),
-                85,
-            )
-            .await?;
-            if persisted_trigger.is_recurring() {
-                self.record_goal_memory_link_idempotent(
-                    persisted_trigger.goal_id.clone(),
-                    GoalMemoryLinkKind::WatchTrigger,
-                    persisted_trigger.watch_trigger_id.0,
-                    format!(
-                        "Recurring watch trigger {} fired and rescheduled to {}",
-                        persisted_trigger.watch_trigger_id.0,
-                        persisted_trigger
-                            .next_due_at
-                            .map(format_rfc3339)
-                            .transpose()?
-                            .unwrap_or_default()
-                    ),
-                    format!(
-                        "WATCH_TRIGGER_FIRE:{}:{}",
-                        persisted_trigger.watch_trigger_id.0, persisted_trigger.run_count
-                    ),
-                    85,
-                )
-                .await?;
-                if let Some(next_due_at) = persisted_trigger.next_due_at {
-                    self.record_goal_memory_link_idempotent(
-                        persisted_trigger.goal_id.clone(),
-                        GoalMemoryLinkKind::WatchTrigger,
-                        persisted_trigger.watch_trigger_id.0,
-                        format!(
-                            "Recurring watch trigger {} rescheduled",
-                            persisted_trigger.watch_trigger_id.0
-                        ),
-                        format!(
-                            "WATCH_TRIGGER_RESCHEDULE:{}:{}",
-                            persisted_trigger.watch_trigger_id.0,
-                            format_rfc3339(next_due_at)?
-                        ),
-                        85,
-                    )
-                    .await?;
-                }
-            }
-            fired_trigger_count += 1;
-            ready_follow_up_count += 1;
-        }
-        Ok(FollowUpSchedulerTickResult {
-            fired_trigger_count,
-            ready_follow_up_count,
-            rescheduled_trigger_count,
-            skipped_trigger_count,
-            gated_trigger_count,
-            degraded_trigger_count,
-        })
+        self.runtime_architecture
+            .evaluate_follow_up_triggers(now, limit)
+            .await
     }
 
     pub async fn execute_scheduled_automation_runs(
         &self,
         request: ExecuteScheduledAutomationRunsRequest,
     ) -> Result<ScheduledAutomationTickResult> {
-        execute_due_scheduled_automation_runs(self, request).await
+        self.runtime_architecture
+            .execute_scheduled_automation_runs(self, request)
+            .await
     }
 
     pub async fn list_scheduled_automation_runs_for_goal(
@@ -2931,7 +2013,7 @@ where
             .collect()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code, clippy::too_many_arguments)]
     pub(crate) fn build_scheduled_automation_run(
         &self,
         goal: &StewardshipGoal,
@@ -2951,35 +2033,15 @@ where
         degraded_reason: String,
         now: OffsetDateTime,
     ) -> ScheduledAutomationRun {
-        ScheduledAutomationRun {
-            scheduled_automation_run_id: ScheduledAutomationRunId(Uuid::new_v4()),
-            workspace_id: schedule_intent
-                .map(|intent| intent.workspace_id.clone())
-                .unwrap_or_else(|| build_bootstrap_workspace().0),
-            goal_id: goal.goal_id.clone(),
-            follow_up_task_id: follow_up.follow_up_task_id.clone(),
-            watch_trigger_id: trigger.watch_trigger_id.clone(),
-            origin_schedule_intent_id: trigger.origin_schedule_intent_id.clone(),
-            trigger_run_count: trigger.run_count,
+        crate::stewardship::workflow::schedules::build_scheduled_automation_run(
+            goal,
+            follow_up,
+            trigger,
+            schedule_intent,
             kind,
             state,
-            dedupe_key: dedupe_key.to_owned(),
-            action_summary: schedule_intent
-                .map(|intent| intent.action_summary.clone())
-                .unwrap_or_else(|| follow_up.action_summary.clone()),
-            autonomy_level: schedule_intent
-                .map(|intent| intent.required_autonomy_level.as_str().to_owned())
-                .unwrap_or_else(|| "OBSERVE_ONLY".to_owned()),
-            autonomy_decision_kind: autonomy_decision_kind.to_owned(),
-            scheduler_gate_policy: trigger.scheduler_gate_policy.as_str().to_owned(),
-            scheduler_gate_reason: trigger
-                .scheduler_gate_reason
-                .as_ref()
-                .map(|reason| reason.as_str().to_owned())
-                .unwrap_or_else(|| "UNKNOWN".to_owned()),
-            prompt_guard_verdict: schedule_intent
-                .map(|intent| intent.prompt_guard_verdict.clone())
-                .unwrap_or_else(|| "ALLOW".to_owned()),
+            dedupe_key,
+            autonomy_decision_kind,
             approval_request_id,
             delivery_attempt_id,
             tool_call_id,
@@ -2987,438 +2049,8 @@ where
             audit_event_id,
             blocked_reason,
             degraded_reason,
-            created_at: now,
-            updated_at: now,
-        }
-    }
-
-    pub(crate) async fn record_scheduled_automation_goal_memory_link(
-        &self,
-        run: &ScheduledAutomationRun,
-    ) -> Result<GoalMemoryLinkSnapshot> {
-        self.record_goal_memory_link_idempotent_source_string(
-            run.goal_id.clone(),
-            GoalMemoryLinkKind::ScheduledAutomationRun,
-            run.scheduled_automation_run_id.0.to_string(),
-            format!(
-                "Scheduled automation run {} {} for trigger {} run {}",
-                run.scheduled_automation_run_id.0,
-                run.state.as_str(),
-                run.watch_trigger_id.0,
-                run.trigger_run_count
-            ),
-            format!("SCHEDULED_AUTOMATION_RUN:{}", run.dedupe_key),
-            90,
-        )
-        .await
-    }
-
-    pub(crate) async fn create_scheduled_automation_approval_request(
-        &self,
-        goal: &StewardshipGoal,
-        follow_up: &FollowUpTask,
-        trigger: &WatchTrigger,
-        schedule_intent: Option<&ScheduleIntent>,
-        dedupe_key: &str,
-        now: OffsetDateTime,
-    ) -> Result<String> {
-        let task = self
-            .task_store
-            .create_task(TaskRecord {
-                task_id: TaskId(Uuid::new_v4()),
-                session_id: follow_up.session_id.clone(),
-                workspace_id: schedule_intent
-                    .map(|intent| intent.workspace_id.clone())
-                    .unwrap_or_else(|| build_bootstrap_workspace().0),
-                input_text: format!(
-                    "scheduled automation approval: goal={} follow_up={} trigger={} run={}",
-                    goal.goal_id.0,
-                    follow_up.follow_up_task_id.0,
-                    trigger.watch_trigger_id.0,
-                    trigger.run_count
-                ),
-                lifecycle_state: TaskLifecycleState::WaitingApproval,
-                created_at: now,
-                updated_at: now,
-            })
-            .await?;
-        let requested_action = serde_json::json!({
-            "kind": "scheduled_automation",
-            "dedupe_key": dedupe_key,
-            "goal_id": goal.goal_id.0.to_string(),
-            "follow_up_task_id": follow_up.follow_up_task_id.0.to_string(),
-            "watch_trigger_id": trigger.watch_trigger_id.0.to_string(),
-            "trigger_run_count": trigger.run_count,
-            "schedule_intent_id": schedule_intent
-                .map(|intent| intent.schedule_intent_id.0.to_string())
-                .unwrap_or_default(),
-            "target_action": schedule_intent
-                .map(|intent| intent.target_action.as_str())
-                .unwrap_or("OBSERVE_ONLY"),
-            "target_channel_id": schedule_intent
-                .and_then(|intent| intent.target_channel_id.clone())
-                .unwrap_or_default(),
-            "allowed_tools": schedule_intent
-                .map(|intent| intent.allowed_tools.clone())
-                .unwrap_or_default(),
-        })
-        .to_string();
-        let approval = self
-            .approval_request_store
-            .create_approval_request(ApprovalRequestRecord {
-                approval_request_id: ApprovalRequestId(Uuid::new_v4()),
-                task_id: task.task_id,
-                session_id: follow_up.session_id.clone(),
-                requested_action,
-                reason: "scheduled automation requires operator approval".to_owned(),
-                safety_context: Some(ApprovalSafetyContext {
-                    command: None,
-                    path: None,
-                    workspace_root: Some(self.workspace_root.to_string_lossy().to_string()),
-                    sandbox_profile_name: "scheduled-automation-approval".to_owned(),
-                    estimated_tool_units: 0,
-                    risk_reason: format!(
-                        "kind=scheduled_automation schedule_intent={} scheduler_gate={} prompt_guard={}",
-                        schedule_intent
-                            .map(|intent| intent.schedule_intent_id.0.to_string())
-                            .unwrap_or_default(),
-                        trigger.scheduler_gate_policy.as_str(),
-                        schedule_intent
-                            .map(|intent| intent.prompt_guard_verdict.as_str())
-                            .unwrap_or("ALLOW")
-                    ),
-                    pattern_key: format!("scheduled_automation:{dedupe_key}"),
-                    operator_explanation: format!(
-                        "Scheduled automation for goal {} requires approval before action.",
-                        goal.goal_id.0
-                    ),
-                }),
-                approval_pattern_key: Some(format!("scheduled_automation:{dedupe_key}")),
-                operator_explanation: Some(
-                    "Review the scheduled automation run before any external action.".to_owned(),
-                ),
-                approval_state: ApprovalRequestState::Pending,
-                resolution_note: None,
-                created_at: now,
-                updated_at: now,
-                resolved_at: None,
-            })
-            .await?;
-        Ok(approval.approval_request_id.0.to_string())
-    }
-
-    pub(crate) async fn execute_scoped_scheduled_channel_send(
-        &self,
-        goal: &StewardshipGoal,
-        follow_up: &FollowUpTask,
-        trigger: &WatchTrigger,
-        schedule_intent: &ScheduleIntent,
-        dedupe_key: &str,
-        now: OffsetDateTime,
-    ) -> Result<ScheduledAutomationRun> {
-        let target_channel = schedule_intent
-            .target_channel_id
-            .as_deref()
-            .unwrap_or_default();
-        if schedule_intent.prompt_guard_verdict != "ALLOW" {
-            return Ok(self.build_scheduled_automation_run(
-                goal,
-                follow_up,
-                trigger,
-                Some(schedule_intent),
-                ScheduledAutomationRunKind::ScopedChannelSend,
-                ScheduledAutomationRunState::Blocked,
-                dedupe_key,
-                "BLOCKED",
-                None,
-                None,
-                None,
-                None,
-                None,
-                format!(
-                    "prompt guard {} blocks scoped scheduled automation",
-                    schedule_intent.prompt_guard_verdict
-                ),
-                String::new(),
-                now,
-            ));
-        }
-        let prompt = build_scheduled_automation_prompt(goal, follow_up, trigger, schedule_intent);
-        let guard_verdict = self
-            .prompt_guard
-            .evaluate_prompt(PromptGuardRequest {
-                workspace_id: schedule_intent.workspace_id.clone(),
-                session_id: Some(follow_up.session_id.0.to_string()),
-                task_id: None,
-                source_kind: PromptGuardSourceKind::ScheduledAutomationPrompt,
-                source_text: prompt.clone(),
-            })
-            .await?;
-        if guard_verdict.outcome != PromptGuardVerdictOutcome::Allow {
-            return Ok(self.build_scheduled_automation_run(
-                goal,
-                follow_up,
-                trigger,
-                Some(schedule_intent),
-                ScheduledAutomationRunKind::ScopedChannelSend,
-                ScheduledAutomationRunState::Blocked,
-                dedupe_key,
-                "BLOCKED",
-                None,
-                None,
-                None,
-                None,
-                None,
-                format!(
-                    "prompt guard {} blocks scoped scheduled automation: {}",
-                    guard_verdict.outcome.as_str(),
-                    guard_verdict.detail
-                ),
-                String::new(),
-                now,
-            ));
-        }
-        let decision = self
-            .decide_autonomy(AutonomyDecisionRequest {
-                workspace_id: schedule_intent.workspace_id.clone(),
-                goal_id: Some(goal.goal_id.0.to_string()),
-                session_id: Some(follow_up.session_id.0.to_string()),
-                action_kind: "CHANNEL_SEND".to_owned(),
-                channel_adapter_id: Some(target_channel.to_owned()),
-                tool_name: None,
-                reason: format!(
-                    "scheduled automation channel send trigger={} run={}",
-                    trigger.watch_trigger_id.0, trigger.run_count
-                ),
-            })
-            .await?;
-        if decision.decision_kind != "ALLOWED" {
-            return Ok(self.build_scheduled_automation_run(
-                goal,
-                follow_up,
-                trigger,
-                Some(schedule_intent),
-                ScheduledAutomationRunKind::ScopedChannelSend,
-                ScheduledAutomationRunState::Blocked,
-                dedupe_key,
-                &decision.decision_kind,
-                None,
-                None,
-                None,
-                None,
-                None,
-                format!(
-                    "delegation/autonomy blocked scheduled channel send: {}",
-                    decision.reason
-                ),
-                String::new(),
-                now,
-            ));
-        }
-        let queued = self
-            .queue_channel_assistant_response(
-                &follow_up.session_id.0.to_string(),
-                format!(
-                    "scheduled automation update\n\ngoal: {}\nfollow_up: {}\naction: {}",
-                    goal.title, follow_up.follow_up_task_id.0, schedule_intent.action_summary
-                ),
-            )
-            .await?;
-        Ok(self.build_scheduled_automation_run(
-            goal,
-            follow_up,
-            trigger,
-            Some(schedule_intent),
-            ScheduledAutomationRunKind::ScopedChannelSend,
-            ScheduledAutomationRunState::DeliveryQueued,
-            dedupe_key,
-            &decision.decision_kind,
-            None,
-            Some(queued.delivery_attempt_id),
-            None,
-            None,
-            None,
-            String::new(),
-            String::new(),
             now,
-        ))
-    }
-
-    pub(crate) async fn execute_scoped_scheduled_tool_execution(
-        &self,
-        goal: &StewardshipGoal,
-        follow_up: &FollowUpTask,
-        trigger: &WatchTrigger,
-        schedule_intent: &ScheduleIntent,
-        dedupe_key: &str,
-        now: OffsetDateTime,
-    ) -> Result<ScheduledAutomationRun> {
-        let Some(tool_name) = schedule_intent.allowed_tools.first() else {
-            return Ok(self.build_scheduled_automation_run(
-                goal,
-                follow_up,
-                trigger,
-                Some(schedule_intent),
-                ScheduledAutomationRunKind::ScopedToolExecution,
-                ScheduledAutomationRunState::Blocked,
-                dedupe_key,
-                "BLOCKED",
-                None,
-                None,
-                None,
-                None,
-                None,
-                "scheduled tool execution requires allowed tool evidence".to_owned(),
-                String::new(),
-                now,
-            ));
-        };
-        let decision = self
-            .decide_autonomy(AutonomyDecisionRequest {
-                workspace_id: schedule_intent.workspace_id.clone(),
-                goal_id: Some(goal.goal_id.0.to_string()),
-                session_id: Some(follow_up.session_id.0.to_string()),
-                action_kind: "TOOL_EXECUTION".to_owned(),
-                channel_adapter_id: None,
-                tool_name: Some(tool_name.clone()),
-                reason: format!(
-                    "scheduled automation tool execution trigger={} run={}",
-                    trigger.watch_trigger_id.0, trigger.run_count
-                ),
-            })
-            .await?;
-        let audit_event_id = self
-            .autonomy_store
-            .list_autonomy_audit_events(&schedule_intent.workspace_id, 1)
-            .await?
-            .first()
-            .map(|event| event.autonomy_audit_event_id.0.to_string());
-        match decision.decision_kind.as_str() {
-            "ALLOWED" => {
-                let prompt = scheduled_tool_prompt(tool_name);
-                let result = match self
-                    .submit_prompt(follow_up.session_id.0.to_string(), prompt)
-                    .await
-                {
-                    Ok(result) => result,
-                    Err(error) => {
-                        return Ok(self.build_scheduled_automation_run(
-                            goal,
-                            follow_up,
-                            trigger,
-                            Some(schedule_intent),
-                            ScheduledAutomationRunKind::ScopedToolExecution,
-                            ScheduledAutomationRunState::Blocked,
-                            dedupe_key,
-                            &decision.decision_kind,
-                            None,
-                            None,
-                            None,
-                            None,
-                            audit_event_id,
-                            format!("policy/tool execution blocked scheduled tool: {error}"),
-                            String::new(),
-                            now,
-                        ));
-                    }
-                };
-                let tool_call_id = self
-                    .list_task_tool_calls(result.task_id.clone())
-                    .await?
-                    .first()
-                    .map(|tool_call| tool_call.tool_call_id.clone());
-                if let Some(tool_call_id) = tool_call_id {
-                    Ok(self.build_scheduled_automation_run(
-                        goal,
-                        follow_up,
-                        trigger,
-                        Some(schedule_intent),
-                        ScheduledAutomationRunKind::ScopedToolExecution,
-                        ScheduledAutomationRunState::ToolExecuted,
-                        dedupe_key,
-                        &decision.decision_kind,
-                        None,
-                        None,
-                        Some(tool_call_id),
-                        None,
-                        audit_event_id,
-                        String::new(),
-                        String::new(),
-                        now,
-                    ))
-                } else {
-                    Ok(self.build_scheduled_automation_run(
-                        goal,
-                        follow_up,
-                        trigger,
-                        Some(schedule_intent),
-                        ScheduledAutomationRunKind::ScopedToolExecution,
-                        ScheduledAutomationRunState::Blocked,
-                        dedupe_key,
-                        &decision.decision_kind,
-                        None,
-                        None,
-                        None,
-                        None,
-                        audit_event_id,
-                        "scheduled tool execution produced no tool call evidence".to_owned(),
-                        String::new(),
-                        now,
-                    ))
-                }
-            }
-            "REQUIRES_APPROVAL" => {
-                let approval_request_id = self
-                    .create_scheduled_automation_approval_request(
-                        goal,
-                        follow_up,
-                        trigger,
-                        Some(schedule_intent),
-                        dedupe_key,
-                        now,
-                    )
-                    .await?;
-                Ok(self.build_scheduled_automation_run(
-                    goal,
-                    follow_up,
-                    trigger,
-                    Some(schedule_intent),
-                    ScheduledAutomationRunKind::ScopedToolExecution,
-                    ScheduledAutomationRunState::ApprovalPending,
-                    dedupe_key,
-                    &decision.decision_kind,
-                    Some(approval_request_id),
-                    None,
-                    None,
-                    None,
-                    audit_event_id,
-                    String::new(),
-                    String::new(),
-                    now,
-                ))
-            }
-            _ => Ok(self.build_scheduled_automation_run(
-                goal,
-                follow_up,
-                trigger,
-                Some(schedule_intent),
-                ScheduledAutomationRunKind::ScopedToolExecution,
-                ScheduledAutomationRunState::Blocked,
-                dedupe_key,
-                &decision.decision_kind,
-                None,
-                None,
-                None,
-                None,
-                audit_event_id,
-                format!(
-                    "policy/autonomy blocked scheduled tool execution: {}",
-                    decision.reason
-                ),
-                String::new(),
-                now,
-            )),
-        }
+        )
     }
 
     async fn fire_channel_message_watch_triggers(
@@ -3428,17 +2060,13 @@ where
         external_message_id: &str,
         now: OffsetDateTime,
     ) -> Result<NonTimeTriggerFireResult> {
-        let triggers = self
-            .stewardship_store
-            .list_active_channel_message_watch_triggers(channel_adapter_id, external_thread_id, 100)
-            .await?;
-        let fire_reason = format!(
-            "CHANNEL_MESSAGE fired: adapter={channel_adapter_id} thread={external_thread_id} message={external_message_id}"
-        );
-        let conflict_reason = format!(
-            "CHANNEL_MESSAGE conflict: duplicate active trigger for thread {external_thread_id}"
-        );
-        self.fire_non_time_watch_triggers(triggers, fire_reason, conflict_reason, now)
+        self.runtime_architecture
+            .fire_channel_message_watch_triggers(
+                channel_adapter_id,
+                external_thread_id,
+                external_message_id,
+                now,
+            )
             .await
     }
 
@@ -3448,93 +2076,9 @@ where
         task_state: &TaskLifecycleState,
         now: OffsetDateTime,
     ) -> Result<NonTimeTriggerFireResult> {
-        if !is_terminal_task_state(task_state) {
-            return Ok(NonTimeTriggerFireResult {
-                fired_trigger_count: 0,
-                ready_follow_up_count: 0,
-                conflict_trigger_count: 0,
-            });
-        }
-        let triggers = self
-            .stewardship_store
-            .list_active_task_outcome_watch_triggers(task_id, 100)
-            .await?;
-        let fire_reason = format!(
-            "TASK_OUTCOME fired: task_id={} state={}",
-            task_id.0,
-            task_state.as_str()
-        );
-        let conflict_reason = format!(
-            "TASK_OUTCOME conflict: duplicate active trigger for task {}",
-            task_id.0
-        );
-        self.fire_non_time_watch_triggers(triggers, fire_reason, conflict_reason, now)
+        self.runtime_architecture
+            .fire_task_outcome_watch_triggers(task_id, task_state, now)
             .await
-    }
-
-    async fn fire_non_time_watch_triggers(
-        &self,
-        triggers: Vec<WatchTrigger>,
-        fire_reason: String,
-        conflict_reason: String,
-        now: OffsetDateTime,
-    ) -> Result<NonTimeTriggerFireResult> {
-        let mut fired_trigger_count = 0;
-        let mut ready_follow_up_count = 0;
-        let mut conflict_trigger_count = 0;
-        let mut seen_follow_up_ids = std::collections::BTreeSet::new();
-        for mut trigger in triggers {
-            let follow_up_key = trigger.follow_up_task_id.0;
-            if !seen_follow_up_ids.insert(follow_up_key) {
-                trigger.cancel(conflict_reason.clone(), now);
-                self.stewardship_store.upsert_watch_trigger(trigger).await?;
-                conflict_trigger_count += 1;
-                continue;
-            }
-            let Some(mut follow_up) = self
-                .stewardship_store
-                .get_follow_up(&trigger.follow_up_task_id)
-                .await?
-            else {
-                continue;
-            };
-            if follow_up.state.as_str() != "PENDING" {
-                trigger.cancel(
-                    format!(
-                        "{}; follow-up already {}",
-                        conflict_reason,
-                        follow_up.state.as_str()
-                    ),
-                    now,
-                );
-                self.stewardship_store.upsert_watch_trigger(trigger).await?;
-                conflict_trigger_count += 1;
-                continue;
-            }
-            trigger.fire(fire_reason.clone(), now);
-            follow_up.mark_ready(fire_reason.clone(), now);
-            self.stewardship_store.upsert_watch_trigger(trigger).await?;
-            let follow_up = self.stewardship_store.upsert_follow_up(follow_up).await?;
-            self.record_goal_memory_link_idempotent(
-                follow_up.goal_id.clone(),
-                GoalMemoryLinkKind::FollowUpTask,
-                follow_up.follow_up_task_id.0,
-                format!(
-                    "Follow-up task {} ready from {}",
-                    follow_up.follow_up_task_id.0, fire_reason
-                ),
-                format!("FOLLOW_UP_TASK:{}", follow_up.follow_up_task_id.0),
-                85,
-            )
-            .await?;
-            fired_trigger_count += 1;
-            ready_follow_up_count += 1;
-        }
-        Ok(NonTimeTriggerFireResult {
-            fired_trigger_count,
-            ready_follow_up_count,
-            conflict_trigger_count,
-        })
     }
 
     pub async fn manual_resume_follow_up(
@@ -3542,66 +2086,26 @@ where
         follow_up_task_id: &str,
         reason: String,
     ) -> Result<FollowUpTaskSnapshot> {
-        let follow_up_task_id = FollowUpTaskId(Uuid::parse_str(follow_up_task_id)?);
-        let Some(mut follow_up) = self
-            .stewardship_store
-            .get_follow_up(&follow_up_task_id)
-            .await?
-        else {
-            return Err(anyhow!("follow-up task not found"));
-        };
-        let now = OffsetDateTime::now_utc();
-        let ready_reason = format!("MANUAL resume: {reason}");
-        let triggers = self
-            .stewardship_store
-            .list_watch_triggers_for_goal(&follow_up.goal_id, 100)
-            .await?;
-        for mut trigger in triggers.into_iter().filter(|trigger| {
-            trigger.follow_up_task_id == follow_up_task_id
-                && trigger.kind == WatchTriggerKind::Manual
-                && trigger.state == WatchTriggerState::Active
-        }) {
-            trigger.fire(ready_reason.clone(), now);
-            self.stewardship_store.upsert_watch_trigger(trigger).await?;
-        }
-        follow_up.mark_ready(ready_reason, now);
-        let follow_up = self.stewardship_store.upsert_follow_up(follow_up).await?;
-        self.record_goal_memory_link_idempotent(
-            follow_up.goal_id.clone(),
-            GoalMemoryLinkKind::FollowUpTask,
-            follow_up.follow_up_task_id.0,
-            format!(
-                "Follow-up task {} ready for session {}",
-                follow_up.follow_up_task_id.0, follow_up.session_id.0
-            ),
-            format!("FOLLOW_UP_TASK:{}", follow_up.follow_up_task_id.0),
-            85,
-        )
-        .await?;
-        build_follow_up_snapshot(follow_up)
+        self.runtime_architecture
+            .manual_resume_follow_up(follow_up_task_id, reason)
+            .await
     }
 
     pub async fn draft_resume_follow_up(
         &self,
         request: DraftFollowUpResumeRequest,
     ) -> Result<DraftFollowUpResumeSnapshot> {
-        let follow_up_task_id = FollowUpTaskId(Uuid::parse_str(&request.follow_up_task_id)?);
-        let Some(follow_up) = self
-            .stewardship_store
-            .get_follow_up(&follow_up_task_id)
-            .await?
-        else {
-            return Err(anyhow!("follow-up task not found"));
-        };
-        if follow_up.state != FollowUpTaskState::Ready {
-            return Err(anyhow!("follow-up task is not ready"));
-        }
-        let Some(goal) = self.stewardship_store.get_goal(&follow_up.goal_id).await? else {
-            return Err(anyhow!("stewardship goal not found"));
-        };
-        if goal.state.as_str() != "ACTIVE" {
-            return Err(anyhow!("stewardship goal is not active"));
-        }
+        self.runtime_architecture
+            .draft_resume_follow_up(self, request)
+            .await
+    }
+
+    async fn execute_draft_resume_handoff(
+        &self,
+        follow_up: FollowUpTask,
+        goal: StewardshipGoal,
+        request: DraftFollowUpResumeRequest,
+    ) -> Result<DraftFollowUpResumeSnapshot> {
         let Some(session) = self
             .session_store
             .get_session(&follow_up.session_id)
@@ -3910,11 +2414,7 @@ where
     }
 
     pub async fn list_ready_follow_ups(&self, limit: usize) -> Result<Vec<FollowUpTaskSnapshot>> {
-        let follow_ups = self.stewardship_store.list_ready_follow_ups(limit).await?;
-        follow_ups
-            .into_iter()
-            .map(build_follow_up_snapshot)
-            .collect()
+        self.runtime_architecture.list_ready_follow_ups(limit).await
     }
 
     async fn latest_follow_up_trigger_evidence(
@@ -4270,46 +2770,7 @@ where
     }
 
     pub async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {
-        let gateways = self.extension_catalog.list_gateways().await?;
-        let plugins = self.extension_catalog.list_plugins().await?;
-        let skills = self.extension_catalog.list_skill_packages().await?;
-
-        Ok(ExtensionsCatalogSnapshot {
-            gateways: gateways
-                .into_iter()
-                .map(|gateway| GatewaySnapshot {
-                    name: gateway.name,
-                    description: gateway.description,
-                })
-                .collect(),
-            plugins: plugins
-                .into_iter()
-                .map(|plugin| PluginSnapshot {
-                    name: plugin.name,
-                    description: plugin.description,
-                    allowed_rpcs: plugin.allowed_rpcs,
-                })
-                .collect(),
-            skills: skills
-                .into_iter()
-                .map(|skill| SkillSnapshot {
-                    name: skill.metadata.name,
-                    description: skill.metadata.description,
-                    context_titles: skill
-                        .context_blocks
-                        .into_iter()
-                        .map(|block| block.title)
-                        .collect(),
-                    source: format!("{:?}", skill.source.kind),
-                    format: format!("{:?}", skill.format),
-                    scan_verdict: format!("{:?}", skill.scan.verdict),
-                    is_attachable: skill.is_attachable,
-                    linked_file_count: skill.linked_files.len() as u32,
-                    required_environment_variables: skill.readiness.required_environment_variables,
-                    required_config_keys: skill.readiness.required_config_keys,
-                })
-                .collect(),
-        })
+        self.runtime_architecture.list_extensions().await
     }
 
     pub async fn submit_gateway_prompt(
@@ -4391,107 +2852,34 @@ where
     }
 
     pub async fn ensure_builtin_channel_seeds(&self) -> Result<Vec<ChannelSnapshot>> {
-        let now = OffsetDateTime::now_utc();
-        if self
-            .gateway_binding_store
-            .get_channel_by_adapter_id("feishu.default")
-            .await?
-            .is_none()
-        {
-            self.gateway_binding_store
-                .upsert_channel(Channel::new(
-                    ChannelId(Uuid::new_v4()),
-                    ChannelKind::Feishu,
-                    "feishu.default",
-                    ChannelRiskClass::TeamCollaboration,
-                    vec![
-                        ChannelCapability::InboundText,
-                        ChannelCapability::OutboundText,
-                    ],
-                    now,
-                ))
-                .await?;
-        }
-        if self
-            .gateway_binding_store
-            .get_channel_by_adapter_id("email.default")
-            .await?
-            .is_none()
-        {
-            self.gateway_binding_store
-                .upsert_channel(Channel::new(
-                    ChannelId(Uuid::new_v4()),
-                    ChannelKind::Email,
-                    "email.default",
-                    ChannelRiskClass::AsyncPersonal,
-                    vec![
-                        ChannelCapability::InboundText,
-                        ChannelCapability::OutboundText,
-                    ],
-                    now,
-                ))
-                .await?;
-        }
-        self.list_channels().await
+        self.runtime_architecture
+            .ensure_builtin_channel_seeds()
+            .await
     }
 
     pub async fn list_channels(&self) -> Result<Vec<ChannelSnapshot>> {
-        let channels = self.gateway_binding_store.list_channels().await?;
-        Ok(channels.into_iter().map(build_channel_snapshot).collect())
+        self.runtime_architecture.list_channels().await
     }
 
     pub async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
-        self.set_channel_enabled_by_adapter_id(adapter_id, true)
+        self.runtime_architecture
+            .enable_channel_by_adapter_id(adapter_id)
             .await
     }
 
     pub async fn disable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
-        self.set_channel_enabled_by_adapter_id(adapter_id, false)
+        self.runtime_architecture
+            .disable_channel_by_adapter_id(adapter_id)
             .await
-    }
-
-    async fn set_channel_enabled_by_adapter_id(
-        &self,
-        adapter_id: &str,
-        enabled: bool,
-    ) -> Result<ChannelSnapshot> {
-        let Some(channel) = self
-            .gateway_binding_store
-            .get_channel_by_adapter_id(adapter_id)
-            .await?
-        else {
-            return Err(anyhow!("channel not found: {adapter_id}"));
-        };
-        let Some(channel) = self
-            .gateway_binding_store
-            .set_channel_enabled(&channel.channel_id, enabled)
-            .await?
-        else {
-            return Err(anyhow!("channel not found: {adapter_id}"));
-        };
-        Ok(build_channel_snapshot(channel))
     }
 
     pub async fn test_channel_transport(
         &self,
         adapter_id: &str,
     ) -> Result<ChannelTransportTestSnapshot> {
-        self.ensure_builtin_channel_seeds().await?;
-        let Some(channel) = self
-            .gateway_binding_store
-            .get_channel_by_adapter_id(adapter_id)
-            .await?
-        else {
-            return Err(anyhow!("channel not found: {adapter_id}"));
-        };
-        let transport = build_channel_transport(&channel.adapter_id, &channel.kind)?;
-        let result = transport.test_transport().await?;
-        Ok(ChannelTransportTestSnapshot {
-            adapter_id: result.adapter_id,
-            status: result.status,
-            details: result.details,
-            checked_at: result.checked_at,
-        })
+        self.runtime_architecture
+            .test_channel_transport(adapter_id)
+            .await
     }
 
     pub async fn poll_channel_transport(
@@ -4500,382 +2888,56 @@ where
         cursor: Option<String>,
         limit: usize,
     ) -> Result<ChannelTransportPollSnapshot> {
-        self.ensure_builtin_channel_seeds().await?;
-        let Some(channel) = self
-            .gateway_binding_store
-            .get_channel_by_adapter_id(adapter_id)
-            .await?
-        else {
-            return Err(anyhow!("channel not found: {adapter_id}"));
-        };
-        if channel.state != ChannelState::Enabled {
-            return Err(anyhow!("channel disabled: {adapter_id}"));
+        let workflow = self
+            .runtime_architecture
+            .poll_channel_transport(adapter_id, cursor, limit)
+            .await?;
+        for prepared in workflow.prompt_submits {
+            let _ = self.execute_channel_ingress_prompt_submit(prepared).await?;
         }
-
-        let transport = build_channel_transport(&channel.adapter_id, &channel.kind)?;
-        let batch = transport.poll_inbound(cursor.clone()).await?;
-        let mut accepted_messages = 0;
-        let mut review_needed = 0;
-        let mut duplicate_messages = 0;
-        let poll_received_at = format_rfc3339(OffsetDateTime::now_utc())?;
-
-        for message in batch.messages.iter().take(limit) {
-            let result = self
-                .submit_channel_ingress(ChannelIngressRequest {
-                    adapter_id: channel.adapter_id.clone(),
-                    external_message_id: message.external_message_id.clone(),
-                    external_thread_id: message.external_thread_id.clone(),
-                    external_user_id: message.external_user_id.clone(),
-                    text: message.text.clone(),
-                    attachments_json: message.attachments_json.clone(),
-                    cursor: batch.next_cursor.clone(),
-                    received_at: Some(poll_received_at.clone()),
-                    skill_names: vec![],
-                })
-                .await?;
-            if result.duplicate_ingress {
-                duplicate_messages += 1;
-            }
-            match result.binding_state.as_str() {
-                "ACTIVE" => accepted_messages += 1,
-                "REVIEW_NEEDED" => review_needed += 1,
-                _ => {}
-            }
-        }
-
-        Ok(ChannelTransportPollSnapshot {
-            adapter_id: batch.adapter_id,
-            cursor: batch.cursor,
-            next_cursor: batch.next_cursor,
-            polled_messages: batch.messages.into_iter().take(limit).count(),
-            accepted_messages,
-            review_needed,
-            duplicate_messages,
-            degraded_reason: batch.degraded_reason,
-        })
+        Ok(workflow.snapshot)
     }
 
     pub async fn submit_channel_ingress(
         &self,
         request: ChannelIngressRequest,
     ) -> Result<ChannelIngressResult> {
-        let Some(channel) = self
-            .gateway_binding_store
-            .get_channel_by_adapter_id(&request.adapter_id)
-            .await?
-        else {
-            return Err(anyhow!("channel not found: {}", request.adapter_id));
-        };
-        if channel.state != ChannelState::Enabled {
-            return Err(anyhow!("channel disabled: {}", request.adapter_id));
-        }
-
-        let now = OffsetDateTime::now_utc();
-        let cursor = request.cursor.clone().unwrap_or_default();
-        let received_at = parse_optional_rfc3339(request.received_at.as_deref()).unwrap_or(now);
-        let payload_hash = compute_channel_payload_hash(
-            &request.adapter_id,
-            &request.external_message_id,
-            &request.external_thread_id,
-            &request.external_user_id,
-            &request.text,
-            &request.attachments_json,
-        );
-        let attachment_skipped_reason = detect_attachment_skipped_reason(&request.attachments_json);
-
-        let identity_binding = self
-            .gateway_binding_store
-            .get_identity_binding(&channel.channel_id, &request.external_user_id)
-            .await?;
-        let thread_binding = self
-            .gateway_binding_store
-            .get_thread_binding(&channel.channel_id, &request.external_thread_id)
-            .await?;
-
-        if self
-            .gateway_binding_store
-            .get_latest_ingress_diagnostic(&channel.channel_id, &request.external_message_id)
-            .await?
-            .is_some()
-        {
-            let _ = self
-                .gateway_binding_store
-                .record_ingress_diagnostic(
-                    ChannelIngressDiagnostic::new(
-                        ChannelIngressDiagnosticId(Uuid::new_v4()),
-                        channel.channel_id.clone(),
-                        request.external_message_id.clone(),
-                        request.external_thread_id.clone(),
-                        request.external_user_id.clone(),
-                        cursor,
-                        payload_hash,
-                        received_at,
-                        now,
-                    )
-                    .with_duplicate_reason("external_message_id already recorded"),
-                )
-                .await?;
-            let (session_id, task_id, task_state) = if let Some(thread) = thread_binding.as_ref() {
-                if let Some(task) = self
-                    .task_store
-                    .get_latest_task_for_session(&thread.session_id)
-                    .await?
-                {
-                    (
-                        thread.session_id.0.to_string(),
-                        task.task_id.0.to_string(),
-                        task.lifecycle_state.as_str().to_owned(),
-                    )
-                } else {
-                    (String::new(), String::new(), String::new())
-                }
-            } else {
-                (String::new(), String::new(), String::new())
-            };
-            return Ok(ChannelIngressResult {
-                session_id,
-                task_id,
-                task_lifecycle_state: task_state,
-                created_session: false,
-                duplicate_ingress: true,
-                binding_state: derive_binding_state(
-                    identity_binding.as_ref(),
-                    thread_binding.as_ref(),
-                ),
-                binding_decision_id: None,
-                ingress_diagnostic_id: None,
-                duplicate_reason: Some("external_message_id already recorded".to_owned()),
-            });
-        }
-
-        let mut binding_decision_id = None;
-
-        if matches!(
-            identity_binding.as_ref().map(|binding| &binding.state),
-            Some(ChannelIdentityBindingState::Rejected)
-        ) || matches!(
-            thread_binding.as_ref().map(|binding| &binding.state),
-            Some(ChannelThreadBindingState::Rejected)
-        ) {
-            let decision = ChannelBindingDecision {
-                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
-                channel_id: channel.channel_id.clone(),
-                external_user_id: request.external_user_id.clone(),
-                external_thread_id: request.external_thread_id.clone(),
-                identity_binding_id: identity_binding
-                    .as_ref()
-                    .map(|binding| binding.identity_binding_id.clone()),
-                thread_binding_id: thread_binding
-                    .as_ref()
-                    .map(|binding| binding.thread_binding_id.clone()),
-                decision_kind: zen_agent_domain::ChannelBindingDecisionKind::Rejected,
-                reason: "binding previously rejected".to_owned(),
-                operator_id: "system".to_owned(),
-                created_at: now,
-            };
-            self.gateway_binding_store
-                .record_binding_decision(decision.clone())
-                .await?;
-            binding_decision_id = Some(decision.binding_decision_id.0.to_string());
-            let diagnostic = self
-                .gateway_binding_store
-                .record_ingress_diagnostic(
-                    ChannelIngressDiagnostic::new(
-                        ChannelIngressDiagnosticId(Uuid::new_v4()),
-                        channel.channel_id.clone(),
-                        request.external_message_id,
-                        request.external_thread_id,
-                        request.external_user_id,
-                        cursor,
-                        payload_hash,
-                        received_at,
-                        now,
-                    )
-                    .with_binding_decision_id(decision.binding_decision_id),
-                )
-                .await?;
-            return Ok(ChannelIngressResult {
-                session_id: String::new(),
-                task_id: String::new(),
-                task_lifecycle_state: String::new(),
-                created_session: false,
-                duplicate_ingress: false,
-                binding_state: "REJECTED".to_owned(),
-                binding_decision_id,
-                ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
-                duplicate_reason: None,
-            });
-        }
-
-        let identity_binding = if let Some(binding) = identity_binding {
-            binding
-        } else {
-            let mut binding = ChannelIdentityBinding::new(
-                Uuid::new_v4(),
-                channel.channel_id.clone(),
-                request.external_user_id.clone(),
-                "default",
-                now,
-            );
-            binding.state = ChannelIdentityBindingState::ReviewNeeded;
-            self.gateway_binding_store
-                .upsert_identity_binding(binding)
-                .await?
-        };
-
-        let thread_binding = thread_binding;
-        let active_identity = identity_binding.state == ChannelIdentityBindingState::Active;
-        let active_thread = matches!(
-            thread_binding.as_ref().map(|binding| &binding.state),
-            Some(ChannelThreadBindingState::Active)
-        );
-        if !(active_identity && active_thread) {
-            let decision = ChannelBindingDecision {
-                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
-                channel_id: channel.channel_id.clone(),
-                external_user_id: request.external_user_id.clone(),
-                external_thread_id: request.external_thread_id.clone(),
-                identity_binding_id: Some(identity_binding.identity_binding_id.clone()),
-                thread_binding_id: thread_binding
-                    .as_ref()
-                    .map(|binding| binding.thread_binding_id.clone()),
-                decision_kind: zen_agent_domain::ChannelBindingDecisionKind::Observed,
-                reason: "binding review required before runtime task creation".to_owned(),
-                operator_id: "system".to_owned(),
-                created_at: now,
-            };
-            self.gateway_binding_store
-                .record_binding_decision(decision.clone())
-                .await?;
-            let mut diagnostic = ChannelIngressDiagnostic::new(
-                ChannelIngressDiagnosticId(Uuid::new_v4()),
-                channel.channel_id.clone(),
-                request.external_message_id,
-                request.external_thread_id,
-                request.external_user_id,
-                cursor,
-                payload_hash,
-                received_at,
-                now,
-            )
-            .with_binding_decision_id(decision.binding_decision_id.clone());
-            if let Some(reason) = attachment_skipped_reason {
-                diagnostic = diagnostic.with_attachment_skipped_reason(reason);
-            }
-            let diagnostic = self
-                .gateway_binding_store
-                .record_ingress_diagnostic(diagnostic)
-                .await?;
-            return Ok(ChannelIngressResult {
-                session_id: String::new(),
-                task_id: String::new(),
-                task_lifecycle_state: String::new(),
-                created_session: false,
-                duplicate_ingress: false,
-                binding_state: "REVIEW_NEEDED".to_owned(),
-                binding_decision_id: Some(decision.binding_decision_id.0.to_string()),
-                ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
-                duplicate_reason: None,
-            });
-        }
-
-        let Some(thread) = thread_binding else {
-            return Err(anyhow!("active channel thread binding missing"));
-        };
-        let Some(session) = self
+        match self
             .runtime_architecture
-            .get_session_record(&thread.session_id)
+            .submit_channel_ingress(request)
             .await?
-        else {
-            return Err(anyhow!("channel thread binding session not found"));
-        };
-        let created_session = false;
-
-        if session.lifecycle_state == SessionLifecycleState::Interrupted {
-            return Err(anyhow!("session interrupted"));
+        {
+            crate::app::services::channel::ChannelIngressWorkflowStep::Complete(result) => {
+                Ok(result)
+            }
+            crate::app::services::channel::ChannelIngressWorkflowStep::SubmitPrompt(prepared) => {
+                self.execute_channel_ingress_prompt_submit(prepared).await
+            }
         }
+    }
 
-        let adapter_id = request.adapter_id.clone();
-        let external_message_id = request.external_message_id.clone();
-        let external_thread_id = request.external_thread_id.clone();
-        let external_user_id = request.external_user_id.clone();
-        let prompt_text = request.text.clone();
-        let attachments_json = request.attachments_json.clone();
-        let skill_names = request.skill_names.clone();
-
-        let mut event = IngressEvent::received_text(
-            Uuid::new_v4(),
-            channel.channel_id.clone(),
-            external_message_id.clone(),
-            external_thread_id.clone(),
-            external_user_id.clone(),
-            prompt_text.clone(),
-            now,
-        );
-        event.attachments_json = attachments_json;
-        let recorded_ingress_event = self
-            .gateway_binding_store
-            .record_ingress_event(event)
-            .await?;
-
-        let mut diagnostic = ChannelIngressDiagnostic::new(
-            ChannelIngressDiagnosticId(Uuid::new_v4()),
-            channel.channel_id.clone(),
-            external_message_id.clone(),
-            external_thread_id.clone(),
-            external_user_id.clone(),
-            cursor,
-            payload_hash,
-            received_at,
-            now,
-        );
-        if let Some(reason) = attachment_skipped_reason.as_ref() {
-            diagnostic = diagnostic.with_attachment_skipped_reason(reason.clone());
-        }
-        let diagnostic = self
-            .gateway_binding_store
-            .record_ingress_diagnostic(diagnostic)
-            .await?;
+    async fn execute_channel_ingress_prompt_submit(
+        &self,
+        prepared: crate::app::services::channel::ChannelIngressPromptSubmit,
+    ) -> Result<ChannelIngressResult> {
         let skill_resolution = self
-            .resolve_skill_attachments(&session.workspace_id, &skill_names)
+            .resolve_skill_attachments(&prepared.session.workspace_id, &prepared.skill_names)
             .await?;
         let result = self
             .submit_prompt_for_session(
-                session,
-                prompt_text,
+                prepared.session,
+                prepared.prompt_text,
                 skill_resolution,
-                Some(GatewayIngressContext {
-                    gateway_name: adapter_id.clone(),
-                    external_thread_id: external_thread_id.clone(),
-                    binding_state: "ACTIVE".to_owned(),
-                }),
-                Some(ChannelPromptEvidenceInput {
-                    adapter_id: adapter_id.clone(),
-                    channel_kind: channel.kind.as_str().to_owned(),
-                    risk_class: channel.risk_class.as_str().to_owned(),
-                    external_message_id: external_message_id.clone(),
-                    external_thread_id: external_thread_id.clone(),
-                    external_user_id: external_user_id.clone(),
-                    identity_binding_id: Some(identity_binding.identity_binding_id.0.to_string()),
-                    thread_binding_id: Some(thread.thread_binding_id.0.to_string()),
-                    binding_state: "ACTIVE".to_owned(),
-                    attachment_skipped_reason: attachment_skipped_reason.clone(),
-                    ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
-                    source_ingress_event_id: Some(
-                        recorded_ingress_event.ingress_event_id.0.to_string(),
-                    ),
-                }),
+                Some(prepared.gateway_ingress),
+                Some(prepared.channel_evidence),
                 PromptExecutionMode::Normal,
             )
             .await?;
-        let trigger_adapter_id = adapter_id;
-        let trigger_external_thread_id = external_thread_id;
-        let trigger_external_message_id = external_message_id;
         self.fire_channel_message_watch_triggers(
-            &trigger_adapter_id,
-            &trigger_external_thread_id,
-            &trigger_external_message_id,
-            now,
+            &prepared.trigger_adapter_id,
+            &prepared.trigger_external_thread_id,
+            &prepared.trigger_external_message_id,
+            OffsetDateTime::now_utc(),
         )
         .await?;
 
@@ -4883,11 +2945,11 @@ where
             session_id: result.session_id,
             task_id: result.task_id,
             task_lifecycle_state: result.task_lifecycle_state,
-            created_session,
+            created_session: false,
             duplicate_ingress: false,
             binding_state: "ACTIVE".to_owned(),
-            binding_decision_id,
-            ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
+            binding_decision_id: prepared.binding_decision_id,
+            ingress_diagnostic_id: Some(prepared.ingress_diagnostic_id),
             duplicate_reason: None,
         })
     }
@@ -4896,7 +2958,7 @@ where
         &self,
         config: FeishuChannelConfig,
     ) -> Result<FeishuChannelConfig> {
-        self.gateway_binding_store
+        self.runtime_architecture
             .upsert_feishu_channel_config(config)
             .await
     }
@@ -4907,20 +2969,21 @@ where
         verifier: &V,
     ) -> Result<FeishuCallbackIngressResult>
     where
-        V: FeishuCallbackVerifierPort,
+        V: FeishuCallbackVerifierPort + ?Sized,
     {
-        match feishu_callback_workflow::prepare_callback_ingress(
-            &self.gateway_binding_store,
-            request,
-            verifier,
-        )
-        .await?
+        match self
+            .runtime_architecture
+            .submit_feishu_callback_ingress(request, verifier)
+            .await?
         {
-            feishu_callback_workflow::FeishuCallbackWorkflowStep::Complete(result) => Ok(result),
-            feishu_callback_workflow::FeishuCallbackWorkflowStep::SubmitIngress(request) => {
-                let ingress = self.submit_channel_ingress(request).await?;
-                Ok(feishu_callback_workflow::accepted_from_ingress(ingress))
+            crate::app::services::channel::FeishuCallbackIngressWorkflowStep::Complete(result) => {
+                Ok(result)
             }
+            crate::app::services::channel::FeishuCallbackIngressWorkflowStep::SubmitPrompt(
+                prepared,
+            ) => Ok(feishu_callback_workflow::accepted_from_ingress(
+                self.execute_channel_ingress_prompt_submit(prepared).await?,
+            )),
         }
     }
 
@@ -4930,209 +2993,38 @@ where
         transport: &F,
     ) -> Result<FeishuTransportCheckSnapshot>
     where
-        F: FeishuOutboundTransportPort,
+        F: FeishuOutboundTransportPort + ?Sized,
     {
-        feishu_transport_check_workflow::run_feishu_transport_check(
-            &self.gateway_binding_store,
-            request,
-            transport,
-        )
-        .await
+        self.runtime_architecture
+            .run_feishu_transport_check(request, transport)
+            .await
     }
 
     pub async fn list_channel_identity_bindings(
         &self,
         adapter_id: Option<&str>,
     ) -> Result<Vec<ChannelIdentityBindingSnapshot>> {
-        let channels = match adapter_id {
-            Some(value) => self
-                .gateway_binding_store
-                .get_channel_by_adapter_id(value)
-                .await?
-                .into_iter()
-                .collect::<Vec<_>>(),
-            None => self.gateway_binding_store.list_channels().await?,
-        };
-        let mut snapshots = Vec::new();
-        for channel in channels {
-            let diagnostics = self
-                .gateway_binding_store
-                .list_binding_decisions(Some(&channel.channel_id), 256)
-                .await?;
-            let mut seen = std::collections::BTreeSet::new();
-            for decision in diagnostics {
-                if !seen.insert(decision.external_user_id.clone()) {
-                    continue;
-                }
-                if let Some(binding) = self
-                    .gateway_binding_store
-                    .get_identity_binding(&channel.channel_id, &decision.external_user_id)
-                    .await?
-                {
-                    snapshots.push(ChannelIdentityBindingSnapshot {
-                        identity_binding_id: binding.identity_binding_id.0.to_string(),
-                        adapter_id: channel.adapter_id.clone(),
-                        external_user_id: binding.external_user_id,
-                        workspace_id: binding.workspace_id,
-                        state: binding.state.as_str().to_owned(),
-                    });
-                }
-            }
-        }
-        Ok(snapshots)
+        self.runtime_architecture
+            .list_channel_identity_bindings(adapter_id)
+            .await
     }
 
     pub async fn approve_channel_binding(
         &self,
         request: ChannelBindingReviewRequest,
     ) -> Result<ChannelBindingDecisionSnapshot> {
-        let Some(channel) = self
-            .gateway_binding_store
-            .get_channel_by_adapter_id(&request.adapter_id)
-            .await?
-        else {
-            return Err(anyhow!("channel not found: {}", request.adapter_id));
-        };
-        let now = OffsetDateTime::now_utc();
-        let identity = match self
-            .gateway_binding_store
-            .get_identity_binding(&channel.channel_id, &request.external_user_id)
-            .await?
-        {
-            Some(mut binding) => {
-                binding.state = ChannelIdentityBindingState::Active;
-                binding.workspace_id = request.workspace_id.clone();
-                self.gateway_binding_store
-                    .upsert_identity_binding(binding)
-                    .await?
-            }
-            None => {
-                self.gateway_binding_store
-                    .upsert_identity_binding(ChannelIdentityBinding::new(
-                        Uuid::new_v4(),
-                        channel.channel_id.clone(),
-                        request.external_user_id.clone(),
-                        request.workspace_id.clone(),
-                        now,
-                    ))
-                    .await?
-            }
-        };
-        let session = if let Some(session_id) = request.session_id.as_deref() {
-            let session_id = SessionId(Uuid::parse_str(session_id)?);
-            self.session_store
-                .get_session(&session_id)
-                .await?
-                .ok_or_else(|| anyhow!("session not found"))?
-        } else {
-            self.create_session_record().await?
-        };
-        let thread = match self
-            .gateway_binding_store
-            .get_thread_binding(&channel.channel_id, &request.external_thread_id)
-            .await?
-        {
-            Some(mut binding) => {
-                binding.session_id = session.session_id.clone();
-                binding.workspace_id = request.workspace_id.clone();
-                binding.state = ChannelThreadBindingState::Active;
-                self.gateway_binding_store
-                    .upsert_thread_binding(binding)
-                    .await?
-            }
-            None => {
-                self.gateway_binding_store
-                    .upsert_thread_binding(ChannelThreadBinding::new(
-                        Uuid::new_v4(),
-                        channel.channel_id.clone(),
-                        request.external_thread_id.clone(),
-                        session.session_id.clone(),
-                        request.workspace_id.clone(),
-                        now,
-                    ))
-                    .await?
-            }
-        };
-        let decision = self
-            .gateway_binding_store
-            .record_binding_decision(ChannelBindingDecision::approved(
-                ChannelBindingDecisionId(Uuid::new_v4()),
-                channel.channel_id,
-                request.external_user_id,
-                request.external_thread_id,
-                Some(identity.identity_binding_id),
-                Some(thread.thread_binding_id),
-                request.reason,
-                request.operator_id,
-                now,
-            ))
-            .await?;
-        build_channel_binding_decision_snapshot(decision, channel.adapter_id)
+        self.runtime_architecture
+            .approve_channel_binding(request)
+            .await
     }
 
     pub async fn reject_channel_binding(
         &self,
         request: ChannelBindingReviewRequest,
     ) -> Result<ChannelBindingDecisionSnapshot> {
-        let Some(channel) = self
-            .gateway_binding_store
-            .get_channel_by_adapter_id(&request.adapter_id)
-            .await?
-        else {
-            return Err(anyhow!("channel not found: {}", request.adapter_id));
-        };
-        let now = OffsetDateTime::now_utc();
-        let identity = match self
-            .gateway_binding_store
-            .get_identity_binding(&channel.channel_id, &request.external_user_id)
-            .await?
-        {
-            Some(mut binding) => {
-                binding.state = ChannelIdentityBindingState::Rejected;
-                self.gateway_binding_store
-                    .upsert_identity_binding(binding)
-                    .await?
-            }
-            None => {
-                let mut binding = ChannelIdentityBinding::new(
-                    Uuid::new_v4(),
-                    channel.channel_id.clone(),
-                    request.external_user_id.clone(),
-                    request.workspace_id.clone(),
-                    now,
-                );
-                binding.state = ChannelIdentityBindingState::Rejected;
-                self.gateway_binding_store
-                    .upsert_identity_binding(binding)
-                    .await?
-            }
-        };
-        if let Some(mut binding) = self
-            .gateway_binding_store
-            .get_thread_binding(&channel.channel_id, &request.external_thread_id)
-            .await?
-        {
-            binding.state = ChannelThreadBindingState::Rejected;
-            self.gateway_binding_store
-                .upsert_thread_binding(binding)
-                .await?;
-        }
-        let decision = self
-            .gateway_binding_store
-            .record_binding_decision(ChannelBindingDecision {
-                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
-                channel_id: channel.channel_id,
-                external_user_id: request.external_user_id,
-                external_thread_id: request.external_thread_id,
-                identity_binding_id: Some(identity.identity_binding_id),
-                thread_binding_id: None,
-                decision_kind: zen_agent_domain::ChannelBindingDecisionKind::Rejected,
-                reason: request.reason,
-                operator_id: request.operator_id,
-                created_at: now,
-            })
-            .await?;
-        build_channel_binding_decision_snapshot(decision, channel.adapter_id)
+        self.runtime_architecture
+            .reject_channel_binding(request)
+            .await
     }
 
     pub async fn reset_channel_identity_binding(
@@ -5141,42 +3033,9 @@ where
         reason: String,
         operator_id: String,
     ) -> Result<Option<ChannelIdentityBindingSnapshot>> {
-        let binding_id = ChannelIdentityBindingId(Uuid::parse_str(binding_id)?);
-        let Some(binding) = self
-            .gateway_binding_store
-            .update_identity_binding_state(&binding_id, ChannelIdentityBindingState::Reset)
-            .await?
-        else {
-            return Ok(None);
-        };
-        let Some(channel) = self
-            .gateway_binding_store
-            .get_channel(&binding.channel_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        self.gateway_binding_store
-            .record_binding_decision(ChannelBindingDecision {
-                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
-                channel_id: binding.channel_id.clone(),
-                external_user_id: binding.external_user_id.clone(),
-                external_thread_id: "*".to_owned(),
-                identity_binding_id: Some(binding.identity_binding_id.clone()),
-                thread_binding_id: None,
-                decision_kind: zen_agent_domain::ChannelBindingDecisionKind::Reset,
-                reason,
-                operator_id,
-                created_at: OffsetDateTime::now_utc(),
-            })
-            .await?;
-        Ok(Some(ChannelIdentityBindingSnapshot {
-            identity_binding_id: binding.identity_binding_id.0.to_string(),
-            adapter_id: channel.adapter_id,
-            external_user_id: binding.external_user_id,
-            workspace_id: binding.workspace_id,
-            state: binding.state.as_str().to_owned(),
-        }))
+        self.runtime_architecture
+            .reset_channel_identity_binding(binding_id, reason, operator_id)
+            .await
     }
 
     pub async fn reset_channel_thread_binding(
@@ -5185,39 +3044,9 @@ where
         reason: String,
         operator_id: String,
     ) -> Result<Option<ChannelThreadBindingSnapshot>> {
-        let binding_id = ChannelThreadBindingId(Uuid::parse_str(binding_id)?);
-        let Some(binding) = self
-            .gateway_binding_store
-            .update_thread_binding_state(&binding_id, ChannelThreadBindingState::Reset)
-            .await?
-        else {
-            return Ok(None);
-        };
-        let Some(channel) = self
-            .gateway_binding_store
-            .get_channel(&binding.channel_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        self.gateway_binding_store
-            .record_binding_decision(ChannelBindingDecision {
-                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
-                channel_id: binding.channel_id.clone(),
-                external_user_id: "*".to_owned(),
-                external_thread_id: binding.external_thread_id.clone(),
-                identity_binding_id: None,
-                thread_binding_id: Some(binding.thread_binding_id.clone()),
-                decision_kind: zen_agent_domain::ChannelBindingDecisionKind::Reset,
-                reason,
-                operator_id,
-                created_at: OffsetDateTime::now_utc(),
-            })
-            .await?;
-        Ok(Some(build_channel_thread_binding_snapshot(
-            binding,
-            channel.adapter_id,
-        )))
+        self.runtime_architecture
+            .reset_channel_thread_binding(binding_id, reason, operator_id)
+            .await
     }
 
     pub async fn rebind_channel_thread(
@@ -5228,73 +3057,18 @@ where
         reason: String,
         operator_id: String,
     ) -> Result<Option<ChannelThreadBindingSnapshot>> {
-        let binding_id = ChannelThreadBindingId(Uuid::parse_str(binding_id)?);
-        let session_id = SessionId(Uuid::parse_str(session_id)?);
-        let Some(binding) = self
-            .gateway_binding_store
-            .rebind_thread(&binding_id, session_id, workspace_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        let Some(channel) = self
-            .gateway_binding_store
-            .get_channel(&binding.channel_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        self.gateway_binding_store
-            .record_binding_decision(ChannelBindingDecision {
-                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
-                channel_id: binding.channel_id.clone(),
-                external_user_id: "*".to_owned(),
-                external_thread_id: binding.external_thread_id.clone(),
-                identity_binding_id: None,
-                thread_binding_id: Some(binding.thread_binding_id.clone()),
-                decision_kind: zen_agent_domain::ChannelBindingDecisionKind::Rebound,
-                reason,
-                operator_id,
-                created_at: OffsetDateTime::now_utc(),
-            })
-            .await?;
-        Ok(Some(build_channel_thread_binding_snapshot(
-            binding,
-            channel.adapter_id,
-        )))
+        self.runtime_architecture
+            .rebind_channel_thread(binding_id, session_id, workspace_id, reason, operator_id)
+            .await
     }
 
     pub async fn list_channel_thread_bindings(
         &self,
         adapter_id: Option<&str>,
     ) -> Result<Vec<ChannelThreadBindingSnapshot>> {
-        let channel = match adapter_id {
-            Some(adapter_id) => {
-                self.gateway_binding_store
-                    .get_channel_by_adapter_id(adapter_id)
-                    .await?
-            }
-            None => None,
-        };
-        let bindings = self
-            .gateway_binding_store
-            .list_thread_bindings(channel.as_ref().map(|channel| &channel.channel_id))
-            .await?;
-        let mut snapshots = Vec::with_capacity(bindings.len());
-        for binding in bindings {
-            let Some(channel) = self
-                .gateway_binding_store
-                .get_channel(&binding.channel_id)
-                .await?
-            else {
-                continue;
-            };
-            snapshots.push(build_channel_thread_binding_snapshot(
-                binding,
-                channel.adapter_id,
-            ));
-        }
-        Ok(snapshots)
+        self.runtime_architecture
+            .list_channel_thread_bindings(adapter_id)
+            .await
     }
 
     pub async fn list_channel_binding_decisions(
@@ -5302,33 +3076,9 @@ where
         adapter_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ChannelBindingDecisionSnapshot>> {
-        let channel = match adapter_id {
-            Some(adapter_id) => {
-                self.gateway_binding_store
-                    .get_channel_by_adapter_id(adapter_id)
-                    .await?
-            }
-            None => None,
-        };
-        let decisions = self
-            .gateway_binding_store
-            .list_binding_decisions(channel.as_ref().map(|value| &value.channel_id), limit)
-            .await?;
-        let mut snapshots = Vec::with_capacity(decisions.len());
-        for decision in decisions {
-            let Some(channel) = self
-                .gateway_binding_store
-                .get_channel(&decision.channel_id)
-                .await?
-            else {
-                continue;
-            };
-            snapshots.push(build_channel_binding_decision_snapshot(
-                decision,
-                channel.adapter_id,
-            )?);
-        }
-        Ok(snapshots)
+        self.runtime_architecture
+            .list_channel_binding_decisions(adapter_id, limit)
+            .await
     }
 
     pub async fn list_channel_ingress_diagnostics(
@@ -5336,42 +3086,9 @@ where
         adapter_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ChannelIngressDiagnosticSnapshot>> {
-        let channel = match adapter_id {
-            Some(adapter_id) => {
-                self.gateway_binding_store
-                    .get_channel_by_adapter_id(adapter_id)
-                    .await?
-            }
-            None => None,
-        };
-        let diagnostics = self
-            .gateway_binding_store
-            .list_ingress_diagnostics(channel.as_ref().map(|value| &value.channel_id), limit)
-            .await?;
-        let mut snapshots = Vec::with_capacity(diagnostics.len());
-        for diagnostic in diagnostics {
-            let Some(channel) = self
-                .gateway_binding_store
-                .get_channel(&diagnostic.channel_id)
-                .await?
-            else {
-                continue;
-            };
-            let identity_binding = self
-                .gateway_binding_store
-                .get_identity_binding(&diagnostic.channel_id, &diagnostic.external_user_id)
-                .await?;
-            let thread_binding = self
-                .gateway_binding_store
-                .get_thread_binding(&diagnostic.channel_id, &diagnostic.external_thread_id)
-                .await?;
-            snapshots.push(build_channel_ingress_diagnostic_snapshot(
-                diagnostic,
-                channel.adapter_id,
-                derive_binding_state(identity_binding.as_ref(), thread_binding.as_ref()),
-            )?);
-        }
-        Ok(snapshots)
+        self.runtime_architecture
+            .list_channel_ingress_diagnostics(adapter_id, limit)
+            .await
     }
 
     pub async fn queue_channel_assistant_response(
@@ -5379,150 +3096,22 @@ where
         session_id: &str,
         body_text: String,
     ) -> Result<QueuedChannelDeliverySnapshot> {
-        let session_id = SessionId(Uuid::parse_str(session_id)?);
-        let Some(thread) = self
-            .gateway_binding_store
-            .list_thread_bindings(None)
-            .await?
-            .into_iter()
-            .find(|binding| binding.session_id == session_id)
-        else {
-            return Err(anyhow!("channel thread binding not found for session"));
-        };
-
-        let now = OffsetDateTime::now_utc();
-        let egress = self
-            .gateway_binding_store
-            .record_egress_event(EgressEvent::assistant_response(
-                Uuid::new_v4(),
-                thread.channel_id,
-                thread.thread_binding_id,
-                body_text,
-                now,
-            ))
-            .await?;
-        let attempt = self
-            .gateway_binding_store
-            .enqueue_delivery_attempt(DeliveryAttempt::queued(
-                Uuid::new_v4(),
-                egress.egress_event_id.clone(),
-                now,
-            ))
-            .await?;
-        Ok(QueuedChannelDeliverySnapshot {
-            egress_event_id: egress.egress_event_id.0.to_string(),
-            delivery_attempt_id: attempt.delivery_attempt_id.0.to_string(),
-            delivery_state: attempt.state.as_str().to_owned(),
-        })
+        self.runtime_architecture
+            .queue_channel_assistant_response(session_id, body_text)
+            .await
     }
 
     pub async fn list_channel_delivery_attempts(
         &self,
         limit: usize,
     ) -> Result<Vec<ChannelDeliveryAttemptSnapshot>> {
-        let attempts = self
-            .gateway_binding_store
-            .list_delivery_attempts(limit)
-            .await?;
-        Ok(attempts
-            .into_iter()
-            .map(|attempt| ChannelDeliveryAttemptSnapshot {
-                delivery_attempt_id: attempt.delivery_attempt_id.0.to_string(),
-                egress_event_id: attempt.egress_event_id.0.to_string(),
-                state: attempt.state.as_str().to_owned(),
-                details: attempt.details,
-                retry_count: attempt.retry_count,
-                max_attempts: attempt.max_attempts,
-                next_attempt_at: format_optional_timestamp(attempt.next_attempt_at),
-                last_error: attempt.last_error.unwrap_or_default(),
-                terminal_reason: attempt.terminal_reason.unwrap_or_default(),
-                adapter_payload_hash: attempt.adapter_payload_hash.unwrap_or_default(),
-            })
-            .collect())
+        self.runtime_architecture
+            .list_channel_delivery_attempts(limit)
+            .await
     }
 
     pub async fn tick_channel_delivery(&self, limit: usize) -> Result<ChannelDeliveryTickResult> {
-        let now = OffsetDateTime::now_utc();
-        let attempts = self
-            .gateway_binding_store
-            .list_due_delivery_attempts(now, limit)
-            .await?;
-        let mut result = ChannelDeliveryTickResult {
-            processed_attempts: 0,
-            sent: 0,
-            retry_scheduled: 0,
-            degraded: 0,
-            failed: 0,
-        };
-
-        for attempt in attempts {
-            result.processed_attempts += 1;
-            let in_progress = self
-                .gateway_binding_store
-                .update_delivery_attempt(attempt.clone().in_progress(now))
-                .await?;
-            let Some(egress) = self
-                .gateway_binding_store
-                .get_egress_event(&in_progress.egress_event_id)
-                .await?
-            else {
-                let _ = self
-                    .gateway_binding_store
-                    .update_delivery_attempt(in_progress.failed("egress event missing", now))
-                    .await?;
-                result.failed += 1;
-                continue;
-            };
-            let Some(channel) = self
-                .gateway_binding_store
-                .get_channel(&egress.channel_id)
-                .await?
-            else {
-                let _ = self
-                    .gateway_binding_store
-                    .update_delivery_attempt(in_progress.failed("channel missing", now))
-                    .await?;
-                result.failed += 1;
-                continue;
-            };
-
-            let adapter = build_channel_adapter(&channel.adapter_id, &channel.kind);
-            match adapter.render_outbound(&egress).await {
-                Ok(outbound) => {
-                    let payload_hash = compute_payload_hash(&outbound.payload_json);
-                    let _ = self
-                        .gateway_binding_store
-                        .update_delivery_attempt(in_progress.sent(payload_hash, now))
-                        .await?;
-                    result.sent += 1;
-                }
-                Err(error) => {
-                    let message = error.to_string();
-                    let max_attempts = in_progress.max_attempts;
-                    if in_progress.retry_count + 1 < max_attempts {
-                        let _ = self
-                            .gateway_binding_store
-                            .update_delivery_attempt(in_progress.retry_scheduled(message, now, now))
-                            .await?;
-                        result.retry_scheduled += 1;
-                    } else {
-                        let _ = self
-                            .gateway_binding_store
-                            .update_delivery_attempt(in_progress.degraded(
-                                format!(
-                                    "retry exhausted after {} attempts: {}",
-                                    max_attempts, message
-                                ),
-                                now,
-                            ))
-                            .await?;
-                        result.degraded += 1;
-                    }
-                }
-            }
-        }
-
-        Ok(result)
+        self.runtime_architecture.tick_channel_delivery(limit).await
     }
 
     pub async fn tick_channel_transport_delivery(
@@ -5530,99 +3119,9 @@ where
         adapter_id: &str,
         limit: usize,
     ) -> Result<ChannelDeliveryTickResult> {
-        self.ensure_builtin_channel_seeds().await?;
-        let now = OffsetDateTime::now_utc();
-        let attempts = self
-            .gateway_binding_store
-            .list_due_delivery_attempts(now, limit)
-            .await?;
-        let mut result = ChannelDeliveryTickResult {
-            processed_attempts: 0,
-            sent: 0,
-            retry_scheduled: 0,
-            degraded: 0,
-            failed: 0,
-        };
-
-        for attempt in attempts {
-            let Some(egress) = self
-                .gateway_binding_store
-                .get_egress_event(&attempt.egress_event_id)
-                .await?
-            else {
-                result.processed_attempts += 1;
-                let _ = self
-                    .gateway_binding_store
-                    .update_delivery_attempt(attempt.failed("egress event missing", now))
-                    .await?;
-                result.failed += 1;
-                continue;
-            };
-            let Some(channel) = self
-                .gateway_binding_store
-                .get_channel(&egress.channel_id)
-                .await?
-            else {
-                result.processed_attempts += 1;
-                let _ = self
-                    .gateway_binding_store
-                    .update_delivery_attempt(attempt.failed("channel missing", now))
-                    .await?;
-                result.failed += 1;
-                continue;
-            };
-            if channel.adapter_id != adapter_id {
-                continue;
-            }
-
-            result.processed_attempts += 1;
-            let in_progress = self
-                .gateway_binding_store
-                .update_delivery_attempt(attempt.clone().in_progress(now))
-                .await?;
-            let adapter = build_channel_adapter(&channel.adapter_id, &channel.kind);
-            let outbound = match adapter.render_outbound(&egress).await {
-                Ok(outbound) => outbound,
-                Err(error) => {
-                    apply_delivery_failure(
-                        &self.gateway_binding_store,
-                        in_progress,
-                        error.to_string(),
-                        now,
-                        &mut result,
-                    )
-                    .await?;
-                    continue;
-                }
-            };
-            let transport = build_channel_transport(&channel.adapter_id, &channel.kind)?;
-            match transport.send_outbound(outbound.clone()).await {
-                Ok(outcome) => {
-                    let payload_hash = compute_payload_hash(&format!(
-                        "{}:{}",
-                        outbound.payload_json,
-                        outcome.provider_message_id.unwrap_or_default()
-                    ));
-                    let _ = self
-                        .gateway_binding_store
-                        .update_delivery_attempt(in_progress.sent(payload_hash, now))
-                        .await?;
-                    result.sent += 1;
-                }
-                Err(error) => {
-                    apply_delivery_failure(
-                        &self.gateway_binding_store,
-                        in_progress,
-                        error.to_string(),
-                        now,
-                        &mut result,
-                    )
-                    .await?;
-                }
-            }
-        }
-
-        Ok(result)
+        self.runtime_architecture
+            .tick_channel_transport_delivery(adapter_id, limit)
+            .await
     }
 
     pub async fn tick_feishu_delivery<F>(
@@ -5632,158 +3131,11 @@ where
         transport: &F,
     ) -> Result<ChannelDeliveryTickResult>
     where
-        F: FeishuOutboundTransportPort,
+        F: FeishuOutboundTransportPort + ?Sized,
     {
-        let now = OffsetDateTime::now_utc();
-        let attempts = self
-            .gateway_binding_store
-            .list_due_delivery_attempts(now, limit)
-            .await?;
-        let mut result = ChannelDeliveryTickResult {
-            processed_attempts: 0,
-            sent: 0,
-            retry_scheduled: 0,
-            degraded: 0,
-            failed: 0,
-        };
-
-        for attempt in attempts {
-            let Some(egress) = self
-                .gateway_binding_store
-                .get_egress_event(&attempt.egress_event_id)
-                .await?
-            else {
-                continue;
-            };
-            let Some(channel) = self
-                .gateway_binding_store
-                .get_channel(&egress.channel_id)
-                .await?
-            else {
-                continue;
-            };
-            if channel.adapter_id != adapter_id || channel.kind != ChannelKind::Feishu {
-                continue;
-            }
-
-            result.processed_attempts += 1;
-            let in_progress = self
-                .gateway_binding_store
-                .update_delivery_attempt(attempt.in_progress(now))
-                .await?;
-
-            if channel.state != ChannelState::Enabled {
-                mark_feishu_degraded(
-                    &self.gateway_binding_store,
-                    in_progress,
-                    FeishuChannelReasonCode::DeliveryConfigMissing,
-                    now,
-                    &mut result,
-                )
-                .await?;
-                continue;
-            }
-
-            let Some(config) = self
-                .gateway_binding_store
-                .get_feishu_channel_config_by_adapter_id(adapter_id)
-                .await?
-            else {
-                mark_feishu_degraded(
-                    &self.gateway_binding_store,
-                    in_progress,
-                    FeishuChannelReasonCode::DeliveryConfigMissing,
-                    now,
-                    &mut result,
-                )
-                .await?;
-                continue;
-            };
-
-            if config
-                .network_egress_policy_ref
-                .as_deref()
-                .is_none_or(str::is_empty)
-            {
-                mark_feishu_degraded(
-                    &self.gateway_binding_store,
-                    in_progress,
-                    FeishuChannelReasonCode::DeliveryNetworkEgressDenied,
-                    now,
-                    &mut result,
-                )
-                .await?;
-                continue;
-            }
-
-            let Some(thread) = self
-                .gateway_binding_store
-                .list_thread_bindings(Some(&channel.channel_id))
-                .await?
-                .into_iter()
-                .find(|binding| binding.thread_binding_id == egress.thread_binding_id)
-            else {
-                mark_feishu_degraded(
-                    &self.gateway_binding_store,
-                    in_progress,
-                    FeishuChannelReasonCode::DeliveryBindingUnapproved,
-                    now,
-                    &mut result,
-                )
-                .await?;
-                continue;
-            };
-            if thread.state != ChannelThreadBindingState::Active {
-                mark_feishu_degraded(
-                    &self.gateway_binding_store,
-                    in_progress,
-                    FeishuChannelReasonCode::DeliveryBindingUnapproved,
-                    now,
-                    &mut result,
-                )
-                .await?;
-                continue;
-            }
-
-            let send = transport
-                .send_text(zen_agent_ports::FeishuSendTextRequest {
-                    adapter_id: adapter_id.to_owned(),
-                    config,
-                    receive_id_type: "chat_id".to_owned(),
-                    receive_id: thread.external_thread_id,
-                    text: egress.body_text,
-                    timeout_ms: 1_000,
-                })
-                .await?;
-            if send.reason_code == FeishuChannelReasonCode::DeliveryReady {
-                let _ = self
-                    .gateway_binding_store
-                    .update_delivery_attempt(in_progress.sent(send.adapter_payload_hash, now))
-                    .await?;
-                result.sent += 1;
-            } else if send.retryable && in_progress.retry_count + 1 < in_progress.max_attempts {
-                let _ = self
-                    .gateway_binding_store
-                    .update_delivery_attempt(in_progress.retry_scheduled(
-                        send.reason_code.as_str(),
-                        now,
-                        now,
-                    ))
-                    .await?;
-                result.retry_scheduled += 1;
-            } else {
-                mark_feishu_degraded(
-                    &self.gateway_binding_store,
-                    in_progress,
-                    send.reason_code,
-                    now,
-                    &mut result,
-                )
-                .await?;
-            }
-        }
-
-        Ok(result)
+        self.runtime_architecture
+            .tick_feishu_delivery(adapter_id, limit, transport)
+            .await
     }
 
     async fn resolve_skill_attachments(
@@ -6691,11 +4043,9 @@ where
         title: String,
         content: String,
     ) -> Result<MemorySnapshot> {
-        let now = OffsetDateTime::now_utc();
-        let record = MemoryRecord::new_user(title, content, now);
-        let admission = admit_memory_record_write(record);
-        let stored = self.memory_store.create_memory(admission.record).await?;
-        Ok(build_memory_snapshot(stored))
+        self.runtime_architecture
+            .remember_user_memory(title, content)
+            .await
     }
 
     async fn emit_repeated_model_loop_context_signal(
@@ -7084,11 +4434,9 @@ where
         title: String,
         content: String,
     ) -> Result<MemorySnapshot> {
-        let now = OffsetDateTime::now_utc();
-        let record = MemoryRecord::new_workspace(workspace_id, title, content, now);
-        let admission = admit_memory_record_write(record);
-        let stored = self.memory_store.create_memory(admission.record).await?;
-        Ok(build_memory_snapshot(stored))
+        self.runtime_architecture
+            .remember_workspace_memory(workspace_id, title, content)
+            .await
     }
 
     pub async fn remember_session_memory(
@@ -7098,31 +4446,9 @@ where
         title: String,
         content: String,
     ) -> Result<MemorySnapshot> {
-        let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(session) = self
-            .runtime_architecture
-            .get_session_record(&session_id)
-            .await?
-        else {
-            return Err(anyhow!("session not found"));
-        };
-        let source_task_id = source_task_id
-            .as_deref()
-            .map(Uuid::parse_str)
-            .transpose()?
-            .map(TaskId);
-        let now = OffsetDateTime::now_utc();
-        let record = MemoryRecord::new_session(
-            session.workspace_id.clone(),
-            session.session_id,
-            source_task_id,
-            title,
-            content,
-            now,
-        );
-        let admission = admit_memory_record_write(record);
-        let stored = self.memory_store.create_memory(admission.record).await?;
-        Ok(build_memory_snapshot(stored))
+        self.runtime_architecture
+            .remember_session_memory(session_id, source_task_id, title, content)
+            .await
     }
 
     pub async fn list_memory_evidence_for_session(
@@ -7130,30 +4456,9 @@ where
         session_id: String,
         limit: usize,
     ) -> Result<Vec<MemoryEvidenceSnapshot>> {
-        let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(session) = self
-            .runtime_architecture
-            .get_session_record(&session_id)
-            .await?
-        else {
-            return Err(anyhow!("session not found"));
-        };
-        let chunks = self
-            .memory_store
-            .list_memory_evidence(MemoryEvidenceQuery {
-                workspace_id: session.workspace_id,
-                scope: MemoryEvidenceRetrievalScope::Session,
-                goal_id: None,
-                session_id: Some(session_id),
-                include_lifecycle_states: None,
-                include_review_states: None,
-                limit: limit as u32,
-            })
-            .await?;
-        Ok(chunks
-            .into_iter()
-            .map(build_memory_evidence_snapshot)
-            .collect())
+        self.runtime_architecture
+            .list_memory_evidence_for_session(session_id, limit)
+            .await
     }
 
     pub async fn list_memory_evidence_for_goal(
@@ -7161,26 +4466,9 @@ where
         goal_id: String,
         limit: usize,
     ) -> Result<Vec<MemoryEvidenceSnapshot>> {
-        let goal_id_value = StewardshipGoalId(Uuid::parse_str(&goal_id)?);
-        let Some(goal) = self.stewardship_store.get_goal(&goal_id_value).await? else {
-            return Err(anyhow!("stewardship goal not found"));
-        };
-        let chunks = self
-            .memory_store
-            .list_memory_evidence(MemoryEvidenceQuery {
-                workspace_id: goal.workspace_id,
-                scope: MemoryEvidenceRetrievalScope::Goal,
-                goal_id: Some(goal_id),
-                session_id: None,
-                include_lifecycle_states: None,
-                include_review_states: None,
-                limit: limit as u32,
-            })
-            .await?;
-        Ok(chunks
-            .into_iter()
-            .map(build_memory_evidence_snapshot)
-            .collect())
+        self.runtime_architecture
+            .list_memory_evidence_for_goal(goal_id, limit)
+            .await
     }
 
     pub async fn list_memory_evidence_for_workspace(
@@ -7188,22 +4476,9 @@ where
         workspace_id: String,
         limit: usize,
     ) -> Result<Vec<MemoryEvidenceSnapshot>> {
-        let chunks = self
-            .memory_store
-            .list_memory_evidence(MemoryEvidenceQuery {
-                workspace_id,
-                scope: MemoryEvidenceRetrievalScope::Workspace,
-                goal_id: None,
-                session_id: None,
-                include_lifecycle_states: None,
-                include_review_states: None,
-                limit: limit as u32,
-            })
-            .await?;
-        Ok(chunks
-            .into_iter()
-            .map(build_memory_evidence_snapshot)
-            .collect())
+        self.runtime_architecture
+            .list_memory_evidence_for_workspace(workspace_id, limit)
+            .await
     }
 
     pub async fn ingest_memory_evidence_for_test(
@@ -7212,40 +4487,9 @@ where
         goal_id: Option<String>,
         source_text: String,
     ) -> Result<MemoryEvidenceSnapshot> {
-        let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(session) = self
-            .runtime_architecture
-            .get_session_record(&session_id)
-            .await?
-        else {
-            return Err(anyhow!("session not found"));
-        };
-        let receipt = self
-            .ingest_memory_evidence_from_source(
-                &session.workspace_id,
-                &source_text,
-                MemoryEvidenceSourceKind::Manual,
-                format!("manual:test:{}", Uuid::new_v4()),
-                Some(session_id),
-                None,
-                goal_id,
-                None,
-                None,
-                None,
-                80,
-            )
-            .await?;
-        let Some(chunk_id) = receipt.chunk_ids.first() else {
-            return Err(anyhow!("memory evidence ingest produced no chunks"));
-        };
-        let Some(chunk) = self
-            .memory_store
-            .get_memory_evidence_chunk(chunk_id)
-            .await?
-        else {
-            return Err(anyhow!("memory evidence chunk not found after ingest"));
-        };
-        Ok(build_memory_evidence_snapshot(chunk))
+        self.runtime_architecture
+            .ingest_memory_evidence_for_test(session_id, goal_id, source_text)
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -7505,61 +4749,9 @@ where
         title: String,
         content: String,
     ) -> Result<()> {
-        let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let Some(session) = self
-            .runtime_architecture
-            .get_session_record(&session_id)
-            .await?
-        else {
-            return Err(anyhow!("session not found"));
-        };
-        let record = MemoryRecord::new_session(
-            session.workspace_id.clone(),
-            session.session_id.clone(),
-            Some(task_id.clone()),
-            title,
-            content,
-            OffsetDateTime::now_utc(),
-        );
-        let (write_state, write_note, write_error) =
-            match self.memory_store.create_memory(record).await {
-                Ok(_) => (MemoryRuntimeState::Ok, "written".to_owned(), None),
-                Err(error) => (
-                    MemoryRuntimeState::Degraded,
-                    "write_failed_non_terminal".to_owned(),
-                    Some(classify_memory_error_category(&error.to_string())),
-                ),
-            };
-        let events = self
-            .runtime_event_store
-            .list_session_events(&session_id)
-            .await?;
-        let latest_context = latest_context_payload(&events);
-        let mut next_sequence_no = events.len() as i64 + 1;
-        let mut note = format!(
-            "memory_write={} memory_write_note={}",
-            write_state.as_note_str(),
-            write_note
-        );
-        if let Some(error_category) = write_error {
-            note.push_str(" memory_write_error=");
-            note.push_str(error_category.as_str());
-        }
-        self.append_runtime_event(
-            &session_id,
-            &mut next_sequence_no,
-            RuntimeEventKind::ContextSignalEmitted,
-            serde_json::to_string(
-                &PromptExecutionWorkflow::memory_write_context_signal_emitted_payload(
-                    task_id.0.to_string(),
-                    latest_context.as_ref(),
-                    note,
-                ),
-            )?,
-        )
-        .await?;
-        Ok(())
+        self.runtime_architecture
+            .attempt_session_memory_write_for_test(session_id, task_id, title, content)
+            .await
     }
 
     pub async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult> {
@@ -10457,6 +7649,1118 @@ where
             self,
         )
     }
+
+    pub fn memory(
+        &self,
+    ) -> MemoryAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    {
+        MemoryAppService::new(self.runtime_architecture.memory_service())
+    }
+
+    pub fn learning(
+        &self,
+    ) -> LearningAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    {
+        LearningAppService::new(self.runtime_architecture.learning_service())
+    }
+
+    pub fn channel(
+        &self,
+    ) -> ChannelAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    {
+        ChannelAppService::new(self)
+    }
+
+    pub fn stewardship(
+        &self,
+    ) -> StewardshipAppService<
+        '_,
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    > {
+        StewardshipAppService::new(self)
+    }
+
+    pub fn extensions(
+        &self,
+    ) -> ExtensionsAppService<
+        '_,
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    > {
+        ExtensionsAppService::new(self)
+    }
+
+    pub fn autonomy(
+        &self,
+    ) -> AutonomyAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    {
+        AutonomyAppService::new(self.runtime_architecture.autonomy_service())
+    }
+}
+
+#[async_trait]
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> ExtensionsRuntimeFacade
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
+where
+    S: SessionStorePort,
+    E: RuntimeEventStorePort,
+    T: TaskStorePort,
+    TE: TaskEventStorePort,
+    TC: ToolCallStorePort,
+    AR: ApprovalRequestStorePort,
+    BJ: BackgroundJobStorePort,
+    N: MemoryStorePort + MemoryEvidenceStorePort,
+    P: ContextProjectionStorePort,
+    R: ToolRegistryPort,
+    X: ToolExecutorPort,
+    M: ChatModelPort,
+    Y: PolicyEvaluatorPort,
+    Z: BudgetLedgerPort,
+    Q: SandboxProfileCatalogPort,
+    K: ExtensionCatalogPort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    I: ProfileFactStorePort,
+    J: SkillCandidateStorePort,
+    L: SkillRegistryStorePort,
+    G: GatewayBindingStorePort + ChannelStorePort,
+    U: StewardshipStorePort + AutonomyStorePort,
+{
+    async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {
+        SessionRuntimeAppService::list_extensions(self).await
+    }
+
+    async fn refresh_remote_registry(
+        &self,
+        registry_id: String,
+    ) -> Result<RemoteRegistryRefreshSnapshot> {
+        self.runtime_architecture
+            .refresh_remote_registry(registry_id)
+            .await
+    }
+
+    async fn list_remote_registries(&self) -> Result<Vec<RemoteRegistrySourceOperatorSnapshot>> {
+        self.runtime_architecture.list_remote_registries().await
+    }
+
+    async fn inspect_remote_registry(
+        &self,
+        registry_id: String,
+    ) -> Result<Option<RemoteRegistrySourceOperatorSnapshot>> {
+        self.runtime_architecture
+            .inspect_remote_registry(registry_id)
+            .await
+    }
+
+    async fn list_remote_catalog_entries(
+        &self,
+        registry_id: String,
+    ) -> Result<Vec<RemoteCatalogEntryOperatorSnapshot>> {
+        self.runtime_architecture
+            .list_remote_catalog_entries(registry_id)
+            .await
+    }
+
+    async fn inspect_remote_catalog_entry(
+        &self,
+        registry_id: String,
+        entry_id: String,
+    ) -> Result<Option<RemoteCatalogEntryOperatorSnapshot>> {
+        self.runtime_architecture
+            .inspect_remote_catalog_entry(registry_id, entry_id)
+            .await
+    }
+
+    async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {
+        self.runtime_architecture.list_skill_packages().await
+    }
+
+    async fn open_remote_registry_install_review(
+        &self,
+        registry_id: String,
+        entry_id: String,
+    ) -> Result<RemoteRegistryInstallReviewSnapshot> {
+        self.runtime_architecture
+            .open_remote_registry_install_review(registry_id, entry_id)
+            .await
+    }
+
+    async fn approve_remote_registry_install_review(
+        &self,
+        review_id: String,
+        reviewed_by: String,
+        review_note: String,
+    ) -> Result<RemoteRegistryInstallReviewSnapshot> {
+        self.runtime_architecture
+            .approve_remote_registry_install_review(review_id, reviewed_by, review_note)
+            .await
+    }
+
+    async fn reject_remote_registry_install_review(
+        &self,
+        review_id: String,
+        reviewed_by: String,
+        review_note: String,
+    ) -> Result<RemoteRegistryInstallReviewSnapshot> {
+        self.runtime_architecture
+            .reject_remote_registry_install_review(review_id, reviewed_by, review_note)
+            .await
+    }
+
+    async fn list_remote_registry_staged_proposals(
+        &self,
+    ) -> Result<Vec<RemoteRegistryStagedProposalSnapshot>> {
+        self.runtime_architecture
+            .list_remote_registry_staged_proposals()
+            .await
+    }
+
+    async fn inspect_skill_package(
+        &self,
+        skill_name: String,
+    ) -> Result<SkillPackageInspectSnapshot> {
+        self.runtime_architecture
+            .inspect_skill_package(skill_name)
+            .await
+    }
+
+    async fn view_skill_package_file(
+        &self,
+        skill_name: String,
+        relative_path: String,
+    ) -> Result<SkillPackageFileViewSnapshot> {
+        self.runtime_architecture
+            .view_skill_package_file(skill_name, relative_path)
+            .await
+    }
+
+    async fn disable_skill_package(
+        &self,
+        skill_name: String,
+        reason: Option<String>,
+    ) -> Result<SkillPackageStateSnapshot> {
+        self.runtime_architecture
+            .disable_skill_package(skill_name, reason)
+            .await
+    }
+
+    async fn enable_skill_package(&self, skill_name: String) -> Result<SkillPackageStateSnapshot> {
+        self.runtime_architecture
+            .enable_skill_package(skill_name)
+            .await
+    }
+
+    async fn explain_skill_package(
+        &self,
+        skill_name: String,
+    ) -> Result<SkillPackageExplanationSnapshot> {
+        self.runtime_architecture
+            .explain_skill_package(skill_name)
+            .await
+    }
+
+    async fn inspect_skill_package_readiness(&self) -> Result<SkillPackageReadinessSnapshot> {
+        self.runtime_architecture
+            .inspect_skill_package_readiness()
+            .await
+    }
+
+    async fn inspect_local_executable_source_readiness_checks(
+        &self,
+    ) -> Result<Vec<ReadinessCheckSnapshot>> {
+        self.runtime_architecture
+            .inspect_local_executable_source_readiness_checks()
+            .await
+    }
+
+    async fn list_executable_source_lifecycles(
+        &self,
+    ) -> Result<Vec<ExecutableSourceLifecycleSnapshot>> {
+        self.runtime_architecture
+            .list_executable_source_lifecycles()
+            .await
+    }
+
+    async fn inspect_executable_source_lifecycle(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> Result<ExecutableSourceLifecycleSnapshot> {
+        self.runtime_architecture
+            .inspect_executable_source_lifecycle(source_kind, source_id)
+            .await
+    }
+
+    async fn enable_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.runtime_architecture
+            .enable_executable_source(source_kind, source_id)
+            .await
+    }
+
+    async fn disable_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+        reason: Option<String>,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.runtime_architecture
+            .disable_executable_source(source_kind, source_id, reason)
+            .await
+    }
+
+    async fn degrade_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+        reason: String,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.runtime_architecture
+            .degrade_executable_source(source_kind, source_id, reason)
+            .await
+    }
+
+    async fn recover_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.runtime_architecture
+            .recover_executable_source(source_kind, source_id)
+            .await
+    }
+
+    async fn record_executable_source_rollback_evidence(
+        &self,
+        request: ExecutableSourceRollbackEvidenceRequest,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.runtime_architecture
+            .record_executable_source_rollback_evidence(request)
+            .await
+    }
+}
+
+#[async_trait]
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> ChannelRuntimeFacade
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
+where
+    S: SessionStorePort,
+    E: RuntimeEventStorePort,
+    T: TaskStorePort,
+    TE: TaskEventStorePort,
+    TC: ToolCallStorePort,
+    AR: ApprovalRequestStorePort,
+    BJ: BackgroundJobStorePort,
+    N: MemoryStorePort + MemoryEvidenceStorePort,
+    P: ContextProjectionStorePort,
+    R: ToolRegistryPort,
+    X: ToolExecutorPort,
+    M: ChatModelPort,
+    Y: PolicyEvaluatorPort,
+    Z: BudgetLedgerPort,
+    Q: SandboxProfileCatalogPort,
+    K: ExtensionCatalogPort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    I: ProfileFactStorePort,
+    J: SkillCandidateStorePort,
+    L: SkillRegistryStorePort,
+    G: GatewayBindingStorePort + ChannelStorePort,
+    U: StewardshipStorePort + AutonomyStorePort,
+{
+    async fn ensure_builtin_channel_seeds(&self) -> Result<Vec<ChannelSnapshot>> {
+        SessionRuntimeAppService::ensure_builtin_channel_seeds(self).await
+    }
+
+    async fn list_channels(&self) -> Result<Vec<ChannelSnapshot>> {
+        SessionRuntimeAppService::list_channels(self).await
+    }
+
+    async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
+        SessionRuntimeAppService::enable_channel_by_adapter_id(self, adapter_id).await
+    }
+
+    async fn disable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
+        SessionRuntimeAppService::disable_channel_by_adapter_id(self, adapter_id).await
+    }
+
+    async fn test_channel_transport(
+        &self,
+        adapter_id: &str,
+    ) -> Result<ChannelTransportTestSnapshot> {
+        SessionRuntimeAppService::test_channel_transport(self, adapter_id).await
+    }
+
+    async fn poll_channel_transport(
+        &self,
+        adapter_id: &str,
+        cursor: Option<String>,
+        limit: usize,
+    ) -> Result<ChannelTransportPollSnapshot> {
+        SessionRuntimeAppService::poll_channel_transport(self, adapter_id, cursor, limit).await
+    }
+
+    async fn submit_channel_ingress(
+        &self,
+        request: ChannelIngressRequest,
+    ) -> Result<ChannelIngressResult> {
+        SessionRuntimeAppService::submit_channel_ingress(self, request).await
+    }
+
+    async fn upsert_feishu_channel_config(
+        &self,
+        config: FeishuChannelConfig,
+    ) -> Result<FeishuChannelConfig> {
+        SessionRuntimeAppService::upsert_feishu_channel_config(self, config).await
+    }
+
+    async fn submit_feishu_callback_ingress(
+        &self,
+        request: FeishuCallbackIngressRequest,
+        verifier: &(dyn FeishuCallbackVerifierPort + Send + Sync),
+    ) -> Result<FeishuCallbackIngressResult> {
+        SessionRuntimeAppService::submit_feishu_callback_ingress(self, request, verifier).await
+    }
+
+    async fn run_feishu_transport_check(
+        &self,
+        request: FeishuTransportCheckRequest,
+        transport: &(dyn FeishuOutboundTransportPort + Send + Sync),
+    ) -> Result<FeishuTransportCheckSnapshot> {
+        SessionRuntimeAppService::run_feishu_transport_check(self, request, transport).await
+    }
+
+    async fn list_channel_identity_bindings(
+        &self,
+        adapter_id: Option<&str>,
+    ) -> Result<Vec<ChannelIdentityBindingSnapshot>> {
+        SessionRuntimeAppService::list_channel_identity_bindings(self, adapter_id).await
+    }
+
+    async fn approve_channel_binding(
+        &self,
+        request: ChannelBindingReviewRequest,
+    ) -> Result<ChannelBindingDecisionSnapshot> {
+        SessionRuntimeAppService::approve_channel_binding(self, request).await
+    }
+
+    async fn reject_channel_binding(
+        &self,
+        request: ChannelBindingReviewRequest,
+    ) -> Result<ChannelBindingDecisionSnapshot> {
+        SessionRuntimeAppService::reject_channel_binding(self, request).await
+    }
+
+    async fn reset_channel_identity_binding(
+        &self,
+        binding_id: &str,
+        reason: String,
+        operator_id: String,
+    ) -> Result<Option<ChannelIdentityBindingSnapshot>> {
+        SessionRuntimeAppService::reset_channel_identity_binding(
+            self,
+            binding_id,
+            reason,
+            operator_id,
+        )
+        .await
+    }
+
+    async fn reset_channel_thread_binding(
+        &self,
+        binding_id: &str,
+        reason: String,
+        operator_id: String,
+    ) -> Result<Option<ChannelThreadBindingSnapshot>> {
+        SessionRuntimeAppService::reset_channel_thread_binding(
+            self,
+            binding_id,
+            reason,
+            operator_id,
+        )
+        .await
+    }
+
+    async fn rebind_channel_thread(
+        &self,
+        binding_id: &str,
+        session_id: &str,
+        workspace_id: String,
+        reason: String,
+        operator_id: String,
+    ) -> Result<Option<ChannelThreadBindingSnapshot>> {
+        SessionRuntimeAppService::rebind_channel_thread(
+            self,
+            binding_id,
+            session_id,
+            workspace_id,
+            reason,
+            operator_id,
+        )
+        .await
+    }
+
+    async fn list_channel_thread_bindings(
+        &self,
+        adapter_id: Option<&str>,
+    ) -> Result<Vec<ChannelThreadBindingSnapshot>> {
+        SessionRuntimeAppService::list_channel_thread_bindings(self, adapter_id).await
+    }
+
+    async fn list_channel_binding_decisions(
+        &self,
+        adapter_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ChannelBindingDecisionSnapshot>> {
+        SessionRuntimeAppService::list_channel_binding_decisions(self, Some(adapter_id), limit)
+            .await
+    }
+
+    async fn list_channel_ingress_diagnostics(
+        &self,
+        adapter_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ChannelIngressDiagnosticSnapshot>> {
+        SessionRuntimeAppService::list_channel_ingress_diagnostics(self, Some(adapter_id), limit)
+            .await
+    }
+
+    async fn queue_channel_assistant_response(
+        &self,
+        task_id: &str,
+        payload_json: String,
+    ) -> Result<QueuedChannelDeliverySnapshot> {
+        SessionRuntimeAppService::queue_channel_assistant_response(self, task_id, payload_json)
+            .await
+    }
+
+    async fn list_channel_delivery_attempts(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ChannelDeliveryAttemptSnapshot>> {
+        SessionRuntimeAppService::list_channel_delivery_attempts(self, limit).await
+    }
+
+    async fn tick_channel_delivery(&self, limit: usize) -> Result<ChannelDeliveryTickResult> {
+        SessionRuntimeAppService::tick_channel_delivery(self, limit).await
+    }
+
+    async fn tick_channel_transport_delivery(
+        &self,
+        adapter_id: &str,
+        limit: usize,
+    ) -> Result<ChannelDeliveryTickResult> {
+        SessionRuntimeAppService::tick_channel_transport_delivery(self, adapter_id, limit).await
+    }
+
+    async fn tick_feishu_delivery(
+        &self,
+        adapter_id: &str,
+        limit: usize,
+        transport: &(dyn FeishuOutboundTransportPort + Send + Sync),
+    ) -> Result<ChannelDeliveryTickResult> {
+        SessionRuntimeAppService::tick_feishu_delivery(self, adapter_id, limit, transport).await
+    }
+}
+
+#[async_trait]
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    DraftFollowUpResumeHandoff
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
+where
+    S: SessionStorePort,
+    E: RuntimeEventStorePort,
+    T: TaskStorePort,
+    TE: TaskEventStorePort,
+    TC: ToolCallStorePort,
+    AR: ApprovalRequestStorePort,
+    BJ: BackgroundJobStorePort,
+    N: MemoryStorePort + MemoryEvidenceStorePort,
+    P: ContextProjectionStorePort,
+    R: ToolRegistryPort,
+    X: ToolExecutorPort,
+    M: ChatModelPort,
+    Y: PolicyEvaluatorPort,
+    Z: BudgetLedgerPort,
+    Q: SandboxProfileCatalogPort,
+    K: ExtensionCatalogPort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    I: ProfileFactStorePort,
+    J: SkillCandidateStorePort,
+    L: SkillRegistryStorePort,
+    G: GatewayBindingStorePort + ChannelStorePort,
+    U: StewardshipStorePort + AutonomyStorePort,
+{
+    async fn execute_draft_resume(
+        &self,
+        follow_up: FollowUpTask,
+        goal: StewardshipGoal,
+        request: DraftFollowUpResumeRequest,
+    ) -> Result<DraftFollowUpResumeSnapshot> {
+        self.execute_draft_resume_handoff(follow_up, goal, request)
+            .await
+    }
+}
+
+#[async_trait]
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    ScheduledAutomationHandoff
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
+where
+    S: SessionStorePort,
+    E: RuntimeEventStorePort,
+    T: TaskStorePort,
+    TE: TaskEventStorePort,
+    TC: ToolCallStorePort,
+    AR: ApprovalRequestStorePort,
+    BJ: BackgroundJobStorePort,
+    N: MemoryStorePort + MemoryEvidenceStorePort,
+    P: ContextProjectionStorePort,
+    R: ToolRegistryPort,
+    X: ToolExecutorPort,
+    M: ChatModelPort,
+    Y: PolicyEvaluatorPort,
+    Z: BudgetLedgerPort,
+    Q: SandboxProfileCatalogPort,
+    K: ExtensionCatalogPort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    I: ProfileFactStorePort,
+    J: SkillCandidateStorePort,
+    L: SkillRegistryStorePort,
+    G: GatewayBindingStorePort + ChannelStorePort,
+    U: StewardshipStorePort + AutonomyStorePort,
+{
+    async fn create_scheduled_automation_approval_request(
+        &self,
+        goal: &StewardshipGoal,
+        follow_up: &FollowUpTask,
+        trigger: &WatchTrigger,
+        schedule_intent: Option<&ScheduleIntent>,
+        dedupe_key: &str,
+        now: OffsetDateTime,
+    ) -> Result<String> {
+        self.runtime_architecture
+            .create_scheduled_automation_approval_request(
+                goal,
+                follow_up,
+                trigger,
+                schedule_intent,
+                dedupe_key,
+                now,
+            )
+            .await
+    }
+
+    async fn execute_scoped_scheduled_channel_send(
+        &self,
+        goal: &StewardshipGoal,
+        follow_up: &FollowUpTask,
+        trigger: &WatchTrigger,
+        schedule_intent: &ScheduleIntent,
+        dedupe_key: &str,
+        now: OffsetDateTime,
+    ) -> Result<ScheduledAutomationRun> {
+        self.runtime_architecture
+            .execute_scoped_scheduled_channel_send(
+                goal,
+                follow_up,
+                trigger,
+                schedule_intent,
+                dedupe_key,
+                now,
+            )
+            .await
+    }
+
+    async fn execute_scoped_scheduled_tool_execution(
+        &self,
+        goal: &StewardshipGoal,
+        follow_up: &FollowUpTask,
+        trigger: &WatchTrigger,
+        schedule_intent: &ScheduleIntent,
+        dedupe_key: &str,
+        now: OffsetDateTime,
+    ) -> Result<ScheduledAutomationRun> {
+        self.runtime_architecture
+            .execute_scoped_scheduled_tool_execution(
+                self,
+                self,
+                goal,
+                follow_up,
+                trigger,
+                schedule_intent,
+                dedupe_key,
+                now,
+            )
+            .await
+    }
+}
+
+#[async_trait]
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> StewardshipRuntimeFacade
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
+where
+    S: SessionStorePort,
+    E: RuntimeEventStorePort,
+    T: TaskStorePort,
+    TE: TaskEventStorePort,
+    TC: ToolCallStorePort,
+    AR: ApprovalRequestStorePort,
+    BJ: BackgroundJobStorePort,
+    N: MemoryStorePort + MemoryEvidenceStorePort,
+    P: ContextProjectionStorePort,
+    R: ToolRegistryPort,
+    X: ToolExecutorPort,
+    M: ChatModelPort,
+    Y: PolicyEvaluatorPort,
+    Z: BudgetLedgerPort,
+    Q: SandboxProfileCatalogPort,
+    K: ExtensionCatalogPort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    I: ProfileFactStorePort,
+    J: SkillCandidateStorePort,
+    L: SkillRegistryStorePort,
+    G: GatewayBindingStorePort + ChannelStorePort,
+    U: StewardshipStorePort + AutonomyStorePort,
+{
+    async fn create_stewardship_goal(
+        &self,
+        request: CreateStewardshipGoalRequest,
+    ) -> Result<StewardshipGoalSnapshot> {
+        SessionRuntimeAppService::create_stewardship_goal(self, request).await
+    }
+
+    async fn list_stewardship_goals(
+        &self,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<StewardshipGoalSnapshot>> {
+        SessionRuntimeAppService::list_stewardship_goals(self, state, limit).await
+    }
+
+    async fn get_stewardship_goal(&self, goal_id: &str) -> Result<Option<StewardshipGoalSnapshot>> {
+        SessionRuntimeAppService::get_stewardship_goal(self, goal_id).await
+    }
+
+    async fn close_stewardship_goal(
+        &self,
+        goal_id: &str,
+        close_reason: String,
+    ) -> Result<Option<StewardshipGoalSnapshot>> {
+        SessionRuntimeAppService::close_stewardship_goal(self, goal_id, close_reason).await
+    }
+
+    async fn create_follow_up(
+        &self,
+        request: CreateFollowUpRequest,
+    ) -> Result<FollowUpTaskSnapshot> {
+        SessionRuntimeAppService::create_follow_up(self, request).await
+    }
+
+    async fn create_schedule_intent(
+        &self,
+        request: CreateScheduleIntentRequest,
+    ) -> Result<ScheduleIntentSnapshot> {
+        SessionRuntimeAppService::create_schedule_intent(self, request).await
+    }
+
+    async fn list_schedule_intents(
+        &self,
+        workspace_id: &str,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<ScheduleIntentSnapshot>> {
+        SessionRuntimeAppService::list_schedule_intents(self, workspace_id, state, limit).await
+    }
+
+    async fn get_schedule_intent(
+        &self,
+        schedule_intent_id: &str,
+    ) -> Result<Option<ScheduleIntentSnapshot>> {
+        SessionRuntimeAppService::get_schedule_intent(self, schedule_intent_id).await
+    }
+
+    async fn preview_schedule(
+        &self,
+        request: PreviewScheduleRequest,
+    ) -> Result<Option<ScheduleRunPreviewSnapshot>> {
+        SessionRuntimeAppService::preview_schedule(self, request).await
+    }
+
+    async fn list_upcoming_schedules(
+        &self,
+        request: ListUpcomingSchedulesRequest,
+    ) -> Result<Vec<ScheduleRunPreviewSnapshot>> {
+        SessionRuntimeAppService::list_upcoming_schedules(self, request).await
+    }
+
+    async fn cancel_schedule_intent(
+        &self,
+        schedule_intent_id: &str,
+        reason: String,
+    ) -> Result<Option<ScheduleIntentSnapshot>> {
+        SessionRuntimeAppService::cancel_schedule_intent(self, schedule_intent_id, reason).await
+    }
+
+    async fn approve_schedule_intent(
+        &self,
+        schedule_intent_id: &str,
+        review_note: String,
+    ) -> Result<Option<ScheduleIntentSnapshot>> {
+        SessionRuntimeAppService::approve_schedule_intent(self, schedule_intent_id, review_note)
+            .await
+    }
+
+    async fn reject_schedule_intent(
+        &self,
+        request: RejectScheduleIntentRequest,
+    ) -> Result<Option<ScheduleIntentSnapshot>> {
+        SessionRuntimeAppService::reject_schedule_intent(self, request).await
+    }
+
+    async fn activate_schedule_intent(
+        &self,
+        request: ActivateScheduleIntentRequest,
+    ) -> Result<ActivateScheduleIntentResult> {
+        SessionRuntimeAppService::activate_schedule_intent(self, request).await
+    }
+
+    async fn list_follow_ups_for_goal(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<FollowUpTaskSnapshot>> {
+        SessionRuntimeAppService::list_follow_ups_for_goal(self, goal_id, limit).await
+    }
+
+    async fn get_follow_up(&self, follow_up_task_id: &str) -> Result<Option<FollowUpTaskSnapshot>> {
+        SessionRuntimeAppService::get_follow_up(self, follow_up_task_id).await
+    }
+
+    async fn cancel_follow_up(
+        &self,
+        follow_up_task_id: &str,
+        reason: String,
+    ) -> Result<Option<FollowUpTaskSnapshot>> {
+        SessionRuntimeAppService::cancel_follow_up(self, follow_up_task_id, reason)
+            .await
+            .map(Some)
+    }
+
+    async fn explain_follow_up(&self, follow_up_task_id: &str) -> Result<String> {
+        SessionRuntimeAppService::explain_follow_up(self, follow_up_task_id).await
+    }
+
+    async fn create_watch_trigger(
+        &self,
+        request: CreateWatchTriggerRequest,
+    ) -> Result<WatchTriggerSnapshot> {
+        SessionRuntimeAppService::create_watch_trigger(self, request).await
+    }
+
+    async fn list_watch_triggers_for_goal(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<WatchTriggerSnapshot>> {
+        SessionRuntimeAppService::list_watch_triggers_for_goal(self, goal_id, limit).await
+    }
+
+    async fn get_watch_trigger(
+        &self,
+        watch_trigger_id: &str,
+    ) -> Result<Option<WatchTriggerSnapshot>> {
+        SessionRuntimeAppService::get_watch_trigger(self, watch_trigger_id).await
+    }
+
+    async fn pause_recurring_trigger(
+        &self,
+        request: PauseRecurringTriggerRequest,
+    ) -> Result<Option<WatchTriggerSnapshot>> {
+        SessionRuntimeAppService::pause_recurring_trigger(self, request).await
+    }
+
+    async fn resume_recurring_trigger(
+        &self,
+        request: ResumeRecurringTriggerRequest,
+    ) -> Result<Option<WatchTriggerSnapshot>> {
+        SessionRuntimeAppService::resume_recurring_trigger(self, request).await
+    }
+
+    async fn cancel_recurring_trigger(
+        &self,
+        request: CancelRecurringTriggerRequest,
+    ) -> Result<Option<WatchTriggerSnapshot>> {
+        SessionRuntimeAppService::cancel_recurring_trigger(self, request).await
+    }
+
+    async fn evaluate_follow_up_triggers(
+        &self,
+        now: OffsetDateTime,
+        limit: usize,
+    ) -> Result<FollowUpSchedulerTickResult> {
+        SessionRuntimeAppService::evaluate_follow_up_triggers(self, now, limit).await
+    }
+
+    async fn execute_scheduled_automation_runs(
+        &self,
+        request: ExecuteScheduledAutomationRunsRequest,
+    ) -> Result<ScheduledAutomationTickResult> {
+        SessionRuntimeAppService::execute_scheduled_automation_runs(self, request).await
+    }
+
+    async fn manual_resume_follow_up(
+        &self,
+        follow_up_task_id: &str,
+        reason: String,
+    ) -> Result<FollowUpTaskSnapshot> {
+        SessionRuntimeAppService::manual_resume_follow_up(self, follow_up_task_id, reason).await
+    }
+
+    async fn draft_resume_follow_up(
+        &self,
+        request: DraftFollowUpResumeRequest,
+    ) -> Result<DraftFollowUpResumeSnapshot> {
+        SessionRuntimeAppService::draft_resume_follow_up(self, request).await
+    }
+
+    async fn list_ready_follow_ups(&self, limit: usize) -> Result<Vec<FollowUpTaskSnapshot>> {
+        SessionRuntimeAppService::list_ready_follow_ups(self, limit).await
+    }
+
+    async fn link_task_to_goal_memory(
+        &self,
+        goal_id: &str,
+        task_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        SessionRuntimeAppService::link_task_to_goal_memory(
+            self,
+            goal_id,
+            task_id,
+            source_description,
+        )
+        .await
+    }
+
+    async fn link_experience_to_goal_memory(
+        &self,
+        goal_id: &str,
+        experience_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        SessionRuntimeAppService::link_experience_to_goal_memory(
+            self,
+            goal_id,
+            experience_id,
+            source_description,
+        )
+        .await
+    }
+
+    async fn link_memory_evidence_chunk_to_goal_memory(
+        &self,
+        goal_id: &str,
+        chunk_id: &str,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        SessionRuntimeAppService::link_memory_evidence_chunk_to_goal_memory(self, goal_id, chunk_id)
+            .await
+    }
+
+    async fn link_profile_fact_to_goal_memory(
+        &self,
+        goal_id: &str,
+        profile_fact_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        SessionRuntimeAppService::link_profile_fact_to_goal_memory(
+            self,
+            goal_id,
+            profile_fact_id,
+            source_description,
+        )
+        .await
+    }
+
+    async fn link_skill_version_to_goal_memory(
+        &self,
+        goal_id: &str,
+        skill_version_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        SessionRuntimeAppService::link_skill_version_to_goal_memory(
+            self,
+            goal_id,
+            skill_version_id,
+            source_description,
+        )
+        .await
+    }
+
+    async fn list_goal_memory_links(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<GoalMemoryLinkSnapshot>> {
+        SessionRuntimeAppService::list_goal_memory_links(self, goal_id, limit).await
+    }
 }
 
 #[async_trait]
@@ -10785,142 +9089,6 @@ where
     }
 }
 
-fn build_channel_snapshot(channel: Channel) -> ChannelSnapshot {
-    ChannelSnapshot {
-        adapter_id: channel.adapter_id,
-        kind: channel.kind.as_str().to_owned(),
-        state: channel.state.as_str().to_owned(),
-        risk_class: channel.risk_class.as_str().to_owned(),
-        capabilities: channel
-            .capabilities
-            .into_iter()
-            .map(|capability| capability.as_str().to_owned())
-            .collect(),
-    }
-}
-
-fn build_channel_thread_binding_snapshot(
-    binding: ChannelThreadBinding,
-    adapter_id: String,
-) -> ChannelThreadBindingSnapshot {
-    ChannelThreadBindingSnapshot {
-        thread_binding_id: binding.thread_binding_id.0.to_string(),
-        adapter_id,
-        external_thread_id: binding.external_thread_id,
-        session_id: binding.session_id.0.to_string(),
-        state: binding.state.as_str().to_owned(),
-    }
-}
-
-fn build_channel_binding_decision_snapshot(
-    decision: ChannelBindingDecision,
-    adapter_id: String,
-) -> Result<ChannelBindingDecisionSnapshot> {
-    Ok(ChannelBindingDecisionSnapshot {
-        binding_decision_id: decision.binding_decision_id.0.to_string(),
-        adapter_id,
-        external_user_id: decision.external_user_id,
-        external_thread_id: decision.external_thread_id,
-        decision_kind: decision.decision_kind.as_str().to_owned(),
-        reason: decision.reason,
-        operator_id: decision.operator_id,
-        created_at: format_rfc3339(decision.created_at)?,
-    })
-}
-
-fn build_channel_ingress_diagnostic_snapshot(
-    diagnostic: ChannelIngressDiagnostic,
-    adapter_id: String,
-    binding_state: String,
-) -> Result<ChannelIngressDiagnosticSnapshot> {
-    Ok(ChannelIngressDiagnosticSnapshot {
-        ingress_diagnostic_id: diagnostic.ingress_diagnostic_id.0.to_string(),
-        adapter_id,
-        external_message_id: diagnostic.external_message_id,
-        external_thread_id: diagnostic.external_thread_id,
-        external_user_id: diagnostic.external_user_id,
-        binding_state,
-        duplicate_reason: diagnostic.duplicate_reason,
-        out_of_order_reason: diagnostic.out_of_order_reason,
-        attachment_skipped_reason: diagnostic.attachment_skipped_reason,
-        payload_hash: diagnostic.payload_hash,
-        cursor: diagnostic.cursor,
-        received_at: format_rfc3339(diagnostic.received_at)?,
-        normalized_at: format_rfc3339(diagnostic.normalized_at)?,
-        binding_decision_id: diagnostic.binding_decision_id.map(|id| id.0.to_string()),
-    })
-}
-
-fn build_memory_snapshot(memory: MemoryRecord) -> MemorySnapshot {
-    MemorySnapshot {
-        memory_id: memory.memory_id.0.to_string(),
-        scope: memory.scope.as_str().to_owned(),
-        workspace_id: memory.workspace_id,
-        session_id: memory.session_id.map(|id| id.0.to_string()),
-        source_task_id: memory.source_task_id.map(|id| id.0.to_string()),
-        title: memory.title,
-        content: memory.content,
-    }
-}
-
-fn build_memory_evidence_snapshot(chunk: MemoryEvidenceChunk) -> MemoryEvidenceSnapshot {
-    MemoryEvidenceSnapshot {
-        chunk_id: chunk.chunk_id.0,
-        workspace_id: chunk.workspace_id,
-        normalized_content: chunk.normalized_content,
-        chunk_index: chunk.chunk_index,
-        score: chunk.score,
-        lifecycle_state: chunk.lifecycle_state.as_str().to_owned(),
-        review_state: chunk.review_state.as_str().to_owned(),
-        source_kind: chunk.provenance.source_kind.as_str().to_owned(),
-        source_identity: chunk.provenance.source_identity,
-        source_session_id: chunk
-            .provenance
-            .source_session_id
-            .map(|id| id.0.to_string()),
-        source_task_id: chunk.provenance.source_task_id.map(|id| id.0.to_string()),
-        source_goal_id: chunk.provenance.source_goal_id,
-    }
-}
-
-fn build_schedule_intent_snapshot(intent: ScheduleIntent) -> Result<ScheduleIntentSnapshot> {
-    build_schedule_intent_snapshot_with_trigger_state(intent, false)
-}
-
-fn build_schedule_intent_snapshot_with_trigger_state(
-    intent: ScheduleIntent,
-    watch_trigger_created: bool,
-) -> Result<ScheduleIntentSnapshot> {
-    Ok(ScheduleIntentSnapshot {
-        schedule_intent_id: intent.schedule_intent_id.0.to_string(),
-        workspace_id: intent.workspace_id,
-        goal_id: intent
-            .goal_id
-            .map(|goal_id| goal_id.0.to_string())
-            .unwrap_or_default(),
-        goal_proposal: intent.goal_proposal,
-        action_summary: intent.action_summary,
-        recurrence_kind: intent.recurrence.kind().to_owned(),
-        recurrence_summary: intent.recurrence.summary(),
-        timezone: intent.timezone,
-        next_due_at: format_rfc3339(intent.next_due_at)?,
-        target_action: intent.target_action.as_str().to_owned(),
-        target_channel_id: intent.target_channel_id.unwrap_or_default(),
-        allowed_tools: intent.allowed_tools,
-        required_autonomy_level: intent.required_autonomy_level.as_str().to_owned(),
-        source_text: intent.source_text,
-        prompt_guard_verdict: intent.prompt_guard_verdict,
-        state: intent.state.as_str().to_owned(),
-        review_state: intent.review_state.as_str().to_owned(),
-        review_note: intent.review_note,
-        blocked_reason: intent.blocked_reason,
-        cancel_reason: intent.cancel_reason,
-        watch_trigger_created,
-        created_at: format_rfc3339(intent.created_at)?,
-        updated_at: format_rfc3339(intent.updated_at)?,
-    })
-}
-
 fn build_schedule_intent_diagnostics(
     intents: Vec<ScheduleIntent>,
 ) -> Result<ScheduleIntentDiagnostics> {
@@ -11216,61 +9384,6 @@ fn degraded_learning_route(
     }
 }
 
-fn autonomy_rank(level: &AutonomyLevel) -> u8 {
-    match level {
-        AutonomyLevel::ObserveOnly => 0,
-        AutonomyLevel::DraftOnly => 1,
-        AutonomyLevel::AskBeforeAction => 2,
-        AutonomyLevel::ScopedAutoAction => 3,
-    }
-}
-
-fn detect_attachment_skipped_reason(attachments_json: &str) -> Option<String> {
-    let attachments = serde_json::from_str::<serde_json::Value>(attachments_json).ok()?;
-    let array = attachments.as_array()?;
-    for attachment in array {
-        let content_type = attachment
-            .get("content_type")
-            .and_then(|value| value.as_str())
-            .unwrap_or("");
-        if matches!(
-            content_type,
-            "application/octet-stream" | "image/png" | "image/jpeg"
-        ) {
-            return Some(format!("unsupported attachment: {content_type}"));
-        }
-    }
-    None
-}
-
-fn derive_binding_state(
-    identity_binding: Option<&ChannelIdentityBinding>,
-    thread_binding: Option<&ChannelThreadBinding>,
-) -> String {
-    if matches!(
-        thread_binding.map(|binding| &binding.state),
-        Some(ChannelThreadBindingState::Rejected)
-    ) || matches!(
-        identity_binding.map(|binding| &binding.state),
-        Some(ChannelIdentityBindingState::Rejected)
-    ) {
-        return "REJECTED".to_owned();
-    }
-    if matches!(
-        thread_binding.map(|binding| &binding.state),
-        Some(ChannelThreadBindingState::Active)
-    ) && matches!(
-        identity_binding.map(|binding| &binding.state),
-        Some(ChannelIdentityBindingState::Active)
-    ) {
-        return "ACTIVE".to_owned();
-    }
-    if identity_binding.is_some() || thread_binding.is_some() {
-        return "REVIEW_NEEDED".to_owned();
-    }
-    "UNBOUND".to_owned()
-}
-
 fn build_recovery_note(
     prompt_context: &crate::session::workflow::replay::SessionPromptContext,
     memory_recall_state: &str,
@@ -11517,6 +9630,7 @@ pub(crate) fn scheduled_automation_dedupe_key(trigger: &WatchTrigger) -> String 
     )
 }
 
+#[allow(dead_code)]
 fn build_scheduled_automation_prompt(
     goal: &StewardshipGoal,
     follow_up: &FollowUpTask,
@@ -11552,6 +9666,7 @@ fn build_scheduled_automation_prompt(
     )
 }
 
+#[allow(dead_code)]
 fn scheduled_tool_prompt(tool_name: &str) -> String {
     let input = match tool_name {
         "native.echo" => serde_json::json!({"text": "scheduled automation audit"}),
@@ -11704,70 +9819,6 @@ fn non_empty_string(value: String) -> Option<String> {
         None
     } else {
         Some(value)
-    }
-}
-
-async fn apply_delivery_failure<G: ChannelStorePort>(
-    gateway_binding_store: &G,
-    in_progress: DeliveryAttempt,
-    message: String,
-    now: OffsetDateTime,
-    result: &mut ChannelDeliveryTickResult,
-) -> Result<()> {
-    let max_attempts = in_progress.max_attempts;
-    if in_progress.retry_count + 1 < max_attempts {
-        let _ = gateway_binding_store
-            .update_delivery_attempt(in_progress.retry_scheduled(message, now, now))
-            .await?;
-        result.retry_scheduled += 1;
-    } else {
-        let _ = gateway_binding_store
-            .update_delivery_attempt(in_progress.degraded(
-                format!(
-                    "retry exhausted after {} attempts: {}",
-                    max_attempts, message
-                ),
-                now,
-            ))
-            .await?;
-        result.degraded += 1;
-    }
-    Ok(())
-}
-
-async fn mark_feishu_degraded<G: ChannelStorePort>(
-    gateway_binding_store: &G,
-    in_progress: DeliveryAttempt,
-    reason_code: FeishuChannelReasonCode,
-    now: OffsetDateTime,
-    result: &mut ChannelDeliveryTickResult,
-) -> Result<()> {
-    let _ = gateway_binding_store
-        .update_delivery_attempt(in_progress.degraded(reason_code.as_str(), now))
-        .await?;
-    result.degraded += 1;
-    Ok(())
-}
-
-fn build_channel_adapter(
-    adapter_id: &str,
-    kind: &ChannelKind,
-) -> Box<dyn ChannelAdapterPort + Send + Sync> {
-    match kind {
-        ChannelKind::Feishu => Box::new(FeishuChannelAdapter::new(adapter_id)),
-        ChannelKind::Email => Box::new(EmailChannelAdapter::new(adapter_id)),
-    }
-}
-
-fn build_channel_transport(
-    adapter_id: &str,
-    kind: &ChannelKind,
-) -> Result<Box<dyn ChannelTransportPort + Send + Sync>> {
-    match kind {
-        ChannelKind::Email => Ok(Box::new(EmailChannelAdapter::new(adapter_id))),
-        ChannelKind::Feishu => Err(anyhow!(
-            "transport pilot not enabled for channel: {adapter_id}"
-        )),
     }
 }
 

@@ -4,17 +4,23 @@ use anyhow::anyhow;
 use async_trait::async_trait;
 use uuid::Uuid;
 use zen_agent_domain::{
-    HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
-    PersonalBudgetLimit, SessionId, TaskEventRecord, TaskId,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, FeishuChannelConfig,
+    FollowUpTask, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
+    LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot, PersonalBudgetLimit,
+    ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SessionId, StewardshipGoal, TaskEventRecord, TaskId,
+    TaskLifecycleState, WatchTrigger,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
     ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
-    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObservationRequest,
-    HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort, McpClientPort,
-    McpOperatorStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    ProfileFactStorePort, PromptGuardPort, RemoteRegistryCatalogPort,
+    ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort, FeishuOutboundTransportPort,
+    GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
+    HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
     RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
     SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
     SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
@@ -24,7 +30,10 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        contracts::{PromptSubmitExecutor, RuntimeEventJournal, RuntimeSideEffects},
+        contracts::{
+            DiagnosticsReader, PromptSubmitExecutor, ReadinessReader, RuntimeEventJournal,
+            RuntimeSideEffects,
+        },
         coordinator::RuntimeCoordinator,
         core_types::{
             ApprovalResponseResolution, ApprovalResponseResolutionInput, PromptContextSourceData,
@@ -33,7 +42,10 @@ use crate::{
         },
         services::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
-            channel::{ChannelService, ChannelServiceDeps},
+            channel::{
+                ChannelIngressWorkflowStep, ChannelService, ChannelServiceDeps,
+                ChannelTransportPollWorkflow, FeishuCallbackIngressWorkflowStep,
+            },
             diagnostics::{DiagnosticsService, DiagnosticsServiceDeps},
             extensions::{ExtensionService, ExtensionServiceDeps},
             learning::{LearningService, LearningServiceDeps},
@@ -48,11 +60,42 @@ use crate::{
             turn::{TurnService, TurnServiceDeps},
         },
     },
-    mcp::operator::McpOperatorConfigCatalogInput,
+    autonomy::{
+        api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
+        snapshot::{
+            AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
+            DelegationScopeSnapshot,
+        },
+    },
+    channel::snapshot::{
+        ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
+        ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelSnapshot,
+        ChannelThreadBindingSnapshot, ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
+        QueuedChannelDeliverySnapshot,
+    },
+    extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest,
+    extensions::snapshot::{
+        ExtensionsCatalogSnapshot, RemoteCatalogEntryOperatorSnapshot,
+        RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
+        RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
+        SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
+        SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
+    },
+    mcp::{
+        operator::McpOperatorConfigCatalogInput, resource_read::ReadMcpResourceRequest,
+        snapshot::McpResourceReadSnapshot,
+    },
+    memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
+    readiness::snapshot::ReadinessCheckSnapshot,
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
     },
+    stewardship::snapshot::{
+        FollowUpTaskSnapshot, ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot,
+        StewardshipGoalSnapshot, WatchTriggerSnapshot,
+    },
+    stewardship::workflow::schedules::build_scheduled_automation_run,
     task::api::SchedulerTickResult,
     task::diagnostics::build_task_diagnostics_snapshot,
     task::service::TaskAppRuntimePort,
@@ -221,6 +264,16 @@ impl RuntimeSideEffects for RuntimeSideEffectBridge {
     async fn on_prompt_completed(&self) {}
 }
 
+#[derive(Clone, Default)]
+struct RuntimeReadinessReader;
+
+impl ReadinessReader for RuntimeReadinessReader {}
+
+#[derive(Clone, Default)]
+struct RuntimeDiagnosticsReader;
+
+impl DiagnosticsReader for RuntimeDiagnosticsReader {}
+
 impl RuntimeServices {
     pub(crate) fn build(
         handles: &RuntimeDependencyHandles,
@@ -228,48 +281,6 @@ impl RuntimeServices {
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
-        let memory = Arc::new(MemoryService::new(MemoryServiceDeps {
-            memories: handles.memories.clone(),
-            evidence: handles.memory_evidence.clone(),
-        }));
-        let prompt_context = Arc::new(PromptContextService::new(PromptContextServiceDeps {
-            memories: handles.memories.clone(),
-            evidence: handles.memory_evidence.clone(),
-            profiles: handles.profiles.clone(),
-            skill_registry: handles.skill_registry.clone(),
-        }));
-        let learning = Arc::new(LearningService::new(LearningServiceDeps {
-            experiences: handles.experiences.clone(),
-            learning_intents: handles.learning_intents.clone(),
-            profiles: handles.profiles.clone(),
-            skill_candidates: handles.skill_candidates.clone(),
-            skill_registry: handles.skill_registry.clone(),
-        }));
-        let channel = Arc::new(ChannelService::new(ChannelServiceDeps {
-            gateway_bindings: handles.gateway_bindings.clone(),
-            channels: handles.channels.clone(),
-        }));
-        let stewardship = Arc::new(StewardshipService::new(StewardshipServiceDeps {
-            stewardship: handles.stewardship.clone(),
-        }));
-        let autonomy = Arc::new(AutonomyService::new(AutonomyServiceDeps {
-            autonomy: handles.autonomy.clone(),
-        }));
-        let extensions = Arc::new(ExtensionService::new(ExtensionServiceDeps {
-            catalog: handles.extensions.clone(),
-            package_state: handles.skill_package_state.clone(),
-            mcp_client: options.mcp_client.clone(),
-            mcp_operator_store: options.mcp_operator_store.clone(),
-            remote_registry_catalog: options.remote_registry_catalog.clone(),
-            remote_registry_evidence: options.remote_registry_evidence_store.clone(),
-            remote_registry_review: options.remote_registry_review_store.clone(),
-        }));
-        let readiness = Arc::new(ReadinessService::new(ReadinessServiceDeps {
-            options: options.clone(),
-            workspace_root: workspace_root.clone(),
-            session_tool_budget_limit: session_tool_budget_limit.clone(),
-        }));
-        let diagnostics = Arc::new(DiagnosticsService::new(DiagnosticsServiceDeps));
         let session = Arc::new(SessionService::new(SessionServiceDeps {
             sessions: handles.sessions.clone(),
             runtime_events: handles.runtime_events.clone(),
@@ -277,6 +288,12 @@ impl RuntimeServices {
             tasks: handles.tasks.clone(),
             approvals: handles.approvals.clone(),
             background_jobs: handles.background_jobs.clone(),
+        }));
+        let prompt_context = Arc::new(PromptContextService::new(PromptContextServiceDeps {
+            memories: handles.memories.clone(),
+            evidence: handles.memory_evidence.clone(),
+            profiles: handles.profiles.clone(),
+            skill_registry: handles.skill_registry.clone(),
         }));
         let task = Arc::new(TaskService::new(TaskServiceDeps {
             tasks: handles.tasks.clone(),
@@ -286,6 +303,64 @@ impl RuntimeServices {
             journal: session.clone(),
             workspace_root: workspace_root.clone(),
             local_approval_profile_id: "local".to_owned(),
+        }));
+        let channel = Arc::new(ChannelService::new(ChannelServiceDeps {
+            gateway_bindings: handles.gateway_bindings.clone(),
+            channels: handles.channels.clone(),
+            sessions: session.clone(),
+            tasks: task.clone(),
+        }));
+        let autonomy = Arc::new(AutonomyService::new(AutonomyServiceDeps {
+            autonomy: handles.autonomy.clone(),
+            policy: handles.policy.clone(),
+        }));
+        let stewardship = Arc::new(StewardshipService::new(StewardshipServiceDeps {
+            stewardship: handles.stewardship.clone(),
+            sessions: session.clone(),
+            channels: channel.clone(),
+            autonomy: autonomy.clone(),
+            prompt_guard: handles.prompt_guard.clone(),
+        }));
+        let memory = Arc::new(MemoryService::new(MemoryServiceDeps {
+            memories: handles.memories.clone(),
+            evidence: handles.memory_evidence.clone(),
+            sessions: session.clone(),
+            goals: stewardship.clone(),
+            goal_links: stewardship.clone(),
+            journal: session.clone(),
+        }));
+        let extensions = Arc::new(ExtensionService::new(ExtensionServiceDeps {
+            catalog: handles.extensions.clone(),
+            package_state: handles.skill_package_state.clone(),
+            tools: handles.tool_registry.clone(),
+            mcp_client: options.mcp_client.clone(),
+            mcp_operator_store: options.mcp_operator_store.clone(),
+            mcp_operator_config_catalog: options.mcp_operator_config_catalog.clone(),
+            external_source_trust_policy: options.external_source_trust_policy_store.clone(),
+            remote_registry_catalog: options.remote_registry_catalog.clone(),
+            remote_registry_evidence: options.remote_registry_evidence_store.clone(),
+            remote_registry_review: options.remote_registry_review_store.clone(),
+            executable_source_lifecycle: options.executable_source_lifecycle_store.clone(),
+        }));
+        let readiness = Arc::new(ReadinessService::new(ReadinessServiceDeps {
+            reader: Arc::new(RuntimeReadinessReader),
+            options: options.clone(),
+            workspace_root: workspace_root.clone(),
+            session_tool_budget_limit: session_tool_budget_limit.clone(),
+        }));
+        let diagnostics = Arc::new(DiagnosticsService::new(DiagnosticsServiceDeps {
+            reader: Arc::new(RuntimeDiagnosticsReader),
+        }));
+        let learning = Arc::new(LearningService::new(LearningServiceDeps {
+            experiences: handles.experiences.clone(),
+            learning_intents: handles.learning_intents.clone(),
+            profiles: handles.profiles.clone(),
+            skill_candidates: handles.skill_candidates.clone(),
+            skill_registry: handles.skill_registry.clone(),
+            tasks: task.clone(),
+            memory_evidence: memory.clone(),
+            goal_links: stewardship.clone(),
+            extension_catalog: handles.extensions.clone(),
         }));
         let side_effects = Arc::new(RuntimeSideEffectBridge::new(RuntimeSideEffectBridgeDeps {
             hook_lifecycle_observer: options.hook_lifecycle_observer.clone(),
@@ -451,6 +526,18 @@ impl RuntimeArchitecture {
         &self.options
     }
 
+    pub(crate) fn memory_service(&self) -> &MemoryService {
+        self.services.memory.as_ref()
+    }
+
+    pub(crate) fn learning_service(&self) -> &LearningService {
+        self.services.learning.as_ref()
+    }
+
+    pub(crate) fn autonomy_service(&self) -> &AutonomyService {
+        self.services.autonomy.as_ref()
+    }
+
     pub(crate) fn service_names(&self) -> Vec<&'static str> {
         self.coordinator.service_names()
     }
@@ -475,6 +562,1460 @@ impl RuntimeArchitecture {
         session_id: String,
     ) -> anyhow::Result<Option<SessionRuntimeSnapshot>> {
         self.services.session.get_session(session_id).await
+    }
+
+    pub(crate) async fn ensure_builtin_channel_seeds(
+        &self,
+    ) -> anyhow::Result<Vec<ChannelSnapshot>> {
+        self.services.channel.ensure_builtin_channel_seeds().await
+    }
+
+    pub(crate) async fn list_channels(&self) -> anyhow::Result<Vec<ChannelSnapshot>> {
+        self.services.channel.list_channels().await
+    }
+
+    pub(crate) async fn enable_channel_by_adapter_id(
+        &self,
+        adapter_id: &str,
+    ) -> anyhow::Result<ChannelSnapshot> {
+        self.services
+            .channel
+            .enable_channel_by_adapter_id(adapter_id)
+            .await
+    }
+
+    pub(crate) async fn disable_channel_by_adapter_id(
+        &self,
+        adapter_id: &str,
+    ) -> anyhow::Result<ChannelSnapshot> {
+        self.services
+            .channel
+            .disable_channel_by_adapter_id(adapter_id)
+            .await
+    }
+
+    pub(crate) async fn test_channel_transport(
+        &self,
+        adapter_id: &str,
+    ) -> anyhow::Result<ChannelTransportTestSnapshot> {
+        self.services
+            .channel
+            .test_channel_transport(adapter_id)
+            .await
+    }
+
+    pub(crate) async fn submit_channel_ingress(
+        &self,
+        request: crate::channel::api::ChannelIngressRequest,
+    ) -> anyhow::Result<ChannelIngressWorkflowStep> {
+        self.services.channel.submit_channel_ingress(request).await
+    }
+
+    pub(crate) async fn poll_channel_transport(
+        &self,
+        adapter_id: &str,
+        cursor: Option<String>,
+        limit: usize,
+    ) -> anyhow::Result<ChannelTransportPollWorkflow> {
+        self.services
+            .channel
+            .poll_channel_transport(adapter_id, cursor, limit)
+            .await
+    }
+
+    pub(crate) async fn submit_feishu_callback_ingress<V>(
+        &self,
+        request: crate::channel::api::FeishuCallbackIngressRequest,
+        verifier: &V,
+    ) -> anyhow::Result<FeishuCallbackIngressWorkflowStep>
+    where
+        V: FeishuCallbackVerifierPort + ?Sized,
+    {
+        self.services
+            .channel
+            .submit_feishu_callback_ingress(request, verifier)
+            .await
+    }
+
+    pub(crate) async fn upsert_feishu_channel_config(
+        &self,
+        config: FeishuChannelConfig,
+    ) -> anyhow::Result<FeishuChannelConfig> {
+        self.services
+            .channel
+            .upsert_feishu_channel_config(config)
+            .await
+    }
+
+    pub(crate) async fn run_feishu_transport_check<F>(
+        &self,
+        request: crate::channel::api::FeishuTransportCheckRequest,
+        transport: &F,
+    ) -> anyhow::Result<FeishuTransportCheckSnapshot>
+    where
+        F: FeishuOutboundTransportPort + ?Sized,
+    {
+        self.services
+            .channel
+            .run_feishu_transport_check(request, transport)
+            .await
+    }
+
+    pub(crate) async fn list_channel_identity_bindings(
+        &self,
+        adapter_id: Option<&str>,
+    ) -> anyhow::Result<Vec<ChannelIdentityBindingSnapshot>> {
+        self.services
+            .channel
+            .list_channel_identity_bindings(adapter_id)
+            .await
+    }
+
+    pub(crate) async fn reject_channel_binding(
+        &self,
+        request: crate::channel::api::ChannelBindingReviewRequest,
+    ) -> anyhow::Result<ChannelBindingDecisionSnapshot> {
+        self.services.channel.reject_channel_binding(request).await
+    }
+
+    pub(crate) async fn approve_channel_binding(
+        &self,
+        request: crate::channel::api::ChannelBindingReviewRequest,
+    ) -> anyhow::Result<ChannelBindingDecisionSnapshot> {
+        self.services.channel.approve_channel_binding(request).await
+    }
+
+    pub(crate) async fn reset_channel_identity_binding(
+        &self,
+        binding_id: &str,
+        reason: String,
+        operator_id: String,
+    ) -> anyhow::Result<Option<ChannelIdentityBindingSnapshot>> {
+        self.services
+            .channel
+            .reset_channel_identity_binding(binding_id, reason, operator_id)
+            .await
+    }
+
+    pub(crate) async fn reset_channel_thread_binding(
+        &self,
+        binding_id: &str,
+        reason: String,
+        operator_id: String,
+    ) -> anyhow::Result<Option<ChannelThreadBindingSnapshot>> {
+        self.services
+            .channel
+            .reset_channel_thread_binding(binding_id, reason, operator_id)
+            .await
+    }
+
+    pub(crate) async fn rebind_channel_thread(
+        &self,
+        binding_id: &str,
+        session_id: &str,
+        workspace_id: String,
+        reason: String,
+        operator_id: String,
+    ) -> anyhow::Result<Option<ChannelThreadBindingSnapshot>> {
+        self.services
+            .channel
+            .rebind_channel_thread(binding_id, session_id, workspace_id, reason, operator_id)
+            .await
+    }
+
+    pub(crate) async fn list_channel_thread_bindings(
+        &self,
+        adapter_id: Option<&str>,
+    ) -> anyhow::Result<Vec<ChannelThreadBindingSnapshot>> {
+        self.services
+            .channel
+            .list_channel_thread_bindings(adapter_id)
+            .await
+    }
+
+    pub(crate) async fn list_channel_binding_decisions(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<ChannelBindingDecisionSnapshot>> {
+        self.services
+            .channel
+            .list_channel_binding_decisions(adapter_id, limit)
+            .await
+    }
+
+    pub(crate) async fn list_channel_ingress_diagnostics(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<ChannelIngressDiagnosticSnapshot>> {
+        self.services
+            .channel
+            .list_channel_ingress_diagnostics(adapter_id, limit)
+            .await
+    }
+
+    pub(crate) async fn queue_channel_assistant_response(
+        &self,
+        session_id: &str,
+        body_text: String,
+    ) -> anyhow::Result<QueuedChannelDeliverySnapshot> {
+        self.services
+            .channel
+            .queue_channel_assistant_response(session_id, body_text)
+            .await
+    }
+
+    pub(crate) async fn list_channel_delivery_attempts(
+        &self,
+        limit: usize,
+    ) -> anyhow::Result<Vec<ChannelDeliveryAttemptSnapshot>> {
+        self.services
+            .channel
+            .list_channel_delivery_attempts(limit)
+            .await
+    }
+
+    pub(crate) async fn tick_channel_delivery(
+        &self,
+        limit: usize,
+    ) -> anyhow::Result<ChannelDeliveryTickResult> {
+        self.services.channel.tick_channel_delivery(limit).await
+    }
+
+    pub(crate) async fn tick_channel_transport_delivery(
+        &self,
+        adapter_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<ChannelDeliveryTickResult> {
+        self.services
+            .channel
+            .tick_channel_transport_delivery(adapter_id, limit)
+            .await
+    }
+
+    pub(crate) async fn tick_feishu_delivery<F>(
+        &self,
+        adapter_id: &str,
+        limit: usize,
+        transport: &F,
+    ) -> anyhow::Result<ChannelDeliveryTickResult>
+    where
+        F: FeishuOutboundTransportPort + ?Sized,
+    {
+        self.services
+            .channel
+            .tick_feishu_delivery(adapter_id, limit, transport)
+            .await
+    }
+
+    pub(crate) async fn create_stewardship_goal(
+        &self,
+        request: crate::stewardship::api::CreateStewardshipGoalRequest,
+    ) -> anyhow::Result<StewardshipGoalSnapshot> {
+        self.services
+            .stewardship
+            .create_stewardship_goal(request)
+            .await
+    }
+
+    pub(crate) async fn list_stewardship_goals(
+        &self,
+        state: Option<String>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<StewardshipGoalSnapshot>> {
+        self.services
+            .stewardship
+            .list_stewardship_goals(state, limit)
+            .await
+    }
+
+    pub(crate) async fn get_stewardship_goal(
+        &self,
+        goal_id: &str,
+    ) -> anyhow::Result<Option<StewardshipGoalSnapshot>> {
+        self.services
+            .stewardship
+            .get_stewardship_goal(goal_id)
+            .await
+    }
+
+    pub(crate) async fn close_stewardship_goal(
+        &self,
+        goal_id: &str,
+        reason: String,
+    ) -> anyhow::Result<Option<StewardshipGoalSnapshot>> {
+        self.services
+            .stewardship
+            .close_stewardship_goal(goal_id, reason)
+            .await
+    }
+
+    pub(crate) async fn create_follow_up(
+        &self,
+        request: crate::stewardship::api::CreateFollowUpRequest,
+    ) -> anyhow::Result<FollowUpTaskSnapshot> {
+        self.services.stewardship.create_follow_up(request).await
+    }
+
+    pub(crate) async fn list_follow_ups_for_goal(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<FollowUpTaskSnapshot>> {
+        self.services
+            .stewardship
+            .list_follow_ups_for_goal(goal_id, limit)
+            .await
+    }
+
+    pub(crate) async fn get_follow_up(
+        &self,
+        follow_up_task_id: &str,
+    ) -> anyhow::Result<Option<FollowUpTaskSnapshot>> {
+        self.services
+            .stewardship
+            .get_follow_up(follow_up_task_id)
+            .await
+    }
+
+    pub(crate) async fn cancel_follow_up(
+        &self,
+        follow_up_task_id: &str,
+        reason: String,
+    ) -> anyhow::Result<FollowUpTaskSnapshot> {
+        self.services
+            .stewardship
+            .cancel_follow_up(follow_up_task_id, reason)
+            .await
+    }
+
+    pub(crate) async fn explain_follow_up(
+        &self,
+        follow_up_task_id: &str,
+    ) -> anyhow::Result<String> {
+        self.services
+            .stewardship
+            .explain_follow_up(follow_up_task_id)
+            .await
+    }
+
+    pub(crate) async fn list_ready_follow_ups(
+        &self,
+        limit: usize,
+    ) -> anyhow::Result<Vec<FollowUpTaskSnapshot>> {
+        self.services.stewardship.list_ready_follow_ups(limit).await
+    }
+
+    pub(crate) async fn create_watch_trigger(
+        &self,
+        request: crate::stewardship::api::CreateWatchTriggerRequest,
+    ) -> anyhow::Result<WatchTriggerSnapshot> {
+        self.services
+            .stewardship
+            .create_watch_trigger(request)
+            .await
+    }
+
+    pub(crate) async fn list_watch_triggers_for_goal(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<WatchTriggerSnapshot>> {
+        self.services
+            .stewardship
+            .list_watch_triggers_for_goal(goal_id, limit)
+            .await
+    }
+
+    pub(crate) async fn get_watch_trigger(
+        &self,
+        watch_trigger_id: &str,
+    ) -> anyhow::Result<Option<WatchTriggerSnapshot>> {
+        self.services
+            .stewardship
+            .get_watch_trigger(watch_trigger_id)
+            .await
+    }
+
+    pub(crate) async fn list_schedule_intents(
+        &self,
+        workspace_id: &str,
+        state: Option<String>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<ScheduleIntentSnapshot>> {
+        self.services
+            .stewardship
+            .list_schedule_intents(workspace_id, state, limit)
+            .await
+    }
+
+    pub(crate) async fn create_schedule_intent(
+        &self,
+        request: crate::stewardship::api::CreateScheduleIntentRequest,
+    ) -> anyhow::Result<ScheduleIntentSnapshot> {
+        self.services
+            .stewardship
+            .create_schedule_intent(request)
+            .await
+    }
+
+    pub(crate) async fn get_schedule_intent(
+        &self,
+        schedule_intent_id: &str,
+    ) -> anyhow::Result<Option<ScheduleIntentSnapshot>> {
+        self.services
+            .stewardship
+            .get_schedule_intent(schedule_intent_id)
+            .await
+    }
+
+    pub(crate) async fn preview_schedule(
+        &self,
+        request: crate::stewardship::api::PreviewScheduleRequest,
+    ) -> anyhow::Result<Option<ScheduleRunPreviewSnapshot>> {
+        self.services.stewardship.preview_schedule(request).await
+    }
+
+    pub(crate) async fn list_upcoming_schedules(
+        &self,
+        request: crate::stewardship::api::ListUpcomingSchedulesRequest,
+    ) -> anyhow::Result<Vec<ScheduleRunPreviewSnapshot>> {
+        self.services
+            .stewardship
+            .list_upcoming_schedules(request)
+            .await
+    }
+
+    pub(crate) async fn cancel_schedule_intent(
+        &self,
+        schedule_intent_id: &str,
+        reason: String,
+    ) -> anyhow::Result<Option<ScheduleIntentSnapshot>> {
+        self.services
+            .stewardship
+            .cancel_schedule_intent(schedule_intent_id, reason)
+            .await
+    }
+
+    pub(crate) async fn approve_schedule_intent(
+        &self,
+        schedule_intent_id: &str,
+        note: String,
+    ) -> anyhow::Result<Option<ScheduleIntentSnapshot>> {
+        self.services
+            .stewardship
+            .approve_schedule_intent(schedule_intent_id, note)
+            .await
+    }
+
+    pub(crate) async fn reject_schedule_intent(
+        &self,
+        request: crate::stewardship::api::RejectScheduleIntentRequest,
+    ) -> anyhow::Result<Option<ScheduleIntentSnapshot>> {
+        self.services
+            .stewardship
+            .reject_schedule_intent(request)
+            .await
+    }
+
+    pub(crate) async fn activate_schedule_intent(
+        &self,
+        request: crate::stewardship::api::ActivateScheduleIntentRequest,
+    ) -> anyhow::Result<crate::stewardship::api::ActivateScheduleIntentResult> {
+        self.services
+            .stewardship
+            .activate_schedule_intent(request)
+            .await
+    }
+
+    pub(crate) async fn set_workspace_autonomy_level(
+        &self,
+        workspace_id: &str,
+        level: &str,
+    ) -> anyhow::Result<AutonomyLevelSnapshot> {
+        self.services
+            .autonomy
+            .set_workspace_autonomy_level(workspace_id, level)
+            .await
+    }
+
+    pub(crate) async fn get_workspace_autonomy_level(
+        &self,
+        workspace_id: &str,
+    ) -> anyhow::Result<AutonomyLevelSnapshot> {
+        self.services
+            .autonomy
+            .get_workspace_autonomy_level(workspace_id)
+            .await
+    }
+
+    pub(crate) async fn grant_delegation_scope(
+        &self,
+        request: GrantDelegationScopeRequest,
+    ) -> anyhow::Result<DelegationScopeSnapshot> {
+        self.services.autonomy.grant_delegation_scope(request).await
+    }
+
+    pub(crate) async fn revoke_delegation_scope(
+        &self,
+        scope_id: &str,
+        reason: String,
+    ) -> anyhow::Result<Option<DelegationScopeSnapshot>> {
+        self.services
+            .autonomy
+            .revoke_delegation_scope(scope_id, reason)
+            .await
+    }
+
+    pub(crate) async fn list_delegation_scopes(
+        &self,
+        workspace_id: &str,
+        state: Option<String>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<DelegationScopeSnapshot>> {
+        self.services
+            .autonomy
+            .list_delegation_scopes(workspace_id, state, limit)
+            .await
+    }
+
+    pub(crate) async fn decide_autonomy(
+        &self,
+        request: AutonomyDecisionRequest,
+    ) -> anyhow::Result<AutonomyDecisionSnapshot> {
+        self.services.autonomy.decide_autonomy(request).await
+    }
+
+    pub(crate) async fn list_autonomy_audit_events(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<AutonomyAuditEventSnapshot>> {
+        self.services
+            .autonomy
+            .list_autonomy_audit_events(workspace_id, limit)
+            .await
+    }
+
+    pub(crate) async fn pause_recurring_trigger(
+        &self,
+        request: crate::stewardship::api::PauseRecurringTriggerRequest,
+    ) -> anyhow::Result<Option<WatchTriggerSnapshot>> {
+        self.services
+            .stewardship
+            .pause_recurring_trigger(request)
+            .await
+    }
+
+    pub(crate) async fn resume_recurring_trigger(
+        &self,
+        request: crate::stewardship::api::ResumeRecurringTriggerRequest,
+    ) -> anyhow::Result<Option<WatchTriggerSnapshot>> {
+        self.services
+            .stewardship
+            .resume_recurring_trigger(request)
+            .await
+    }
+
+    pub(crate) async fn cancel_recurring_trigger(
+        &self,
+        request: crate::stewardship::api::CancelRecurringTriggerRequest,
+    ) -> anyhow::Result<Option<WatchTriggerSnapshot>> {
+        self.services
+            .stewardship
+            .cancel_recurring_trigger(request)
+            .await
+    }
+
+    pub(crate) async fn execute_scheduled_automation_runs(
+        &self,
+        handoff: &dyn crate::stewardship::workflow::schedules::ScheduledAutomationHandoff,
+        request: crate::stewardship::api::ExecuteScheduledAutomationRunsRequest,
+    ) -> anyhow::Result<crate::stewardship::snapshot::ScheduledAutomationTickResult> {
+        self.coordinator
+            .execute_scheduled_automation_runs(handoff, request)
+            .await
+    }
+
+    pub(crate) async fn execute_scoped_scheduled_channel_send(
+        &self,
+        goal: &StewardshipGoal,
+        follow_up: &FollowUpTask,
+        trigger: &WatchTrigger,
+        schedule_intent: &ScheduleIntent,
+        dedupe_key: &str,
+        now: time::OffsetDateTime,
+    ) -> anyhow::Result<ScheduledAutomationRun> {
+        let target_channel = schedule_intent
+            .target_channel_id
+            .as_deref()
+            .unwrap_or_default();
+        if schedule_intent.prompt_guard_verdict != "ALLOW" {
+            return Ok(build_scheduled_automation_run(
+                goal,
+                follow_up,
+                trigger,
+                Some(schedule_intent),
+                ScheduledAutomationRunKind::ScopedChannelSend,
+                ScheduledAutomationRunState::Blocked,
+                dedupe_key,
+                "BLOCKED",
+                None,
+                None,
+                None,
+                None,
+                None,
+                format!(
+                    "prompt guard {} blocks scoped scheduled automation",
+                    schedule_intent.prompt_guard_verdict
+                ),
+                String::new(),
+                now,
+            ));
+        }
+        let prompt = build_scheduled_automation_prompt(goal, follow_up, trigger, schedule_intent);
+        let guard_verdict = self
+            .handles
+            .prompt_guard
+            .evaluate_prompt(PromptGuardRequest {
+                workspace_id: schedule_intent.workspace_id.clone(),
+                session_id: Some(follow_up.session_id.0.to_string()),
+                task_id: None,
+                source_kind: zen_agent_domain::PromptGuardSourceKind::ScheduledAutomationPrompt,
+                source_text: prompt,
+            })
+            .await?;
+        if guard_verdict.outcome != zen_agent_domain::PromptGuardVerdictOutcome::Allow {
+            return Ok(build_scheduled_automation_run(
+                goal,
+                follow_up,
+                trigger,
+                Some(schedule_intent),
+                ScheduledAutomationRunKind::ScopedChannelSend,
+                ScheduledAutomationRunState::Blocked,
+                dedupe_key,
+                "BLOCKED",
+                None,
+                None,
+                None,
+                None,
+                None,
+                format!(
+                    "prompt guard {} blocks scoped scheduled automation: {}",
+                    guard_verdict.outcome.as_str(),
+                    guard_verdict.detail
+                ),
+                String::new(),
+                now,
+            ));
+        }
+        let decision = self
+            .services
+            .autonomy
+            .decide_autonomy(AutonomyDecisionRequest {
+                workspace_id: schedule_intent.workspace_id.clone(),
+                goal_id: Some(goal.goal_id.0.to_string()),
+                session_id: Some(follow_up.session_id.0.to_string()),
+                action_kind: "CHANNEL_SEND".to_owned(),
+                channel_adapter_id: Some(target_channel.to_owned()),
+                tool_name: None,
+                reason: format!(
+                    "scheduled automation channel send trigger={} run={}",
+                    trigger.watch_trigger_id.0, trigger.run_count
+                ),
+            })
+            .await?;
+        if decision.decision_kind != "ALLOWED" {
+            return Ok(build_scheduled_automation_run(
+                goal,
+                follow_up,
+                trigger,
+                Some(schedule_intent),
+                ScheduledAutomationRunKind::ScopedChannelSend,
+                ScheduledAutomationRunState::Blocked,
+                dedupe_key,
+                &decision.decision_kind,
+                None,
+                None,
+                None,
+                None,
+                None,
+                format!(
+                    "delegation/autonomy blocked scheduled channel send: {}",
+                    decision.reason
+                ),
+                String::new(),
+                now,
+            ));
+        }
+        let queued = self
+            .services
+            .channel
+            .queue_channel_assistant_response(
+                &follow_up.session_id.0.to_string(),
+                format!(
+                    "scheduled automation update\n\ngoal: {}\nfollow_up: {}\naction: {}",
+                    goal.title, follow_up.follow_up_task_id.0, schedule_intent.action_summary
+                ),
+            )
+            .await?;
+        Ok(build_scheduled_automation_run(
+            goal,
+            follow_up,
+            trigger,
+            Some(schedule_intent),
+            ScheduledAutomationRunKind::ScopedChannelSend,
+            ScheduledAutomationRunState::DeliveryQueued,
+            dedupe_key,
+            &decision.decision_kind,
+            None,
+            Some(queued.delivery_attempt_id),
+            None,
+            None,
+            None,
+            String::new(),
+            String::new(),
+            now,
+        ))
+    }
+
+    pub(crate) async fn create_scheduled_automation_approval_request(
+        &self,
+        goal: &StewardshipGoal,
+        follow_up: &FollowUpTask,
+        trigger: &WatchTrigger,
+        schedule_intent: Option<&ScheduleIntent>,
+        dedupe_key: &str,
+        now: time::OffsetDateTime,
+    ) -> anyhow::Result<String> {
+        let task = self
+            .handles
+            .tasks
+            .create_task(TaskRecord {
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: follow_up.session_id.clone(),
+                workspace_id: schedule_intent
+                    .map(|intent| intent.workspace_id.clone())
+                    .unwrap_or_else(|| crate::build_bootstrap_workspace().0),
+                input_text: format!(
+                    "scheduled automation approval: goal={} follow_up={} trigger={} run={}",
+                    goal.goal_id.0,
+                    follow_up.follow_up_task_id.0,
+                    trigger.watch_trigger_id.0,
+                    trigger.run_count
+                ),
+                lifecycle_state: TaskLifecycleState::WaitingApproval,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let requested_action = serde_json::json!({
+            "kind": "scheduled_automation",
+            "dedupe_key": dedupe_key,
+            "goal_id": goal.goal_id.0.to_string(),
+            "follow_up_task_id": follow_up.follow_up_task_id.0.to_string(),
+            "watch_trigger_id": trigger.watch_trigger_id.0.to_string(),
+            "trigger_run_count": trigger.run_count,
+            "schedule_intent_id": schedule_intent
+                .map(|intent| intent.schedule_intent_id.0.to_string())
+                .unwrap_or_default(),
+            "target_action": schedule_intent
+                .map(|intent| intent.target_action.as_str())
+                .unwrap_or("OBSERVE_ONLY"),
+            "target_channel_id": schedule_intent
+                .and_then(|intent| intent.target_channel_id.clone())
+                .unwrap_or_default(),
+            "allowed_tools": schedule_intent
+                .map(|intent| intent.allowed_tools.clone())
+                .unwrap_or_default(),
+        })
+        .to_string();
+        let approval = self
+            .handles
+            .approvals
+            .create_approval_request(ApprovalRequestRecord {
+                approval_request_id: ApprovalRequestId(Uuid::new_v4()),
+                task_id: task.task_id,
+                session_id: follow_up.session_id.clone(),
+                requested_action,
+                reason: "scheduled automation requires operator approval".to_owned(),
+                safety_context: Some(ApprovalSafetyContext {
+                    command: None,
+                    path: None,
+                    workspace_root: Some(self.workspace_root.to_string_lossy().to_string()),
+                    sandbox_profile_name: "scheduled-automation-approval".to_owned(),
+                    estimated_tool_units: 0,
+                    risk_reason: format!(
+                        "kind=scheduled_automation schedule_intent={} scheduler_gate={} prompt_guard={}",
+                        schedule_intent
+                            .map(|intent| intent.schedule_intent_id.0.to_string())
+                            .unwrap_or_default(),
+                        trigger.scheduler_gate_policy.as_str(),
+                        schedule_intent
+                            .map(|intent| intent.prompt_guard_verdict.as_str())
+                            .unwrap_or("ALLOW")
+                    ),
+                    pattern_key: format!("scheduled_automation:{dedupe_key}"),
+                    operator_explanation: format!(
+                        "Scheduled automation for goal {} requires approval before action.",
+                        goal.goal_id.0
+                    ),
+                }),
+                approval_pattern_key: Some(format!("scheduled_automation:{dedupe_key}")),
+                operator_explanation: Some(
+                    "Review the scheduled automation run before any external action.".to_owned(),
+                ),
+                approval_state: ApprovalRequestState::Pending,
+                resolution_note: None,
+                created_at: now,
+                updated_at: now,
+                resolved_at: None,
+            })
+            .await?;
+        Ok(approval.approval_request_id.0.to_string())
+    }
+
+    pub(crate) async fn execute_scoped_scheduled_tool_execution(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        handoff: &dyn crate::stewardship::workflow::schedules::ScheduledAutomationHandoff,
+        goal: &StewardshipGoal,
+        follow_up: &FollowUpTask,
+        trigger: &WatchTrigger,
+        schedule_intent: &ScheduleIntent,
+        dedupe_key: &str,
+        now: time::OffsetDateTime,
+    ) -> anyhow::Result<ScheduledAutomationRun> {
+        let Some(tool_name) = schedule_intent.allowed_tools.first() else {
+            return Ok(build_scheduled_automation_run(
+                goal,
+                follow_up,
+                trigger,
+                Some(schedule_intent),
+                ScheduledAutomationRunKind::ScopedToolExecution,
+                ScheduledAutomationRunState::Blocked,
+                dedupe_key,
+                "BLOCKED",
+                None,
+                None,
+                None,
+                None,
+                None,
+                "scheduled tool execution requires allowed tool evidence".to_owned(),
+                String::new(),
+                now,
+            ));
+        };
+        let decision = self
+            .services
+            .autonomy
+            .decide_autonomy(AutonomyDecisionRequest {
+                workspace_id: schedule_intent.workspace_id.clone(),
+                goal_id: Some(goal.goal_id.0.to_string()),
+                session_id: Some(follow_up.session_id.0.to_string()),
+                action_kind: "TOOL_EXECUTION".to_owned(),
+                channel_adapter_id: None,
+                tool_name: Some(tool_name.clone()),
+                reason: format!(
+                    "scheduled automation tool execution trigger={} run={}",
+                    trigger.watch_trigger_id.0, trigger.run_count
+                ),
+            })
+            .await?;
+        let audit_event_id = self
+            .services
+            .autonomy
+            .list_autonomy_audit_events(&schedule_intent.workspace_id, 1)
+            .await?
+            .first()
+            .map(|event| event.autonomy_audit_event_id.clone());
+        match decision.decision_kind.as_str() {
+            "ALLOWED" => {
+                let result = match self
+                    .coordinator
+                    .submit_prompt(
+                        executor,
+                        follow_up.session_id.0.to_string(),
+                        scheduled_tool_prompt(tool_name),
+                    )
+                    .await
+                {
+                    Ok(result) => result,
+                    Err(error) => {
+                        return Ok(build_scheduled_automation_run(
+                            goal,
+                            follow_up,
+                            trigger,
+                            Some(schedule_intent),
+                            ScheduledAutomationRunKind::ScopedToolExecution,
+                            ScheduledAutomationRunState::Blocked,
+                            dedupe_key,
+                            &decision.decision_kind,
+                            None,
+                            None,
+                            None,
+                            None,
+                            audit_event_id,
+                            format!("policy/tool execution blocked scheduled tool: {error}"),
+                            String::new(),
+                            now,
+                        ));
+                    }
+                };
+                let tool_call_id = self
+                    .list_task_tool_calls(result.task_id.clone())
+                    .await?
+                    .first()
+                    .map(|tool_call| tool_call.tool_call_id.clone());
+                if let Some(tool_call_id) = tool_call_id {
+                    Ok(build_scheduled_automation_run(
+                        goal,
+                        follow_up,
+                        trigger,
+                        Some(schedule_intent),
+                        ScheduledAutomationRunKind::ScopedToolExecution,
+                        ScheduledAutomationRunState::ToolExecuted,
+                        dedupe_key,
+                        &decision.decision_kind,
+                        None,
+                        None,
+                        Some(tool_call_id),
+                        None,
+                        audit_event_id,
+                        String::new(),
+                        String::new(),
+                        now,
+                    ))
+                } else {
+                    Ok(build_scheduled_automation_run(
+                        goal,
+                        follow_up,
+                        trigger,
+                        Some(schedule_intent),
+                        ScheduledAutomationRunKind::ScopedToolExecution,
+                        ScheduledAutomationRunState::Blocked,
+                        dedupe_key,
+                        &decision.decision_kind,
+                        None,
+                        None,
+                        None,
+                        None,
+                        audit_event_id,
+                        "scheduled tool execution produced no tool call evidence".to_owned(),
+                        String::new(),
+                        now,
+                    ))
+                }
+            }
+            "REQUIRES_APPROVAL" => {
+                let approval_request_id = handoff
+                    .create_scheduled_automation_approval_request(
+                        goal,
+                        follow_up,
+                        trigger,
+                        Some(schedule_intent),
+                        dedupe_key,
+                        now,
+                    )
+                    .await?;
+                Ok(build_scheduled_automation_run(
+                    goal,
+                    follow_up,
+                    trigger,
+                    Some(schedule_intent),
+                    ScheduledAutomationRunKind::ScopedToolExecution,
+                    ScheduledAutomationRunState::ApprovalPending,
+                    dedupe_key,
+                    &decision.decision_kind,
+                    Some(approval_request_id),
+                    None,
+                    None,
+                    None,
+                    audit_event_id,
+                    String::new(),
+                    String::new(),
+                    now,
+                ))
+            }
+            _ => Ok(build_scheduled_automation_run(
+                goal,
+                follow_up,
+                trigger,
+                Some(schedule_intent),
+                ScheduledAutomationRunKind::ScopedToolExecution,
+                ScheduledAutomationRunState::Blocked,
+                dedupe_key,
+                &decision.decision_kind,
+                None,
+                None,
+                None,
+                None,
+                audit_event_id,
+                format!(
+                    "policy/autonomy blocked scheduled tool execution: {}",
+                    decision.reason
+                ),
+                String::new(),
+                now,
+            )),
+        }
+    }
+
+    pub(crate) async fn manual_resume_follow_up(
+        &self,
+        follow_up_task_id: &str,
+        reason: String,
+    ) -> anyhow::Result<FollowUpTaskSnapshot> {
+        self.coordinator
+            .manual_resume_follow_up(follow_up_task_id, reason)
+            .await
+    }
+
+    pub(crate) async fn draft_resume_follow_up(
+        &self,
+        handoff: &dyn crate::stewardship::workflow::schedules::DraftFollowUpResumeHandoff,
+        request: crate::stewardship::api::DraftFollowUpResumeRequest,
+    ) -> anyhow::Result<crate::stewardship::snapshot::DraftFollowUpResumeSnapshot> {
+        self.coordinator
+            .draft_resume_follow_up(handoff, request)
+            .await
+    }
+
+    pub(crate) async fn evaluate_follow_up_triggers(
+        &self,
+        now: time::OffsetDateTime,
+        limit: usize,
+    ) -> anyhow::Result<crate::stewardship::snapshot::FollowUpSchedulerTickResult> {
+        self.coordinator
+            .evaluate_follow_up_triggers(now, limit)
+            .await
+    }
+
+    pub(crate) async fn fire_channel_message_watch_triggers(
+        &self,
+        channel_adapter_id: &str,
+        external_thread_id: &str,
+        external_message_id: &str,
+        now: time::OffsetDateTime,
+    ) -> anyhow::Result<crate::stewardship::api::NonTimeTriggerFireResult> {
+        self.coordinator
+            .fire_channel_message_watch_triggers(
+                channel_adapter_id,
+                external_thread_id,
+                external_message_id,
+                now,
+            )
+            .await
+    }
+
+    pub(crate) async fn fire_task_outcome_watch_triggers(
+        &self,
+        task_id: &TaskId,
+        task_state: &zen_agent_domain::TaskLifecycleState,
+        now: time::OffsetDateTime,
+    ) -> anyhow::Result<crate::stewardship::api::NonTimeTriggerFireResult> {
+        self.coordinator
+            .fire_task_outcome_watch_triggers(task_id, task_state, now)
+            .await
+    }
+
+    pub(crate) async fn list_extensions(&self) -> anyhow::Result<ExtensionsCatalogSnapshot> {
+        self.services.extensions.list_extensions().await
+    }
+
+    pub(crate) async fn list_skill_packages(
+        &self,
+    ) -> anyhow::Result<Vec<SkillPackageSummarySnapshot>> {
+        self.services.extensions.list_skill_packages().await
+    }
+
+    pub(crate) async fn list_mcp_servers_for_operator(
+        &self,
+    ) -> anyhow::Result<Vec<McpServerOperatorSnapshot>> {
+        self.services
+            .extensions
+            .list_mcp_servers_for_operator()
+            .await
+    }
+
+    pub(crate) async fn inspect_mcp_server_for_operator(
+        &self,
+        server_id: &str,
+    ) -> anyhow::Result<McpServerOperatorSnapshot> {
+        self.services
+            .extensions
+            .inspect_mcp_server_for_operator(server_id)
+            .await
+    }
+
+    pub(crate) async fn enable_mcp_server_for_operator(
+        &self,
+        server_id: &str,
+    ) -> anyhow::Result<McpServerOperatorSnapshot> {
+        self.services
+            .extensions
+            .enable_mcp_server_for_operator(server_id)
+            .await
+    }
+
+    pub(crate) async fn disable_mcp_server_for_operator(
+        &self,
+        server_id: &str,
+        disabled_reason: Option<String>,
+    ) -> anyhow::Result<McpServerOperatorSnapshot> {
+        self.services
+            .extensions
+            .disable_mcp_server_for_operator(server_id, disabled_reason)
+            .await
+    }
+
+    pub(crate) async fn check_mcp_server_for_operator(
+        &self,
+        server_id: &str,
+    ) -> anyhow::Result<McpServerCheckEvidence> {
+        self.services
+            .extensions
+            .check_mcp_server_for_operator(server_id)
+            .await
+    }
+
+    pub(crate) async fn read_mcp_resource_for_test(
+        &self,
+        request: ReadMcpResourceRequest,
+    ) -> anyhow::Result<McpResourceReadSnapshot> {
+        self.services.extensions.read_mcp_resource(request).await
+    }
+
+    pub(crate) async fn refresh_remote_registry(
+        &self,
+        registry_id: String,
+    ) -> anyhow::Result<RemoteRegistryRefreshSnapshot> {
+        self.services
+            .extensions
+            .refresh_remote_registry(registry_id)
+            .await
+    }
+
+    pub(crate) async fn list_remote_registries(
+        &self,
+    ) -> anyhow::Result<Vec<RemoteRegistrySourceOperatorSnapshot>> {
+        self.services.extensions.list_remote_registries().await
+    }
+
+    pub(crate) async fn inspect_remote_registry(
+        &self,
+        registry_id: String,
+    ) -> anyhow::Result<Option<RemoteRegistrySourceOperatorSnapshot>> {
+        self.services
+            .extensions
+            .inspect_remote_registry(registry_id)
+            .await
+    }
+
+    pub(crate) async fn list_remote_catalog_entries(
+        &self,
+        registry_id: String,
+    ) -> anyhow::Result<Vec<RemoteCatalogEntryOperatorSnapshot>> {
+        self.services
+            .extensions
+            .list_remote_catalog_entries(registry_id)
+            .await
+    }
+
+    pub(crate) async fn inspect_remote_catalog_entry(
+        &self,
+        registry_id: String,
+        entry_id: String,
+    ) -> anyhow::Result<Option<RemoteCatalogEntryOperatorSnapshot>> {
+        self.services
+            .extensions
+            .inspect_remote_catalog_entry(registry_id, entry_id)
+            .await
+    }
+
+    pub(crate) async fn open_remote_registry_install_review(
+        &self,
+        registry_id: String,
+        entry_id: String,
+    ) -> anyhow::Result<RemoteRegistryInstallReviewSnapshot> {
+        self.services
+            .extensions
+            .open_remote_registry_install_review(registry_id, entry_id)
+            .await
+    }
+
+    pub(crate) async fn approve_remote_registry_install_review(
+        &self,
+        review_id: String,
+        reviewed_by: String,
+        review_note: String,
+    ) -> anyhow::Result<RemoteRegistryInstallReviewSnapshot> {
+        self.services
+            .extensions
+            .approve_remote_registry_install_review(review_id, reviewed_by, review_note)
+            .await
+    }
+
+    pub(crate) async fn reject_remote_registry_install_review(
+        &self,
+        review_id: String,
+        reviewed_by: String,
+        review_note: String,
+    ) -> anyhow::Result<RemoteRegistryInstallReviewSnapshot> {
+        self.services
+            .extensions
+            .reject_remote_registry_install_review(review_id, reviewed_by, review_note)
+            .await
+    }
+
+    pub(crate) async fn list_remote_registry_staged_proposals(
+        &self,
+    ) -> anyhow::Result<Vec<RemoteRegistryStagedProposalSnapshot>> {
+        self.services
+            .extensions
+            .list_remote_registry_staged_proposals()
+            .await
+    }
+
+    pub(crate) async fn inspect_skill_package(
+        &self,
+        skill_name: String,
+    ) -> anyhow::Result<SkillPackageInspectSnapshot> {
+        self.services
+            .extensions
+            .inspect_skill_package(skill_name)
+            .await
+    }
+
+    pub(crate) async fn view_skill_package_file(
+        &self,
+        skill_name: String,
+        relative_path: String,
+    ) -> anyhow::Result<SkillPackageFileViewSnapshot> {
+        self.services
+            .extensions
+            .view_skill_package_file(skill_name, relative_path)
+            .await
+    }
+
+    pub(crate) async fn disable_skill_package(
+        &self,
+        skill_name: String,
+        reason: Option<String>,
+    ) -> anyhow::Result<SkillPackageStateSnapshot> {
+        self.services
+            .extensions
+            .disable_skill_package(skill_name, reason)
+            .await
+    }
+
+    pub(crate) async fn enable_skill_package(
+        &self,
+        skill_name: String,
+    ) -> anyhow::Result<SkillPackageStateSnapshot> {
+        self.services
+            .extensions
+            .enable_skill_package(skill_name)
+            .await
+    }
+
+    pub(crate) async fn explain_skill_package(
+        &self,
+        skill_name: String,
+    ) -> anyhow::Result<SkillPackageExplanationSnapshot> {
+        self.services
+            .extensions
+            .explain_skill_package(skill_name)
+            .await
+    }
+
+    pub(crate) async fn inspect_skill_package_readiness(
+        &self,
+    ) -> anyhow::Result<SkillPackageReadinessSnapshot> {
+        self.services
+            .extensions
+            .inspect_skill_package_readiness()
+            .await
+    }
+
+    pub(crate) async fn inspect_local_executable_source_readiness_checks(
+        &self,
+    ) -> anyhow::Result<Vec<ReadinessCheckSnapshot>> {
+        self.services
+            .extensions
+            .inspect_local_executable_source_readiness_checks()
+            .await
+    }
+
+    pub(crate) async fn list_executable_source_lifecycles(
+        &self,
+    ) -> anyhow::Result<Vec<ExecutableSourceLifecycleSnapshot>> {
+        self.services
+            .extensions
+            .list_executable_source_lifecycles()
+            .await
+    }
+
+    pub(crate) async fn inspect_executable_source_lifecycle(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> anyhow::Result<ExecutableSourceLifecycleSnapshot> {
+        self.services
+            .extensions
+            .inspect_executable_source_lifecycle(source_kind, source_id)
+            .await
+    }
+
+    pub(crate) async fn enable_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> anyhow::Result<ExecutableSourceLifecycleEvidence> {
+        self.services
+            .extensions
+            .enable_executable_source(source_kind, source_id)
+            .await
+    }
+
+    pub(crate) async fn disable_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+        reason: Option<String>,
+    ) -> anyhow::Result<ExecutableSourceLifecycleEvidence> {
+        self.services
+            .extensions
+            .disable_executable_source(source_kind, source_id, reason)
+            .await
+    }
+
+    pub(crate) async fn degrade_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+        reason: String,
+    ) -> anyhow::Result<ExecutableSourceLifecycleEvidence> {
+        self.services
+            .extensions
+            .degrade_executable_source(source_kind, source_id, reason)
+            .await
+    }
+
+    pub(crate) async fn recover_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> anyhow::Result<ExecutableSourceLifecycleEvidence> {
+        self.services
+            .extensions
+            .recover_executable_source(source_kind, source_id)
+            .await
+    }
+
+    pub(crate) async fn record_executable_source_rollback_evidence(
+        &self,
+        request: ExecutableSourceRollbackEvidenceRequest,
+    ) -> anyhow::Result<ExecutableSourceLifecycleEvidence> {
+        self.services
+            .extensions
+            .record_executable_source_rollback_evidence(request)
+            .await
+    }
+
+    pub(crate) async fn remember_user_memory(
+        &self,
+        title: String,
+        content: String,
+    ) -> anyhow::Result<MemorySnapshot> {
+        self.services
+            .memory
+            .remember_user_memory(title, content)
+            .await
+    }
+
+    pub(crate) async fn remember_workspace_memory(
+        &self,
+        workspace_id: String,
+        title: String,
+        content: String,
+    ) -> anyhow::Result<MemorySnapshot> {
+        self.services
+            .memory
+            .remember_workspace_memory(workspace_id, title, content)
+            .await
+    }
+
+    pub(crate) async fn remember_session_memory(
+        &self,
+        session_id: String,
+        source_task_id: Option<String>,
+        title: String,
+        content: String,
+    ) -> anyhow::Result<MemorySnapshot> {
+        self.services
+            .memory
+            .remember_session_memory(session_id, source_task_id, title, content)
+            .await
+    }
+
+    pub(crate) async fn list_memory_evidence_for_session(
+        &self,
+        session_id: String,
+        limit: usize,
+    ) -> anyhow::Result<Vec<MemoryEvidenceSnapshot>> {
+        self.services
+            .memory
+            .list_memory_evidence_for_session(session_id, limit)
+            .await
+    }
+
+    pub(crate) async fn list_memory_evidence_for_goal(
+        &self,
+        goal_id: String,
+        limit: usize,
+    ) -> anyhow::Result<Vec<MemoryEvidenceSnapshot>> {
+        self.services
+            .memory
+            .list_memory_evidence_for_goal(goal_id, limit)
+            .await
+    }
+
+    pub(crate) async fn list_memory_evidence_for_workspace(
+        &self,
+        workspace_id: String,
+        limit: usize,
+    ) -> anyhow::Result<Vec<MemoryEvidenceSnapshot>> {
+        self.services
+            .memory
+            .list_memory_evidence_for_workspace(workspace_id, limit)
+            .await
+    }
+
+    pub(crate) async fn ingest_memory_evidence_for_test(
+        &self,
+        session_id: String,
+        goal_id: Option<String>,
+        source_text: String,
+    ) -> anyhow::Result<MemoryEvidenceSnapshot> {
+        self.services
+            .memory
+            .ingest_memory_evidence_for_test(session_id, goal_id, source_text)
+            .await
+    }
+
+    pub(crate) async fn attempt_session_memory_write_for_test(
+        &self,
+        session_id: String,
+        task_id: String,
+        title: String,
+        content: String,
+    ) -> anyhow::Result<()> {
+        self.services
+            .memory
+            .attempt_session_memory_write_for_test(session_id, task_id, title, content)
+            .await
     }
 
     pub(crate) async fn interrupt_session(
@@ -985,6 +2526,55 @@ impl std::fmt::Debug for RuntimeArchitecture {
             .field("snapshot", &self.snapshot())
             .finish()
     }
+}
+
+fn build_scheduled_automation_prompt(
+    goal: &StewardshipGoal,
+    follow_up: &FollowUpTask,
+    trigger: &WatchTrigger,
+    schedule_intent: &ScheduleIntent,
+) -> String {
+    format!(
+        concat!(
+            "SCHEDULED AUTOMATION\n",
+            "goal_id: {}\n",
+            "goal_title: {}\n",
+            "follow_up_task_id: {}\n",
+            "action_summary: {}\n",
+            "watch_trigger_id: {}\n",
+            "trigger_run_count: {}\n",
+            "target_action: {}\n",
+            "target_channel_id: {}\n",
+            "allowed_tools: {}\n",
+            "Use only delivery, tool, approval, autonomy, audit, sandbox, and budget gates."
+        ),
+        goal.goal_id.0,
+        goal.title,
+        follow_up.follow_up_task_id.0,
+        schedule_intent.action_summary,
+        trigger.watch_trigger_id.0,
+        trigger.run_count,
+        schedule_intent.target_action.as_str(),
+        schedule_intent
+            .target_channel_id
+            .as_deref()
+            .unwrap_or_default(),
+        schedule_intent.allowed_tools.join(","),
+    )
+}
+
+fn scheduled_tool_prompt(tool_name: &str) -> String {
+    let input = match tool_name {
+        "native.echo" => serde_json::json!({"text": "scheduled automation audit"}),
+        "native.fs.read" => serde_json::json!({"path": "scheduled-automation.txt"}),
+        "native.fs.write" => {
+            serde_json::json!({"path": "scheduled-automation.txt", "content": "scheduled"})
+        }
+        "native.shell.run" => serde_json::json!({"command": "echo scheduled"}),
+        "legacy.echo" => serde_json::json!({"text": "scheduled automation audit"}),
+        _ => serde_json::json!({}),
+    };
+    format!("tool:{tool_name} {input}")
 }
 
 #[async_trait]
