@@ -4,27 +4,24 @@ use serde_json::json;
 use std::{path::PathBuf, sync::Arc};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
-use zen_agent_adapters::{
-    classify_shell_command, classify_workspace_path, BuiltinPromptInjectionGuard,
-    BuiltinToolOutputCompactor,
-};
+use zen_agent_adapters::{BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor};
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantThinkingDeltaPayload,
     AssistantTurnCompletedPayload, AutonomyActionKind, AutonomyLevel, BackgroundJobId,
     BackgroundJobLifecycleState, BackgroundJobRecord, ChatCompletionRequest, ChatCompletionResult,
-    CompressionLayer, ContextSignalEmittedPayload, CredentialScope, DelegationScope,
+    CompressionLayer, ContextSignalEmittedPayload, DelegationScope,
     ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, ExperienceRecord,
-    ExperienceRecordId, ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask,
-    FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
-    LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
-    LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
-    LearningIntentSourceKind, LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk,
-    MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecallCitationPayload,
-    MemoryRuntimeState, ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit,
-    ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
-    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
+    ExperienceRecordId, FeishuChannelConfig, FollowUpTask, FollowUpTaskState, GoalMemoryLink,
+    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LearningIntent, LearningIntentId,
+    LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
+    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
+    MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRuntimeState,
+    ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit, ProfileFact,
+    ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
+    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
     RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
     ScheduledAutomationRunState, SchedulerGatePolicy, SessionId, SessionLifecycleState,
@@ -32,19 +29,18 @@ use zen_agent_domain::{
     SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
     SkillContextAttachedPayload, SkillContextBlock, SkillPackageScanVerdict, SkillRegistryEntry,
     SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId,
-    SkillVersionRolloutState, SourceTransport, StewardshipGoal, StewardshipGoalId, TaskEventRecord,
-    TaskId, TaskLifecycleState, TaskRecord, ToolCallCompletedPayload, ToolCallRecord,
+    SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord, ToolCallCompletedPayload, ToolCallRecord,
     ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
     WatchTrigger, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     BudgetUsageQuery, ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort,
-    ContextProjectionStorePort, CredentialPoolPort, CredentialReadinessQuery,
-    ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
-    FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
-    HookLifecycleObserverPort, HookLifecycleReadinessQuery, HookRegistryPort,
+    ContextProjectionStorePort, CredentialPoolPort, ExecutableSourceLifecycleStorePort,
+    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
+    FeishuCallbackVerifierPort, FeishuOutboundTransportPort, GatewayBindingStorePort,
+    HookLifecycleObservationRequest, HookLifecycleObserverPort, HookRegistryPort,
     LearningIntentStorePort, McpClientPort, McpOperatorStorePort, MemoryEvidenceStorePort,
     MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort,
     PromptGuardRequest, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
@@ -99,6 +95,7 @@ pub use crate::task::snapshot::{
     TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
     ToolDiagnosticsSnapshot,
 };
+
 use crate::{
     app::composition::{
         RuntimeArchitecture, RuntimeArchitectureSnapshot, RuntimeDependencyHandles, RuntimeOptions,
@@ -159,7 +156,6 @@ use crate::{
         AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
         DelegationScopeSnapshot,
     },
-    build_bootstrap_workspace,
     channel::api::{
         ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
         FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
@@ -175,10 +171,6 @@ use crate::{
     ecosystem::{
         build_local_ecosystem_snapshot, EcosystemSourceProjectionInput,
         EcosystemToolProjectionInput, LocalEcosystemBuildInput,
-    },
-    external_source_trust::{
-        build_external_source_trust_readiness_input, build_trust_readiness_source,
-        ExternalSourceTrustRequirement,
     },
     learning::diagnostics::collect_active_skill_filesystem_diagnostics,
     learning::workflow::experience::{
@@ -205,34 +197,10 @@ use crate::{
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
     memory::workflow::write::sanitize_memory_write_text,
-    readiness::{
-        snapshot::{ReadinessRequest, ReadinessSnapshot},
-        workflow::{
-            build_basic_readiness_snapshot, build_credential_readiness_check,
-            build_ecosystem_readiness_check, build_external_source_trust_readiness_check,
-            build_hook_lifecycle_readiness_check, build_invalid_mcp_server_static_readiness_input,
-            build_llm_compaction_readiness_check, build_mcp_server_static_readiness_input,
-            build_mcp_static_readiness_check, build_path_readiness_check,
-            build_policy_sandbox_budget_readiness_check, build_prompt_context_readiness_check,
-            build_provider_readiness_check, build_readiness_snapshot,
-            build_registry_static_readiness_check, build_shell_readiness_check,
-            build_skill_lifecycle_readiness_check, build_skill_package_catalog_readiness_check,
-            build_skill_readiness_check, build_tool_readiness_check, BasicReadinessInput,
-            CredentialReadinessInput, CredentialReadinessReferenceInput, EcosystemReadinessInput,
-            ExternalSourceTrustReadinessSourceInput, HookReadinessInput,
-            LlmCompactionReadinessInput, McpServerStaticReadinessConfigInput,
-            McpServerStaticReadinessErrorInput, McpStaticReadinessInput, PathReadinessInput,
-            PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderReadinessInput,
-            ReadinessBuildInput, RegistryStaticReadinessInput, RegistryStaticReadinessSourceInput,
-            ShellReadinessInput, SkillLifecycleReadinessCheckInput,
-            SkillPackageReadinessCheckInput, SkillReadinessInput, SkillReadinessSkip,
-            ToolReadinessInput,
-        },
-    },
+    readiness::snapshot::{ReadinessRequest, ReadinessSnapshot},
     session::diagnostics::{
         build_latest_compaction_checkpoint_diagnostics, build_llm_compaction_diagnostics,
-        build_prompt_context_compression_readiness_evidence, client_safe_relative_path,
-        latest_reactive_retry_attempt_payload,
+        client_safe_relative_path, latest_reactive_retry_attempt_payload,
     },
     session::workflow::compression::{
         prepare_reactive_retry_compaction, CompactionSummarizerRequest,
@@ -248,10 +216,7 @@ use crate::{
         SkillAttachmentPolicySource, SkillAttachmentResolution,
     },
     session::workflow::skill_context::load_skill_index_entries,
-    session::workflow::submit_prompt::{
-        assemble_turn_messages_with_trace, CompressionPromptContext, PromptAssemblyTrace,
-        PromptPressureInput,
-    },
+    session::workflow::submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
     shared::{
         parsing::{
             parse_learning_intent_review_state_value, parse_profile_fact_state_value,
@@ -277,7 +242,6 @@ use crate::{
         StewardshipGoalSnapshot, WatchTriggerSnapshot,
     },
     stewardship::workflow::schedules::{DraftFollowUpResumeHandoff, ScheduledAutomationHandoff},
-    task::diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
     task::diagnostics::{
         build_latest_stuck_reason, latest_channel_prompt_evidence, latest_draft_follow_up_resume,
     },
@@ -288,34 +252,6 @@ use crate::{
         visible_tools::VisibleToolResolution,
     },
 };
-
-fn extract_readiness_requested_tool_name(prompt_text: &str) -> Option<String> {
-    let trimmed = prompt_text.trim_start();
-    let rest = trimmed.strip_prefix("tool:")?;
-    rest.split_whitespace().next().map(str::to_owned)
-}
-
-fn summarize_registry_index_url(index_url: &str) -> String {
-    if let Some(rest) = index_url.strip_prefix("https://") {
-        return format!(
-            "https://{}",
-            rest.split(['/', '?', '#']).next().unwrap_or_default()
-        );
-    }
-    if let Some(rest) = index_url.strip_prefix("http://") {
-        return format!(
-            "http://{}",
-            rest.split(['/', '?', '#']).next().unwrap_or_default()
-        );
-    }
-    let without_query = index_url.split(['?', '#']).next().unwrap_or(index_url);
-    without_query
-        .rsplit(['/', '\\'])
-        .next()
-        .filter(|label| !label.is_empty())
-        .unwrap_or("registry-index")
-        .to_owned()
-}
 
 fn compression_layer_from_str(value: &str) -> Option<CompressionLayer> {
     match value {
@@ -637,7 +573,6 @@ pub struct SessionRuntimeAppService<
     gateway_binding_store: G,
     stewardship_store: U,
     autonomy_store: U,
-    workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
     skill_attachment_policy_source: SkillAttachmentPolicySource,
     credential_pool: OptionalCredentialPool,
@@ -718,6 +653,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         let channel_handle = Arc::new(gateway_binding_store.clone());
         let stewardship_handle = Arc::new(stewardship_store.clone());
         let runtime_options = RuntimeOptions::default();
+        let skill_attachment_policy_source = SkillAttachmentPolicySource::default();
         let runtime_architecture = RuntimeArchitecture::new(
             RuntimeDependencyHandles {
                 sessions: Arc::new(session_store.clone()),
@@ -751,6 +687,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
                 autonomy: Arc::new(autonomy_store.clone()),
             },
             runtime_options,
+            skill_attachment_policy_source.clone(),
             workspace_root.clone(),
             session_tool_budget_limit.clone(),
         );
@@ -781,9 +718,8 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             gateway_binding_store,
             stewardship_store,
             autonomy_store,
-            workspace_root,
             session_tool_budget_limit,
-            skill_attachment_policy_source: SkillAttachmentPolicySource::default(),
+            skill_attachment_policy_source,
             credential_pool: OptionalCredentialPool::default(),
             mcp_client: OptionalMcpClient::default(),
             mcp_operator_store: OptionalMcpOperatorStore::default(),
@@ -951,26 +887,6 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self.runtime_architecture
     }
 
-    pub(crate) fn mcp_operator_store_ref(&self) -> Option<&dyn McpOperatorStorePort> {
-        self.mcp_operator_store.0.as_deref()
-    }
-
-    pub(crate) fn mcp_operator_config_catalog_ref(&self) -> &McpOperatorConfigCatalogInput {
-        &self.mcp_operator_config_catalog
-    }
-
-    pub(crate) fn executable_source_lifecycle_store_ref(
-        &self,
-    ) -> Option<&dyn ExecutableSourceLifecycleStorePort> {
-        self.executable_source_lifecycle_store.0.as_deref()
-    }
-
-    pub(crate) fn remote_registry_evidence_store_ref(
-        &self,
-    ) -> Option<&dyn RemoteRegistryEvidenceStorePort> {
-        self.remote_registry_evidence_store.0.as_deref()
-    }
-
     #[allow(dead_code)]
     pub(crate) fn remote_registry_review_store_ref(
         &self,
@@ -1019,62 +935,16 @@ where
     }
 
     pub async fn inspect_tool_diagnostics(&self) -> Result<ToolDiagnosticsSnapshot> {
-        self.inspect_tool_diagnostics_with_mcp_evidence(McpRuntimeDiagnosticsInput::default())
-            .await
+        self.runtime_architecture.inspect_tool_diagnostics().await
     }
 
     async fn inspect_tool_diagnostics_with_mcp_evidence(
         &self,
-        mut mcp_evidence: McpRuntimeDiagnosticsInput,
+        mcp_evidence: McpRuntimeDiagnosticsInput,
     ) -> Result<ToolDiagnosticsSnapshot> {
-        let registered_tools = self
-            .runtime_architecture
-            .list_registered_tools(ToolSpecQuery::all())
-            .await?;
-        let visible_resolution = self
-            .runtime_architecture
-            .resolve_visible_tools_for_prompt_mode(PromptExecutionMode::Normal)
-            .await?;
-        let conflicts = self
-            .runtime_architecture
-            .list_tool_registry_conflicts()
-            .await?;
-        let executable_sources = self
-            .extension_catalog
-            .list_local_executable_sources()
-            .await?;
-        let workspace_id = build_bootstrap_workspace();
-        if let Some(store) = self.mcp_operator_store_ref() {
-            for config in &self.mcp_operator_config_catalog_ref().configs {
-                if let Some(evidence) = store
-                    .latest_mcp_server_check_evidence(&workspace_id, &config.server_id)
-                    .await?
-                {
-                    mcp_evidence.latest_server_checks.push(evidence);
-                }
-            }
-        }
-        let executable_lifecycle_evidence =
-            if let Some(store) = self.executable_source_lifecycle_store_ref() {
-                store
-                    .list_executable_source_lifecycle_evidence(ExecutableSourceLifecycleQuery {
-                        workspace_id,
-                        source_kind: None,
-                        source_id: None,
-                        limit: 500,
-                    })
-                    .await?
-            } else {
-                Vec::new()
-            };
-        Ok(build_tool_diagnostics_snapshot_with_runtime_evidence(
-            registered_tools,
-            visible_resolution,
-            conflicts,
-            mcp_evidence,
-            executable_sources,
-            executable_lifecycle_evidence,
-        ))
+        self.runtime_architecture
+            .inspect_tool_diagnostics_with_mcp_evidence(mcp_evidence)
+            .await
     }
 
     pub async fn read_mcp_resource_for_test(
@@ -1153,297 +1023,7 @@ where
     }
 
     pub async fn get_readiness(&self, request: ReadinessRequest) -> Result<ReadinessSnapshot> {
-        let session = match request.session_id.as_deref() {
-            Some(raw_session_id) => {
-                let session_id = SessionId(Uuid::parse_str(raw_session_id)?);
-                self.runtime_architecture
-                    .get_session_record(&session_id)
-                    .await?
-            }
-            None => None,
-        };
-
-        let session_found = request.session_id.as_ref().map(|_| session.is_some());
-        let workspace_id = session
-            .as_ref()
-            .map(|session| session.workspace_id.clone())
-            .unwrap_or_else(|| build_bootstrap_workspace().0);
-
-        let basic_input = BasicReadinessInput {
-            workspace_id: workspace_id.clone(),
-            session_id: request.session_id.clone(),
-            session_found,
-        };
-        let mut checks = build_basic_readiness_snapshot(basic_input)?.checks;
-        let requested_tool_name = request
-            .prompt_text
-            .as_deref()
-            .and_then(extract_readiness_requested_tool_name);
-        let provider_metadata = self.chat_model.capability_metadata();
-        let llm_compaction_provider_capable = provider_metadata
-            .max_context_units
-            .is_some_and(|units| units > 0);
-        let tool_prompt_requested = requested_tool_name.is_some();
-        checks.push(build_provider_readiness_check(ProviderReadinessInput {
-            provider: provider_metadata.provider,
-            model: provider_metadata.model,
-            streaming_state: provider_metadata.streaming_state,
-            streaming_unsupported_reason: provider_metadata.streaming_unsupported_reason,
-            tool_calls_state: provider_metadata.tool_calls_state,
-            tool_calls_unsupported_reason: provider_metadata.tool_calls_unsupported_reason,
-            max_context_units: provider_metadata.max_context_units,
-            tool_prompt_requested,
-        }));
-        checks.push(build_credential_readiness_check(
-            self.load_credential_readiness_input().await?,
-        ));
-        let tool_diagnostics = self.inspect_tool_diagnostics().await?;
-        let requested_tool_visible = requested_tool_name.as_ref().is_some_and(|name| {
-            tool_diagnostics
-                .tools
-                .iter()
-                .any(|tool| tool.name == *name && tool.model_visible)
-        });
-        let requested_tool_conflicted = requested_tool_name.as_ref().is_some_and(|name| {
-            tool_diagnostics
-                .conflicts
-                .iter()
-                .any(|conflict| conflict.tool_name == *name)
-        });
-        let hidden_reason_codes = tool_diagnostics
-            .tools
-            .iter()
-            .filter(|tool| !tool.model_visible)
-            .map(|tool| tool.visibility_reason_code.clone())
-            .collect::<Vec<_>>();
-        checks.push(build_tool_readiness_check(ToolReadinessInput {
-            registered_tool_count: tool_diagnostics.registered_tool_count,
-            visible_tool_count: tool_diagnostics.visible_tool_count,
-            conflict_count: tool_diagnostics.conflict_count,
-            toolsets: tool_diagnostics.toolsets.clone(),
-            requested_tool_name: requested_tool_name.clone(),
-            requested_tool_visible,
-            requested_tool_conflicted,
-            hidden_reason_codes,
-        }));
-        let ecosystem_snapshot = build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
-            sources: Vec::new(),
-            tools: tool_diagnostics
-                .tools
-                .iter()
-                .map(|tool| EcosystemToolProjectionInput {
-                    tool_name: tool.name.clone(),
-                    source_id: tool.source.clone(),
-                    model_visible: tool.model_visible,
-                    reason_code: tool.visibility_reason_code.clone(),
-                    requires_approval: tool.requires_approval_hint,
-                    required_sandbox_capabilities: tool.required_sandbox_capabilities.clone(),
-                })
-                .collect(),
-        });
-        checks.push(build_ecosystem_readiness_check(EcosystemReadinessInput {
-            snapshot: ecosystem_snapshot,
-        }));
-        checks.extend(
-            self.extensions()
-                .inspect_local_executable_source_readiness_checks()
-                .await?,
-        );
-        let mut trust_sources = vec![self.provider_trust_readiness_source().await?];
-        let mcp_static_input = self.load_mcp_static_readiness_input().await?;
-        trust_sources.extend(mcp_static_input.trust_sources.clone());
-        checks.push(build_mcp_static_readiness_check(mcp_static_input));
-        checks.push(build_registry_static_readiness_check(
-            self.load_registry_static_readiness_input().await?,
-        ));
-        checks.push(build_external_source_trust_readiness_check(
-            build_external_source_trust_readiness_input(trust_sources),
-        ));
-        checks.push(build_hook_lifecycle_readiness_check(
-            self.load_hook_readiness_input().await?,
-        ));
-        let (skill_input, skill_resolution_for_prompt) = self
-            .resolve_skill_readiness_with_resolution(&workspace_id, &request.skill_names)
-            .await?;
-        checks.push(build_skill_readiness_check(skill_input));
-        let skill_package_readiness = self.extensions().inspect_skill_package_readiness().await?;
-        checks.push(build_skill_package_catalog_readiness_check(
-            SkillPackageReadinessCheckInput {
-                package_count: skill_package_readiness.total_count,
-                disabled_count: skill_package_readiness.disabled_count,
-                setup_needed_count: skill_package_readiness.setup_needed_count,
-                blocked_count: skill_package_readiness.blocked_count,
-                script_warning_count: skill_package_readiness.script_warning_count,
-                reason_codes: skill_package_readiness.reason_codes,
-                evidence_json: skill_package_readiness.evidence_json,
-            },
-        ));
-        let skill_lifecycle_readiness = self.learning().inspect_skill_lifecycle_readiness().await?;
-        checks.push(build_skill_lifecycle_readiness_check(
-            SkillLifecycleReadinessCheckInput {
-                active_version_count: skill_lifecycle_readiness.active_version_count,
-                rollback_capable_entry_count: skill_lifecycle_readiness
-                    .rollback_capable_entry_count,
-                candidate_needs_review_count: skill_lifecycle_readiness
-                    .candidate_needs_review_count,
-                reason_codes: skill_lifecycle_readiness.reason_codes,
-                evidence_json: skill_lifecycle_readiness.evidence_json,
-            },
-        ));
-        let prompt_input = self
-            .estimate_prompt_context_for_readiness(
-                session.as_ref(),
-                &workspace_id,
-                request.prompt_text.as_deref(),
-                &skill_resolution_for_prompt,
-            )
-            .await?;
-        checks.push(build_prompt_context_readiness_check(prompt_input));
-        let llm_compaction_policy = self.llm_compaction.policy.clone();
-        let llm_compaction_diagnostics = match session.as_ref() {
-            Some(session) => {
-                build_llm_compaction_diagnostics(
-                    &self.context_projection_store,
-                    &session.session_id,
-                    &llm_compaction_policy,
-                )
-                .await?
-            }
-            None => crate::session::diagnostics::LlmCompactionDiagnosticsSnapshot {
-                policy_enabled: false,
-                configured_mode: llm_compaction_policy.mode.as_str().to_owned(),
-                active_mode: "deterministic".to_owned(),
-                breaker_state: "operator_disabled".to_owned(),
-                breaker_reason: Some("operator_disabled".to_owned()),
-                consecutive_failures: 0,
-                latest_attempt_id: None,
-                latest_attempt_layer: None,
-                latest_attempt_state: None,
-                latest_attempt_provider: None,
-                latest_attempt_model: None,
-                latest_attempt_input_units: None,
-                latest_attempt_output_units: None,
-                latest_attempt_fallback_reason: None,
-                latest_attempt_validation_failure: None,
-                latest_attempt_cost_micros: None,
-                deterministic_fallback_available: true,
-            },
-        };
-        checks.push(build_llm_compaction_readiness_check(
-            LlmCompactionReadinessInput {
-                policy_enabled: llm_compaction_diagnostics.policy_enabled,
-                configured_mode: llm_compaction_diagnostics.configured_mode,
-                provider_capable: llm_compaction_provider_capable,
-                breaker_state: llm_compaction_diagnostics.breaker_state,
-                breaker_reason: llm_compaction_diagnostics.breaker_reason,
-                consecutive_failures: llm_compaction_diagnostics.consecutive_failures,
-                latest_attempt_state: llm_compaction_diagnostics.latest_attempt_state,
-                latest_fallback_reason: llm_compaction_diagnostics.latest_attempt_fallback_reason,
-                deterministic_fallback_available: llm_compaction_diagnostics
-                    .deterministic_fallback_available,
-            },
-        ));
-        let requested_tool = requested_tool_name.as_ref().and_then(|name| {
-            tool_diagnostics
-                .tools
-                .iter()
-                .find(|tool| tool.name == *name)
-        });
-        let requested_tool_requires_approval = requested_tool
-            .map(|tool| tool.requires_approval_hint)
-            .unwrap_or(false);
-        let requested_tool_missing_sandbox_capabilities = requested_tool
-            .filter(|tool| !tool.model_visible && tool.visibility_reason_code == "FILTERED_SANDBOX")
-            .map(|tool| tool.required_sandbox_capabilities.clone())
-            .unwrap_or_default();
-        let approval_required_tool_names = tool_diagnostics
-            .tools
-            .iter()
-            .filter(|tool| tool.model_visible && tool.requires_approval_hint)
-            .map(|tool| tool.name.clone())
-            .collect::<Vec<_>>();
-        let budget = match (session.as_ref(), request.session_id.as_ref()) {
-            (Some(_), Some(session_id)) => {
-                let usage = self
-                    .budget_ledger
-                    .get_budget_usage(BudgetUsageQuery::session(session_id))
-                    .await?;
-                (
-                    Some(usage.consumed_tool_units),
-                    Some(self.session_tool_budget_limit.max_tool_units),
-                )
-            }
-            _ => (None, None),
-        };
-        checks.push(build_policy_sandbox_budget_readiness_check(
-            PolicySandboxBudgetReadinessInput {
-                session_id: request.session_id.clone(),
-                requested_tool_name: requested_tool_name.clone(),
-                requested_tool_requires_approval,
-                requested_tool_missing_sandbox_capabilities,
-                approval_required_tool_names,
-                consumed_tool_units: budget.0,
-                max_tool_units: budget.1,
-                estimated_tool_units: requested_tool.map(|_| 1).unwrap_or(0),
-            },
-        ));
-        let shell_classification = request.shell_command.as_deref().map(classify_shell_command);
-        checks.push(build_shell_readiness_check(ShellReadinessInput {
-            classification: shell_classification
-                .as_ref()
-                .map(|classification| classification.classification.clone()),
-            reason_code: shell_classification
-                .as_ref()
-                .map(|classification| classification.reason_code.clone()),
-            hint: shell_classification
-                .as_ref()
-                .map(|classification| classification.hint.clone()),
-            command_preview_present: request.shell_command.is_some(),
-        }));
-        let path_classification = request.path.as_deref().map(classify_workspace_path);
-        checks.push(build_path_readiness_check(PathReadinessInput {
-            state: path_classification
-                .as_ref()
-                .map(|classification| classification.state.clone()),
-            reason_code: path_classification
-                .as_ref()
-                .map(|classification| classification.reason_code.clone()),
-            normalized_path_hint: path_classification
-                .as_ref()
-                .map(|classification| classification.normalized_path_hint.clone()),
-            path_preview_present: request.path.is_some(),
-        }));
-
-        build_readiness_snapshot(ReadinessBuildInput {
-            workspace_id,
-            session_id: request.session_id,
-            checks,
-        })
-    }
-
-    async fn load_hook_readiness_input(&self) -> Result<HookReadinessInput> {
-        let Some(registry) = self.hook_registry.0.as_ref() else {
-            return Ok(HookReadinessInput::default());
-        };
-        let snapshot = registry
-            .lifecycle_readiness(HookLifecycleReadinessQuery::default())
-            .await?;
-        Ok(HookReadinessInput {
-            total_count: snapshot.total_count,
-            enabled_count: snapshot.enabled_count,
-            disabled_count: snapshot.disabled_count,
-            blocked_count: snapshot.blocked_count,
-            setup_needed_count: snapshot.setup_needed_count,
-            audit_only_count: snapshot.audit_only_count,
-            external_execution_blocked_count: snapshot.external_execution_blocked_count,
-            trusted_count: snapshot.trusted_count,
-            needs_review_count: snapshot.needs_review_count,
-            trust_blocked_count: snapshot.trust_blocked_count,
-            unknown_trust_count: snapshot.unknown_trust_count,
-            supported_lifecycle_events: snapshot.supported_lifecycle_events,
-            blocked_reasons: snapshot.blocked_reasons.clone(),
-            reason_codes: snapshot.blocked_reasons,
-        })
+        self.runtime_architecture.get_readiness(request).await
     }
 
     async fn observe_hook_lifecycle_best_effort(&self, event: HookLifecycleEvent) {
@@ -1455,245 +1035,6 @@ where
                 })
                 .await;
         }
-    }
-
-    async fn load_credential_readiness_input(&self) -> Result<CredentialReadinessInput> {
-        let Some(pool) = self.credential_pool.0.as_ref() else {
-            return Ok(CredentialReadinessInput::default());
-        };
-        let snapshot = pool
-            .readiness_snapshot(CredentialReadinessQuery::default())
-            .await?;
-        Ok(CredentialReadinessInput {
-            total_count: snapshot.total_count,
-            configured_count: snapshot.configured_count,
-            missing_count: snapshot.missing_count,
-            invalid_count: snapshot.invalid_count,
-            disabled_count: snapshot.disabled_count,
-            setup_needed_count: snapshot.setup_needed_count,
-            missing_env_keys: snapshot
-                .references
-                .iter()
-                .filter_map(|item| item.missing_env_key.clone())
-                .collect(),
-            redaction_markers: snapshot
-                .references
-                .iter()
-                .map(|item| item.redaction_marker.clone())
-                .collect(),
-            reason_codes: snapshot
-                .references
-                .iter()
-                .filter_map(|item| item.reason_code.clone())
-                .collect(),
-            references: snapshot
-                .references
-                .into_iter()
-                .map(|item| CredentialReadinessReferenceInput {
-                    credential_ref: item.credential_ref.as_str().to_owned(),
-                    kind: item.kind.as_str().to_owned(),
-                    scope: item.scope.as_str().to_owned(),
-                    source: item.source.as_str().to_owned(),
-                    state: item.state.as_str().to_owned(),
-                    missing_env_key: item.missing_env_key,
-                    last_checked_at: item.last_checked_at,
-                    rotation_hint: item.rotation_hint,
-                    redaction_marker: item.redaction_marker,
-                    reason_code: item.reason_code,
-                })
-                .collect(),
-        })
-    }
-
-    async fn load_mcp_static_readiness_input(&self) -> Result<McpStaticReadinessInput> {
-        let mcp_dir = self.workspace_root.join(".zen-agent").join("mcp");
-        match zen_agent_adapters::load_mcp_server_configs_from_dir(&mcp_dir) {
-            Ok(report) => {
-                let mut trust_sources = Vec::new();
-                let mut servers = Vec::new();
-                for config in &report.configs {
-                    let source_id = ExternalSourceId::new(format!("mcp.{}", config.server_id))?;
-                    let requested_transport = match config.transport.as_str() {
-                        "stdio" => SourceTransport::Stdio,
-                        "http" => SourceTransport::Http,
-                        "sse" => SourceTransport::Sse,
-                        _ => SourceTransport::Stdio,
-                    };
-                    let trust_source = self
-                        .mcp_trust_readiness_source(source_id, requested_transport)
-                        .await?;
-                    servers.push(build_mcp_server_static_readiness_input(
-                        McpServerStaticReadinessConfigInput {
-                            server_id: config.server_id.clone(),
-                            display_name: config.display_name.clone(),
-                            enabled: config.enabled,
-                            transport: config.transport.clone(),
-                            read_only: config.read_only,
-                            startup_policy: config.startup_policy.clone(),
-                            env_keys: config.env_keys.clone(),
-                            credential_refs: config
-                                .credential_ref
-                                .iter()
-                                .cloned()
-                                .collect::<Vec<_>>(),
-                            allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
-                            allowed_resource_uri_prefixes: config
-                                .allowed_resource_uri_prefixes
-                                .clone(),
-                        },
-                        &trust_source,
-                    ));
-                    trust_sources.push(trust_source);
-                }
-                for error in &report.errors {
-                    servers.push(build_invalid_mcp_server_static_readiness_input(
-                        McpServerStaticReadinessErrorInput {
-                            file_name: error.file_name.clone(),
-                            reason_code: error.reason_code.clone(),
-                            message: error.message.clone(),
-                        },
-                    ));
-                }
-                Ok(McpStaticReadinessInput {
-                    config_count: report.configs.len() + report.errors.len(),
-                    enabled_count: report
-                        .configs
-                        .iter()
-                        .filter(|config| config.enabled)
-                        .count(),
-                    invalid_count: report.errors.len(),
-                    conflict_count: 0,
-                    server_states: servers
-                        .iter()
-                        .map(|server| format!("{}:{}", server.server_id, server.state))
-                        .collect(),
-                    next_actions: report
-                        .errors
-                        .iter()
-                        .map(|error| {
-                            format!(
-                                "Fix invalid MCP config {}: {}",
-                                error.file_name, error.message
-                            )
-                        })
-                        .collect(),
-                    trust_sources,
-                    servers,
-                    conflict_owners: Vec::new(),
-                })
-            }
-            Err(error) => Ok(McpStaticReadinessInput {
-                config_count: 0,
-                enabled_count: 0,
-                invalid_count: 1,
-                conflict_count: 0,
-                server_states: vec!["mcp_config_loader:blocked".to_owned()],
-                next_actions: vec![format!("Fix MCP config directory access: {error}")],
-                trust_sources: Vec::new(),
-                servers: Vec::new(),
-                conflict_owners: Vec::new(),
-            }),
-        }
-    }
-
-    async fn load_registry_static_readiness_input(&self) -> Result<RegistryStaticReadinessInput> {
-        let configs = self
-            .extension_catalog
-            .list_remote_registry_sources()
-            .await?;
-        let mut sources = Vec::with_capacity(configs.len());
-        for config in &configs {
-            let latest_refresh = if let Some(store) = self.remote_registry_evidence_store_ref() {
-                store
-                    .latest_remote_registry_refresh_evidence(&config.registry_id)
-                    .await?
-            } else {
-                None
-            };
-            sources.push(RegistryStaticReadinessSourceInput {
-                registry_id: config.registry_id.clone(),
-                display_name: config.display_name.clone(),
-                transport: config.transport.as_str().to_owned(),
-                enabled: config.enabled,
-                state: if config.enabled {
-                    "configured".to_owned()
-                } else {
-                    "disabled".to_owned()
-                },
-                reason_code: "remote_registry.entry.review_required".to_owned(),
-                trust_policy_ref: config.trust_policy_ref.clone(),
-                trust_state: "needs_review".to_owned(),
-                credential_refs: config.credential_ref.clone().into_iter().collect(),
-                index_url_summary: summarize_registry_index_url(&config.index_url),
-                network_egress_allowed: config.network_egress_allowed,
-                latest_refresh_reason_code: latest_refresh
-                    .as_ref()
-                    .map(|evidence| evidence.reason_code.clone()),
-                latest_refresh_entry_count: latest_refresh
-                    .as_ref()
-                    .map(|evidence| evidence.entry_count),
-                latest_refresh_blocked_entry_count: latest_refresh
-                    .as_ref()
-                    .map(|evidence| evidence.blocked_entry_count),
-                latest_refresh_degraded_entry_count: latest_refresh
-                    .as_ref()
-                    .map(|evidence| evidence.degraded_entry_count),
-                next_action: config
-                    .enabled
-                    .then(|| "Review registry policy before refresh.".to_owned()),
-            });
-        }
-
-        Ok(RegistryStaticReadinessInput {
-            source_count: configs.len(),
-            invalid_count: 0,
-            trust_blocked_count: 0,
-            credential_missing_count: configs
-                .iter()
-                .filter(|config| config.credential_ref.is_none())
-                .count(),
-            sources,
-        })
-    }
-
-    async fn provider_trust_readiness_source(
-        &self,
-    ) -> Result<ExternalSourceTrustReadinessSourceInput> {
-        self.trust_readiness_source(ExternalSourceTrustRequirement {
-            source_kind: ExternalSourceKind::Provider,
-            source_id: ExternalSourceId::new("provider.default")?,
-            requested_credential_scope: Some(CredentialScope::Provider),
-            requested_transport: Some(SourceTransport::Local),
-        })
-        .await
-    }
-
-    async fn mcp_trust_readiness_source(
-        &self,
-        source_id: ExternalSourceId,
-        transport: SourceTransport,
-    ) -> Result<ExternalSourceTrustReadinessSourceInput> {
-        self.trust_readiness_source(ExternalSourceTrustRequirement {
-            source_kind: ExternalSourceKind::Mcp,
-            source_id,
-            requested_credential_scope: Some(CredentialScope::Mcp),
-            requested_transport: Some(transport),
-        })
-        .await
-    }
-
-    async fn trust_readiness_source(
-        &self,
-        requirement: ExternalSourceTrustRequirement,
-    ) -> Result<ExternalSourceTrustReadinessSourceInput> {
-        let policy = if let Some(store) = self.external_source_trust_policy_store.0.as_ref() {
-            store
-                .get_trust_policy_for_source(requirement.source_kind, &requirement.source_id)
-                .await?
-        } else {
-            None
-        };
-        Ok(build_trust_readiness_source(requirement, policy.as_ref()))
     }
 
     pub async fn create_stewardship_goal(
@@ -3169,256 +2510,6 @@ where
             env,
         )
         .await
-    }
-
-    async fn resolve_skill_readiness_with_resolution(
-        &self,
-        workspace_id: &str,
-        skill_names: &[String],
-    ) -> Result<(SkillReadinessInput, SkillAttachmentResolution)> {
-        let mut missing_skill_names = Vec::new();
-        let mut present_skill_names = Vec::new();
-        for skill_name in skill_names {
-            if self
-                .extension_catalog
-                .get_skill_package(skill_name)
-                .await?
-                .is_some()
-            {
-                present_skill_names.push(skill_name.clone());
-            } else {
-                missing_skill_names.push(skill_name.clone());
-            }
-        }
-
-        let resolution = if present_skill_names.is_empty() {
-            SkillAttachmentResolution::default()
-        } else {
-            self.resolve_skill_attachments(workspace_id, &present_skill_names)
-                .await?
-        };
-
-        let input = SkillReadinessInput {
-            requested_skill_names: skill_names.to_vec(),
-            attached_skill_names: resolution
-                .attached
-                .iter()
-                .filter(|attachment| {
-                    present_skill_names
-                        .iter()
-                        .any(|name| name == &attachment.skill_name)
-                })
-                .map(|attachment| attachment.skill_name.clone())
-                .collect(),
-            skipped: resolution
-                .skipped
-                .iter()
-                .map(|skip| SkillReadinessSkip {
-                    skill_name: skip.skill_name.clone(),
-                    reason_code: skip.reason_code.clone(),
-                    reason: skip.reason.clone(),
-                })
-                .collect(),
-            missing_skill_names,
-        };
-        let resolution_for_prompt = if input.missing_skill_names.is_empty() {
-            resolution
-        } else {
-            SkillAttachmentResolution::default()
-        };
-        Ok((input, resolution_for_prompt))
-    }
-
-    async fn estimate_prompt_context_for_readiness(
-        &self,
-        session: Option<&SessionRecord>,
-        workspace_id: &str,
-        prompt_text: Option<&str>,
-        skill_resolution: &SkillAttachmentResolution,
-    ) -> Result<PromptContextReadinessInput> {
-        let prompt_text = prompt_text.unwrap_or_default();
-        let (
-            replay_events,
-            compressed_block,
-            used_compressed_projection,
-            through_sequence_no,
-            source_first,
-            source_last,
-            compression_reason,
-            checkpoint_block,
-            checkpoint_layer,
-            checkpoint_source_range,
-            latest_sequence_no,
-            recovery_base_note,
-        ) = if let Some(session) = session {
-            let prompt_context = load_or_rebuild_session_prompt_context(
-                &session.session_id,
-                workspace_id,
-                &self.runtime_event_store,
-                &self.context_projection_store,
-                &ContextCompressionPolicy::for_p4_m2(),
-            )
-            .await?;
-            let used_compressed_projection = prompt_context.compressed_block.is_some();
-            let replay_events = self
-                .build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
-                .await?;
-            let recovery_note = build_recovery_note(
-                &prompt_context,
-                MemoryRuntimeState::Skipped.as_note_str(),
-                0,
-                "readiness_estimate",
-                None,
-            );
-            (
-                replay_events,
-                prompt_context.compressed_block,
-                used_compressed_projection,
-                prompt_context.through_sequence_no,
-                prompt_context.source_first_sequence_no,
-                prompt_context.source_last_sequence_no,
-                prompt_context.compression_reason,
-                prompt_context.checkpoint_block,
-                prompt_context.checkpoint_layer,
-                prompt_context.checkpoint_source_range,
-                Some(prompt_context.latest_sequence_no),
-                recovery_note,
-            )
-        } else {
-            (
-                Vec::new(),
-                None,
-                false,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                "projection=none memory_recall=skipped memory_recall_count=0 memory_recall_note=no_session".to_owned(),
-            )
-        };
-
-        let memories = match session {
-            Some(session) => self
-                .memory_store
-                .list_memories_for_context(workspace_id, Some(&session.session_id))
-                .await
-                .unwrap_or_default(),
-            None => Vec::new(),
-        };
-        let (profile_facts, profile_context_state, profile_context_note) = match self
-            .profile_fact_store
-            .list_active_profile_facts_for_context(workspace_id, 16)
-            .await
-        {
-            Ok(profile_facts) if profile_facts.is_empty() => (
-                profile_facts,
-                "skipped".to_owned(),
-                "no_profile_facts".to_owned(),
-            ),
-            Ok(profile_facts) => (profile_facts, "ok".to_owned(), "used".to_owned()),
-            Err(_) => (
-                Vec::new(),
-                "degraded".to_owned(),
-                "fallback_without_profile".to_owned(),
-            ),
-        };
-        let skill_blocks = skill_resolution
-            .attached
-            .iter()
-            .flat_map(|attachment| attachment.blocks.clone())
-            .collect::<Vec<_>>();
-        let skill_index = load_skill_index_entries(&self.extension_catalog).await;
-        let memory_evidence_chunks = match session {
-            Some(session) => self
-                .retrieve_memory_evidence_for_prompt(session, 8)
-                .await
-                .unwrap_or_default(),
-            None => Vec::new(),
-        };
-        let mut recovery_note = recovery_base_note;
-        recovery_note.push_str(" profile_context=");
-        recovery_note.push_str(&profile_context_state);
-        recovery_note.push_str(" profile_facts=");
-        recovery_note.push_str(&profile_facts.len().to_string());
-        recovery_note.push_str(" profile_context_note=");
-        recovery_note.push_str(&profile_context_note);
-
-        let (_, mut trace) = assemble_turn_messages_with_trace(
-            workspace_id,
-            &memories,
-            &memory_evidence_chunks,
-            &profile_facts,
-            &skill_blocks,
-            &skill_index,
-            None,
-            CompressionPromptContext {
-                compressed_context: compressed_block.as_deref(),
-                checkpoint_block: checkpoint_block.as_deref(),
-                checkpoint_layer: checkpoint_layer.as_deref(),
-                checkpoint_source_range,
-            },
-            &replay_events,
-            prompt_text,
-            used_compressed_projection,
-            through_sequence_no,
-            source_first,
-            source_last,
-            compression_reason.as_deref(),
-            recovery_note,
-        )?;
-        trace.profile_context_state = profile_context_state.to_ascii_uppercase();
-        let checkpoint_diagnostics = match session {
-            Some(session) => build_latest_compaction_checkpoint_diagnostics(
-                &self.context_projection_store,
-                &session.session_id,
-                latest_sequence_no,
-            )
-            .await
-            .ok(),
-            None => None,
-        };
-        let latest_retry_attempt = match session {
-            Some(session) => self
-                .runtime_event_store
-                .list_session_events(&session.session_id)
-                .await
-                .ok()
-                .and_then(|events| latest_reactive_retry_attempt_payload(&events)),
-            None => None,
-        };
-        let compression_evidence = build_prompt_context_compression_readiness_evidence(
-            checkpoint_diagnostics.as_ref(),
-            latest_retry_attempt.as_ref(),
-            checkpoint_layer,
-        );
-
-        Ok(PromptContextReadinessInput {
-            used_context_units: trace.used_context_units,
-            max_context_units: trace.max_context_units,
-            pressure_state: trace.pressure_state,
-            memory_count: trace.memory_count,
-            profile_fact_count: trace.profile_fact_count,
-            skill_block_count: trace.skill_block_count,
-            replay_event_count: trace.replay_event_count,
-            used_compressed_projection: trace.used_compressed_projection,
-            projection_through_sequence_no: trace.projection_through_sequence_no,
-            profile_context_state: trace.profile_context_state,
-            recovery_note: trace.recovery_note,
-            compression_layer: compression_evidence.compression_layer,
-            latest_checkpoint_id: compression_evidence.latest_checkpoint_id,
-            checkpoint_gap: compression_evidence.checkpoint_gap,
-            microcompact_available: compression_evidence.microcompact_available,
-            reactive_retry_available: compression_evidence.reactive_retry_available,
-            latest_retry_state: compression_evidence.latest_retry_state,
-            input_units: trace.used_context_units,
-            projected_output_units: trace
-                .max_context_units
-                .saturating_sub(trace.used_context_units),
-        })
     }
 
     async fn apply_optional_llm_compaction_to_prompt_context(
@@ -5747,7 +4838,11 @@ where
         if scheduled_automation_diagnostics.degraded_reason.is_some() {
             degraded_sections.push("scheduled_automation".to_owned());
         }
-        let tool_diagnostics = self.inspect_tool_diagnostics().await.ok();
+        let tool_diagnostics = self
+            .runtime_architecture
+            .inspect_tool_diagnostics()
+            .await
+            .ok();
         let (tool_registered_count, tool_visible_count, tool_conflict_count, toolsets) =
             tool_diagnostics
                 .as_ref()
@@ -5862,7 +4957,11 @@ where
             .ok()
             .and_then(|mut attempts| attempts.pop())
             .map(|attempt| attempt.state.as_str().to_owned());
-        let tool_diagnostics = self.inspect_tool_diagnostics().await.ok();
+        let tool_diagnostics = self
+            .runtime_architecture
+            .inspect_tool_diagnostics()
+            .await
+            .ok();
         let (tool_registered_count, tool_visible_count, tool_conflict_count, toolsets) =
             tool_diagnostics
                 .as_ref()

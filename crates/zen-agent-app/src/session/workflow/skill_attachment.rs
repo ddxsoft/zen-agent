@@ -254,8 +254,8 @@ pub(crate) async fn resolve_skill_attachments<R, K, L>(
 ) -> Result<SkillAttachmentResolution>
 where
     R: ToolRegistryPort,
-    K: ExtensionCatalogPort,
-    L: SkillRegistryStorePort,
+    K: ExtensionCatalogPort + ?Sized,
+    L: SkillRegistryStorePort + ?Sized,
 {
     let env = build_skill_runtime_environment(tool_registry, extension_catalog).await?;
     resolve_skill_attachments_with_environment(
@@ -276,8 +276,8 @@ pub(crate) async fn resolve_skill_attachments_with_environment<K, L>(
     env: SkillRuntimeEnvironment,
 ) -> Result<SkillAttachmentResolution>
 where
-    K: ExtensionCatalogPort,
-    L: SkillRegistryStorePort,
+    K: ExtensionCatalogPort + ?Sized,
+    L: SkillRegistryStorePort + ?Sized,
 {
     let mut resolution = SkillAttachmentResolution::default();
     for skill_name in skill_names {

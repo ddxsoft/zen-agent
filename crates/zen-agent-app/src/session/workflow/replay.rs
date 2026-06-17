@@ -122,8 +122,8 @@ pub async fn load_or_rebuild_session_prompt_context<E, P>(
     policy: &ContextCompressionPolicy,
 ) -> Result<SessionPromptContext>
 where
-    E: RuntimeEventStorePort,
-    P: ContextProjectionStorePort,
+    E: RuntimeEventStorePort + ?Sized,
+    P: ContextProjectionStorePort + ?Sized,
 {
     match projection_store
         .get_latest_session_projection(session_id)

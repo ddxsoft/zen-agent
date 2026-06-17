@@ -31,14 +31,16 @@ use zen_agent_ports::{
 use crate::{
     app::{
         contracts::{
-            DiagnosticsReader, PromptSubmitExecutor, ReadinessReader, RuntimeEventJournal,
+            DiagnosticsReader, PromptSubmitExecutor, ReadinessSessionReader,
+            ReadinessSessionResolution, ReadinessSkillReader, RuntimeEventJournal,
             RuntimeSideEffects,
         },
         coordinator::RuntimeCoordinator,
         core_types::{
             ApprovalResponseResolution, ApprovalResponseResolutionInput, PromptContextSourceData,
-            PromptContextSourceRequest, ProviderCostEstimator, RuntimeTaskTransitionOutcome,
-            TaskExecutionState, TaskTransitionRecommendation, ToolTaskTransitionIntent,
+            PromptContextSourceRequest, PromptExecutionMode, ProviderCostEstimator,
+            RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionRecommendation,
+            ToolTaskTransitionIntent,
         },
         services::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
@@ -82,14 +84,15 @@ use crate::{
         SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
     },
     mcp::{
-        operator::McpOperatorConfigCatalogInput, resource_read::ReadMcpResourceRequest,
-        snapshot::McpResourceReadSnapshot,
+        diagnostics::McpRuntimeDiagnosticsInput, operator::McpOperatorConfigCatalogInput,
+        resource_read::ReadMcpResourceRequest, snapshot::McpResourceReadSnapshot,
     },
     memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
-    readiness::snapshot::ReadinessCheckSnapshot,
+    readiness::snapshot::{ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot},
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
+        workflow::skill_attachment::{SkillAttachmentPolicySource, SkillAttachmentResolution},
     },
     stewardship::snapshot::{
         FollowUpTaskSnapshot, ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot,
@@ -97,11 +100,14 @@ use crate::{
     },
     stewardship::workflow::schedules::build_scheduled_automation_run,
     task::api::SchedulerTickResult,
-    task::diagnostics::build_task_diagnostics_snapshot,
+    task::diagnostics::{
+        build_task_diagnostics_snapshot, build_tool_diagnostics_snapshot_with_runtime_evidence,
+    },
     task::service::TaskAppRuntimePort,
     task::snapshot::{
         ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
         TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+        ToolDiagnosticsSnapshot,
     },
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
@@ -264,20 +270,74 @@ impl RuntimeSideEffects for RuntimeSideEffectBridge {
     async fn on_prompt_completed(&self) {}
 }
 
-#[derive(Clone, Default)]
-struct RuntimeReadinessReader;
+#[derive(Clone)]
+struct RuntimeReadinessSessionReader {
+    session: Arc<SessionService>,
+}
 
-impl ReadinessReader for RuntimeReadinessReader {}
+#[async_trait]
+impl ReadinessSessionReader for RuntimeReadinessSessionReader {
+    async fn resolve_readiness_session(
+        &self,
+        session_id: Option<&str>,
+    ) -> anyhow::Result<ReadinessSessionResolution> {
+        let session = match session_id {
+            Some(raw_session_id) => {
+                let session_id = SessionId(Uuid::parse_str(raw_session_id)?);
+                self.session.get_record(&session_id).await?
+            }
+            None => None,
+        };
+        let session_found = session_id.map(|_| session.is_some());
+        let workspace_id = session
+            .as_ref()
+            .map(|session| session.workspace_id.clone())
+            .unwrap_or_else(|| crate::build_bootstrap_workspace().0);
+
+        Ok(ReadinessSessionResolution {
+            session,
+            workspace_id,
+            session_found,
+        })
+    }
+}
 
 #[derive(Clone, Default)]
 struct RuntimeDiagnosticsReader;
 
 impl DiagnosticsReader for RuntimeDiagnosticsReader {}
 
+#[derive(Clone)]
+struct RuntimeReadinessSkillReader {
+    extensions: Arc<ExtensionService>,
+    tool: Arc<ToolService>,
+    skill_attachment_policy_source: SkillAttachmentPolicySource,
+}
+
+#[async_trait]
+impl ReadinessSkillReader for RuntimeReadinessSkillReader {
+    async fn inspect_skill_readiness_with_resolution(
+        &self,
+        workspace_id: &str,
+        skill_names: &[String],
+    ) -> anyhow::Result<(ReadinessCheckSnapshot, SkillAttachmentResolution)> {
+        let visible_tools = self.tool.list_visible_tools_for_model().await?;
+        self.extensions
+            .inspect_skill_readiness_with_resolution(
+                workspace_id,
+                skill_names,
+                visible_tools,
+                self.skill_attachment_policy_source.snapshot(),
+            )
+            .await
+    }
+}
+
 impl RuntimeServices {
     pub(crate) fn build(
         handles: &RuntimeDependencyHandles,
         options: &RuntimeOptions,
+        skill_attachment_policy_source: SkillAttachmentPolicySource,
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
@@ -332,7 +392,9 @@ impl RuntimeServices {
         let extensions = Arc::new(ExtensionService::new(ExtensionServiceDeps {
             catalog: handles.extensions.clone(),
             package_state: handles.skill_package_state.clone(),
+            skill_registry: handles.skill_registry.clone(),
             tools: handles.tool_registry.clone(),
+            workspace_root: workspace_root.clone(),
             mcp_client: options.mcp_client.clone(),
             mcp_operator_store: options.mcp_operator_store.clone(),
             mcp_operator_config_catalog: options.mcp_operator_config_catalog.clone(),
@@ -341,12 +403,6 @@ impl RuntimeServices {
             remote_registry_evidence: options.remote_registry_evidence_store.clone(),
             remote_registry_review: options.remote_registry_review_store.clone(),
             executable_source_lifecycle: options.executable_source_lifecycle_store.clone(),
-        }));
-        let readiness = Arc::new(ReadinessService::new(ReadinessServiceDeps {
-            reader: Arc::new(RuntimeReadinessReader),
-            options: options.clone(),
-            workspace_root: workspace_root.clone(),
-            session_tool_budget_limit: session_tool_budget_limit.clone(),
         }));
         let diagnostics = Arc::new(DiagnosticsService::new(DiagnosticsServiceDeps {
             reader: Arc::new(RuntimeDiagnosticsReader),
@@ -373,12 +429,13 @@ impl RuntimeServices {
             sandbox_profiles: handles.sandbox_profiles.clone(),
             budget: handles.budget.clone(),
             output_compactor: handles.tool_output_compactor.clone(),
-            workspace_root,
+            workspace_root: workspace_root.clone(),
             local_approval_profile_id: "local".to_owned(),
-            session_tool_budget_limit,
+            session_tool_budget_limit: session_tool_budget_limit.clone(),
             model_supports_tools: handles.chat_model.supports_tools(),
             journal: session.clone(),
             approvals: task.clone(),
+            diagnostics_evidence: extensions.clone(),
             side_effects: Some(side_effects.clone()),
         }));
         let turn = Arc::new(TurnService::new(TurnServiceDeps {
@@ -386,6 +443,11 @@ impl RuntimeServices {
             prompt_guard: handles.prompt_guard.clone(),
             context_projections: handles.context_projections.clone(),
             runtime_events: handles.runtime_events.clone(),
+            memories: handles.memories.clone(),
+            memory_evidence: handles.memory_evidence.clone(),
+            profiles: handles.profiles.clone(),
+            extension_catalog: handles.extensions.clone(),
+            stewardship: handles.stewardship.clone(),
             context_sources: Some(prompt_context.clone()),
             provider_cost_estimator: options.provider_cost_estimator.clone(),
             llm_compaction_policy: options.llm_compaction_policy.clone(),
@@ -393,6 +455,26 @@ impl RuntimeServices {
             side_effects: Some(side_effects.clone()),
         }));
         let prompt_execution = Arc::new(PromptExecutionEngine::new(PromptExecutionEngineDeps));
+        let readiness_skill_reader = Arc::new(RuntimeReadinessSkillReader {
+            extensions: extensions.clone(),
+            tool: tool.clone(),
+            skill_attachment_policy_source,
+        });
+        let readiness_session_reader = Arc::new(RuntimeReadinessSessionReader {
+            session: session.clone(),
+        });
+        let readiness = Arc::new(ReadinessService::new(ReadinessServiceDeps {
+            session_reader: readiness_session_reader,
+            provider_reader: turn.clone(),
+            tool_reader: tool.clone(),
+            extension_reader: extensions.clone(),
+            skill_reader: readiness_skill_reader.clone(),
+            learning_reader: learning.clone(),
+            prompt_context_reader: turn.clone(),
+            options: options.clone(),
+            workspace_root: workspace_root.clone(),
+            session_tool_budget_limit: session_tool_budget_limit.clone(),
+        }));
 
         Self {
             session,
@@ -491,6 +573,7 @@ pub(crate) struct RuntimeArchitecture {
     services: Arc<RuntimeServices>,
     coordinator: RuntimeCoordinator,
     options: RuntimeOptions,
+    skill_attachment_policy_source: SkillAttachmentPolicySource,
     workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
 }
@@ -499,12 +582,14 @@ impl RuntimeArchitecture {
     pub(crate) fn new(
         handles: RuntimeDependencyHandles,
         options: RuntimeOptions,
+        skill_attachment_policy_source: SkillAttachmentPolicySource,
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
         let services = Arc::new(RuntimeServices::build(
             &handles,
             &options,
+            skill_attachment_policy_source.clone(),
             workspace_root.clone(),
             session_tool_budget_limit.clone(),
         ));
@@ -516,6 +601,7 @@ impl RuntimeArchitecture {
             services,
             coordinator,
             options,
+            skill_attachment_policy_source,
             workspace_root,
             session_tool_budget_limit,
         }
@@ -707,6 +793,13 @@ impl RuntimeArchitecture {
             .channel
             .reset_channel_thread_binding(binding_id, reason, operator_id)
             .await
+    }
+
+    pub(crate) async fn get_readiness(
+        &self,
+        request: ReadinessRequest,
+    ) -> anyhow::Result<ReadinessSnapshot> {
+        self.services.readiness.get_readiness(request).await
     }
 
     pub(crate) async fn rebind_channel_thread(
@@ -2416,6 +2509,35 @@ impl RuntimeArchitecture {
         self.services.tool.list_registry_conflicts().await
     }
 
+    pub(crate) async fn inspect_tool_diagnostics(&self) -> anyhow::Result<ToolDiagnosticsSnapshot> {
+        self.services.tool.inspect_tool_diagnostics().await
+    }
+
+    pub(crate) async fn inspect_tool_diagnostics_with_mcp_evidence(
+        &self,
+        mcp_evidence: McpRuntimeDiagnosticsInput,
+    ) -> anyhow::Result<ToolDiagnosticsSnapshot> {
+        let registered_tools = self.list_registered_tools(ToolSpecQuery::all()).await?;
+        let visible_resolution = self
+            .resolve_visible_tools_for_prompt_mode(PromptExecutionMode::Normal)
+            .await?;
+        let conflicts = self.list_tool_registry_conflicts().await?;
+        let (mcp_evidence, executable_sources, executable_lifecycle_evidence) = self
+            .services
+            .extensions
+            .inspect_tool_diagnostics_evidence(mcp_evidence)
+            .await?;
+
+        Ok(build_tool_diagnostics_snapshot_with_runtime_evidence(
+            registered_tools,
+            visible_resolution,
+            conflicts,
+            mcp_evidence,
+            executable_sources,
+            executable_lifecycle_evidence,
+        ))
+    }
+
     pub(crate) async fn list_task_tool_calls(
         &self,
         task_id: String,
@@ -2503,6 +2625,7 @@ impl RuntimeArchitecture {
         let services = Arc::new(RuntimeServices::build(
             &self.handles,
             &options,
+            self.skill_attachment_policy_source.clone(),
             self.workspace_root.clone(),
             self.session_tool_budget_limit.clone(),
         ));

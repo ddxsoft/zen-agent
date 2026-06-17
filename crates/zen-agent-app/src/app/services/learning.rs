@@ -20,6 +20,7 @@ use zen_agent_ports::{
 use crate::{
     app::contracts::{
         LearningGoalLinkRecorder, LearningMemoryEvidenceRecorder, LearningTaskReader,
+        ReadinessLearningReader,
     },
     learning::{
         snapshot::{
@@ -43,11 +44,22 @@ use crate::{
         },
     },
     memory::workflow::write::sanitize_memory_write_text,
+    readiness::{
+        snapshot::ReadinessCheckSnapshot,
+        workflow::{build_skill_lifecycle_readiness_check, SkillLifecycleReadinessCheckInput},
+    },
     shared::parsing::{
         parse_learning_intent_review_state_value, parse_profile_fact_state_value,
         parse_skill_candidate_state_value, parse_skill_registry_entry_state_value,
     },
 };
+
+#[async_trait::async_trait]
+impl ReadinessLearningReader for LearningService {
+    async fn inspect_learning_readiness_checks(&self) -> Result<Vec<ReadinessCheckSnapshot>> {
+        LearningService::inspect_learning_readiness_checks(self).await
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct LearningServiceDeps {
@@ -945,6 +957,21 @@ impl LearningService {
         Ok(build_skill_lifecycle_readiness_snapshot_from_snapshots(
             candidates, entries,
         ))
+    }
+
+    pub(crate) async fn inspect_learning_readiness_checks(
+        &self,
+    ) -> Result<Vec<ReadinessCheckSnapshot>> {
+        let readiness = self.inspect_skill_lifecycle_readiness().await?;
+        Ok(vec![build_skill_lifecycle_readiness_check(
+            SkillLifecycleReadinessCheckInput {
+                active_version_count: readiness.active_version_count,
+                rollback_capable_entry_count: readiness.rollback_capable_entry_count,
+                candidate_needs_review_count: readiness.candidate_needs_review_count,
+                reason_codes: readiness.reason_codes,
+                evidence_json: readiness.evidence_json,
+            },
+        )])
     }
 
     async fn set_skill_registry_entry_state(

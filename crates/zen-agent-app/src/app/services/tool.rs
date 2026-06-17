@@ -19,7 +19,10 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        contracts::{ApprovalCommands, RuntimeEventJournal, RuntimeSideEffects, ToolRuntime},
+        contracts::{
+            ApprovalCommands, ReadinessToolReader, RuntimeEventJournal, RuntimeSideEffects,
+            ToolDiagnosticsEvidenceReader, ToolRuntime,
+        },
         core_types::{
             ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
             PolicyToolApprovalRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
@@ -28,8 +31,22 @@ use crate::{
             ToolTaskTransitionIntent,
         },
     },
+    ecosystem::{
+        snapshot::{EcosystemToolProjectionInput, LocalEcosystemBuildInput},
+        workflow::build_local_ecosystem_snapshot,
+    },
+    mcp::diagnostics::McpRuntimeDiagnosticsInput,
+    readiness::{
+        snapshot::ReadinessCheckSnapshot,
+        workflow::{
+            build_ecosystem_readiness_check, build_policy_sandbox_budget_readiness_check,
+            build_tool_readiness_check, EcosystemReadinessInput, PolicySandboxBudgetReadinessInput,
+            ToolReadinessInput,
+        },
+    },
     task::{
-        snapshot::ToolCallSnapshot,
+        diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
+        snapshot::{ToolCallSnapshot, ToolDiagnosticsSnapshot},
         workflow::{
             tool_calls::{
                 build_tool_call_snapshot, tool_execution_failure_message, tool_failed_output_json,
@@ -59,6 +76,7 @@ pub(crate) struct ToolServiceDeps {
     pub model_supports_tools: bool,
     pub journal: Arc<dyn RuntimeEventJournal>,
     pub approvals: Arc<dyn ApprovalCommands>,
+    pub diagnostics_evidence: Arc<dyn ToolDiagnosticsEvidenceReader>,
     pub side_effects: Option<Arc<dyn RuntimeSideEffects>>,
 }
 
@@ -91,9 +109,10 @@ impl ToolService {
             &self.deps.model_supports_tools,
             &self.deps.journal,
             &self.deps.approvals,
+            &self.deps.diagnostics_evidence,
             &self.deps.side_effects,
         );
-        14
+        15
     }
 
     pub(crate) async fn list_registered_tools(
@@ -137,6 +156,28 @@ impl ToolService {
         self.deps.registry.list_conflicts().await
     }
 
+    pub(crate) async fn inspect_tool_diagnostics(&self) -> Result<ToolDiagnosticsSnapshot> {
+        let registered_tools = self.list_registered_tools(ToolSpecQuery::all()).await?;
+        let visible_resolution = self
+            .resolve_visible_tools(PromptExecutionMode::Normal)
+            .await?;
+        let conflicts = self.list_registry_conflicts().await?;
+        let (mcp_evidence, executable_sources, executable_lifecycle_evidence) = self
+            .deps
+            .diagnostics_evidence
+            .inspect_tool_diagnostics_evidence(McpRuntimeDiagnosticsInput::default())
+            .await?;
+
+        Ok(build_tool_diagnostics_snapshot_with_runtime_evidence(
+            registered_tools,
+            visible_resolution,
+            conflicts,
+            mcp_evidence,
+            executable_sources,
+            executable_lifecycle_evidence,
+        ))
+    }
+
     pub(crate) async fn list_task_tool_calls(
         &self,
         task_id: String,
@@ -150,6 +191,114 @@ impl ToolService {
             .into_iter()
             .map(build_tool_call_snapshot)
             .collect())
+    }
+
+    pub(crate) fn inspect_tool_readiness_checks(
+        &self,
+        tool_diagnostics: &ToolDiagnosticsSnapshot,
+        requested_tool_name: Option<String>,
+    ) -> Vec<ReadinessCheckSnapshot> {
+        let requested_tool_visible = requested_tool_name.as_ref().is_some_and(|name| {
+            tool_diagnostics
+                .tools
+                .iter()
+                .any(|tool| tool.name == *name && tool.model_visible)
+        });
+        let requested_tool_conflicted = requested_tool_name.as_ref().is_some_and(|name| {
+            tool_diagnostics
+                .conflicts
+                .iter()
+                .any(|conflict| conflict.tool_name == *name)
+        });
+        let hidden_reason_codes = tool_diagnostics
+            .tools
+            .iter()
+            .filter(|tool| !tool.model_visible)
+            .map(|tool| tool.visibility_reason_code.clone())
+            .collect::<Vec<_>>();
+        let ecosystem_snapshot = build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
+            sources: Vec::new(),
+            tools: tool_diagnostics
+                .tools
+                .iter()
+                .map(|tool| EcosystemToolProjectionInput {
+                    tool_name: tool.name.clone(),
+                    source_id: tool.source.clone(),
+                    model_visible: tool.model_visible,
+                    reason_code: tool.visibility_reason_code.clone(),
+                    requires_approval: tool.requires_approval_hint,
+                    required_sandbox_capabilities: tool.required_sandbox_capabilities.clone(),
+                })
+                .collect(),
+        });
+        vec![
+            build_tool_readiness_check(ToolReadinessInput {
+                registered_tool_count: tool_diagnostics.registered_tool_count,
+                visible_tool_count: tool_diagnostics.visible_tool_count,
+                conflict_count: tool_diagnostics.conflict_count,
+                toolsets: tool_diagnostics.toolsets.clone(),
+                requested_tool_name,
+                requested_tool_visible,
+                requested_tool_conflicted,
+                hidden_reason_codes,
+            }),
+            build_ecosystem_readiness_check(EcosystemReadinessInput {
+                snapshot: ecosystem_snapshot,
+            }),
+        ]
+    }
+
+    pub(crate) async fn inspect_policy_sandbox_budget_readiness_check(
+        &self,
+        session_id: Option<&str>,
+        requested_tool_name: Option<String>,
+        tool_diagnostics: &ToolDiagnosticsSnapshot,
+    ) -> Result<ReadinessCheckSnapshot> {
+        let requested_tool = requested_tool_name.as_ref().and_then(|name| {
+            tool_diagnostics
+                .tools
+                .iter()
+                .find(|tool| tool.name == *name)
+        });
+        let requested_tool_requires_approval = requested_tool
+            .map(|tool| tool.requires_approval_hint)
+            .unwrap_or(false);
+        let requested_tool_missing_sandbox_capabilities = requested_tool
+            .filter(|tool| !tool.model_visible && tool.visibility_reason_code == "FILTERED_SANDBOX")
+            .map(|tool| tool.required_sandbox_capabilities.clone())
+            .unwrap_or_default();
+        let approval_required_tool_names = tool_diagnostics
+            .tools
+            .iter()
+            .filter(|tool| tool.model_visible && tool.requires_approval_hint)
+            .map(|tool| tool.name.clone())
+            .collect::<Vec<_>>();
+        let budget = if let Some(session_id) = session_id {
+            let usage = self
+                .deps
+                .budget
+                .get_budget_usage(BudgetUsageQuery::session(session_id))
+                .await?;
+            (
+                Some(usage.consumed_tool_units),
+                Some(self.deps.session_tool_budget_limit.max_tool_units),
+            )
+        } else {
+            (None, None)
+        };
+
+        Ok(build_policy_sandbox_budget_readiness_check(
+            PolicySandboxBudgetReadinessInput {
+                session_id: session_id.map(str::to_owned),
+                requested_tool_name: requested_tool_name.clone(),
+                requested_tool_requires_approval,
+                requested_tool_missing_sandbox_capabilities,
+                approval_required_tool_names,
+                consumed_tool_units: budget.0,
+                max_tool_units: budget.1,
+                estimated_tool_units: requested_tool.map(|_| 1).unwrap_or(0),
+            },
+        ))
     }
 
     async fn execute_model_requested_tool_call(
@@ -820,6 +969,36 @@ impl ToolService {
                 ToolCallExecutionOutcome::Failed(failure)
             }
         }
+    }
+}
+
+#[async_trait]
+impl ReadinessToolReader for ToolService {
+    async fn inspect_tool_diagnostics(&self) -> Result<ToolDiagnosticsSnapshot> {
+        ToolService::inspect_tool_diagnostics(self).await
+    }
+
+    fn inspect_tool_readiness_checks(
+        &self,
+        tool_diagnostics: &ToolDiagnosticsSnapshot,
+        requested_tool_name: Option<String>,
+    ) -> Vec<ReadinessCheckSnapshot> {
+        ToolService::inspect_tool_readiness_checks(self, tool_diagnostics, requested_tool_name)
+    }
+
+    async fn inspect_policy_sandbox_budget_readiness_check(
+        &self,
+        session_id: Option<&str>,
+        requested_tool_name: Option<String>,
+        tool_diagnostics: &ToolDiagnosticsSnapshot,
+    ) -> Result<ReadinessCheckSnapshot> {
+        ToolService::inspect_policy_sandbox_budget_readiness_check(
+            self,
+            session_id,
+            requested_tool_name,
+            tool_diagnostics,
+        )
+        .await
     }
 }
 

@@ -312,25 +312,43 @@ fn session_runtime_get_session_uses_runtime_architecture() {
 }
 
 #[test]
-fn session_runtime_readiness_session_lookup_uses_runtime_architecture() {
+fn session_runtime_get_readiness_delegates_to_readiness_service() {
     let runtime = app_source("session_runtime.rs");
     let body = runtime
         .split("pub async fn get_readiness(&self, request: ReadinessRequest)")
         .nth(1)
         .and_then(|tail| {
-            tail.split("async fn load_credential_readiness_input")
+            tail.split("async fn observe_hook_lifecycle_best_effort")
                 .next()
         })
         .expect("get readiness body");
 
     assert!(
         body.contains("self.runtime_architecture")
-            && body.contains(".get_session_record(&session_id)"),
-        "SessionRuntimeAppService::get_readiness should load session records through RuntimeArchitecture"
+            && body.contains(".get_readiness(")
+            && body.contains("request")
+            && body.contains(".await"),
+        "SessionRuntimeAppService::get_readiness must delegate through RuntimeArchitecture/ReadinessService"
     );
+    for forbidden in [
+        "build_readiness_snapshot",
+        "build_basic_readiness_snapshot",
+        "build_provider_readiness_check",
+        "build_tool_readiness_check",
+        "build_policy_sandbox_budget_readiness_check",
+        "get_session_record",
+        "session_store",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "SessionRuntimeAppService::get_readiness must not inline readiness workflow: {forbidden}"
+        );
+    }
     assert!(
-        !body.contains("session_store"),
-        "SessionRuntimeAppService::get_readiness must not read sessions directly"
+        !body.contains("SessionRuntimeReadinessReader")
+            && !body.contains("ReadinessReaderGraph")
+            && !body.contains("session: &reader"),
+        "SessionRuntimeAppService::get_readiness must not build readiness reader graph"
     );
 }
 
@@ -4197,9 +4215,9 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
         snapshot.dependency_counts,
         vec![
             ("session".to_owned(), 6),
-            ("turn".to_owned(), 9),
+            ("turn".to_owned(), 14),
             ("task".to_owned(), 7),
-            ("tool".to_owned(), 14),
+            ("tool".to_owned(), 15),
             ("prompt_execution".to_owned(), 0),
             ("memory".to_owned(), 6),
             ("prompt_context".to_owned(), 4),
@@ -5748,7 +5766,12 @@ fn session_runtime_delegates_mcp_resource_read_for_test() {
 fn m3_operator_services_use_reader_contracts() {
     let contracts = app_source("app/contracts.rs");
     assert!(
-        contracts.contains("ReadinessReader") || contracts.contains("ReadinessReader:"),
+        contracts.contains("ReadinessSessionReader")
+            && contracts.contains("ReadinessProviderReader")
+            && contracts.contains("ReadinessToolReader")
+            && contracts.contains("ReadinessExtensionReader")
+            && contracts.contains("ReadinessLearningReader")
+            && contracts.contains("ReadinessPromptContextReader"),
         "app contracts must declare service-owned readiness reader contracts"
     );
     assert!(
@@ -5770,6 +5793,418 @@ fn m3_operator_services_use_reader_contracts() {
         "ReadinessServiceDeps must contain explicit readiness reader trait object fields"
     );
     assert!(
+        contracts.contains("async fn resolve_readiness_session")
+            && contracts.contains("async fn inspect_tool_diagnostics")
+            && contracts.contains("async fn estimate_prompt_context_readiness_input"),
+        "ReadinessReader must expose service-owned readiness aggregation parts"
+    );
+    for expected in [
+        "trait ReadinessSessionReader",
+        "trait ReadinessProviderReader",
+        "trait ReadinessToolReader",
+        "trait ReadinessExtensionReader",
+        "trait ReadinessSkillReader",
+        "trait ReadinessLearningReader",
+        "trait ReadinessPromptContextReader",
+    ] {
+        assert!(
+            contracts.contains(expected),
+            "Readiness reader graph must use narrow service-owned traits: {expected}"
+        );
+    }
+    assert!(
+        !readiness.contains("reader: Arc<dyn ReadinessReader>"),
+        "ReadinessServiceDeps must not depend on one generic readiness reader"
+    );
+    assert!(
+        !readiness.contains("struct ReadinessReaderGraph")
+            && !readiness.contains("build_readiness_with_graph"),
+        "ReadinessService must not keep the temporary override reader graph after services are wired"
+    );
+    assert!(
+        readiness.contains("pub(crate) async fn get_readiness"),
+        "ReadinessService must expose get_readiness after M3"
+    );
+    assert!(
+        !readiness.contains("#[allow(dead_code)]"),
+        "ReadinessService::get_readiness must be live wiring, not a dead-code-suppressed skeleton"
+    );
+    assert!(
+        readiness.contains(".resolve_readiness_session(")
+            && readiness.contains(".inspect_tool_diagnostics(")
+            && readiness.contains(".estimate_prompt_context_readiness_input("),
+        "ReadinessService::get_readiness must call reader dependencies"
+    );
+    assert!(
+        readiness.contains("checks.extend(") && readiness.contains("checks.push("),
+        "ReadinessService must own readiness check aggregation order"
+    );
+    assert!(
+        readiness.contains("ReadinessRequest") && readiness.contains("ReadinessSnapshot"),
+        "ReadinessService must own the public readiness request/snapshot surface"
+    );
+    for expected in [
+        "build_credential_readiness_check",
+        "build_hook_lifecycle_readiness_check",
+        "load_credential_readiness_input",
+        "load_hook_readiness_input",
+    ] {
+        assert!(
+            readiness.contains(expected),
+            "ReadinessService must own operator readiness assembly: {expected}"
+        );
+    }
+    let runtime = app_source("session_runtime.rs");
+    for expected in [
+        "build_basic_readiness_snapshot",
+        "build_provider_readiness_check",
+        "build_shell_readiness_check",
+        "build_path_readiness_check",
+        "build_readiness_snapshot",
+    ] {
+        assert!(
+            readiness.contains(expected),
+            "ReadinessService must own low-coupling readiness assembly: {expected}"
+        );
+    }
+    assert!(
+        !runtime.contains("struct SessionRuntimeReadinessReader")
+            && !runtime.contains("trait RuntimeReadinessAdapter"),
+        "compatibility runtime must not keep a readiness adapter after service-owned readers are wired"
+    );
+    let runtime_readiness = runtime
+        .split("pub async fn get_readiness(&self, request: ReadinessRequest)")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("async fn observe_hook_lifecycle_best_effort")
+                .next()
+        })
+        .expect("SessionRuntimeAppService::get_readiness body");
+    for forbidden in [
+        "checks.extend(",
+        "checks.push(",
+        "build_basic_readiness_snapshot",
+        "build_provider_readiness_check",
+        "build_shell_readiness_check",
+        "build_path_readiness_check",
+        "build_readiness_snapshot",
+        "build_credential_readiness_check",
+        "build_hook_lifecycle_readiness_check",
+        "load_credential_readiness_input",
+        "load_hook_readiness_input",
+        "CredentialReadinessInput",
+        "HookReadinessInput",
+    ] {
+        assert!(
+            !runtime_readiness.contains(forbidden),
+            "runtime readiness reader must not own low-coupling readiness assembly: {forbidden}"
+        );
+    }
+    let composition = app_source("app/composition.rs");
+    assert!(
+        composition.contains("struct RuntimeReadinessSessionReader")
+            && composition
+                .contains("impl ReadinessSessionReader for RuntimeReadinessSessionReader"),
+        "RuntimeArchitecture composition must provide a narrow readiness session reader facade"
+    );
+    for forbidden in ["Uuid::parse_str", "build_bootstrap_workspace"] {
+        assert!(
+            !runtime_readiness.contains(forbidden),
+            "runtime readiness reader must not inline readiness session/workspace resolution: {forbidden}"
+        );
+    }
+    let extensions = app_source("app/services/extensions.rs");
+    assert!(
+        extensions.contains("pub(crate) async fn inspect_extension_readiness_checks"),
+        "ExtensionService must expose readiness checks for ReadinessService/reader aggregation"
+    );
+    assert!(
+        extensions.contains("build_skill_package_catalog_readiness_check"),
+        "ExtensionService must own skill package readiness check projection"
+    );
+    for forbidden in [
+        "inspect_local_executable_source_readiness_checks",
+        "inspect_skill_package_readiness",
+        "build_skill_package_catalog_readiness_check",
+        "SkillPackageReadinessCheckInput",
+    ] {
+        assert!(
+            !runtime_readiness.contains(forbidden),
+            "runtime readiness reader must not inline extension readiness assembly: {forbidden}"
+        );
+    }
+    assert!(
+        extensions.contains("pub(crate) async fn inspect_static_external_readiness_checks"),
+        "ExtensionService must expose static MCP/registry/trust readiness checks for reader aggregation"
+    );
+    assert!(
+        extensions.contains("impl ReadinessExtensionReader for ExtensionService"),
+        "ExtensionService must implement the extension readiness reader directly"
+    );
+    assert!(
+        !runtime_readiness
+            .contains("impl<R> ReadinessExtensionReader for SessionRuntimeReadinessReader"),
+        "SessionRuntimeReadinessReader must not keep the extension readiness reader implementation"
+    );
+    for forbidden in [
+        "impl<R> ReadinessProviderReader for SessionRuntimeReadinessReader",
+        "impl<R> ReadinessToolReader for SessionRuntimeReadinessReader",
+        "impl<R> ReadinessLearningReader for SessionRuntimeReadinessReader",
+        "impl<R> ReadinessPromptContextReader for SessionRuntimeReadinessReader",
+    ] {
+        assert!(
+            !runtime_readiness.contains(forbidden),
+            "SessionRuntimeReadinessReader must not reintroduce non-session readiness reader implementations after service-owned readiness readers are wired: {forbidden}"
+        );
+    }
+    for forbidden in [
+        "struct RuntimeReadinessReader",
+        "impl ReadinessProviderReader for RuntimeReadinessReader",
+        "impl ReadinessToolReader for RuntimeReadinessReader",
+        "impl ReadinessLearningReader for RuntimeReadinessReader",
+        "impl ReadinessPromptContextReader for RuntimeReadinessReader",
+    ] {
+        assert!(
+            !composition.contains(forbidden),
+            "RuntimeReadinessReader must not be reintroduced after readiness aggregation moved to service-owned readers: {forbidden}"
+        );
+    }
+    for expected in [
+        "build_mcp_static_readiness_check",
+        "build_registry_static_readiness_check",
+        "build_external_source_trust_readiness_check",
+    ] {
+        assert!(
+            extensions.contains(expected),
+            "ExtensionService must own static external readiness projection: {expected}"
+        );
+    }
+    for forbidden in [
+        "load_mcp_static_readiness_input",
+        "load_registry_static_readiness_input",
+        "provider_trust_readiness_source",
+        "mcp_trust_readiness_source",
+        "build_mcp_static_readiness_check",
+        "build_registry_static_readiness_check",
+        "build_external_source_trust_readiness_input",
+        "build_external_source_trust_readiness_check",
+        "McpStaticReadinessInput",
+        "RegistryStaticReadinessInput",
+        "ExternalSourceTrustReadinessSourceInput",
+    ] {
+        assert!(
+            !runtime_readiness.contains(forbidden),
+            "runtime readiness reader must not inline static external readiness assembly: {forbidden}"
+        );
+    }
+    let learning = app_source("app/services/learning.rs");
+    assert!(
+        learning.contains("pub(crate) async fn inspect_learning_readiness_checks"),
+        "LearningService must expose readiness checks for ReadinessService/reader aggregation"
+    );
+    assert!(
+        learning.contains("impl ReadinessLearningReader for LearningService"),
+        "LearningService must implement the learning readiness reader directly"
+    );
+    assert!(
+        learning.contains("build_skill_lifecycle_readiness_check"),
+        "LearningService must own skill lifecycle readiness check projection"
+    );
+    for forbidden in [
+        "inspect_skill_lifecycle_readiness",
+        "build_skill_lifecycle_readiness_check",
+        "SkillLifecycleReadinessCheckInput",
+    ] {
+        assert!(
+            !runtime_readiness.contains(forbidden),
+            "runtime readiness reader must not inline learning readiness assembly: {forbidden}"
+        );
+    }
+    assert!(
+        extensions.contains("pub(crate) async fn inspect_skill_readiness_with_resolution"),
+        "ExtensionService must expose skill readiness with attachment resolution for reader aggregation"
+    );
+    assert!(
+        composition.contains("struct RuntimeReadinessSkillReader")
+            && composition.contains("impl ReadinessSkillReader for RuntimeReadinessSkillReader"),
+        "RuntimeArchitecture composition must provide a narrow readiness skill reader facade"
+    );
+    assert!(
+        !runtime_readiness.contains("inspect_skill_readiness_with_resolution"),
+        "runtime readiness reader must not own skill readiness resolution"
+    );
+    assert!(
+        !composition.contains("pub(crate) async fn inspect_readiness_skill_readiness_with_resolution"),
+        "RuntimeArchitecture must not expose skill readiness as a broad architecture method once the skill reader facade owns it"
+    );
+    assert!(
+        !runtime_readiness.contains("self.list_visible_tools_for_model"),
+        "runtime readiness reader must obtain visible tools through RuntimeArchitecture/ToolService, not the compatibility runtime facade"
+    );
+    assert!(
+        !runtime_readiness.contains("skill_attachment_policy_source"),
+        "runtime readiness reader must not read runtime skill policy source directly"
+    );
+    assert!(
+        extensions.contains("build_skill_readiness_check"),
+        "ExtensionService must own skill readiness check projection"
+    );
+    for forbidden in [
+        "resolve_skill_readiness_with_resolution",
+        "build_skill_readiness_check",
+        "SkillReadinessInput",
+        "SkillReadinessSkip",
+    ] {
+        assert!(
+            !runtime_readiness.contains(forbidden),
+            "runtime readiness reader must not inline skill readiness assembly: {forbidden}"
+        );
+    }
+    let tool = app_source("app/services/tool.rs");
+    assert!(
+        tool.contains("pub(crate) fn inspect_tool_readiness_checks"),
+        "ToolService must expose readiness checks for ReadinessService/reader aggregation"
+    );
+    assert!(
+        tool.contains("impl ReadinessToolReader for ToolService"),
+        "ToolService must implement the tool readiness reader directly"
+    );
+    assert!(
+        !runtime_readiness.contains("self.inspect_tool_diagnostics()"),
+        "runtime readiness reader must obtain tool diagnostics through RuntimeArchitecture/diagnostics boundaries, not the compatibility runtime facade"
+    );
+    for expected in [
+        "build_tool_readiness_check",
+        "build_ecosystem_readiness_check",
+        "build_local_ecosystem_snapshot",
+    ] {
+        assert!(
+            tool.contains(expected),
+            "ToolService must own tool/ecosystem readiness projection: {expected}"
+        );
+    }
+    for forbidden in [
+        "build_tool_readiness_check",
+        "ToolReadinessInput",
+        "build_ecosystem_readiness_check",
+        "EcosystemReadinessInput",
+        "build_local_ecosystem_snapshot",
+        "LocalEcosystemBuildInput",
+        "EcosystemToolProjectionInput",
+    ] {
+        assert!(
+            !runtime_readiness.contains(forbidden),
+            "runtime readiness reader must not inline tool/ecosystem readiness assembly: {forbidden}"
+        );
+    }
+    assert!(
+        tool.contains("pub(crate) async fn inspect_policy_sandbox_budget_readiness_check"),
+        "ToolService must expose policy/sandbox/budget readiness checks for reader aggregation"
+    );
+    assert!(
+        tool.contains("build_policy_sandbox_budget_readiness_check"),
+        "ToolService must own policy/sandbox/budget readiness check projection"
+    );
+    for forbidden in [
+        "build_policy_sandbox_budget_readiness_check",
+        "PolicySandboxBudgetReadinessInput",
+        "get_budget_usage",
+        "BudgetUsageQuery::session",
+        "session_tool_budget_limit",
+    ] {
+        assert!(
+            !runtime_readiness.contains(forbidden),
+            "runtime readiness reader must not inline policy/sandbox/budget readiness assembly: {forbidden}"
+        );
+    }
+    let turn = app_source("app/services/turn.rs");
+    assert!(
+        turn.contains("pub(crate) fn inspect_provider_readiness_input"),
+        "TurnService must expose provider readiness input for reader aggregation"
+    );
+    assert!(
+        turn.contains("impl ReadinessProviderReader for TurnService"),
+        "TurnService must implement the provider readiness reader directly"
+    );
+    assert!(
+        turn.contains("fn requested_tool_name(&self, prompt_text: Option<&str>)"),
+        "TurnService must own readiness prompt requested-tool parsing"
+    );
+    assert!(
+        turn.contains("ProviderReadinessInput"),
+        "TurnService must own provider readiness input projection"
+    );
+    for forbidden in ["capability_metadata"] {
+        assert!(
+            !runtime_readiness.contains(forbidden),
+            "runtime readiness reader must not inline provider readiness input assembly: {forbidden}"
+        );
+    }
+    assert!(
+        turn.contains("pub(crate) async fn inspect_llm_compaction_readiness_check"),
+        "TurnService must expose LLM compaction readiness checks for reader aggregation"
+    );
+    assert!(
+        turn.contains("build_llm_compaction_readiness_check"),
+        "TurnService must own LLM compaction readiness check projection"
+    );
+    for forbidden in [
+        "build_llm_compaction_readiness_check",
+        "LlmCompactionReadinessInput",
+        "build_llm_compaction_diagnostics",
+        "LlmCompactionDiagnosticsSnapshot",
+    ] {
+        assert!(
+            !runtime_readiness.contains(forbidden),
+            "runtime readiness reader must not inline LLM compaction readiness assembly: {forbidden}"
+        );
+    }
+    assert!(
+        turn.contains("pub(crate) fn inspect_prompt_context_readiness_check"),
+        "TurnService must expose prompt context readiness checks for reader aggregation"
+    );
+    assert!(
+        composition.contains("prompt_context_reader: turn.clone()"),
+        "RuntimeServices must inject TurnService directly as the prompt-context readiness reader"
+    );
+    assert!(
+        turn.contains("estimate_prompt_context_readiness_input"),
+        "TurnService must own prompt context readiness input estimation"
+    );
+    assert!(
+        turn.contains("impl ReadinessPromptContextReader for TurnService"),
+        "TurnService must implement the prompt-context readiness reader directly"
+    );
+    assert!(
+        !runtime_readiness.contains("self.estimate_prompt_context_for_readiness"),
+        "runtime readiness reader must not call runtime-owned prompt context readiness estimation"
+    );
+    assert!(
+        turn.contains("build_prompt_context_readiness_check"),
+        "TurnService must own prompt context readiness check projection"
+    );
+    assert!(
+        !runtime_readiness.contains("build_prompt_context_readiness_check"),
+        "runtime readiness reader must not inline prompt context readiness check projection"
+    );
+    assert!(
+        turn.contains("pub(crate) fn inspect_prompt_context_compression_readiness_evidence"),
+        "TurnService must expose prompt context compression readiness evidence for reader aggregation"
+    );
+    assert!(
+        turn.contains("build_prompt_context_compression_readiness_evidence"),
+        "TurnService must own prompt context compression readiness evidence projection"
+    );
+    assert!(
+        !runtime_readiness.contains("build_prompt_context_compression_readiness_evidence"),
+        "runtime readiness reader must not build prompt context compression readiness evidence directly"
+    );
+    assert!(
+        !runtime.contains("ReadinessReader\n    for SessionRuntimeAppService")
+            && !runtime.contains("ReadinessReader for SessionRuntimeAppService"),
+        "SessionRuntimeAppService must not directly implement ReadinessReader after the reader adapter is introduced"
+    );
+    assert!(
         !readiness.contains("        0\r\n") && !readiness.contains("        0\n"),
         "ReadinessService::dependency_count must count real reader dependencies after M3"
     );
@@ -5786,6 +6221,18 @@ fn m3_operator_services_use_reader_contracts() {
     assert!(
         !diagnostics.contains("        0\r\n") && !diagnostics.contains("        0\n"),
         "DiagnosticsService::dependency_count must count real reader dependencies after M3"
+    );
+    let runtime_aggregated_diagnostics = runtime
+        .split("async fn inspect_aggregated_diagnostics_for_goal(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("async fn collect_schedule_intent_diagnostics_for_workspace")
+                .next()
+        })
+        .expect("SessionRuntimeAppService aggregated diagnostics body");
+    assert!(
+        !runtime_aggregated_diagnostics.contains("self.inspect_tool_diagnostics()"),
+        "aggregated diagnostics must obtain tool diagnostics through RuntimeArchitecture/diagnostics boundaries, not the compatibility runtime facade"
     );
 }
 use std::{fs, path::PathBuf};

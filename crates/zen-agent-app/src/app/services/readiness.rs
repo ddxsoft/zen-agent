@@ -1,12 +1,34 @@
 use std::{path::PathBuf, sync::Arc};
 
+use zen_agent_adapters::{classify_shell_command, classify_workspace_path};
 use zen_agent_domain::PersonalBudgetLimit;
+use zen_agent_ports::{CredentialReadinessQuery, HookLifecycleReadinessQuery};
 
-use crate::app::{composition::RuntimeOptions, contracts::ReadinessReader};
+use crate::app::{
+    composition::RuntimeOptions,
+    contracts::{
+        ReadinessExtensionReader, ReadinessLearningReader, ReadinessPromptContextReader,
+        ReadinessProviderReader, ReadinessSessionReader, ReadinessSkillReader, ReadinessToolReader,
+    },
+};
+use crate::readiness::snapshot::{ReadinessRequest, ReadinessSnapshot};
+use crate::readiness::workflow::{
+    build_basic_readiness_snapshot, build_credential_readiness_check,
+    build_hook_lifecycle_readiness_check, build_path_readiness_check,
+    build_provider_readiness_check, build_readiness_snapshot, build_shell_readiness_check,
+    BasicReadinessInput, CredentialReadinessInput, CredentialReadinessReferenceInput,
+    HookReadinessInput, PathReadinessInput, ReadinessBuildInput, ShellReadinessInput,
+};
 
 #[derive(Clone)]
 pub(crate) struct ReadinessServiceDeps {
-    pub reader: Arc<dyn ReadinessReader>,
+    pub session_reader: Arc<dyn ReadinessSessionReader>,
+    pub provider_reader: Arc<dyn ReadinessProviderReader>,
+    pub tool_reader: Arc<dyn ReadinessToolReader>,
+    pub extension_reader: Arc<dyn ReadinessExtensionReader>,
+    pub skill_reader: Arc<dyn ReadinessSkillReader>,
+    pub learning_reader: Arc<dyn ReadinessLearningReader>,
+    pub prompt_context_reader: Arc<dyn ReadinessPromptContextReader>,
     pub options: RuntimeOptions,
     pub workspace_root: PathBuf,
     pub session_tool_budget_limit: PersonalBudgetLimit,
@@ -28,11 +50,234 @@ impl ReadinessService {
 
     pub(crate) fn dependency_count(&self) -> usize {
         let _ = (
-            &self.deps.reader,
+            &self.deps.session_reader,
+            &self.deps.provider_reader,
+            &self.deps.tool_reader,
+            &self.deps.extension_reader,
+            &self.deps.skill_reader,
+            &self.deps.learning_reader,
+            &self.deps.prompt_context_reader,
             &self.deps.options,
             &self.deps.workspace_root,
             &self.deps.session_tool_budget_limit,
         );
-        1
+        7
+    }
+
+    pub(crate) async fn get_readiness(
+        &self,
+        request: ReadinessRequest,
+    ) -> anyhow::Result<ReadinessSnapshot> {
+        self.build_readiness(request).await
+    }
+
+    async fn build_readiness(
+        &self,
+        request: ReadinessRequest,
+    ) -> anyhow::Result<ReadinessSnapshot> {
+        let session_resolution = self
+            .deps
+            .session_reader
+            .resolve_readiness_session(request.session_id.as_deref())
+            .await?;
+        let workspace_id = session_resolution.workspace_id;
+        let session = session_resolution.session;
+        let session_found = session_resolution.session_found;
+
+        let requested_tool_name = self
+            .deps
+            .provider_reader
+            .requested_tool_name(request.prompt_text.as_deref());
+        let (provider, llm_compaction_provider_capable) = self
+            .deps
+            .provider_reader
+            .provider_readiness_input(requested_tool_name.is_some());
+
+        let mut checks = build_basic_readiness_snapshot(BasicReadinessInput {
+            workspace_id: workspace_id.clone(),
+            session_id: request.session_id.clone(),
+            session_found,
+        })?
+        .checks;
+        checks.push(build_provider_readiness_check(provider));
+        checks.push(build_credential_readiness_check(
+            self.load_credential_readiness_input().await?,
+        ));
+
+        let tool_diagnostics = self.deps.tool_reader.inspect_tool_diagnostics().await?;
+        checks.extend(
+            self.deps
+                .tool_reader
+                .inspect_tool_readiness_checks(&tool_diagnostics, requested_tool_name.clone()),
+        );
+        checks.extend(
+            self.deps
+                .extension_reader
+                .inspect_extension_readiness_checks()
+                .await?,
+        );
+        checks.extend(
+            self.deps
+                .extension_reader
+                .inspect_static_external_readiness_checks()
+                .await?,
+        );
+        let (skill_check, skill_resolution_for_prompt) = self
+            .deps
+            .skill_reader
+            .inspect_skill_readiness_with_resolution(&workspace_id, &request.skill_names)
+            .await?;
+        checks.push(skill_check);
+        checks.extend(
+            self.deps
+                .learning_reader
+                .inspect_learning_readiness_checks()
+                .await?,
+        );
+        let prompt_input = self
+            .deps
+            .prompt_context_reader
+            .estimate_prompt_context_readiness_input(
+                session.as_ref(),
+                &workspace_id,
+                request.prompt_text.as_deref(),
+                &skill_resolution_for_prompt,
+            )
+            .await?;
+        checks.push(
+            self.deps
+                .prompt_context_reader
+                .inspect_prompt_context_readiness_check(prompt_input),
+        );
+        checks.push(
+            self.deps
+                .prompt_context_reader
+                .inspect_llm_compaction_readiness_check(
+                    session.as_ref().map(|session| &session.session_id),
+                    llm_compaction_provider_capable,
+                )
+                .await?,
+        );
+        checks.push(
+            self.deps
+                .tool_reader
+                .inspect_policy_sandbox_budget_readiness_check(
+                    session.as_ref().and(request.session_id.as_deref()),
+                    requested_tool_name,
+                    &tool_diagnostics,
+                )
+                .await?,
+        );
+
+        checks.push(build_hook_lifecycle_readiness_check(
+            self.load_hook_readiness_input().await?,
+        ));
+
+        let shell_classification = request.shell_command.as_deref().map(classify_shell_command);
+        checks.push(build_shell_readiness_check(ShellReadinessInput {
+            classification: shell_classification
+                .as_ref()
+                .map(|classification| classification.classification.clone()),
+            reason_code: shell_classification
+                .as_ref()
+                .map(|classification| classification.reason_code.clone()),
+            hint: shell_classification
+                .as_ref()
+                .map(|classification| classification.hint.clone()),
+            command_preview_present: request.shell_command.is_some(),
+        }));
+
+        let path_classification = request.path.as_deref().map(classify_workspace_path);
+        checks.push(build_path_readiness_check(PathReadinessInput {
+            state: path_classification
+                .as_ref()
+                .map(|classification| classification.state.clone()),
+            reason_code: path_classification
+                .as_ref()
+                .map(|classification| classification.reason_code.clone()),
+            normalized_path_hint: path_classification
+                .as_ref()
+                .map(|classification| classification.normalized_path_hint.clone()),
+            path_preview_present: request.path.is_some(),
+        }));
+
+        build_readiness_snapshot(ReadinessBuildInput {
+            workspace_id,
+            session_id: request.session_id,
+            checks,
+        })
+    }
+
+    async fn load_credential_readiness_input(&self) -> anyhow::Result<CredentialReadinessInput> {
+        let Some(pool) = self.deps.options.credential_pool.as_ref() else {
+            return Ok(CredentialReadinessInput::default());
+        };
+        let snapshot = pool
+            .readiness_snapshot(CredentialReadinessQuery::default())
+            .await?;
+        Ok(CredentialReadinessInput {
+            total_count: snapshot.total_count,
+            configured_count: snapshot.configured_count,
+            missing_count: snapshot.missing_count,
+            invalid_count: snapshot.invalid_count,
+            disabled_count: snapshot.disabled_count,
+            setup_needed_count: snapshot.setup_needed_count,
+            missing_env_keys: snapshot
+                .references
+                .iter()
+                .filter_map(|item| item.missing_env_key.clone())
+                .collect(),
+            redaction_markers: snapshot
+                .references
+                .iter()
+                .map(|item| item.redaction_marker.clone())
+                .collect(),
+            reason_codes: snapshot
+                .references
+                .iter()
+                .filter_map(|item| item.reason_code.clone())
+                .collect(),
+            references: snapshot
+                .references
+                .into_iter()
+                .map(|item| CredentialReadinessReferenceInput {
+                    credential_ref: item.credential_ref.as_str().to_owned(),
+                    kind: item.kind.as_str().to_owned(),
+                    scope: item.scope.as_str().to_owned(),
+                    source: item.source.as_str().to_owned(),
+                    state: item.state.as_str().to_owned(),
+                    missing_env_key: item.missing_env_key,
+                    last_checked_at: item.last_checked_at,
+                    rotation_hint: item.rotation_hint,
+                    redaction_marker: item.redaction_marker,
+                    reason_code: item.reason_code,
+                })
+                .collect(),
+        })
+    }
+
+    async fn load_hook_readiness_input(&self) -> anyhow::Result<HookReadinessInput> {
+        let Some(registry) = self.deps.options.hook_registry.as_ref() else {
+            return Ok(HookReadinessInput::default());
+        };
+        let snapshot = registry
+            .lifecycle_readiness(HookLifecycleReadinessQuery::default())
+            .await?;
+        Ok(HookReadinessInput {
+            total_count: snapshot.total_count,
+            enabled_count: snapshot.enabled_count,
+            disabled_count: snapshot.disabled_count,
+            blocked_count: snapshot.blocked_count,
+            setup_needed_count: snapshot.setup_needed_count,
+            audit_only_count: snapshot.audit_only_count,
+            external_execution_blocked_count: snapshot.external_execution_blocked_count,
+            trusted_count: snapshot.trusted_count,
+            needs_review_count: snapshot.needs_review_count,
+            trust_blocked_count: snapshot.trust_blocked_count,
+            unknown_trust_count: snapshot.unknown_trust_count,
+            supported_lifecycle_events: snapshot.supported_lifecycle_events,
+            blocked_reasons: snapshot.blocked_reasons.clone(),
+            reason_codes: snapshot.blocked_reasons,
+        })
     }
 }

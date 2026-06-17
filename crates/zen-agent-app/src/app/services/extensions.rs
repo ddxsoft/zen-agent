@@ -1,22 +1,28 @@
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::{anyhow, Result};
+use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::LocalDependencyPreparationInspector;
 use zen_agent_domain::{
-    DependencyPreparationDeclaration, DependencyPreparationProposal,
+    CredentialScope, DependencyPreparationDeclaration, DependencyPreparationProposal,
     DependencyPreparationReasonCode, DependencyPreparationReviewDecision,
     DependencyPreparationSnapshot, DependencyReadinessState, ExecutableSourceLifecycleAction,
     ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleReasonCode,
     ExecutableSourceLifecycleSnapshot, ExternalSourceId, ExternalSourceKind, InstallReviewDecision,
-    ManagedRuntimeKind, McpConnectionState, McpOperatorAction, McpOperatorReasonCode,
-    McpOperatorServerRuntimeState, McpReadinessReasonCode, McpServerCheckEvidence,
-    McpServerEnabledOverride, McpServerOperatorSnapshot, RemoteCatalogEntryManifestSnapshot,
-    RemoteRegistryRefreshEvidence, RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence,
-    RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal,
-    RuntimeResolutionEvidence, RuntimeResolutionState, SkillAuthoringDiagnostics,
-    SkillPackageRuntimeState, SkillPackageStateRecord, WorkspaceId,
+    LocalExecutableSourceSnapshot, ManagedRuntimeKind, McpConnectionState, McpOperatorAction,
+    McpOperatorReasonCode, McpOperatorServerRuntimeState, McpReadinessReasonCode,
+    McpServerCheckEvidence, McpServerEnabledOverride, McpServerOperatorSnapshot,
+    RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence, RuntimeBootstrapEvidence,
+    RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode,
+    RuntimeCachePruneProposal, RuntimeResolutionEvidence, RuntimeResolutionState,
+    SkillAuthoringDiagnostics, SkillPackageRuntimeState, SkillPackageStateRecord, SourceTransport,
+    ToolSpec, WorkspaceId,
 };
 use zen_agent_ports::{
     ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExtensionCatalogPort,
@@ -27,10 +33,11 @@ use zen_agent_ports::{
     RuntimeBootstrapRequest, RuntimeCacheCleanupApplyRequest, RuntimeCacheLifecycleInspectRequest,
     RuntimeCacheLifecycleListRequest, RuntimeCacheLifecyclePort,
     RuntimeCacheLifecycleVerifyRequest, RuntimeCachePruneProposalRequest, RuntimeResolveRequest,
-    RuntimeResolverPort, SkillPackageStateStorePort, ToolRegistryPort,
+    RuntimeResolverPort, SkillPackageStateStorePort, SkillRegistryStorePort, ToolRegistryPort,
 };
 
 use crate::{
+    app::contracts::{ReadinessExtensionReader, ToolDiagnosticsEvidenceReader},
     build_bootstrap_workspace,
     extensions::{
         lifecycle::{
@@ -60,13 +67,20 @@ use crate::{
             runtime_state_from_snapshot, state_records_by_skill_name, SkillPackageEvidenceSnapshot,
         },
     },
+    external_source_trust::{
+        build_external_source_trust_readiness_input, build_trust_readiness_source,
+        ExternalSourceTrustRequirement,
+    },
     mcp::operator::{
         classify_mcp_operator_transport_error, digest_mcp_config, endpoint_summary, error_message,
         is_remote_mcp_transport, mcp_credential_refs, network_egress_posture,
         remote_trust_block_reason, runtime_state_for_network, snapshot_for_invalid_mcp_config,
         tls_policy, McpOperatorConfigCatalogInput, McpOperatorConfigInput,
     },
-    mcp::{resource_read::ReadMcpResourceRequest, snapshot::McpResourceReadSnapshot},
+    mcp::{
+        diagnostics::McpRuntimeDiagnosticsInput, resource_read::ReadMcpResourceRequest,
+        snapshot::McpResourceReadSnapshot,
+    },
     readiness::{
         dependency_preparation::DependencyPreparationRunEvidence,
         managed_runtime_bootstrap::{
@@ -84,25 +98,58 @@ use crate::{
     readiness::{
         snapshot::ReadinessCheckSnapshot,
         workflow::{
+            build_external_source_trust_readiness_check,
+            build_invalid_mcp_server_static_readiness_input,
             build_local_executable_sources_readiness_check,
             build_local_executable_sources_readiness_input,
-            build_local_plugin_executable_readiness_check, build_skill_executable_readiness_check,
+            build_local_plugin_executable_readiness_check, build_mcp_server_static_readiness_input,
+            build_mcp_static_readiness_check, build_registry_static_readiness_check,
+            build_skill_executable_readiness_check, build_skill_package_catalog_readiness_check,
+            build_skill_readiness_check, McpServerStaticReadinessConfigInput,
+            McpServerStaticReadinessErrorInput, McpStaticReadinessInput,
+            RegistryStaticReadinessInput, RegistryStaticReadinessSourceInput,
+            SkillPackageReadinessCheckInput, SkillReadinessInput, SkillReadinessSkip,
         },
     },
     session::workflow::skill_attachment::{
-        build_skill_runtime_environment, evaluate_skill_package_attachment,
-        SkillAttachmentDecision, SkillAttachmentPolicy,
+        build_skill_runtime_environment, build_skill_runtime_environment_from_tools,
+        evaluate_skill_package_attachment, resolve_skill_attachments_with_environment,
+        SkillAttachmentDecision, SkillAttachmentPolicy, SkillAttachmentResolution,
     },
     shared::time::format_rfc3339,
 };
 
 const MAX_SKILL_PACKAGE_VIEW_BYTES: u64 = 16_384;
 
+fn summarize_registry_index_url(index_url: &str) -> String {
+    if let Some(rest) = index_url.strip_prefix("https://") {
+        return format!(
+            "https://{}",
+            rest.split(['/', '?', '#']).next().unwrap_or_default()
+        );
+    }
+    if let Some(rest) = index_url.strip_prefix("http://") {
+        return format!(
+            "http://{}",
+            rest.split(['/', '?', '#']).next().unwrap_or_default()
+        );
+    }
+    let without_query = index_url.split(['?', '#']).next().unwrap_or(index_url);
+    without_query
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|label| !label.is_empty())
+        .unwrap_or("registry-index")
+        .to_owned()
+}
+
 #[derive(Clone)]
 pub(crate) struct ExtensionServiceDeps {
     pub catalog: Arc<dyn ExtensionCatalogPort>,
     pub package_state: Arc<dyn SkillPackageStateStorePort>,
+    pub skill_registry: Arc<dyn SkillRegistryStorePort>,
     pub tools: Arc<dyn ToolRegistryPort>,
+    pub workspace_root: PathBuf,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
     pub mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
@@ -146,9 +193,11 @@ impl ExtensionService {
         let _ = (
             &self.deps.catalog,
             &self.deps.package_state,
+            &self.deps.skill_registry,
             &self.deps.tools,
+            &self.deps.workspace_root,
         );
-        3 + optional_count
+        5 + optional_count
     }
 
     pub(crate) async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {
@@ -1223,6 +1272,362 @@ impl ExtensionService {
         ])
     }
 
+    pub(crate) async fn inspect_extension_readiness_checks(
+        &self,
+    ) -> Result<Vec<ReadinessCheckSnapshot>> {
+        let mut checks = self
+            .inspect_local_executable_source_readiness_checks()
+            .await?;
+        let skill_package_readiness = self.inspect_skill_package_readiness().await?;
+        checks.push(build_skill_package_catalog_readiness_check(
+            SkillPackageReadinessCheckInput {
+                package_count: skill_package_readiness.total_count,
+                disabled_count: skill_package_readiness.disabled_count,
+                setup_needed_count: skill_package_readiness.setup_needed_count,
+                blocked_count: skill_package_readiness.blocked_count,
+                script_warning_count: skill_package_readiness.script_warning_count,
+                reason_codes: skill_package_readiness.reason_codes,
+                evidence_json: skill_package_readiness.evidence_json,
+            },
+        ));
+        Ok(checks)
+    }
+
+    pub(crate) async fn inspect_static_external_readiness_checks(
+        &self,
+    ) -> Result<Vec<ReadinessCheckSnapshot>> {
+        let mut trust_sources = vec![self.provider_trust_readiness_source().await?];
+        let mcp_static_input = self.load_mcp_static_readiness_input().await?;
+        trust_sources.extend(mcp_static_input.trust_sources.clone());
+        let registry_static_input = self.load_registry_static_readiness_input().await?;
+
+        Ok(vec![
+            build_mcp_static_readiness_check(mcp_static_input),
+            build_registry_static_readiness_check(registry_static_input),
+            build_external_source_trust_readiness_check(
+                build_external_source_trust_readiness_input(trust_sources),
+            ),
+        ])
+    }
+
+    pub(crate) async fn inspect_tool_diagnostics_evidence(
+        &self,
+        mut mcp_evidence: McpRuntimeDiagnosticsInput,
+    ) -> Result<(
+        McpRuntimeDiagnosticsInput,
+        Vec<LocalExecutableSourceSnapshot>,
+        Vec<ExecutableSourceLifecycleEvidence>,
+    )> {
+        let executable_sources = self.deps.catalog.list_local_executable_sources().await?;
+        let workspace_id = build_bootstrap_workspace();
+        if let Some(store) = self.deps.mcp_operator_store.as_ref() {
+            for config in &self.deps.mcp_operator_config_catalog.configs {
+                if let Some(evidence) = store
+                    .latest_mcp_server_check_evidence(&workspace_id, &config.server_id)
+                    .await?
+                {
+                    mcp_evidence.latest_server_checks.push(evidence);
+                }
+            }
+        }
+        let executable_lifecycle_evidence =
+            if let Some(store) = self.deps.executable_source_lifecycle.as_ref() {
+                store
+                    .list_executable_source_lifecycle_evidence(ExecutableSourceLifecycleQuery {
+                        workspace_id,
+                        source_kind: None,
+                        source_id: None,
+                        limit: 500,
+                    })
+                    .await?
+            } else {
+                Vec::new()
+            };
+
+        Ok((
+            mcp_evidence,
+            executable_sources,
+            executable_lifecycle_evidence,
+        ))
+    }
+
+    async fn load_mcp_static_readiness_input(&self) -> Result<McpStaticReadinessInput> {
+        let mcp_dir = self.deps.workspace_root.join(".zen-agent").join("mcp");
+        match zen_agent_adapters::load_mcp_server_configs_from_dir(&mcp_dir) {
+            Ok(report) => {
+                let mut trust_sources = Vec::new();
+                let mut servers = Vec::new();
+                for config in &report.configs {
+                    let source_id = ExternalSourceId::new(format!("mcp.{}", config.server_id))?;
+                    let requested_transport = match config.transport.as_str() {
+                        "stdio" => SourceTransport::Stdio,
+                        "http" => SourceTransport::Http,
+                        "sse" => SourceTransport::Sse,
+                        _ => SourceTransport::Stdio,
+                    };
+                    let trust_source = self
+                        .mcp_trust_readiness_source(source_id, requested_transport)
+                        .await?;
+                    servers.push(build_mcp_server_static_readiness_input(
+                        McpServerStaticReadinessConfigInput {
+                            server_id: config.server_id.clone(),
+                            display_name: config.display_name.clone(),
+                            enabled: config.enabled,
+                            transport: config.transport.clone(),
+                            read_only: config.read_only,
+                            startup_policy: config.startup_policy.clone(),
+                            env_keys: config.env_keys.clone(),
+                            credential_refs: config
+                                .credential_ref
+                                .iter()
+                                .cloned()
+                                .collect::<Vec<_>>(),
+                            allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
+                            allowed_resource_uri_prefixes: config
+                                .allowed_resource_uri_prefixes
+                                .clone(),
+                        },
+                        &trust_source,
+                    ));
+                    trust_sources.push(trust_source);
+                }
+                for error in &report.errors {
+                    servers.push(build_invalid_mcp_server_static_readiness_input(
+                        McpServerStaticReadinessErrorInput {
+                            file_name: error.file_name.clone(),
+                            reason_code: error.reason_code.clone(),
+                            message: error.message.clone(),
+                        },
+                    ));
+                }
+                Ok(McpStaticReadinessInput {
+                    config_count: report.configs.len() + report.errors.len(),
+                    enabled_count: report
+                        .configs
+                        .iter()
+                        .filter(|config| config.enabled)
+                        .count(),
+                    invalid_count: report.errors.len(),
+                    conflict_count: 0,
+                    server_states: servers
+                        .iter()
+                        .map(|server| format!("{}:{}", server.server_id, server.state))
+                        .collect(),
+                    next_actions: report
+                        .errors
+                        .iter()
+                        .map(|error| {
+                            format!(
+                                "Fix invalid MCP config {}: {}",
+                                error.file_name, error.message
+                            )
+                        })
+                        .collect(),
+                    trust_sources,
+                    servers,
+                    conflict_owners: Vec::new(),
+                })
+            }
+            Err(error) => Ok(McpStaticReadinessInput {
+                config_count: 0,
+                enabled_count: 0,
+                invalid_count: 1,
+                conflict_count: 0,
+                server_states: vec!["mcp_config_loader:blocked".to_owned()],
+                next_actions: vec![format!("Fix MCP config directory access: {error}")],
+                trust_sources: Vec::new(),
+                servers: Vec::new(),
+                conflict_owners: Vec::new(),
+            }),
+        }
+    }
+
+    async fn load_registry_static_readiness_input(&self) -> Result<RegistryStaticReadinessInput> {
+        let configs = self.deps.catalog.list_remote_registry_sources().await?;
+        let mut sources = Vec::with_capacity(configs.len());
+        for config in &configs {
+            let latest_refresh = if let Some(store) = self.deps.remote_registry_evidence.as_deref()
+            {
+                store
+                    .latest_remote_registry_refresh_evidence(&config.registry_id)
+                    .await?
+            } else {
+                None
+            };
+            sources.push(RegistryStaticReadinessSourceInput {
+                registry_id: config.registry_id.clone(),
+                display_name: config.display_name.clone(),
+                transport: config.transport.as_str().to_owned(),
+                enabled: config.enabled,
+                state: if config.enabled {
+                    "configured".to_owned()
+                } else {
+                    "disabled".to_owned()
+                },
+                reason_code: "remote_registry.entry.review_required".to_owned(),
+                trust_policy_ref: config.trust_policy_ref.clone(),
+                trust_state: "needs_review".to_owned(),
+                credential_refs: config.credential_ref.clone().into_iter().collect(),
+                index_url_summary: summarize_registry_index_url(&config.index_url),
+                network_egress_allowed: config.network_egress_allowed,
+                latest_refresh_reason_code: latest_refresh
+                    .as_ref()
+                    .map(|evidence| evidence.reason_code.clone()),
+                latest_refresh_entry_count: latest_refresh
+                    .as_ref()
+                    .map(|evidence| evidence.entry_count),
+                latest_refresh_blocked_entry_count: latest_refresh
+                    .as_ref()
+                    .map(|evidence| evidence.blocked_entry_count),
+                latest_refresh_degraded_entry_count: latest_refresh
+                    .as_ref()
+                    .map(|evidence| evidence.degraded_entry_count),
+                next_action: config
+                    .enabled
+                    .then(|| "Review registry policy before refresh.".to_owned()),
+            });
+        }
+
+        Ok(RegistryStaticReadinessInput {
+            source_count: configs.len(),
+            invalid_count: 0,
+            trust_blocked_count: 0,
+            credential_missing_count: configs
+                .iter()
+                .filter(|config| config.credential_ref.is_none())
+                .count(),
+            sources,
+        })
+    }
+
+    async fn provider_trust_readiness_source(
+        &self,
+    ) -> Result<crate::readiness::workflow::ExternalSourceTrustReadinessSourceInput> {
+        self.trust_readiness_source(ExternalSourceTrustRequirement {
+            source_kind: ExternalSourceKind::Provider,
+            source_id: ExternalSourceId::new("provider.default")?,
+            requested_credential_scope: Some(CredentialScope::Provider),
+            requested_transport: Some(SourceTransport::Local),
+        })
+        .await
+    }
+
+    async fn mcp_trust_readiness_source(
+        &self,
+        source_id: ExternalSourceId,
+        transport: SourceTransport,
+    ) -> Result<crate::readiness::workflow::ExternalSourceTrustReadinessSourceInput> {
+        self.trust_readiness_source(ExternalSourceTrustRequirement {
+            source_kind: ExternalSourceKind::Mcp,
+            source_id,
+            requested_credential_scope: Some(CredentialScope::Mcp),
+            requested_transport: Some(transport),
+        })
+        .await
+    }
+
+    async fn trust_readiness_source(
+        &self,
+        requirement: ExternalSourceTrustRequirement,
+    ) -> Result<crate::readiness::workflow::ExternalSourceTrustReadinessSourceInput> {
+        let policy = if let Some(store) = self.deps.external_source_trust_policy.as_deref() {
+            store
+                .get_trust_policy_for_source(requirement.source_kind, &requirement.source_id)
+                .await?
+        } else {
+            None
+        };
+        Ok(build_trust_readiness_source(requirement, policy.as_ref()))
+    }
+
+    pub(crate) async fn inspect_skill_readiness_with_resolution(
+        &self,
+        workspace_id: &str,
+        skill_names: &[String],
+        visible_tools: Vec<ToolSpec>,
+        mut policy: SkillAttachmentPolicy,
+    ) -> Result<(ReadinessCheckSnapshot, SkillAttachmentResolution)> {
+        let mut missing_skill_names = Vec::new();
+        let mut present_skill_names = Vec::new();
+        for skill_name in skill_names {
+            if self
+                .deps
+                .catalog
+                .get_skill_package(skill_name)
+                .await?
+                .is_some()
+            {
+                present_skill_names.push(skill_name.clone());
+            } else {
+                missing_skill_names.push(skill_name.clone());
+            }
+        }
+
+        for disabled in self
+            .deps
+            .package_state
+            .list_disabled_skill_names(&WorkspaceId(workspace_id.to_owned()))
+            .await?
+        {
+            if !policy
+                .disabled_skill_names
+                .iter()
+                .any(|existing| existing == &disabled)
+            {
+                policy.disabled_skill_names.push(disabled);
+            }
+        }
+
+        let resolution = if present_skill_names.is_empty() {
+            SkillAttachmentResolution::default()
+        } else {
+            let env = build_skill_runtime_environment_from_tools(
+                visible_tools,
+                self.deps.catalog.as_ref(),
+            )
+            .await?;
+            resolve_skill_attachments_with_environment(
+                &present_skill_names,
+                self.deps.catalog.as_ref(),
+                self.deps.skill_registry.as_ref(),
+                policy,
+                env,
+            )
+            .await?
+        };
+
+        let input = SkillReadinessInput {
+            requested_skill_names: skill_names.to_vec(),
+            attached_skill_names: resolution
+                .attached
+                .iter()
+                .filter(|attachment| {
+                    present_skill_names
+                        .iter()
+                        .any(|name| name == &attachment.skill_name)
+                })
+                .map(|attachment| attachment.skill_name.clone())
+                .collect(),
+            skipped: resolution
+                .skipped
+                .iter()
+                .map(|skip| SkillReadinessSkip {
+                    skill_name: skip.skill_name.clone(),
+                    reason_code: skip.reason_code.clone(),
+                    reason: skip.reason.clone(),
+                })
+                .collect(),
+            missing_skill_names,
+        };
+        let resolution_for_prompt = if input.missing_skill_names.is_empty() {
+            resolution
+        } else {
+            SkillAttachmentResolution::default()
+        };
+
+        Ok((build_skill_readiness_check(input), resolution_for_prompt))
+    }
+
     pub(crate) async fn list_executable_source_lifecycles(
         &self,
     ) -> Result<Vec<ExecutableSourceLifecycleSnapshot>> {
@@ -1550,6 +1955,33 @@ impl ExtensionService {
             .get_skill_package_state(&operator_workspace_id(), skill_name)
             .await?;
         Ok(build_skill_package_state_snapshot(record, skill_name))
+    }
+}
+
+#[async_trait]
+impl ReadinessExtensionReader for ExtensionService {
+    async fn inspect_extension_readiness_checks(&self) -> Result<Vec<ReadinessCheckSnapshot>> {
+        ExtensionService::inspect_extension_readiness_checks(self).await
+    }
+
+    async fn inspect_static_external_readiness_checks(
+        &self,
+    ) -> Result<Vec<ReadinessCheckSnapshot>> {
+        ExtensionService::inspect_static_external_readiness_checks(self).await
+    }
+}
+
+#[async_trait]
+impl ToolDiagnosticsEvidenceReader for ExtensionService {
+    async fn inspect_tool_diagnostics_evidence(
+        &self,
+        mcp_evidence: McpRuntimeDiagnosticsInput,
+    ) -> Result<(
+        McpRuntimeDiagnosticsInput,
+        Vec<LocalExecutableSourceSnapshot>,
+        Vec<ExecutableSourceLifecycleEvidence>,
+    )> {
+        ExtensionService::inspect_tool_diagnostics_evidence(self, mcp_evidence).await
     }
 }
 

@@ -79,7 +79,7 @@ pub(crate) fn build_skill_index_entries(
 
 pub(crate) async fn load_skill_index_entries<K>(extension_catalog: &K) -> Vec<SkillIndexEntry>
 where
-    K: ExtensionCatalogPort,
+    K: ExtensionCatalogPort + ?Sized,
 {
     extension_catalog
         .list_skill_packages()

@@ -3,7 +3,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    AutonomyLevel, LearningIntent, MemoryEvidenceChunkId, MemoryEvidenceSourceKind,
+    AutonomyLevel, ExecutableSourceLifecycleEvidence, LearningIntent,
+    LocalExecutableSourceSnapshot, MemoryEvidenceChunkId, MemoryEvidenceSourceKind,
     RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoal,
     StewardshipGoalId, TaskId, TaskRecord,
 };
@@ -21,8 +22,14 @@ use super::core_types::{
     RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionInput,
     TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolTaskTransitionIntent,
 };
+use crate::mcp::diagnostics::McpRuntimeDiagnosticsInput;
+use crate::readiness::{
+    snapshot::ReadinessCheckSnapshot,
+    workflow::{PromptContextReadinessInput, ProviderReadinessInput},
+};
 use crate::session::api::SubmitPromptResult;
 use crate::session::workflow::skill_attachment::SkillAttachmentResolution;
+use crate::task::snapshot::ToolDiagnosticsSnapshot;
 use crate::task::workflow::visible_tools::VisibleToolResolution;
 
 #[async_trait]
@@ -89,9 +96,104 @@ pub(crate) trait LearningGoalLinkRecorder: Send + Sync {
     async fn record_learning_intent_goal_link(&self, intent: &LearningIntent) -> Result<()>;
 }
 
-pub(crate) trait ReadinessReader: Send + Sync {}
+#[async_trait]
+pub(crate) trait ReadinessSessionReader: Send + Sync {
+    async fn resolve_readiness_session(
+        &self,
+        session_id: Option<&str>,
+    ) -> Result<ReadinessSessionResolution>;
+}
+
+pub(crate) trait ReadinessProviderReader: Send + Sync {
+    fn requested_tool_name(&self, prompt_text: Option<&str>) -> Option<String>;
+
+    fn provider_readiness_input(
+        &self,
+        tool_prompt_requested: bool,
+    ) -> (ProviderReadinessInput, bool);
+}
+
+#[async_trait]
+pub(crate) trait ReadinessToolReader: Send + Sync {
+    async fn inspect_tool_diagnostics(&self) -> Result<ToolDiagnosticsSnapshot>;
+
+    fn inspect_tool_readiness_checks(
+        &self,
+        tool_diagnostics: &ToolDiagnosticsSnapshot,
+        requested_tool_name: Option<String>,
+    ) -> Vec<ReadinessCheckSnapshot>;
+
+    async fn inspect_policy_sandbox_budget_readiness_check(
+        &self,
+        session_id: Option<&str>,
+        requested_tool_name: Option<String>,
+        tool_diagnostics: &ToolDiagnosticsSnapshot,
+    ) -> Result<ReadinessCheckSnapshot>;
+}
+
+#[async_trait]
+pub(crate) trait ReadinessExtensionReader: Send + Sync {
+    async fn inspect_extension_readiness_checks(&self) -> Result<Vec<ReadinessCheckSnapshot>>;
+
+    async fn inspect_static_external_readiness_checks(&self)
+        -> Result<Vec<ReadinessCheckSnapshot>>;
+}
+
+#[async_trait]
+pub(crate) trait ReadinessSkillReader: Send + Sync {
+    async fn inspect_skill_readiness_with_resolution(
+        &self,
+        workspace_id: &str,
+        skill_names: &[String],
+    ) -> Result<(ReadinessCheckSnapshot, SkillAttachmentResolution)>;
+}
+
+#[async_trait]
+pub(crate) trait ReadinessLearningReader: Send + Sync {
+    async fn inspect_learning_readiness_checks(&self) -> Result<Vec<ReadinessCheckSnapshot>>;
+}
+
+#[async_trait]
+pub(crate) trait ReadinessPromptContextReader: Send + Sync {
+    async fn estimate_prompt_context_readiness_input(
+        &self,
+        session: Option<&SessionRecord>,
+        workspace_id: &str,
+        prompt_text: Option<&str>,
+        skill_resolution: &SkillAttachmentResolution,
+    ) -> Result<PromptContextReadinessInput>;
+
+    fn inspect_prompt_context_readiness_check(
+        &self,
+        input: PromptContextReadinessInput,
+    ) -> ReadinessCheckSnapshot;
+
+    async fn inspect_llm_compaction_readiness_check(
+        &self,
+        session_id: Option<&SessionId>,
+        provider_capable: bool,
+    ) -> Result<ReadinessCheckSnapshot>;
+}
+
+pub(crate) struct ReadinessSessionResolution {
+    pub session: Option<SessionRecord>,
+    pub workspace_id: String,
+    pub session_found: Option<bool>,
+}
 
 pub(crate) trait DiagnosticsReader: Send + Sync {}
+
+#[async_trait]
+pub(crate) trait ToolDiagnosticsEvidenceReader: Send + Sync {
+    async fn inspect_tool_diagnostics_evidence(
+        &self,
+        mcp_evidence: McpRuntimeDiagnosticsInput,
+    ) -> Result<(
+        McpRuntimeDiagnosticsInput,
+        Vec<LocalExecutableSourceSnapshot>,
+        Vec<ExecutableSourceLifecycleEvidence>,
+    )>;
+}
 
 #[async_trait]
 pub(crate) trait ChannelSessionResolver: Send + Sync {
