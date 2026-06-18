@@ -2769,7 +2769,7 @@ where
         request: AggregatedDiagnosticsRequest,
     ) -> Result<AggregatedDiagnosticsSnapshot> {
         self.runtime_architecture
-            .inspect_aggregated_diagnostics(self, request)
+            .inspect_aggregated_diagnostics(self.runtime_architecture_ref(), request)
             .await
     }
 

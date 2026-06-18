@@ -87,7 +87,7 @@ use crate::{
         RuntimeArchitecture, RuntimeArchitectureSnapshot, RuntimeDependencyHandles, RuntimeOptions,
         RuntimeOptionsSnapshot,
     },
-    app::contracts::{AggregatedDiagnosticsReader, PromptSubmitExecutor, SessionDiagnosticsReader},
+    app::contracts::PromptSubmitExecutor,
     app::core_types::{
         ApprovalResponseResolution, ApprovalResponseResolutionInput, ApprovedToolContinuationInput,
         ChannelPromptEvidenceInput, ExecuteToolCallInput, GatewayIngressContext,

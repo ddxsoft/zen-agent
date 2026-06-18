@@ -437,6 +437,31 @@ fn task_app_service_carries_only_task_store_boundary() {
 }
 
 #[test]
+fn diagnostics_reader_glue_does_not_live_on_session_facade() {
+    let adapter = app_source("session_runtime_adapter_impls.rs");
+    let domain = app_source("session_runtime_domain_impls.rs");
+    let composition = app_source("app/composition.rs");
+
+    assert!(
+        !adapter.contains("AggregatedDiagnosticsReader\r\n    for SessionRuntimeAppService")
+            && !adapter.contains("AggregatedDiagnosticsReader\n    for SessionRuntimeAppService")
+            && !adapter.contains("SessionDiagnosticsReader\r\n    for SessionRuntimeAppService")
+            && !adapter.contains("SessionDiagnosticsReader\n    for SessionRuntimeAppService"),
+        "diagnostics reader traits must not be implemented by the compatibility facade"
+    );
+    assert!(
+        domain
+            .contains(".inspect_aggregated_diagnostics(self.runtime_architecture_ref(), request)"),
+        "public aggregated diagnostics must pass RuntimeArchitecture as the diagnostics reader"
+    );
+    assert!(
+        composition.contains("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
+            && composition.contains("impl SessionDiagnosticsReader for RuntimeArchitecture"),
+        "RuntimeArchitecture must own diagnostics reader bridge implementations"
+    );
+}
+
+#[test]
 fn m4_dependency_direction_does_not_point_back_to_facade() {
     let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")
@@ -6749,23 +6774,11 @@ fn m3_operator_services_use_reader_contracts() {
         diagnostics_aggregated_entry.contains(".inspect_aggregated_goal_diagnostics("),
         "DiagnosticsService must route GOAL aggregated diagnostics to service-owned assembly"
     );
-    let runtime_aggregated_reader_impl = runtime
-        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\r\n    AggregatedDiagnosticsReader")
+    let runtime_aggregated_reader_impl = composition
+        .split("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
         .nth(1)
-        .or_else(|| {
-            runtime
-                .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    AggregatedDiagnosticsReader")
-                .nth(1)
-        })
-        .and_then(|tail| {
-            tail.split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\r\n    SessionDiagnosticsReader")
-                .next()
-                .or_else(|| {
-                    tail.split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    SessionDiagnosticsReader")
-                        .next()
-                })
-        })
-        .expect("SessionRuntimeAppService AggregatedDiagnosticsReader impl body");
+        .and_then(|tail| tail.split("#[async_trait").next())
+        .expect("RuntimeArchitecture AggregatedDiagnosticsReader impl body");
     for forbidden in ["scope_count", "exactly one of session_id"] {
         assert!(
             !runtime_aggregated_reader_impl.contains(forbidden),
@@ -6781,14 +6794,13 @@ fn m3_operator_services_use_reader_contracts() {
         "SessionRuntimeAppService must not keep a GOAL aggregated diagnostics helper after DiagnosticsService owns that assembly"
     );
     let runtime_aggregated_session = runtime
-        .split("async fn inspect_aggregated_diagnostics_for_session(")
+        .split("pub async fn inspect_aggregated_diagnostics")
         .nth(1)
         .and_then(|tail| {
-            tail.split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> SessionDiagnosticsReader")
+            tail.split("async fn get_experience_record_for_task(")
                 .next()
-                .or_else(|| tail.split("async fn get_experience_record_for_task(").next())
         })
-        .expect("SessionRuntimeAppService AggregatedDiagnosticsReader session compatibility body");
+        .expect("SessionRuntimeAppService::inspect_aggregated_diagnostics body");
     let diagnostics_aggregated_session = diagnostics
         .split("async fn inspect_aggregated_session_diagnostics")
         .nth(1)
