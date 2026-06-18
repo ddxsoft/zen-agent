@@ -414,6 +414,29 @@ fn learning_app_service_does_not_carry_facade_generics() {
 }
 
 #[test]
+fn task_app_service_carries_only_task_store_boundary() {
+    let adapter = app_source("session_runtime_adapter_impls.rs");
+    let app_runtime = app_source("app/runtime.rs");
+    let task_service = app_source("task/service.rs");
+
+    assert!(
+        adapter.contains("pub fn task(&self) -> TaskAppService<'_, T>"),
+        "SessionRuntimeAppService::task must expose only the task-store bounded app service"
+    );
+    assert!(
+        app_runtime.contains("pub fn task(&self) -> TaskAppService<'_, T>"),
+        "ZenAgentApp::task must expose only the task-store bounded app service"
+    );
+    assert!(
+        task_service.contains("pub struct TaskAppService<'a, T>")
+            && task_service.contains("task_store: &'a T")
+            && !task_service.contains("TaskAppService<'a, S")
+            && !task_service.contains("PhantomData"),
+        "TaskAppService must retain only the task-store boundary, not full facade generics"
+    );
+}
+
+#[test]
 fn m4_dependency_direction_does_not_point_back_to_facade() {
     let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")
