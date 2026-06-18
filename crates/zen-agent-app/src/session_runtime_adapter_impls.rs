@@ -24,8 +24,16 @@ where
     G: GatewayBindingStorePort + ChannelStorePort,
     U: StewardshipStorePort + AutonomyStorePort,
 {
-    pub fn session(&self) -> SessionAppService<'_, Self> {
-        SessionAppService::new(self)
+    pub fn session(&self) -> SessionAppService<'_, M>
+    where
+        H: Sync,
+    {
+        SessionAppService::new(
+            self.runtime_architecture_ref(),
+            self,
+            &self.skill_attachment_policy_source,
+            &self.chat_model,
+        )
     }
 
     pub fn task(
@@ -1390,215 +1398,6 @@ where
         session_id: &str,
     ) -> Result<SessionDiagnosticsSnapshot> {
         SessionRuntimeAppService::inspect_session(self, session_id.to_owned(), 0, 50).await
-    }
-}
-
-#[async_trait]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> SessionAppRuntimePort
-    for SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {
-        SessionRuntimeAppService::get_session(self, session_id).await
-    }
-
-    async fn submit_prompt(
-        &self,
-        session_id: String,
-        prompt_text: String,
-    ) -> Result<SubmitPromptResult> {
-        SessionRuntimeAppService::submit_prompt(self, session_id, prompt_text).await
-    }
-
-    async fn submit_prompt_with_skills(
-        &self,
-        session_id: String,
-        prompt_text: String,
-        skill_names: Vec<String>,
-    ) -> Result<SubmitPromptResult> {
-        SessionRuntimeAppService::submit_prompt_with_skills(
-            self,
-            session_id,
-            prompt_text,
-            skill_names,
-        )
-        .await
-    }
-
-    async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult> {
-        SessionRuntimeAppService::interrupt_session(self, session_id).await
-    }
-
-    async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult> {
-        SessionRuntimeAppService::resume_session(self, session_id).await
-    }
-
-    async fn get_session_transcript(
-        &self,
-        session_id: String,
-    ) -> Result<SessionTranscriptSnapshot> {
-        SessionRuntimeAppService::get_session_transcript(self, session_id).await
-    }
-
-    async fn list_runtime_events_after(
-        &self,
-        session_id: String,
-        after_sequence_no: i64,
-    ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
-        SessionRuntimeAppService::list_runtime_events_after(self, session_id, after_sequence_no)
-            .await
-    }
-
-    async fn list_runtime_events_after_bounded(
-        &self,
-        session_id: String,
-        after_sequence_no: i64,
-        limit: usize,
-    ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
-        SessionRuntimeAppService::list_runtime_events_after_bounded(
-            self,
-            session_id,
-            after_sequence_no,
-            limit,
-        )
-        .await
-    }
-
-    async fn get_session_budget_usage(&self, session_id: String) -> Result<BudgetUsageAppSnapshot> {
-        SessionRuntimeAppService::get_session_budget_usage(self, session_id).await
-    }
-
-    async fn inspect_session(
-        &self,
-        session_id: String,
-        after_sequence_no: i64,
-        limit: usize,
-    ) -> Result<SessionDiagnosticsSnapshot> {
-        SessionRuntimeAppService::inspect_session(self, session_id, after_sequence_no, limit).await
-    }
-
-    async fn inspect_session_diagnostics(
-        &self,
-        session_id: &str,
-    ) -> Result<SessionDiagnosticsSnapshot> {
-        SessionRuntimeAppService::inspect_session_diagnostics(self, session_id).await
-    }
-
-    fn disable_skill_package_for_test(&self, skill_name: String) {
-        SessionRuntimeAppService::disable_skill_package_for_test(self, skill_name);
-    }
-}
-
-#[async_trait(?Send)]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> SessionCaptureRuntimePort
-    for SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort + CapturedMessagesPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    async fn submit_prompt_and_capture_messages(
-        &self,
-        session_id: String,
-        prompt_text: String,
-    ) -> Result<Vec<ModelMessage>> {
-        SessionRuntimeAppService::submit_prompt_and_capture_messages(self, session_id, prompt_text)
-            .await
-    }
-
-    fn captured_messages_for_test(&self) -> Vec<ModelMessage> {
-        SessionRuntimeAppService::captured_messages_for_test(self)
-    }
-
-    fn captured_requests_for_test(&self) -> Vec<ChatCompletionRequest> {
-        SessionRuntimeAppService::captured_requests_for_test(self)
     }
 }
 

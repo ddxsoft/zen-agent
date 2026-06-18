@@ -73,9 +73,7 @@ use crate::session::context_service::{
     build_prompt_context_snapshot as build_prompt_context_snapshot_from_parts,
     PromptContextBuildInput, PromptContextSnapshot,
 };
-use crate::session::service::{
-    SessionAppRuntimePort, SessionAppService, SessionCaptureRuntimePort,
-};
+use crate::session::service::SessionAppService;
 pub use crate::session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
     SessionRuntimeSnapshot, SessionTranscriptSnapshot,

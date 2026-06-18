@@ -87,35 +87,10 @@ where
     G: GatewayBindingStorePort + ChannelStorePort,
     U: StewardshipStorePort + AutonomyStorePort,
 {
-    pub fn session(
-        &self,
-    ) -> SessionAppService<
-        '_,
-        SessionRuntimeAppService<
-            S,
-            E,
-            T,
-            TE,
-            TC,
-            AR,
-            BJ,
-            N,
-            P,
-            R,
-            X,
-            M,
-            Y,
-            Z,
-            Q,
-            K,
-            H,
-            I,
-            J,
-            L,
-            G,
-            U,
-        >,
-    > {
+    pub fn session(&self) -> SessionAppService<'_, M>
+    where
+        H: Sync,
+    {
         self.runtime.session()
     }
 

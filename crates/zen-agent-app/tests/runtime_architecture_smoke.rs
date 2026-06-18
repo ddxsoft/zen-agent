@@ -239,6 +239,35 @@ fn session_runtime_adapter_staging_no_longer_owns_capture_support() {
 }
 
 #[test]
+fn session_app_facade_uses_runtime_architecture_as_runtime_port() {
+    let adapter = app_source("session_runtime_adapter_impls.rs");
+    let session_service = app_source("session/service.rs");
+    let composition = app_source("app/composition.rs");
+
+    assert!(
+        !adapter.contains("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> SessionAppRuntimePort"),
+        "SessionAppRuntimePort must not be implemented for the compatibility facade"
+    );
+    assert!(
+        adapter.contains("pub fn session(&self) -> SessionAppService<'_, M>")
+            && adapter.contains("SessionAppService::new(")
+            && adapter.contains("self.runtime_architecture_ref()"),
+        "SessionRuntimeAppService::session must construct a SessionAppService backed by RuntimeArchitecture"
+    );
+    assert!(
+        session_service.contains("runtime: &'a dyn SessionAppRuntimeBoundary")
+            && session_service.contains("executor: &'a dyn PromptSubmitExecutor")
+            && !session_service.contains("RuntimeArchitecture")
+            && !session_service.contains("pub trait SessionAppRuntimePort"),
+        "SessionAppService must own the runtime adapter boundary instead of a facade runtime port"
+    );
+    assert!(
+        composition.contains("impl SessionAppRuntimeBoundary for RuntimeArchitecture"),
+        "RuntimeArchitecture must adapt the bounded session app runtime boundary"
+    );
+}
+
+#[test]
 fn m4_dependency_direction_does_not_point_back_to_facade() {
     let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")

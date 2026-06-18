@@ -2,31 +2,33 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{ChatCompletionRequest, ModelMessage};
 
-use crate::session::{
-    api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
-    snapshot::{
-        BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
-        SessionRuntimeSnapshot, SessionTranscriptSnapshot,
+use crate::{
+    app::contracts::PromptSubmitExecutor,
+    memory::workflow::retrieval::CapturedMessagesPort,
+    session::{
+        api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
+        snapshot::{
+            BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
+            SessionRuntimeSnapshot, SessionTranscriptSnapshot,
+        },
+        workflow::skill_attachment::SkillAttachmentPolicySource,
     },
 };
 
-#[derive(Clone, Copy)]
-pub struct SessionAppService<'a, R: ?Sized> {
-    runtime: &'a R,
-}
-
-#[async_trait]
-pub trait SessionAppRuntimePort: Sync {
+#[async_trait(?Send)]
+pub(crate) trait SessionAppRuntimeBoundary {
     async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>>;
 
     async fn submit_prompt(
         &self,
+        executor: &dyn PromptSubmitExecutor,
         session_id: String,
         prompt_text: String,
     ) -> Result<SubmitPromptResult>;
 
     async fn submit_prompt_with_skills(
         &self,
+        executor: &dyn PromptSubmitExecutor,
         session_id: String,
         prompt_text: String,
         skill_names: Vec<String>,
@@ -65,33 +67,30 @@ pub trait SessionAppRuntimePort: Sync {
         &self,
         session_id: &str,
     ) -> Result<SessionDiagnosticsSnapshot>;
-
-    fn disable_skill_package_for_test(&self, skill_name: String);
 }
 
-#[async_trait(?Send)]
-pub trait SessionCaptureRuntimePort {
-    async fn submit_prompt_and_capture_messages(
-        &self,
-        session_id: String,
-        prompt_text: String,
-    ) -> Result<Vec<ModelMessage>>;
-
-    fn captured_messages_for_test(&self) -> Vec<ModelMessage>;
-
-    fn captured_requests_for_test(&self) -> Vec<ChatCompletionRequest>;
+pub struct SessionAppService<'a, C: ?Sized> {
+    runtime: &'a dyn SessionAppRuntimeBoundary,
+    executor: &'a dyn PromptSubmitExecutor,
+    skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    capture_model: &'a C,
 }
 
-impl<'a, R: ?Sized> SessionAppService<'a, R> {
-    pub fn new(runtime: &'a R) -> Self {
-        Self { runtime }
+impl<'a, C: ?Sized> SessionAppService<'a, C> {
+    pub(crate) fn new(
+        runtime: &'a dyn SessionAppRuntimeBoundary,
+        executor: &'a dyn PromptSubmitExecutor,
+        skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+        capture_model: &'a C,
+    ) -> Self {
+        Self {
+            runtime,
+            executor,
+            skill_attachment_policy_source,
+            capture_model,
+        }
     }
-}
 
-impl<R> SessionAppService<'_, R>
-where
-    R: SessionAppRuntimePort + ?Sized,
-{
     pub async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {
         self.runtime.get_session(session_id).await
     }
@@ -101,7 +100,9 @@ where
         session_id: String,
         prompt_text: String,
     ) -> Result<SubmitPromptResult> {
-        self.runtime.submit_prompt(session_id, prompt_text).await
+        self.runtime
+            .submit_prompt(self.executor, session_id, prompt_text)
+            .await
     }
 
     pub async fn submit_prompt_with_skills(
@@ -111,7 +112,7 @@ where
         skill_names: Vec<String>,
     ) -> Result<SubmitPromptResult> {
         self.runtime
-            .submit_prompt_with_skills(session_id, prompt_text, skill_names)
+            .submit_prompt_with_skills(self.executor, session_id, prompt_text, skill_names)
             .await
     }
 
@@ -177,30 +178,26 @@ where
     }
 
     pub fn disable_skill_package_for_test(&self, skill_name: impl Into<String>) {
-        self.runtime
-            .disable_skill_package_for_test(skill_name.into());
+        self.skill_attachment_policy_source
+            .disable_for_test(skill_name);
     }
 }
 
-impl<R> SessionAppService<'_, R>
-where
-    R: SessionCaptureRuntimePort + ?Sized,
-{
+impl<C: CapturedMessagesPort + ?Sized> SessionAppService<'_, C> {
     pub async fn submit_prompt_and_capture_messages(
         &self,
         session_id: String,
         prompt_text: String,
     ) -> Result<Vec<ModelMessage>> {
-        self.runtime
-            .submit_prompt_and_capture_messages(session_id, prompt_text)
-            .await
+        self.submit_prompt(session_id, prompt_text).await?;
+        Ok(self.capture_model.captured_messages())
     }
 
     pub fn captured_messages_for_test(&self) -> Vec<ModelMessage> {
-        self.runtime.captured_messages_for_test()
+        self.capture_model.captured_messages()
     }
 
     pub fn captured_requests_for_test(&self) -> Vec<ChatCompletionRequest> {
-        self.runtime.captured_requests_for_test()
+        self.capture_model.captured_requests()
     }
 }

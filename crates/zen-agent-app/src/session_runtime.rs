@@ -372,11 +372,6 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         self
     }
 
-    pub(crate) fn disable_skill_package_for_test(&self, skill_name: impl Into<String>) {
-        self.skill_attachment_policy_source
-            .disable_for_test(skill_name);
-    }
-
     #[allow(dead_code)]
     pub(crate) fn tool_registry_ref(&self) -> &R {
         &self.tool_registry
