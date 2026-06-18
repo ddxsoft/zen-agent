@@ -117,9 +117,7 @@ use crate::{
     app::services::model_call_start::{
         ModelCallStartInput, ModelCallStartRuntimePort, ModelCallStartService,
     },
-    app::services::model_chat_request::{
-        ModelChatRequestInput, ModelChatRequestRuntimePort, ModelChatRequestService,
-    },
+    app::services::model_chat_request::{ModelChatRequestInput, ModelChatRequestService},
     app::services::model_completion_retry::{
         ModelCompletionRetryInput, ModelCompletionRetryRuntimePort, ModelCompletionRetryService,
     },

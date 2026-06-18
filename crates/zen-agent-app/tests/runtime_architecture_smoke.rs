@@ -1579,6 +1579,7 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     );
 
     let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     assert!(
         runtime.contains("prompt_execution::"),
         "compatibility runtime must delegate prompt execution behavior to workflow module"
@@ -1841,10 +1842,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         !assistant_persist_body.contains("ModelCallCompletedPayload {"),
         "assistant turn persistence must not construct model call completed payloads inline"
     );
-    let chat_request_runtime_port_body = runtime
-        .split("ModelChatRequestRuntimePort")
-        .nth(2)
-        .and_then(|tail| tail.split("ModelCompletionRetryRuntimePort").next())
+    let chat_request_runtime_port_body = composition
+        .split("impl ModelChatRequestRuntimePort for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("chat model request runtime port adapter body");
     assert!(
         chat_request_runtime_port_body.contains("PromptExecutionWorkflow::assistant_delta_payload"),
@@ -1871,13 +1872,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         !assistant_persist_body.contains("AssistantDeltaPayload {"),
         "assistant turn persistence must not construct assistant delta payloads inline"
     );
-    let provider_usage_body = runtime
+    let provider_usage_body = composition
         .split("async fn record_provider_usage_and_cost")
         .nth(1)
-        .and_then(|tail| {
-            tail.split("async fn persist_assistant_turn_and_complete_task")
-                .next()
-        })
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("provider usage and cost body");
     assert!(
         provider_usage_body.contains("PromptExecutionWorkflow::provider_usage_recorded_payload"),
@@ -3086,6 +3084,7 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
 #[test]
 fn legacy_chat_model_request_delegates_streaming_state_machine() {
     let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let chat_request_service = app_source("app/services/model_chat_request.rs");
 
@@ -3104,7 +3103,10 @@ fn legacy_chat_model_request_delegates_streaming_state_machine() {
     let helper_body = runtime
         .split("async fn execute_chat_model_request")
         .nth(1)
-        .and_then(|tail| tail.split("async fn record_provider_usage_and_cost").next())
+        .and_then(|tail| {
+            tail.split("async fn persist_assistant_turn_and_complete_task")
+                .next()
+        })
         .expect("chat model request helper body");
     assert!(
         helper_body.contains("ModelChatRequestService::execute_chat_model_request"),
@@ -3169,10 +3171,24 @@ fn legacy_chat_model_request_delegates_streaming_state_machine() {
         );
     }
 
-    let port_impl_body = runtime
-        .split("ModelChatRequestRuntimePort")
+    assert!(
+        !runtime.contains("ModelChatRequestRuntimePort\r\n    for SessionRuntimeAppService")
+            && !runtime.contains("ModelChatRequestRuntimePort\n    for SessionRuntimeAppService"),
+        "ModelChatRequestRuntimePort must not be implemented by the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl ModelChatRequestRuntimePort for RuntimeArchitecture"),
+        "RuntimeArchitecture must own the model chat request runtime port adapter"
+    );
+    let port_impl_body = composition
+        .split("impl ModelChatRequestRuntimePort for RuntimeArchitecture")
         .nth(2)
-        .and_then(|tail| tail.split("ModelCompletionRetryRuntimePort").next())
+        .or_else(|| {
+            composition
+                .split("impl ModelChatRequestRuntimePort for RuntimeArchitecture")
+                .nth(1)
+        })
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model chat request runtime port impl body");
     for required in [
         "supports_streaming",

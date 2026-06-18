@@ -5,28 +5,29 @@ use async_trait::async_trait;
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, FeishuChannelConfig,
-    FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
-    LlmCompactionBreakerPolicy, LlmCompactionPolicy, McpServerCheckEvidence,
-    McpServerOperatorSnapshot, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
-    PersonalBudgetLimit, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId, StewardshipGoal,
-    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, WatchTrigger,
+    ChatCompletionRequest, ChatCompletionResult, ExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleSnapshot, FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind,
+    HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
+    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryEvidenceRetrievalScope,
+    MemoryEvidenceSourceKind, PersonalBudgetLimit, RuntimeEventKind, RuntimeEventRecord,
+    ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SessionId, StewardshipGoal, StewardshipGoalId, TaskEventRecord,
+    TaskId, TaskLifecycleState, WatchTrigger,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
-    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
-    ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort, FeishuOutboundTransportPort,
-    GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
-    HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
-    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactorPort,
-    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
+    ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream,
+    ContextProjectionStorePort, CredentialPoolPort, ExecutableSourceLifecycleStorePort,
+    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
+    FeishuCallbackVerifierPort, FeishuOutboundTransportPort, GatewayBindingStorePort,
+    HookLifecycleObservationRequest, HookLifecycleObserverPort, HookRegistryPort,
+    LearningIntentStorePort, McpClientPort, McpOperatorStorePort, MemoryEvidenceStorePort,
+    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort,
+    PromptGuardRequest, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
+    RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
+    SessionStorePort, SkillCandidateStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
+    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
@@ -39,8 +40,9 @@ use crate::{
         coordinator::RuntimeCoordinator,
         core_types::{
             ApprovalResponseResolution, ApprovalResponseResolutionInput, PromptContextSourceData,
-            PromptContextSourceRequest, ProviderCostEstimator, RuntimeTaskTransitionOutcome,
-            TaskExecutionState, TaskTransitionRecommendation, ToolTaskTransitionIntent,
+            PromptContextSourceRequest, ProviderCostEstimate, ProviderCostEstimateRequest,
+            ProviderCostEstimator, RuntimeTaskTransitionOutcome, TaskExecutionState,
+            TaskTransitionRecommendation, ToolTaskTransitionIntent,
         },
         services::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
@@ -52,6 +54,7 @@ use crate::{
             extensions::{ExtensionService, ExtensionServiceDeps},
             learning::{LearningService, LearningServiceDeps},
             memory::{MemoryService, MemoryServiceDeps},
+            model_chat_request::ModelChatRequestRuntimePort,
             prompt_context::{PromptContextService, PromptContextServiceDeps},
             prompt_execution::{PromptExecutionEngine, PromptExecutionEngineDeps},
             readiness::{ReadinessService, ReadinessServiceDeps},
@@ -99,7 +102,10 @@ use crate::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
         service::SessionAppRuntimeBoundary,
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
-        workflow::skill_attachment::{SkillAttachmentPolicySource, SkillAttachmentResolution},
+        workflow::{
+            prompt_execution::PromptExecutionWorkflow,
+            skill_attachment::{SkillAttachmentPolicySource, SkillAttachmentResolution},
+        },
     },
     stewardship::service::StewardshipRuntimeBoundary,
     stewardship::snapshot::{
@@ -3133,6 +3139,170 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
     ) -> anyhow::Result<TaskRecord> {
         RuntimeArchitecture::complete_resolved_approval_without_tool_continuation(self, resolution)
             .await
+    }
+}
+
+impl RuntimeArchitecture {
+    async fn append_runtime_event(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> anyhow::Result<RuntimeEventRecord> {
+        self.services
+            .session
+            .append(session_id, next_sequence_no, event_kind, payload_json)
+            .await
+    }
+
+    async fn record_provider_usage_and_cost(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        metadata: &ChatModelCapabilityMetadata,
+        input_tokens: Option<u32>,
+        output_tokens: Option<u32>,
+        total_tokens: Option<u32>,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::ProviderUsageRecorded,
+            serde_json::to_string(&PromptExecutionWorkflow::provider_usage_recorded_payload(
+                task_id.to_owned(),
+                metadata,
+                input_tokens,
+                output_tokens,
+                total_tokens,
+            ))?,
+        )
+        .await?;
+
+        let cost = self
+            .options
+            .provider_cost_estimator
+            .as_ref()
+            .map(|estimator| {
+                estimator(ProviderCostEstimateRequest {
+                    provider: metadata.provider.clone(),
+                    model: metadata.model.clone(),
+                    input_tokens,
+                    output_tokens,
+                    total_tokens,
+                })
+            })
+            .unwrap_or_else(|| ProviderCostEstimate {
+                currency: String::new(),
+                input_microunits: None,
+                output_microunits: None,
+                total_microunits: None,
+                state: "cost_unknown".to_owned(),
+                reason: "provider_cost_catalog_unavailable".to_owned(),
+            });
+
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::ProviderCostEstimated,
+            serde_json::to_string(&PromptExecutionWorkflow::provider_cost_estimated_payload(
+                task_id.to_owned(),
+                metadata,
+                &cost,
+            ))?,
+        )
+        .await?;
+
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl ModelChatRequestRuntimePort for RuntimeArchitecture {
+    fn model_supports_streaming(&self) -> bool {
+        self.handles.chat_model.supports_streaming()
+    }
+
+    async fn complete_model_request(
+        &self,
+        request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatCompletionResult> {
+        self.handles.chat_model.complete(request).await
+    }
+
+    async fn stream_model_request(
+        &self,
+        request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatModelStream> {
+        self.handles.chat_model.stream(request).await
+    }
+
+    async fn record_stream_assistant_delta(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        delta: String,
+        delta_index: u32,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::AssistantDelta,
+            serde_json::to_string(&PromptExecutionWorkflow::assistant_delta_payload(
+                task_id.to_owned(),
+                delta,
+                delta_index,
+                false,
+            ))?,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn record_stream_assistant_thinking_delta(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        delta: String,
+        delta_index: u32,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::AssistantThinkingDelta,
+            serde_json::to_string(&PromptExecutionWorkflow::assistant_thinking_delta_payload(
+                task_id.to_owned(),
+                delta,
+                delta_index,
+            ))?,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn record_stream_provider_usage(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        metadata: &ChatModelCapabilityMetadata,
+        input_tokens: Option<u32>,
+        output_tokens: Option<u32>,
+        total_tokens: Option<u32>,
+    ) -> anyhow::Result<()> {
+        self.record_provider_usage_and_cost(
+            session_id,
+            task_id,
+            next_sequence_no,
+            metadata,
+            input_tokens,
+            output_tokens,
+            total_tokens,
+        )
+        .await
     }
 }
 

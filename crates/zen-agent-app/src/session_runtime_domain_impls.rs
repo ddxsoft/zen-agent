@@ -2298,7 +2298,7 @@ where
         request: ChatCompletionRequest,
     ) -> Result<ChatCompletionResult> {
         ModelChatRequestService::execute_chat_model_request(
-            self,
+            self.runtime_architecture_ref(),
             ModelChatRequestInput {
                 session_id: session_id.clone(),
                 task_id: task_id.to_owned(),
@@ -2308,67 +2308,6 @@ where
             next_sequence_no,
         )
         .await
-    }
-
-    async fn record_provider_usage_and_cost(
-        &self,
-        session_id: &SessionId,
-        task_id: &str,
-        next_sequence_no: &mut i64,
-        metadata: &ChatModelCapabilityMetadata,
-        input_tokens: Option<u32>,
-        output_tokens: Option<u32>,
-        total_tokens: Option<u32>,
-    ) -> Result<()> {
-        self.append_runtime_event(
-            session_id,
-            next_sequence_no,
-            RuntimeEventKind::ProviderUsageRecorded,
-            serde_json::to_string(&PromptExecutionWorkflow::provider_usage_recorded_payload(
-                task_id.to_owned(),
-                metadata,
-                input_tokens,
-                output_tokens,
-                total_tokens,
-            ))?,
-        )
-        .await?;
-
-        let cost = self
-            .provider_cost_estimator
-            .0
-            .as_ref()
-            .map(|estimator| {
-                estimator(ProviderCostEstimateRequest {
-                    provider: metadata.provider.clone(),
-                    model: metadata.model.clone(),
-                    input_tokens,
-                    output_tokens,
-                    total_tokens,
-                })
-            })
-            .unwrap_or_else(|| ProviderCostEstimate {
-                currency: String::new(),
-                input_microunits: None,
-                output_microunits: None,
-                total_microunits: None,
-                state: "cost_unknown".to_owned(),
-                reason: "provider_cost_catalog_unavailable".to_owned(),
-            });
-
-        self.append_runtime_event(
-            session_id,
-            next_sequence_no,
-            RuntimeEventKind::ProviderCostEstimated,
-            serde_json::to_string(&PromptExecutionWorkflow::provider_cost_estimated_payload(
-                task_id.to_owned(),
-                metadata,
-                &cost,
-            ))?,
-        )
-        .await?;
-
-        Ok(())
     }
 
     async fn persist_assistant_turn_and_complete_task(
