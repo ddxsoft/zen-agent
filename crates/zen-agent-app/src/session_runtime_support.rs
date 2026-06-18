@@ -48,7 +48,7 @@ use zen_agent_ports::{
 pub use crate::app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 use crate::autonomy::service::AutonomyAppService;
 pub use crate::channel::api::GatewaySubmitPromptResult;
-use crate::channel::service::{ChannelAppService, ChannelRuntimeFacade};
+use crate::channel::service::{ChannelAppService, ChannelIngressPromptSubmitRunner};
 use crate::extensions::service::ExtensionsAppService;
 pub use crate::extensions::snapshot::ExtensionsCatalogSnapshot;
 use crate::learning::service::LearningAppService;
@@ -137,6 +137,7 @@ use crate::{
         ModelTurnLoopInitialCompletion, ModelTurnLoopInput, ModelTurnLoopRuntimePort,
         ModelTurnLoopService,
     },
+    app::services::channel::ChannelIngressPromptSubmit,
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
     autonomy::snapshot::{
         AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,

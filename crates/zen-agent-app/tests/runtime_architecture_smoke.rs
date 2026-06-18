@@ -320,6 +320,34 @@ fn extensions_app_service_uses_runtime_architecture_boundary() {
 }
 
 #[test]
+fn channel_app_service_uses_runtime_architecture_boundary() {
+    let adapter = app_source("session_runtime_adapter_impls.rs");
+    let channel_service = app_source("channel/service.rs");
+    let composition = app_source("app/composition.rs");
+
+    assert!(
+        !adapter.contains("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> ChannelRuntimeFacade"),
+        "ChannelRuntimeFacade must not be implemented for the compatibility facade"
+    );
+    assert!(
+        adapter.contains("pub fn channel(&self) -> ChannelAppService<'_>")
+            && adapter.contains("ChannelAppService::new(self.runtime_architecture_ref(), self)"),
+        "SessionRuntimeAppService::channel must construct the app service from RuntimeArchitecture and a narrow prompt-submit handoff"
+    );
+    assert!(
+        channel_service.contains("runtime: &'a dyn ChannelRuntimeBoundary")
+            && channel_service
+                .contains("prompt_submit_runner: &'a dyn ChannelIngressPromptSubmitRunner")
+            && !channel_service.contains("SessionRuntimeAppService"),
+        "ChannelAppService must depend on bounded runtime/handoff traits, not the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl ChannelRuntimeBoundary for RuntimeArchitecture"),
+        "RuntimeArchitecture must adapt the bounded channel app runtime boundary"
+    );
+}
+
+#[test]
 fn m4_dependency_direction_does_not_point_back_to_facade() {
     let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")

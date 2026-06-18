@@ -1,11 +1,13 @@
-use std::marker::PhantomData;
-
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::FeishuChannelConfig;
 use zen_agent_ports::{FeishuCallbackVerifierPort, FeishuOutboundTransportPort};
 
 use crate::{
+    app::services::channel::{
+        ChannelIngressPromptSubmit, ChannelIngressWorkflowStep, ChannelTransportPollWorkflow,
+        FeishuCallbackIngressWorkflowStep,
+    },
     channel::api::{
         ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
         FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
@@ -16,10 +18,11 @@ use crate::{
         ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
         FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
     },
+    channel::workflow::feishu_callback as feishu_callback_workflow,
 };
 
 #[async_trait]
-pub(crate) trait ChannelRuntimeFacade: Send + Sync {
+pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
     async fn ensure_builtin_channel_seeds(&self) -> Result<Vec<ChannelSnapshot>>;
     async fn list_channels(&self) -> Result<Vec<ChannelSnapshot>>;
     async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot>;
@@ -33,11 +36,11 @@ pub(crate) trait ChannelRuntimeFacade: Send + Sync {
         adapter_id: &str,
         cursor: Option<String>,
         limit: usize,
-    ) -> Result<ChannelTransportPollSnapshot>;
+    ) -> Result<ChannelTransportPollWorkflow>;
     async fn submit_channel_ingress(
         &self,
         request: ChannelIngressRequest,
-    ) -> Result<ChannelIngressResult>;
+    ) -> Result<ChannelIngressWorkflowStep>;
     async fn upsert_feishu_channel_config(
         &self,
         config: FeishuChannelConfig,
@@ -46,7 +49,7 @@ pub(crate) trait ChannelRuntimeFacade: Send + Sync {
         &self,
         request: FeishuCallbackIngressRequest,
         verifier: &(dyn FeishuCallbackVerifierPort + Send + Sync),
-    ) -> Result<FeishuCallbackIngressResult>;
+    ) -> Result<FeishuCallbackIngressWorkflowStep>;
     async fn run_feishu_transport_check(
         &self,
         request: FeishuTransportCheckRequest,
@@ -121,90 +124,52 @@ pub(crate) trait ChannelRuntimeFacade: Send + Sync {
     ) -> Result<ChannelDeliveryTickResult>;
 }
 
-#[derive(Clone, Copy)]
-pub struct ChannelAppService<
-    'a,
-    S,
-    E,
-    T,
-    TE,
-    TC,
-    AR,
-    BJ,
-    N,
-    P,
-    R,
-    X,
-    M,
-    Y,
-    Z,
-    Q,
-    K,
-    H,
-    I,
-    J,
-    L,
-    G,
-    U,
-> {
-    facade: &'a dyn ChannelRuntimeFacade,
-    _marker: PhantomData<(
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    )>,
+#[async_trait]
+pub(crate) trait ChannelIngressPromptSubmitRunner: Send + Sync {
+    async fn execute_channel_ingress_prompt_submit(
+        &self,
+        prepared: ChannelIngressPromptSubmit,
+    ) -> Result<ChannelIngressResult>;
 }
 
-impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    ChannelAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-{
-    pub(crate) fn new(facade: &'a dyn ChannelRuntimeFacade) -> Self {
+#[derive(Clone, Copy)]
+pub struct ChannelAppService<'a> {
+    runtime: &'a dyn ChannelRuntimeBoundary,
+    prompt_submit_runner: &'a dyn ChannelIngressPromptSubmitRunner,
+}
+
+impl<'a> ChannelAppService<'a> {
+    pub(crate) fn new(
+        runtime: &'a dyn ChannelRuntimeBoundary,
+        prompt_submit_runner: &'a dyn ChannelIngressPromptSubmitRunner,
+    ) -> Self {
         Self {
-            facade,
-            _marker: PhantomData,
+            runtime,
+            prompt_submit_runner,
         }
     }
 
     pub async fn ensure_builtin_channel_seeds(&self) -> Result<Vec<ChannelSnapshot>> {
-        self.facade.ensure_builtin_channel_seeds().await
+        self.runtime.ensure_builtin_channel_seeds().await
     }
 
     pub async fn list_channels(&self) -> Result<Vec<ChannelSnapshot>> {
-        self.facade.list_channels().await
+        self.runtime.list_channels().await
     }
 
     pub async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
-        self.facade.enable_channel_by_adapter_id(adapter_id).await
+        self.runtime.enable_channel_by_adapter_id(adapter_id).await
     }
 
     pub async fn disable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
-        self.facade.disable_channel_by_adapter_id(adapter_id).await
+        self.runtime.disable_channel_by_adapter_id(adapter_id).await
     }
 
     pub async fn test_channel_transport(
         &self,
         adapter_id: &str,
     ) -> Result<ChannelTransportTestSnapshot> {
-        self.facade.test_channel_transport(adapter_id).await
+        self.runtime.test_channel_transport(adapter_id).await
     }
 
     pub async fn poll_channel_transport(
@@ -213,23 +178,38 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         cursor: Option<String>,
         limit: usize,
     ) -> Result<ChannelTransportPollSnapshot> {
-        self.facade
+        let workflow = self
+            .runtime
             .poll_channel_transport(adapter_id, cursor, limit)
-            .await
+            .await?;
+        for prepared in workflow.prompt_submits {
+            let _ = self
+                .prompt_submit_runner
+                .execute_channel_ingress_prompt_submit(prepared)
+                .await?;
+        }
+        Ok(workflow.snapshot)
     }
 
     pub async fn submit_channel_ingress(
         &self,
         request: ChannelIngressRequest,
     ) -> Result<ChannelIngressResult> {
-        self.facade.submit_channel_ingress(request).await
+        match self.runtime.submit_channel_ingress(request).await? {
+            ChannelIngressWorkflowStep::Complete(result) => Ok(result),
+            ChannelIngressWorkflowStep::SubmitPrompt(prepared) => {
+                self.prompt_submit_runner
+                    .execute_channel_ingress_prompt_submit(prepared)
+                    .await
+            }
+        }
     }
 
     pub async fn upsert_feishu_channel_config(
         &self,
         config: FeishuChannelConfig,
     ) -> Result<FeishuChannelConfig> {
-        self.facade.upsert_feishu_channel_config(config).await
+        self.runtime.upsert_feishu_channel_config(config).await
     }
 
     pub async fn submit_feishu_callback_ingress<V>(
@@ -240,9 +220,20 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     where
         V: FeishuCallbackVerifierPort,
     {
-        self.facade
+        match self
+            .runtime
             .submit_feishu_callback_ingress(request, verifier)
-            .await
+            .await?
+        {
+            FeishuCallbackIngressWorkflowStep::Complete(result) => Ok(result),
+            FeishuCallbackIngressWorkflowStep::SubmitPrompt(prepared) => {
+                let result = self
+                    .prompt_submit_runner
+                    .execute_channel_ingress_prompt_submit(prepared)
+                    .await?;
+                Ok(feishu_callback_workflow::accepted_from_ingress(result))
+            }
+        }
     }
 
     pub async fn run_feishu_transport_check<F>(
@@ -253,7 +244,7 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     where
         F: FeishuOutboundTransportPort,
     {
-        self.facade
+        self.runtime
             .run_feishu_transport_check(request, transport)
             .await
     }
@@ -262,21 +253,23 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self,
         adapter_id: Option<&str>,
     ) -> Result<Vec<ChannelIdentityBindingSnapshot>> {
-        self.facade.list_channel_identity_bindings(adapter_id).await
+        self.runtime
+            .list_channel_identity_bindings(adapter_id)
+            .await
     }
 
     pub async fn approve_channel_binding(
         &self,
         request: ChannelBindingReviewRequest,
     ) -> Result<ChannelBindingDecisionSnapshot> {
-        self.facade.approve_channel_binding(request).await
+        self.runtime.approve_channel_binding(request).await
     }
 
     pub async fn reject_channel_binding(
         &self,
         request: ChannelBindingReviewRequest,
     ) -> Result<ChannelBindingDecisionSnapshot> {
-        self.facade.reject_channel_binding(request).await
+        self.runtime.reject_channel_binding(request).await
     }
 
     pub async fn reset_channel_identity_binding(
@@ -285,7 +278,7 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         reason: String,
         operator_id: String,
     ) -> Result<Option<ChannelIdentityBindingSnapshot>> {
-        self.facade
+        self.runtime
             .reset_channel_identity_binding(binding_id, reason, operator_id)
             .await
     }
@@ -296,7 +289,7 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         reason: String,
         operator_id: String,
     ) -> Result<Option<ChannelThreadBindingSnapshot>> {
-        self.facade
+        self.runtime
             .reset_channel_thread_binding(binding_id, reason, operator_id)
             .await
     }
@@ -309,7 +302,7 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         reason: String,
         operator_id: String,
     ) -> Result<Option<ChannelThreadBindingSnapshot>> {
-        self.facade
+        self.runtime
             .rebind_channel_thread(binding_id, session_id, workspace_id, reason, operator_id)
             .await
     }
@@ -318,7 +311,7 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self,
         adapter_id: Option<&str>,
     ) -> Result<Vec<ChannelThreadBindingSnapshot>> {
-        self.facade.list_channel_thread_bindings(adapter_id).await
+        self.runtime.list_channel_thread_bindings(adapter_id).await
     }
 
     pub async fn list_channel_binding_decisions(
@@ -326,7 +319,7 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         adapter_id: &str,
         limit: usize,
     ) -> Result<Vec<ChannelBindingDecisionSnapshot>> {
-        self.facade
+        self.runtime
             .list_channel_binding_decisions(adapter_id, limit)
             .await
     }
@@ -336,7 +329,7 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         adapter_id: &str,
         limit: usize,
     ) -> Result<Vec<ChannelIngressDiagnosticSnapshot>> {
-        self.facade
+        self.runtime
             .list_channel_ingress_diagnostics(adapter_id, limit)
             .await
     }
@@ -346,7 +339,7 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         task_id: &str,
         payload_json: String,
     ) -> Result<QueuedChannelDeliverySnapshot> {
-        self.facade
+        self.runtime
             .queue_channel_assistant_response(task_id, payload_json)
             .await
     }
@@ -355,11 +348,11 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self,
         limit: usize,
     ) -> Result<Vec<ChannelDeliveryAttemptSnapshot>> {
-        self.facade.list_channel_delivery_attempts(limit).await
+        self.runtime.list_channel_delivery_attempts(limit).await
     }
 
     pub async fn tick_channel_delivery(&self, limit: usize) -> Result<ChannelDeliveryTickResult> {
-        self.facade.tick_channel_delivery(limit).await
+        self.runtime.tick_channel_delivery(limit).await
     }
 
     pub async fn tick_channel_transport_delivery(
@@ -367,7 +360,7 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         adapter_id: &str,
         limit: usize,
     ) -> Result<ChannelDeliveryTickResult> {
-        self.facade
+        self.runtime
             .tick_channel_transport_delivery(adapter_id, limit)
             .await
     }
@@ -381,7 +374,7 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     where
         F: FeishuOutboundTransportPort,
     {
-        self.facade
+        self.runtime
             .tick_feishu_delivery(adapter_id, limit, transport)
             .await
     }

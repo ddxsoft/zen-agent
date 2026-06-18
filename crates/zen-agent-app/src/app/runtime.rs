@@ -115,10 +115,7 @@ where
         self.runtime.learning()
     }
 
-    pub fn channel(
-        &self,
-    ) -> ChannelAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    pub fn channel(&self) -> ChannelAppService<'_> {
         self.runtime.channel()
     }
 

@@ -64,11 +64,8 @@ where
         LearningAppService::new(self.runtime_architecture.learning_service())
     }
 
-    pub fn channel(
-        &self,
-    ) -> ChannelAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
-        ChannelAppService::new(self)
+    pub fn channel(&self) -> ChannelAppService<'_> {
+        ChannelAppService::new(self.runtime_architecture_ref(), self)
     }
 
     pub fn stewardship(&self) -> StewardshipAppService<'_> {
@@ -88,7 +85,8 @@ where
 }
 
 #[async_trait]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> ChannelRuntimeFacade
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    ChannelIngressPromptSubmitRunner
     for SessionRuntimeAppService<
         S,
         E,
@@ -137,198 +135,11 @@ where
     G: GatewayBindingStorePort + ChannelStorePort,
     U: StewardshipStorePort + AutonomyStorePort,
 {
-    async fn ensure_builtin_channel_seeds(&self) -> Result<Vec<ChannelSnapshot>> {
-        SessionRuntimeAppService::ensure_builtin_channel_seeds(self).await
-    }
-
-    async fn list_channels(&self) -> Result<Vec<ChannelSnapshot>> {
-        SessionRuntimeAppService::list_channels(self).await
-    }
-
-    async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
-        SessionRuntimeAppService::enable_channel_by_adapter_id(self, adapter_id).await
-    }
-
-    async fn disable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
-        SessionRuntimeAppService::disable_channel_by_adapter_id(self, adapter_id).await
-    }
-
-    async fn test_channel_transport(
+    async fn execute_channel_ingress_prompt_submit(
         &self,
-        adapter_id: &str,
-    ) -> Result<ChannelTransportTestSnapshot> {
-        SessionRuntimeAppService::test_channel_transport(self, adapter_id).await
-    }
-
-    async fn poll_channel_transport(
-        &self,
-        adapter_id: &str,
-        cursor: Option<String>,
-        limit: usize,
-    ) -> Result<ChannelTransportPollSnapshot> {
-        SessionRuntimeAppService::poll_channel_transport(self, adapter_id, cursor, limit).await
-    }
-
-    async fn submit_channel_ingress(
-        &self,
-        request: ChannelIngressRequest,
+        prepared: ChannelIngressPromptSubmit,
     ) -> Result<ChannelIngressResult> {
-        SessionRuntimeAppService::submit_channel_ingress(self, request).await
-    }
-
-    async fn upsert_feishu_channel_config(
-        &self,
-        config: FeishuChannelConfig,
-    ) -> Result<FeishuChannelConfig> {
-        SessionRuntimeAppService::upsert_feishu_channel_config(self, config).await
-    }
-
-    async fn submit_feishu_callback_ingress(
-        &self,
-        request: FeishuCallbackIngressRequest,
-        verifier: &(dyn FeishuCallbackVerifierPort + Send + Sync),
-    ) -> Result<FeishuCallbackIngressResult> {
-        SessionRuntimeAppService::submit_feishu_callback_ingress(self, request, verifier).await
-    }
-
-    async fn run_feishu_transport_check(
-        &self,
-        request: FeishuTransportCheckRequest,
-        transport: &(dyn FeishuOutboundTransportPort + Send + Sync),
-    ) -> Result<FeishuTransportCheckSnapshot> {
-        SessionRuntimeAppService::run_feishu_transport_check(self, request, transport).await
-    }
-
-    async fn list_channel_identity_bindings(
-        &self,
-        adapter_id: Option<&str>,
-    ) -> Result<Vec<ChannelIdentityBindingSnapshot>> {
-        SessionRuntimeAppService::list_channel_identity_bindings(self, adapter_id).await
-    }
-
-    async fn approve_channel_binding(
-        &self,
-        request: ChannelBindingReviewRequest,
-    ) -> Result<ChannelBindingDecisionSnapshot> {
-        SessionRuntimeAppService::approve_channel_binding(self, request).await
-    }
-
-    async fn reject_channel_binding(
-        &self,
-        request: ChannelBindingReviewRequest,
-    ) -> Result<ChannelBindingDecisionSnapshot> {
-        SessionRuntimeAppService::reject_channel_binding(self, request).await
-    }
-
-    async fn reset_channel_identity_binding(
-        &self,
-        binding_id: &str,
-        reason: String,
-        operator_id: String,
-    ) -> Result<Option<ChannelIdentityBindingSnapshot>> {
-        SessionRuntimeAppService::reset_channel_identity_binding(
-            self,
-            binding_id,
-            reason,
-            operator_id,
-        )
-        .await
-    }
-
-    async fn reset_channel_thread_binding(
-        &self,
-        binding_id: &str,
-        reason: String,
-        operator_id: String,
-    ) -> Result<Option<ChannelThreadBindingSnapshot>> {
-        SessionRuntimeAppService::reset_channel_thread_binding(
-            self,
-            binding_id,
-            reason,
-            operator_id,
-        )
-        .await
-    }
-
-    async fn rebind_channel_thread(
-        &self,
-        binding_id: &str,
-        session_id: &str,
-        workspace_id: String,
-        reason: String,
-        operator_id: String,
-    ) -> Result<Option<ChannelThreadBindingSnapshot>> {
-        SessionRuntimeAppService::rebind_channel_thread(
-            self,
-            binding_id,
-            session_id,
-            workspace_id,
-            reason,
-            operator_id,
-        )
-        .await
-    }
-
-    async fn list_channel_thread_bindings(
-        &self,
-        adapter_id: Option<&str>,
-    ) -> Result<Vec<ChannelThreadBindingSnapshot>> {
-        SessionRuntimeAppService::list_channel_thread_bindings(self, adapter_id).await
-    }
-
-    async fn list_channel_binding_decisions(
-        &self,
-        adapter_id: &str,
-        limit: usize,
-    ) -> Result<Vec<ChannelBindingDecisionSnapshot>> {
-        SessionRuntimeAppService::list_channel_binding_decisions(self, Some(adapter_id), limit)
-            .await
-    }
-
-    async fn list_channel_ingress_diagnostics(
-        &self,
-        adapter_id: &str,
-        limit: usize,
-    ) -> Result<Vec<ChannelIngressDiagnosticSnapshot>> {
-        SessionRuntimeAppService::list_channel_ingress_diagnostics(self, Some(adapter_id), limit)
-            .await
-    }
-
-    async fn queue_channel_assistant_response(
-        &self,
-        task_id: &str,
-        payload_json: String,
-    ) -> Result<QueuedChannelDeliverySnapshot> {
-        SessionRuntimeAppService::queue_channel_assistant_response(self, task_id, payload_json)
-            .await
-    }
-
-    async fn list_channel_delivery_attempts(
-        &self,
-        limit: usize,
-    ) -> Result<Vec<ChannelDeliveryAttemptSnapshot>> {
-        SessionRuntimeAppService::list_channel_delivery_attempts(self, limit).await
-    }
-
-    async fn tick_channel_delivery(&self, limit: usize) -> Result<ChannelDeliveryTickResult> {
-        SessionRuntimeAppService::tick_channel_delivery(self, limit).await
-    }
-
-    async fn tick_channel_transport_delivery(
-        &self,
-        adapter_id: &str,
-        limit: usize,
-    ) -> Result<ChannelDeliveryTickResult> {
-        SessionRuntimeAppService::tick_channel_transport_delivery(self, adapter_id, limit).await
-    }
-
-    async fn tick_feishu_delivery(
-        &self,
-        adapter_id: &str,
-        limit: usize,
-        transport: &(dyn FeishuOutboundTransportPort + Send + Sync),
-    ) -> Result<ChannelDeliveryTickResult> {
-        SessionRuntimeAppService::tick_feishu_delivery(self, adapter_id, limit, transport).await
+        SessionRuntimeAppService::execute_channel_ingress_prompt_submit(self, prepared).await
     }
 }
 
