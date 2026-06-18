@@ -247,7 +247,7 @@ struct FollowUpTriggerEvidence {
 }
 
 #[derive(Clone, Default)]
-struct OptionalCredentialPool(Option<Arc<dyn CredentialPoolPort>>);
+pub(crate) struct OptionalCredentialPool(Option<Arc<dyn CredentialPoolPort>>);
 
 impl std::fmt::Debug for OptionalCredentialPool {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -259,7 +259,7 @@ impl std::fmt::Debug for OptionalCredentialPool {
 }
 
 #[derive(Clone, Default)]
-struct OptionalMcpClient(Option<Arc<dyn McpClientPort>>);
+pub(crate) struct OptionalMcpClient(Option<Arc<dyn McpClientPort>>);
 
 impl std::fmt::Debug for OptionalMcpClient {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -271,7 +271,7 @@ impl std::fmt::Debug for OptionalMcpClient {
 }
 
 #[derive(Clone, Default)]
-struct OptionalMcpOperatorStore(Option<Arc<dyn McpOperatorStorePort>>);
+pub(crate) struct OptionalMcpOperatorStore(Option<Arc<dyn McpOperatorStorePort>>);
 
 impl std::fmt::Debug for OptionalMcpOperatorStore {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -283,7 +283,9 @@ impl std::fmt::Debug for OptionalMcpOperatorStore {
 }
 
 #[derive(Clone, Default)]
-struct OptionalExecutableSourceLifecycleStore(Option<Arc<dyn ExecutableSourceLifecycleStorePort>>);
+pub(crate) struct OptionalExecutableSourceLifecycleStore(
+    Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
+);
 
 impl std::fmt::Debug for OptionalExecutableSourceLifecycleStore {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -295,7 +297,9 @@ impl std::fmt::Debug for OptionalExecutableSourceLifecycleStore {
 }
 
 #[derive(Clone, Default)]
-struct OptionalExternalSourceTrustPolicyStore(Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>);
+pub(crate) struct OptionalExternalSourceTrustPolicyStore(
+    Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
+);
 
 impl std::fmt::Debug for OptionalExternalSourceTrustPolicyStore {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -307,7 +311,7 @@ impl std::fmt::Debug for OptionalExternalSourceTrustPolicyStore {
 }
 
 #[derive(Clone, Default)]
-struct OptionalHookRegistry(Option<Arc<dyn HookRegistryPort>>);
+pub(crate) struct OptionalHookRegistry(Option<Arc<dyn HookRegistryPort>>);
 
 impl std::fmt::Debug for OptionalHookRegistry {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -319,7 +323,7 @@ impl std::fmt::Debug for OptionalHookRegistry {
 }
 
 #[derive(Clone, Default)]
-struct OptionalHookLifecycleObserver(Option<Arc<dyn HookLifecycleObserverPort>>);
+pub(crate) struct OptionalHookLifecycleObserver(Option<Arc<dyn HookLifecycleObserverPort>>);
 
 impl std::fmt::Debug for OptionalHookLifecycleObserver {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -331,7 +335,7 @@ impl std::fmt::Debug for OptionalHookLifecycleObserver {
 }
 
 #[derive(Clone, Default)]
-struct OptionalRemoteRegistryCatalog(Option<Arc<dyn RemoteRegistryCatalogPort>>);
+pub(crate) struct OptionalRemoteRegistryCatalog(Option<Arc<dyn RemoteRegistryCatalogPort>>);
 
 impl std::fmt::Debug for OptionalRemoteRegistryCatalog {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -343,7 +347,9 @@ impl std::fmt::Debug for OptionalRemoteRegistryCatalog {
 }
 
 #[derive(Clone, Default)]
-struct OptionalRemoteRegistryEvidenceStore(Option<Arc<dyn RemoteRegistryEvidenceStorePort>>);
+pub(crate) struct OptionalRemoteRegistryEvidenceStore(
+    Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
+);
 
 impl std::fmt::Debug for OptionalRemoteRegistryEvidenceStore {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -355,7 +361,7 @@ impl std::fmt::Debug for OptionalRemoteRegistryEvidenceStore {
 }
 
 #[derive(Clone, Default)]
-struct OptionalRemoteRegistryReviewStore(Option<Arc<dyn RemoteRegistryReviewStorePort>>);
+pub(crate) struct OptionalRemoteRegistryReviewStore(Option<Arc<dyn RemoteRegistryReviewStorePort>>);
 
 impl std::fmt::Debug for OptionalRemoteRegistryReviewStore {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -370,7 +376,7 @@ type ProviderCostEstimator =
     Arc<dyn Fn(ProviderCostEstimateRequest) -> ProviderCostEstimate + Send + Sync>;
 
 #[derive(Clone, Default)]
-struct OptionalProviderCostEstimator(Option<ProviderCostEstimator>);
+pub(crate) struct OptionalProviderCostEstimator(Option<ProviderCostEstimator>);
 
 impl std::fmt::Debug for OptionalProviderCostEstimator {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -421,52 +427,52 @@ pub struct SessionRuntimeAppService<
     G,
     U,
 > {
-    session_store: S,
-    runtime_event_store: E,
-    task_store: T,
-    task_event_store: TE,
-    tool_call_store: TC,
-    approval_request_store: AR,
-    background_job_store: PhantomData<BJ>,
-    memory_store: N,
-    context_projection_store: P,
+    pub(crate) session_store: S,
+    pub(crate) runtime_event_store: E,
+    pub(crate) task_store: T,
+    pub(crate) task_event_store: TE,
+    pub(crate) tool_call_store: TC,
+    pub(crate) approval_request_store: AR,
+    pub(crate) background_job_store: PhantomData<BJ>,
+    pub(crate) memory_store: N,
+    pub(crate) context_projection_store: P,
     #[allow(dead_code)]
-    tool_registry: R,
+    pub(crate) tool_registry: R,
     #[allow(dead_code)]
-    tool_executor: X,
-    prompt_guard: BuiltinPromptInjectionGuard,
-    tool_output_compactor: BuiltinToolOutputCompactor,
-    chat_model: M,
+    pub(crate) tool_executor: X,
+    pub(crate) prompt_guard: BuiltinPromptInjectionGuard,
+    pub(crate) tool_output_compactor: BuiltinToolOutputCompactor,
+    pub(crate) chat_model: M,
     #[allow(dead_code)]
-    policy_evaluator: Y,
-    budget_ledger: Z,
+    pub(crate) policy_evaluator: Y,
+    pub(crate) budget_ledger: Z,
     #[allow(dead_code)]
-    sandbox_profile_catalog: Q,
-    extension_catalog: K,
-    experience_record_store: H,
-    profile_fact_store: I,
-    skill_candidate_store: J,
-    skill_registry_store: L,
-    skill_package_state_store: Arc<dyn SkillPackageStateStorePort>,
-    gateway_binding_store: G,
-    stewardship_store: U,
-    autonomy_store: U,
-    session_tool_budget_limit: PersonalBudgetLimit,
-    skill_attachment_policy_source: SkillAttachmentPolicySource,
-    credential_pool: OptionalCredentialPool,
-    mcp_client: OptionalMcpClient,
-    mcp_operator_store: OptionalMcpOperatorStore,
-    mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
-    executable_source_lifecycle_store: OptionalExecutableSourceLifecycleStore,
-    external_source_trust_policy_store: OptionalExternalSourceTrustPolicyStore,
-    hook_registry: OptionalHookRegistry,
-    hook_lifecycle_observer: OptionalHookLifecycleObserver,
-    remote_registry_catalog: OptionalRemoteRegistryCatalog,
-    remote_registry_evidence_store: OptionalRemoteRegistryEvidenceStore,
-    remote_registry_review_store: OptionalRemoteRegistryReviewStore,
-    provider_cost_estimator: OptionalProviderCostEstimator,
-    llm_compaction: LlmCompactionRuntimeConfig,
-    runtime_architecture: RuntimeArchitecture,
+    pub(crate) sandbox_profile_catalog: Q,
+    pub(crate) extension_catalog: K,
+    pub(crate) experience_record_store: H,
+    pub(crate) profile_fact_store: I,
+    pub(crate) skill_candidate_store: J,
+    pub(crate) skill_registry_store: L,
+    pub(crate) skill_package_state_store: Arc<dyn SkillPackageStateStorePort>,
+    pub(crate) gateway_binding_store: G,
+    pub(crate) stewardship_store: U,
+    pub(crate) autonomy_store: U,
+    pub(crate) session_tool_budget_limit: PersonalBudgetLimit,
+    pub(crate) skill_attachment_policy_source: SkillAttachmentPolicySource,
+    pub(crate) credential_pool: OptionalCredentialPool,
+    pub(crate) mcp_client: OptionalMcpClient,
+    pub(crate) mcp_operator_store: OptionalMcpOperatorStore,
+    pub(crate) mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
+    pub(crate) executable_source_lifecycle_store: OptionalExecutableSourceLifecycleStore,
+    pub(crate) external_source_trust_policy_store: OptionalExternalSourceTrustPolicyStore,
+    pub(crate) hook_registry: OptionalHookRegistry,
+    pub(crate) hook_lifecycle_observer: OptionalHookLifecycleObserver,
+    pub(crate) remote_registry_catalog: OptionalRemoteRegistryCatalog,
+    pub(crate) remote_registry_evidence_store: OptionalRemoteRegistryEvidenceStore,
+    pub(crate) remote_registry_review_store: OptionalRemoteRegistryReviewStore,
+    pub(crate) provider_cost_estimator: OptionalProviderCostEstimator,
+    pub(crate) llm_compaction: LlmCompactionRuntimeConfig,
+    pub(crate) runtime_architecture: RuntimeArchitecture,
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
