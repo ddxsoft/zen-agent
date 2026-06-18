@@ -370,6 +370,28 @@ fn memory_app_service_does_not_carry_facade_generics() {
 }
 
 #[test]
+fn autonomy_app_service_does_not_carry_facade_generics() {
+    let adapter = app_source("session_runtime_adapter_impls.rs");
+    let app_runtime = app_source("app/runtime.rs");
+    let autonomy_service = app_source("autonomy/service.rs");
+
+    assert!(
+        adapter.contains("pub fn autonomy(&self) -> AutonomyAppService<'_>"),
+        "SessionRuntimeAppService::autonomy must expose a bounded AutonomyAppService"
+    );
+    assert!(
+        app_runtime.contains("pub fn autonomy(&self) -> AutonomyAppService<'_>"),
+        "ZenAgentApp::autonomy must expose a bounded AutonomyAppService"
+    );
+    assert!(
+        autonomy_service.contains("pub struct AutonomyAppService<'a>")
+            && !autonomy_service.contains("PhantomData")
+            && !autonomy_service.contains("AutonomyAppService<'a, S"),
+        "AutonomyAppService must not carry facade generics or phantom ownership"
+    );
+}
+
+#[test]
 fn m4_dependency_direction_does_not_point_back_to_facade() {
     let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")

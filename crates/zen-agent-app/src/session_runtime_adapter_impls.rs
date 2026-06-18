@@ -73,10 +73,7 @@ where
         ExtensionsAppService::new(self.runtime_architecture_ref())
     }
 
-    pub fn autonomy(
-        &self,
-    ) -> AutonomyAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    pub fn autonomy(&self) -> AutonomyAppService<'_> {
         AutonomyAppService::new(self.runtime_architecture.autonomy_service())
     }
 }

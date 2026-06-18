@@ -1,5 +1,3 @@
-use std::marker::PhantomData;
-
 use anyhow::Result;
 
 use crate::{
@@ -14,66 +12,13 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-pub struct AutonomyAppService<
-    'a,
-    S,
-    E,
-    T,
-    TE,
-    TC,
-    AR,
-    BJ,
-    N,
-    P,
-    R,
-    X,
-    M,
-    Y,
-    Z,
-    Q,
-    K,
-    H,
-    I,
-    J,
-    L,
-    G,
-    U,
-> {
+pub struct AutonomyAppService<'a> {
     service: &'a AutonomyService,
-    _marker: PhantomData<(
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    )>,
 }
 
-impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    AutonomyAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-{
+impl<'a> AutonomyAppService<'a> {
     pub(crate) fn new(service: &'a AutonomyService) -> Self {
-        Self {
-            service,
-            _marker: PhantomData,
-        }
+        Self { service }
     }
 
     pub async fn set_workspace_autonomy_level(
