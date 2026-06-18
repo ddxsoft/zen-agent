@@ -1,3 +1,9 @@
+//! This module is the compatibility facade for the legacy `SessionRuntimeAppService` entrypoint.
+//!
+//! Do not add business logic here. New behavior must live behind
+//! `RuntimeArchitecture` or the bounded application services, with this module
+//! limited to constructor/builders/accessors and thin compatibility forwards.
+
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use std::{marker::PhantomData, path::PathBuf, sync::Arc};

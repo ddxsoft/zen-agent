@@ -171,7 +171,14 @@ fn session_runtime_contains_no_business_implementation_after_m4() {
         "TaskEventRecord {",
         "ChatCompletionRequest",
         "execute_model",
+        "execute_prepared_submit_for_session",
+        "execute_model_turn_loop",
+        "execute_model_completion_with_reactive_retry",
         "build_prompt_context_snapshot_from_parts",
+        "build_prompt_context_snapshot",
+        "apply_optional_llm_compaction_to_prompt_context",
+        "record_submit_evidence",
+        "record_submit_skill_context",
         "build_experience_record_from_terminal_task",
         "derive_profile_fact_update",
         "derive_skill_candidate_update",
@@ -182,6 +189,7 @@ fn session_runtime_contains_no_business_implementation_after_m4() {
         ".upsert_",
         ".record_",
         ".list_session_events(",
+        "execute_model_requested_tool_call",
     ];
 
     for token in forbidden_tokens {
