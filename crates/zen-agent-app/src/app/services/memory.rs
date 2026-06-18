@@ -1,15 +1,16 @@
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
+use serde_json::json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ContextSignalEmittedPayload, MemoryEvidenceChunk, MemoryEvidenceQuery,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord,
-    MemoryRuntimeState, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord,
-    StewardshipGoalId, TaskId,
+    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, ContextSignalEmittedPayload,
+    MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
+    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoalId, TaskId,
 };
-use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort};
+use zen_agent_ports::{BackgroundJobStorePort, MemoryEvidenceStorePort, MemoryStorePort};
 
 use crate::{
     app::contracts::{
@@ -25,6 +26,7 @@ use crate::{
         },
     },
     session::workflow::prompt_execution::PromptExecutionWorkflow,
+    stewardship::snapshot::GoalMemoryLinkSnapshot,
 };
 
 #[derive(Clone)]
@@ -35,6 +37,7 @@ pub(crate) struct MemoryServiceDeps {
     pub goals: Arc<dyn MemoryGoalReader>,
     pub goal_links: Arc<dyn MemoryGoalLinkRecorder>,
     pub journal: Arc<dyn RuntimeEventJournal>,
+    pub background_jobs: Arc<dyn BackgroundJobStorePort>,
 }
 
 #[derive(Clone)]
@@ -59,8 +62,9 @@ impl MemoryService {
             &self.deps.goals,
             &self.deps.goal_links,
             &self.deps.journal,
+            &self.deps.background_jobs,
         );
-        6
+        7
     }
 
     pub(crate) async fn remember_user_memory(
@@ -302,6 +306,8 @@ impl MemoryService {
         score: u8,
     ) -> Result<zen_agent_domain::MemoryEvidenceIngestReceipt> {
         let link_goal_id = source_goal_id.clone();
+        let derivation_session_id = source_session_id.clone();
+        let derivation_task_id = source_task_id.clone();
         let sanitized_source_text = sanitize_memory_write_text(source_text);
         let batch = build_memory_evidence_ingest_batch(
             workspace_id,
@@ -328,15 +334,122 @@ impl MemoryService {
                         let _ = self
                             .deps
                             .goal_links
-                            .record_memory_evidence_chunk_link(goal_id.clone(), chunk_id)
+                            .record_memory_evidence_chunk_link(
+                                goal_id.clone(),
+                                chunk_id,
+                                format!("Memory evidence chunk {}", chunk_id.0),
+                                format!("MEMORY_EVIDENCE_CHUNK:{}", chunk_id.0),
+                                chunk.score,
+                            )
                             .await;
                     }
                 }
             }
         }
+        if let (Some(session_id), Some(task_id)) = (derivation_session_id, derivation_task_id) {
+            if receipt.admitted_count > 0 {
+                self.queue_memory_evidence_derivation_jobs(
+                    session_id,
+                    task_id,
+                    receipt
+                        .chunk_ids
+                        .iter()
+                        .map(|chunk_id| chunk_id.0.clone())
+                        .collect(),
+                    OffsetDateTime::now_utc(),
+                )
+                .await?;
+            }
+        }
         Ok(receipt)
     }
+
+    pub(crate) async fn link_memory_evidence_chunk_to_goal_memory(
+        &self,
+        goal_id: &str,
+        chunk_id: &str,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        let goal_id_value = StewardshipGoalId(Uuid::parse_str(goal_id)?);
+        let Some(goal) = self.deps.goals.get_memory_goal(&goal_id_value).await? else {
+            return Err(anyhow!("stewardship goal not found"));
+        };
+        let chunk_id_value = zen_agent_domain::MemoryEvidenceChunkId(chunk_id.to_owned());
+        let Some(chunk) = self
+            .deps
+            .evidence
+            .get_memory_evidence_chunk(&chunk_id_value)
+            .await?
+        else {
+            return Err(anyhow!("memory evidence chunk not found"));
+        };
+        if chunk.workspace_id != goal.workspace_id {
+            return Err(anyhow!("memory evidence chunk workspace mismatch"));
+        }
+        if !chunk.is_prompt_eligible() {
+            return Err(anyhow!(
+                "memory evidence chunk is not admitted and accepted"
+            ));
+        }
+        if chunk
+            .provenance
+            .source_goal_id
+            .as_deref()
+            .is_some_and(|source_goal_id| source_goal_id != goal_id)
+        {
+            return Err(anyhow!("memory evidence chunk goal mismatch"));
+        }
+
+        self.deps
+            .goal_links
+            .record_memory_evidence_chunk_link(
+                goal_id_value,
+                &chunk.chunk_id,
+                format!("Memory evidence chunk {}", chunk.chunk_id.0),
+                format!("MEMORY_EVIDENCE_CHUNK:{}", chunk.chunk_id.0),
+                chunk.score,
+            )
+            .await
+    }
+
+    async fn queue_memory_evidence_derivation_jobs(
+        &self,
+        session_id: SessionId,
+        task_id: TaskId,
+        chunk_ids: Vec<String>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let payload_json = json!({
+            "chunk_ids": chunk_ids,
+            "schema_version": MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION,
+        })
+        .to_string();
+
+        for job_type in ["memory_evidence.rescore", "memory_evidence.summary"] {
+            self.deps
+                .background_jobs
+                .create_background_job(BackgroundJobRecord {
+                    background_job_id: BackgroundJobId(Uuid::new_v4()),
+                    task_id: task_id.clone(),
+                    session_id: session_id.clone(),
+                    job_type: job_type.to_owned(),
+                    payload_json: payload_json.clone(),
+                    due_at: now + time::Duration::minutes(5),
+                    lifecycle_state: BackgroundJobLifecycleState::Pending,
+                    output_json: None,
+                    last_error: None,
+                    created_at: now,
+                    updated_at: now,
+                    started_at: None,
+                    finished_at: None,
+                })
+                .await?;
+        }
+
+        Ok(())
+    }
 }
+
+const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = "v0.5.3-m3-job-v1";
 
 #[async_trait::async_trait]
 impl MemoryDiagnosticsReader for MemoryService {

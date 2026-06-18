@@ -6,11 +6,12 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
     ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, FeishuChannelConfig,
-    FollowUpTask, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
-    LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot,
-    MemoryEvidenceRetrievalScope, PersonalBudgetLimit, RuntimeEventRecord, ScheduleIntent,
-    ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
-    StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, WatchTrigger,
+    FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, McpServerCheckEvidence,
+    McpServerOperatorSnapshot, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
+    PersonalBudgetLimit, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId, StewardshipGoal,
+    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, WatchTrigger,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -94,8 +95,8 @@ use crate::{
         workflow::skill_attachment::{SkillAttachmentPolicySource, SkillAttachmentResolution},
     },
     stewardship::snapshot::{
-        FollowUpTaskSnapshot, ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot,
-        StewardshipGoalSnapshot, WatchTriggerSnapshot,
+        FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, ScheduleIntentSnapshot,
+        ScheduleRunPreviewSnapshot, StewardshipGoalSnapshot, WatchTriggerSnapshot,
     },
     stewardship::workflow::schedules::build_scheduled_automation_run,
     task::api::SchedulerTickResult,
@@ -380,6 +381,7 @@ impl RuntimeServices {
             goals: stewardship.clone(),
             goal_links: stewardship.clone(),
             journal: session.clone(),
+            background_jobs: handles.background_jobs.clone(),
         }));
         let extensions = Arc::new(ExtensionService::new(ExtensionServiceDeps {
             catalog: handles.extensions.clone(),
@@ -1130,6 +1132,17 @@ impl RuntimeArchitecture {
         self.services
             .stewardship
             .get_stewardship_goal(goal_id)
+            .await
+    }
+
+    pub(crate) async fn list_goal_memory_links(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<GoalMemoryLinkSnapshot>> {
+        self.services
+            .stewardship
+            .list_goal_memory_links(goal_id, limit)
             .await
     }
 
@@ -2298,6 +2311,50 @@ impl RuntimeArchitecture {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn ingest_memory_evidence_from_source(
+        &self,
+        workspace_id: &str,
+        source_text: &str,
+        source_kind: MemoryEvidenceSourceKind,
+        source_identity: String,
+        source_session_id: Option<SessionId>,
+        source_task_id: Option<TaskId>,
+        source_goal_id: Option<String>,
+        source_tool_call_id: Option<String>,
+        source_channel_id: Option<String>,
+        source_runtime_event_id: Option<String>,
+        score: u8,
+    ) -> anyhow::Result<zen_agent_domain::MemoryEvidenceIngestReceipt> {
+        self.services
+            .memory
+            .ingest_memory_evidence_from_source(
+                workspace_id,
+                source_text,
+                source_kind,
+                source_identity,
+                source_session_id,
+                source_task_id,
+                source_goal_id,
+                source_tool_call_id,
+                source_channel_id,
+                source_runtime_event_id,
+                score,
+            )
+            .await
+    }
+
+    pub(crate) async fn link_memory_evidence_chunk_to_goal_memory(
+        &self,
+        goal_id: &str,
+        chunk_id: &str,
+    ) -> anyhow::Result<GoalMemoryLinkSnapshot> {
+        self.services
+            .memory
+            .link_memory_evidence_chunk_to_goal_memory(goal_id, chunk_id)
+            .await
+    }
+
     pub(crate) async fn attempt_session_memory_write_for_test(
         &self,
         session_id: String,
@@ -2308,6 +2365,38 @@ impl RuntimeArchitecture {
         self.services
             .memory
             .attempt_session_memory_write_for_test(session_id, task_id, title, content)
+            .await
+    }
+
+    pub(crate) async fn active_goal_for_session(
+        &self,
+        session_id: &SessionId,
+    ) -> anyhow::Result<Option<StewardshipGoal>> {
+        self.services
+            .stewardship
+            .active_goal_for_session(session_id)
+            .await
+    }
+
+    pub(crate) async fn record_goal_memory_link(
+        &self,
+        goal_id: StewardshipGoalId,
+        kind: GoalMemoryLinkKind,
+        source_id: String,
+        source_description: String,
+        dedupe_key: String,
+        confidence: u8,
+    ) -> anyhow::Result<GoalMemoryLinkSnapshot> {
+        self.services
+            .stewardship
+            .record_goal_memory_link(
+                goal_id,
+                kind,
+                source_id,
+                source_description,
+                dedupe_key,
+                confidence,
+            )
             .await
     }
 

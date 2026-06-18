@@ -1,21 +1,19 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use serde_json::json;
-use std::{path::PathBuf, sync::Arc};
-use time::{Duration, OffsetDateTime};
+use std::{marker::PhantomData, path::PathBuf, sync::Arc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::{BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor};
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantTurnCompletedPayload,
-    AutonomyActionKind, AutonomyLevel, BackgroundJobId, BackgroundJobLifecycleState,
-    BackgroundJobRecord, ChatCompletionRequest, ChatCompletionResult, CompressionLayer,
-    DelegationScope, ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
-    ExperienceRecord, ExperienceRecordId, FeishuChannelConfig, FollowUpTask, GoalMemoryLink,
-    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LearningIntent, LearningIntentId,
-    LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
-    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
-    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunkId,
+    AutonomyActionKind, AutonomyLevel, ChatCompletionRequest, ChatCompletionResult,
+    CompressionLayer, DelegationScope, ExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleSnapshot, ExperienceRecord, ExperienceRecordId, FeishuChannelConfig,
+    FollowUpTask, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
+    LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
+    LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
+    LearningIntentSourceKind, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
     MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRuntimeState, ModelMessage,
     ModelToolCall, PersonalBudgetLimit, ProfileFact, ProfileFactId, PromptGuardSourceKind,
     PromptGuardVerdict, PromptGuardVerdictOutcome, ProviderErrorClassifiedPayload,
@@ -181,7 +179,6 @@ use crate::{
     learning::workflow::skill_rollout::ensure_skill_entry_can_activate,
     mcp::snapshot::McpResourceReadSnapshot,
     mcp::{operator::McpOperatorConfigCatalogInput, resource_read::ReadMcpResourceRequest},
-    memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
     memory::workflow::write::sanitize_memory_write_text,
     readiness::snapshot::{ReadinessRequest, ReadinessSnapshot},
@@ -211,9 +208,7 @@ use crate::{
         NonTimeTriggerFireResult, PauseRecurringTriggerRequest, PreviewScheduleRequest,
         RejectScheduleIntentRequest, ResumeRecurringTriggerRequest,
     },
-    stewardship::snapshot::{
-        build_goal_memory_link_snapshot, build_scheduled_automation_run_snapshot,
-    },
+    stewardship::snapshot::build_scheduled_automation_run_snapshot,
     stewardship::snapshot::{
         AggregatedDiagnosticsSnapshot, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
         FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, ScheduleIntentSnapshot,
@@ -238,8 +233,6 @@ fn compression_layer_from_str(value: &str) -> Option<CompressionLayer> {
         _ => None,
     }
 }
-
-const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = "v0.5.3-m3-job-v1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FollowUpTriggerEvidence {
@@ -428,7 +421,7 @@ pub struct SessionRuntimeAppService<
     task_event_store: TE,
     tool_call_store: TC,
     approval_request_store: AR,
-    background_job_store: BJ,
+    background_job_store: PhantomData<BJ>,
     memory_store: N,
     context_projection_store: P,
     #[allow(dead_code)]
@@ -577,7 +570,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             task_event_store,
             tool_call_store,
             approval_request_store,
-            background_job_store,
+            background_job_store: PhantomData,
             memory_store,
             context_projection_store,
             tool_registry,
@@ -1776,43 +1769,9 @@ where
         goal_id: &str,
         chunk_id: &str,
     ) -> Result<GoalMemoryLinkSnapshot> {
-        let goal_id_value = StewardshipGoalId(Uuid::parse_str(goal_id)?);
-        let Some(goal) = self.stewardship_store.get_goal(&goal_id_value).await? else {
-            return Err(anyhow!("stewardship goal not found"));
-        };
-        let chunk_id_value = MemoryEvidenceChunkId(chunk_id.to_owned());
-        let Some(chunk) = self
-            .memory_store
-            .get_memory_evidence_chunk(&chunk_id_value)
-            .await?
-        else {
-            return Err(anyhow!("memory evidence chunk not found"));
-        };
-        if chunk.workspace_id != goal.workspace_id {
-            return Err(anyhow!("memory evidence chunk workspace mismatch"));
-        }
-        if !chunk.is_prompt_eligible() {
-            return Err(anyhow!(
-                "memory evidence chunk is not admitted and accepted"
-            ));
-        }
-        if chunk
-            .provenance
-            .source_goal_id
-            .as_deref()
-            .is_some_and(|source_goal_id| source_goal_id != goal_id)
-        {
-            return Err(anyhow!("memory evidence chunk goal mismatch"));
-        }
-        self.record_goal_memory_link_idempotent_source_string(
-            goal_id_value,
-            GoalMemoryLinkKind::MemoryEvidenceChunk,
-            chunk.chunk_id.0.clone(),
-            format!("Memory evidence chunk {}", chunk.chunk_id.0),
-            format!("MEMORY_EVIDENCE_CHUNK:{}", chunk.chunk_id.0),
-            chunk.score,
-        )
-        .await
+        self.runtime_architecture
+            .link_memory_evidence_chunk_to_goal_memory(goal_id, chunk_id)
+            .await
     }
 
     pub async fn link_profile_fact_to_goal_memory(
@@ -1874,20 +1833,19 @@ where
         goal_id: &str,
         limit: usize,
     ) -> Result<Vec<GoalMemoryLinkSnapshot>> {
-        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
-        let links = self
-            .stewardship_store
-            .list_goal_memory_links(&goal_id, limit)
-            .await?;
-        links
-            .into_iter()
-            .map(build_goal_memory_link_snapshot)
-            .collect()
+        self.runtime_architecture
+            .list_goal_memory_links(goal_id, limit)
+            .await
     }
 
     async fn require_stewardship_goal(&self, goal_id: &str) -> Result<StewardshipGoalId> {
         let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
-        if self.stewardship_store.get_goal(&goal_id).await?.is_none() {
+        if self
+            .runtime_architecture
+            .get_stewardship_goal(&goal_id.0.to_string())
+            .await?
+            .is_none()
+        {
             return Err(anyhow!("stewardship goal not found"));
         }
         Ok(goal_id)
@@ -1897,23 +1855,9 @@ where
         &self,
         session_id: &SessionId,
     ) -> Result<Option<StewardshipGoal>> {
-        let goals = self
-            .stewardship_store
-            .list_goals(Some("ACTIVE"), 100)
-            .await?;
-        for goal in goals {
-            let follow_ups = self
-                .stewardship_store
-                .list_follow_ups_for_goal(&goal.goal_id, 100)
-                .await?;
-            if follow_ups
-                .iter()
-                .any(|follow_up| &follow_up.session_id == session_id)
-            {
-                return Ok(Some(goal));
-            }
-        }
-        Ok(None)
+        self.runtime_architecture
+            .active_goal_for_session(session_id)
+            .await
     }
 
     async fn record_goal_memory_link_idempotent(
@@ -1956,7 +1900,16 @@ where
             OffsetDateTime::now_utc(),
         );
         link.validate()?;
-        build_goal_memory_link_snapshot(self.stewardship_store.record_goal_memory_link(link).await?)
+        self.runtime_architecture
+            .record_goal_memory_link(
+                link.goal_id,
+                link.kind,
+                link.source_id,
+                link.source_description,
+                link.dedupe_key,
+                link.confidence,
+            )
+            .await
     }
 
     pub async fn submit_prompt(
@@ -3468,90 +3421,21 @@ where
         source_runtime_event_id: Option<String>,
         score: u8,
     ) -> Result<zen_agent_domain::MemoryEvidenceIngestReceipt> {
-        let link_goal_id = source_goal_id.clone();
-        let derivation_session_id = source_session_id.clone();
-        let derivation_task_id = source_task_id.clone();
-        let sanitized_source_text = sanitize_memory_write_text(source_text);
-        let batch = build_memory_evidence_ingest_batch(
-            workspace_id,
-            &sanitized_source_text,
-            source_kind,
-            source_identity,
-            source_session_id,
-            source_task_id,
-            source_goal_id,
-            source_tool_call_id,
-            source_channel_id,
-            source_runtime_event_id,
-            score,
-            OffsetDateTime::now_utc(),
-        )?;
-        let receipt = self.memory_store.ingest_memory_evidence(batch).await?;
-        if let Some(goal_id) = link_goal_id {
-            for chunk_id in &receipt.chunk_ids {
-                if let Ok(Some(chunk)) = self.memory_store.get_memory_evidence_chunk(chunk_id).await
-                {
-                    if chunk.is_prompt_eligible() {
-                        let _ = self
-                            .link_memory_evidence_chunk_to_goal_memory(&goal_id, &chunk_id.0)
-                            .await;
-                    }
-                }
-            }
-        }
-        if let (Some(session_id), Some(task_id)) = (derivation_session_id, derivation_task_id) {
-            if receipt.admitted_count > 0 {
-                let _ = self
-                    .queue_memory_evidence_derivation_jobs(
-                        session_id,
-                        task_id,
-                        receipt
-                            .chunk_ids
-                            .iter()
-                            .map(|chunk_id| chunk_id.0.clone())
-                            .collect(),
-                        OffsetDateTime::now_utc(),
-                    )
-                    .await;
-            }
-        }
-        Ok(receipt)
-    }
-
-    async fn queue_memory_evidence_derivation_jobs(
-        &self,
-        session_id: SessionId,
-        task_id: TaskId,
-        chunk_ids: Vec<String>,
-        now: OffsetDateTime,
-    ) -> Result<()> {
-        let payload_json = json!({
-            "chunk_ids": chunk_ids,
-            "schema_version": MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION,
-        })
-        .to_string();
-
-        for job_type in ["memory_evidence.rescore", "memory_evidence.summary"] {
-            self.background_job_store
-                .create_background_job(BackgroundJobRecord {
-                    background_job_id: BackgroundJobId(Uuid::new_v4()),
-                    task_id: task_id.clone(),
-                    session_id: session_id.clone(),
-                    job_type: job_type.to_owned(),
-                    payload_json: payload_json.clone(),
-                    due_at: now + Duration::minutes(5),
-                    lifecycle_state: BackgroundJobLifecycleState::Pending,
-                    output_json: None,
-                    last_error: None,
-                    created_at: now,
-                    updated_at: now,
-                    started_at: None,
-                    finished_at: None,
-                })
-                .await?;
-        }
-
-        Ok(())
+        self.runtime_architecture
+            .ingest_memory_evidence_from_source(
+                workspace_id,
+                source_text,
+                source_kind,
+                source_identity,
+                source_session_id,
+                source_task_id,
+                source_goal_id,
+                source_tool_call_id,
+                source_channel_id,
+                source_runtime_event_id,
+                score,
+            )
+            .await
     }
 
     pub async fn attempt_session_memory_write_for_test(

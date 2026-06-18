@@ -77,7 +77,10 @@ pub(crate) trait MemoryGoalLinkRecorder: Send + Sync {
         &self,
         goal_id: StewardshipGoalId,
         chunk_id: &MemoryEvidenceChunkId,
-    ) -> Result<()>;
+        source_description: String,
+        dedupe_key: String,
+        confidence: u8,
+    ) -> Result<GoalMemoryLinkSnapshot>;
 }
 
 #[async_trait]

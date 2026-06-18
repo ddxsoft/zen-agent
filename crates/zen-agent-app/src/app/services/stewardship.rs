@@ -234,6 +234,16 @@ impl StewardshipService {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<StewardshipGoalId>> {
+        Ok(self
+            .active_goal_for_session(session_id)
+            .await?
+            .map(|goal| goal.goal_id))
+    }
+
+    pub(crate) async fn active_goal_for_session(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<StewardshipGoal>> {
         let goals = self
             .deps
             .stewardship
@@ -249,7 +259,7 @@ impl StewardshipService {
                 .iter()
                 .any(|follow_up| &follow_up.session_id == session_id)
             {
-                return Ok(Some(goal.goal_id));
+                return Ok(Some(goal));
             }
         }
 
@@ -451,6 +461,21 @@ impl StewardshipService {
             .await?
             .map(build_stewardship_goal_snapshot)
             .transpose()
+    }
+
+    pub(crate) async fn list_goal_memory_links(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<GoalMemoryLinkSnapshot>> {
+        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
+        self.deps
+            .stewardship
+            .list_goal_memory_links(&goal_id, limit)
+            .await?
+            .into_iter()
+            .map(build_goal_memory_link_snapshot)
+            .collect()
     }
 
     pub(crate) async fn close_stewardship_goal(
@@ -1597,6 +1622,26 @@ impl StewardshipService {
         link.validate()?;
         build_goal_memory_link_snapshot(self.deps.stewardship.record_goal_memory_link(link).await?)
     }
+
+    pub(crate) async fn record_goal_memory_link(
+        &self,
+        goal_id: StewardshipGoalId,
+        kind: GoalMemoryLinkKind,
+        source_id: String,
+        source_description: String,
+        dedupe_key: String,
+        confidence: u8,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        self.record_goal_memory_link_idempotent(
+            goal_id,
+            kind,
+            source_id,
+            source_description,
+            dedupe_key,
+            confidence,
+        )
+        .await
+    }
 }
 
 fn autonomy_rank(level: &AutonomyLevel) -> u8 {
@@ -1631,20 +1676,22 @@ impl MemoryGoalLinkRecorder for StewardshipService {
         &self,
         goal_id: StewardshipGoalId,
         chunk_id: &MemoryEvidenceChunkId,
-    ) -> Result<()> {
+        source_description: String,
+        dedupe_key: String,
+        confidence: u8,
+    ) -> Result<GoalMemoryLinkSnapshot> {
         let link = GoalMemoryLink::new(
             Uuid::new_v4(),
             goal_id,
             GoalMemoryLinkKind::MemoryEvidenceChunk,
             chunk_id.0.clone(),
-            "Memory evidence chunk linked to stewardship goal".to_owned(),
-            format!("memory_evidence_chunk:{}", chunk_id.0),
-            80,
+            source_description,
+            dedupe_key,
+            confidence,
             OffsetDateTime::now_utc(),
         );
         link.validate()?;
-        self.deps.stewardship.record_goal_memory_link(link).await?;
-        Ok(())
+        build_goal_memory_link_snapshot(self.deps.stewardship.record_goal_memory_link(link).await?)
     }
 }
 

@@ -98,6 +98,51 @@ fn coordinator_does_not_import_store_ports() {
 }
 
 #[test]
+fn session_runtime_m3_domain_bodies_are_forwarders() {
+    let source = app_source("session_runtime.rs");
+    let impl_marker =
+        "impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\r\n    SessionRuntimeAppService";
+    let mut impl_sections = source.split(impl_marker).collect::<Vec<_>>();
+    if impl_sections.len() < 3 {
+        impl_sections = source
+            .split(
+                "impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    SessionRuntimeAppService",
+            )
+            .collect::<Vec<_>>();
+    }
+    let runtime_bodies = impl_sections
+        .get(2..)
+        .filter(|sections| !sections.is_empty())
+        .map(|sections| sections.join(impl_marker))
+        .or_else(|| {
+            source
+                .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> ExtensionsRuntimeFacade")
+                .nth(1)
+                .map(str::to_owned)
+        })
+        .expect("SessionRuntimeAppService public method impl bodies");
+    let runtime_bodies = runtime_bodies.as_str();
+
+    for forbidden in [
+        "memory_store.",
+        "learning_intent_store.",
+        "gateway_binding_store.",
+        "channel_store.",
+        "stewardship_store.",
+        "autonomy_store.",
+        "skill_package_state_store.",
+        "mcp_operator_store.",
+        "remote_registry_evidence_store.",
+        "remote_registry_review_store.",
+    ] {
+        assert!(
+            !runtime_bodies.contains(forbidden),
+            "session_runtime.rs M3 public/helper bodies must forward through bounded services or coordinator; found direct store access: {forbidden}"
+        );
+    }
+}
+
+#[test]
 fn core_services_do_not_reference_compatibility_runtime() {
     for file in [
         "app/services/session.rs",
@@ -4219,7 +4264,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("task".to_owned(), 7),
             ("tool".to_owned(), 15),
             ("prompt_execution".to_owned(), 0),
-            ("memory".to_owned(), 6),
+            ("memory".to_owned(), 7),
             ("prompt_context".to_owned(), 4),
             ("learning".to_owned(), 9),
             ("channel".to_owned(), 4),
