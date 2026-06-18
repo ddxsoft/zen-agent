@@ -101,10 +101,7 @@ where
         self.runtime.task()
     }
 
-    pub fn memory(
-        &self,
-    ) -> MemoryAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    pub fn memory(&self) -> MemoryAppService<'_> {
         self.runtime.memory()
     }
 

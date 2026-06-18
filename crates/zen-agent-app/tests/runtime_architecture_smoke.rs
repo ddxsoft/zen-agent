@@ -348,6 +348,28 @@ fn channel_app_service_uses_runtime_architecture_boundary() {
 }
 
 #[test]
+fn memory_app_service_does_not_carry_facade_generics() {
+    let adapter = app_source("session_runtime_adapter_impls.rs");
+    let app_runtime = app_source("app/runtime.rs");
+    let memory_service = app_source("memory/service.rs");
+
+    assert!(
+        adapter.contains("pub fn memory(&self) -> MemoryAppService<'_>"),
+        "SessionRuntimeAppService::memory must expose a bounded MemoryAppService"
+    );
+    assert!(
+        app_runtime.contains("pub fn memory(&self) -> MemoryAppService<'_>"),
+        "ZenAgentApp::memory must expose a bounded MemoryAppService"
+    );
+    assert!(
+        memory_service.contains("pub struct MemoryAppService<'a>")
+            && !memory_service.contains("PhantomData")
+            && !memory_service.contains("MemoryAppService<'a, S"),
+        "MemoryAppService must not carry facade generics or phantom ownership"
+    );
+}
+
+#[test]
 fn m4_dependency_direction_does_not_point_back_to_facade() {
     let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")

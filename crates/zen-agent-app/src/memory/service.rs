@@ -1,5 +1,3 @@
-use std::marker::PhantomData;
-
 use anyhow::Result;
 
 use crate::{
@@ -8,66 +6,13 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-pub struct MemoryAppService<
-    'a,
-    S,
-    E,
-    T,
-    TE,
-    TC,
-    AR,
-    BJ,
-    N,
-    P,
-    R,
-    X,
-    M,
-    Y,
-    Z,
-    Q,
-    K,
-    H,
-    I,
-    J,
-    L,
-    G,
-    U,
-> {
+pub struct MemoryAppService<'a> {
     service: &'a MemoryService,
-    _marker: PhantomData<(
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    )>,
 }
 
-impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    MemoryAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-{
+impl<'a> MemoryAppService<'a> {
     pub(crate) fn new(service: &'a MemoryService) -> Self {
-        Self {
-            service,
-            _marker: PhantomData,
-        }
+        Self { service }
     }
 
     pub async fn remember_user_memory(
