@@ -422,7 +422,7 @@ fn prompt_submit_executor_is_send_safe_for_service_entrypoints() {
 
 #[test]
 fn session_runtime_direct_core_store_access_is_limited_to_runtime_architecture_wiring() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let direct_core_store_accesses = runtime
         .lines()
         .filter_map(|line| {
@@ -457,7 +457,7 @@ fn session_runtime_direct_core_store_access_is_limited_to_runtime_architecture_w
 
 #[test]
 fn session_runtime_tool_call_listing_uses_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("pub async fn list_task_tool_calls")
         .nth(1)
@@ -477,7 +477,7 @@ fn session_runtime_tool_call_listing_uses_runtime_architecture() {
 
 #[test]
 fn session_runtime_get_session_uses_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("pub async fn get_session(&self, session_id: String)")
         .nth(1)
@@ -507,7 +507,7 @@ fn session_runtime_get_session_uses_runtime_architecture() {
 
 #[test]
 fn session_runtime_get_readiness_delegates_to_readiness_service() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("pub async fn get_readiness(&self, request: ReadinessRequest)")
         .nth(1)
@@ -548,7 +548,7 @@ fn session_runtime_get_readiness_delegates_to_readiness_service() {
 
 #[test]
 fn session_runtime_follow_up_session_lookup_uses_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("pub async fn create_follow_up(")
         .nth(1)
@@ -569,7 +569,7 @@ fn session_runtime_follow_up_session_lookup_uses_runtime_architecture() {
 
 #[test]
 fn session_runtime_schedule_intent_writes_use_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     for (method, next_method) in [
         ("create_schedule_intent", "list_schedule_intents"),
         ("activate_schedule_intent", "set_workspace_autonomy_level"),
@@ -621,7 +621,7 @@ fn scheduled_automation_uses_stewardship_service_and_narrow_handoff() {
         "StewardshipService must own scheduled automation selection and persistence"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let runtime_body = runtime
         .split("pub async fn execute_scheduled_automation_runs(")
         .nth(1)
@@ -651,7 +651,7 @@ fn scheduled_automation_uses_stewardship_service_and_narrow_handoff() {
 
 #[test]
 fn scoped_scheduled_actions_handoff_uses_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let impl_body = runtime
         .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    ScheduledAutomationHandoff")
         .nth(1)
@@ -685,7 +685,7 @@ fn scoped_scheduled_actions_handoff_uses_runtime_architecture() {
 
 #[test]
 fn scheduled_automation_approval_handoff_uses_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let impl_body = runtime
         .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    ScheduledAutomationHandoff")
         .nth(1)
@@ -713,7 +713,7 @@ fn scheduled_automation_approval_handoff_uses_runtime_architecture() {
 
 #[test]
 fn session_runtime_does_not_keep_legacy_scheduled_automation_helpers() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     for legacy_helper in [
         "pub(crate) async fn create_scheduled_automation_approval_request",
         "pub(crate) async fn execute_scoped_scheduled_channel_send",
@@ -750,7 +750,7 @@ fn follow_up_resume_is_owned_by_stewardship_service() {
         "StewardshipService must validate stewardship state before the draft handoff"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     for (method, next_method) in [
         (
             "manual_resume_follow_up",
@@ -792,7 +792,7 @@ fn trigger_evaluation_is_owned_by_stewardship_service() {
         );
     }
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let eval_body = runtime
         .split("pub async fn evaluate_follow_up_triggers(")
         .nth(1)
@@ -814,7 +814,7 @@ fn trigger_evaluation_is_owned_by_stewardship_service() {
 
 #[test]
 fn session_runtime_autonomy_methods_delegate_to_autonomy_service() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     for (method, next_method) in [
         (
             "set_workspace_autonomy_level",
@@ -881,7 +881,7 @@ fn session_runtime_autonomy_methods_delegate_to_autonomy_service() {
 
 #[test]
 fn session_runtime_goal_task_link_uses_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("pub async fn link_task_to_goal_memory(")
         .nth(1)
@@ -905,7 +905,7 @@ fn session_runtime_goal_task_link_uses_runtime_architecture() {
 
 #[test]
 fn session_runtime_gateway_prompt_session_lookup_uses_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("pub async fn submit_gateway_prompt(")
         .nth(1)
@@ -929,7 +929,7 @@ fn session_runtime_gateway_prompt_session_lookup_uses_runtime_architecture() {
 
 #[test]
 fn session_runtime_channel_ingress_session_lookup_uses_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("pub async fn submit_channel_ingress(")
         .nth(1)
@@ -953,7 +953,7 @@ fn session_runtime_channel_ingress_session_lookup_uses_runtime_architecture() {
 
 #[test]
 fn session_runtime_model_tool_call_refreshes_task_events_through_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("async fn execute_model_requested_tool_call(")
         .nth(1)
@@ -975,7 +975,7 @@ fn session_runtime_model_tool_call_refreshes_task_events_through_runtime_archite
 
 #[test]
 fn session_runtime_remember_session_memory_delegates_to_memory_service() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("pub async fn remember_session_memory(")
         .nth(1)
@@ -1003,7 +1003,7 @@ fn session_runtime_remember_session_memory_delegates_to_memory_service() {
 
 #[test]
 fn session_runtime_list_memory_evidence_for_session_delegates_to_memory_service() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("pub async fn list_memory_evidence_for_session(")
         .nth(1)
@@ -1029,7 +1029,7 @@ fn session_runtime_list_memory_evidence_for_session_delegates_to_memory_service(
 
 #[test]
 fn session_runtime_ingest_memory_evidence_for_test_delegates_to_memory_service() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("pub async fn ingest_memory_evidence_for_test(")
         .nth(1)
@@ -1053,7 +1053,7 @@ fn session_runtime_ingest_memory_evidence_for_test_delegates_to_memory_service()
 
 #[test]
 fn session_runtime_attempt_session_memory_write_delegates_to_memory_service() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("pub async fn attempt_session_memory_write_for_test(")
         .nth(1)
@@ -1079,7 +1079,7 @@ fn session_runtime_attempt_session_memory_write_delegates_to_memory_service() {
 
 #[test]
 fn session_runtime_session_budget_usage_uses_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("pub async fn get_session_budget_usage(")
         .nth(1)
@@ -1100,7 +1100,7 @@ fn session_runtime_session_budget_usage_uses_runtime_architecture() {
 
 #[test]
 fn session_runtime_profile_learning_route_uses_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("async fn route_profile_learning_intent(")
         .nth(1)
@@ -1124,7 +1124,7 @@ fn session_runtime_profile_learning_route_uses_runtime_architecture() {
 
 #[test]
 fn session_runtime_inline_task_event_loader_uses_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("async fn load_inline_task_events(")
         .nth(1)
@@ -1148,7 +1148,7 @@ fn session_runtime_inline_task_event_loader_uses_runtime_architecture() {
 
 #[test]
 fn session_runtime_approved_tool_task_events_use_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("async fn list_approved_tool_task_events(")
         .nth(1)
@@ -1172,7 +1172,7 @@ fn session_runtime_approved_tool_task_events_use_runtime_architecture() {
 
 #[test]
 fn session_runtime_prepare_submit_session_uses_runtime_architecture() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("async fn prepare_submit_session(")
         .nth(1)
@@ -1259,7 +1259,7 @@ fn prompt_context_service_owns_read_only_profile_memory_sources() {
 
 #[test]
 fn prompt_context_snapshot_uses_runtime_prompt_context_sources() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         runtime.contains("runtime_architecture") && runtime.contains(".load_prompt_context"),
         "prompt context snapshot construction must load sources through RuntimeArchitecture"
@@ -1312,7 +1312,7 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         "session workflow module must register prompt_execution"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         runtime.contains("prompt_execution::"),
         "compatibility runtime must delegate prompt execution behavior to workflow module"
@@ -1743,7 +1743,7 @@ fn approved_tool_continuation_is_owned_by_tool_runtime_contract() {
         "approved continuation input must be a shared core DTO"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime.contains("async fn execute_allowed_tool_request"),
         "compatibility runtime must not retain approved tool execution implementation"
@@ -1929,7 +1929,7 @@ fn prompt_execution_engine_owns_recommended_tool_transition_application() {
         "PromptExecutionEngine must delegate terminal task side effects through the submit executor"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         runtime.contains("async fn apply_recommended_tool_transition")
             && runtime.contains(".apply_recommended_task_transition("),
@@ -2010,7 +2010,7 @@ fn coordinator_submit_flow_is_routed_through_prompt_execution_engine() {
         "RuntimeArchitecture must route public submit calls through RuntimeCoordinator"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let public_submit_body = runtime
         .split("pub async fn submit_prompt(")
         .nth(1)
@@ -2075,7 +2075,7 @@ fn prompt_execution_engine_owns_submit_session_preparation() {
         "PromptSubmitExecutor must expose typed session preparation hooks"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime.contains("async fn legacy_execute_submit_with_skills"),
         "legacy skill-aware submit hook must be deleted after engine owns session preparation"
@@ -2169,7 +2169,7 @@ fn prompt_execution_engine_owns_public_prepared_submit_orchestration() {
         "PromptSubmitExecutor must expose context-load and branch continuation hooks"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime.contains("async fn legacy_execute_prepared_submit"),
         "runtime must not keep the old broad prepared-submit compatibility hook"
@@ -2189,7 +2189,7 @@ fn prompt_execution_engine_owns_prepared_submit_branch_selection() {
         "PromptExecutionEngine must own prepared submit branch selection"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime.contains("async fn execute_prepared_task_submit")
             && !runtime.contains("async fn execute_model_prompt_branch"),
@@ -2200,7 +2200,7 @@ fn prompt_execution_engine_owns_prepared_submit_branch_selection() {
 #[test]
 fn prompt_submit_executor_no_longer_exposes_prepared_task_submit_bridge() {
     let contracts = app_source("app/contracts.rs");
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
 
     assert!(
         !contracts.contains("execute_prepared_task_submit"),
@@ -2215,7 +2215,7 @@ fn prompt_submit_executor_no_longer_exposes_prepared_task_submit_bridge() {
 #[test]
 fn prompt_execution_engine_no_longer_delegates_branch_selection_to_runtime() {
     let contracts = app_source("app/contracts.rs");
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let engine = app_source("app/services/prompt_execution.rs");
 
     assert!(
@@ -2238,7 +2238,7 @@ fn prompt_execution_engine_no_longer_delegates_branch_selection_to_runtime() {
 #[test]
 fn prompt_submit_executor_no_longer_exposes_background_branch_bridge() {
     let contracts = app_source("app/contracts.rs");
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let engine = app_source("app/services/prompt_execution.rs");
 
     assert!(
@@ -2259,7 +2259,7 @@ fn prompt_submit_executor_no_longer_exposes_background_branch_bridge() {
 #[test]
 fn prompt_submit_executor_no_longer_exposes_tool_branch_bridge() {
     let contracts = app_source("app/contracts.rs");
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let engine = app_source("app/services/prompt_execution.rs");
 
     assert!(
@@ -2279,7 +2279,7 @@ fn prompt_submit_executor_no_longer_exposes_tool_branch_bridge() {
 #[test]
 fn prompt_submit_executor_no_longer_exposes_approval_or_retired_tool_branch_bridges() {
     let contracts = app_source("app/contracts.rs");
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let engine = app_source("app/services/prompt_execution.rs");
 
     for forbidden in ["fail_retired_tool_alias", "execute_approval_prompt_branch"] {
@@ -2303,7 +2303,7 @@ fn prompt_submit_executor_no_longer_exposes_approval_or_retired_tool_branch_brid
 
 #[test]
 fn retired_tool_alias_rejection_uses_task_transition_input() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("async fn reject_retired_tool_alias")
         .nth(1)
@@ -2325,7 +2325,7 @@ fn retired_tool_alias_rejection_uses_task_transition_input() {
 
 #[test]
 fn request_prompt_approval_uses_prepared_approval_request() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("async fn request_prompt_approval")
         .nth(1)
@@ -2346,7 +2346,7 @@ fn request_prompt_approval_uses_prepared_approval_request() {
 
 #[test]
 fn approval_prompt_helper_uses_narrow_command_name() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime.contains("async fn execute_approval_prompt"),
         "session_runtime must not keep the old approval prompt execution helper name"
@@ -2360,7 +2360,7 @@ fn approval_prompt_helper_uses_narrow_command_name() {
 
 #[test]
 fn prepared_approval_prompt_uses_task_event_loader() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let body = runtime
         .split("async fn execute_prepared_approval_prompt")
         .nth(1)
@@ -2380,7 +2380,7 @@ fn prepared_approval_prompt_uses_task_event_loader() {
 
 #[test]
 fn session_runtime_does_not_keep_dead_prepared_submit_helpers() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     for forbidden in [
         "#[allow(dead_code)]\r\n    async fn execute_model_prompt_remainder",
         "#[allow(dead_code)]\n    async fn execute_model_prompt_remainder",
@@ -2397,7 +2397,7 @@ fn session_runtime_does_not_keep_dead_prepared_submit_helpers() {
 #[test]
 fn prompt_submit_executor_no_longer_exposes_model_prompt_branch_bridge() {
     let contracts = app_source("app/contracts.rs");
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let engine = app_source("app/services/prompt_execution.rs");
 
     assert!(
@@ -2433,7 +2433,7 @@ fn prompt_execution_engine_owns_model_prompt_orchestration() {
         "PromptSubmitExecutor must expose narrow model prompt hooks"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime.contains("async fn execute_model_prompt_remainder")
             && !runtime.contains("async fn execute_model_prompt_branch"),
@@ -2443,7 +2443,7 @@ fn prompt_execution_engine_owns_model_prompt_orchestration() {
 
 #[test]
 fn session_runtime_inline_submit_adapter_is_not_legacy_named() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime.contains("prepare_legacy_inline_submit"),
         "inline submit compatibility adapter must not retain legacy naming"
@@ -2456,7 +2456,7 @@ fn session_runtime_inline_submit_adapter_is_not_legacy_named() {
 
 #[test]
 fn session_runtime_model_call_start_adapter_is_not_legacy_named() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime.contains("prepare_legacy_model_call_start"),
         "model call start compatibility adapter must not retain legacy naming"
@@ -2476,7 +2476,7 @@ fn prompt_execution_engine_owns_model_turn_loop_entrypoint() {
         "PromptExecutionEngine must expose and call the model turn loop entrypoint"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime
             .contains("async fn execute_model_turn_loop(\r\n        &self,\r\n        session:")
@@ -2499,7 +2499,7 @@ fn prompt_submit_executor_no_longer_exposes_model_turn_loop_hook() {
         "PromptSubmitExecutor must not expose the model loop as a compatibility hook"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let prompt_submit_impl = runtime
         .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> PromptSubmitExecutor")
         .nth(1)
@@ -2513,7 +2513,7 @@ fn prompt_submit_executor_no_longer_exposes_model_turn_loop_hook() {
 
 #[test]
 fn session_runtime_no_longer_retains_legacy_model_turn_loop_helper() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime.contains("legacy_execute_model_turn_loop"),
         "SessionRuntimeAppService must not retain a legacy model turn loop helper"
@@ -2569,7 +2569,7 @@ fn prompt_execution_engine_owns_model_call_start_and_tool_visibility_gate() {
 
 #[test]
 fn model_call_start_runtime_adapter_delegates_to_service() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let services_mod = app_source("app/services/mod.rs");
     let model_call_start_service = app_source("app/services/model_call_start.rs");
 
@@ -2681,7 +2681,7 @@ fn model_call_start_runtime_adapter_delegates_to_service() {
 
 #[test]
 fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let services_mod = app_source("app/services/mod.rs");
     let retry_service = app_source("app/services/model_completion_retry.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -2819,7 +2819,7 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
 
 #[test]
 fn legacy_chat_model_request_delegates_streaming_state_machine() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let services_mod = app_source("app/services/mod.rs");
     let chat_request_service = app_source("app/services/model_chat_request.rs");
 
@@ -2930,7 +2930,7 @@ fn legacy_chat_model_request_delegates_streaming_state_machine() {
 
 #[test]
 fn model_turn_loop_state_machine_is_owned_by_service() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let services_mod = app_source("app/services/mod.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
 
@@ -3001,7 +3001,7 @@ fn model_turn_loop_state_machine_is_owned_by_service() {
 
 #[test]
 fn legacy_model_turn_loop_delegates_repeated_context_signal() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let services_mod = app_source("app/services/mod.rs");
     let model_loop_context_service = app_source("app/services/model_loop_context.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -3142,7 +3142,7 @@ fn prompt_execution_engine_owns_initial_model_completion_attempt_orchestration()
         "PromptSubmitExecutor must not expose the old whole model-completion hook"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime.contains("async fn execute_model_completion("),
         "session_runtime must not keep the old whole model-completion hook"
@@ -3151,7 +3151,7 @@ fn prompt_execution_engine_owns_initial_model_completion_attempt_orchestration()
 
 #[test]
 fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let services_mod = app_source("app/services/mod.rs");
     let assistant_completion_service = app_source("app/services/model_assistant_completion.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -3291,7 +3291,7 @@ fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
 
 #[test]
 fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let services_mod = app_source("app/services/mod.rs");
     let model_tool_call_service = app_source("app/services/model_tool_call.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -3461,7 +3461,7 @@ fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
 
 #[test]
 fn legacy_model_turn_loop_delegates_loop_exhaustion_failure() {
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let services_mod = app_source("app/services/mod.rs");
     let model_loop_control_service = app_source("app/services/model_loop_control.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -3651,7 +3651,7 @@ fn approval_response_resolution_is_owned_by_task_service() {
         "TaskService must return a narrow approval response resolution DTO"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         runtime.contains("resolve_approval_response"),
         "compatibility runtime must use TaskService for approval response state changes"
@@ -3674,7 +3674,7 @@ fn approval_response_completion_without_tool_continuation_is_owned_by_task_servi
         "TaskService must own denied approval assistant completion"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime.contains("stub-approval-approved"),
         "compatibility runtime must not own approved non-tool approval completion"
@@ -3697,7 +3697,7 @@ fn approved_tool_continuation_task_preparation_is_owned_by_task_service() {
         "TaskService must return a narrow approved tool continuation preparation DTO"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     assert!(
         !runtime.contains("\"approval granted\""),
         "compatibility runtime must not own approved tool continuation planned transition"
@@ -3849,7 +3849,7 @@ fn task_approval_with_options_is_orchestrated_before_continuation_bridge() {
 #[test]
 fn approved_tool_continuation_bridge_uses_target_service_entrypoint() {
     let task_source = app_source("task/service.rs");
-    let runtime_source = app_source("session_runtime.rs");
+    let runtime_source = runtime_impl_source();
     let approved_tool_service = app_source("app/services/approved_tool_continuation.rs");
 
     assert!(
@@ -3884,7 +3884,7 @@ fn approved_tool_continuation_bridge_uses_target_service_entrypoint() {
 
 #[test]
 fn approved_tool_continuation_service_owns_remaining_model_loop_continuation() {
-    let runtime_source = app_source("session_runtime.rs");
+    let runtime_source = runtime_impl_source();
     let approved_tool_service = app_source("app/services/approved_tool_continuation.rs");
     let continuation_start = runtime_source
         .find("pub(crate) async fn continue_approved_tool_response")
@@ -3928,7 +3928,7 @@ fn approved_tool_continuation_service_owns_remaining_model_loop_continuation() {
 
 #[test]
 fn approved_tool_continuation_delegates_stub_tool_completion_to_assistant_service() {
-    let runtime_source = app_source("session_runtime.rs");
+    let runtime_source = runtime_impl_source();
     let assistant_completion_service = app_source("app/services/model_assistant_completion.rs");
     let approved_tool_service = app_source("app/services/approved_tool_continuation.rs");
     let continuation_start = runtime_source
@@ -3961,7 +3961,7 @@ fn approved_tool_continuation_delegates_stub_tool_completion_to_assistant_servic
 
 #[test]
 fn approved_tool_continuation_delegates_model_loop_replay_preparation_to_service() {
-    let runtime_source = app_source("session_runtime.rs");
+    let runtime_source = runtime_impl_source();
     let services_mod = app_source("app/services/mod.rs");
     let approved_tool_service = app_source("app/services/approved_tool_continuation.rs");
     let continuation_start = runtime_source
@@ -4019,7 +4019,7 @@ fn core_runtime_dtos_do_not_reference_store_ports_or_runtime_container() {
 #[ignore = "enabled after M2 coordinator switch removes legacy core method bodies"]
 #[test]
 fn legacy_core_runtime_method_bodies_are_removed_after_m2() {
-    let source = app_source("session_runtime.rs");
+    let source = runtime_impl_source();
     for needle in [
         "async fn submit_prompt_for_session",
         "async fn transition_task",
@@ -4033,7 +4033,7 @@ fn legacy_core_runtime_method_bodies_are_removed_after_m2() {
 
 #[test]
 fn background_prompt_registration_runtime_method_is_only_an_architecture_adapter() {
-    let source = app_source("session_runtime.rs");
+    let source = runtime_impl_source();
     let body = source
         .split("async fn register_background_prompt")
         .nth(1)
@@ -4061,7 +4061,7 @@ fn background_prompt_registration_runtime_method_is_only_an_architecture_adapter
 
 #[test]
 fn task_transition_runtime_method_delegates_state_change_to_architecture() {
-    let source = app_source("session_runtime.rs");
+    let source = runtime_impl_source();
     let body = source
         .split("async fn transition_task(")
         .nth(1)
@@ -4093,7 +4093,7 @@ fn task_transition_runtime_method_delegates_state_change_to_architecture() {
 
 #[test]
 fn submit_prompt_for_session_is_only_a_prepared_submit_adapter() {
-    let source = app_source("session_runtime.rs");
+    let source = runtime_impl_source();
     let body = source
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -4153,7 +4153,7 @@ fn submit_prompt_for_session_delegates_prompt_task_planning() {
 
 #[test]
 fn submit_prompt_for_session_delegates_gateway_channel_evidence_recording() {
-    let source = app_source("session_runtime.rs");
+    let source = runtime_impl_source();
     let body = source
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -4221,7 +4221,7 @@ fn submit_prompt_for_session_delegates_user_prompt_event_recording() {
         );
     }
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let helper = runtime
         .split("async fn record_submit_user_prompt")
         .nth(1)
@@ -4253,7 +4253,7 @@ fn submit_executor_no_longer_exposes_user_prompt_side_effect_hook() {
         "PromptSubmitExecutor should not expose a separate user-prompt side-effect hook after record_submit_user_prompt owns the event and hook observation"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let prompt_submit_impl = runtime
         .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> PromptSubmitExecutor")
         .nth(1)
@@ -4278,7 +4278,7 @@ fn submit_executor_no_longer_exposes_lifecycle_skill_side_effect_hook() {
         "PromptSubmitExecutor should not expose a separate lifecycle skill side-effect hook after record_submit_skill_context owns skill context recording"
     );
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let prompt_submit_impl = runtime
         .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> PromptSubmitExecutor")
         .nth(1)
@@ -4317,7 +4317,7 @@ fn submit_prompt_for_session_delegates_prompt_guard_orchestration() {
         );
     }
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let helper = runtime
         .split("async fn evaluate_prepared_submit_guard")
         .nth(1)
@@ -4364,7 +4364,7 @@ fn submit_prompt_for_session_delegates_skill_context_recording() {
         );
     }
 
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     let helper = runtime
         .split("async fn record_submit_skill_context")
         .nth(1)
@@ -4387,7 +4387,7 @@ fn submit_prompt_for_session_delegates_skill_context_recording() {
 
 #[test]
 fn migrated_core_runtime_method_bodies_are_removed_after_m2() {
-    let source = app_source("session_runtime.rs");
+    let source = runtime_impl_source();
     for needle in [
         "async fn execute_model_turn_loop",
         "async fn execute_registered_tool_request",
@@ -5931,7 +5931,7 @@ fn mcp_resource_read_compatibility_delegates_to_extension_service() {
 
 #[test]
 fn session_runtime_delegates_mcp_resource_read_for_test() {
-    let source = app_source("session_runtime.rs");
+    let source = runtime_impl_source();
     let body = source
         .split("pub async fn read_mcp_resource_for_test(")
         .nth(1)
@@ -6094,7 +6094,7 @@ fn m3_operator_services_use_reader_contracts() {
             "ReadinessService must own operator readiness assembly: {expected}"
         );
     }
-    let runtime = app_source("session_runtime.rs");
+    let runtime = runtime_impl_source();
     for expected in [
         "build_basic_readiness_snapshot",
         "build_provider_readiness_check",
@@ -7101,5 +7101,14 @@ use std::{fs, path::PathBuf};
 
 fn app_source(relative: &str) -> String {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
-    fs::read_to_string(root.join(relative)).expect("app source should be readable")
+    fs::read_to_string(root.join(relative))
+        .expect("app source should be readable")
+        .replace("\r\n", "\n")
+}
+
+fn runtime_impl_source() -> String {
+    let mut source = app_source("session_runtime.rs");
+    source.push('\n');
+    source.push_str(&app_source("session_runtime_hot_path.rs"));
+    source
 }
