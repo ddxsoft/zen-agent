@@ -201,6 +201,23 @@ fn session_runtime_contains_no_business_implementation_after_m4() {
 }
 
 #[test]
+fn m4_has_no_session_runtime_staging_impl_files_after_closure() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    for file in [
+        "session_runtime_support.rs",
+        "session_runtime_domain_impls.rs",
+        "session_runtime_adapter_impls.rs",
+        "session_runtime_helpers.rs",
+        "session_runtime_hot_path.rs",
+    ] {
+        assert!(
+            !root.join(file).exists(),
+            "{file} is a temporary M4 staging file; move its code to true owner modules before closure"
+        );
+    }
+}
+
+#[test]
 fn m4_dependency_direction_does_not_point_back_to_facade() {
     let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")
@@ -222,6 +239,11 @@ fn m4_dependency_direction_does_not_point_back_to_facade() {
     }
 
     for relative in [
+        "session_runtime_support.rs",
+        "session_runtime_domain_impls.rs",
+        "session_runtime_adapter_impls.rs",
+        "session_runtime_helpers.rs",
+        "session_runtime_hot_path.rs",
         "memory/service.rs",
         "learning/service.rs",
         "channel/service.rs",
