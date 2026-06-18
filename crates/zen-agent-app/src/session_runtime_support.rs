@@ -79,7 +79,7 @@ pub use crate::session::snapshot::{
     SessionRuntimeSnapshot, SessionTranscriptSnapshot,
 };
 use crate::session::workflow::prompt_execution::PromptExecutionWorkflow;
-use crate::stewardship::service::{StewardshipAppService, StewardshipRuntimeFacade};
+use crate::stewardship::service::StewardshipAppService;
 pub use crate::task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
 use crate::task::service::{ApprovedToolContinuationRunner, TaskAppService, TaskTerminalObserver};
 pub use crate::task::snapshot::{

@@ -122,33 +122,7 @@ where
         self.runtime.channel()
     }
 
-    pub fn stewardship(
-        &self,
-    ) -> StewardshipAppService<
-        '_,
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    > {
+    pub fn stewardship(&self) -> StewardshipAppService<'_> {
         self.runtime.stewardship()
     }
 

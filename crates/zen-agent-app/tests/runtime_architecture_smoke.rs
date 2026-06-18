@@ -268,6 +268,32 @@ fn session_app_facade_uses_runtime_architecture_as_runtime_port() {
 }
 
 #[test]
+fn stewardship_app_service_uses_runtime_architecture_boundary() {
+    let adapter = app_source("session_runtime_adapter_impls.rs");
+    let stewardship_service = app_source("stewardship/service.rs");
+    let composition = app_source("app/composition.rs");
+
+    assert!(
+        !adapter.contains("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> StewardshipRuntimeFacade"),
+        "StewardshipRuntimeFacade must not be implemented for the compatibility facade"
+    );
+    assert!(
+        adapter.contains("pub fn stewardship(&self) -> StewardshipAppService<'_>")
+            && adapter.contains("StewardshipAppService::new(self.runtime_architecture_ref(), self, self)"),
+        "SessionRuntimeAppService::stewardship must construct the app service from RuntimeArchitecture"
+    );
+    assert!(
+        stewardship_service.contains("runtime: &'a dyn StewardshipRuntimeBoundary")
+            && !stewardship_service.contains("SessionRuntimeAppService"),
+        "StewardshipAppService must depend on a bounded runtime boundary, not the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl StewardshipRuntimeBoundary for RuntimeArchitecture"),
+        "RuntimeArchitecture must adapt the bounded stewardship app runtime boundary"
+    );
+}
+
+#[test]
 fn m4_dependency_direction_does_not_point_back_to_facade() {
     let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")
