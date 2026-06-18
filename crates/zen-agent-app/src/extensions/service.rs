@@ -18,7 +18,7 @@ use crate::{
 };
 
 #[async_trait]
-pub(crate) trait ExtensionsRuntimeFacade: Send + Sync {
+pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
     async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot>;
     async fn refresh_remote_registry(
         &self,
@@ -119,66 +119,13 @@ pub(crate) trait ExtensionsRuntimeFacade: Send + Sync {
 }
 
 #[derive(Clone, Copy)]
-pub struct ExtensionsAppService<
-    'a,
-    S,
-    E,
-    T,
-    TE,
-    TC,
-    AR,
-    BJ,
-    N,
-    P,
-    R,
-    X,
-    M,
-    Y,
-    Z,
-    Q,
-    K,
-    H,
-    I,
-    J,
-    L,
-    G,
-    U,
-> {
-    runtime: &'a dyn ExtensionsRuntimeFacade,
-    _marker: std::marker::PhantomData<(
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    )>,
+pub struct ExtensionsAppService<'a> {
+    runtime: &'a dyn ExtensionsRuntimeBoundary,
 }
 
-impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    ExtensionsAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-{
-    pub(crate) fn new(runtime: &'a dyn ExtensionsRuntimeFacade) -> Self {
-        Self {
-            runtime,
-            _marker: std::marker::PhantomData,
-        }
+impl<'a> ExtensionsAppService<'a> {
+    pub(crate) fn new(runtime: &'a dyn ExtensionsRuntimeBoundary) -> Self {
+        Self { runtime }
     }
 
     pub async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {

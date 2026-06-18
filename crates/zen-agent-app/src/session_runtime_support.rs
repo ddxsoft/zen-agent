@@ -8,8 +8,7 @@ use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantTurnCompletedPayload,
     AutonomyActionKind, AutonomyLevel, ChatCompletionRequest, ChatCompletionResult,
-    CompressionLayer, DelegationScope, ExecutableSourceLifecycleEvidence,
-    ExecutableSourceLifecycleSnapshot, ExperienceRecord, ExperienceRecordId, FeishuChannelConfig,
+    CompressionLayer, DelegationScope, ExperienceRecord, ExperienceRecordId, FeishuChannelConfig,
     FollowUpTask, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
     LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
     LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
@@ -50,15 +49,8 @@ pub use crate::app::core_types::{ProviderCostEstimate, ProviderCostEstimateReque
 use crate::autonomy::service::AutonomyAppService;
 pub use crate::channel::api::GatewaySubmitPromptResult;
 use crate::channel::service::{ChannelAppService, ChannelRuntimeFacade};
-use crate::extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;
-use crate::extensions::service::{ExtensionsAppService, ExtensionsRuntimeFacade};
-pub use crate::extensions::snapshot::{
-    ExtensionsCatalogSnapshot, RemoteCatalogEntryOperatorSnapshot,
-    RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
-    RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
-    SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
-    SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
-};
+use crate::extensions::service::ExtensionsAppService;
+pub use crate::extensions::snapshot::ExtensionsCatalogSnapshot;
 use crate::learning::service::LearningAppService;
 pub use crate::learning::snapshot::{
     ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
@@ -67,7 +59,6 @@ pub use crate::learning::snapshot::{
 };
 use crate::memory::service::MemoryAppService;
 pub use crate::memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
-pub use crate::readiness::snapshot::ReadinessCheckSnapshot;
 pub use crate::session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult};
 use crate::session::context_service::{
     build_prompt_context_snapshot as build_prompt_context_snapshot_from_parts,

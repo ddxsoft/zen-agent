@@ -294,6 +294,32 @@ fn stewardship_app_service_uses_runtime_architecture_boundary() {
 }
 
 #[test]
+fn extensions_app_service_uses_runtime_architecture_boundary() {
+    let adapter = app_source("session_runtime_adapter_impls.rs");
+    let extensions_service = app_source("extensions/service.rs");
+    let composition = app_source("app/composition.rs");
+
+    assert!(
+        !adapter.contains("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> ExtensionsRuntimeFacade"),
+        "ExtensionsRuntimeFacade must not be implemented for the compatibility facade"
+    );
+    assert!(
+        adapter.contains("pub fn extensions(&self) -> ExtensionsAppService<'_>")
+            && adapter.contains("ExtensionsAppService::new(self.runtime_architecture_ref())"),
+        "SessionRuntimeAppService::extensions must construct the app service from RuntimeArchitecture"
+    );
+    assert!(
+        extensions_service.contains("runtime: &'a dyn ExtensionsRuntimeBoundary")
+            && !extensions_service.contains("SessionRuntimeAppService"),
+        "ExtensionsAppService must depend on a bounded runtime boundary, not the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl ExtensionsRuntimeBoundary for RuntimeArchitecture"),
+        "RuntimeArchitecture must adapt the bounded extensions app runtime boundary"
+    );
+}
+
+#[test]
 fn m4_dependency_direction_does_not_point_back_to_facade() {
     let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")

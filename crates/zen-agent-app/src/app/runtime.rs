@@ -133,33 +133,7 @@ where
         self.runtime.autonomy()
     }
 
-    pub fn extensions(
-        &self,
-    ) -> ExtensionsAppService<
-        '_,
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    > {
+    pub fn extensions(&self) -> ExtensionsAppService<'_> {
         self.runtime.extensions()
     }
 
