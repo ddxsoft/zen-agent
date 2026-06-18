@@ -143,6 +143,147 @@ fn session_runtime_m3_domain_bodies_are_forwarders() {
 }
 
 #[test]
+fn session_runtime_is_small_compatibility_facade_after_m4() {
+    let source = app_source("session_runtime.rs");
+    let line_count = source.lines().count();
+
+    assert!(
+        line_count <= 500,
+        "session_runtime.rs should be a small M4 compatibility facade with <= 500 lines, found {line_count}"
+    );
+    assert!(
+        source.contains("pub struct SessionRuntimeAppService"),
+        "compatibility facade should keep SessionRuntimeAppService as the public entrypoint"
+    );
+    assert!(
+        source.contains("RuntimeArchitecture"),
+        "compatibility facade should delegate through RuntimeArchitecture"
+    );
+}
+
+#[test]
+fn session_runtime_contains_no_business_implementation_after_m4() {
+    let source = app_source("session_runtime.rs");
+    let forbidden_tokens = [
+        "append_event(",
+        "append_runtime_event(",
+        "RuntimeEventRecord {",
+        "TaskEventRecord {",
+        "ChatCompletionRequest",
+        "execute_model",
+        "build_prompt_context_snapshot_from_parts",
+        "build_experience_record_from_terminal_task",
+        "derive_profile_fact_update",
+        "derive_skill_candidate_update",
+        "serde_json::json!",
+        "PromptExecutionWorkflow::",
+        ".create_memory(",
+        ".create_task(",
+        ".upsert_",
+        ".record_",
+        ".list_session_events(",
+    ];
+
+    for token in forbidden_tokens {
+        assert!(
+            !source.contains(token),
+            "session_runtime.rs M4 compatibility facade still contains business implementation token: {token}"
+        );
+    }
+}
+
+#[test]
+fn m4_dependency_direction_does_not_point_back_to_facade() {
+    let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("app")
+        .join("services");
+
+    for entry in fs::read_dir(&services_root).expect("app services directory should be readable") {
+        let path = entry.expect("app service entry should be readable").path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
+            continue;
+        }
+
+        let source = fs::read_to_string(&path).expect("app service source should be readable");
+        assert!(
+            !source.contains("SessionRuntimeAppService"),
+            "{} must not depend on the compatibility facade",
+            path.display()
+        );
+    }
+
+    for relative in [
+        "memory/service.rs",
+        "learning/service.rs",
+        "channel/service.rs",
+        "stewardship/service.rs",
+        "autonomy/service.rs",
+        "extensions/service.rs",
+        "readiness/service.rs",
+        "session/service.rs",
+        "task/service.rs",
+    ] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join(relative);
+        if !path.exists() {
+            continue;
+        }
+
+        let source = fs::read_to_string(&path).expect("app source should be readable");
+        if source.contains("SessionRuntimeAppService") {
+            assert!(
+                source.contains("compatibility facade")
+                    || source.contains("Compatibility facade"),
+                "{relative} may reference SessionRuntimeAppService only when explicitly documented as a public compatibility facade"
+            );
+            assert!(
+                !source.contains(".runtime") && !source.contains("SessionRuntimeAppService::"),
+                "{relative} must not call back into the full compatibility runtime"
+            );
+        }
+    }
+
+    let coordinator = app_source("app/coordinator.rs");
+    for token in ["StorePort", "zen_agent_ports", "_store"] {
+        assert!(
+            !coordinator.contains(token),
+            "app/coordinator.rs must not depend on store port token: {token}"
+        );
+    }
+
+    let prompt_execution = app_source("app/services/prompt_execution.rs");
+    for token in ["StorePort", "zen_agent_ports"] {
+        assert!(
+            !prompt_execution.contains(token),
+            "app/services/prompt_execution.rs must not depend on store port token: {token}"
+        );
+    }
+}
+
+#[test]
+fn compatibility_facade_documents_no_new_business_logic() {
+    let source = app_source("session_runtime.rs");
+    let header = source.lines().take(60).collect::<Vec<_>>().join("\n");
+
+    assert!(
+        header.contains("compatibility facade"),
+        "session_runtime.rs module header should document that it is a compatibility facade"
+    );
+    assert!(
+        header.contains("Do not add business logic"),
+        "session_runtime.rs module header should explicitly say: Do not add business logic"
+    );
+    assert!(
+        header.contains("RuntimeArchitecture")
+            || header.contains("bounded app services")
+            || header.contains("bounded application services"),
+        "session_runtime.rs module header should point new behavior to RuntimeArchitecture or bounded app services"
+    );
+}
+
+#[test]
 fn core_services_do_not_reference_compatibility_runtime() {
     for file in [
         "app/services/session.rs",
