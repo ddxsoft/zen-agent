@@ -99,7 +99,7 @@ fn coordinator_does_not_import_store_ports() {
 
 #[test]
 fn session_runtime_m3_domain_bodies_are_forwarders() {
-    let source = app_source("session_runtime.rs");
+    let source = runtime_impl_source();
     let impl_marker =
         "impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\r\n    SessionRuntimeAppService";
     let mut impl_sections = source.split(impl_marker).collect::<Vec<_>>();
@@ -6543,12 +6543,9 @@ fn m3_operator_services_use_reader_contracts() {
         .split("async fn inspect_aggregated_diagnostics_for_session(")
         .nth(1)
         .and_then(|tail| {
-            tail.split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\r\n    SessionDiagnosticsReader")
+            tail.split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> SessionDiagnosticsReader")
                 .next()
-                .or_else(|| {
-                    tail.split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    SessionDiagnosticsReader")
-                        .next()
-                })
+                .or_else(|| tail.split("async fn get_experience_record_for_task(").next())
         })
         .expect("SessionRuntimeAppService AggregatedDiagnosticsReader session compatibility body");
     let diagnostics_aggregated_session = diagnostics
@@ -7108,6 +7105,14 @@ fn app_source(relative: &str) -> String {
 
 fn runtime_impl_source() -> String {
     let mut source = app_source("session_runtime.rs");
+    source.push('\n');
+    source.push_str(&app_source("session_runtime_support.rs"));
+    source.push('\n');
+    source.push_str(&app_source("session_runtime_adapter_impls.rs"));
+    source.push('\n');
+    source.push_str(&app_source("session_runtime_domain_impls.rs"));
+    source.push('\n');
+    source.push_str(&app_source("session_runtime_helpers.rs"));
     source.push('\n');
     source.push_str(&app_source("session_runtime_hot_path.rs"));
     source
