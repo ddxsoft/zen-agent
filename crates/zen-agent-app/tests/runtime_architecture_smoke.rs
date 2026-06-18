@@ -392,6 +392,28 @@ fn autonomy_app_service_does_not_carry_facade_generics() {
 }
 
 #[test]
+fn learning_app_service_does_not_carry_facade_generics() {
+    let adapter = app_source("session_runtime_adapter_impls.rs");
+    let app_runtime = app_source("app/runtime.rs");
+    let learning_service = app_source("learning/service.rs");
+
+    assert!(
+        adapter.contains("pub fn learning(&self) -> LearningAppService<'_>"),
+        "SessionRuntimeAppService::learning must expose a bounded LearningAppService"
+    );
+    assert!(
+        app_runtime.contains("pub fn learning(&self) -> LearningAppService<'_>"),
+        "ZenAgentApp::learning must expose a bounded LearningAppService"
+    );
+    assert!(
+        learning_service.contains("pub struct LearningAppService<'a>")
+            && !learning_service.contains("PhantomData")
+            && !learning_service.contains("LearningAppService<'a, S"),
+        "LearningAppService must not carry facade generics or phantom ownership"
+    );
+}
+
+#[test]
 fn m4_dependency_direction_does_not_point_back_to_facade() {
     let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")

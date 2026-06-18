@@ -54,10 +54,7 @@ where
         MemoryAppService::new(self.runtime_architecture.memory_service())
     }
 
-    pub fn learning(
-        &self,
-    ) -> LearningAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    pub fn learning(&self) -> LearningAppService<'_> {
         LearningAppService::new(self.runtime_architecture.learning_service())
     }
 
