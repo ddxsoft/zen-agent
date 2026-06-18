@@ -23,7 +23,7 @@ use crate::{
     app::{
         contracts::{
             ApprovalCommands, ChannelTaskReader, LearningTaskReader, RuntimeEventJournal,
-            TaskCommands,
+            SessionTaskDiagnosticsInput, TaskCommands, TaskDiagnosticsReader,
         },
         core_types::{
             ApprovalPolicyToolAction, ApprovalResponseResolution, ApprovalResponseResolutionInput,
@@ -36,6 +36,7 @@ use crate::{
     shared::time::format_rfc3339,
     task::{
         api::SchedulerTickResult,
+        diagnostics::build_latest_stuck_reason,
         snapshot::{
             build_task_snapshot, ApprovalRequestSnapshot, BackgroundJobSnapshot,
             RememberedApprovalDecisionSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot,
@@ -913,6 +914,52 @@ impl TaskService {
                 })
             })
             .collect()
+    }
+}
+
+#[async_trait]
+impl TaskDiagnosticsReader for TaskService {
+    async fn read_session_task_diagnostics(
+        &self,
+        latest_task_id: Option<&str>,
+        latest_approval_request_id: Option<&str>,
+        latest_background_job_id: Option<&str>,
+    ) -> Result<SessionTaskDiagnosticsInput> {
+        let latest_task = match latest_task_id {
+            Some(task_id) => self.get_task(task_id.to_owned()).await?,
+            None => None,
+        };
+        let latest_approval = match latest_approval_request_id {
+            Some(approval_request_id) => {
+                self.get_approval_request(approval_request_id.to_owned())
+                    .await?
+            }
+            None => None,
+        };
+        let latest_background_job = match latest_background_job_id {
+            Some(background_job_id) => {
+                self.get_background_job(background_job_id.to_owned())
+                    .await?
+            }
+            None => None,
+        };
+
+        Ok(SessionTaskDiagnosticsInput {
+            latest_task,
+            latest_approval,
+            latest_background_job,
+        })
+    }
+
+    fn inspect_session_stuck_reason(
+        &self,
+        task_diagnostics: &SessionTaskDiagnosticsInput,
+    ) -> Option<String> {
+        build_latest_stuck_reason(
+            task_diagnostics.latest_approval.as_ref(),
+            task_diagnostics.latest_task.as_ref(),
+            task_diagnostics.latest_background_job.as_ref(),
+        )
     }
 }
 

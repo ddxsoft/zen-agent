@@ -3,10 +3,10 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    AutonomyLevel, ExecutableSourceLifecycleEvidence, LearningIntent,
-    LocalExecutableSourceSnapshot, MemoryEvidenceChunkId, MemoryEvidenceSourceKind,
-    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoal,
-    StewardshipGoalId, TaskId, TaskRecord,
+    AutonomyLevel, ExecutableSourceLifecycleEvidence, LearningIntent, LocalEcosystemSnapshot,
+    LocalExecutableSourceSnapshot, MemoryEvidenceChunkId, MemoryEvidenceRetrievalScope,
+    MemoryEvidenceSourceKind, MemoryRecallCitationPayload, RuntimeEventKind, RuntimeEventRecord,
+    SessionId, SessionRecord, StewardshipGoal, StewardshipGoalId, TaskId, TaskRecord,
 };
 
 use super::core_types::{
@@ -23,13 +23,23 @@ use super::core_types::{
     TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolTaskTransitionIntent,
 };
 use crate::mcp::diagnostics::McpRuntimeDiagnosticsInput;
+use crate::mcp::snapshot::McpToolInvokeOutcomeSnapshot;
 use crate::readiness::{
     snapshot::ReadinessCheckSnapshot,
     workflow::{PromptContextReadinessInput, ProviderReadinessInput},
 };
-use crate::session::api::SubmitPromptResult;
 use crate::session::workflow::skill_attachment::SkillAttachmentResolution;
-use crate::task::snapshot::ToolDiagnosticsSnapshot;
+use crate::session::{
+    api::SubmitPromptResult,
+    snapshot::{
+        BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
+        SessionRuntimeSnapshot,
+    },
+};
+use crate::stewardship::snapshot::{AggregatedDiagnosticsSnapshot, GoalMemoryLinkSnapshot};
+use crate::task::snapshot::{
+    ApprovalRequestSnapshot, BackgroundJobSnapshot, TaskRuntimeSnapshot, ToolDiagnosticsSnapshot,
+};
 use crate::task::workflow::visible_tools::VisibleToolResolution;
 
 #[async_trait]
@@ -181,7 +191,520 @@ pub(crate) struct ReadinessSessionResolution {
     pub session_found: Option<bool>,
 }
 
-pub(crate) trait DiagnosticsReader: Send + Sync {}
+pub(crate) struct SessionDiagnosticsBaseInput {
+    pub session: SessionRuntimeSnapshot,
+    pub session_record: SessionRecord,
+    pub all_runtime_events: Vec<RuntimeEventRecord>,
+    pub runtime_events: Vec<RuntimeEventDeltaSnapshot>,
+    pub latest_runtime_sequence_no: i64,
+}
+
+#[async_trait]
+pub(crate) trait SessionDiagnosticsReader: Send + Sync {
+    async fn read_session_diagnostics_base(
+        &self,
+        session_id: &str,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<SessionDiagnosticsBaseInput> {
+        let _ = (session_id, after_sequence_no, limit);
+        Err(anyhow::anyhow!(
+            "session diagnostics base reader is not configured"
+        ))
+    }
+
+    async fn inspect_session_diagnostics(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionDiagnosticsSnapshot> {
+        let _ = session_id;
+        Err(anyhow::anyhow!(
+            "session diagnostics reader is not configured"
+        ))
+    }
+
+    async fn read_session_runtime_events(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        let _ = session_id;
+        Err(anyhow::anyhow!(
+            "session runtime event diagnostics reader is not configured"
+        ))
+    }
+}
+
+#[async_trait]
+pub(crate) trait AggregatedDiagnosticsReader: Send + Sync {
+    async fn inspect_aggregated_diagnostics_for_session(
+        &self,
+        session_id: String,
+        limit: usize,
+    ) -> Result<AggregatedDiagnosticsSnapshot>;
+
+    async fn inspect_aggregated_diagnostics_for_goal(
+        &self,
+        goal_id: String,
+        limit: usize,
+    ) -> Result<AggregatedDiagnosticsSnapshot> {
+        let _ = (goal_id, limit);
+        Err(anyhow::anyhow!(
+            "goal aggregated diagnostics are owned by DiagnosticsService"
+        ))
+    }
+
+    async fn inspect_aggregated_diagnostics_for_channel(
+        &self,
+        channel_adapter_id: String,
+        limit: usize,
+    ) -> Result<AggregatedDiagnosticsSnapshot> {
+        let _ = (channel_adapter_id, limit);
+        Err(anyhow::anyhow!(
+            "channel aggregated diagnostics are owned by DiagnosticsService"
+        ))
+    }
+}
+
+pub(crate) struct AggregatedChannelDiagnosticsInput {
+    pub channel_adapter_id: String,
+    pub latest_channel_delivery_state: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionChannelDiagnosticsInput {
+    pub latest_channel_adapter_id: Option<String>,
+    pub latest_channel_thread_id: Option<String>,
+    pub latest_channel_delivery_state: Option<String>,
+    pub latest_channel_message_id: Option<String>,
+    pub latest_channel_user_id: Option<String>,
+    pub latest_channel_identity_binding_id: Option<String>,
+    pub latest_channel_thread_binding_id: Option<String>,
+    pub latest_channel_attachment_skipped_reason: Option<String>,
+    pub latest_channel_ingress_diagnostic_id: Option<String>,
+    pub latest_channel_source_event_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionTaskDiagnosticsInput {
+    pub latest_task: Option<TaskRuntimeSnapshot>,
+    pub latest_approval: Option<ApprovalRequestSnapshot>,
+    pub latest_background_job: Option<BackgroundJobSnapshot>,
+}
+
+#[async_trait]
+pub(crate) trait TaskDiagnosticsReader: Send + Sync {
+    async fn read_session_task_diagnostics(
+        &self,
+        latest_task_id: Option<&str>,
+        latest_approval_request_id: Option<&str>,
+        latest_background_job_id: Option<&str>,
+    ) -> Result<SessionTaskDiagnosticsInput>;
+
+    fn inspect_session_stuck_reason(
+        &self,
+        task_diagnostics: &SessionTaskDiagnosticsInput,
+    ) -> Option<String>;
+}
+
+#[async_trait]
+pub(crate) trait ToolDiagnosticsReader: Send + Sync {
+    async fn read_session_budget_usage(&self, session_id: &str) -> Result<BudgetUsageAppSnapshot>;
+
+    async fn inspect_tool_diagnostics(&self) -> Result<ToolDiagnosticsSnapshot>;
+
+    async fn inspect_tool_diagnostics_with_mcp_evidence(
+        &self,
+        mcp_evidence: McpRuntimeDiagnosticsInput,
+    ) -> Result<ToolDiagnosticsSnapshot>;
+
+    async fn inspect_session_tool_ecosystem_diagnostics(
+        &self,
+        mcp_evidence: McpRuntimeDiagnosticsInput,
+    ) -> Result<SessionToolEcosystemDiagnosticsInput>;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionToolEcosystemDiagnosticsInput {
+    pub tool_diagnostics: Option<ToolDiagnosticsSnapshot>,
+    pub local_ecosystem: Option<LocalEcosystemSnapshot>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ToolCompactionDiagnostics {
+    pub latest_rule_id: Option<String>,
+    pub latest_original_bytes: Option<u32>,
+    pub latest_compacted_bytes: Option<u32>,
+    pub latest_reason: Option<String>,
+    pub degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PromptGuardDiagnostics {
+    pub latest_verdict: Option<String>,
+    pub latest_reason_code: Option<String>,
+    pub degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionProjectionDiagnosticsInput {
+    pub latest_compression_summary: Option<String>,
+    pub latest_checkpoint_id: Option<String>,
+    pub latest_checkpoint_layer: Option<String>,
+    pub latest_checkpoint_trigger_reason: Option<String>,
+    pub latest_checkpoint_source_sequence_start: Option<i64>,
+    pub latest_checkpoint_source_sequence_end: Option<i64>,
+    pub latest_checkpoint_gap: Option<i64>,
+    pub microcompact_available: bool,
+    pub reactive_retry_available: bool,
+    pub latest_retry_attempt_id: Option<String>,
+    pub latest_retry_state: Option<String>,
+    pub latest_retry_trigger_error: Option<String>,
+    pub latest_retry_input_units_before: Option<u32>,
+    pub latest_retry_input_units_after: Option<u32>,
+    pub llm_compaction_policy_enabled: bool,
+    pub llm_compaction_configured_mode: String,
+    pub llm_compaction_active_mode: String,
+    pub llm_compaction_breaker_state: String,
+    pub llm_compaction_breaker_reason: Option<String>,
+    pub llm_compaction_consecutive_failures: u32,
+    pub latest_llm_compaction_attempt_id: Option<String>,
+    pub latest_llm_compaction_attempt_layer: Option<String>,
+    pub latest_llm_compaction_attempt_state: Option<String>,
+    pub latest_llm_compaction_provider: Option<String>,
+    pub latest_llm_compaction_model: Option<String>,
+    pub latest_llm_compaction_input_units: Option<u32>,
+    pub latest_llm_compaction_output_units: Option<u32>,
+    pub latest_llm_compaction_fallback_reason: Option<String>,
+    pub latest_llm_compaction_validation_failure: Option<String>,
+    pub latest_llm_compaction_cost_micros: Option<u64>,
+    pub llm_compaction_deterministic_fallback_available: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionRuntimeEventDiagnosticsInput {
+    pub latest_streaming_event_type: Option<String>,
+    pub latest_thinking_delta_count: u32,
+    pub latest_thinking_event_summary: Option<String>,
+    pub latest_provider_usage_summary: Option<String>,
+    pub latest_provider_cost_summary: Option<String>,
+    pub latest_context_pressure_state: Option<String>,
+    pub latest_context_used_units: Option<u32>,
+    pub latest_context_max_units: Option<u32>,
+    pub latest_context_pressure_source: Option<String>,
+    pub latest_context_calibration_source: Option<String>,
+    pub latest_context_degraded_reason: Option<String>,
+    pub memory_recall_state: Option<String>,
+    pub memory_recall_count: Option<u32>,
+    pub latest_memory_recall_summary: Option<String>,
+    pub memory_recall_citations: Vec<MemoryRecallCitationPayload>,
+    pub profile_context_state: Option<String>,
+    pub profile_context_count: Option<u32>,
+    pub memory_write_state: Option<String>,
+    pub recovery_projection_state: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionProviderToolDiagnosticsInput {
+    pub latest_provider_error_category: Option<String>,
+    pub latest_provider_error_message: Option<String>,
+    pub latest_provider_error_provider: Option<String>,
+    pub latest_provider_error_model: Option<String>,
+    pub latest_provider_error_note: Option<String>,
+    pub active_provider: Option<String>,
+    pub active_model: Option<String>,
+    pub active_streaming_state: Option<String>,
+    pub active_streaming_unsupported_reason: Option<String>,
+    pub active_tool_calls_state: Option<String>,
+    pub active_tool_calls_unsupported_reason: Option<String>,
+    pub active_max_context_units: Option<u32>,
+    pub latest_policy_tool_category: Option<String>,
+    pub latest_policy_tool_scope: Option<String>,
+    pub latest_policy_tool_permission_level: Option<String>,
+    pub latest_policy_tool_toolset: Option<String>,
+    pub latest_policy_tool_source: Option<String>,
+    pub latest_policy_tool_availability: Option<String>,
+    pub latest_policy_requires_approval_hint: Option<bool>,
+    pub latest_sandbox_required_capabilities: Vec<String>,
+    pub latest_sandbox_tool_permission_level: Option<String>,
+    pub latest_sandbox_tool_toolset: Option<String>,
+    pub latest_budget_tool_toolset: Option<String>,
+    pub latest_budget_tool_source: Option<String>,
+    pub latest_budget_default_compaction_rule: Option<String>,
+    pub latest_tool_name: Option<String>,
+    pub latest_tool_outcome: Option<String>,
+    pub latest_tool_contract_kind: Option<String>,
+    pub latest_tool_not_executed: Option<bool>,
+    pub latest_tool_message: Option<String>,
+    pub latest_failure_chain: Option<String>,
+    pub latest_recovery_path: Option<String>,
+    pub latest_replay_rebuild_source: Option<String>,
+    pub latest_mcp_tool_invoke: Option<McpToolInvokeOutcomeSnapshot>,
+}
+
+#[async_trait]
+pub(crate) trait PromptContextDiagnosticsReader: Send + Sync {
+    async fn inspect_session_projection_diagnostics(
+        &self,
+        session_id: &SessionId,
+        latest_runtime_sequence_no: Option<i64>,
+        events: &[RuntimeEventRecord],
+    ) -> Result<SessionProjectionDiagnosticsInput>;
+
+    async fn inspect_tool_compaction_diagnostics(
+        &self,
+        events: &[RuntimeEventRecord],
+    ) -> Result<ToolCompactionDiagnostics>;
+
+    fn inspect_prompt_guard_diagnostics(
+        &self,
+        events: &[RuntimeEventRecord],
+    ) -> PromptGuardDiagnostics;
+
+    fn inspect_session_runtime_event_diagnostics(
+        &self,
+        events: &[RuntimeEventRecord],
+    ) -> SessionRuntimeEventDiagnosticsInput;
+
+    fn inspect_session_provider_tool_diagnostics(
+        &self,
+        events: &[RuntimeEventRecord],
+        recovery_projection_state: Option<&str>,
+        memory_recall_state: Option<&str>,
+        memory_write_state: Option<&str>,
+    ) -> SessionProviderToolDiagnosticsInput;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MemoryEvidenceDiagnosticsProjection {
+    pub chunk_count: u32,
+    pub pending_review_count: u32,
+    pub latest_chunk_id: Option<String>,
+    pub latest_source_kind: Option<String>,
+    pub latest_lifecycle_state: Option<String>,
+    pub degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionMemoryPromptDiagnosticsInput {
+    pub prompt_summary_count: u32,
+}
+
+#[async_trait]
+pub(crate) trait MemoryDiagnosticsReader: Send + Sync {
+    async fn inspect_memory_evidence_diagnostics(
+        &self,
+        workspace_id: String,
+        scope: MemoryEvidenceRetrievalScope,
+        goal_id: Option<String>,
+        session_id: Option<SessionId>,
+    ) -> Result<MemoryEvidenceDiagnosticsProjection>;
+
+    async fn inspect_session_memory_prompt_diagnostics(
+        &self,
+        session: &SessionRecord,
+        active_goal_id: Option<StewardshipGoalId>,
+        limit: usize,
+    ) -> Result<SessionMemoryPromptDiagnosticsInput>;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LearningIntentDiagnostics {
+    pub count: u32,
+    pub pending_count: u32,
+    pub latest_kind: Option<String>,
+    pub latest_state: Option<String>,
+    pub latest_route_target: Option<String>,
+    pub degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionLearningDiagnosticsInput {
+    pub latest_experience_id: Option<String>,
+    pub latest_experience_outcome: Option<String>,
+    pub latest_experience_extraction_status: Option<String>,
+    pub latest_experience_summary: Option<String>,
+    pub latest_skill_candidate_id: Option<String>,
+    pub latest_skill_candidate_state: Option<String>,
+    pub latest_skill_candidate_risk_label: Option<String>,
+    pub latest_skill_candidate_summary: Option<String>,
+    pub learning_intent_count: u32,
+    pub pending_learning_intent_count: u32,
+    pub latest_learning_intent_kind: Option<String>,
+    pub latest_learning_intent_state: Option<String>,
+    pub latest_learning_route_target: Option<String>,
+    pub learning_degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionActiveSkillDiagnosticsInput {
+    pub active_skill_version_count: u32,
+    pub latest_active_skill_content_hash: Option<String>,
+    pub latest_active_skill_filesystem_provenance_kind: Option<String>,
+    pub latest_active_skill_filesystem_package_name: Option<String>,
+    pub latest_active_skill_filesystem_package_path: Option<String>,
+    pub latest_exported_skill_package_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionSkillContextEventDiagnosticsInput {
+    pub latest_active_skill_version_ids: Vec<String>,
+    pub skill_context_state: Option<String>,
+}
+
+#[async_trait]
+pub(crate) trait LearningDiagnosticsReader: Send + Sync {
+    async fn inspect_learning_intent_diagnostics(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<LearningIntentDiagnostics>;
+
+    async fn inspect_session_learning_diagnostics(
+        &self,
+        session_id: &SessionId,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<SessionLearningDiagnosticsInput>;
+
+    async fn inspect_session_active_skill_diagnostics(
+        &self,
+    ) -> Result<SessionActiveSkillDiagnosticsInput>;
+
+    fn inspect_session_skill_context_event_diagnostics(
+        &self,
+        events: &[RuntimeEventRecord],
+        active_skill_version_count: u32,
+    ) -> SessionSkillContextEventDiagnosticsInput;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ScheduleIntentDiagnostics {
+    pub count: u32,
+    pub pending_count: u32,
+    pub latest_id: Option<String>,
+    pub latest_state: Option<String>,
+    pub latest_next_due_at: Option<String>,
+    pub degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RecurringTriggerDiagnostics {
+    pub count: u32,
+    pub due_count: u32,
+    pub latest_id: Option<String>,
+    pub latest_next_due_at: Option<String>,
+    pub latest_last_fired_at: Option<String>,
+    pub latest_gate_policy: Option<String>,
+    pub latest_gate_reason: Option<String>,
+    pub degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ScheduledAutomationDiagnostics {
+    pub count: u32,
+    pub latest_run_id: Option<String>,
+    pub latest_state: Option<String>,
+    pub latest_kind: Option<String>,
+    pub latest_autonomy_decision_kind: Option<String>,
+    pub latest_delivery_attempt_id: Option<String>,
+    pub latest_tool_call_id: Option<String>,
+    pub latest_approval_request_id: Option<String>,
+    pub degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AggregatedGoalDiagnosticsInput {
+    pub workspace_id: String,
+    pub session_id: Option<String>,
+    pub follow_up_count: u32,
+    pub ready_follow_up_count: u32,
+    pub watch_trigger_count: u32,
+    pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
+    pub latest_task_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct AggregatedSessionDiagnosticsInput {
+    pub active_goal_id: Option<StewardshipGoalId>,
+    pub follow_up_count: u32,
+    pub ready_follow_up_count: u32,
+    pub watch_trigger_count: u32,
+    pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionMemorySourceOrderingDiagnosticsInput {
+    pub active_goal_id: Option<StewardshipGoalId>,
+    pub source_ordering: String,
+}
+
+#[async_trait]
+pub(crate) trait StewardshipDiagnosticsReader: Send + Sync {
+    async fn read_aggregated_session_diagnostics(
+        &self,
+        session_id: &SessionId,
+        limit: usize,
+    ) -> Result<AggregatedSessionDiagnosticsInput>;
+
+    async fn read_aggregated_goal_diagnostics(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<AggregatedGoalDiagnosticsInput>;
+
+    async fn inspect_session_memory_source_ordering(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<SessionMemorySourceOrderingDiagnosticsInput>;
+
+    async fn inspect_schedule_intent_diagnostics_for_workspace(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<ScheduleIntentDiagnostics>;
+
+    async fn inspect_schedule_intent_diagnostics_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<ScheduleIntentDiagnostics>;
+
+    async fn inspect_recurring_trigger_diagnostics_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<RecurringTriggerDiagnostics>;
+
+    async fn inspect_scheduled_automation_diagnostics_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<ScheduledAutomationDiagnostics>;
+}
+
+#[async_trait]
+pub(crate) trait AutonomyDiagnosticsReader: Send + Sync {
+    async fn inspect_latest_autonomy_decision_kind(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Option<String>>;
+}
+
+#[async_trait]
+pub(crate) trait ChannelDiagnosticsReader: Send + Sync {
+    async fn inspect_session_channel_diagnostics(
+        &self,
+        session_id: &SessionId,
+        events: &[RuntimeEventRecord],
+    ) -> Result<SessionChannelDiagnosticsInput>;
+
+    async fn read_aggregated_channel_diagnostics(
+        &self,
+        channel_adapter_id: &str,
+    ) -> Result<AggregatedChannelDiagnosticsInput>;
+}
+
+pub(crate) trait ExtensionDiagnosticsReader: Send + Sync {}
 
 #[async_trait]
 pub(crate) trait ToolDiagnosticsEvidenceReader: Send + Sync {

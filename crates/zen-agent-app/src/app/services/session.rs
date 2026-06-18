@@ -16,7 +16,8 @@ use zen_agent_ports::{
 
 use crate::{
     app::contracts::{
-        ChannelSessionResolver, MemorySessionReader, RuntimeEventJournal, SessionRuntimeReader,
+        ChannelSessionResolver, MemorySessionReader, RuntimeEventJournal,
+        SessionDiagnosticsBaseInput, SessionDiagnosticsReader, SessionRuntimeReader,
         StewardshipSessionReader,
     },
     build_bootstrap_workspace,
@@ -290,6 +291,58 @@ impl SessionService {
                 })
             })
             .collect()
+    }
+}
+
+#[async_trait]
+impl SessionDiagnosticsReader for SessionService {
+    async fn read_session_diagnostics_base(
+        &self,
+        session_id: &str,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<SessionDiagnosticsBaseInput> {
+        let session_id_value = SessionId(Uuid::parse_str(session_id)?);
+        let session = self
+            .get_session(session_id.to_owned())
+            .await?
+            .ok_or_else(|| anyhow!("session not found"))?;
+        let session_record = self
+            .deps
+            .sessions
+            .get_session(&session_id_value)
+            .await?
+            .ok_or_else(|| anyhow!("session not found"))?;
+        let all_runtime_events = self
+            .deps
+            .runtime_events
+            .list_session_events(&session_id_value)
+            .await?;
+        let latest_runtime_sequence_no = all_runtime_events
+            .last()
+            .map(|event| event.sequence_no)
+            .unwrap_or(0);
+        let runtime_events = self
+            .list_runtime_events_after_bounded(session_id.to_owned(), after_sequence_no, limit)
+            .await?;
+
+        Ok(SessionDiagnosticsBaseInput {
+            session,
+            session_record,
+            all_runtime_events,
+            runtime_events,
+            latest_runtime_sequence_no,
+        })
+    }
+
+    async fn read_session_runtime_events(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        self.deps
+            .runtime_events
+            .list_session_events(session_id)
+            .await
     }
 }
 

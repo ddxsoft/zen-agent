@@ -12,7 +12,7 @@ use zen_agent_domain::{
 use zen_agent_ports::{AutonomyStorePort, PolicyEvaluatorPort};
 
 use crate::{
-    app::contracts::StewardshipAutonomyReader,
+    app::contracts::{AutonomyDiagnosticsReader, StewardshipAutonomyReader},
     autonomy::{
         api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
         snapshot::{
@@ -36,6 +36,27 @@ impl StewardshipAutonomyReader for AutonomyService {
             .autonomy
             .get_workspace_autonomy_level(workspace_id)
             .await
+    }
+}
+
+#[async_trait]
+impl AutonomyDiagnosticsReader for AutonomyService {
+    async fn inspect_latest_autonomy_decision_kind(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Option<String>> {
+        Ok(self
+            .deps
+            .autonomy
+            .list_autonomy_audit_events(workspace_id, 1)
+            .await?
+            .pop()
+            .and_then(|event| {
+                event
+                    .decision
+                    .map(|decision| decision.kind.as_str().to_owned())
+                    .or_else(|| Some(event.event_kind.as_str().to_owned()))
+            }))
     }
 }
 

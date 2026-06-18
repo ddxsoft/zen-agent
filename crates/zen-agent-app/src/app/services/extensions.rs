@@ -1958,6 +1958,8 @@ impl ExtensionService {
     }
 }
 
+impl crate::app::contracts::ExtensionDiagnosticsReader for ExtensionService {}
+
 #[async_trait]
 impl ReadinessExtensionReader for ExtensionService {
     async fn inspect_extension_readiness_checks(&self) -> Result<Vec<ReadinessCheckSnapshot>> {

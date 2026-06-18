@@ -7,10 +7,10 @@ use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
     ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, FeishuChannelConfig,
     FollowUpTask, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
-    LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot, PersonalBudgetLimit,
-    ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SessionId, StewardshipGoal, TaskEventRecord, TaskId,
-    TaskLifecycleState, WatchTrigger,
+    LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot,
+    MemoryEvidenceRetrievalScope, PersonalBudgetLimit, RuntimeEventRecord, ScheduleIntent,
+    ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
+    StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, WatchTrigger,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -31,16 +31,15 @@ use zen_agent_ports::{
 use crate::{
     app::{
         contracts::{
-            DiagnosticsReader, PromptSubmitExecutor, ReadinessSessionReader,
+            AggregatedDiagnosticsReader, PromptSubmitExecutor, ReadinessSessionReader,
             ReadinessSessionResolution, ReadinessSkillReader, RuntimeEventJournal,
-            RuntimeSideEffects,
+            RuntimeSideEffects, SessionDiagnosticsReader,
         },
         coordinator::RuntimeCoordinator,
         core_types::{
             ApprovalResponseResolution, ApprovalResponseResolutionInput, PromptContextSourceData,
-            PromptContextSourceRequest, PromptExecutionMode, ProviderCostEstimator,
-            RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionRecommendation,
-            ToolTaskTransitionIntent,
+            PromptContextSourceRequest, ProviderCostEstimator, RuntimeTaskTransitionOutcome,
+            TaskExecutionState, TaskTransitionRecommendation, ToolTaskTransitionIntent,
         },
         services::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
@@ -100,9 +99,7 @@ use crate::{
     },
     stewardship::workflow::schedules::build_scheduled_automation_run,
     task::api::SchedulerTickResult,
-    task::diagnostics::{
-        build_task_diagnostics_snapshot, build_tool_diagnostics_snapshot_with_runtime_evidence,
-    },
+    task::diagnostics::build_task_diagnostics_snapshot,
     task::service::TaskAppRuntimePort,
     task::snapshot::{
         ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
@@ -302,11 +299,6 @@ impl ReadinessSessionReader for RuntimeReadinessSessionReader {
     }
 }
 
-#[derive(Clone, Default)]
-struct RuntimeDiagnosticsReader;
-
-impl DiagnosticsReader for RuntimeDiagnosticsReader {}
-
 #[derive(Clone)]
 struct RuntimeReadinessSkillReader {
     extensions: Arc<ExtensionService>,
@@ -404,9 +396,6 @@ impl RuntimeServices {
             remote_registry_review: options.remote_registry_review_store.clone(),
             executable_source_lifecycle: options.executable_source_lifecycle_store.clone(),
         }));
-        let diagnostics = Arc::new(DiagnosticsService::new(DiagnosticsServiceDeps {
-            reader: Arc::new(RuntimeDiagnosticsReader),
-        }));
         let learning = Arc::new(LearningService::new(LearningServiceDeps {
             experiences: handles.experiences.clone(),
             learning_intents: handles.learning_intents.clone(),
@@ -474,6 +463,18 @@ impl RuntimeServices {
             options: options.clone(),
             workspace_root: workspace_root.clone(),
             session_tool_budget_limit: session_tool_budget_limit.clone(),
+        }));
+        let diagnostics = Arc::new(DiagnosticsService::new(DiagnosticsServiceDeps {
+            session_reader: session.clone(),
+            task_reader: task.clone(),
+            tool_reader: tool.clone(),
+            memory_reader: memory.clone(),
+            learning_reader: learning.clone(),
+            channel_reader: channel.clone(),
+            extension_reader: extensions.clone(),
+            prompt_context_reader: turn.clone(),
+            stewardship_reader: stewardship.clone(),
+            autonomy_reader: autonomy.clone(),
         }));
 
         Self {
@@ -578,6 +579,7 @@ pub(crate) struct RuntimeArchitecture {
     session_tool_budget_limit: PersonalBudgetLimit,
 }
 
+#[allow(dead_code)]
 impl RuntimeArchitecture {
     pub(crate) fn new(
         handles: RuntimeDependencyHandles,
@@ -800,6 +802,204 @@ impl RuntimeArchitecture {
         request: ReadinessRequest,
     ) -> anyhow::Result<ReadinessSnapshot> {
         self.services.readiness.get_readiness(request).await
+    }
+
+    pub(crate) async fn inspect_session_diagnostics(
+        &self,
+        session_id: &str,
+    ) -> anyhow::Result<crate::session::snapshot::SessionDiagnosticsSnapshot> {
+        self.services
+            .diagnostics
+            .inspect_session_diagnostics(session_id)
+            .await
+    }
+
+    pub(crate) async fn inspect_session(
+        &self,
+        session_id: &str,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> anyhow::Result<crate::session::snapshot::SessionDiagnosticsSnapshot> {
+        self.services
+            .diagnostics
+            .inspect_session(session_id, after_sequence_no, limit)
+            .await
+    }
+
+    pub(crate) async fn inspect_aggregated_diagnostics<R>(
+        &self,
+        reader: &R,
+        request: crate::stewardship::api::AggregatedDiagnosticsRequest,
+    ) -> anyhow::Result<crate::stewardship::snapshot::AggregatedDiagnosticsSnapshot>
+    where
+        R: AggregatedDiagnosticsReader + SessionDiagnosticsReader + ?Sized,
+    {
+        self.services
+            .diagnostics
+            .inspect_aggregated_diagnostics(reader, request)
+            .await
+    }
+
+    pub(crate) async fn read_session_diagnostics_base(
+        &self,
+        session_id: &str,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> anyhow::Result<crate::app::contracts::SessionDiagnosticsBaseInput> {
+        self.services
+            .diagnostics
+            .read_session_diagnostics_base(session_id, after_sequence_no, limit)
+            .await
+    }
+
+    pub(crate) async fn read_session_task_diagnostics(
+        &self,
+        latest_task_id: Option<&str>,
+        latest_approval_request_id: Option<&str>,
+        latest_background_job_id: Option<&str>,
+    ) -> anyhow::Result<crate::app::contracts::SessionTaskDiagnosticsInput> {
+        self.services
+            .diagnostics
+            .read_session_task_diagnostics(
+                latest_task_id,
+                latest_approval_request_id,
+                latest_background_job_id,
+            )
+            .await
+    }
+
+    pub(crate) async fn read_session_budget_usage(
+        &self,
+        session_id: &str,
+    ) -> anyhow::Result<crate::session::snapshot::BudgetUsageAppSnapshot> {
+        self.services
+            .diagnostics
+            .read_session_budget_usage(session_id)
+            .await
+    }
+
+    pub(crate) async fn inspect_memory_evidence_diagnostics(
+        &self,
+        workspace_id: String,
+        scope: MemoryEvidenceRetrievalScope,
+        goal_id: Option<String>,
+        session_id: Option<SessionId>,
+    ) -> anyhow::Result<crate::app::contracts::MemoryEvidenceDiagnosticsProjection> {
+        self.services
+            .diagnostics
+            .inspect_memory_evidence_diagnostics(workspace_id, scope, goal_id, session_id)
+            .await
+    }
+
+    pub(crate) async fn inspect_session_memory_prompt_diagnostics(
+        &self,
+        session: &SessionRecord,
+        active_goal_id: Option<StewardshipGoalId>,
+        limit: usize,
+    ) -> anyhow::Result<crate::app::contracts::SessionMemoryPromptDiagnosticsInput> {
+        self.services
+            .diagnostics
+            .inspect_session_memory_prompt_diagnostics(session, active_goal_id, limit)
+            .await
+    }
+
+    pub(crate) async fn inspect_session_memory_source_ordering(
+        &self,
+        session_id: &SessionId,
+    ) -> anyhow::Result<crate::app::contracts::SessionMemorySourceOrderingDiagnosticsInput> {
+        self.services
+            .diagnostics
+            .inspect_session_memory_source_ordering(session_id)
+            .await
+    }
+
+    pub(crate) async fn inspect_session_learning_diagnostics(
+        &self,
+        session_id: &SessionId,
+        workspace_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<crate::app::contracts::SessionLearningDiagnosticsInput> {
+        self.services
+            .diagnostics
+            .inspect_session_learning_diagnostics(session_id, workspace_id, limit)
+            .await
+    }
+
+    pub(crate) async fn inspect_session_channel_diagnostics(
+        &self,
+        session_id: &SessionId,
+    ) -> anyhow::Result<crate::app::contracts::SessionChannelDiagnosticsInput> {
+        self.services
+            .diagnostics
+            .inspect_session_channel_diagnostics(session_id)
+            .await
+    }
+
+    pub(crate) async fn inspect_session_active_skill_diagnostics(
+        &self,
+    ) -> anyhow::Result<crate::app::contracts::SessionActiveSkillDiagnosticsInput> {
+        self.services
+            .diagnostics
+            .inspect_session_active_skill_diagnostics()
+            .await
+    }
+
+    pub(crate) async fn inspect_session_projection_diagnostics(
+        &self,
+        session_id: &SessionId,
+        latest_runtime_sequence_no: Option<i64>,
+        events: &[RuntimeEventRecord],
+    ) -> anyhow::Result<crate::app::contracts::SessionProjectionDiagnosticsInput> {
+        self.services
+            .diagnostics
+            .inspect_session_projection_diagnostics(session_id, latest_runtime_sequence_no, events)
+            .await
+    }
+
+    pub(crate) fn inspect_session_runtime_event_diagnostics(
+        &self,
+        events: &[RuntimeEventRecord],
+    ) -> crate::app::contracts::SessionRuntimeEventDiagnosticsInput {
+        self.services
+            .diagnostics
+            .inspect_session_runtime_event_diagnostics(events)
+    }
+
+    pub(crate) fn inspect_session_provider_tool_diagnostics(
+        &self,
+        events: &[RuntimeEventRecord],
+        recovery_projection_state: Option<&str>,
+        memory_recall_state: Option<&str>,
+        memory_write_state: Option<&str>,
+    ) -> crate::app::contracts::SessionProviderToolDiagnosticsInput {
+        self.services
+            .diagnostics
+            .inspect_session_provider_tool_diagnostics(
+                events,
+                recovery_projection_state,
+                memory_recall_state,
+                memory_write_state,
+            )
+    }
+
+    pub(crate) fn inspect_session_skill_context_event_diagnostics(
+        &self,
+        events: &[RuntimeEventRecord],
+        active_skill_version_count: u32,
+    ) -> crate::app::contracts::SessionSkillContextEventDiagnosticsInput {
+        self.services
+            .diagnostics
+            .inspect_session_skill_context_event_diagnostics(events, active_skill_version_count)
+    }
+
+    pub(crate) async fn inspect_tool_compaction_diagnostics(
+        &self,
+        events: &[RuntimeEventRecord],
+    ) -> anyhow::Result<crate::app::contracts::ToolCompactionDiagnostics> {
+        self.services
+            .diagnostics
+            .inspect_tool_compaction_diagnostics(events)
+            .await
     }
 
     pub(crate) async fn rebind_channel_thread(
@@ -2510,32 +2710,17 @@ impl RuntimeArchitecture {
     }
 
     pub(crate) async fn inspect_tool_diagnostics(&self) -> anyhow::Result<ToolDiagnosticsSnapshot> {
-        self.services.tool.inspect_tool_diagnostics().await
+        self.services.diagnostics.inspect_tool_diagnostics().await
     }
 
     pub(crate) async fn inspect_tool_diagnostics_with_mcp_evidence(
         &self,
         mcp_evidence: McpRuntimeDiagnosticsInput,
     ) -> anyhow::Result<ToolDiagnosticsSnapshot> {
-        let registered_tools = self.list_registered_tools(ToolSpecQuery::all()).await?;
-        let visible_resolution = self
-            .resolve_visible_tools_for_prompt_mode(PromptExecutionMode::Normal)
-            .await?;
-        let conflicts = self.list_tool_registry_conflicts().await?;
-        let (mcp_evidence, executable_sources, executable_lifecycle_evidence) = self
-            .services
-            .extensions
-            .inspect_tool_diagnostics_evidence(mcp_evidence)
-            .await?;
-
-        Ok(build_tool_diagnostics_snapshot_with_runtime_evidence(
-            registered_tools,
-            visible_resolution,
-            conflicts,
-            mcp_evidence,
-            executable_sources,
-            executable_lifecycle_evidence,
-        ))
+        self.services
+            .diagnostics
+            .inspect_tool_diagnostics_with_mcp_evidence(mcp_evidence)
+            .await
     }
 
     pub(crate) async fn list_task_tool_calls(

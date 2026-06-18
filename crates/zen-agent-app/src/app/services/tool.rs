@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, ModelMessage, PersonalBudgetLimit,
-    PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
+    BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, LocalEcosystemSnapshot, ModelMessage,
+    PersonalBudgetLimit, PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
     SandboxProfileSelectedPayload, TaskId, ToolCallCompletedPayload, ToolCallId,
     ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
     ToolRuntimeContractKind, ToolRuntimeOutcome,
@@ -21,7 +21,7 @@ use crate::{
     app::{
         contracts::{
             ApprovalCommands, ReadinessToolReader, RuntimeEventJournal, RuntimeSideEffects,
-            ToolDiagnosticsEvidenceReader, ToolRuntime,
+            SessionToolEcosystemDiagnosticsInput, ToolDiagnosticsEvidenceReader, ToolRuntime,
         },
         core_types::{
             ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
@@ -32,7 +32,9 @@ use crate::{
         },
     },
     ecosystem::{
-        snapshot::{EcosystemToolProjectionInput, LocalEcosystemBuildInput},
+        snapshot::{
+            EcosystemSourceProjectionInput, EcosystemToolProjectionInput, LocalEcosystemBuildInput,
+        },
         workflow::build_local_ecosystem_snapshot,
     },
     mcp::diagnostics::McpRuntimeDiagnosticsInput,
@@ -44,6 +46,7 @@ use crate::{
             ToolReadinessInput,
         },
     },
+    session::snapshot::BudgetUsageAppSnapshot,
     task::{
         diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
         snapshot::{ToolCallSnapshot, ToolDiagnosticsSnapshot},
@@ -157,6 +160,14 @@ impl ToolService {
     }
 
     pub(crate) async fn inspect_tool_diagnostics(&self) -> Result<ToolDiagnosticsSnapshot> {
+        self.inspect_tool_diagnostics_with_mcp_evidence(McpRuntimeDiagnosticsInput::default())
+            .await
+    }
+
+    pub(crate) async fn inspect_tool_diagnostics_with_mcp_evidence(
+        &self,
+        mcp_evidence: McpRuntimeDiagnosticsInput,
+    ) -> Result<ToolDiagnosticsSnapshot> {
         let registered_tools = self.list_registered_tools(ToolSpecQuery::all()).await?;
         let visible_resolution = self
             .resolve_visible_tools(PromptExecutionMode::Normal)
@@ -165,7 +176,7 @@ impl ToolService {
         let (mcp_evidence, executable_sources, executable_lifecycle_evidence) = self
             .deps
             .diagnostics_evidence
-            .inspect_tool_diagnostics_evidence(McpRuntimeDiagnosticsInput::default())
+            .inspect_tool_diagnostics_evidence(mcp_evidence)
             .await?;
 
         Ok(build_tool_diagnostics_snapshot_with_runtime_evidence(
@@ -969,6 +980,94 @@ impl ToolService {
                 ToolCallExecutionOutcome::Failed(failure)
             }
         }
+    }
+
+    fn build_session_local_ecosystem_snapshot(
+        tool_diagnostics: &ToolDiagnosticsSnapshot,
+    ) -> LocalEcosystemSnapshot {
+        build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
+            sources: tool_diagnostics
+                .executable_sources
+                .iter()
+                .map(|source| EcosystemSourceProjectionInput {
+                    source_id: source.source_id.clone(),
+                    display_name: source.display_name.clone(),
+                    source_kind: source.source_kind.clone(),
+                    state: source
+                        .lifecycle_state
+                        .clone()
+                        .unwrap_or_else(|| source.state.clone()),
+                    reason_code: source
+                        .latest_lifecycle_reason_code
+                        .clone()
+                        .unwrap_or_else(|| source.reason_code.clone()),
+                    trust_state: source.trust_policy_ref.clone(),
+                    credential_refs: source.required_env_names.clone(),
+                    lifecycle_state: source.lifecycle_state.clone(),
+                    recoverable: source.recoverable,
+                    rollback_posture: Some(source.rollback_posture.clone()),
+                    latest_evidence: source.latest_lifecycle_reason_code.clone(),
+                    next_action: source.next_action.clone(),
+                })
+                .collect(),
+            tools: tool_diagnostics
+                .tools
+                .iter()
+                .map(|tool| EcosystemToolProjectionInput {
+                    tool_name: tool.name.clone(),
+                    source_id: tool.source.clone(),
+                    model_visible: tool.model_visible,
+                    reason_code: tool.visibility_reason_code.clone(),
+                    requires_approval: tool.requires_approval_hint,
+                    required_sandbox_capabilities: tool.required_sandbox_capabilities.clone(),
+                })
+                .collect(),
+        })
+    }
+}
+
+#[async_trait]
+impl crate::app::contracts::ToolDiagnosticsReader for ToolService {
+    async fn read_session_budget_usage(&self, session_id: &str) -> Result<BudgetUsageAppSnapshot> {
+        let usage = self
+            .deps
+            .budget
+            .get_budget_usage(BudgetUsageQuery::session(session_id))
+            .await?;
+        Ok(BudgetUsageAppSnapshot {
+            session_id: session_id.to_owned(),
+            consumed_tool_units: usage.consumed_tool_units,
+            max_tool_units: self.deps.session_tool_budget_limit.max_tool_units,
+        })
+    }
+
+    async fn inspect_tool_diagnostics(&self) -> Result<ToolDiagnosticsSnapshot> {
+        ToolService::inspect_tool_diagnostics(self).await
+    }
+
+    async fn inspect_tool_diagnostics_with_mcp_evidence(
+        &self,
+        mcp_evidence: McpRuntimeDiagnosticsInput,
+    ) -> Result<ToolDiagnosticsSnapshot> {
+        ToolService::inspect_tool_diagnostics_with_mcp_evidence(self, mcp_evidence).await
+    }
+
+    async fn inspect_session_tool_ecosystem_diagnostics(
+        &self,
+        mcp_evidence: McpRuntimeDiagnosticsInput,
+    ) -> Result<SessionToolEcosystemDiagnosticsInput> {
+        let tool_diagnostics =
+            ToolService::inspect_tool_diagnostics_with_mcp_evidence(self, mcp_evidence)
+                .await
+                .ok();
+        let local_ecosystem = tool_diagnostics
+            .as_ref()
+            .map(ToolService::build_session_local_ecosystem_snapshot);
+
+        Ok(SessionToolEcosystemDiagnosticsInput {
+            tool_diagnostics,
+            local_ecosystem,
+        })
     }
 }
 

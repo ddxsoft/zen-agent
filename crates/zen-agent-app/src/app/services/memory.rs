@@ -6,14 +6,16 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ContextSignalEmittedPayload, MemoryEvidenceChunk, MemoryEvidenceQuery,
     MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord,
-    MemoryRuntimeState, RuntimeEventKind, RuntimeEventRecord, SessionId, StewardshipGoalId, TaskId,
+    MemoryRuntimeState, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord,
+    StewardshipGoalId, TaskId,
 };
 use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort};
 
 use crate::{
     app::contracts::{
-        LearningMemoryEvidenceRecorder, MemoryGoalLinkRecorder, MemoryGoalReader,
-        MemorySessionReader, RuntimeEventJournal,
+        LearningMemoryEvidenceRecorder, MemoryDiagnosticsReader,
+        MemoryEvidenceDiagnosticsProjection, MemoryGoalLinkRecorder, MemoryGoalReader,
+        MemorySessionReader, RuntimeEventJournal, SessionMemoryPromptDiagnosticsInput,
     },
     memory::{
         snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
@@ -333,6 +335,168 @@ impl MemoryService {
             }
         }
         Ok(receipt)
+    }
+}
+
+#[async_trait::async_trait]
+impl MemoryDiagnosticsReader for MemoryService {
+    async fn inspect_memory_evidence_diagnostics(
+        &self,
+        workspace_id: String,
+        scope: MemoryEvidenceRetrievalScope,
+        goal_id: Option<String>,
+        session_id: Option<SessionId>,
+    ) -> Result<MemoryEvidenceDiagnosticsProjection> {
+        let chunks = self
+            .deps
+            .evidence
+            .list_memory_evidence(MemoryEvidenceQuery {
+                workspace_id,
+                scope,
+                goal_id,
+                session_id,
+                include_lifecycle_states: None,
+                include_review_states: None,
+                limit: u32::MAX,
+            })
+            .await?;
+        let latest = chunks.first();
+        let pending_review_count = chunks
+            .iter()
+            .filter(|chunk| {
+                chunk.review_state == zen_agent_domain::MemoryEvidenceReviewState::PendingReview
+            })
+            .count() as u32;
+        let degraded_reason = latest.and_then(|chunk| {
+            if chunk.lifecycle_state != zen_agent_domain::MemoryEvidenceLifecycleState::Admitted {
+                return Some(format!(
+                    "latest_chunk_not_admitted lifecycle={}",
+                    chunk.lifecycle_state.as_str()
+                ));
+            }
+            if chunk.review_state != zen_agent_domain::MemoryEvidenceReviewState::Accepted {
+                return Some(format!(
+                    "latest_chunk_requires_review review_state={}",
+                    chunk.review_state.as_str()
+                ));
+            }
+            None
+        });
+
+        Ok(MemoryEvidenceDiagnosticsProjection {
+            chunk_count: chunks.len() as u32,
+            pending_review_count,
+            latest_chunk_id: latest.map(|chunk| chunk.chunk_id.0.clone()),
+            latest_source_kind: latest
+                .map(|chunk| chunk.provenance.source_kind.as_str().to_owned()),
+            latest_lifecycle_state: latest.map(|chunk| chunk.lifecycle_state.as_str().to_owned()),
+            degraded_reason,
+        })
+    }
+
+    async fn inspect_session_memory_prompt_diagnostics(
+        &self,
+        session: &SessionRecord,
+        active_goal_id: Option<StewardshipGoalId>,
+        limit: usize,
+    ) -> Result<SessionMemoryPromptDiagnosticsInput> {
+        let mut chunks = Vec::new();
+        if let Some(goal_id) = active_goal_id {
+            self.append_prompt_memory_evidence_query_results(
+                &mut chunks,
+                MemoryEvidenceQuery {
+                    workspace_id: session.workspace_id.clone(),
+                    scope: MemoryEvidenceRetrievalScope::Goal,
+                    goal_id: Some(goal_id.0.to_string()),
+                    session_id: None,
+                    include_lifecycle_states: None,
+                    include_review_states: None,
+                    limit: limit as u32,
+                },
+                limit,
+            )
+            .await?;
+            if chunks.len() < limit {
+                let remaining = limit - chunks.len();
+                self.append_prompt_memory_evidence_query_results(
+                    &mut chunks,
+                    MemoryEvidenceQuery {
+                        workspace_id: session.workspace_id.clone(),
+                        scope: MemoryEvidenceRetrievalScope::Session,
+                        goal_id: None,
+                        session_id: Some(session.session_id.clone()),
+                        include_lifecycle_states: None,
+                        include_review_states: None,
+                        limit: remaining as u32,
+                    },
+                    limit,
+                )
+                .await?;
+            }
+            if chunks.len() < limit {
+                let remaining = limit - chunks.len();
+                self.append_prompt_memory_evidence_query_results(
+                    &mut chunks,
+                    MemoryEvidenceQuery {
+                        workspace_id: session.workspace_id.clone(),
+                        scope: MemoryEvidenceRetrievalScope::Workspace,
+                        goal_id: None,
+                        session_id: None,
+                        include_lifecycle_states: None,
+                        include_review_states: None,
+                        limit: remaining as u32,
+                    },
+                    limit,
+                )
+                .await?;
+            }
+        } else {
+            self.append_prompt_memory_evidence_query_results(
+                &mut chunks,
+                MemoryEvidenceQuery {
+                    workspace_id: session.workspace_id.clone(),
+                    scope: MemoryEvidenceRetrievalScope::Session,
+                    goal_id: None,
+                    session_id: Some(session.session_id.clone()),
+                    include_lifecycle_states: None,
+                    include_review_states: None,
+                    limit: limit as u32,
+                },
+                limit,
+            )
+            .await?;
+        }
+
+        Ok(SessionMemoryPromptDiagnosticsInput {
+            prompt_summary_count: chunks
+                .iter()
+                .filter(|chunk| chunk.is_prompt_eligible())
+                .take(limit)
+                .count() as u32,
+        })
+    }
+}
+
+impl MemoryService {
+    async fn append_prompt_memory_evidence_query_results(
+        &self,
+        chunks: &mut Vec<MemoryEvidenceChunk>,
+        query: MemoryEvidenceQuery,
+        limit: usize,
+    ) -> Result<()> {
+        for chunk in self.deps.evidence.list_memory_evidence(query).await? {
+            if chunks
+                .iter()
+                .any(|existing| existing.chunk_id == chunk.chunk_id)
+            {
+                continue;
+            }
+            chunks.push(chunk);
+            if chunks.len() >= limit {
+                break;
+            }
+        }
+        Ok(())
     }
 }
 

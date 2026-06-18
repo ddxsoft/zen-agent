@@ -7,32 +7,28 @@ use uuid::Uuid;
 use zen_agent_adapters::{BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor};
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantThinkingDeltaPayload,
-    AssistantTurnCompletedPayload, AutonomyActionKind, AutonomyLevel, BackgroundJobId,
-    BackgroundJobLifecycleState, BackgroundJobRecord, ChatCompletionRequest, ChatCompletionResult,
-    CompressionLayer, ContextSignalEmittedPayload, DelegationScope,
-    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, ExperienceRecord,
-    ExperienceRecordId, FeishuChannelConfig, FollowUpTask, FollowUpTaskState, GoalMemoryLink,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantTurnCompletedPayload,
+    AutonomyActionKind, AutonomyLevel, BackgroundJobId, BackgroundJobLifecycleState,
+    BackgroundJobRecord, ChatCompletionRequest, ChatCompletionResult, CompressionLayer,
+    DelegationScope, ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
+    ExperienceRecord, ExperienceRecordId, FeishuChannelConfig, FollowUpTask, GoalMemoryLink,
     GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LearningIntent, LearningIntentId,
     LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
     LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
-    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId,
-    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
-    MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRuntimeState,
-    ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit, ProfileFact,
-    ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
-    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
-    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SchedulerGatePolicy, SessionId, SessionLifecycleState,
-    SessionRecord, SkillCandidate, SkillCandidateContentBlock, SkillCandidateId,
-    SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
-    SkillContextAttachedPayload, SkillContextBlock, SkillPackageScanVerdict, SkillRegistryEntry,
-    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId,
-    SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord, ToolCallCompletedPayload, ToolCallRecord,
-    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
-    WatchTrigger, WatchTriggerState,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunkId,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRuntimeState, ModelMessage,
+    ModelToolCall, PersonalBudgetLimit, ProfileFact, ProfileFactId, PromptGuardSourceKind,
+    PromptGuardVerdict, PromptGuardVerdictOutcome, ProviderErrorClassifiedPayload,
+    ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SessionId, SessionLifecycleState, SessionRecord, SkillCandidate,
+    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
+    SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
+    SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
+    SkillVersion, SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
+    TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, ToolCallCompletedPayload,
+    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputContextProjectionRecord, WatchTrigger,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -101,7 +97,7 @@ use crate::{
         RuntimeArchitecture, RuntimeArchitectureSnapshot, RuntimeDependencyHandles, RuntimeOptions,
         RuntimeOptionsSnapshot,
     },
-    app::contracts::PromptSubmitExecutor,
+    app::contracts::{AggregatedDiagnosticsReader, PromptSubmitExecutor, SessionDiagnosticsReader},
     app::core_types::{
         ApprovalResponseResolution, ApprovalResponseResolutionInput, ApprovedToolContinuationInput,
         ChannelPromptEvidenceInput, ExecuteToolCallInput, GatewayIngressContext,
@@ -168,11 +164,6 @@ use crate::{
         QueuedChannelDeliverySnapshot,
     },
     channel::workflow::feishu_callback as feishu_callback_workflow,
-    ecosystem::{
-        build_local_ecosystem_snapshot, EcosystemSourceProjectionInput,
-        EcosystemToolProjectionInput, LocalEcosystemBuildInput,
-    },
-    learning::diagnostics::collect_active_skill_filesystem_diagnostics,
     learning::workflow::experience::{
         build_experience_record_from_terminal_task, extract_learning_intents_from_terminal_task,
     },
@@ -189,19 +180,11 @@ use crate::{
     },
     learning::workflow::skill_rollout::ensure_skill_entry_can_activate,
     mcp::snapshot::McpResourceReadSnapshot,
-    mcp::{
-        diagnostics::{build_mcp_tool_invoke_outcome_from_tool_output, McpRuntimeDiagnosticsInput},
-        operator::McpOperatorConfigCatalogInput,
-        resource_read::ReadMcpResourceRequest,
-    },
+    mcp::{operator::McpOperatorConfigCatalogInput, resource_read::ReadMcpResourceRequest},
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
     memory::workflow::write::sanitize_memory_write_text,
     readiness::snapshot::{ReadinessRequest, ReadinessSnapshot},
-    session::diagnostics::{
-        build_latest_compaction_checkpoint_diagnostics, build_llm_compaction_diagnostics,
-        client_safe_relative_path, latest_reactive_retry_attempt_payload,
-    },
     session::workflow::compression::{
         prepare_reactive_retry_compaction, CompactionSummarizerRequest,
         PreparedReactiveRetryCompaction,
@@ -209,7 +192,6 @@ use crate::{
     session::workflow::llm_compaction_integration::{
         apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
     },
-    session::workflow::prompt_sanitization::sanitize_diagnostic_note,
     session::workflow::replay::{load_or_rebuild_session_prompt_context, SessionPromptContext},
     session::workflow::skill_attachment::{
         build_skill_runtime_environment_from_tools, resolve_skill_attachments_with_environment,
@@ -217,12 +199,9 @@ use crate::{
     },
     session::workflow::skill_context::load_skill_index_entries,
     session::workflow::submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
-    shared::{
-        parsing::{
-            parse_learning_intent_review_state_value, parse_profile_fact_state_value,
-            parse_skill_candidate_state_value, parse_skill_registry_entry_state_value,
-        },
-        time::format_rfc3339,
+    shared::parsing::{
+        parse_learning_intent_review_state_value, parse_profile_fact_state_value,
+        parse_skill_candidate_state_value, parse_skill_registry_entry_state_value,
     },
     stewardship::api::{
         ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
@@ -242,13 +221,9 @@ use crate::{
         StewardshipGoalSnapshot, WatchTriggerSnapshot,
     },
     stewardship::workflow::schedules::{DraftFollowUpResumeHandoff, ScheduledAutomationHandoff},
-    task::diagnostics::{
-        build_latest_stuck_reason, latest_channel_prompt_evidence, latest_draft_follow_up_resume,
-    },
+    task::diagnostics::latest_channel_prompt_evidence,
     task::workflow::{
-        tool_calls::{
-            latest_tool_outcome_projection, LatestToolOutcomeProjection, ParsedToolPrompt,
-        },
+        tool_calls::{latest_tool_outcome_projection, ParsedToolPrompt},
         visible_tools::VisibleToolResolution,
     },
 };
@@ -264,108 +239,12 @@ fn compression_layer_from_str(value: &str) -> Option<CompressionLayer> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct MemoryEvidenceDiagnosticsProjection {
-    chunk_count: u32,
-    pending_review_count: u32,
-    latest_chunk_id: Option<String>,
-    latest_source_kind: Option<String>,
-    latest_lifecycle_state: Option<String>,
-    degraded_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct LatestPolicyToolMetadataProjection {
-    category: Option<String>,
-    scope: Option<String>,
-    permission_level: Option<String>,
-    toolset: Option<String>,
-    source: Option<String>,
-    availability: Option<String>,
-    requires_approval_hint: Option<bool>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct LatestSandboxToolMetadataProjection {
-    required_capabilities: Vec<String>,
-    permission_level: Option<String>,
-    toolset: Option<String>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct LatestBudgetToolMetadataProjection {
-    toolset: Option<String>,
-    source: Option<String>,
-    default_compaction_rule: Option<String>,
-}
-
 const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = "v0.5.3-m3-job-v1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FollowUpTriggerEvidence {
     trigger_kind: String,
     trigger_evidence: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ScheduleIntentDiagnostics {
-    count: u32,
-    pending_count: u32,
-    latest_id: Option<String>,
-    latest_state: Option<String>,
-    latest_next_due_at: Option<String>,
-    degraded_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RecurringTriggerDiagnostics {
-    count: u32,
-    due_count: u32,
-    latest_id: Option<String>,
-    latest_next_due_at: Option<String>,
-    latest_last_fired_at: Option<String>,
-    latest_gate_policy: Option<String>,
-    latest_gate_reason: Option<String>,
-    degraded_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ScheduledAutomationDiagnostics {
-    count: u32,
-    latest_run_id: Option<String>,
-    latest_state: Option<String>,
-    latest_kind: Option<String>,
-    latest_autonomy_decision_kind: Option<String>,
-    latest_delivery_attempt_id: Option<String>,
-    latest_tool_call_id: Option<String>,
-    latest_approval_request_id: Option<String>,
-    degraded_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct LearningIntentDiagnostics {
-    count: u32,
-    pending_count: u32,
-    latest_kind: Option<String>,
-    latest_state: Option<String>,
-    latest_route_target: Option<String>,
-    degraded_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct PromptGuardDiagnostics {
-    latest_verdict: Option<String>,
-    latest_reason_code: Option<String>,
-    degraded_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct ToolCompactionDiagnostics {
-    latest_rule_id: Option<String>,
-    latest_original_bytes: Option<u32>,
-    latest_compacted_bytes: Option<u32>,
-    latest_reason: Option<String>,
-    degraded_reason: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -936,15 +815,6 @@ where
 
     pub async fn inspect_tool_diagnostics(&self) -> Result<ToolDiagnosticsSnapshot> {
         self.runtime_architecture.inspect_tool_diagnostics().await
-    }
-
-    async fn inspect_tool_diagnostics_with_mcp_evidence(
-        &self,
-        mcp_evidence: McpRuntimeDiagnosticsInput,
-    ) -> Result<ToolDiagnosticsSnapshot> {
-        self.runtime_architecture
-            .inspect_tool_diagnostics_with_mcp_evidence(mcp_evidence)
-            .await
     }
 
     pub async fn read_mcp_resource_for_test(
@@ -3684,155 +3554,6 @@ where
         Ok(())
     }
 
-    async fn retrieve_memory_evidence_for_prompt(
-        &self,
-        session: &SessionRecord,
-        limit: usize,
-    ) -> Result<Vec<MemoryEvidenceChunk>> {
-        let mut chunks = Vec::new();
-        let active_goal = self.active_goal_for_session(&session.session_id).await?;
-        if let Some(goal) = active_goal {
-            self.append_memory_evidence_query_results(
-                &mut chunks,
-                MemoryEvidenceQuery {
-                    workspace_id: session.workspace_id.clone(),
-                    scope: MemoryEvidenceRetrievalScope::Goal,
-                    goal_id: Some(goal.goal_id.0.to_string()),
-                    session_id: None,
-                    include_lifecycle_states: None,
-                    include_review_states: None,
-                    limit: limit as u32,
-                },
-                limit,
-            )
-            .await?;
-            if chunks.len() < limit {
-                let remaining = limit - chunks.len();
-                self.append_memory_evidence_query_results(
-                    &mut chunks,
-                    MemoryEvidenceQuery {
-                        workspace_id: session.workspace_id.clone(),
-                        scope: MemoryEvidenceRetrievalScope::Session,
-                        goal_id: None,
-                        session_id: Some(session.session_id.clone()),
-                        include_lifecycle_states: None,
-                        include_review_states: None,
-                        limit: remaining as u32,
-                    },
-                    limit,
-                )
-                .await?;
-            }
-            if chunks.len() < limit {
-                let remaining = limit - chunks.len();
-                self.append_memory_evidence_query_results(
-                    &mut chunks,
-                    MemoryEvidenceQuery {
-                        workspace_id: session.workspace_id.clone(),
-                        scope: MemoryEvidenceRetrievalScope::Workspace,
-                        goal_id: None,
-                        session_id: None,
-                        include_lifecycle_states: None,
-                        include_review_states: None,
-                        limit: remaining as u32,
-                    },
-                    limit,
-                )
-                .await?;
-            }
-        } else {
-            self.append_memory_evidence_query_results(
-                &mut chunks,
-                MemoryEvidenceQuery {
-                    workspace_id: session.workspace_id.clone(),
-                    scope: MemoryEvidenceRetrievalScope::Session,
-                    goal_id: None,
-                    session_id: Some(session.session_id.clone()),
-                    include_lifecycle_states: None,
-                    include_review_states: None,
-                    limit: limit as u32,
-                },
-                limit,
-            )
-            .await?;
-        }
-        Ok(chunks)
-    }
-
-    async fn append_memory_evidence_query_results(
-        &self,
-        chunks: &mut Vec<MemoryEvidenceChunk>,
-        query: MemoryEvidenceQuery,
-        limit: usize,
-    ) -> Result<()> {
-        for chunk in self.memory_store.list_memory_evidence(query).await? {
-            if chunks
-                .iter()
-                .any(|existing| existing.chunk_id == chunk.chunk_id)
-            {
-                continue;
-            }
-            chunks.push(chunk);
-            if chunks.len() >= limit {
-                break;
-            }
-        }
-        Ok(())
-    }
-
-    async fn collect_memory_evidence_diagnostics(
-        &self,
-        workspace_id: String,
-        scope: MemoryEvidenceRetrievalScope,
-        goal_id: Option<String>,
-        session_id: Option<SessionId>,
-    ) -> Result<MemoryEvidenceDiagnosticsProjection> {
-        let chunks = self
-            .memory_store
-            .list_memory_evidence(MemoryEvidenceQuery {
-                workspace_id,
-                scope,
-                goal_id,
-                session_id,
-                include_lifecycle_states: None,
-                include_review_states: None,
-                limit: u32::MAX,
-            })
-            .await?;
-        let latest = chunks.first();
-        let pending_review_count = chunks
-            .iter()
-            .filter(|chunk| {
-                chunk.review_state == zen_agent_domain::MemoryEvidenceReviewState::PendingReview
-            })
-            .count() as u32;
-        let degraded_reason = latest.and_then(|chunk| {
-            if chunk.lifecycle_state != zen_agent_domain::MemoryEvidenceLifecycleState::Admitted {
-                return Some(format!(
-                    "latest_chunk_not_admitted lifecycle={}",
-                    chunk.lifecycle_state.as_str()
-                ));
-            }
-            if chunk.review_state != zen_agent_domain::MemoryEvidenceReviewState::Accepted {
-                return Some(format!(
-                    "latest_chunk_requires_review review_state={}",
-                    chunk.review_state.as_str()
-                ));
-            }
-            None
-        });
-
-        Ok(MemoryEvidenceDiagnosticsProjection {
-            chunk_count: chunks.len() as u32,
-            pending_review_count,
-            latest_chunk_id: latest.map(|chunk| chunk.chunk_id.0.clone()),
-            latest_source_kind: latest
-                .map(|chunk| chunk.provenance.source_kind.as_str().to_owned()),
-            latest_lifecycle_state: latest.map(|chunk| chunk.lifecycle_state.as_str().to_owned()),
-            degraded_reason,
-        })
-    }
-
     pub async fn attempt_session_memory_write_for_test(
         &self,
         session_id: String,
@@ -3914,1204 +3635,27 @@ where
         after_sequence_no: i64,
         limit: usize,
     ) -> Result<SessionDiagnosticsSnapshot> {
-        let session = self
-            .get_session(session_id.clone())
-            .await?
-            .ok_or_else(|| anyhow!("session not found"))?;
-        let session_id_value = SessionId(Uuid::parse_str(&session_id)?);
-        let session_record = self
-            .session_store
-            .get_session(&session_id_value)
-            .await?
-            .ok_or_else(|| anyhow!("session not found"))?;
-        let latest_task = match session.latest_task_id.clone() {
-            Some(task_id) => self.get_task(task_id).await?,
-            None => None,
-        };
-        let latest_approval = match session.latest_approval_request_id.clone() {
-            Some(approval_id) => self.get_approval_request(approval_id).await?,
-            None => None,
-        };
-        let latest_background_job = match session.latest_background_job_id.clone() {
-            Some(background_job_id) => self.get_background_job(background_job_id).await?,
-            None => None,
-        };
-        let budget_usage = self.get_session_budget_usage(session_id.clone()).await?;
-        let all_runtime_events = self
-            .runtime_event_store
-            .list_session_events(&session_id_value)
-            .await?;
-        let runtime_events = self
-            .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
-            .await?;
-        let latest_runtime_sequence_no = all_runtime_events
-            .last()
-            .map(|event| event.sequence_no)
-            .unwrap_or(0);
-        let latest_streaming_event_type = all_runtime_events
-            .last()
-            .map(|event| event.event_kind.as_str().to_owned());
-        let latest_thinking_delta_count = thinking_delta_count(&all_runtime_events);
-        let latest_thinking_event_summary = thinking_event_summary(&all_runtime_events);
-        let latest_provider_usage_summary = provider_usage_summary(&all_runtime_events);
-        let latest_provider_cost_summary = provider_cost_summary(&all_runtime_events);
-        let latest_context = latest_context_payload(&all_runtime_events);
-        let latest_model_metadata = latest_model_call_started_payload(&all_runtime_events);
-        let latest_provider_error = latest_provider_error_payload(&all_runtime_events);
-        let latest_tool_outcome = latest_tool_outcome_projection(&all_runtime_events);
-        let latest_policy_tool_metadata =
-            latest_policy_tool_metadata_projection(&all_runtime_events);
-        let latest_sandbox_tool_metadata =
-            latest_sandbox_tool_metadata_projection(&all_runtime_events);
-        let latest_budget_tool_metadata =
-            latest_budget_tool_metadata_projection(&all_runtime_events);
-        let tool_compaction_diagnostics = self
-            .collect_tool_compaction_diagnostics_from_events(&all_runtime_events)
+        self.runtime_architecture
+            .inspect_session(&session_id, after_sequence_no, limit)
             .await
-            .unwrap_or_else(|error| ToolCompactionDiagnostics {
-                degraded_reason: Some(format!("tool_compaction_diagnostics_failed: {error}")),
-                ..ToolCompactionDiagnostics::default()
-            });
-        let memory_evidence_diagnostics = self
-            .collect_memory_evidence_diagnostics(
-                session.workspace_id.clone(),
-                MemoryEvidenceRetrievalScope::Session,
-                None,
-                Some(session_id_value.clone()),
-            )
-            .await?;
-        let prompt_memory_evidence = self
-            .retrieve_memory_evidence_for_prompt(&session_record, 8)
-            .await?;
-        let memory_evidence_prompt_summary_count = prompt_memory_evidence
-            .iter()
-            .filter(|chunk| chunk.is_prompt_eligible())
-            .take(8)
-            .count() as u32;
-        let memory_evidence_source_ordering = if self
-            .active_goal_for_session(&session_id_value)
-            .await?
-            .is_some()
-        {
-            "GOAL -> SESSION -> WORKSPACE".to_owned()
-        } else {
-            "SESSION".to_owned()
-        };
-        let latest_projection = self
-            .context_projection_store
-            .get_latest_session_projection(&session_id_value)
-            .await?;
-        let latest_checkpoint_diagnostics = build_latest_compaction_checkpoint_diagnostics(
-            &self.context_projection_store,
-            &session_id_value,
-            Some(latest_runtime_sequence_no),
-        )
-        .await?;
-        let latest_retry_attempt = latest_reactive_retry_attempt_payload(&all_runtime_events);
-        let llm_compaction_diagnostics = build_llm_compaction_diagnostics(
-            &self.context_projection_store,
-            &session_id_value,
-            &self.llm_compaction.policy,
-        )
-        .await?;
-        let memory_recall_state = latest_context
-            .as_ref()
-            .and_then(|payload| parse_note_token(&payload.note, "memory_recall="))
-            .map(|value| value.to_ascii_uppercase());
-        let memory_recall_count = latest_context
-            .as_ref()
-            .and_then(|payload| {
-                parse_note_token(&payload.note, "memory_recall_count=")
-                    .or_else(|| parse_note_token(&payload.note, "memory="))
-            })
-            .and_then(|value| value.parse::<u32>().ok());
-        let latest_memory_recall_summary = latest_context
-            .as_ref()
-            .and_then(|payload| {
-                payload.memory_recall_summary.clone().or_else(|| {
-                    parse_note_token(&payload.note, "memory_recall_summary=").map(str::to_owned)
-                })
-            })
-            .map(|summary| sanitize_diagnostic_note(&summary));
-        let memory_recall_citations = latest_context
-            .as_ref()
-            .map(|payload| sanitize_memory_recall_citations(&payload.memory_recall_citations))
-            .unwrap_or_default();
-        let profile_context_state = latest_context
-            .as_ref()
-            .and_then(|payload| parse_note_token(&payload.note, "profile_context="))
-            .map(|value| value.to_ascii_uppercase());
-        let profile_context_count = latest_context
-            .as_ref()
-            .and_then(|payload| parse_note_token(&payload.note, "profile_facts="))
-            .and_then(|value| value.parse::<u32>().ok());
-        let active_skill_versions = self
-            .skill_registry_store
-            .list_active_skill_versions()
-            .await
-            .unwrap_or_default();
-        let active_skill_filesystem_diagnostics = collect_active_skill_filesystem_diagnostics(
-            &active_skill_versions,
-            &self.skill_registry_store,
-            &self.extension_catalog,
-        )
-        .await
-        .unwrap_or_default();
-        let latest_active_skill_version_ids = all_runtime_events
-            .iter()
-            .rev()
-            .filter(|event| event.event_kind == RuntimeEventKind::SkillContextAttached)
-            .filter_map(|event| {
-                serde_json::from_str::<SkillContextAttachedPayload>(&event.payload_json).ok()
-            })
-            .filter(|payload| payload.source.as_deref() == Some("lifecycle"))
-            .filter_map(|payload| payload.skill_version_id)
-            .fold(Vec::<String>::new(), |mut acc, version_id| {
-                if !acc.iter().any(|existing| existing == &version_id) {
-                    acc.push(version_id);
-                }
-                acc
-            });
-        let has_recent_skill_attachment = all_runtime_events
-            .iter()
-            .rev()
-            .any(|event| event.event_kind == RuntimeEventKind::SkillContextAttached);
-        let has_recent_skill_skip = all_runtime_events
-            .iter()
-            .rev()
-            .any(|event| event.event_kind == RuntimeEventKind::SkillContextSkipped);
-        let skill_context_state = has_recent_skill_attachment
-            .then(|| "OK".to_owned())
-            .or_else(|| has_recent_skill_skip.then(|| "SKIPPED".to_owned()))
-            .or_else(|| {
-                (!active_skill_versions.is_empty())
-                    .then(|| "ACTIVE_WITHOUT_RECENT_ATTACH".to_owned())
-            });
-        let memory_write_state = all_runtime_events
-            .iter()
-            .rev()
-            .filter(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted)
-            .filter_map(|event| {
-                serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok()
-            })
-            .find_map(|payload| {
-                parse_note_token(&payload.note, "memory_write=")
-                    .map(|value| value.to_ascii_uppercase())
-            });
-        let recovery_projection_state = latest_context
-            .as_ref()
-            .and_then(|payload| parse_projection_state(&payload.note));
-        let latest_replay_rebuild_source =
-            build_latest_replay_rebuild_source(recovery_projection_state.as_deref());
-        let latest_recovery_path = build_latest_recovery_path(
-            recovery_projection_state.as_deref(),
-            memory_recall_state.as_deref(),
-            memory_write_state.as_deref(),
-        );
-        let latest_failure_chain = build_latest_failure_chain(
-            latest_provider_error.as_ref(),
-            latest_tool_outcome.as_ref(),
-        );
-        let latest_stuck_reason = build_latest_stuck_reason(
-            latest_approval.as_ref(),
-            latest_task.as_ref(),
-            latest_background_job.as_ref(),
-        );
-        let latest_experience = match self
-            .experience_record_store
-            .list_experience_records_for_session(&session_id_value, 1)
-            .await
-        {
-            Ok(mut records) => records.pop(),
-            Err(_) => None,
-        };
-        let latest_skill_candidate = match self
-            .skill_candidate_store
-            .list_skill_candidates(None, 1)
-            .await
-        {
-            Ok(mut candidates) => candidates.pop(),
-            Err(_) => None,
-        };
-        let learning_intents = self
-            .experience_record_store
-            .list_learning_intents(&session.workspace_id, None, 100)
-            .await
-            .unwrap_or_default();
-        let latest_learning_intent = learning_intents.last();
-        let pending_learning_intent_count = learning_intents
-            .iter()
-            .filter(|intent| intent.review_state == LearningIntentReviewState::PendingReview)
-            .count() as u32;
-        let latest_channel_thread = self
-            .gateway_binding_store
-            .list_thread_bindings(None)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .find(|binding| binding.session_id == session_id_value);
-        let latest_channel = match latest_channel_thread.as_ref() {
-            Some(binding) => self
-                .gateway_binding_store
-                .get_channel(&binding.channel_id)
-                .await
-                .ok()
-                .flatten(),
-            None => None,
-        };
-        let latest_channel_delivery_state = self
-            .gateway_binding_store
-            .list_delivery_attempts(1)
-            .await
-            .ok()
-            .and_then(|mut attempts| attempts.pop())
-            .map(|attempt| attempt.state.as_str().to_owned());
-        let latest_channel_prompt_evidence =
-            latest_channel_prompt_evidence(&all_runtime_events, None);
-        let latest_mcp_tool_invoke = latest_tool_outcome.as_ref().and_then(|tool| {
-            build_mcp_tool_invoke_outcome_from_tool_output(&tool.tool_name, &tool.output_json)
-        });
-        let tool_diagnostics = self
-            .inspect_tool_diagnostics_with_mcp_evidence(McpRuntimeDiagnosticsInput {
-                latest_tool_invoke: latest_mcp_tool_invoke,
-                ..McpRuntimeDiagnosticsInput::default()
-            })
-            .await
-            .ok();
-        let local_ecosystem = tool_diagnostics.as_ref().map(|tool_diagnostics| {
-            build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
-                sources: tool_diagnostics
-                    .executable_sources
-                    .iter()
-                    .map(|source| EcosystemSourceProjectionInput {
-                        source_id: source.source_id.clone(),
-                        display_name: source.display_name.clone(),
-                        source_kind: source.source_kind.clone(),
-                        state: source
-                            .lifecycle_state
-                            .clone()
-                            .unwrap_or_else(|| source.state.clone()),
-                        reason_code: source
-                            .latest_lifecycle_reason_code
-                            .clone()
-                            .unwrap_or_else(|| source.reason_code.clone()),
-                        trust_state: source.trust_policy_ref.clone(),
-                        credential_refs: source.required_env_names.clone(),
-                        lifecycle_state: source.lifecycle_state.clone(),
-                        recoverable: source.recoverable,
-                        rollback_posture: Some(source.rollback_posture.clone()),
-                        latest_evidence: source.latest_lifecycle_reason_code.clone(),
-                        next_action: source.next_action.clone(),
-                    })
-                    .collect(),
-                tools: tool_diagnostics
-                    .tools
-                    .iter()
-                    .map(|tool| EcosystemToolProjectionInput {
-                        tool_name: tool.name.clone(),
-                        source_id: tool.source.clone(),
-                        model_visible: tool.model_visible,
-                        reason_code: tool.visibility_reason_code.clone(),
-                        requires_approval: tool.requires_approval_hint,
-                        required_sandbox_capabilities: tool.required_sandbox_capabilities.clone(),
-                    })
-                    .collect(),
-            })
-        });
-
-        Ok(SessionDiagnosticsSnapshot {
-            session,
-            latest_task,
-            latest_approval,
-            latest_background_job,
-            tool_diagnostics,
-            local_ecosystem,
-            budget_usage,
-            runtime_events,
-            latest_runtime_sequence_no,
-            latest_streaming_event_type,
-            latest_thinking_delta_count: Some(latest_thinking_delta_count),
-            latest_thinking_event_summary,
-            latest_provider_usage_summary,
-            latest_provider_cost_summary,
-            latest_context_pressure_state: latest_context
-                .as_ref()
-                .map(|payload| payload.pressure_state.clone()),
-            latest_context_used_units: latest_context
-                .as_ref()
-                .map(|payload| payload.used_context_units),
-            latest_context_max_units: latest_context
-                .as_ref()
-                .map(|payload| payload.max_context_units),
-            latest_context_pressure_source: latest_context
-                .as_ref()
-                .and_then(|payload| non_empty_string(payload.pressure_source.clone())),
-            latest_context_calibration_source: latest_context
-                .as_ref()
-                .and_then(|payload| non_empty_string(payload.calibration_source.clone())),
-            latest_context_degraded_reason: latest_context
-                .as_ref()
-                .and_then(|payload| payload.degraded_reason.clone()),
-            memory_recall_state,
-            memory_recall_count,
-            latest_memory_recall_summary,
-            memory_recall_citations,
-            profile_context_state,
-            profile_context_count,
-            active_skill_version_count: Some(active_skill_versions.len() as u32),
-            latest_active_skill_version_ids,
-            latest_active_skill_content_hash: active_skill_filesystem_diagnostics.content_hash,
-            latest_active_skill_filesystem_provenance_kind: active_skill_filesystem_diagnostics
-                .filesystem_provenance_kind,
-            latest_active_skill_filesystem_package_name: active_skill_filesystem_diagnostics
-                .filesystem_package_name,
-            latest_active_skill_filesystem_package_path: client_safe_relative_path(
-                active_skill_filesystem_diagnostics.filesystem_package_path,
-            ),
-            latest_exported_skill_package_path: client_safe_relative_path(
-                active_skill_filesystem_diagnostics.exported_package_path,
-            ),
-            skill_context_state,
-            memory_write_state,
-            recovery_projection_state,
-            latest_compression_summary: latest_projection.map(|projection| {
-                format!(
-                    "{} through={}",
-                    projection.compression_reason, projection.through_sequence_no
-                )
-            }),
-            latest_checkpoint_id: latest_checkpoint_diagnostics.checkpoint_id,
-            latest_checkpoint_layer: latest_checkpoint_diagnostics.layer,
-            latest_checkpoint_trigger_reason: latest_checkpoint_diagnostics.trigger_reason,
-            latest_checkpoint_source_sequence_start: latest_checkpoint_diagnostics
-                .source_sequence_start,
-            latest_checkpoint_source_sequence_end: latest_checkpoint_diagnostics
-                .source_sequence_end,
-            latest_checkpoint_gap: latest_checkpoint_diagnostics.checkpoint_gap,
-            microcompact_available: Some(latest_checkpoint_diagnostics.microcompact_available),
-            reactive_retry_available: Some(latest_retry_attempt.is_some()),
-            latest_retry_attempt_id: latest_retry_attempt
-                .as_ref()
-                .map(|payload| payload.retry_attempt_id.clone()),
-            latest_retry_state: latest_retry_attempt
-                .as_ref()
-                .map(|payload| payload.result_state.clone()),
-            latest_retry_trigger_error: latest_retry_attempt
-                .as_ref()
-                .map(|payload| payload.trigger_error.clone()),
-            latest_retry_input_units_before: latest_retry_attempt
-                .as_ref()
-                .map(|payload| payload.input_units_before),
-            latest_retry_input_units_after: latest_retry_attempt
-                .as_ref()
-                .map(|payload| payload.input_units_after),
-            llm_compaction_policy_enabled: Some(llm_compaction_diagnostics.policy_enabled),
-            llm_compaction_configured_mode: Some(
-                llm_compaction_diagnostics.configured_mode.clone(),
-            ),
-            llm_compaction_active_mode: Some(llm_compaction_diagnostics.active_mode.clone()),
-            llm_compaction_breaker_state: Some(llm_compaction_diagnostics.breaker_state.clone()),
-            llm_compaction_breaker_reason: llm_compaction_diagnostics.breaker_reason.clone(),
-            llm_compaction_consecutive_failures: Some(
-                llm_compaction_diagnostics.consecutive_failures,
-            ),
-            latest_llm_compaction_attempt_id: llm_compaction_diagnostics.latest_attempt_id.clone(),
-            latest_llm_compaction_attempt_layer: llm_compaction_diagnostics
-                .latest_attempt_layer
-                .clone(),
-            latest_llm_compaction_attempt_state: llm_compaction_diagnostics
-                .latest_attempt_state
-                .clone(),
-            latest_llm_compaction_provider: llm_compaction_diagnostics
-                .latest_attempt_provider
-                .clone(),
-            latest_llm_compaction_model: llm_compaction_diagnostics.latest_attempt_model.clone(),
-            latest_llm_compaction_input_units: llm_compaction_diagnostics
-                .latest_attempt_input_units,
-            latest_llm_compaction_output_units: llm_compaction_diagnostics
-                .latest_attempt_output_units,
-            latest_llm_compaction_fallback_reason: llm_compaction_diagnostics
-                .latest_attempt_fallback_reason
-                .clone(),
-            latest_llm_compaction_validation_failure: llm_compaction_diagnostics
-                .latest_attempt_validation_failure
-                .clone(),
-            latest_llm_compaction_cost_micros: llm_compaction_diagnostics
-                .latest_attempt_cost_micros,
-            llm_compaction_deterministic_fallback_available: Some(
-                llm_compaction_diagnostics.deterministic_fallback_available,
-            ),
-            latest_provider_error_category: latest_provider_error_payload(&all_runtime_events)
-                .as_ref()
-                .map(|payload| payload.category.clone()),
-            latest_provider_error_message: latest_provider_error
-                .as_ref()
-                .map(|payload| payload.message.clone()),
-            latest_provider_error_provider: latest_provider_error
-                .as_ref()
-                .map(|payload| payload.provider.clone()),
-            latest_provider_error_model: latest_provider_error
-                .as_ref()
-                .map(|payload| payload.model.clone()),
-            latest_provider_error_note: latest_provider_error
-                .as_ref()
-                .and_then(|payload| non_empty_string(payload.operator_note.clone())),
-            active_provider: latest_model_metadata
-                .as_ref()
-                .map(|payload| payload.provider.clone()),
-            active_model: latest_model_metadata
-                .as_ref()
-                .map(|payload| payload.model.clone()),
-            active_streaming_state: latest_model_metadata
-                .as_ref()
-                .and_then(|payload| non_empty_string(payload.streaming_state.clone())),
-            active_streaming_unsupported_reason: latest_model_metadata
-                .as_ref()
-                .and_then(|payload| payload.streaming_unsupported_reason.clone()),
-            active_tool_calls_state: latest_model_metadata
-                .as_ref()
-                .and_then(|payload| non_empty_string(payload.tool_calls_state.clone())),
-            active_tool_calls_unsupported_reason: latest_model_metadata
-                .as_ref()
-                .and_then(|payload| payload.tool_calls_unsupported_reason.clone()),
-            active_max_context_units: latest_model_metadata
-                .as_ref()
-                .and_then(|payload| payload.max_context_units),
-            latest_policy_tool_category: latest_policy_tool_metadata.category,
-            latest_policy_tool_scope: latest_policy_tool_metadata.scope,
-            latest_policy_tool_permission_level: latest_policy_tool_metadata.permission_level,
-            latest_policy_tool_toolset: latest_policy_tool_metadata.toolset,
-            latest_policy_tool_source: latest_policy_tool_metadata.source,
-            latest_policy_tool_availability: latest_policy_tool_metadata.availability,
-            latest_policy_requires_approval_hint: latest_policy_tool_metadata
-                .requires_approval_hint,
-            latest_sandbox_required_capabilities: latest_sandbox_tool_metadata
-                .required_capabilities,
-            latest_sandbox_tool_permission_level: latest_sandbox_tool_metadata.permission_level,
-            latest_sandbox_tool_toolset: latest_sandbox_tool_metadata.toolset,
-            latest_budget_tool_toolset: latest_budget_tool_metadata.toolset,
-            latest_budget_tool_source: latest_budget_tool_metadata.source,
-            latest_budget_default_compaction_rule: latest_budget_tool_metadata
-                .default_compaction_rule,
-            latest_tool_compaction_rule_id: tool_compaction_diagnostics.latest_rule_id,
-            latest_tool_compaction_original_bytes: tool_compaction_diagnostics
-                .latest_original_bytes,
-            latest_tool_compaction_compacted_bytes: tool_compaction_diagnostics
-                .latest_compacted_bytes,
-            latest_tool_compaction_reason: tool_compaction_diagnostics.latest_reason,
-            latest_tool_name: latest_tool_outcome
-                .as_ref()
-                .map(|item| item.tool_name.clone()),
-            latest_tool_outcome: latest_tool_outcome
-                .as_ref()
-                .map(|item| item.outcome.clone()),
-            latest_tool_contract_kind: latest_tool_outcome
-                .as_ref()
-                .and_then(|item| item.contract_kind.clone()),
-            latest_tool_not_executed: latest_tool_outcome
-                .as_ref()
-                .and_then(|item| item.not_executed),
-            latest_tool_message: latest_tool_outcome
-                .as_ref()
-                .and_then(|item| item.message.clone()),
-            latest_failure_chain,
-            latest_stuck_reason,
-            latest_recovery_path,
-            latest_replay_rebuild_source,
-            latest_experience_id: latest_experience
-                .as_ref()
-                .map(|record| record.experience_id.0.to_string()),
-            latest_experience_outcome: latest_experience
-                .as_ref()
-                .map(|record| record.outcome.as_str().to_owned()),
-            latest_experience_extraction_status: latest_experience
-                .as_ref()
-                .map(|record| record.extraction_status.as_str().to_owned()),
-            latest_experience_summary: latest_experience
-                .as_ref()
-                .map(|record| record.summary.clone()),
-            latest_skill_candidate_id: latest_skill_candidate
-                .as_ref()
-                .map(|candidate| candidate.skill_candidate_id.0.to_string()),
-            latest_skill_candidate_state: latest_skill_candidate
-                .as_ref()
-                .map(|candidate| candidate.state.as_str().to_owned()),
-            latest_skill_candidate_risk_label: latest_skill_candidate
-                .as_ref()
-                .map(|candidate| candidate.risk_label.as_str().to_owned()),
-            latest_skill_candidate_summary: latest_skill_candidate
-                .as_ref()
-                .map(|candidate| candidate.title.clone()),
-            learning_intent_count: Some(learning_intents.len() as u32),
-            pending_learning_intent_count: Some(pending_learning_intent_count),
-            latest_learning_intent_kind: latest_learning_intent
-                .map(|intent| intent.kind.as_str().to_owned()),
-            latest_learning_intent_state: latest_learning_intent
-                .map(|intent| intent.review_state.as_str().to_owned()),
-            latest_learning_route_target: latest_learning_intent
-                .and_then(|intent| intent.route_result.as_ref())
-                .map(|route| route.target.as_str().to_owned()),
-            learning_degraded_reason: latest_learning_intent
-                .and_then(|intent| intent.route_result.as_ref())
-                .and_then(|route| route.degraded_reason.clone()),
-            memory_evidence_chunk_count: Some(memory_evidence_diagnostics.chunk_count),
-            memory_evidence_pending_review_count: Some(
-                memory_evidence_diagnostics.pending_review_count,
-            ),
-            latest_memory_evidence_chunk_id: memory_evidence_diagnostics.latest_chunk_id,
-            latest_memory_evidence_source_kind: memory_evidence_diagnostics.latest_source_kind,
-            latest_memory_evidence_lifecycle_state: memory_evidence_diagnostics
-                .latest_lifecycle_state,
-            memory_evidence_prompt_summary_count: Some(memory_evidence_prompt_summary_count),
-            memory_evidence_source_ordering: Some(memory_evidence_source_ordering),
-            memory_evidence_degraded_reason: memory_evidence_diagnostics.degraded_reason,
-            latest_channel_message_id: latest_channel_prompt_evidence
-                .as_ref()
-                .map(|evidence| evidence.external_message_id.clone()),
-            latest_channel_user_id: latest_channel_prompt_evidence
-                .as_ref()
-                .map(|evidence| evidence.external_user_id.clone()),
-            latest_channel_identity_binding_id: latest_channel_prompt_evidence
-                .as_ref()
-                .and_then(|evidence| evidence.identity_binding_id.clone()),
-            latest_channel_thread_binding_id: latest_channel_prompt_evidence
-                .as_ref()
-                .and_then(|evidence| evidence.thread_binding_id.clone()),
-            latest_channel_attachment_skipped_reason: latest_channel_prompt_evidence
-                .as_ref()
-                .and_then(|evidence| evidence.attachment_skipped_reason.clone()),
-            latest_channel_ingress_diagnostic_id: latest_channel_prompt_evidence
-                .as_ref()
-                .and_then(|evidence| evidence.ingress_diagnostic_id.clone()),
-            latest_channel_source_event_id: latest_channel_prompt_evidence
-                .as_ref()
-                .and_then(|evidence| evidence.source_ingress_event_id.clone()),
-            latest_channel_adapter_id: latest_channel.map(|channel| channel.adapter_id),
-            latest_channel_thread_id: latest_channel_thread
-                .map(|binding| binding.external_thread_id),
-            latest_channel_delivery_state,
-        })
     }
 
     pub async fn inspect_session_diagnostics(
         &self,
         session_id: &str,
     ) -> Result<SessionDiagnosticsSnapshot> {
-        self.inspect_session(session_id.to_owned(), 0, 50).await
+        self.runtime_architecture
+            .inspect_session_diagnostics(session_id)
+            .await
     }
 
     pub async fn inspect_aggregated_diagnostics(
         &self,
         request: AggregatedDiagnosticsRequest,
     ) -> Result<AggregatedDiagnosticsSnapshot> {
-        let scope_count = request
-            .session_id
-            .iter()
-            .filter(|value| !value.is_empty())
-            .count()
-            + request
-                .goal_id
-                .iter()
-                .filter(|value| !value.is_empty())
-                .count()
-            + request
-                .channel_adapter_id
-                .iter()
-                .filter(|value| !value.is_empty())
-                .count();
-        if scope_count != 1 {
-            return Err(anyhow!(
-                "exactly one of session_id, goal_id, or channel_adapter_id is required"
-            ));
-        }
-        let limit = request.limit.clamp(1, 100);
-        if let Some(session_id) = request.session_id.filter(|value| !value.is_empty()) {
-            return self
-                .inspect_aggregated_diagnostics_for_session(session_id, limit)
-                .await;
-        }
-        if let Some(goal_id) = request.goal_id.filter(|value| !value.is_empty()) {
-            return self
-                .inspect_aggregated_diagnostics_for_goal(goal_id, limit)
-                .await;
-        }
-        let channel_adapter_id = request
-            .channel_adapter_id
-            .filter(|value| !value.is_empty())
-            .expect("validated channel scope");
-        self.inspect_aggregated_diagnostics_for_channel(channel_adapter_id, limit)
+        self.runtime_architecture
+            .inspect_aggregated_diagnostics(self, request)
             .await
-    }
-
-    async fn inspect_aggregated_diagnostics_for_session(
-        &self,
-        session_id: String,
-        limit: usize,
-    ) -> Result<AggregatedDiagnosticsSnapshot> {
-        let diagnostics = self.inspect_session(session_id.clone(), 0, limit).await?;
-        let session_id_value = SessionId(Uuid::parse_str(&session_id)?);
-        let active_goal = self.active_goal_for_session(&session_id_value).await?;
-        let goal_memory_links = match active_goal.as_ref() {
-            Some(goal) => self
-                .stewardship_store
-                .list_goal_memory_links(&goal.goal_id, limit)
-                .await?
-                .into_iter()
-                .map(build_goal_memory_link_snapshot)
-                .collect::<Result<Vec<_>>>()?,
-            None => Vec::new(),
-        };
-        let (follow_up_count, ready_follow_up_count, watch_trigger_count) =
-            match active_goal.as_ref() {
-                Some(goal) => {
-                    let follow_ups = self
-                        .stewardship_store
-                        .list_follow_ups_for_goal(&goal.goal_id, limit)
-                        .await?;
-                    let triggers = self
-                        .stewardship_store
-                        .list_watch_triggers_for_goal(&goal.goal_id, limit)
-                        .await?;
-                    (
-                        follow_ups.len() as u32,
-                        follow_ups
-                            .iter()
-                            .filter(|follow_up| follow_up.state == FollowUpTaskState::Ready)
-                            .count() as u32,
-                        triggers.len() as u32,
-                    )
-                }
-                None => (0, 0, 0),
-            };
-        let all_runtime_events = self
-            .runtime_event_store
-            .list_session_events(&session_id_value)
-            .await?;
-        let latest_draft = latest_draft_follow_up_resume(&all_runtime_events, None);
-        let latest_autonomy_decision_kind = self
-            .autonomy_store
-            .list_autonomy_audit_events(&diagnostics.session.workspace_id, 1)
-            .await
-            .ok()
-            .and_then(|mut events| events.pop())
-            .and_then(|event| {
-                event
-                    .decision
-                    .map(|decision| decision.kind.as_str().to_owned())
-                    .or_else(|| Some(event.event_kind.as_str().to_owned()))
-            });
-        let memory_evidence_diagnostics = self
-            .collect_memory_evidence_diagnostics(
-                diagnostics.session.workspace_id.clone(),
-                MemoryEvidenceRetrievalScope::Session,
-                None,
-                Some(session_id_value.clone()),
-            )
-            .await?;
-        let schedule_intent_diagnostics = match active_goal.as_ref() {
-            Some(goal) => {
-                self.collect_schedule_intent_diagnostics_for_goal(&goal.goal_id, limit)
-                    .await?
-            }
-            None => {
-                self.collect_schedule_intent_diagnostics_for_workspace(
-                    &diagnostics.session.workspace_id,
-                    limit,
-                )
-                .await?
-            }
-        };
-        let recurring_trigger_diagnostics = match active_goal.as_ref() {
-            Some(goal) => {
-                let triggers = self
-                    .stewardship_store
-                    .list_watch_triggers_for_goal(&goal.goal_id, limit)
-                    .await?;
-                build_recurring_trigger_diagnostics(triggers, OffsetDateTime::now_utc())?
-            }
-            None => build_recurring_trigger_diagnostics(Vec::new(), OffsetDateTime::now_utc())?,
-        };
-        let scheduled_automation_diagnostics = match active_goal.as_ref() {
-            Some(goal) => {
-                self.collect_scheduled_automation_diagnostics_for_goal(&goal.goal_id, limit)
-                    .await?
-            }
-            None => build_scheduled_automation_diagnostics(Vec::new()),
-        };
-        let learning_intent_diagnostics =
-            build_learning_intent_diagnostics_from_session(&diagnostics);
-        let prompt_guard_diagnostics = build_prompt_guard_diagnostics(&all_runtime_events);
-        let tool_compaction_diagnostics = self
-            .collect_tool_compaction_diagnostics_from_events(&all_runtime_events)
-            .await
-            .unwrap_or_else(|error| ToolCompactionDiagnostics {
-                degraded_reason: Some(format!("tool_compaction_diagnostics_failed: {error}")),
-                ..ToolCompactionDiagnostics::default()
-            });
-        let mut degraded_sections = Vec::new();
-        if learning_intent_diagnostics.degraded_reason.is_some() {
-            degraded_sections.push("learning".to_owned());
-        }
-        if prompt_guard_diagnostics.degraded_reason.is_some() {
-            degraded_sections.push("prompt_guard".to_owned());
-        }
-        if tool_compaction_diagnostics.degraded_reason.is_some() {
-            degraded_sections.push("tool_compaction".to_owned());
-        }
-        if recurring_trigger_diagnostics.degraded_reason.is_some() {
-            degraded_sections.push("recurring_triggers".to_owned());
-        }
-        if scheduled_automation_diagnostics.degraded_reason.is_some() {
-            degraded_sections.push("scheduled_automation".to_owned());
-        }
-        let (tool_registered_count, tool_visible_count, tool_conflict_count, toolsets) =
-            diagnostics
-                .tool_diagnostics
-                .as_ref()
-                .map(|tool_diagnostics| {
-                    (
-                        tool_diagnostics.registered_tool_count,
-                        tool_diagnostics.visible_tool_count,
-                        tool_diagnostics.conflict_count,
-                        tool_diagnostics.toolsets.clone(),
-                    )
-                })
-                .unwrap_or((0, 0, 0, Vec::new()));
-
-        Ok(AggregatedDiagnosticsSnapshot {
-            scope_kind: "SESSION".to_owned(),
-            session_id: Some(session_id),
-            goal_id: active_goal.as_ref().map(|goal| goal.goal_id.0.to_string()),
-            channel_adapter_id: diagnostics.latest_channel_adapter_id.clone(),
-            active_goal_id: active_goal.map(|goal| goal.goal_id.0.to_string()),
-            latest_task_id: diagnostics.latest_task.map(|task| task.task_id),
-            latest_channel_adapter_id: diagnostics.latest_channel_adapter_id,
-            latest_channel_thread_id: diagnostics.latest_channel_thread_id,
-            latest_channel_message_id: diagnostics.latest_channel_message_id,
-            latest_channel_delivery_state: diagnostics.latest_channel_delivery_state,
-            latest_autonomy_decision_kind,
-            latest_draft_status: latest_draft.as_ref().map(|draft| draft.status.clone()),
-            latest_draft_task_id: latest_draft.map(|draft| draft.draft_task_id),
-            follow_up_count,
-            ready_follow_up_count,
-            watch_trigger_count,
-            goal_memory_link_count: goal_memory_links.len() as u32,
-            memory_evidence_chunk_count: memory_evidence_diagnostics.chunk_count,
-            memory_evidence_pending_review_count: memory_evidence_diagnostics.pending_review_count,
-            latest_memory_evidence_chunk_id: memory_evidence_diagnostics.latest_chunk_id,
-            latest_memory_evidence_source_kind: memory_evidence_diagnostics.latest_source_kind,
-            latest_memory_evidence_lifecycle_state: memory_evidence_diagnostics
-                .latest_lifecycle_state,
-            memory_evidence_degraded_reason: memory_evidence_diagnostics.degraded_reason,
-            learning_intent_count: learning_intent_diagnostics.count,
-            pending_learning_intent_count: learning_intent_diagnostics.pending_count,
-            latest_learning_intent_kind: learning_intent_diagnostics.latest_kind,
-            latest_learning_intent_state: learning_intent_diagnostics.latest_state,
-            latest_learning_route_target: learning_intent_diagnostics.latest_route_target,
-            learning_degraded_reason: learning_intent_diagnostics.degraded_reason,
-            latest_prompt_guard_verdict: prompt_guard_diagnostics.latest_verdict,
-            latest_prompt_guard_reason_code: prompt_guard_diagnostics.latest_reason_code,
-            latest_tool_compaction_rule_id: tool_compaction_diagnostics.latest_rule_id,
-            latest_tool_compaction_original_bytes: tool_compaction_diagnostics
-                .latest_original_bytes,
-            latest_tool_compaction_compacted_bytes: tool_compaction_diagnostics
-                .latest_compacted_bytes,
-            latest_tool_compaction_reason: tool_compaction_diagnostics.latest_reason,
-            tool_compaction_degraded_reason: tool_compaction_diagnostics.degraded_reason,
-            tool_registered_count,
-            tool_visible_count,
-            tool_conflict_count,
-            toolsets,
-            schedule_intent_count: schedule_intent_diagnostics.count,
-            pending_schedule_intent_count: schedule_intent_diagnostics.pending_count,
-            latest_schedule_intent_id: schedule_intent_diagnostics.latest_id,
-            latest_schedule_intent_state: schedule_intent_diagnostics.latest_state,
-            latest_schedule_next_due_at: schedule_intent_diagnostics.latest_next_due_at,
-            schedule_intent_degraded_reason: schedule_intent_diagnostics.degraded_reason,
-            recurring_trigger_count: recurring_trigger_diagnostics.count,
-            due_recurring_trigger_count: recurring_trigger_diagnostics.due_count,
-            latest_recurring_trigger_id: recurring_trigger_diagnostics.latest_id,
-            latest_recurring_next_due_at: recurring_trigger_diagnostics.latest_next_due_at,
-            latest_recurring_last_fired_at: recurring_trigger_diagnostics.latest_last_fired_at,
-            latest_scheduler_gate_policy: recurring_trigger_diagnostics.latest_gate_policy,
-            latest_scheduler_gate_reason: recurring_trigger_diagnostics.latest_gate_reason,
-            recurring_trigger_degraded_reason: recurring_trigger_diagnostics.degraded_reason,
-            scheduled_automation_run_count: scheduled_automation_diagnostics.count,
-            latest_scheduled_automation_run_id: scheduled_automation_diagnostics.latest_run_id,
-            latest_scheduled_automation_state: scheduled_automation_diagnostics.latest_state,
-            latest_scheduled_automation_kind: scheduled_automation_diagnostics.latest_kind,
-            latest_scheduled_automation_autonomy_decision_kind: scheduled_automation_diagnostics
-                .latest_autonomy_decision_kind,
-            latest_scheduled_automation_delivery_attempt_id: scheduled_automation_diagnostics
-                .latest_delivery_attempt_id,
-            latest_scheduled_automation_tool_call_id: scheduled_automation_diagnostics
-                .latest_tool_call_id,
-            latest_scheduled_automation_approval_request_id: scheduled_automation_diagnostics
-                .latest_approval_request_id,
-            scheduled_automation_degraded_reason: scheduled_automation_diagnostics.degraded_reason,
-            degraded_sections,
-            goal_memory_links,
-        })
-    }
-
-    async fn inspect_aggregated_diagnostics_for_goal(
-        &self,
-        goal_id: String,
-        limit: usize,
-    ) -> Result<AggregatedDiagnosticsSnapshot> {
-        let goal_id_value = StewardshipGoalId(Uuid::parse_str(&goal_id)?);
-        let Some(goal) = self.stewardship_store.get_goal(&goal_id_value).await? else {
-            return Err(anyhow!("stewardship goal not found"));
-        };
-        let follow_ups = self
-            .stewardship_store
-            .list_follow_ups_for_goal(&goal_id_value, limit)
-            .await?;
-        let triggers = self
-            .stewardship_store
-            .list_watch_triggers_for_goal(&goal_id_value, limit)
-            .await?;
-        let goal_memory_links = self
-            .stewardship_store
-            .list_goal_memory_links(&goal_id_value, limit)
-            .await?
-            .into_iter()
-            .map(build_goal_memory_link_snapshot)
-            .collect::<Result<Vec<_>>>()?;
-        let session_id = follow_ups
-            .first()
-            .map(|follow_up| follow_up.session_id.0.to_string());
-        let goal_runtime_events = match session_id.as_ref() {
-            Some(session_id) => {
-                let session_id_value = SessionId(Uuid::parse_str(session_id)?);
-                self.runtime_event_store
-                    .list_session_events(&session_id_value)
-                    .await
-                    .unwrap_or_default()
-            }
-            None => Vec::new(),
-        };
-        let memory_evidence_diagnostics = self
-            .collect_memory_evidence_diagnostics(
-                goal.workspace_id.clone(),
-                MemoryEvidenceRetrievalScope::Goal,
-                Some(goal_id.clone()),
-                None,
-            )
-            .await?;
-        let schedule_intent_diagnostics = self
-            .collect_schedule_intent_diagnostics_for_goal(&goal_id_value, limit)
-            .await?;
-        let recurring_trigger_diagnostics =
-            build_recurring_trigger_diagnostics(triggers.clone(), OffsetDateTime::now_utc())?;
-        let scheduled_automation_diagnostics = self
-            .collect_scheduled_automation_diagnostics_for_goal(&goal_id_value, limit)
-            .await?;
-        let learning_intent_diagnostics = self
-            .collect_learning_intent_diagnostics_for_workspace(&goal.workspace_id, limit)
-            .await
-            .unwrap_or_else(|error| LearningIntentDiagnostics {
-                degraded_reason: Some(format!("learning_diagnostics_failed: {error}")),
-                ..LearningIntentDiagnostics::default()
-            });
-        let prompt_guard_diagnostics = build_prompt_guard_diagnostics(&goal_runtime_events);
-        let tool_compaction_diagnostics = self
-            .collect_tool_compaction_diagnostics_from_events(&goal_runtime_events)
-            .await
-            .unwrap_or_else(|error| ToolCompactionDiagnostics {
-                degraded_reason: Some(format!("tool_compaction_diagnostics_failed: {error}")),
-                ..ToolCompactionDiagnostics::default()
-            });
-        let mut degraded_sections = Vec::new();
-        if learning_intent_diagnostics.degraded_reason.is_some() {
-            degraded_sections.push("learning".to_owned());
-        }
-        if prompt_guard_diagnostics.degraded_reason.is_some() {
-            degraded_sections.push("prompt_guard".to_owned());
-        }
-        if tool_compaction_diagnostics.degraded_reason.is_some() {
-            degraded_sections.push("tool_compaction".to_owned());
-        }
-        if recurring_trigger_diagnostics.degraded_reason.is_some() {
-            degraded_sections.push("recurring_triggers".to_owned());
-        }
-        if scheduled_automation_diagnostics.degraded_reason.is_some() {
-            degraded_sections.push("scheduled_automation".to_owned());
-        }
-        let tool_diagnostics = self
-            .runtime_architecture
-            .inspect_tool_diagnostics()
-            .await
-            .ok();
-        let (tool_registered_count, tool_visible_count, tool_conflict_count, toolsets) =
-            tool_diagnostics
-                .as_ref()
-                .map(|tool_diagnostics| {
-                    (
-                        tool_diagnostics.registered_tool_count,
-                        tool_diagnostics.visible_tool_count,
-                        tool_diagnostics.conflict_count,
-                        tool_diagnostics.toolsets.clone(),
-                    )
-                })
-                .unwrap_or((0, 0, 0, Vec::new()));
-
-        Ok(AggregatedDiagnosticsSnapshot {
-            scope_kind: "GOAL".to_owned(),
-            session_id,
-            goal_id: Some(goal_id.clone()),
-            channel_adapter_id: None,
-            active_goal_id: Some(goal_id),
-            latest_task_id: goal_memory_links
-                .iter()
-                .find(|link| link.kind == "TASK")
-                .map(|link| link.source_id.clone()),
-            latest_channel_adapter_id: None,
-            latest_channel_thread_id: None,
-            latest_channel_message_id: None,
-            latest_channel_delivery_state: None,
-            latest_autonomy_decision_kind: None,
-            latest_draft_status: None,
-            latest_draft_task_id: None,
-            follow_up_count: follow_ups.len() as u32,
-            ready_follow_up_count: follow_ups
-                .iter()
-                .filter(|follow_up| follow_up.state == FollowUpTaskState::Ready)
-                .count() as u32,
-            watch_trigger_count: triggers.len() as u32,
-            goal_memory_link_count: goal_memory_links.len() as u32,
-            memory_evidence_chunk_count: memory_evidence_diagnostics.chunk_count,
-            memory_evidence_pending_review_count: memory_evidence_diagnostics.pending_review_count,
-            latest_memory_evidence_chunk_id: memory_evidence_diagnostics.latest_chunk_id,
-            latest_memory_evidence_source_kind: memory_evidence_diagnostics.latest_source_kind,
-            latest_memory_evidence_lifecycle_state: memory_evidence_diagnostics
-                .latest_lifecycle_state,
-            memory_evidence_degraded_reason: memory_evidence_diagnostics.degraded_reason,
-            learning_intent_count: learning_intent_diagnostics.count,
-            pending_learning_intent_count: learning_intent_diagnostics.pending_count,
-            latest_learning_intent_kind: learning_intent_diagnostics.latest_kind,
-            latest_learning_intent_state: learning_intent_diagnostics.latest_state,
-            latest_learning_route_target: learning_intent_diagnostics.latest_route_target,
-            learning_degraded_reason: learning_intent_diagnostics.degraded_reason,
-            latest_prompt_guard_verdict: prompt_guard_diagnostics.latest_verdict,
-            latest_prompt_guard_reason_code: prompt_guard_diagnostics.latest_reason_code,
-            latest_tool_compaction_rule_id: tool_compaction_diagnostics.latest_rule_id,
-            latest_tool_compaction_original_bytes: tool_compaction_diagnostics
-                .latest_original_bytes,
-            latest_tool_compaction_compacted_bytes: tool_compaction_diagnostics
-                .latest_compacted_bytes,
-            latest_tool_compaction_reason: tool_compaction_diagnostics.latest_reason,
-            tool_compaction_degraded_reason: tool_compaction_diagnostics.degraded_reason,
-            tool_registered_count,
-            tool_visible_count,
-            tool_conflict_count,
-            toolsets,
-            schedule_intent_count: schedule_intent_diagnostics.count,
-            pending_schedule_intent_count: schedule_intent_diagnostics.pending_count,
-            latest_schedule_intent_id: schedule_intent_diagnostics.latest_id,
-            latest_schedule_intent_state: schedule_intent_diagnostics.latest_state,
-            latest_schedule_next_due_at: schedule_intent_diagnostics.latest_next_due_at,
-            schedule_intent_degraded_reason: schedule_intent_diagnostics.degraded_reason,
-            recurring_trigger_count: recurring_trigger_diagnostics.count,
-            due_recurring_trigger_count: recurring_trigger_diagnostics.due_count,
-            latest_recurring_trigger_id: recurring_trigger_diagnostics.latest_id,
-            latest_recurring_next_due_at: recurring_trigger_diagnostics.latest_next_due_at,
-            latest_recurring_last_fired_at: recurring_trigger_diagnostics.latest_last_fired_at,
-            latest_scheduler_gate_policy: recurring_trigger_diagnostics.latest_gate_policy,
-            latest_scheduler_gate_reason: recurring_trigger_diagnostics.latest_gate_reason,
-            recurring_trigger_degraded_reason: recurring_trigger_diagnostics.degraded_reason,
-            scheduled_automation_run_count: scheduled_automation_diagnostics.count,
-            latest_scheduled_automation_run_id: scheduled_automation_diagnostics.latest_run_id,
-            latest_scheduled_automation_state: scheduled_automation_diagnostics.latest_state,
-            latest_scheduled_automation_kind: scheduled_automation_diagnostics.latest_kind,
-            latest_scheduled_automation_autonomy_decision_kind: scheduled_automation_diagnostics
-                .latest_autonomy_decision_kind,
-            latest_scheduled_automation_delivery_attempt_id: scheduled_automation_diagnostics
-                .latest_delivery_attempt_id,
-            latest_scheduled_automation_tool_call_id: scheduled_automation_diagnostics
-                .latest_tool_call_id,
-            latest_scheduled_automation_approval_request_id: scheduled_automation_diagnostics
-                .latest_approval_request_id,
-            scheduled_automation_degraded_reason: scheduled_automation_diagnostics.degraded_reason,
-            degraded_sections,
-            goal_memory_links,
-        })
-    }
-
-    async fn inspect_aggregated_diagnostics_for_channel(
-        &self,
-        channel_adapter_id: String,
-        _limit: usize,
-    ) -> Result<AggregatedDiagnosticsSnapshot> {
-        let Some(_channel) = self
-            .gateway_binding_store
-            .get_channel_by_adapter_id(&channel_adapter_id)
-            .await?
-        else {
-            return Err(anyhow!("channel not found: {channel_adapter_id}"));
-        };
-        let delivery_state = self
-            .gateway_binding_store
-            .list_delivery_attempts(1)
-            .await
-            .ok()
-            .and_then(|mut attempts| attempts.pop())
-            .map(|attempt| attempt.state.as_str().to_owned());
-        let tool_diagnostics = self
-            .runtime_architecture
-            .inspect_tool_diagnostics()
-            .await
-            .ok();
-        let (tool_registered_count, tool_visible_count, tool_conflict_count, toolsets) =
-            tool_diagnostics
-                .as_ref()
-                .map(|tool_diagnostics| {
-                    (
-                        tool_diagnostics.registered_tool_count,
-                        tool_diagnostics.visible_tool_count,
-                        tool_diagnostics.conflict_count,
-                        tool_diagnostics.toolsets.clone(),
-                    )
-                })
-                .unwrap_or((0, 0, 0, Vec::new()));
-        Ok(AggregatedDiagnosticsSnapshot {
-            scope_kind: "CHANNEL".to_owned(),
-            session_id: None,
-            goal_id: None,
-            channel_adapter_id: Some(channel_adapter_id.clone()),
-            active_goal_id: None,
-            latest_task_id: None,
-            latest_channel_adapter_id: Some(channel_adapter_id),
-            latest_channel_thread_id: None,
-            latest_channel_message_id: None,
-            latest_channel_delivery_state: delivery_state,
-            latest_autonomy_decision_kind: None,
-            latest_draft_status: None,
-            latest_draft_task_id: None,
-            follow_up_count: 0,
-            ready_follow_up_count: 0,
-            watch_trigger_count: 0,
-            goal_memory_link_count: 0,
-            memory_evidence_chunk_count: 0,
-            memory_evidence_pending_review_count: 0,
-            latest_memory_evidence_chunk_id: None,
-            latest_memory_evidence_source_kind: None,
-            latest_memory_evidence_lifecycle_state: None,
-            memory_evidence_degraded_reason: None,
-            learning_intent_count: 0,
-            pending_learning_intent_count: 0,
-            latest_learning_intent_kind: None,
-            latest_learning_intent_state: None,
-            latest_learning_route_target: None,
-            learning_degraded_reason: None,
-            latest_prompt_guard_verdict: None,
-            latest_prompt_guard_reason_code: None,
-            latest_tool_compaction_rule_id: None,
-            latest_tool_compaction_original_bytes: None,
-            latest_tool_compaction_compacted_bytes: None,
-            latest_tool_compaction_reason: None,
-            tool_compaction_degraded_reason: None,
-            tool_registered_count,
-            tool_visible_count,
-            tool_conflict_count,
-            toolsets,
-            schedule_intent_count: 0,
-            pending_schedule_intent_count: 0,
-            latest_schedule_intent_id: None,
-            latest_schedule_intent_state: None,
-            latest_schedule_next_due_at: None,
-            schedule_intent_degraded_reason: None,
-            recurring_trigger_count: 0,
-            due_recurring_trigger_count: 0,
-            latest_recurring_trigger_id: None,
-            latest_recurring_next_due_at: None,
-            latest_recurring_last_fired_at: None,
-            latest_scheduler_gate_policy: None,
-            latest_scheduler_gate_reason: None,
-            recurring_trigger_degraded_reason: None,
-            scheduled_automation_run_count: 0,
-            latest_scheduled_automation_run_id: None,
-            latest_scheduled_automation_state: None,
-            latest_scheduled_automation_kind: None,
-            latest_scheduled_automation_autonomy_decision_kind: None,
-            latest_scheduled_automation_delivery_attempt_id: None,
-            latest_scheduled_automation_tool_call_id: None,
-            latest_scheduled_automation_approval_request_id: None,
-            scheduled_automation_degraded_reason: None,
-            degraded_sections: Vec::new(),
-            goal_memory_links: Vec::new(),
-        })
-    }
-
-    async fn collect_schedule_intent_diagnostics_for_workspace(
-        &self,
-        workspace_id: &str,
-        limit: usize,
-    ) -> Result<ScheduleIntentDiagnostics> {
-        let intents = self
-            .stewardship_store
-            .list_schedule_intents(workspace_id, None, limit)
-            .await?;
-        build_schedule_intent_diagnostics(intents)
-    }
-
-    async fn collect_schedule_intent_diagnostics_for_goal(
-        &self,
-        goal_id: &StewardshipGoalId,
-        limit: usize,
-    ) -> Result<ScheduleIntentDiagnostics> {
-        let intents = self
-            .stewardship_store
-            .list_schedule_intents_for_goal(goal_id, limit)
-            .await?;
-        build_schedule_intent_diagnostics(intents)
-    }
-
-    async fn collect_scheduled_automation_diagnostics_for_goal(
-        &self,
-        goal_id: &StewardshipGoalId,
-        limit: usize,
-    ) -> Result<ScheduledAutomationDiagnostics> {
-        let runs = self
-            .stewardship_store
-            .list_scheduled_automation_runs_for_goal(goal_id, limit)
-            .await?;
-        Ok(build_scheduled_automation_diagnostics(runs))
-    }
-
-    async fn collect_learning_intent_diagnostics_for_workspace(
-        &self,
-        workspace_id: &str,
-        limit: usize,
-    ) -> Result<LearningIntentDiagnostics> {
-        let intents = self
-            .experience_record_store
-            .list_learning_intents(workspace_id, None, limit)
-            .await?;
-        Ok(build_learning_intent_diagnostics(intents))
-    }
-
-    async fn collect_tool_compaction_diagnostics_from_events(
-        &self,
-        events: &[RuntimeEventRecord],
-    ) -> Result<ToolCompactionDiagnostics> {
-        let Some(latest_tool) = latest_tool_outcome_projection(events) else {
-            return Ok(ToolCompactionDiagnostics::default());
-        };
-        let Some(projection) = self
-            .context_projection_store
-            .get_tool_output_projection(&latest_tool.tool_call_id)
-            .await?
-        else {
-            return Ok(ToolCompactionDiagnostics::default());
-        };
-        Ok(ToolCompactionDiagnostics {
-            latest_rule_id: Some(projection.evidence.rule.as_str().to_owned()),
-            latest_original_bytes: Some(projection.evidence.original_byte_count as u32),
-            latest_compacted_bytes: Some(projection.evidence.compacted_byte_count as u32),
-            latest_reason: projection.evidence.degraded_reason.clone(),
-            degraded_reason: projection.evidence.degraded_reason,
-        })
     }
 
     pub async fn get_experience_record_for_task(
@@ -7980,6 +6524,127 @@ where
 }
 
 #[async_trait]
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    AggregatedDiagnosticsReader
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
+where
+    S: SessionStorePort,
+    E: RuntimeEventStorePort,
+    T: TaskStorePort,
+    TE: TaskEventStorePort,
+    TC: ToolCallStorePort,
+    AR: ApprovalRequestStorePort,
+    BJ: BackgroundJobStorePort,
+    N: MemoryStorePort + MemoryEvidenceStorePort,
+    P: ContextProjectionStorePort,
+    R: ToolRegistryPort,
+    X: ToolExecutorPort,
+    M: ChatModelPort,
+    Y: PolicyEvaluatorPort,
+    Z: BudgetLedgerPort,
+    Q: SandboxProfileCatalogPort,
+    K: ExtensionCatalogPort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
+    I: ProfileFactStorePort,
+    J: SkillCandidateStorePort,
+    L: SkillRegistryStorePort,
+    G: GatewayBindingStorePort + ChannelStorePort,
+    U: StewardshipStorePort + AutonomyStorePort,
+{
+    async fn inspect_aggregated_diagnostics_for_session(
+        &self,
+        session_id: String,
+        limit: usize,
+    ) -> Result<AggregatedDiagnosticsSnapshot> {
+        let _ = (session_id, limit);
+        Err(anyhow!(
+            "session aggregated diagnostics are owned by DiagnosticsService"
+        ))
+    }
+}
+
+#[async_trait]
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> SessionDiagnosticsReader
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
+where
+    S: SessionStorePort,
+    E: RuntimeEventStorePort,
+    T: TaskStorePort,
+    TE: TaskEventStorePort,
+    TC: ToolCallStorePort,
+    AR: ApprovalRequestStorePort,
+    BJ: BackgroundJobStorePort,
+    N: MemoryStorePort + MemoryEvidenceStorePort,
+    P: ContextProjectionStorePort,
+    R: ToolRegistryPort,
+    X: ToolExecutorPort,
+    M: ChatModelPort,
+    Y: PolicyEvaluatorPort,
+    Z: BudgetLedgerPort,
+    Q: SandboxProfileCatalogPort,
+    K: ExtensionCatalogPort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
+    I: ProfileFactStorePort,
+    J: SkillCandidateStorePort,
+    L: SkillRegistryStorePort,
+    G: GatewayBindingStorePort + ChannelStorePort,
+    U: StewardshipStorePort + AutonomyStorePort,
+{
+    async fn inspect_session_diagnostics(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionDiagnosticsSnapshot> {
+        SessionRuntimeAppService::inspect_session(self, session_id.to_owned(), 0, 50).await
+    }
+}
+
+#[async_trait]
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> SessionAppRuntimePort
     for SessionRuntimeAppService<
         S,
@@ -8188,177 +6853,6 @@ where
     }
 }
 
-fn build_schedule_intent_diagnostics(
-    intents: Vec<ScheduleIntent>,
-) -> Result<ScheduleIntentDiagnostics> {
-    let pending_count = intents
-        .iter()
-        .filter(|intent| {
-            matches!(
-                intent.state.as_str(),
-                "PENDING_REVIEW" | "REVIEW_NEEDED" | "CLARIFICATION_NEEDED"
-            )
-        })
-        .count() as u32;
-    let latest = intents.first();
-    Ok(ScheduleIntentDiagnostics {
-        count: intents.len() as u32,
-        pending_count,
-        latest_id: latest.map(|intent| intent.schedule_intent_id.0.to_string()),
-        latest_state: latest.map(|intent| intent.state.as_str().to_owned()),
-        latest_next_due_at: latest
-            .map(|intent| format_rfc3339(intent.next_due_at))
-            .transpose()?,
-        degraded_reason: latest.and_then(|intent| {
-            if !intent.blocked_reason.trim().is_empty() {
-                Some(intent.blocked_reason.clone())
-            } else if !intent.review_note.trim().is_empty()
-                && intent.state.as_str() != "PENDING_REVIEW"
-            {
-                Some(intent.review_note.clone())
-            } else {
-                None
-            }
-        }),
-    })
-}
-
-fn build_recurring_trigger_diagnostics(
-    triggers: Vec<WatchTrigger>,
-    now: OffsetDateTime,
-) -> Result<RecurringTriggerDiagnostics> {
-    let recurring = triggers
-        .into_iter()
-        .filter(|trigger| trigger.is_recurring())
-        .collect::<Vec<_>>();
-    let due_count = recurring
-        .iter()
-        .filter(|trigger| {
-            trigger.state == WatchTriggerState::Active
-                && trigger.due_at.is_some_and(|due_at| due_at <= now)
-        })
-        .count() as u32;
-    let latest = recurring.first();
-    Ok(RecurringTriggerDiagnostics {
-        count: recurring.len() as u32,
-        due_count,
-        latest_id: latest.map(|trigger| trigger.watch_trigger_id.0.to_string()),
-        latest_next_due_at: latest
-            .and_then(|trigger| trigger.next_due_at)
-            .map(format_rfc3339)
-            .transpose()?,
-        latest_last_fired_at: latest
-            .and_then(|trigger| trigger.last_fired_at)
-            .map(format_rfc3339)
-            .transpose()?,
-        latest_gate_policy: latest.map(|trigger| trigger.scheduler_gate_policy.as_str().to_owned()),
-        latest_gate_reason: latest.and_then(|trigger| {
-            trigger
-                .scheduler_gate_reason
-                .as_ref()
-                .map(|reason| reason.as_str().to_owned())
-        }),
-        degraded_reason: latest.and_then(|trigger| {
-            if !trigger.degraded_reason.trim().is_empty() {
-                Some(trigger.degraded_reason.clone())
-            } else if trigger.scheduler_gate_policy == SchedulerGatePolicy::Paused {
-                Some("scheduler gate paused".to_owned())
-            } else if trigger.scheduler_gate_policy == SchedulerGatePolicy::Throttled {
-                Some("scheduler gate throttled".to_owned())
-            } else {
-                None
-            }
-        }),
-    })
-}
-
-fn build_scheduled_automation_diagnostics(
-    runs: Vec<ScheduledAutomationRun>,
-) -> ScheduledAutomationDiagnostics {
-    let latest = runs.first();
-    ScheduledAutomationDiagnostics {
-        count: runs.len() as u32,
-        latest_run_id: latest.map(|run| run.scheduled_automation_run_id.0.to_string()),
-        latest_state: latest.map(|run| run.state.as_str().to_owned()),
-        latest_kind: latest.map(|run| run.kind.as_str().to_owned()),
-        latest_autonomy_decision_kind: latest.map(|run| run.autonomy_decision_kind.clone()),
-        latest_delivery_attempt_id: latest.and_then(|run| run.delivery_attempt_id.clone()),
-        latest_tool_call_id: latest.and_then(|run| run.tool_call_id.clone()),
-        latest_approval_request_id: latest.and_then(|run| run.approval_request_id.clone()),
-        degraded_reason: latest.and_then(|run| {
-            if !run.degraded_reason.trim().is_empty() {
-                Some(run.degraded_reason.clone())
-            } else if !run.blocked_reason.trim().is_empty() {
-                Some(run.blocked_reason.clone())
-            } else if matches!(
-                run.state,
-                ScheduledAutomationRunState::Blocked | ScheduledAutomationRunState::Degraded
-            ) {
-                Some(format!(
-                    "scheduled automation {}",
-                    run.state.as_str().to_ascii_lowercase()
-                ))
-            } else {
-                None
-            }
-        }),
-    }
-}
-
-fn build_learning_intent_diagnostics_from_session(
-    snapshot: &SessionDiagnosticsSnapshot,
-) -> LearningIntentDiagnostics {
-    LearningIntentDiagnostics {
-        count: snapshot.learning_intent_count.unwrap_or_default(),
-        pending_count: snapshot.pending_learning_intent_count.unwrap_or_default(),
-        latest_kind: snapshot.latest_learning_intent_kind.clone(),
-        latest_state: snapshot.latest_learning_intent_state.clone(),
-        latest_route_target: snapshot.latest_learning_route_target.clone(),
-        degraded_reason: snapshot.learning_degraded_reason.clone(),
-    }
-}
-
-fn build_learning_intent_diagnostics(intents: Vec<LearningIntent>) -> LearningIntentDiagnostics {
-    let latest = intents.last();
-    LearningIntentDiagnostics {
-        count: intents.len() as u32,
-        pending_count: intents
-            .iter()
-            .filter(|intent| intent.review_state == LearningIntentReviewState::PendingReview)
-            .count() as u32,
-        latest_kind: latest.map(|intent| intent.kind.as_str().to_owned()),
-        latest_state: latest.map(|intent| intent.review_state.as_str().to_owned()),
-        latest_route_target: latest.and_then(|intent| {
-            intent
-                .route_result
-                .as_ref()
-                .map(|route| route.target.as_str().to_owned())
-        }),
-        degraded_reason: latest.and_then(|intent| {
-            intent
-                .route_result
-                .as_ref()
-                .and_then(|route| route.degraded_reason.clone())
-        }),
-    }
-}
-
-fn build_prompt_guard_diagnostics(events: &[RuntimeEventRecord]) -> PromptGuardDiagnostics {
-    events
-        .iter()
-        .rev()
-        .find(|event| event.event_kind == RuntimeEventKind::PromptGuardVerdictRecorded)
-        .and_then(|event| {
-            serde_json::from_str::<PromptGuardVerdictRecordedPayload>(&event.payload_json).ok()
-        })
-        .map(|payload| PromptGuardDiagnostics {
-            latest_verdict: Some(payload.outcome),
-            latest_reason_code: Some(payload.reason_code),
-            degraded_reason: None,
-        })
-        .unwrap_or_default()
-}
-
 fn build_experience_snapshot(record: ExperienceRecord) -> ExperienceRecordSnapshot {
     ExperienceRecordSnapshot {
         experience_id: record.experience_id.0.to_string(),
@@ -8534,51 +7028,6 @@ fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
     }
 }
 
-fn sanitize_memory_recall_citations(
-    citations: &[MemoryRecallCitationPayload],
-) -> Vec<MemoryRecallCitationPayload> {
-    citations
-        .iter()
-        .map(|citation| MemoryRecallCitationPayload {
-            memory_id: sanitize_diagnostic_note(&citation.memory_id),
-            scope: sanitize_diagnostic_note(&citation.scope),
-            score: citation.score,
-            reason: sanitize_diagnostic_note(&citation.reason),
-            matched_terms: citation
-                .matched_terms
-                .iter()
-                .map(|term| sanitize_diagnostic_note(term))
-                .collect(),
-            title: sanitize_diagnostic_note(&citation.title),
-            updated_at: sanitize_diagnostic_note(&citation.updated_at),
-            degraded_reason: citation
-                .degraded_reason
-                .as_ref()
-                .map(|reason| sanitize_diagnostic_note(reason)),
-        })
-        .collect()
-}
-
-fn latest_context_payload(events: &[RuntimeEventRecord]) -> Option<ContextSignalEmittedPayload> {
-    events
-        .iter()
-        .rev()
-        .find(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted)
-        .and_then(|event| {
-            serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok()
-        })
-}
-
-fn latest_model_call_started_payload(
-    events: &[RuntimeEventRecord],
-) -> Option<ModelCallStartedPayload> {
-    events
-        .iter()
-        .rev()
-        .find(|event| event.event_kind == RuntimeEventKind::ModelCallStarted)
-        .and_then(|event| serde_json::from_str::<ModelCallStartedPayload>(&event.payload_json).ok())
-}
-
 fn latest_provider_error_payload(
     events: &[RuntimeEventRecord],
 ) -> Option<ProviderErrorClassifiedPayload> {
@@ -8602,45 +7051,6 @@ fn latest_provider_usage_payload(
     })
 }
 
-fn thinking_delta_count(events: &[RuntimeEventRecord]) -> u32 {
-    events
-        .iter()
-        .filter(|event| event.event_kind == RuntimeEventKind::AssistantThinkingDelta)
-        .count() as u32
-}
-
-fn thinking_event_summary(events: &[RuntimeEventRecord]) -> Option<String> {
-    let count = thinking_delta_count(events);
-    if count == 0 {
-        return None;
-    }
-    let latest_index = events.iter().rev().find_map(|event| {
-        if event.event_kind != RuntimeEventKind::AssistantThinkingDelta {
-            return None;
-        }
-        serde_json::from_str::<AssistantThinkingDeltaPayload>(&event.payload_json)
-            .ok()
-            .map(|payload| payload.delta_index)
-    });
-    Some(format!(
-        "thinking_deltas={count} latest_delta_index={}",
-        latest_index.unwrap_or_default()
-    ))
-}
-
-fn provider_usage_summary(events: &[RuntimeEventRecord]) -> Option<String> {
-    latest_provider_usage_payload(events).map(|payload| {
-        format!(
-            "{}/{} input={} output={} total={}",
-            payload.provider,
-            payload.model,
-            option_u32_label(payload.input_tokens),
-            option_u32_label(payload.output_tokens),
-            option_u32_label(payload.total_tokens)
-        )
-    })
-}
-
 fn format_provider_usage_calibration(payload: &ProviderUsageRecordedPayload) -> String {
     format!(
         "provider={} model={} total={}",
@@ -8650,36 +7060,7 @@ fn format_provider_usage_calibration(payload: &ProviderUsageRecordedPayload) -> 
     )
 }
 
-fn provider_cost_summary(events: &[RuntimeEventRecord]) -> Option<String> {
-    events.iter().rev().find_map(|event| {
-        if event.event_kind != RuntimeEventKind::ProviderCostEstimated {
-            return None;
-        }
-        let payload: ProviderCostEstimatedPayload =
-            serde_json::from_str(&event.payload_json).ok()?;
-        Some(format!(
-            "{}/{} state={} currency={} total_microunits={} reason={}",
-            payload.provider,
-            payload.model,
-            payload.state,
-            if payload.currency.is_empty() {
-                "unknown"
-            } else {
-                payload.currency.as_str()
-            },
-            option_u64_label(payload.total_microunits),
-            payload.reason
-        ))
-    })
-}
-
 fn option_u32_label(value: Option<u32>) -> String {
-    value
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "unknown".to_owned())
-}
-
-fn option_u64_label(value: Option<u64>) -> String {
     value
         .map(|value| value.to_string())
         .unwrap_or_else(|| "unknown".to_owned())
@@ -8778,147 +7159,6 @@ fn scheduled_tool_prompt(tool_name: &str) -> String {
         _ => serde_json::json!({}),
     };
     format!("tool:{tool_name} {input}")
-}
-
-fn build_latest_failure_chain(
-    provider_error: Option<&ProviderErrorClassifiedPayload>,
-    latest_tool: Option<&LatestToolOutcomeProjection>,
-) -> Option<String> {
-    let provider_segment = provider_error.map(|error| {
-        let note = non_empty_string(error.operator_note.clone())
-            .map(|note| format!(" note={note}"))
-            .unwrap_or_default();
-        format!(
-            "provider_error: {} provider={} model={}{}",
-            error.category, error.provider, error.model, note
-        )
-    });
-    let tool_segment = latest_tool
-        .filter(|tool| {
-            tool.outcome.eq_ignore_ascii_case("FAILED")
-                || tool.contract_kind.as_deref() == Some("tool_failed")
-        })
-        .map(format_latest_tool_failure_segment);
-
-    match (provider_segment, tool_segment) {
-        (Some(provider), Some(tool)) => Some(format!("latest_failure_chain: {provider} -> {tool}")),
-        (Some(provider), None) => Some(format!("latest_failure_chain: {provider}")),
-        (None, Some(tool)) => Some(format!("latest_failure_chain: {tool}")),
-        (None, None) => None,
-    }
-}
-
-fn format_latest_tool_failure_segment(tool: &LatestToolOutcomeProjection) -> String {
-    let contract = tool
-        .contract_kind
-        .as_deref()
-        .map(|kind| format!(" contract={kind}"))
-        .unwrap_or_default();
-    format!(
-        "latest tool: {} outcome={}{}",
-        tool.tool_name, tool.outcome, contract
-    )
-}
-
-fn build_latest_recovery_path(
-    recovery_projection_state: Option<&str>,
-    memory_recall_state: Option<&str>,
-    memory_write_state: Option<&str>,
-) -> Option<String> {
-    if let Some(projection) = recovery_projection_state {
-        let memory = memory_recall_state.unwrap_or("UNKNOWN");
-        return Some(format!(
-            "latest_recovery_path: projection={projection} memory_recall={memory}"
-        ));
-    }
-    memory_write_state
-        .filter(|state| *state == "DEGRADED")
-        .map(|state| format!("latest_recovery_path: memory_write={state}"))
-}
-
-fn build_latest_replay_rebuild_source(recovery_projection_state: Option<&str>) -> Option<String> {
-    recovery_projection_state
-        .map(|state| format!("latest_replay_rebuild_source: projection={state}"))
-}
-
-fn latest_policy_tool_metadata_projection(
-    events: &[RuntimeEventRecord],
-) -> LatestPolicyToolMetadataProjection {
-    events
-        .iter()
-        .rev()
-        .find(|event| event.event_kind == RuntimeEventKind::PolicyDecisionRecorded)
-        .and_then(|event| serde_json::from_str::<serde_json::Value>(&event.payload_json).ok())
-        .map(|payload| LatestPolicyToolMetadataProjection {
-            category: payload["tool_category"].as_str().map(str::to_owned),
-            scope: payload["tool_scope"].as_str().map(str::to_owned),
-            permission_level: payload["tool_permission_level"].as_str().map(str::to_owned),
-            toolset: payload["tool_toolset"].as_str().map(str::to_owned),
-            source: payload["tool_source"].as_str().map(str::to_owned),
-            availability: payload["tool_availability"].as_str().map(str::to_owned),
-            requires_approval_hint: payload["requires_approval_hint"].as_bool(),
-        })
-        .unwrap_or_default()
-}
-
-fn latest_sandbox_tool_metadata_projection(
-    events: &[RuntimeEventRecord],
-) -> LatestSandboxToolMetadataProjection {
-    events
-        .iter()
-        .rev()
-        .find(|event| event.event_kind == RuntimeEventKind::SandboxProfileSelected)
-        .and_then(|event| serde_json::from_str::<serde_json::Value>(&event.payload_json).ok())
-        .map(|payload| LatestSandboxToolMetadataProjection {
-            required_capabilities: payload["required_sandbox_capabilities"]
-                .as_array()
-                .map(|values| {
-                    values
-                        .iter()
-                        .filter_map(|value| value.as_str().map(str::to_owned))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default(),
-            permission_level: payload["tool_permission_level"].as_str().map(str::to_owned),
-            toolset: payload["tool_toolset"].as_str().map(str::to_owned),
-        })
-        .unwrap_or_default()
-}
-
-fn latest_budget_tool_metadata_projection(
-    events: &[RuntimeEventRecord],
-) -> LatestBudgetToolMetadataProjection {
-    events
-        .iter()
-        .rev()
-        .find(|event| event.event_kind == RuntimeEventKind::BudgetCharged)
-        .and_then(|event| serde_json::from_str::<serde_json::Value>(&event.payload_json).ok())
-        .map(|payload| LatestBudgetToolMetadataProjection {
-            toolset: payload["tool_toolset"].as_str().map(str::to_owned),
-            source: payload["tool_source"].as_str().map(str::to_owned),
-            default_compaction_rule: payload["default_compaction_rule"]
-                .as_str()
-                .map(str::to_owned),
-        })
-        .unwrap_or_default()
-}
-
-fn parse_note_token<'a>(note: &'a str, key: &str) -> Option<&'a str> {
-    note.split_whitespace()
-        .find_map(|part| part.strip_prefix(key))
-        .map(|value| value.trim_end_matches(';'))
-}
-
-fn parse_projection_state(note: &str) -> Option<String> {
-    parse_note_token(note, "projection=").map(|value| value.to_ascii_uppercase())
-}
-
-fn non_empty_string(value: String) -> Option<String> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
 }
 
 fn is_terminal_task_state(state: &TaskLifecycleState) -> bool {

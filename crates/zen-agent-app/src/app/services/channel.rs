@@ -11,7 +11,7 @@ use zen_agent_domain::{
     ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
     ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
     ChannelThreadBindingState, DeliveryAttempt, EgressEvent, FeishuChannelConfig, IngressEvent,
-    SessionId, SessionLifecycleState, SessionRecord,
+    RuntimeEventRecord, SessionId, SessionLifecycleState, SessionRecord,
 };
 use zen_agent_ports::{
     ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, FeishuCallbackVerifierPort,
@@ -21,7 +21,10 @@ use zen_agent_ports::{
 use crate::shared::hashes::compute_payload_hash;
 use crate::{
     app::{
-        contracts::{ChannelSessionResolver, ChannelTaskReader, StewardshipChannelReader},
+        contracts::{
+            AggregatedChannelDiagnosticsInput, ChannelDiagnosticsReader, ChannelSessionResolver,
+            ChannelTaskReader, SessionChannelDiagnosticsInput, StewardshipChannelReader,
+        },
         core_types::{ChannelPromptEvidenceInput, GatewayIngressContext},
     },
     channel::{
@@ -45,6 +48,7 @@ use crate::{
         hashes::compute_channel_payload_hash,
         time::{format_optional_timestamp, format_rfc3339, parse_optional_rfc3339},
     },
+    task::diagnostics::latest_channel_prompt_evidence,
 };
 
 #[derive(Clone)]
@@ -1560,6 +1564,98 @@ impl ChannelService {
         }
 
         Ok(result)
+    }
+}
+
+#[async_trait]
+impl ChannelDiagnosticsReader for ChannelService {
+    async fn inspect_session_channel_diagnostics(
+        &self,
+        session_id: &SessionId,
+        events: &[RuntimeEventRecord],
+    ) -> Result<SessionChannelDiagnosticsInput> {
+        let latest_channel_thread = self
+            .deps
+            .channels
+            .list_thread_bindings(None)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .find(|binding| &binding.session_id == session_id);
+        let latest_channel = match latest_channel_thread.as_ref() {
+            Some(binding) => self
+                .deps
+                .channels
+                .get_channel(&binding.channel_id)
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        };
+        let latest_channel_delivery_state = self
+            .deps
+            .channels
+            .list_delivery_attempts(1)
+            .await
+            .ok()
+            .and_then(|mut attempts| attempts.pop())
+            .map(|attempt| attempt.state.as_str().to_owned());
+        let latest_channel_prompt_evidence = latest_channel_prompt_evidence(events, None);
+
+        Ok(SessionChannelDiagnosticsInput {
+            latest_channel_adapter_id: latest_channel.map(|channel| channel.adapter_id),
+            latest_channel_thread_id: latest_channel_thread
+                .map(|binding| binding.external_thread_id),
+            latest_channel_delivery_state,
+            latest_channel_message_id: latest_channel_prompt_evidence
+                .as_ref()
+                .map(|evidence| evidence.external_message_id.clone()),
+            latest_channel_user_id: latest_channel_prompt_evidence
+                .as_ref()
+                .map(|evidence| evidence.external_user_id.clone()),
+            latest_channel_identity_binding_id: latest_channel_prompt_evidence
+                .as_ref()
+                .and_then(|evidence| evidence.identity_binding_id.clone()),
+            latest_channel_thread_binding_id: latest_channel_prompt_evidence
+                .as_ref()
+                .and_then(|evidence| evidence.thread_binding_id.clone()),
+            latest_channel_attachment_skipped_reason: latest_channel_prompt_evidence
+                .as_ref()
+                .and_then(|evidence| evidence.attachment_skipped_reason.clone()),
+            latest_channel_ingress_diagnostic_id: latest_channel_prompt_evidence
+                .as_ref()
+                .and_then(|evidence| evidence.ingress_diagnostic_id.clone()),
+            latest_channel_source_event_id: latest_channel_prompt_evidence
+                .as_ref()
+                .and_then(|evidence| evidence.source_ingress_event_id.clone()),
+        })
+    }
+
+    async fn read_aggregated_channel_diagnostics(
+        &self,
+        channel_adapter_id: &str,
+    ) -> Result<AggregatedChannelDiagnosticsInput> {
+        let Some(channel) = self
+            .deps
+            .channels
+            .get_channel_by_adapter_id(channel_adapter_id)
+            .await?
+        else {
+            return Err(anyhow!("channel not found: {channel_adapter_id}"));
+        };
+        let latest_channel_delivery_state = self
+            .deps
+            .channels
+            .list_delivery_attempts(1)
+            .await
+            .ok()
+            .and_then(|mut attempts| attempts.pop())
+            .map(|attempt| attempt.state.as_str().to_owned());
+
+        Ok(AggregatedChannelDiagnosticsInput {
+            channel_adapter_id: channel.adapter_id,
+            latest_channel_delivery_state,
+        })
     }
 }
 

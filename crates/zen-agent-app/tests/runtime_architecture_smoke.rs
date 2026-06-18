@@ -5774,10 +5774,24 @@ fn m3_operator_services_use_reader_contracts() {
             && contracts.contains("ReadinessPromptContextReader"),
         "app contracts must declare service-owned readiness reader contracts"
     );
-    assert!(
-        contracts.contains("DiagnosticsReader") || contracts.contains("DiagnosticsReader:"),
-        "app contracts must declare service-owned diagnostics reader contracts"
-    );
+    for expected in [
+        "trait SessionDiagnosticsReader",
+        "trait TaskDiagnosticsReader",
+        "trait ToolDiagnosticsReader",
+        "trait MemoryDiagnosticsReader",
+        "trait LearningDiagnosticsReader",
+        "trait ChannelDiagnosticsReader",
+        "trait ExtensionDiagnosticsReader",
+        "trait PromptContextDiagnosticsReader",
+        "trait StewardshipDiagnosticsReader",
+        "trait AutonomyDiagnosticsReader",
+        "trait AggregatedDiagnosticsReader",
+    ] {
+        assert!(
+            contracts.contains(expected),
+            "app contracts must declare narrow service-owned diagnostics reader contracts: {expected}"
+        );
+    }
 
     for file in ["app/services/readiness.rs", "app/services/diagnostics.rs"] {
         let source = app_source(file);
@@ -5788,6 +5802,38 @@ fn m3_operator_services_use_reader_contracts() {
     }
 
     let readiness = app_source("app/services/readiness.rs");
+    let diagnostics = app_source("app/services/diagnostics.rs");
+    for expected in [
+        "session_reader: Arc<dyn SessionDiagnosticsReader>",
+        "task_reader: Arc<dyn TaskDiagnosticsReader>",
+        "tool_reader: Arc<dyn ToolDiagnosticsReader>",
+        "memory_reader: Arc<dyn MemoryDiagnosticsReader>",
+        "learning_reader: Arc<dyn LearningDiagnosticsReader>",
+        "channel_reader: Arc<dyn ChannelDiagnosticsReader>",
+        "extension_reader: Arc<dyn ExtensionDiagnosticsReader>",
+        "prompt_context_reader: Arc<dyn PromptContextDiagnosticsReader>",
+        "stewardship_reader: Arc<dyn StewardshipDiagnosticsReader>",
+        "autonomy_reader: Arc<dyn AutonomyDiagnosticsReader>",
+    ] {
+        assert!(
+            diagnostics.contains(expected),
+            "DiagnosticsServiceDeps must expose each service-owned diagnostics reader: {expected}"
+        );
+    }
+    assert!(
+        !diagnostics.contains("reader: Arc<dyn DiagnosticsReader>"),
+        "DiagnosticsServiceDeps must not depend on one generic diagnostics reader"
+    );
+    assert!(
+        diagnostics.contains("pub(crate) fn dependency_count(&self) -> usize")
+            && !diagnostics.contains("1\n    }"),
+        "DiagnosticsService::dependency_count must count wired reader dependencies, not the pre-M3 skeleton"
+    );
+    assert!(
+        contracts.contains("async fn inspect_tool_diagnostics")
+            && diagnostics.contains("pub(crate) async fn inspect_tool_diagnostics"),
+        "DiagnosticsService must expose tool diagnostics through a service-owned reader"
+    );
     assert!(
         readiness.contains("Arc<dyn") && readiness.contains("Readiness"),
         "ReadinessServiceDeps must contain explicit readiness reader trait object fields"
@@ -5901,6 +5947,628 @@ fn m3_operator_services_use_reader_contracts() {
         );
     }
     let composition = app_source("app/composition.rs");
+    for expected in [
+        "session_reader: session.clone()",
+        "task_reader: task.clone()",
+        "tool_reader: tool.clone()",
+        "memory_reader: memory.clone()",
+        "learning_reader: learning.clone()",
+        "channel_reader: channel.clone()",
+        "extension_reader: extensions.clone()",
+        "prompt_context_reader: turn.clone()",
+        "stewardship_reader: stewardship.clone()",
+        "autonomy_reader: autonomy.clone()",
+    ] {
+        assert!(
+            composition.contains(expected),
+            "RuntimeServices must wire DiagnosticsService to service-owned diagnostics readers: {expected}"
+        );
+    }
+    assert!(
+        !composition.contains("struct RuntimeDiagnosticsReader")
+            && !composition.contains("impl DiagnosticsReader for RuntimeDiagnosticsReader"),
+        "RuntimeArchitecture composition must not keep a generic diagnostics reader placeholder"
+    );
+    let runtime_tool_diagnostics = composition
+        .split("pub(crate) async fn inspect_tool_diagnostics(&self)")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn inspect_tool_diagnostics_with_mcp_evidence")
+                .next()
+        })
+        .expect("RuntimeArchitecture::inspect_tool_diagnostics body");
+    assert!(
+        runtime_tool_diagnostics.contains("self.services.diagnostics.inspect_tool_diagnostics()"),
+        "RuntimeArchitecture::inspect_tool_diagnostics must delegate through DiagnosticsService"
+    );
+    assert!(
+        !runtime_tool_diagnostics.contains("self.services.tool.inspect_tool_diagnostics()"),
+        "RuntimeArchitecture::inspect_tool_diagnostics must not bypass DiagnosticsService"
+    );
+    let runtime_tool_diagnostics_with_evidence = composition
+        .split("pub(crate) async fn inspect_tool_diagnostics_with_mcp_evidence")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn list_task_tool_calls")
+                .next()
+        })
+        .expect("RuntimeArchitecture::inspect_tool_diagnostics_with_mcp_evidence body");
+    assert!(
+        runtime_tool_diagnostics_with_evidence.contains("self.services")
+            && runtime_tool_diagnostics_with_evidence.contains(".diagnostics")
+            && runtime_tool_diagnostics_with_evidence
+                .contains(".inspect_tool_diagnostics_with_mcp_evidence("),
+        "RuntimeArchitecture::inspect_tool_diagnostics_with_mcp_evidence must delegate through DiagnosticsService"
+    );
+    for forbidden in [
+        "self.list_registered_tools(",
+        "resolve_visible_tools_for_prompt_mode",
+        "self.list_tool_registry_conflicts(",
+        "self.services.extensions.inspect_tool_diagnostics_evidence(",
+        "build_tool_diagnostics_snapshot_with_runtime_evidence",
+    ] {
+        assert!(
+            !runtime_tool_diagnostics_with_evidence.contains(forbidden),
+            "RuntimeArchitecture::inspect_tool_diagnostics_with_mcp_evidence must not assemble tool diagnostics inline: {forbidden}"
+        );
+    }
+    assert!(
+        contracts.contains("async fn inspect_session_diagnostics")
+            && diagnostics.contains("pub(crate) async fn inspect_session_diagnostics"),
+        "DiagnosticsService must expose session diagnostics through a service-owned reader"
+    );
+    assert!(
+        diagnostics.contains("SessionDiagnosticsSnapshot {"),
+        "DiagnosticsService must own full session diagnostics snapshot assembly"
+    );
+    let session = app_source("app/services/session.rs");
+    assert!(
+        contracts.contains("struct SessionDiagnosticsBaseInput")
+            && contracts.contains("async fn read_session_diagnostics_base")
+            && (session.contains("impl crate::app::contracts::SessionDiagnosticsReader for SessionService")
+                || session.contains("impl SessionDiagnosticsReader for SessionService")),
+        "Session diagnostics base input must be read through SessionService-owned diagnostics reader"
+    );
+    let task = app_source("app/services/task.rs");
+    let tool = app_source("app/services/tool.rs");
+    let runtime_inspect_session = runtime
+        .split("pub async fn inspect_session(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub async fn inspect_session_diagnostics")
+                .next()
+        })
+        .expect("SessionRuntimeAppService::inspect_session body");
+    assert!(
+        runtime_inspect_session.contains(".inspect_session("),
+        "SessionRuntimeAppService::inspect_session must delegate through RuntimeArchitecture"
+    );
+    assert!(
+        diagnostics.contains(".read_session_diagnostics_base("),
+        "DiagnosticsService::inspect_session must read base session diagnostics through SessionDiagnosticsReader"
+    );
+    assert!(
+        !runtime_inspect_session.contains("SessionDiagnosticsSnapshot {"),
+        "SessionRuntimeAppService::inspect_session must not assemble SessionDiagnosticsSnapshot inline"
+    );
+    assert!(
+        contracts.contains("struct SessionTaskDiagnosticsInput")
+            && contracts.contains("async fn read_session_task_diagnostics")
+            && (task.contains("impl crate::app::contracts::TaskDiagnosticsReader for TaskService")
+                || task.contains("impl TaskDiagnosticsReader for TaskService")),
+        "Session task diagnostics input must be read through TaskService-owned diagnostics reader"
+    );
+    assert!(
+        diagnostics.contains(".read_session_task_diagnostics("),
+        "DiagnosticsService::inspect_session must read task diagnostics through TaskDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("fn inspect_session_stuck_reason")
+            && diagnostics.contains(".inspect_session_stuck_reason("),
+        "DiagnosticsService::inspect_session must read stuck reason through TaskDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("async fn read_session_budget_usage")
+            && (tool.contains("impl crate::app::contracts::ToolDiagnosticsReader for ToolService")
+                || tool.contains("impl ToolDiagnosticsReader for ToolService")),
+        "Session budget usage diagnostics must be read through ToolService-owned diagnostics reader"
+    );
+    assert!(
+        diagnostics.contains(".read_session_budget_usage("),
+        "DiagnosticsService::inspect_session must read budget diagnostics through ToolDiagnosticsReader"
+    );
+    let memory = app_source("app/services/memory.rs");
+    let learning = app_source("app/services/learning.rs");
+    let channel = app_source("app/services/channel.rs");
+    let stewardship = app_source("app/services/stewardship.rs");
+    let autonomy = app_source("app/services/autonomy.rs");
+    assert!(
+        contracts.contains("struct MemoryEvidenceDiagnosticsProjection")
+            && contracts.contains("async fn inspect_memory_evidence_diagnostics")
+            && (memory
+                .contains("impl crate::app::contracts::MemoryDiagnosticsReader for MemoryService")
+                || memory.contains("impl MemoryDiagnosticsReader for MemoryService")),
+        "memory evidence diagnostics must be read through MemoryService-owned diagnostics reader"
+    );
+    assert!(
+        diagnostics.contains(".inspect_memory_evidence_diagnostics("),
+        "DiagnosticsService::inspect_session must read memory evidence diagnostics through MemoryDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("struct SessionMemoryPromptDiagnosticsInput")
+            && contracts.contains("async fn inspect_session_memory_prompt_diagnostics")
+            && diagnostics.contains(".inspect_session_memory_prompt_diagnostics("),
+        "DiagnosticsService::inspect_session must read prompt memory diagnostics through MemoryDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("struct SessionMemorySourceOrderingDiagnosticsInput")
+            && contracts.contains("async fn inspect_session_memory_source_ordering")
+            && diagnostics.contains(".inspect_session_memory_source_ordering("),
+        "DiagnosticsService::inspect_session must read memory source ordering through StewardshipDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("struct LearningIntentDiagnostics")
+            && contracts.contains("async fn inspect_learning_intent_diagnostics")
+            && (learning.contains(
+                "impl crate::app::contracts::LearningDiagnosticsReader for LearningService"
+            ) || learning.contains("impl LearningDiagnosticsReader for LearningService")),
+        "learning intent diagnostics must be read through LearningService-owned diagnostics reader"
+    );
+    assert!(
+        contracts.contains("async fn inspect_latest_autonomy_decision_kind")
+            && (autonomy
+                .contains("impl crate::app::contracts::AutonomyDiagnosticsReader for AutonomyService")
+                || autonomy.contains("impl AutonomyDiagnosticsReader for AutonomyService")),
+        "latest autonomy decision diagnostics must be read through AutonomyService-owned diagnostics reader"
+    );
+    assert!(
+        contracts.contains("struct ScheduleIntentDiagnostics")
+            && contracts.contains("struct RecurringTriggerDiagnostics")
+            && contracts.contains("struct ScheduledAutomationDiagnostics")
+            && contracts.contains("struct AggregatedGoalDiagnosticsInput")
+            && contracts.contains("async fn inspect_schedule_intent_diagnostics_for_workspace")
+            && contracts.contains("async fn inspect_schedule_intent_diagnostics_for_goal")
+            && contracts.contains("async fn inspect_recurring_trigger_diagnostics_for_goal")
+            && contracts.contains("async fn inspect_scheduled_automation_diagnostics_for_goal")
+            && contracts.contains("async fn read_aggregated_goal_diagnostics")
+            && (stewardship.contains(
+                "impl crate::app::contracts::StewardshipDiagnosticsReader for StewardshipService"
+            ) || stewardship
+                .contains("impl StewardshipDiagnosticsReader for StewardshipService")),
+        "stewardship diagnostics must be read through StewardshipService-owned diagnostics reader"
+    );
+    let turn = app_source("app/services/turn.rs");
+    assert!(
+        contracts.contains("struct ToolCompactionDiagnostics")
+            && contracts.contains("async fn inspect_tool_compaction_diagnostics")
+            && contracts.contains("struct PromptGuardDiagnostics")
+            && contracts.contains("fn inspect_prompt_guard_diagnostics")
+            && (turn
+                .contains("impl crate::app::contracts::PromptContextDiagnosticsReader for TurnService")
+                || turn.contains("impl PromptContextDiagnosticsReader for TurnService")),
+        "prompt context diagnostics must be read through TurnService-owned prompt context diagnostics reader"
+    );
+    assert!(
+        diagnostics.contains(".inspect_tool_compaction_diagnostics("),
+        "DiagnosticsService::inspect_session must read tool compaction diagnostics through PromptContextDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("struct SessionProjectionDiagnosticsInput")
+            && contracts.contains("async fn inspect_session_projection_diagnostics")
+            && diagnostics.contains(".inspect_session_projection_diagnostics("),
+        "DiagnosticsService::inspect_session must read projection/LLM compaction diagnostics through PromptContextDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("struct SessionRuntimeEventDiagnosticsInput")
+            && contracts.contains("fn inspect_session_runtime_event_diagnostics")
+            && diagnostics.contains(".inspect_session_runtime_event_diagnostics("),
+        "DiagnosticsService::inspect_session must read runtime-event diagnostics through PromptContextDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("struct SessionProviderToolDiagnosticsInput")
+            && contracts.contains("fn inspect_session_provider_tool_diagnostics")
+            && diagnostics.contains(".inspect_session_provider_tool_diagnostics("),
+        "DiagnosticsService::inspect_session must read provider/tool diagnostics through PromptContextDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("struct SessionLearningDiagnosticsInput")
+            && contracts.contains("async fn inspect_session_learning_diagnostics")
+            && diagnostics.contains(".inspect_session_learning_diagnostics("),
+        "DiagnosticsService::inspect_session must read learning/session diagnostics through LearningDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("struct SessionActiveSkillDiagnosticsInput")
+            && contracts.contains("async fn inspect_session_active_skill_diagnostics")
+            && diagnostics.contains(".inspect_session_active_skill_diagnostics("),
+        "DiagnosticsService::inspect_session must read active skill diagnostics through LearningDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("struct SessionSkillContextEventDiagnosticsInput")
+            && contracts.contains("fn inspect_session_skill_context_event_diagnostics")
+            && diagnostics.contains(".inspect_session_skill_context_event_diagnostics("),
+        "DiagnosticsService::inspect_session must read skill context event diagnostics through LearningDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("struct SessionChannelDiagnosticsInput")
+            && contracts.contains("async fn inspect_session_channel_diagnostics")
+            && contracts.contains("latest_channel_message_id")
+            && diagnostics.contains(".inspect_session_channel_diagnostics("),
+        "DiagnosticsService::inspect_session must read channel/session diagnostics through ChannelDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("struct SessionToolEcosystemDiagnosticsInput")
+            && contracts.contains("async fn inspect_session_tool_ecosystem_diagnostics")
+            && diagnostics.contains(".inspect_session_tool_ecosystem_diagnostics("),
+        "DiagnosticsService::inspect_session must read tool/local ecosystem diagnostics through ToolDiagnosticsReader"
+    );
+    for forbidden in [
+        "latest_channel_prompt_evidence(&all_runtime_events, None)",
+        "build_local_ecosystem_snapshot(LocalEcosystemBuildInput",
+        "build_latest_stuck_reason(",
+    ] {
+        assert!(
+            !diagnostics.contains(forbidden),
+            "DiagnosticsService::inspect_session must not assemble service-owned diagnostics inline: {forbidden}"
+        );
+    }
+    for forbidden in [
+        ".session_store\n            .get_session(",
+        ".runtime_event_store\n            .list_session_events(",
+        ".list_runtime_events_after_bounded(",
+        "self.get_task(task_id)",
+        "self.get_approval_request(approval_id)",
+        "self.get_background_job(background_job_id)",
+        "self.get_session_budget_usage(",
+        "self.collect_memory_evidence_diagnostics(",
+        "self.collect_tool_compaction_diagnostics_from_events(",
+        "self.context_projection_store",
+        "build_latest_compaction_checkpoint_diagnostics(",
+        "build_llm_compaction_diagnostics(",
+        "self.experience_record_store",
+        "self.skill_candidate_store",
+        "self.gateway_binding_store",
+        "self.skill_registry_store",
+        "self.extension_catalog",
+        "collect_active_skill_filesystem_diagnostics(",
+        "retrieve_memory_evidence_for_prompt(",
+        "self.active_goal_for_session(",
+        "thinking_delta_count(",
+        "thinking_event_summary(",
+        "provider_usage_summary(",
+        "provider_cost_summary(",
+        "latest_context_payload(",
+        "latest_model_call_started_payload(",
+        "latest_provider_error_payload(",
+        "latest_policy_tool_metadata_projection(",
+        "latest_sandbox_tool_metadata_projection(",
+        "latest_budget_tool_metadata_projection(",
+        "build_latest_failure_chain(",
+        "build_latest_recovery_path(",
+        "build_latest_replay_rebuild_source(",
+        "SkillContextAttachedPayload",
+    ] {
+        assert!(
+            !runtime_inspect_session.contains(forbidden),
+            "SessionRuntimeAppService::inspect_session must not inline base session diagnostics reads: {forbidden}"
+        );
+    }
+    let runtime_session_diagnostics = composition
+        .split("pub(crate) async fn inspect_session_diagnostics")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn list_channel_ingress_diagnostics")
+                .next()
+        })
+        .expect("RuntimeArchitecture::inspect_session_diagnostics body");
+    assert!(
+        runtime_session_diagnostics.contains("self.services")
+            && runtime_session_diagnostics.contains(".diagnostics")
+            && runtime_session_diagnostics.contains(".inspect_session_diagnostics("),
+        "RuntimeArchitecture::inspect_session_diagnostics must delegate through DiagnosticsService"
+    );
+    assert!(
+        diagnostics.contains("pub(crate) async fn inspect_aggregated_diagnostics")
+            && composition.contains("pub(crate) async fn inspect_aggregated_diagnostics"),
+        "DiagnosticsService and RuntimeArchitecture must expose aggregated diagnostics entry points"
+    );
+    for expected in [
+        "async fn inspect_aggregated_diagnostics_for_session",
+        "async fn inspect_aggregated_diagnostics_for_goal",
+        "async fn inspect_aggregated_diagnostics_for_channel",
+    ] {
+        assert!(
+            contracts.contains(expected),
+            "AggregatedDiagnosticsReader must expose narrow scope readers: {expected}"
+        );
+    }
+    let diagnostics_aggregated_entry = diagnostics
+        .split("pub(crate) async fn inspect_aggregated_diagnostics")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn read_session_diagnostics_base")
+                .next()
+        })
+        .expect("DiagnosticsService::inspect_aggregated_diagnostics body");
+    assert!(
+        diagnostics_aggregated_entry.contains("scope_count")
+            && diagnostics_aggregated_entry.contains("exactly one of session_id"),
+        "DiagnosticsService must own aggregated diagnostics scope routing and validation"
+    );
+    assert!(
+        contracts.contains("struct AggregatedChannelDiagnosticsInput")
+            && contracts.contains("async fn read_aggregated_channel_diagnostics")
+            && (channel.contains("impl crate::app::contracts::ChannelDiagnosticsReader for ChannelService")
+                || channel.contains("impl ChannelDiagnosticsReader for ChannelService")),
+        "channel aggregated diagnostics input must be read through ChannelService-owned diagnostics reader"
+    );
+    assert!(
+        diagnostics_aggregated_entry.contains("read_aggregated_channel_diagnostics")
+            && diagnostics_aggregated_entry.contains("scope_kind: \"CHANNEL\""),
+        "DiagnosticsService must own CHANNEL aggregated diagnostics assembly"
+    );
+    assert!(
+        diagnostics_aggregated_entry.contains(".inspect_aggregated_session_diagnostics("),
+        "DiagnosticsService must route SESSION aggregated diagnostics to service-owned assembly"
+    );
+    assert!(
+        diagnostics_aggregated_entry.contains(".inspect_aggregated_goal_diagnostics("),
+        "DiagnosticsService must route GOAL aggregated diagnostics to service-owned assembly"
+    );
+    let runtime_aggregated_reader_impl = runtime
+        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\r\n    AggregatedDiagnosticsReader")
+        .nth(1)
+        .or_else(|| {
+            runtime
+                .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    AggregatedDiagnosticsReader")
+                .nth(1)
+        })
+        .and_then(|tail| {
+            tail.split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\r\n    SessionDiagnosticsReader")
+                .next()
+                .or_else(|| {
+                    tail.split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    SessionDiagnosticsReader")
+                        .next()
+                })
+        })
+        .expect("SessionRuntimeAppService AggregatedDiagnosticsReader impl body");
+    for forbidden in ["scope_count", "exactly one of session_id"] {
+        assert!(
+            !runtime_aggregated_reader_impl.contains(forbidden),
+            "AggregatedDiagnosticsReader runtime impl must not own scope routing validation: {forbidden}"
+        );
+    }
+    assert!(
+        !runtime.contains("async fn inspect_aggregated_diagnostics_for_channel("),
+        "SessionRuntimeAppService must not keep a CHANNEL aggregated diagnostics helper after DiagnosticsService owns that assembly"
+    );
+    assert!(
+        !runtime.contains("async fn inspect_aggregated_diagnostics_for_goal("),
+        "SessionRuntimeAppService must not keep a GOAL aggregated diagnostics helper after DiagnosticsService owns that assembly"
+    );
+    let runtime_aggregated_session = runtime
+        .split("async fn inspect_aggregated_diagnostics_for_session(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\r\n    SessionDiagnosticsReader")
+                .next()
+                .or_else(|| {
+                    tail.split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    SessionDiagnosticsReader")
+                        .next()
+                })
+        })
+        .expect("SessionRuntimeAppService AggregatedDiagnosticsReader session compatibility body");
+    let diagnostics_aggregated_session = diagnostics
+        .split("async fn inspect_aggregated_session_diagnostics")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("async fn inspect_aggregated_channel_diagnostics")
+                .next()
+        })
+        .expect("DiagnosticsService::inspect_aggregated_session_diagnostics body");
+    let diagnostics_aggregated_goal = diagnostics
+        .split("async fn inspect_aggregated_goal_diagnostics(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn read_session_diagnostics_base")
+                .next()
+        })
+        .expect("DiagnosticsService::inspect_aggregated_goal_diagnostics body");
+    for (name, body) in [
+        (
+            "session aggregated diagnostics",
+            diagnostics_aggregated_session,
+        ),
+        ("goal aggregated diagnostics", diagnostics_aggregated_goal),
+    ] {
+        assert!(
+            body.contains(".inspect_memory_evidence_diagnostics("),
+            "{name} must read memory evidence diagnostics through MemoryDiagnosticsReader"
+        );
+        assert!(
+            !body.contains("self.collect_memory_evidence_diagnostics("),
+            "{name} must not inline memory evidence diagnostics reads"
+        );
+        assert!(
+            body.contains(".inspect_tool_compaction_diagnostics("),
+            "{name} must read tool compaction diagnostics through PromptContextDiagnosticsReader"
+        );
+        assert!(
+            body.contains(".inspect_prompt_guard_diagnostics("),
+            "{name} must read prompt guard diagnostics through PromptContextDiagnosticsReader"
+        );
+        assert!(
+            !body.contains("self.collect_tool_compaction_diagnostics_from_events("),
+            "{name} must not inline tool compaction diagnostics reads"
+        );
+        assert!(
+            !body.contains("build_prompt_guard_diagnostics("),
+            "{name} must not inline prompt guard diagnostics reads"
+        );
+    }
+    assert!(
+        diagnostics_aggregated_goal.contains(".inspect_learning_intent_diagnostics("),
+        "goal aggregated diagnostics must read learning intent diagnostics through LearningDiagnosticsReader"
+    );
+    assert!(
+        diagnostics_aggregated_goal.contains(".read_aggregated_goal_diagnostics("),
+        "goal aggregated diagnostics must read base goal diagnostics through StewardshipDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("struct AggregatedSessionDiagnosticsInput")
+            && contracts.contains("async fn read_aggregated_session_diagnostics"),
+        "contracts must expose service-owned aggregated session diagnostics input on StewardshipDiagnosticsReader"
+    );
+    assert!(
+        diagnostics_aggregated_session.contains(".read_aggregated_session_diagnostics("),
+        "session aggregated diagnostics must read base stewardship diagnostics through StewardshipDiagnosticsReader"
+    );
+    for forbidden in [
+        "self.active_goal_for_session(",
+        "self.stewardship_store",
+        ".list_follow_ups_for_goal(",
+        ".list_watch_triggers_for_goal(",
+        ".list_goal_memory_links(",
+    ] {
+        assert!(
+            !runtime_aggregated_session.contains(forbidden),
+            "runtime aggregated session compatibility reader must not inline stewardship-owned reads: {forbidden}"
+        );
+        assert!(
+            !diagnostics_aggregated_session.contains(forbidden),
+            "session aggregated diagnostics must not inline stewardship-owned reads: {forbidden}"
+        );
+    }
+    assert!(
+        diagnostics_aggregated_session.contains(".read_session_runtime_events("),
+        "session aggregated diagnostics must read runtime events through SessionDiagnosticsReader"
+    );
+    assert!(
+        contracts.contains("async fn read_session_runtime_events")
+            && diagnostics_aggregated_goal.contains(".read_session_runtime_events("),
+        "goal aggregated diagnostics must read session runtime events through SessionDiagnosticsReader"
+    );
+    for forbidden in [
+        "self.stewardship_store.get_goal(",
+        ".list_follow_ups_for_goal(",
+        ".list_watch_triggers_for_goal(",
+        ".list_goal_memory_links(",
+        "self.runtime_event_store",
+        ".list_session_events(",
+    ] {
+        assert!(
+            !diagnostics_aggregated_goal.contains(forbidden),
+            "goal aggregated diagnostics must not inline service-owned diagnostics reads: {forbidden}"
+        );
+    }
+    assert!(
+        !diagnostics_aggregated_goal
+            .contains("self.collect_learning_intent_diagnostics_for_workspace("),
+        "goal aggregated diagnostics must not inline learning intent diagnostics reads"
+    );
+    assert!(
+        diagnostics_aggregated_session.contains(".inspect_latest_autonomy_decision_kind("),
+        "session aggregated diagnostics must read latest autonomy decision through AutonomyDiagnosticsReader"
+    );
+    assert!(
+        !runtime_aggregated_session.contains("self.autonomy_store")
+            && !runtime_aggregated_session.contains(".list_autonomy_audit_events("),
+        "runtime aggregated session compatibility reader must not inline autonomy diagnostics reads"
+    );
+    assert!(
+        !diagnostics_aggregated_session.contains("self.autonomy_store")
+            && !diagnostics_aggregated_session.contains(".list_autonomy_audit_events("),
+        "session aggregated diagnostics must not inline autonomy diagnostics reads"
+    );
+    for (name, body) in [
+        (
+            "session aggregated diagnostics",
+            diagnostics_aggregated_session,
+        ),
+        ("goal aggregated diagnostics", diagnostics_aggregated_goal),
+    ] {
+        assert!(
+            body.contains(".inspect_schedule_intent_diagnostics_"),
+            "{name} must read schedule intent diagnostics through StewardshipDiagnosticsReader"
+        );
+        assert!(
+            body.contains(".inspect_recurring_trigger_diagnostics_for_goal(")
+                || body.contains("RecurringTriggerDiagnostics::default()"),
+            "{name} must read recurring trigger diagnostics through StewardshipDiagnosticsReader or default when no active goal exists"
+        );
+        assert!(
+            body.contains(".inspect_scheduled_automation_diagnostics_for_goal(")
+                || body.contains("ScheduledAutomationDiagnostics::default()"),
+            "{name} must read scheduled automation diagnostics through StewardshipDiagnosticsReader or default when no active goal exists"
+        );
+        for forbidden in [
+            "self.collect_schedule_intent_diagnostics_for_workspace(",
+            "self.collect_schedule_intent_diagnostics_for_goal(",
+            "self.collect_scheduled_automation_diagnostics_for_goal(",
+            "build_recurring_trigger_diagnostics(",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "{name} must not inline stewardship diagnostics reads: {forbidden}"
+            );
+        }
+    }
+    for forbidden in [
+        "scope_kind: \"SESSION\"",
+        "latest_prompt_guard_verdict",
+        "goal_memory_links:",
+        ".inspect_memory_evidence_diagnostics(",
+        ".inspect_tool_compaction_diagnostics(",
+        ".inspect_prompt_guard_diagnostics(",
+        ".inspect_latest_autonomy_decision_kind(",
+        ".read_aggregated_session_diagnostics(",
+    ] {
+        assert!(
+            !runtime_aggregated_session.contains(forbidden),
+            "runtime aggregated session compatibility reader must not assemble SESSION diagnostics: {forbidden}"
+        );
+    }
+    let runtime_public_session_diagnostics = runtime
+        .split("pub async fn inspect_session_diagnostics")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub async fn inspect_aggregated_diagnostics")
+                .next()
+        })
+        .expect("SessionRuntimeAppService::inspect_session_diagnostics body");
+    assert!(
+        runtime_public_session_diagnostics.contains("self.runtime_architecture")
+            && runtime_public_session_diagnostics.contains(".inspect_session_diagnostics("),
+        "SessionRuntimeAppService::inspect_session_diagnostics must delegate through RuntimeArchitecture"
+    );
+    assert!(
+        !runtime_public_session_diagnostics.contains("self.inspect_session("),
+        "SessionRuntimeAppService::inspect_session_diagnostics must not bypass DiagnosticsService"
+    );
+    let runtime_public_aggregated_diagnostics = runtime
+        .split("pub async fn inspect_aggregated_diagnostics")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("async fn inspect_aggregated_diagnostics_for_session")
+                .next()
+        })
+        .expect("SessionRuntimeAppService::inspect_aggregated_diagnostics body");
+    assert!(
+        runtime_public_aggregated_diagnostics.contains("self.runtime_architecture")
+            && runtime_public_aggregated_diagnostics.contains(".inspect_aggregated_diagnostics("),
+        "SessionRuntimeAppService::inspect_aggregated_diagnostics must delegate through RuntimeArchitecture"
+    );
+    for forbidden in [
+        "scope_count",
+        "inspect_aggregated_diagnostics_for_session",
+        "inspect_aggregated_diagnostics_for_goal",
+        "inspect_aggregated_diagnostics_for_channel",
+        "exactly one of session_id",
+    ] {
+        assert!(
+            !runtime_public_aggregated_diagnostics.contains(forbidden),
+            "SessionRuntimeAppService::inspect_aggregated_diagnostics must not own aggregated scope routing: {forbidden}"
+        );
+    }
     assert!(
         composition.contains("struct RuntimeReadinessSessionReader")
             && composition
@@ -6222,16 +6890,16 @@ fn m3_operator_services_use_reader_contracts() {
         !diagnostics.contains("        0\r\n") && !diagnostics.contains("        0\n"),
         "DiagnosticsService::dependency_count must count real reader dependencies after M3"
     );
-    let runtime_aggregated_diagnostics = runtime
-        .split("async fn inspect_aggregated_diagnostics_for_goal(")
+    let aggregated_diagnostics = diagnostics
+        .split("async fn inspect_aggregated_goal_diagnostics(")
         .nth(1)
         .and_then(|tail| {
-            tail.split("async fn collect_schedule_intent_diagnostics_for_workspace")
+            tail.split("pub(crate) async fn read_session_diagnostics_base")
                 .next()
         })
-        .expect("SessionRuntimeAppService aggregated diagnostics body");
+        .expect("DiagnosticsService aggregated goal diagnostics body");
     assert!(
-        !runtime_aggregated_diagnostics.contains("self.inspect_tool_diagnostics()"),
+        !aggregated_diagnostics.contains("self.inspect_tool_diagnostics()"),
         "aggregated diagnostics must obtain tool diagnostics through RuntimeArchitecture/diagnostics boundaries, not the compatibility runtime facade"
     );
 }
