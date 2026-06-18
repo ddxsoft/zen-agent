@@ -218,6 +218,27 @@ fn m4_has_no_session_runtime_staging_impl_files_after_closure() {
 }
 
 #[test]
+fn session_runtime_adapter_staging_no_longer_owns_capture_support() {
+    let adapter = app_source("session_runtime_adapter_impls.rs");
+    let session_owner = app_source("app/services/session.rs");
+
+    assert!(
+        !adapter.contains("pub async fn submit_prompt_and_capture_messages"),
+        "public capture compatibility methods must move out of adapter staging"
+    );
+    assert!(
+        !adapter.contains("self.chat_model.captured_messages()")
+            && !adapter.contains("self.chat_model.captured_requests()"),
+        "adapter staging must not read captured chat model state directly"
+    );
+    assert!(
+        session_owner.contains("CapturedMessagesPort")
+            && session_owner.contains("submit_prompt_and_capture_messages"),
+        "session owner must expose capture support backed by CapturedMessagesPort"
+    );
+}
+
+#[test]
 fn m4_dependency_direction_does_not_point_back_to_facade() {
     let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")

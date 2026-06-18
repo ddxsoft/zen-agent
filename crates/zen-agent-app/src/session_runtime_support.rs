@@ -90,6 +90,9 @@ pub use crate::task::snapshot::{
     ToolDiagnosticsSnapshot,
 };
 
+pub type CapturedModelMessages = Vec<ModelMessage>;
+pub type CapturedModelRequests = Vec<ChatCompletionRequest>;
+
 use crate::{
     app::composition::{
         RuntimeArchitecture, RuntimeArchitectureSnapshot, RuntimeDependencyHandles, RuntimeOptions,

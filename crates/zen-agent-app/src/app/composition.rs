@@ -640,6 +640,41 @@ impl RuntimeArchitecture {
         self.services.session.create_record().await
     }
 
+    pub(crate) async fn submit_prompt_and_capture_messages<F, M>(
+        &self,
+        submit: F,
+        chat_model: &M,
+    ) -> anyhow::Result<Vec<zen_agent_domain::ModelMessage>>
+    where
+        F: std::future::Future<Output = anyhow::Result<SubmitPromptResult>>,
+        M: crate::memory::workflow::retrieval::CapturedMessagesPort + ?Sized,
+    {
+        self.services
+            .session
+            .submit_prompt_and_capture_messages(submit, chat_model)
+            .await
+    }
+
+    pub(crate) fn captured_messages_for_test<M>(
+        &self,
+        chat_model: &M,
+    ) -> Vec<zen_agent_domain::ModelMessage>
+    where
+        M: crate::memory::workflow::retrieval::CapturedMessagesPort + ?Sized,
+    {
+        self.services.session.captured_messages_for_test(chat_model)
+    }
+
+    pub(crate) fn captured_requests_for_test<M>(
+        &self,
+        chat_model: &M,
+    ) -> Vec<zen_agent_domain::ChatCompletionRequest>
+    where
+        M: crate::memory::workflow::retrieval::CapturedMessagesPort + ?Sized,
+    {
+        self.services.session.captured_requests_for_test(chat_model)
+    }
+
     pub(crate) async fn get_session_record(
         &self,
         session_id: &SessionId,

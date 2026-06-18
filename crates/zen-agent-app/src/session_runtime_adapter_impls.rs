@@ -12,50 +12,6 @@ where
     P: ContextProjectionStorePort,
     R: ToolRegistryPort,
     X: ToolExecutorPort,
-    M: ChatModelPort + CapturedMessagesPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    pub async fn submit_prompt_and_capture_messages(
-        &self,
-        session_id: String,
-        prompt_text: String,
-    ) -> Result<Vec<ModelMessage>> {
-        self.submit_prompt(session_id, prompt_text).await?;
-        Ok(self.chat_model.captured_messages())
-    }
-
-    pub fn captured_messages_for_test(&self) -> Vec<ModelMessage> {
-        self.chat_model.captured_messages()
-    }
-
-    pub fn captured_requests_for_test(&self) -> Vec<ChatCompletionRequest> {
-        self.chat_model.captured_requests()
-    }
-}
-
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
     M: ChatModelPort,
     Y: PolicyEvaluatorPort,
     Z: BudgetLedgerPort,

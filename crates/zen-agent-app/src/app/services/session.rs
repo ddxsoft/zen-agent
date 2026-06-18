@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -21,6 +21,7 @@ use crate::{
         StewardshipSessionReader,
     },
     build_bootstrap_workspace,
+    memory::workflow::retrieval::CapturedMessagesPort,
     session::{
         api::{InterruptSessionResult, ResumeSessionResult},
         snapshot::{
@@ -105,6 +106,39 @@ impl SessionService {
             })
             .await?;
         Ok(session)
+    }
+
+    pub(crate) async fn submit_prompt_and_capture_messages<F, M>(
+        &self,
+        submit: F,
+        chat_model: &M,
+    ) -> Result<Vec<zen_agent_domain::ModelMessage>>
+    where
+        F: Future<Output = Result<crate::session::api::SubmitPromptResult>>,
+        M: CapturedMessagesPort + ?Sized,
+    {
+        submit.await?;
+        Ok(chat_model.captured_messages())
+    }
+
+    pub(crate) fn captured_messages_for_test<M>(
+        &self,
+        chat_model: &M,
+    ) -> Vec<zen_agent_domain::ModelMessage>
+    where
+        M: CapturedMessagesPort + ?Sized,
+    {
+        chat_model.captured_messages()
+    }
+
+    pub(crate) fn captured_requests_for_test<M>(
+        &self,
+        chat_model: &M,
+    ) -> Vec<zen_agent_domain::ChatCompletionRequest>
+    where
+        M: CapturedMessagesPort + ?Sized,
+    {
+        chat_model.captured_requests()
     }
 
     pub(crate) async fn get_record(&self, session_id: &SessionId) -> Result<Option<SessionRecord>> {

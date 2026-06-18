@@ -396,6 +396,59 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ) -> Option<&dyn RemoteRegistryReviewStorePort> {
         self.remote_registry_review_store.0.as_deref()
     }
+
+    pub async fn submit_prompt_and_capture_messages(
+        &self,
+        session_id: String,
+        prompt_text: String,
+    ) -> Result<CapturedModelMessages>
+    where
+        S: SessionStorePort,
+        E: RuntimeEventStorePort,
+        T: TaskStorePort,
+        TE: TaskEventStorePort,
+        TC: ToolCallStorePort,
+        AR: ApprovalRequestStorePort,
+        BJ: BackgroundJobStorePort,
+        N: MemoryStorePort + MemoryEvidenceStorePort,
+        P: ContextProjectionStorePort,
+        R: ToolRegistryPort,
+        X: ToolExecutorPort,
+        M: ChatModelPort + CapturedMessagesPort,
+        Y: PolicyEvaluatorPort,
+        Z: BudgetLedgerPort,
+        Q: SandboxProfileCatalogPort,
+        K: ExtensionCatalogPort,
+        H: ExperienceRecordStorePort + LearningIntentStorePort,
+        I: ProfileFactStorePort,
+        J: SkillCandidateStorePort,
+        L: SkillRegistryStorePort,
+        G: GatewayBindingStorePort + ChannelStorePort,
+        U: StewardshipStorePort + AutonomyStorePort,
+    {
+        self.runtime_architecture
+            .submit_prompt_and_capture_messages(
+                self.submit_prompt(session_id, prompt_text),
+                &self.chat_model,
+            )
+            .await
+    }
+
+    pub fn captured_messages_for_test(&self) -> CapturedModelMessages
+    where
+        M: CapturedMessagesPort,
+    {
+        self.runtime_architecture
+            .captured_messages_for_test(&self.chat_model)
+    }
+
+    pub fn captured_requests_for_test(&self) -> CapturedModelRequests
+    where
+        M: CapturedMessagesPort,
+    {
+        self.runtime_architecture
+            .captured_requests_for_test(&self.chat_model)
+    }
 }
 
 include!("session_runtime_domain_impls.rs");
