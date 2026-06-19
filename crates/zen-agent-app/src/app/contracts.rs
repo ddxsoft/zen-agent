@@ -3,11 +3,11 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    AutonomyLevel, ExecutableSourceLifecycleEvidence, LearningIntent, LocalEcosystemSnapshot,
-    LocalExecutableSourceSnapshot, MemoryEvidenceChunkId, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryRecallCitationPayload, RuntimeEventKind, RuntimeEventRecord,
-    SessionId, SessionRecord, StewardshipGoal, StewardshipGoalId, TaskId, TaskRecord,
-    GoalMemoryLinkKind,
+    AutonomyLevel, ExecutableSourceLifecycleEvidence, GoalMemoryLinkKind, LearningIntent,
+    LocalEcosystemSnapshot, LocalExecutableSourceSnapshot, MemoryEvidenceChunkId,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryRecallCitationPayload,
+    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoal,
+    StewardshipGoalId, TaskId, TaskRecord,
 };
 
 use super::core_types::{

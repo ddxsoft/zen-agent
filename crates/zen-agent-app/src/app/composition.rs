@@ -985,14 +985,15 @@ impl RuntimeArchitecture {
             .get_session_record(&session_id_value)
             .await?
             .ok_or_else(|| anyhow!("session not found"))?;
-        let prompt_context = crate::session::workflow::replay::load_or_rebuild_session_prompt_context(
-            &session.session_id,
-            &session.workspace_id,
-            &*self.handles.runtime_events,
-            &*self.handles.context_projections,
-            &zen_agent_core::ContextCompressionPolicy::for_p4_m2(),
-        )
-        .await?;
+        let prompt_context =
+            crate::session::workflow::replay::load_or_rebuild_session_prompt_context(
+                &session.session_id,
+                &session.workspace_id,
+                &*self.handles.runtime_events,
+                &*self.handles.context_projections,
+                &zen_agent_core::ContextCompressionPolicy::for_p4_m2(),
+            )
+            .await?;
         self.build_prompt_context_snapshot_from_parts(
             &session,
             prompt_context,

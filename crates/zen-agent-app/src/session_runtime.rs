@@ -4,7 +4,14 @@
 //! `RuntimeArchitecture` or the bounded application services, with this module
 //! limited to constructor/builders/accessors and thin compatibility forwards.
 
-include!("session_runtime_support.rs");
+#[path = "session_runtime_facade_support.rs"]
+mod session_runtime_facade_support;
+pub use self::session_runtime_facade_support::*;
+
+#[path = "session_runtime_facade_accessors.rs"]
+mod session_runtime_facade_accessors;
+#[path = "session_runtime_facade_delegates.rs"]
+mod session_runtime_facade_delegates;
 
 #[derive(Debug, Clone)]
 pub struct LlmCompactionRuntimeConfig {
@@ -445,11 +452,3 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             .captured_requests_for_test(&self.chat_model)
     }
 }
-
-include!("session_runtime_delegates.rs");
-
-include!("session_runtime_adapter_impls.rs");
-
-include!("session_runtime_helpers.rs");
-
-include!("session_runtime_hot_path.rs");

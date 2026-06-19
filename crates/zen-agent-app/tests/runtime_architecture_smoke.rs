@@ -202,7 +202,8 @@ fn session_runtime_contains_no_business_implementation_after_m4() {
 
 #[test]
 fn session_runtime_domain_impls_staging_file_removed_after_slice_4_4f() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/session_runtime_domain_impls.rs");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/session_runtime_domain_impls.rs");
     assert!(
         !path.exists(),
         "session_runtime_domain_impls.rs must be removed after Slice 4.4f"
@@ -222,6 +223,91 @@ fn m4_has_no_session_runtime_staging_impl_files_after_closure() {
         assert!(
             !root.join(file).exists(),
             "{file} is a temporary M4 staging file; move its code to true owner modules before closure"
+        );
+    }
+}
+
+#[test]
+fn m4_compat_layer_contains_no_business_implementation_after_closure() {
+    let source = app_source("session_runtime.rs");
+    let forbidden_tokens = [
+        "append_event(",
+        "append_runtime_event(",
+        "RuntimeEventRecord {",
+        "TaskEventRecord {",
+        "ChatCompletionRequest",
+        "execute_model",
+        "execute_prepared_submit_for_session",
+        "execute_model_turn_loop",
+        "execute_model_completion_with_reactive_retry",
+        "build_prompt_context_snapshot_from_parts",
+        "build_prompt_context_snapshot",
+        "apply_optional_llm_compaction_to_prompt_context",
+        "record_submit_evidence",
+        "record_submit_skill_context",
+        "build_experience_record_from_terminal_task",
+        "derive_profile_fact_update",
+        "derive_skill_candidate_update",
+        "serde_json::json!",
+        "PromptExecutionWorkflow::",
+        ".create_memory(",
+        ".create_task(",
+        ".upsert_",
+        ".record_",
+        ".list_session_events(",
+        "execute_model_requested_tool_call",
+    ];
+
+    assert!(
+        !source.contains("include!(\"session_runtime_"),
+        "post-closure compatibility facade must use real modules, not staging include files"
+    );
+
+    for token in forbidden_tokens {
+        assert!(
+            !source.contains(token),
+            "session_runtime.rs post-closure compatibility facade still contains business implementation token: {token}"
+        );
+    }
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let allowed_facade_impls = [
+        "session_runtime.rs",
+        "session_runtime_facade_accessors.rs",
+        "session_runtime_facade_delegates.rs",
+        "session_runtime_facade_support.rs",
+    ];
+    for entry in fs::read_dir(&root).expect("src should be readable") {
+        let path = entry.expect("src entry should be readable").path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("rs") {
+            continue;
+        }
+
+        let source = fs::read_to_string(&path).expect("src source should be readable");
+        if !source.contains("SessionRuntimeAppService") {
+            continue;
+        }
+
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("src file should have utf-8 name");
+        if file_name == "lib.rs" {
+            assert!(
+                !source.contains("impl SessionRuntimeAppService"),
+                "lib.rs may construct/re-export SessionRuntimeAppService but must not implement it"
+            );
+            continue;
+        }
+        assert!(
+            allowed_facade_impls.contains(&file_name),
+            "{file_name} must not define or depend on SessionRuntimeAppService after closure"
+        );
+        assert!(
+            source.contains("compatibility facade")
+                || source.contains("Compatibility facade")
+                || source.contains("legacy `SessionRuntimeAppService` entrypoint"),
+            "{file_name} may mention SessionRuntimeAppService only as documented compatibility facade code"
         );
     }
 }
@@ -994,10 +1080,7 @@ fn session_runtime_get_readiness_delegates_to_readiness_service() {
     let body = runtime
         .split("pub async fn get_readiness(&self, request: ReadinessRequest)")
         .nth(1)
-        .and_then(|tail| {
-            tail.split("pub async fn create_stewardship_goal")
-                .next()
-        })
+        .and_then(|tail| tail.split("pub async fn create_stewardship_goal").next())
         .expect("get readiness body");
 
     assert!(
@@ -1466,7 +1549,11 @@ fn channel_service_owns_submit_gateway_prompt() {
         channel.contains("pub(crate) async fn submit_gateway_prompt"),
         "ChannelService must own submit_gateway_prompt"
     );
-    for required in ["get_gateway", "gateway_bindings", "GatewaySubmitPromptResult"] {
+    for required in [
+        "get_gateway",
+        "gateway_bindings",
+        "GatewaySubmitPromptResult",
+    ] {
         assert!(
             channel.contains(required),
             "ChannelService gateway prompt path must include {required}"
@@ -1694,7 +1781,10 @@ fn session_runtime_ingest_memory_evidence_for_test_delegates_to_memory_service()
     let body = runtime
         .split("pub async fn ingest_memory_evidence_for_test(")
         .nth(1)
-        .and_then(|tail| tail.split("pub async fn attempt_session_memory_write_for_test").next())
+        .and_then(|tail| {
+            tail.split("pub async fn attempt_session_memory_write_for_test")
+                .next()
+        })
         .expect("ingest memory evidence for test body");
 
     assert!(
@@ -1866,8 +1956,7 @@ fn session_runtime_inline_task_event_loader_uses_runtime_architecture() {
         .expect("request prompt approval body");
 
     assert!(
-        body.contains("list_task_event_records")
-            && body.contains("&input.executing_task.task_id"),
+        body.contains("list_task_event_records") && body.contains("&input.executing_task.task_id"),
         "request_prompt_approval should load raw task events through RuntimeArchitecture"
     );
     assert!(
@@ -2470,7 +2559,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     let approval_body = composition
         .split("async fn create_prompt_approval_request")
         .nth(1)
-        .and_then(|tail| tail.split("pub(crate) async fn register_background_prompt").next())
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn register_background_prompt")
+                .next()
+        })
         .expect("approval prompt body");
     assert!(
         approval_body.contains("PromptExecutionWorkflow::approval_required_payload"),
@@ -5114,7 +5206,10 @@ fn background_prompt_registration_runtime_method_is_only_an_architecture_adapter
     let body = composition
         .split("async fn register_background_prompt")
         .nth(1)
-        .and_then(|tail| tail.split("async fn transition_task_record_with_runtime_effects").next())
+        .and_then(|tail| {
+            tail.split("async fn transition_task_record_with_runtime_effects")
+                .next()
+        })
         .or_else(|| {
             composition
                 .split("async fn register_background_prompt")
@@ -5123,8 +5218,7 @@ fn background_prompt_registration_runtime_method_is_only_an_architecture_adapter
         })
         .expect("background prompt registration adapter body");
     assert!(
-        body.contains(".register_background_prompt(")
-            && body.contains(".await"),
+        body.contains(".register_background_prompt(") && body.contains(".await"),
         "background prompt registration should be routed through RuntimeArchitecture/TaskService"
     );
     for forbidden in [
@@ -6590,7 +6684,7 @@ fn extension_service_owns_mcp_operator_workflow() {
 
 #[test]
 fn session_runtime_delegates_mcp_operator_workflow() {
-    let source = app_source("mcp/operator.rs");
+    let source = app_source("session_runtime_delegates.rs");
     for (method, next_method) in [
         (
             "list_mcp_servers_for_operator",
@@ -7196,10 +7290,7 @@ fn m3_operator_services_use_reader_contracts() {
     let runtime_readiness = runtime
         .split("pub async fn get_readiness(&self, request: ReadinessRequest)")
         .nth(1)
-        .and_then(|tail| {
-            tail.split("pub async fn create_stewardship_goal")
-                .next()
-        })
+        .and_then(|tail| tail.split("pub async fn create_stewardship_goal").next())
         .expect("SessionRuntimeAppService::get_readiness body");
     for forbidden in [
         "checks.extend(",
@@ -8167,7 +8258,22 @@ use std::{fs, path::PathBuf};
 
 fn app_source(relative: &str) -> String {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
-    fs::read_to_string(root.join(relative))
+    let path = root.join(relative);
+    if !path.exists() {
+        match relative {
+            "session_runtime_adapter_impls.rs" => {
+                return app_source("session_runtime_facade_accessors.rs");
+            }
+            "session_runtime_delegates.rs" => {
+                return app_source("session_runtime_facade_delegates.rs");
+            }
+            "session_runtime_support.rs"
+            | "session_runtime_helpers.rs"
+            | "session_runtime_hot_path.rs" => return String::new(),
+            _ => {}
+        }
+    }
+    fs::read_to_string(path)
         .expect("app source should be readable")
         .replace("\r\n", "\n")
 }

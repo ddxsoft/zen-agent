@@ -174,7 +174,7 @@ pub(crate) async fn execute_due_scheduled_automation_runs(
     let mut missed_count = 0;
 
     for trigger in candidates {
-        let dedupe_key = crate::session_runtime::scheduled_automation_dedupe_key(&trigger);
+        let dedupe_key = scheduled_automation_dedupe_key(&trigger);
         if store
             .get_scheduled_automation_run_by_dedupe_key(&dedupe_key)
             .await?
@@ -429,6 +429,13 @@ pub(crate) async fn execute_due_scheduled_automation_runs(
         missed_count,
         runs: persisted_runs,
     })
+}
+
+pub(crate) fn scheduled_automation_dedupe_key(trigger: &WatchTrigger) -> String {
+    format!(
+        "WATCH_TRIGGER:{}:RUN:{}",
+        trigger.watch_trigger_id.0, trigger.run_count
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

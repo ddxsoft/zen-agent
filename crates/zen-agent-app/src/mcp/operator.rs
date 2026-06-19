@@ -1,12 +1,9 @@
-use anyhow::Result;
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
     ExternalSourceTrustPolicy, ExternalSourceTrustReadinessState, McpOperatorReasonCode,
-    McpOperatorServerRuntimeState, McpServerCheckEvidence, McpServerOperatorSnapshot,
-    RuntimeResolutionEvidence, SourceTransport,
+    McpOperatorServerRuntimeState, McpServerOperatorSnapshot, RuntimeResolutionEvidence,
+    SourceTransport,
 };
-
-use crate::session_runtime::SessionRuntimeAppService;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct McpOperatorConfigCatalogInput {
@@ -47,53 +44,6 @@ pub struct McpOperatorConfigErrorInput {
     pub file_name: String,
     pub reason_code: String,
     pub message: String,
-}
-
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-{
-    pub async fn list_mcp_servers_for_operator(&self) -> Result<Vec<McpServerOperatorSnapshot>> {
-        self.runtime_architecture_ref()
-            .list_mcp_servers_for_operator()
-            .await
-    }
-
-    pub async fn inspect_mcp_server_for_operator(
-        &self,
-        server_id: impl AsRef<str>,
-    ) -> Result<McpServerOperatorSnapshot> {
-        self.runtime_architecture_ref()
-            .inspect_mcp_server_for_operator(server_id.as_ref())
-            .await
-    }
-
-    pub async fn enable_mcp_server_for_operator(
-        &self,
-        server_id: impl AsRef<str>,
-    ) -> Result<McpServerOperatorSnapshot> {
-        self.runtime_architecture_ref()
-            .enable_mcp_server_for_operator(server_id.as_ref())
-            .await
-    }
-
-    pub async fn disable_mcp_server_for_operator(
-        &self,
-        server_id: impl AsRef<str>,
-        disabled_reason: Option<String>,
-    ) -> Result<McpServerOperatorSnapshot> {
-        self.runtime_architecture_ref()
-            .disable_mcp_server_for_operator(server_id.as_ref(), disabled_reason)
-            .await
-    }
-
-    pub async fn check_mcp_server_for_operator(
-        &self,
-        server_id: impl AsRef<str>,
-    ) -> Result<McpServerCheckEvidence> {
-        self.runtime_architecture_ref()
-            .check_mcp_server_for_operator(server_id.as_ref())
-            .await
-    }
 }
 
 pub(crate) fn runtime_state_for_network(runtime_state: &str) -> McpOperatorServerRuntimeState {

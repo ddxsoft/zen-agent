@@ -289,7 +289,7 @@ fn approval_response_result(
     }
 }
 
-fn is_terminal_task_state(state: &TaskLifecycleState) -> bool {
+pub(crate) fn is_terminal_task_state(state: &TaskLifecycleState) -> bool {
     matches!(
         state,
         TaskLifecycleState::Completed | TaskLifecycleState::Failed | TaskLifecycleState::Canceled

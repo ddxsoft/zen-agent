@@ -1,20 +1,23 @@
-use anyhow::{anyhow, Result};
-use std::{marker::PhantomData, path::PathBuf, sync::Arc};
-use time::OffsetDateTime;
-use uuid::Uuid;
-use zen_agent_adapters::{BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor};
-use zen_agent_core::ContextCompressionPolicy;
-use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantTurnCompletedPayload, ChatCompletionRequest, CompressionLayer,
-    ExperienceRecord, ExperienceRecordId, FeishuChannelConfig,
-    FollowUpTask, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
-    LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
-    LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
-    LearningIntentSourceKind, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
+// M4 compatibility facade support for SessionRuntimeAppService constructors.
+// Keep business behavior in RuntimeArchitecture or bounded services.
+
+pub(crate) use anyhow::{anyhow, Result};
+pub(crate) use std::{marker::PhantomData, path::PathBuf, sync::Arc};
+pub(crate) use time::OffsetDateTime;
+pub(crate) use uuid::Uuid;
+pub(crate) use zen_agent_adapters::{BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor};
+pub(crate) use zen_agent_domain::{
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantTurnCompletedPayload,
+    ChatCompletionRequest, CompressionLayer, ExperienceRecord, ExperienceRecordId,
+    FeishuChannelConfig, FollowUpTask, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode,
+    HookLifecycleEvent, LearningIntent, LearningIntentId, LearningIntentKind,
+    LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
+    LearningIntentRouteTarget, LearningIntentSourceKind, LlmCompactionBreakerPolicy,
+    LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot,
     MemoryEvidenceSourceKind, MemoryFailureCategory, ModelMessage, ModelToolCall,
-    PersonalBudgetLimit, ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
+    PersonalBudgetLimit, ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
+    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
     ScheduledAutomationRunState, SessionId, SessionLifecycleState, SessionRecord, SkillCandidate,
     SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
@@ -24,52 +27,53 @@ use zen_agent_domain::{
     ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
     ToolOutputContextProjectionRecord, WatchTrigger,
 };
-use zen_agent_ports::{
+pub(crate) use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     BudgetUsageQuery, ChannelStorePort, ChatModelPort, ContextProjectionStorePort,
-    CredentialPoolPort, ExecutableSourceLifecycleStorePort,
-    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
-    FeishuCallbackVerifierPort, FeishuOutboundTransportPort, GatewayBindingStorePort,
-    HookLifecycleObservationRequest, HookLifecycleObserverPort, HookRegistryPort,
-    LearningIntentStorePort, McpClientPort, McpOperatorStorePort, MemoryEvidenceStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort,
-    PromptGuardRequest, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
-    RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
-    SessionStorePort, SkillCandidateStorePort, SkillPackageExportRequest,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
-    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
-    ToolRegistryPort, ToolSpecQuery,
+    CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
+    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
+    FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
+    HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort, McpClientPort,
+    McpOperatorStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
+    ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
+    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
+    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest,
+    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 pub use crate::app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
-use crate::autonomy::service::AutonomyAppService;
+pub(crate) use crate::autonomy::service::AutonomyAppService;
 pub use crate::channel::api::GatewaySubmitPromptResult;
-use crate::channel::service::ChannelAppService;
-use crate::extensions::service::ExtensionsAppService;
+pub(crate) use crate::channel::service::ChannelAppService;
+pub(crate) use crate::extensions::service::ExtensionsAppService;
 pub use crate::extensions::snapshot::ExtensionsCatalogSnapshot;
-use crate::learning::service::LearningAppService;
+pub(crate) use crate::learning::service::LearningAppService;
 pub use crate::learning::snapshot::{
     ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
     LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateSnapshot,
     SkillPackageExportSnapshot, SkillRegistryEntrySnapshot,
 };
-use crate::memory::service::MemoryAppService;
+pub(crate) use crate::memory::service::MemoryAppService;
 pub use crate::memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use crate::session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult};
-use crate::session::context_service::{
+pub(crate) use crate::session::context_service::{
     build_prompt_context_snapshot as build_prompt_context_snapshot_from_parts,
     PromptContextBuildInput, PromptContextSnapshot,
 };
-use crate::session::service::SessionAppService;
+pub(crate) use crate::session::service::SessionAppService;
 pub use crate::session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
     SessionRuntimeSnapshot, SessionTranscriptSnapshot,
 };
-use crate::session::workflow::prompt_execution::PromptExecutionWorkflow;
-use crate::stewardship::service::StewardshipAppService;
+pub(crate) use crate::session::workflow::prompt_execution::PromptExecutionWorkflow;
+pub(crate) use crate::stewardship::service::StewardshipAppService;
 pub use crate::task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
-use crate::task::service::{ApprovedToolContinuationRunner, TaskAppService, TaskTerminalObserver};
+pub(crate) use crate::task::service::{
+    ApprovedToolContinuationRunner, TaskAppService, TaskTerminalObserver,
+};
 pub use crate::task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
     TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
@@ -79,16 +83,16 @@ pub use crate::task::snapshot::{
 pub type CapturedModelMessages = Vec<ModelMessage>;
 pub type CapturedModelRequests = Vec<ChatCompletionRequest>;
 
-use crate::{
+pub(crate) use crate::{
     app::composition::{
         RuntimeArchitecture, RuntimeArchitectureSnapshot, RuntimeDependencyHandles, RuntimeOptions,
         RuntimeOptionsSnapshot,
     },
     app::core_types::{
-        ApprovalResponseResolutionInput, ChannelPromptEvidenceInput,
-        ExecuteToolCallInput, GatewayIngressContext, PreparedApprovalPromptRequest,
-        PreparedSubmitForSessionInput, PromptContextSourceRequest, PromptExecutionMode,
-        RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, ToolExecutionAppOutcome,
+        ApprovalResponseResolutionInput, ChannelPromptEvidenceInput, ExecuteToolCallInput,
+        GatewayIngressContext, PreparedApprovalPromptRequest, PreparedSubmitForSessionInput,
+        PromptContextSourceRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
+        RegisteredToolExecutionOutcome, ToolExecutionAppOutcome,
     },
     app::services::approved_tool_continuation::ApprovedToolContinuationService,
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
@@ -158,30 +162,11 @@ use crate::{
         ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
         StewardshipGoalSnapshot, WatchTriggerSnapshot,
     },
-    task::workflow::{
-        tool_calls::{latest_tool_outcome_projection, ParsedToolPrompt},
-    },
+    task::workflow::tool_calls::{latest_tool_outcome_projection, ParsedToolPrompt},
 };
 
-fn compression_layer_from_str(value: &str) -> Option<CompressionLayer> {
-    match value {
-        "none" => Some(CompressionLayer::None),
-        "tool_output_compaction" => Some(CompressionLayer::ToolOutputCompaction),
-        "microcompact" => Some(CompressionLayer::Microcompact),
-        "session_memory_checkpoint" => Some(CompressionLayer::SessionMemoryCheckpoint),
-        "reactive_retry_compaction" => Some(CompressionLayer::ReactiveRetryCompaction),
-        _ => None,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FollowUpTriggerEvidence {
-    trigger_kind: String,
-    trigger_evidence: String,
-}
-
 #[derive(Clone, Default)]
-pub(crate) struct OptionalCredentialPool(Option<Arc<dyn CredentialPoolPort>>);
+pub(crate) struct OptionalCredentialPool(pub(crate) Option<Arc<dyn CredentialPoolPort>>);
 
 impl std::fmt::Debug for OptionalCredentialPool {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -193,7 +178,7 @@ impl std::fmt::Debug for OptionalCredentialPool {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct OptionalMcpClient(Option<Arc<dyn McpClientPort>>);
+pub(crate) struct OptionalMcpClient(pub(crate) Option<Arc<dyn McpClientPort>>);
 
 impl std::fmt::Debug for OptionalMcpClient {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -205,7 +190,7 @@ impl std::fmt::Debug for OptionalMcpClient {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct OptionalMcpOperatorStore(Option<Arc<dyn McpOperatorStorePort>>);
+pub(crate) struct OptionalMcpOperatorStore(pub(crate) Option<Arc<dyn McpOperatorStorePort>>);
 
 impl std::fmt::Debug for OptionalMcpOperatorStore {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -218,7 +203,7 @@ impl std::fmt::Debug for OptionalMcpOperatorStore {
 
 #[derive(Clone, Default)]
 pub(crate) struct OptionalExecutableSourceLifecycleStore(
-    Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
+    pub(crate) Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
 );
 
 impl std::fmt::Debug for OptionalExecutableSourceLifecycleStore {
@@ -232,7 +217,7 @@ impl std::fmt::Debug for OptionalExecutableSourceLifecycleStore {
 
 #[derive(Clone, Default)]
 pub(crate) struct OptionalExternalSourceTrustPolicyStore(
-    Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
+    pub(crate) Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
 );
 
 impl std::fmt::Debug for OptionalExternalSourceTrustPolicyStore {
@@ -245,7 +230,7 @@ impl std::fmt::Debug for OptionalExternalSourceTrustPolicyStore {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct OptionalHookRegistry(Option<Arc<dyn HookRegistryPort>>);
+pub(crate) struct OptionalHookRegistry(pub(crate) Option<Arc<dyn HookRegistryPort>>);
 
 impl std::fmt::Debug for OptionalHookRegistry {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -257,7 +242,9 @@ impl std::fmt::Debug for OptionalHookRegistry {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct OptionalHookLifecycleObserver(Option<Arc<dyn HookLifecycleObserverPort>>);
+pub(crate) struct OptionalHookLifecycleObserver(
+    pub(crate) Option<Arc<dyn HookLifecycleObserverPort>>,
+);
 
 impl std::fmt::Debug for OptionalHookLifecycleObserver {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -269,7 +256,9 @@ impl std::fmt::Debug for OptionalHookLifecycleObserver {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct OptionalRemoteRegistryCatalog(Option<Arc<dyn RemoteRegistryCatalogPort>>);
+pub(crate) struct OptionalRemoteRegistryCatalog(
+    pub(crate) Option<Arc<dyn RemoteRegistryCatalogPort>>,
+);
 
 impl std::fmt::Debug for OptionalRemoteRegistryCatalog {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -282,7 +271,7 @@ impl std::fmt::Debug for OptionalRemoteRegistryCatalog {
 
 #[derive(Clone, Default)]
 pub(crate) struct OptionalRemoteRegistryEvidenceStore(
-    Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
+    pub(crate) Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
 );
 
 impl std::fmt::Debug for OptionalRemoteRegistryEvidenceStore {
@@ -295,7 +284,9 @@ impl std::fmt::Debug for OptionalRemoteRegistryEvidenceStore {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct OptionalRemoteRegistryReviewStore(Option<Arc<dyn RemoteRegistryReviewStorePort>>);
+pub(crate) struct OptionalRemoteRegistryReviewStore(
+    pub(crate) Option<Arc<dyn RemoteRegistryReviewStorePort>>,
+);
 
 impl std::fmt::Debug for OptionalRemoteRegistryReviewStore {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -310,7 +301,7 @@ type ProviderCostEstimator =
     Arc<dyn Fn(ProviderCostEstimateRequest) -> ProviderCostEstimate + Send + Sync>;
 
 #[derive(Clone, Default)]
-pub(crate) struct OptionalProviderCostEstimator(Option<ProviderCostEstimator>);
+pub(crate) struct OptionalProviderCostEstimator(pub(crate) Option<ProviderCostEstimator>);
 
 impl std::fmt::Debug for OptionalProviderCostEstimator {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -320,4 +311,3 @@ impl std::fmt::Debug for OptionalProviderCostEstimator {
             .finish()
     }
 }
-

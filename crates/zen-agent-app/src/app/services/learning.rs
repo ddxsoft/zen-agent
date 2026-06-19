@@ -44,7 +44,6 @@ use crate::{
                 build_skill_candidate_snapshot, derive_skill_candidate_dedupe_key,
                 derive_skill_candidate_update,
             },
-            terminal_projection::{latest_assistant_text, latest_provider_error_payload},
             skill_registry::{
                 build_imported_skill_version,
                 build_skill_lifecycle_readiness_snapshot_from_snapshots,
@@ -54,6 +53,7 @@ use crate::{
                 stable_name_for_filesystem_package,
             },
             skill_rollout::ensure_skill_entry_can_activate,
+            terminal_projection::{latest_assistant_text, latest_provider_error_payload},
         },
     },
     memory::workflow::write::sanitize_memory_write_text,
@@ -997,7 +997,10 @@ impl LearningService {
         self.project_terminal_experience_for_task(task).await
     }
 
-    pub(crate) async fn project_terminal_experience_for_task(&self, task: &TaskRecord) -> Result<()> {
+    pub(crate) async fn project_terminal_experience_for_task(
+        &self,
+        task: &TaskRecord,
+    ) -> Result<()> {
         if self
             .deps
             .experiences

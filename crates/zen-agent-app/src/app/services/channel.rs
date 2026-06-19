@@ -199,12 +199,7 @@ impl ChannelService {
             .await?;
         let (session, created_session, binding_state) = if let Some(binding) = existing_binding {
             let session_id = SessionId(Uuid::parse_str(&binding.session_id)?);
-            let Some(session) = self
-                .deps
-                .sessions
-                .get_channel_session(&session_id)
-                .await?
-            else {
+            let Some(session) = self.deps.sessions.get_channel_session(&session_id).await? else {
                 return Err(anyhow!("gateway binding session not found"));
             };
             (session, false, "REUSED".to_owned())

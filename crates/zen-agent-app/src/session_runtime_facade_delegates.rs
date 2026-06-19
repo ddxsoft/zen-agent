@@ -1,4 +1,6 @@
 // M4 compatibility facade: thin RuntimeArchitecture delegates for SessionRuntimeAppService.
+use super::*;
+
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 where
@@ -48,6 +50,49 @@ where
     ) -> Result<McpResourceReadSnapshot> {
         self.runtime_architecture
             .read_mcp_resource_for_test(request)
+            .await
+    }
+
+    pub async fn list_mcp_servers_for_operator(&self) -> Result<Vec<McpServerOperatorSnapshot>> {
+        self.runtime_architecture
+            .list_mcp_servers_for_operator()
+            .await
+    }
+
+    pub async fn inspect_mcp_server_for_operator(
+        &self,
+        server_id: impl AsRef<str>,
+    ) -> Result<McpServerOperatorSnapshot> {
+        self.runtime_architecture
+            .inspect_mcp_server_for_operator(server_id.as_ref())
+            .await
+    }
+
+    pub async fn enable_mcp_server_for_operator(
+        &self,
+        server_id: impl AsRef<str>,
+    ) -> Result<McpServerOperatorSnapshot> {
+        self.runtime_architecture
+            .enable_mcp_server_for_operator(server_id.as_ref())
+            .await
+    }
+
+    pub async fn disable_mcp_server_for_operator(
+        &self,
+        server_id: impl AsRef<str>,
+        disabled_reason: Option<String>,
+    ) -> Result<McpServerOperatorSnapshot> {
+        self.runtime_architecture
+            .disable_mcp_server_for_operator(server_id.as_ref(), disabled_reason)
+            .await
+    }
+
+    pub async fn check_mcp_server_for_operator(
+        &self,
+        server_id: impl AsRef<str>,
+    ) -> Result<McpServerCheckEvidence> {
+        self.runtime_architecture
+            .check_mcp_server_for_operator(server_id.as_ref())
             .await
     }
 
@@ -509,12 +554,7 @@ where
         skill_names: Vec<String>,
     ) -> Result<GatewaySubmitPromptResult> {
         self.runtime_architecture
-            .submit_gateway_prompt(
-                gateway_name,
-                external_thread_id,
-                prompt_text,
-                skill_names,
-            )
+            .submit_gateway_prompt(gateway_name, external_thread_id, prompt_text, skill_names)
             .await
     }
 
@@ -1346,7 +1386,7 @@ where
             .runtime_architecture
             .complete_resolved_approval_without_tool_continuation(resolution.clone())
             .await?;
-        if is_terminal_task_state(&task.lifecycle_state) {
+        if crate::task::service::is_terminal_task_state(&task.lifecycle_state) {
             self.observe_terminal_approval_task(task.clone()).await?;
         }
 
@@ -1370,7 +1410,7 @@ where
     }
 
     pub(crate) async fn observe_terminal_approval_task(&self, task: TaskRecord) -> Result<()> {
-        if is_terminal_task_state(&task.lifecycle_state) {
+        if crate::task::service::is_terminal_task_state(&task.lifecycle_state) {
             self.runtime_architecture
                 .fire_task_outcome_watch_triggers(
                     &task.task_id,
@@ -1385,5 +1425,4 @@ where
         }
         Ok(())
     }
-
 }
