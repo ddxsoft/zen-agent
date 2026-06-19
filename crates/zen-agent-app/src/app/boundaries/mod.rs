@@ -7,6 +7,7 @@
 pub(super) use super::RuntimeArchitecture;
 
 pub(crate) mod channel;
+pub(crate) mod diagnostics;
 pub(crate) mod extensions;
 pub(crate) mod model;
 pub(crate) mod session;

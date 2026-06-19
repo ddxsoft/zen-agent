@@ -566,12 +566,18 @@ fn diagnostics_reader_glue_does_not_live_on_session_facade() {
         "RuntimeArchitecture diagnostics reader bridge impls must move out of the composition root"
     );
     let session_boundary = app_source("app/boundaries/session.rs");
+    let diagnostics_boundary = app_source("app/boundaries/diagnostics.rs");
     assert!(
-        session_boundary.contains("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
-            && session_boundary.contains("impl SessionDiagnosticsReader for RuntimeArchitecture"),
-        "RuntimeArchitecture must own diagnostics reader bridge implementations from app/boundaries/session.rs"
+        !session_boundary.contains("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
+            && !session_boundary.contains("impl SessionDiagnosticsReader for RuntimeArchitecture"),
+        "session boundary must not own diagnostics reader bridge implementations"
     );
-    let runtime_aggregated_reader_impl = session_boundary
+    assert!(
+        diagnostics_boundary.contains("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
+            && diagnostics_boundary.contains("impl SessionDiagnosticsReader for RuntimeArchitecture"),
+        "RuntimeArchitecture must own diagnostics reader bridge implementations from app/boundaries/diagnostics.rs"
+    );
+    let runtime_aggregated_reader_impl = diagnostics_boundary
         .split("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -648,6 +654,7 @@ fn runtime_architecture_boundary_impls_live_in_boundary_modules_after_m4() {
         "task",
         "model",
         "tool",
+        "diagnostics",
     ] {
         assert!(
             boundaries_mod.contains(&format!("pub(crate) mod {module};")),
@@ -7153,8 +7160,8 @@ fn m3_operator_services_use_reader_contracts() {
         diagnostics_aggregated_entry.contains(".inspect_aggregated_goal_diagnostics("),
         "DiagnosticsService must route GOAL aggregated diagnostics to service-owned assembly"
     );
-    let session_boundary = app_source("app/boundaries/session.rs");
-    let runtime_aggregated_reader_impl = session_boundary
+    let diagnostics_boundary = app_source("app/boundaries/diagnostics.rs");
+    let runtime_aggregated_reader_impl = diagnostics_boundary
         .split("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
