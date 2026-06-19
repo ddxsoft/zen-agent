@@ -1,0 +1,1278 @@
+use std::sync::Arc;
+
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
+use serde_json::json;
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+use zen_agent_domain::{
+    ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
+    ApprovalResolvedPayload, AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
+    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
+    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, RememberedApprovalDecision,
+    RuntimeEventKind, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
+    ToolCallCompletedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
+};
+use zen_agent_ports::{
+    ApprovalRequestStorePort, BackgroundJobStorePort, TaskEventStorePort, TaskStorePort,
+};
+
+use crate::{
+    app::{
+        contracts::{
+            ApprovalCommands, ChannelTaskReader, LearningTaskReader, RuntimeEventJournal,
+            SessionTaskDiagnosticsInput, TaskCommands, TaskDiagnosticsReader,
+        },
+        core_types::{
+            ApprovalPolicyToolAction, ApprovalResponseResolution, ApprovalResponseResolutionInput,
+            ApprovedToolContinuationPreparation, PolicyToolApprovalOutcome,
+            PolicyToolApprovalRequest, RuntimeTaskTransitionOutcome, TaskExecutionState,
+            TaskTransitionInput,
+        },
+    },
+    session::api::SubmitPromptResult,
+    shared::time::format_rfc3339,
+    task::{
+        api::SchedulerTickResult,
+        diagnostics::build_latest_stuck_reason,
+        snapshot::{
+            build_task_snapshot, ApprovalRequestSnapshot, BackgroundJobSnapshot,
+            RememberedApprovalDecisionSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot,
+        },
+        workflow::approvals::{
+            build_approval_pattern_key, build_approval_request_snapshot,
+            build_operator_explanation, build_policy_approval_safety_context,
+            parse_policy_tool_approval_action,
+        },
+        workflow::background_jobs::{
+            build_background_job_snapshot, execute_deterministic_background_job,
+        },
+        workflow::tool_calls::tool_runtime_contract_output_json,
+    },
+};
+
+#[derive(Clone)]
+pub(crate) struct TaskServiceDeps {
+    pub tasks: Arc<dyn TaskStorePort>,
+    pub task_events: Arc<dyn TaskEventStorePort>,
+    pub approvals: Arc<dyn ApprovalRequestStorePort>,
+    pub background_jobs: Arc<dyn BackgroundJobStorePort>,
+    pub journal: Arc<dyn RuntimeEventJournal>,
+    pub workspace_root: std::path::PathBuf,
+    pub local_approval_profile_id: String,
+}
+
+#[derive(Clone)]
+pub(crate) struct TaskService {
+    deps: TaskServiceDeps,
+}
+
+impl TaskService {
+    pub(crate) fn new(deps: TaskServiceDeps) -> Self {
+        Self { deps }
+    }
+
+    pub(crate) const fn service_name(&self) -> &'static str {
+        "task"
+    }
+
+    pub(crate) fn dependency_count(&self) -> usize {
+        let _ = (
+            &self.deps.tasks,
+            &self.deps.task_events,
+            &self.deps.approvals,
+            &self.deps.background_jobs,
+            &self.deps.journal,
+            &self.deps.workspace_root,
+            &self.deps.local_approval_profile_id,
+        );
+        7
+    }
+
+    pub(crate) async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let Some(task) = self.deps.tasks.get_task(&task_id).await? else {
+            return Ok(None);
+        };
+        Ok(Some(self.build_runtime_snapshot(task).await?))
+    }
+
+    pub(crate) async fn get_task_record(&self, task_id: &TaskId) -> Result<Option<TaskRecord>> {
+        self.deps.tasks.get_task(task_id).await
+    }
+
+    pub(crate) async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>> {
+        let mut snapshots = Vec::new();
+        for task in self.deps.tasks.list_tasks().await? {
+            snapshots.push(self.build_runtime_snapshot(task).await?);
+        }
+        Ok(snapshots)
+    }
+
+    pub(crate) async fn list_session_tasks(
+        &self,
+        session_id: String,
+    ) -> Result<Vec<TaskRuntimeSnapshot>> {
+        let session_id = zen_agent_domain::SessionId(Uuid::parse_str(&session_id)?);
+        let mut snapshots = Vec::new();
+        for task in self.deps.tasks.list_session_tasks(&session_id).await? {
+            snapshots.push(self.build_runtime_snapshot(task).await?);
+        }
+        Ok(snapshots)
+    }
+
+    pub(crate) async fn list_task_events(
+        &self,
+        task_id: String,
+    ) -> Result<Vec<TaskEventDeltaSnapshot>> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        self.task_event_snapshots(self.deps.task_events.list_task_events(&task_id).await?)
+    }
+
+    pub(crate) async fn list_task_event_records(
+        &self,
+        task_id: &TaskId,
+    ) -> Result<Vec<TaskEventRecord>> {
+        self.deps.task_events.list_task_events(task_id).await
+    }
+
+    pub(crate) async fn list_task_events_after(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+    ) -> Result<Vec<TaskEventDeltaSnapshot>> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        self.task_event_snapshots(
+            self.deps
+                .task_events
+                .list_task_events_after(&task_id, after_sequence_no)
+                .await?,
+        )
+    }
+
+    pub(crate) async fn get_approval_request(
+        &self,
+        approval_request_id: String,
+    ) -> Result<Option<ApprovalRequestSnapshot>> {
+        let approval_request_id = ApprovalRequestId(Uuid::parse_str(&approval_request_id)?);
+        let approval = self
+            .deps
+            .approvals
+            .get_approval_request(&approval_request_id)
+            .await?;
+        Ok(approval.as_ref().map(build_approval_request_snapshot))
+    }
+
+    pub(crate) async fn remember_approval_decision_for_test(
+        &self,
+        pattern_key: String,
+        note: String,
+    ) -> Result<()> {
+        self.deps
+            .approvals
+            .remember_approval_decision(RememberedApprovalDecision {
+                remembered_approval_id: Uuid::new_v4().to_string(),
+                profile_id: self.deps.local_approval_profile_id.clone(),
+                pattern_key,
+                decision: "APPROVED".to_owned(),
+                note,
+                created_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn list_remembered_approvals(
+        &self,
+    ) -> Result<Vec<RememberedApprovalDecisionSnapshot>> {
+        self.deps
+            .approvals
+            .list_remembered_approval_decisions(&self.deps.local_approval_profile_id)
+            .await?
+            .into_iter()
+            .map(|decision| {
+                Ok(RememberedApprovalDecisionSnapshot {
+                    remembered_approval_id: decision.remembered_approval_id,
+                    profile_id: decision.profile_id,
+                    pattern_key: decision.pattern_key,
+                    decision: decision.decision,
+                    note: decision.note,
+                    created_at: decision
+                        .created_at
+                        .format(&time::format_description::well_known::Rfc3339)?,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) async fn revoke_remembered_approval(
+        &self,
+        remembered_approval_id: String,
+    ) -> Result<bool> {
+        self.deps
+            .approvals
+            .revoke_remembered_approval_decision(
+                &self.deps.local_approval_profile_id,
+                &remembered_approval_id,
+            )
+            .await
+    }
+
+    pub(crate) async fn resolve_approval_response(
+        &self,
+        input: ApprovalResponseResolutionInput,
+    ) -> Result<ApprovalResponseResolution> {
+        let approval_request_id = ApprovalRequestId(Uuid::parse_str(&input.approval_request_id)?);
+        let Some(mut approval) = self
+            .deps
+            .approvals
+            .get_approval_request(&approval_request_id)
+            .await?
+        else {
+            return Err(anyhow!("approval request not found"));
+        };
+        if approval.approval_state != ApprovalRequestState::Pending {
+            return Err(anyhow!("approval request already resolved"));
+        }
+
+        let task = self
+            .deps
+            .tasks
+            .get_task(&approval.task_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found for approval request"))?;
+        let session_id = approval.session_id.clone();
+        let mut next_sequence_no = self.deps.journal.list(&session_id).await?.len() as i64 + 1;
+
+        let now = OffsetDateTime::now_utc();
+        let normalized_decision = input.decision.to_ascii_lowercase();
+        approval.approval_state = match normalized_decision.as_str() {
+            "approve" => ApprovalRequestState::Approved,
+            "deny" => ApprovalRequestState::Denied,
+            _ => return Err(anyhow!("unsupported approval decision")),
+        };
+        approval.resolution_note = Some(input.note.clone());
+        approval.updated_at = now;
+        approval.resolved_at = Some(now);
+        let approval = self
+            .deps
+            .approvals
+            .update_approval_request(approval)
+            .await?;
+
+        if approval.approval_state == ApprovalRequestState::Approved && input.remember_for_profile {
+            if let Some(pattern_key) = approval.approval_pattern_key.clone() {
+                self.deps
+                    .approvals
+                    .remember_approval_decision(RememberedApprovalDecision {
+                        remembered_approval_id: Uuid::new_v4().to_string(),
+                        profile_id: self.deps.local_approval_profile_id.clone(),
+                        pattern_key,
+                        decision: "APPROVED".to_owned(),
+                        note: approval.resolution_note.clone().unwrap_or_default(),
+                        created_at: now,
+                    })
+                    .await?;
+            }
+        }
+
+        self.deps
+            .journal
+            .append(
+                &session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ApprovalResolved,
+                serde_json::to_string(&ApprovalResolvedPayload {
+                    approval_request_id: approval.approval_request_id.0.to_string(),
+                    task_id: task.task_id.0.to_string(),
+                    decision: approval.approval_state.as_str().to_owned(),
+                    note: input.note.clone(),
+                })?,
+            )
+            .await?;
+
+        let policy_tool_action = parse_policy_tool_approval_action(&approval.requested_action)?
+            .map(|action| ApprovalPolicyToolAction {
+                tool_name: action.tool_name,
+                input_json: action.input_json,
+                estimated_tool_units: action.estimated_tool_units,
+                sandbox_profile_name: action.sandbox_profile_name,
+                completion_mode: action.completion_mode,
+                provider_tool_call_id: action.provider_tool_call_id,
+            });
+
+        Ok(ApprovalResponseResolution {
+            approval_request_id: approval.approval_request_id.0.to_string(),
+            approval_state: approval.approval_state.as_str().to_owned(),
+            task,
+            session_id,
+            requested_action: approval.requested_action,
+            resolution_note: approval.resolution_note.unwrap_or_default(),
+            policy_tool_action,
+            next_sequence_no,
+        })
+    }
+
+    pub(crate) async fn complete_resolved_approval_without_tool_continuation(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<TaskRecord> {
+        match resolution.approval_state.as_str() {
+            "APPROVED" if resolution.policy_tool_action.is_none() => {
+                self.complete_non_tool_approval_approved(resolution).await
+            }
+            "APPROVED" => Err(anyhow!(
+                "approved policy tool approval requires tool continuation"
+            )),
+            "DENIED" => self.complete_approval_denied(resolution).await,
+            _ => Err(anyhow!("unsupported approval resolution state")),
+        }
+    }
+
+    pub(crate) async fn prepare_approved_tool_continuation(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<ApprovedToolContinuationPreparation> {
+        if resolution.approval_state != "APPROVED" {
+            return Err(anyhow!("approval response is not approved"));
+        }
+        if resolution.policy_tool_action.is_none() {
+            return Err(anyhow!(
+                "approved response does not require tool continuation"
+            ));
+        }
+
+        let mut next_sequence_no = resolution.next_sequence_no;
+        let planned = self
+            .transition_record_and_runtime_event(
+                &resolution.session_id,
+                resolution.task,
+                TaskLifecycleState::Planned,
+                "approval granted",
+                &mut next_sequence_no,
+            )
+            .await?;
+        let executing = self
+            .transition_record_and_runtime_event(
+                &resolution.session_id,
+                planned,
+                TaskLifecycleState::Executing,
+                "resuming after approval",
+                &mut next_sequence_no,
+            )
+            .await?;
+
+        Ok(ApprovedToolContinuationPreparation {
+            task: executing,
+            next_sequence_no,
+        })
+    }
+
+    async fn complete_non_tool_approval_approved(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<TaskRecord> {
+        let mut next_sequence_no = resolution.next_sequence_no;
+        let planned = self
+            .transition_record_and_runtime_event(
+                &resolution.session_id,
+                resolution.task,
+                TaskLifecycleState::Planned,
+                "approval granted",
+                &mut next_sequence_no,
+            )
+            .await?;
+        let executing = self
+            .transition_record_and_runtime_event(
+                &resolution.session_id,
+                planned,
+                TaskLifecycleState::Executing,
+                "resuming after approval",
+                &mut next_sequence_no,
+            )
+            .await?;
+        self.deps
+            .journal
+            .append(
+                &resolution.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::AssistantTurnCompleted,
+                serde_json::to_string(&AssistantTurnCompletedPayload {
+                    assistant_text: format!(
+                        "stub-approval-approved: {}",
+                        resolution.requested_action
+                    ),
+                })?,
+            )
+            .await?;
+        self.transition_record_and_runtime_event(
+            &resolution.session_id,
+            executing,
+            TaskLifecycleState::Completed,
+            "approval resolution persisted",
+            &mut next_sequence_no,
+        )
+        .await
+    }
+
+    async fn complete_approval_denied(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<TaskRecord> {
+        let mut next_sequence_no = resolution.next_sequence_no;
+        if let Some(action) = resolution.policy_tool_action {
+            self.deps
+                .journal
+                .append(
+                    &resolution.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::ToolCallCompleted,
+                    serde_json::to_string(&ToolCallCompletedPayload {
+                        tool_call_id: format!("denied-{}", resolution.approval_request_id),
+                        task_id: resolution.task.task_id.0.to_string(),
+                        tool_name: action.tool_name,
+                        outcome: ToolRuntimeOutcome::Denied.as_str().to_owned(),
+                        output_json: tool_runtime_contract_output_json(
+                            ToolRuntimeContractKind::ApprovalDenied,
+                            "approval denied",
+                            "approval denied; tool not executed",
+                            resolution.resolution_note.clone(),
+                            true,
+                        ),
+                    })?,
+                )
+                .await?;
+        }
+        self.deps
+            .journal
+            .append(
+                &resolution.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::AssistantTurnCompleted,
+                serde_json::to_string(&AssistantTurnCompletedPayload {
+                    assistant_text: format!(
+                        "stub-approval-denied: {}",
+                        resolution.requested_action
+                    ),
+                })?,
+            )
+            .await?;
+        self.transition_record_and_runtime_event(
+            &resolution.session_id,
+            resolution.task,
+            TaskLifecycleState::Canceled,
+            "approval denied",
+            &mut next_sequence_no,
+        )
+        .await
+    }
+
+    pub(crate) async fn get_background_job(
+        &self,
+        background_job_id: String,
+    ) -> Result<Option<BackgroundJobSnapshot>> {
+        let background_job_id = BackgroundJobId(Uuid::parse_str(&background_job_id)?);
+        let job = self
+            .deps
+            .background_jobs
+            .get_background_job(&background_job_id)
+            .await?;
+        job.as_ref().map(build_background_job_snapshot).transpose()
+    }
+
+    pub(crate) async fn list_task_background_jobs(
+        &self,
+        task_id: String,
+    ) -> Result<Vec<BackgroundJobSnapshot>> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        self.deps
+            .background_jobs
+            .list_task_background_jobs(&task_id)
+            .await?
+            .into_iter()
+            .map(|job| build_background_job_snapshot(&job))
+            .collect()
+    }
+
+    pub(crate) async fn run_due_background_jobs_once(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<SchedulerTickResult> {
+        let runnable_jobs = self
+            .deps
+            .background_jobs
+            .list_runnable_background_jobs(now, 100)
+            .await?;
+        let mut executed_job_count = 0;
+        let mut failed_job_count = 0;
+        for job in runnable_jobs {
+            executed_job_count += 1;
+            if self.execute_background_job(job).await? {
+                failed_job_count += 1;
+            }
+        }
+        Ok(SchedulerTickResult {
+            executed_job_count,
+            failed_job_count,
+        })
+    }
+
+    pub(crate) async fn cancel_task(
+        &self,
+        task_id: String,
+        note: String,
+    ) -> Result<TaskRuntimeSnapshot> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let task = self
+            .deps
+            .tasks
+            .get_task(&task_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found"))?;
+        let session_id = task.session_id.clone();
+        let mut next_sequence_no = self.deps.journal.list(&session_id).await?.len() as i64 + 1;
+
+        match task.lifecycle_state {
+            TaskLifecycleState::Queued | TaskLifecycleState::Planned => {}
+            TaskLifecycleState::WaitingApproval => {}
+            TaskLifecycleState::Completed
+            | TaskLifecycleState::Failed
+            | TaskLifecycleState::Canceled => return Err(anyhow!("task already terminal")),
+            TaskLifecycleState::Executing | TaskLifecycleState::WaitingTool => {
+                return Err(anyhow!("task cannot be canceled while executing"));
+            }
+        }
+
+        if task.lifecycle_state == TaskLifecycleState::Planned {
+            for mut job in self
+                .deps
+                .background_jobs
+                .list_task_background_jobs(&task.task_id)
+                .await?
+            {
+                if job.lifecycle_state != BackgroundJobLifecycleState::Pending {
+                    continue;
+                }
+                job.lifecycle_state = BackgroundJobLifecycleState::Canceled;
+                job.last_error = Some(note.clone());
+                job.updated_at = OffsetDateTime::now_utc();
+                job.finished_at = Some(job.updated_at);
+                self.deps.background_jobs.update_background_job(job).await?;
+            }
+        }
+
+        if task.lifecycle_state == TaskLifecycleState::WaitingApproval {
+            if let Some(mut approval) = self
+                .deps
+                .approvals
+                .get_latest_approval_for_task(&task.task_id)
+                .await?
+            {
+                if approval.approval_state == ApprovalRequestState::Pending {
+                    let now = OffsetDateTime::now_utc();
+                    approval.approval_state = ApprovalRequestState::Denied;
+                    approval.resolution_note = Some(note.clone());
+                    approval.updated_at = now;
+                    approval.resolved_at = Some(now);
+                    let approval = self
+                        .deps
+                        .approvals
+                        .update_approval_request(approval)
+                        .await?;
+                    self.deps
+                        .journal
+                        .append(
+                            &session_id,
+                            &mut next_sequence_no,
+                            RuntimeEventKind::ApprovalResolved,
+                            serde_json::to_string(&ApprovalResolvedPayload {
+                                approval_request_id: approval.approval_request_id.0.to_string(),
+                                task_id: task.task_id.0.to_string(),
+                                decision: approval.approval_state.as_str().to_owned(),
+                                note: note.clone(),
+                            })?,
+                        )
+                        .await?;
+                }
+            }
+        }
+
+        let canceled = self
+            .transition_record_and_runtime_event(
+                &session_id,
+                task,
+                TaskLifecycleState::Canceled,
+                &format!("operator canceled: {note}"),
+                &mut next_sequence_no,
+            )
+            .await?;
+        self.build_runtime_snapshot(canceled).await
+    }
+
+    pub(crate) async fn register_background_prompt(
+        &self,
+        session: zen_agent_domain::SessionRecord,
+        planned_task: TaskRecord,
+        job_type: String,
+        payload_json: String,
+        sequence_start: i64,
+    ) -> Result<SubmitPromptResult> {
+        let now = OffsetDateTime::now_utc();
+        let background_job = self
+            .deps
+            .background_jobs
+            .create_background_job(BackgroundJobRecord {
+                background_job_id: BackgroundJobId(Uuid::new_v4()),
+                task_id: planned_task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                job_type,
+                payload_json,
+                due_at: now + Duration::minutes(5),
+                lifecycle_state: BackgroundJobLifecycleState::Pending,
+                output_json: None,
+                last_error: None,
+                created_at: now,
+                updated_at: now,
+                started_at: None,
+                finished_at: None,
+            })
+            .await?;
+        let mut next_sequence_no = sequence_start;
+        let scheduled_event = self
+            .deps
+            .journal
+            .append(
+                &session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::BackgroundJobScheduled,
+                serde_json::to_string(&BackgroundJobScheduledPayload {
+                    background_job_id: background_job.background_job_id.0.to_string(),
+                    task_id: planned_task.task_id.0.to_string(),
+                    job_type: background_job.job_type.clone(),
+                    due_at: format_rfc3339(background_job.due_at)?,
+                })?,
+            )
+            .await?;
+        let mut armed_background_job = background_job;
+        armed_background_job.due_at = now;
+        armed_background_job.updated_at = now;
+        let armed_background_job = self
+            .deps
+            .background_jobs
+            .update_background_job(armed_background_job)
+            .await?;
+        Ok(SubmitPromptResult {
+            session_id: session.session_id.0.to_string(),
+            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+            workspace_id: session.workspace_id,
+            assistant_text: String::new(),
+            runtime_event_count: sequence_start as usize,
+            last_event_type: Some(scheduled_event.event_kind.as_str().to_owned()),
+            task_id: planned_task.task_id.0.to_string(),
+            task_lifecycle_state: planned_task.lifecycle_state.as_str().to_owned(),
+            approval_request_id: None,
+            approval_request_state: None,
+            background_job_id: Some(armed_background_job.background_job_id.0.to_string()),
+            background_job_state: Some(armed_background_job.lifecycle_state.as_str().to_owned()),
+        })
+    }
+
+    async fn execute_background_job(&self, job: BackgroundJobRecord) -> Result<bool> {
+        let task = self
+            .deps
+            .tasks
+            .get_task(&job.task_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found for background job"))?;
+        let mut next_sequence_no = self.deps.journal.list(&job.session_id).await?.len() as i64 + 1;
+
+        let mut running_job = job;
+        running_job.lifecycle_state = BackgroundJobLifecycleState::Running;
+        running_job.updated_at = OffsetDateTime::now_utc();
+        running_job.started_at = Some(running_job.updated_at);
+        let running_job = self
+            .deps
+            .background_jobs
+            .update_background_job(running_job)
+            .await?;
+        self.deps
+            .journal
+            .append(
+                &running_job.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::BackgroundJobStarted,
+                serde_json::to_string(&BackgroundJobStartedPayload {
+                    background_job_id: running_job.background_job_id.0.to_string(),
+                    task_id: running_job.task_id.0.to_string(),
+                    job_type: running_job.job_type.clone(),
+                })?,
+            )
+            .await?;
+        let executing_task = self
+            .transition_record_and_runtime_event(
+                &running_job.session_id,
+                task,
+                TaskLifecycleState::Executing,
+                "background job started",
+                &mut next_sequence_no,
+            )
+            .await?;
+
+        match execute_deterministic_background_job(&running_job) {
+            Ok((assistant_text, output_json)) => {
+                self.deps
+                    .journal
+                    .append(
+                        &running_job.session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::AssistantTurnCompleted,
+                        serde_json::to_string(&AssistantTurnCompletedPayload { assistant_text })?,
+                    )
+                    .await?;
+                self.transition_record_and_runtime_event(
+                    &running_job.session_id,
+                    executing_task,
+                    TaskLifecycleState::Completed,
+                    "background job completed",
+                    &mut next_sequence_no,
+                )
+                .await?;
+                let mut succeeded_job = running_job;
+                succeeded_job.lifecycle_state = BackgroundJobLifecycleState::Succeeded;
+                succeeded_job.output_json = Some(output_json.clone());
+                succeeded_job.last_error = None;
+                succeeded_job.updated_at = OffsetDateTime::now_utc();
+                succeeded_job.finished_at = Some(succeeded_job.updated_at);
+                let succeeded_job = self
+                    .deps
+                    .background_jobs
+                    .update_background_job(succeeded_job)
+                    .await?;
+                self.deps
+                    .journal
+                    .append(
+                        &succeeded_job.session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::BackgroundJobCompleted,
+                        serde_json::to_string(&BackgroundJobCompletedPayload {
+                            background_job_id: succeeded_job.background_job_id.0.to_string(),
+                            outcome: succeeded_job.lifecycle_state.as_str().to_owned(),
+                            output_json,
+                        })?,
+                    )
+                    .await?;
+                Ok(false)
+            }
+            Err(error) => {
+                let error_message = error.to_string();
+                self.transition_record_and_runtime_event(
+                    &running_job.session_id,
+                    executing_task,
+                    TaskLifecycleState::Failed,
+                    "background job failed",
+                    &mut next_sequence_no,
+                )
+                .await?;
+                let mut failed_job = running_job;
+                failed_job.lifecycle_state = BackgroundJobLifecycleState::Failed;
+                failed_job.last_error = Some(error_message.clone());
+                failed_job.output_json = None;
+                failed_job.updated_at = OffsetDateTime::now_utc();
+                failed_job.finished_at = Some(failed_job.updated_at);
+                let failed_job = self
+                    .deps
+                    .background_jobs
+                    .update_background_job(failed_job)
+                    .await?;
+                self.deps
+                    .journal
+                    .append(
+                        &failed_job.session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::BackgroundJobCompleted,
+                        serde_json::to_string(&BackgroundJobCompletedPayload {
+                            background_job_id: failed_job.background_job_id.0.to_string(),
+                            outcome: failed_job.lifecycle_state.as_str().to_owned(),
+                            output_json: json!({ "error": error_message }).to_string(),
+                        })?,
+                    )
+                    .await?;
+                Ok(true)
+            }
+        }
+    }
+
+    pub(crate) async fn transition_record(
+        &self,
+        task: TaskRecord,
+        next: TaskLifecycleState,
+        reason: &str,
+    ) -> Result<TaskRecord> {
+        if !task.lifecycle_state.can_transition_to(next.clone()) {
+            return Err(anyhow!("invalid task transition"));
+        }
+        let previous = task.lifecycle_state.as_str().to_owned();
+        let task_id = task.task_id.clone();
+        let mut updated = task;
+        updated.lifecycle_state = next.clone();
+        updated.updated_at = OffsetDateTime::now_utc();
+        let updated = self.deps.tasks.update_task(updated).await?;
+        let sequence_no = self
+            .deps
+            .task_events
+            .list_task_events(&task_id)
+            .await?
+            .len() as i64
+            + 1;
+        self.deps
+            .task_events
+            .append_task_event(TaskEventRecord {
+                event_id: TaskEventId(Uuid::new_v4()),
+                task_id,
+                sequence_no,
+                event_kind: TaskEventKind::TaskTransitioned,
+                payload_json: serde_json::to_string(&TaskTransitionedPayload {
+                    from_state: previous,
+                    to_state: next.as_str().to_owned(),
+                    reason: reason.to_owned(),
+                })?,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        Ok(updated)
+    }
+
+    async fn build_runtime_snapshot(&self, task: TaskRecord) -> Result<TaskRuntimeSnapshot> {
+        let events = self
+            .deps
+            .task_events
+            .list_task_events(&task.task_id)
+            .await?;
+        let latest_approval = self
+            .deps
+            .approvals
+            .get_latest_approval_for_task(&task.task_id)
+            .await?;
+        let latest_background_job = self
+            .deps
+            .background_jobs
+            .list_task_background_jobs(&task.task_id)
+            .await?
+            .into_iter()
+            .last();
+        Ok(build_task_snapshot(
+            &task,
+            &events,
+            latest_approval.as_ref(),
+            latest_background_job.as_ref(),
+        ))
+    }
+
+    async fn transition_record_and_runtime_event(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        task: TaskRecord,
+        next: TaskLifecycleState,
+        reason: &str,
+        next_sequence_no: &mut i64,
+    ) -> Result<TaskRecord> {
+        let previous = task.lifecycle_state.as_str().to_owned();
+        let updated = self.transition_record(task, next, reason).await?;
+        self.deps
+            .journal
+            .append(
+                session_id,
+                next_sequence_no,
+                RuntimeEventKind::TaskStateChanged,
+                serde_json::to_string(&TaskStateChangedPayload {
+                    task_id: updated.task_id.0.to_string(),
+                    from_state: previous,
+                    to_state: updated.lifecycle_state.as_str().to_owned(),
+                    reason: reason.to_owned(),
+                })?,
+            )
+            .await?;
+        Ok(updated)
+    }
+
+    fn task_event_snapshots(
+        &self,
+        events: Vec<TaskEventRecord>,
+    ) -> Result<Vec<TaskEventDeltaSnapshot>> {
+        events
+            .into_iter()
+            .map(|event| {
+                Ok(TaskEventDeltaSnapshot {
+                    sequence_no: event.sequence_no,
+                    event_kind: event.event_kind.as_str().to_owned(),
+                    payload_json: event.payload_json,
+                    recorded_at: event
+                        .recorded_at
+                        .format(&time::format_description::well_known::Rfc3339)?,
+                })
+            })
+            .collect()
+    }
+}
+
+#[async_trait]
+impl TaskDiagnosticsReader for TaskService {
+    async fn read_session_task_diagnostics(
+        &self,
+        latest_task_id: Option<&str>,
+        latest_approval_request_id: Option<&str>,
+        latest_background_job_id: Option<&str>,
+    ) -> Result<SessionTaskDiagnosticsInput> {
+        let latest_task = match latest_task_id {
+            Some(task_id) => self.get_task(task_id.to_owned()).await?,
+            None => None,
+        };
+        let latest_approval = match latest_approval_request_id {
+            Some(approval_request_id) => {
+                self.get_approval_request(approval_request_id.to_owned())
+                    .await?
+            }
+            None => None,
+        };
+        let latest_background_job = match latest_background_job_id {
+            Some(background_job_id) => {
+                self.get_background_job(background_job_id.to_owned())
+                    .await?
+            }
+            None => None,
+        };
+
+        Ok(SessionTaskDiagnosticsInput {
+            latest_task,
+            latest_approval,
+            latest_background_job,
+        })
+    }
+
+    fn inspect_session_stuck_reason(
+        &self,
+        task_diagnostics: &SessionTaskDiagnosticsInput,
+    ) -> Option<String> {
+        build_latest_stuck_reason(
+            task_diagnostics.latest_approval.as_ref(),
+            task_diagnostics.latest_task.as_ref(),
+            task_diagnostics.latest_background_job.as_ref(),
+        )
+    }
+}
+
+#[async_trait]
+impl TaskCommands for TaskService {
+    async fn create_prompt_task(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        prompt_text: String,
+    ) -> Result<TaskExecutionState> {
+        let now = OffsetDateTime::now_utc();
+        let task = self
+            .deps
+            .tasks
+            .create_task(TaskRecord {
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                workspace_id: session.workspace_id.clone(),
+                input_text: prompt_text.clone(),
+                lifecycle_state: TaskLifecycleState::Queued,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        self.deps
+            .task_events
+            .append_task_event(TaskEventRecord {
+                event_id: TaskEventId(Uuid::new_v4()),
+                task_id: task.task_id.clone(),
+                sequence_no: 1,
+                event_kind: TaskEventKind::TaskCreated,
+                payload_json: serde_json::to_string(&TaskCreatedPayload {
+                    input_text: prompt_text,
+                })?,
+                recorded_at: now,
+            })
+            .await?;
+        let task = self
+            .transition_record(task, TaskLifecycleState::Planned, "prompt accepted")
+            .await?;
+        Ok(TaskExecutionState { task })
+    }
+
+    async fn transition(&self, input: TaskTransitionInput) -> Result<TaskExecutionState> {
+        let task = self
+            .transition_record(input.task, input.next, &input.reason)
+            .await?;
+        Ok(TaskExecutionState { task })
+    }
+
+    async fn apply_task_transition(
+        &self,
+        task: TaskRecord,
+        next: TaskLifecycleState,
+        reason: String,
+    ) -> Result<TaskExecutionState> {
+        let task = self.transition_record(task, next, &reason).await?;
+        Ok(TaskExecutionState { task })
+    }
+
+    async fn apply_runtime_transition(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        task: TaskRecord,
+        next: TaskLifecycleState,
+        reason: String,
+        mut next_sequence_no: i64,
+    ) -> Result<RuntimeTaskTransitionOutcome> {
+        let task = self
+            .transition_record_and_runtime_event(
+                session_id,
+                task,
+                next,
+                &reason,
+                &mut next_sequence_no,
+            )
+            .await?;
+        Ok(RuntimeTaskTransitionOutcome {
+            task,
+            next_sequence_no,
+        })
+    }
+
+    async fn mark_tool_requested(&self, task: TaskRecord) -> Result<TaskExecutionState> {
+        self.apply_task_transition(
+            task,
+            TaskLifecycleState::WaitingTool,
+            "tool requested".to_owned(),
+        )
+        .await
+    }
+
+    async fn mark_tool_requested_with_runtime_event(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        task: TaskRecord,
+        next_sequence_no: i64,
+    ) -> Result<RuntimeTaskTransitionOutcome> {
+        self.apply_runtime_transition(
+            session_id,
+            task,
+            TaskLifecycleState::WaitingTool,
+            "tool requested".to_owned(),
+            next_sequence_no,
+        )
+        .await
+    }
+
+    async fn mark_tool_failed(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        task: TaskRecord,
+        reason: String,
+        next_sequence_no: i64,
+    ) -> Result<RuntimeTaskTransitionOutcome> {
+        self.apply_runtime_transition(
+            session_id,
+            task,
+            TaskLifecycleState::Failed,
+            reason,
+            next_sequence_no,
+        )
+        .await
+    }
+
+    async fn mark_task_failed(
+        &self,
+        task: TaskRecord,
+        reason: String,
+    ) -> Result<TaskExecutionState> {
+        self.apply_task_transition(task, TaskLifecycleState::Failed, reason)
+            .await
+    }
+}
+
+#[async_trait]
+impl ApprovalCommands for TaskService {
+    async fn request_policy_tool_approval(
+        &self,
+        input: PolicyToolApprovalRequest,
+    ) -> Result<PolicyToolApprovalOutcome> {
+        let pattern_key = build_approval_pattern_key(
+            &self.deps.local_approval_profile_id,
+            &input.tool_name,
+            &input.policy_decision.sandbox_profile_name,
+            &input.input_json,
+        );
+        let remembered = self
+            .deps
+            .approvals
+            .find_remembered_approval_decision(&self.deps.local_approval_profile_id, &pattern_key)
+            .await?;
+        let mut next_sequence_no = input.sequence_start;
+        if remembered.len() == 1 && remembered[0].decision == "APPROVED" {
+            self.deps
+                .journal
+                .append(
+                    &input.session.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::ApprovalRememberedDecisionApplied,
+                    serde_json::to_string(&ApprovalRememberedDecisionAppliedPayload {
+                        task_id: input.task.task_id.0.to_string(),
+                        pattern_key: pattern_key.clone(),
+                        reason: "reused exact remembered approval".to_owned(),
+                    })?,
+                )
+                .await?;
+            return Ok(PolicyToolApprovalOutcome::RememberedApproved {
+                pattern_key,
+                next_sequence_no,
+            });
+        }
+        if !remembered.is_empty() {
+            let reason = if remembered.len() > 1 {
+                "collision"
+            } else {
+                "remembered decision not approved"
+            };
+            self.deps
+                .journal
+                .append(
+                    &input.session.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::ApprovalRememberedDecisionRejected,
+                    serde_json::to_string(&ApprovalRememberedDecisionRejectedPayload {
+                        task_id: input.task.task_id.0.to_string(),
+                        pattern_key: pattern_key.clone(),
+                        reason: reason.to_owned(),
+                    })?,
+                )
+                .await?;
+        }
+
+        let now = OffsetDateTime::now_utc();
+        let approval = self
+            .deps
+            .approvals
+            .create_approval_request(ApprovalRequestRecord {
+                approval_request_id: ApprovalRequestId(Uuid::new_v4()),
+                task_id: input.task.task_id.clone(),
+                session_id: input.session.session_id.clone(),
+                requested_action: serde_json::json!({
+                    "kind": "policy_tool_approval",
+                    "tool_name": input.tool_name,
+                    "input_json": input.input_json,
+                    "estimated_tool_units": input.policy_decision.estimated_tool_units,
+                    "sandbox_profile_name": input.policy_decision.sandbox_profile_name,
+                    "completion_mode": input.completion_mode,
+                    "provider_tool_call_id": input.provider_tool_call_id,
+                })
+                .to_string(),
+                reason: input.policy_decision.reason.clone(),
+                safety_context: Some(build_policy_approval_safety_context(
+                    &self.deps.local_approval_profile_id,
+                    &self.deps.workspace_root,
+                    &input.tool_name,
+                    &input.input_json,
+                    &input.policy_decision,
+                )),
+                approval_pattern_key: Some(pattern_key),
+                operator_explanation: Some(build_operator_explanation(
+                    &input.tool_name,
+                    &input.policy_decision.sandbox_profile_name,
+                )),
+                approval_state: ApprovalRequestState::Pending,
+                resolution_note: None,
+                created_at: now,
+                updated_at: now,
+                resolved_at: None,
+            })
+            .await?;
+        let waiting_task = self
+            .transition_record_and_runtime_event(
+                &input.session.session_id,
+                input.task,
+                TaskLifecycleState::WaitingApproval,
+                "approval requested by policy",
+                &mut next_sequence_no,
+            )
+            .await?;
+        self.deps
+            .journal
+            .append(
+                &input.session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ApprovalRequired,
+                serde_json::to_string(&ApprovalRequiredPayload {
+                    approval_request_id: approval.approval_request_id.0.to_string(),
+                    task_id: waiting_task.task_id.0.to_string(),
+                    requested_action: approval.requested_action.clone(),
+                    reason: approval.reason.clone(),
+                    command: approval
+                        .safety_context
+                        .as_ref()
+                        .and_then(|context| context.command.clone()),
+                    path: approval
+                        .safety_context
+                        .as_ref()
+                        .and_then(|context| context.path.clone()),
+                    workspace_root: approval
+                        .safety_context
+                        .as_ref()
+                        .and_then(|context| context.workspace_root.clone()),
+                    sandbox_profile_name: approval
+                        .safety_context
+                        .as_ref()
+                        .map(|context| context.sandbox_profile_name.clone())
+                        .unwrap_or_default(),
+                    estimated_tool_units: approval
+                        .safety_context
+                        .as_ref()
+                        .map(|context| context.estimated_tool_units)
+                        .unwrap_or_default(),
+                    risk_reason: approval
+                        .safety_context
+                        .as_ref()
+                        .map(|context| context.risk_reason.clone())
+                        .unwrap_or_else(|| approval.reason.clone()),
+                    pattern_key: approval
+                        .safety_context
+                        .as_ref()
+                        .map(|context| context.pattern_key.clone())
+                        .unwrap_or_default(),
+                    operator_explanation: approval
+                        .safety_context
+                        .as_ref()
+                        .map(|context| context.operator_explanation.clone())
+                        .unwrap_or_default(),
+                })?,
+            )
+            .await?;
+        Ok(PolicyToolApprovalOutcome::WaitingApproval(
+            build_approval_request_snapshot(&approval),
+        ))
+    }
+}
+
+#[async_trait]
+impl LearningTaskReader for TaskService {
+    async fn get_learning_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>> {
+        self.deps.tasks.get_task(task_id).await
+    }
+}
+
+#[async_trait]
+impl ChannelTaskReader for TaskService {
+    async fn latest_channel_task_for_session(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+    ) -> Result<Option<TaskRecord>> {
+        self.deps
+            .tasks
+            .get_latest_task_for_session(session_id)
+            .await
+    }
+}

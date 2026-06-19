@@ -199,6 +199,17 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
     lines.push(format!("skill context: {skill_context}"));
     lines.push(format!("learning intents: {learning_intents}"));
     lines.push(format!("memory recall: {memory_recall}"));
+    lines.push(format!(
+        "memory recall summary: {}",
+        snapshot
+            .latest_memory_recall_summary
+            .as_deref()
+            .unwrap_or("")
+    ));
+    lines.push(format!(
+        "memory recall citations: {}",
+        format_memory_recall_citations(&snapshot.memory_recall_citations)
+    ));
     lines.push(format!("memory write: {memory_write}"));
     lines.push(format!("recovery: {recovery}"));
     lines.push(format!("compression: {compression}"));
@@ -404,11 +415,33 @@ fn format_compression_retry_surface(snapshot: &client::SessionDiagnosticsSnapsho
     if let Some(layer) = snapshot.latest_checkpoint_layer.as_deref() {
         parts.push(format!("checkpoint={layer}"));
     }
+    if let (Some(start), Some(end)) = (
+        snapshot.latest_checkpoint_source_sequence_start,
+        snapshot.latest_checkpoint_source_sequence_end,
+    ) {
+        parts.push(format!("source={start}..{end}"));
+    }
     if let Some(gap) = snapshot.latest_checkpoint_gap {
         parts.push(format!("gap={gap}"));
     }
     if let Some(state) = snapshot.latest_retry_state.as_deref() {
         parts.push(format!("retry={state}"));
+    }
+    if let Some(mode) = snapshot.llm_compaction_active_mode.as_deref() {
+        parts.push(format!("llm_mode={mode}"));
+    }
+    if let Some(state) = snapshot.llm_compaction_breaker_state.as_deref() {
+        parts.push(format!("breaker={state}"));
+    }
+    if let Some(state) = snapshot.latest_llm_compaction_attempt_state.as_deref() {
+        let layer = snapshot
+            .latest_llm_compaction_attempt_layer
+            .as_deref()
+            .unwrap_or("-");
+        parts.push(format!("llm_attempt={state}:{layer}"));
+    }
+    if let Some(reason) = snapshot.latest_llm_compaction_fallback_reason.as_deref() {
+        parts.push(format!("fallback={reason}"));
     }
     if parts.is_empty() {
         snapshot
@@ -1108,6 +1141,30 @@ pub fn format_provider_profiles(
         ));
     }
     lines.join("\n")
+}
+
+fn format_memory_recall_citations(citations: &[client::MemoryRecallCitationSnapshot]) -> String {
+    citations
+        .iter()
+        .take(3)
+        .map(|citation| {
+            let terms = if citation.matched_terms.is_empty() {
+                "none".to_owned()
+            } else {
+                citation.matched_terms.join("|")
+            };
+            format!(
+                "{} scope={} score={} reason={} terms={} title={}",
+                citation.memory_id,
+                citation.scope,
+                citation.score,
+                citation.reason,
+                terms,
+                citation.title
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 pub fn format_external_source_trust_policies(

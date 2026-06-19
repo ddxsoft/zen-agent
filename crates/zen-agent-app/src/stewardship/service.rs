@@ -1,138 +1,196 @@
-#![allow(unused_imports)]
-
 use anyhow::Result;
-use zen_agent_ports::{
-    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
-};
+use async_trait::async_trait;
 
-use crate::{
-    session_runtime::SessionRuntimeAppService,
-    stewardship::api::{
+use crate::stewardship::{
+    api::{
         ActivateScheduleIntentRequest, ActivateScheduleIntentResult, CancelRecurringTriggerRequest,
         CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
         CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
         ExecuteScheduledAutomationRunsRequest, ListUpcomingSchedulesRequest,
-        ManualFollowUpResumeRequest, PauseRecurringTriggerRequest, PreviewScheduleRequest,
-        RejectScheduleIntentRequest, ResumeRecurringTriggerRequest,
+        PauseRecurringTriggerRequest, PreviewScheduleRequest, RejectScheduleIntentRequest,
+        ResumeRecurringTriggerRequest,
     },
-    stewardship::snapshot::{
+    snapshot::{
         DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult, FollowUpTaskSnapshot,
         GoalMemoryLinkSnapshot, ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot,
         ScheduledAutomationTickResult, StewardshipGoalSnapshot, WatchTriggerSnapshot,
     },
+    workflow::schedules::{DraftFollowUpResumeHandoff, ScheduledAutomationHandoff},
 };
 
-#[derive(Clone, Copy)]
-pub struct StewardshipAppService<
-    'a,
-    S,
-    E,
-    T,
-    TE,
-    TC,
-    AR,
-    BJ,
-    N,
-    P,
-    R,
-    X,
-    M,
-    Y,
-    Z,
-    Q,
-    K,
-    H,
-    I,
-    J,
-    L,
-    G,
-    U,
-> {
-    runtime: &'a SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >,
+#[async_trait]
+pub(crate) trait StewardshipRuntimeBoundary: Send + Sync {
+    async fn create_stewardship_goal(
+        &self,
+        request: CreateStewardshipGoalRequest,
+    ) -> Result<StewardshipGoalSnapshot>;
+    async fn list_stewardship_goals(
+        &self,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<StewardshipGoalSnapshot>>;
+    async fn get_stewardship_goal(&self, goal_id: &str) -> Result<Option<StewardshipGoalSnapshot>>;
+    async fn close_stewardship_goal(
+        &self,
+        goal_id: &str,
+        close_reason: String,
+    ) -> Result<Option<StewardshipGoalSnapshot>>;
+    async fn create_follow_up(
+        &self,
+        request: CreateFollowUpRequest,
+    ) -> Result<FollowUpTaskSnapshot>;
+    async fn create_schedule_intent(
+        &self,
+        request: CreateScheduleIntentRequest,
+    ) -> Result<ScheduleIntentSnapshot>;
+    async fn list_schedule_intents(
+        &self,
+        workspace_id: &str,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<ScheduleIntentSnapshot>>;
+    async fn get_schedule_intent(
+        &self,
+        schedule_intent_id: &str,
+    ) -> Result<Option<ScheduleIntentSnapshot>>;
+    async fn preview_schedule(
+        &self,
+        request: PreviewScheduleRequest,
+    ) -> Result<Option<ScheduleRunPreviewSnapshot>>;
+    async fn list_upcoming_schedules(
+        &self,
+        request: ListUpcomingSchedulesRequest,
+    ) -> Result<Vec<ScheduleRunPreviewSnapshot>>;
+    async fn cancel_schedule_intent(
+        &self,
+        schedule_intent_id: &str,
+        reason: String,
+    ) -> Result<Option<ScheduleIntentSnapshot>>;
+    async fn approve_schedule_intent(
+        &self,
+        schedule_intent_id: &str,
+        review_note: String,
+    ) -> Result<Option<ScheduleIntentSnapshot>>;
+    async fn reject_schedule_intent(
+        &self,
+        request: RejectScheduleIntentRequest,
+    ) -> Result<Option<ScheduleIntentSnapshot>>;
+    async fn activate_schedule_intent(
+        &self,
+        request: ActivateScheduleIntentRequest,
+    ) -> Result<ActivateScheduleIntentResult>;
+    async fn list_follow_ups_for_goal(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<FollowUpTaskSnapshot>>;
+    async fn get_follow_up(&self, follow_up_task_id: &str) -> Result<Option<FollowUpTaskSnapshot>>;
+    async fn cancel_follow_up(
+        &self,
+        follow_up_task_id: &str,
+        reason: String,
+    ) -> Result<Option<FollowUpTaskSnapshot>>;
+    async fn explain_follow_up(&self, follow_up_task_id: &str) -> Result<String>;
+    async fn create_watch_trigger(
+        &self,
+        request: CreateWatchTriggerRequest,
+    ) -> Result<WatchTriggerSnapshot>;
+    async fn list_watch_triggers_for_goal(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<WatchTriggerSnapshot>>;
+    async fn get_watch_trigger(
+        &self,
+        watch_trigger_id: &str,
+    ) -> Result<Option<WatchTriggerSnapshot>>;
+    async fn pause_recurring_trigger(
+        &self,
+        request: PauseRecurringTriggerRequest,
+    ) -> Result<Option<WatchTriggerSnapshot>>;
+    async fn resume_recurring_trigger(
+        &self,
+        request: ResumeRecurringTriggerRequest,
+    ) -> Result<Option<WatchTriggerSnapshot>>;
+    async fn cancel_recurring_trigger(
+        &self,
+        request: CancelRecurringTriggerRequest,
+    ) -> Result<Option<WatchTriggerSnapshot>>;
+    async fn evaluate_follow_up_triggers(
+        &self,
+        now: time::OffsetDateTime,
+        limit: usize,
+    ) -> Result<FollowUpSchedulerTickResult>;
+    async fn execute_scheduled_automation_runs(
+        &self,
+        handoff: &dyn ScheduledAutomationHandoff,
+        request: ExecuteScheduledAutomationRunsRequest,
+    ) -> Result<ScheduledAutomationTickResult>;
+    async fn manual_resume_follow_up(
+        &self,
+        follow_up_task_id: &str,
+        reason: String,
+    ) -> Result<FollowUpTaskSnapshot>;
+    async fn draft_resume_follow_up(
+        &self,
+        handoff: &dyn DraftFollowUpResumeHandoff,
+        request: DraftFollowUpResumeRequest,
+    ) -> Result<DraftFollowUpResumeSnapshot>;
+    async fn list_ready_follow_ups(&self, limit: usize) -> Result<Vec<FollowUpTaskSnapshot>>;
+    async fn link_task_to_goal_memory(
+        &self,
+        goal_id: &str,
+        task_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot>;
+    async fn link_experience_to_goal_memory(
+        &self,
+        goal_id: &str,
+        experience_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot>;
+    async fn link_memory_evidence_chunk_to_goal_memory(
+        &self,
+        goal_id: &str,
+        chunk_id: &str,
+    ) -> Result<GoalMemoryLinkSnapshot>;
+    async fn link_profile_fact_to_goal_memory(
+        &self,
+        goal_id: &str,
+        profile_fact_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot>;
+    async fn link_skill_version_to_goal_memory(
+        &self,
+        goal_id: &str,
+        skill_version_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot>;
+    async fn list_goal_memory_links(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<GoalMemoryLinkSnapshot>>;
 }
 
-impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    StewardshipAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    pub fn new(
-        runtime: &'a SessionRuntimeAppService<
-            S,
-            E,
-            T,
-            TE,
-            TC,
-            AR,
-            BJ,
-            N,
-            P,
-            R,
-            X,
-            M,
-            Y,
-            Z,
-            Q,
-            K,
-            H,
-            I,
-            J,
-            L,
-            G,
-            U,
-        >,
+#[derive(Clone, Copy)]
+pub struct StewardshipAppService<'a> {
+    runtime: &'a dyn StewardshipRuntimeBoundary,
+    scheduled_automation_handoff: &'a dyn ScheduledAutomationHandoff,
+    draft_resume_handoff: &'a dyn DraftFollowUpResumeHandoff,
+}
+
+impl<'a> StewardshipAppService<'a> {
+    pub(crate) fn new(
+        runtime: &'a dyn StewardshipRuntimeBoundary,
+        scheduled_automation_handoff: &'a dyn ScheduledAutomationHandoff,
+        draft_resume_handoff: &'a dyn DraftFollowUpResumeHandoff,
     ) -> Self {
-        Self { runtime }
+        Self {
+            runtime,
+            scheduled_automation_handoff,
+            draft_resume_handoff,
+        }
     }
 
     pub async fn create_stewardship_goal(
@@ -270,7 +328,6 @@ where
         self.runtime
             .cancel_follow_up(follow_up_task_id, reason)
             .await
-            .map(Some)
     }
 
     pub async fn explain_follow_up(&self, follow_up_task_id: &str) -> Result<String> {
@@ -335,7 +392,7 @@ where
         request: ExecuteScheduledAutomationRunsRequest,
     ) -> Result<ScheduledAutomationTickResult> {
         self.runtime
-            .execute_scheduled_automation_runs(request)
+            .execute_scheduled_automation_runs(self.scheduled_automation_handoff, request)
             .await
     }
 
@@ -353,7 +410,9 @@ where
         &self,
         request: DraftFollowUpResumeRequest,
     ) -> Result<DraftFollowUpResumeSnapshot> {
-        self.runtime.draft_resume_follow_up(request).await
+        self.runtime
+            .draft_resume_follow_up(self.draft_resume_handoff, request)
+            .await
     }
 
     pub async fn list_ready_follow_ups(&self, limit: usize) -> Result<Vec<FollowUpTaskSnapshot>> {
@@ -420,62 +479,5 @@ where
         limit: usize,
     ) -> Result<Vec<GoalMemoryLinkSnapshot>> {
         self.runtime.list_goal_memory_links(goal_id, limit).await
-    }
-}
-
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    pub fn stewardship(
-        &self,
-    ) -> StewardshipAppService<
-        '_,
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    > {
-        StewardshipAppService::new(self)
     }
 }

@@ -846,6 +846,26 @@ async fn model_without_tool_support_preserves_provider_capability_error() -> Res
     assert!(provider_error
         .payload_json
         .contains("\"category\":\"unsupported_capability\""));
+    let session = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session");
+    let task_id = session.latest_task_id.expect("failed task id");
+    let task = service
+        .task()
+        .get_task(task_id.clone())
+        .await?
+        .expect("failed task");
+    assert_eq!(task.lifecycle_state, "FAILED");
+    let task_events = service.task().list_task_events(task_id.clone()).await?;
+    assert!(
+        task_events.iter().any(|event| {
+            event.event_kind == "TaskTransitioned"
+                && event.payload_json.contains("FAILED")
+                && event.payload_json.contains("tool calls unsupported")
+        }),
+        "unsupported tool capability must persist failed task transition"
+    );
     Ok(())
 }
 

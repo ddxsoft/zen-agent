@@ -1,0 +1,214 @@
+use async_trait::async_trait;
+use zen_agent_domain::{ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot};
+
+use crate::{
+    extensions::{
+        lifecycle::ExecutableSourceRollbackEvidenceRequest,
+        service::ExtensionsRuntimeBoundary,
+        snapshot::{
+            ExtensionsCatalogSnapshot, RemoteCatalogEntryOperatorSnapshot,
+            RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
+            RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
+            SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot,
+            SkillPackageInspectSnapshot, SkillPackageReadinessSnapshot, SkillPackageStateSnapshot,
+            SkillPackageSummarySnapshot,
+        },
+    },
+    readiness::snapshot::ReadinessCheckSnapshot,
+};
+
+use super::RuntimeArchitecture;
+
+#[async_trait]
+impl ExtensionsRuntimeBoundary for RuntimeArchitecture {
+    async fn list_extensions(&self) -> anyhow::Result<ExtensionsCatalogSnapshot> {
+        RuntimeArchitecture::list_extensions(self).await
+    }
+
+    async fn refresh_remote_registry(
+        &self,
+        registry_id: String,
+    ) -> anyhow::Result<RemoteRegistryRefreshSnapshot> {
+        RuntimeArchitecture::refresh_remote_registry(self, registry_id).await
+    }
+
+    async fn list_remote_registries(
+        &self,
+    ) -> anyhow::Result<Vec<RemoteRegistrySourceOperatorSnapshot>> {
+        RuntimeArchitecture::list_remote_registries(self).await
+    }
+
+    async fn inspect_remote_registry(
+        &self,
+        registry_id: String,
+    ) -> anyhow::Result<Option<RemoteRegistrySourceOperatorSnapshot>> {
+        RuntimeArchitecture::inspect_remote_registry(self, registry_id).await
+    }
+
+    async fn list_remote_catalog_entries(
+        &self,
+        registry_id: String,
+    ) -> anyhow::Result<Vec<RemoteCatalogEntryOperatorSnapshot>> {
+        RuntimeArchitecture::list_remote_catalog_entries(self, registry_id).await
+    }
+
+    async fn inspect_remote_catalog_entry(
+        &self,
+        registry_id: String,
+        entry_id: String,
+    ) -> anyhow::Result<Option<RemoteCatalogEntryOperatorSnapshot>> {
+        RuntimeArchitecture::inspect_remote_catalog_entry(self, registry_id, entry_id).await
+    }
+
+    async fn list_skill_packages(&self) -> anyhow::Result<Vec<SkillPackageSummarySnapshot>> {
+        RuntimeArchitecture::list_skill_packages(self).await
+    }
+
+    async fn open_remote_registry_install_review(
+        &self,
+        registry_id: String,
+        entry_id: String,
+    ) -> anyhow::Result<RemoteRegistryInstallReviewSnapshot> {
+        RuntimeArchitecture::open_remote_registry_install_review(self, registry_id, entry_id).await
+    }
+
+    async fn approve_remote_registry_install_review(
+        &self,
+        review_id: String,
+        reviewed_by: String,
+        review_note: String,
+    ) -> anyhow::Result<RemoteRegistryInstallReviewSnapshot> {
+        RuntimeArchitecture::approve_remote_registry_install_review(
+            self,
+            review_id,
+            reviewed_by,
+            review_note,
+        )
+        .await
+    }
+
+    async fn reject_remote_registry_install_review(
+        &self,
+        review_id: String,
+        reviewed_by: String,
+        review_note: String,
+    ) -> anyhow::Result<RemoteRegistryInstallReviewSnapshot> {
+        RuntimeArchitecture::reject_remote_registry_install_review(
+            self,
+            review_id,
+            reviewed_by,
+            review_note,
+        )
+        .await
+    }
+
+    async fn list_remote_registry_staged_proposals(
+        &self,
+    ) -> anyhow::Result<Vec<RemoteRegistryStagedProposalSnapshot>> {
+        RuntimeArchitecture::list_remote_registry_staged_proposals(self).await
+    }
+
+    async fn inspect_skill_package(
+        &self,
+        skill_name: String,
+    ) -> anyhow::Result<SkillPackageInspectSnapshot> {
+        RuntimeArchitecture::inspect_skill_package(self, skill_name).await
+    }
+
+    async fn view_skill_package_file(
+        &self,
+        skill_name: String,
+        relative_path: String,
+    ) -> anyhow::Result<SkillPackageFileViewSnapshot> {
+        RuntimeArchitecture::view_skill_package_file(self, skill_name, relative_path).await
+    }
+
+    async fn disable_skill_package(
+        &self,
+        skill_name: String,
+        reason: Option<String>,
+    ) -> anyhow::Result<SkillPackageStateSnapshot> {
+        RuntimeArchitecture::disable_skill_package(self, skill_name, reason).await
+    }
+
+    async fn enable_skill_package(
+        &self,
+        skill_name: String,
+    ) -> anyhow::Result<SkillPackageStateSnapshot> {
+        RuntimeArchitecture::enable_skill_package(self, skill_name).await
+    }
+
+    async fn explain_skill_package(
+        &self,
+        skill_name: String,
+    ) -> anyhow::Result<SkillPackageExplanationSnapshot> {
+        RuntimeArchitecture::explain_skill_package(self, skill_name).await
+    }
+
+    async fn inspect_skill_package_readiness(
+        &self,
+    ) -> anyhow::Result<SkillPackageReadinessSnapshot> {
+        RuntimeArchitecture::inspect_skill_package_readiness(self).await
+    }
+
+    async fn inspect_local_executable_source_readiness_checks(
+        &self,
+    ) -> anyhow::Result<Vec<ReadinessCheckSnapshot>> {
+        RuntimeArchitecture::inspect_local_executable_source_readiness_checks(self).await
+    }
+
+    async fn list_executable_source_lifecycles(
+        &self,
+    ) -> anyhow::Result<Vec<ExecutableSourceLifecycleSnapshot>> {
+        RuntimeArchitecture::list_executable_source_lifecycles(self).await
+    }
+
+    async fn inspect_executable_source_lifecycle(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> anyhow::Result<ExecutableSourceLifecycleSnapshot> {
+        RuntimeArchitecture::inspect_executable_source_lifecycle(self, source_kind, source_id).await
+    }
+
+    async fn enable_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> anyhow::Result<ExecutableSourceLifecycleEvidence> {
+        RuntimeArchitecture::enable_executable_source(self, source_kind, source_id).await
+    }
+
+    async fn disable_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+        reason: Option<String>,
+    ) -> anyhow::Result<ExecutableSourceLifecycleEvidence> {
+        RuntimeArchitecture::disable_executable_source(self, source_kind, source_id, reason).await
+    }
+
+    async fn degrade_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+        reason: String,
+    ) -> anyhow::Result<ExecutableSourceLifecycleEvidence> {
+        RuntimeArchitecture::degrade_executable_source(self, source_kind, source_id, reason).await
+    }
+
+    async fn recover_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> anyhow::Result<ExecutableSourceLifecycleEvidence> {
+        RuntimeArchitecture::recover_executable_source(self, source_kind, source_id).await
+    }
+
+    async fn record_executable_source_rollback_evidence(
+        &self,
+        request: ExecutableSourceRollbackEvidenceRequest,
+    ) -> anyhow::Result<ExecutableSourceLifecycleEvidence> {
+        RuntimeArchitecture::record_executable_source_rollback_evidence(self, request).await
+    }
+}

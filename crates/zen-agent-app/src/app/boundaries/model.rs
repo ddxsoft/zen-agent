@@ -1,0 +1,829 @@
+use anyhow::anyhow;
+use async_trait::async_trait;
+use uuid::Uuid;
+use zen_agent_core::ContextCompressionPolicy;
+use zen_agent_domain::{
+    ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer,
+    HookLifecycleEvent, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
+    SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+};
+use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream};
+
+use crate::{
+    app::{
+        contracts::PromptSubmitExecutor,
+        core_types::{
+            ApprovedToolContinuationInput, ExecuteToolCallInput, PreparedBackgroundPromptSubmit,
+            PreparedInlinePromptSubmit, PreparedModelCompletionAttempt,
+            PreparedModelCompletionAttemptResult, PreparedModelCompletionContinuation,
+            PreparedModelPromptContext, PreparedPromptGuardInput, PreparedPromptGuardOutcome,
+            PreparedSubmitEvidenceInput, PreparedSubmitEvidenceOutcome,
+            PreparedSubmitPromptContextInput, PreparedSubmitPromptContextOutcome,
+            PreparedSubmitSessionInput, PreparedSubmitSessionOutcome,
+            PreparedSubmitSkillContextInput, PreparedSubmitUserPromptInput,
+            RegisteredToolExecutionResult, RuntimeTaskTransitionOutcome, TaskExecutionState,
+            TaskTransitionInput, TaskTransitionRecommendation, ToolCallExecutionOutcome,
+            ToolTaskTransitionIntent,
+        },
+        services::{
+            model_assistant_completion::ModelAssistantCompletionRuntimePort,
+            model_call_start::ModelCallStartRuntimePort,
+            model_chat_request::{
+                ModelChatRequestEventRecorderPort, ModelChatRequestInput,
+                ModelChatRequestRuntimePort, ModelChatRequestService,
+            },
+            model_completion_retry::{
+                ModelCompletionRetryInput, ModelCompletionRetryRuntimePort,
+                ModelCompletionRetryService,
+            },
+            model_loop_context::ModelLoopContextRuntimePort,
+            model_loop_control::ModelLoopControlRuntimePort,
+            model_turn_loop::{
+                ModelTurnLoopInitialCompletion, ModelTurnLoopInput, ModelTurnLoopRuntimePort,
+                ModelTurnLoopService,
+            },
+        },
+    },
+    session::{
+        api::SubmitPromptResult,
+        workflow::{
+            compression::PreparedReactiveRetryCompaction,
+            llm_compaction_integration::{
+                apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
+            },
+            replay::load_or_rebuild_session_prompt_context,
+            skill_attachment::SkillAttachmentResolution,
+            submit_prompt::PromptPressureInput,
+        },
+    },
+    task::workflow::tool_calls::ParsedToolPrompt,
+};
+
+use super::RuntimeArchitecture;
+
+#[async_trait]
+impl ModelChatRequestEventRecorderPort for RuntimeArchitecture {
+    async fn append_model_chat_runtime_event(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(session_id, next_sequence_no, event_kind, payload_json)
+            .await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl ModelChatRequestRuntimePort for RuntimeArchitecture {
+    fn model_supports_streaming(&self) -> bool {
+        self.handles.chat_model.supports_streaming()
+    }
+
+    async fn complete_model_request(
+        &self,
+        request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatCompletionResult> {
+        self.handles.chat_model.complete(request).await
+    }
+
+    async fn stream_model_request(
+        &self,
+        request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatModelStream> {
+        self.handles.chat_model.stream(request).await
+    }
+
+    async fn record_stream_assistant_delta(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        delta: String,
+        delta_index: u32,
+    ) -> anyhow::Result<()> {
+        ModelChatRequestService::record_stream_assistant_delta(
+            self,
+            session_id,
+            task_id,
+            next_sequence_no,
+            delta,
+            delta_index,
+        )
+        .await
+    }
+
+    async fn record_stream_assistant_thinking_delta(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        delta: String,
+        delta_index: u32,
+    ) -> anyhow::Result<()> {
+        ModelChatRequestService::record_stream_assistant_thinking_delta(
+            self,
+            session_id,
+            task_id,
+            next_sequence_no,
+            delta,
+            delta_index,
+        )
+        .await
+    }
+
+    async fn record_stream_provider_usage(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        metadata: &ChatModelCapabilityMetadata,
+        input_tokens: Option<u32>,
+        output_tokens: Option<u32>,
+        total_tokens: Option<u32>,
+    ) -> anyhow::Result<()> {
+        self.record_provider_usage_and_cost(
+            session_id,
+            task_id,
+            next_sequence_no,
+            metadata,
+            input_tokens,
+            output_tokens,
+            total_tokens,
+        )
+        .await
+    }
+}
+
+#[async_trait]
+impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
+    async fn execute_model_completion_request(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+        metadata: &ChatModelCapabilityMetadata,
+        request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatCompletionResult> {
+        ModelChatRequestService::execute_chat_model_request(
+            self,
+            ModelChatRequestInput {
+                session_id: session.session_id.clone(),
+                task_id: executing_task.task_id.0.to_string(),
+                metadata: metadata.clone(),
+                request,
+            },
+            next_sequence_no,
+        )
+        .await
+    }
+
+    async fn append_completion_retry_runtime_event(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(session_id, next_sequence_no, event_kind, payload_json)
+            .await?;
+        Ok(())
+    }
+
+    async fn transition_task_failed(
+        &self,
+        executing_task: TaskRecord,
+        reason: &str,
+    ) -> anyhow::Result<Option<TaskRecord>> {
+        self.transition_task_record(executing_task, TaskLifecycleState::Failed, reason)
+            .await
+            .map(Some)
+    }
+
+    async fn reload_task_events(&self, task_id: &TaskId) -> anyhow::Result<Vec<TaskEventRecord>> {
+        self.handles.task_events.list_task_events(task_id).await
+    }
+
+    async fn latest_reactive_retry_checkpoint(
+        &self,
+        session: &SessionRecord,
+    ) -> Option<CompactionCheckpointRecord> {
+        self.handles
+            .context_projections
+            .get_latest_compaction_checkpoint(&session.session_id)
+            .await
+            .ok()
+            .flatten()
+    }
+
+    fn reactive_retry_llm_compaction_config(
+        &self,
+    ) -> crate::app::services::model_completion_retry::ReactiveRetryLlmCompactionConfig {
+        crate::app::services::model_completion_retry::ReactiveRetryLlmCompactionConfig {
+            enabled: self.options.llm_compaction_policy.enabled,
+            max_input_units: self.options.llm_compaction_policy.max_input_units,
+            max_output_units: self.options.llm_compaction_policy.max_output_units,
+            provider_label: Some(self.handles.chat_model.provider_label()),
+            model_label: Some(self.handles.chat_model.model_label()),
+        }
+    }
+
+    async fn run_reactive_retry_llm_compaction_summary(
+        &self,
+        session: &SessionRecord,
+        checkpoint_id: Option<zen_agent_domain::CompactionCheckpointId>,
+        deterministic_summary: String,
+        summarizer_request: crate::session::workflow::compression::CompactionSummarizerRequest,
+        stub_summarizer_output: String,
+    ) -> anyhow::Result<String> {
+        let summarizer = StubLlmCompactionSummarizer::new(stub_summarizer_output);
+        let output = apply_llm_compaction_summary(
+            &*self.handles.context_projections,
+            &summarizer,
+            ApplyLlmCompactionInput {
+                session_id: session.session_id.clone(),
+                decision_layer: CompressionLayer::ReactiveRetryCompaction,
+                checkpoint_id,
+                deterministic_summary_text: deterministic_summary,
+                summarizer_request,
+                policy: &self.options.llm_compaction_policy,
+                breaker_policy: &self.options.llm_compaction_breaker_policy,
+                provider_label: Some(self.handles.chat_model.provider_label()),
+                model_label: Some(self.handles.chat_model.model_label()),
+                now: time::OffsetDateTime::now_utc(),
+            },
+        )
+        .await?;
+        Ok(output.summary_text)
+    }
+
+    async fn store_reactive_retry_checkpoint(
+        &self,
+        prepared_retry: &PreparedReactiveRetryCompaction,
+    ) {
+        let _ = self
+            .handles
+            .context_projections
+            .insert_compaction_checkpoint(prepared_retry.checkpoint.clone())
+            .await;
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::CompactionCheckpoint)
+            .await;
+    }
+}
+
+#[async_trait]
+impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
+    fn model_supports_streaming(&self) -> bool {
+        self.handles.chat_model.supports_streaming()
+    }
+
+    async fn append_assistant_completion_runtime_event(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(session_id, next_sequence_no, event_kind, payload_json)
+            .await?;
+        Ok(())
+    }
+
+    async fn observe_assistant_turn_completed_hook(&self) {
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::AssistantTurnCompleted)
+            .await;
+    }
+
+    async fn transition_task_completed_with_runtime_effects(
+        &self,
+        executing_task: TaskRecord,
+        completion_reason: &str,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) -> anyhow::Result<TaskRecord> {
+        self.transition_task_record_with_runtime_effects(
+            executing_task,
+            TaskLifecycleState::Completed,
+            completion_reason,
+            task_events,
+        )
+        .await
+    }
+
+    async fn append_task_state_changed(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        task_id: &TaskId,
+        previous_state: &str,
+        new_state: &str,
+        reason: &str,
+    ) -> anyhow::Result<()> {
+        self.append_task_state_changed_event(
+            session_id,
+            next_sequence_no,
+            task_id,
+            previous_state,
+            new_state,
+            reason,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn fire_task_outcome_watch_triggers(
+        &self,
+        task_id: &TaskId,
+        lifecycle_state: &TaskLifecycleState,
+        at: time::OffsetDateTime,
+    ) -> anyhow::Result<()> {
+        self.fire_task_outcome_watch_triggers(task_id, lifecycle_state, at)
+            .await?;
+        Ok(())
+    }
+}
+impl ModelTurnLoopRuntimePort for RuntimeArchitecture {}
+#[async_trait]
+impl ModelCallStartRuntimePort for RuntimeArchitecture {
+    fn model_call_capabilities(&self) -> (ChatModelCapabilityMetadata, bool) {
+        (
+            self.handles.chat_model.capability_metadata(),
+            self.handles.chat_model.supports_tools(),
+        )
+    }
+
+    async fn append_model_call_start_runtime_event(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(session_id, next_sequence_no, event_kind, payload_json)
+            .await?;
+        Ok(())
+    }
+
+    async fn resolve_model_call_visible_tools(
+        &self,
+        prompt_mode: crate::app::core_types::PromptExecutionMode,
+    ) -> anyhow::Result<crate::task::workflow::visible_tools::VisibleToolResolution> {
+        self.resolve_visible_tools_for_prompt_mode(prompt_mode)
+            .await
+    }
+
+    async fn transition_task_failed_with_runtime_effects(
+        &self,
+        executing_task: TaskRecord,
+        reason: &str,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) -> anyhow::Result<TaskRecord> {
+        self.transition_task_record_with_runtime_effects(
+            executing_task,
+            TaskLifecycleState::Failed,
+            reason,
+            task_events,
+        )
+        .await
+    }
+}
+
+#[async_trait]
+impl ModelLoopContextRuntimePort for RuntimeArchitecture {
+    async fn load_model_loop_events(
+        &self,
+        session: &SessionRecord,
+    ) -> anyhow::Result<Vec<RuntimeEventRecord>> {
+        self.handles
+            .runtime_events
+            .list_session_events(&session.session_id)
+            .await
+    }
+
+    fn model_loop_pressure_input(&self, events: &[RuntimeEventRecord]) -> PromptPressureInput {
+        self.prompt_pressure_input(events)
+    }
+
+    async fn append_model_loop_context_runtime_event(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(session_id, next_sequence_no, event_kind, payload_json)
+            .await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl PromptSubmitExecutor for RuntimeArchitecture {
+    async fn prepare_submit_session(
+        &self,
+        input: PreparedSubmitSessionInput,
+    ) -> anyhow::Result<PreparedSubmitSessionOutcome> {
+        let PreparedSubmitSessionInput { session_id } = input;
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let Some(session) = self.get_session_record(&session_id).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        if session.lifecycle_state == SessionLifecycleState::Interrupted {
+            return Err(anyhow!("session interrupted"));
+        }
+        Ok(PreparedSubmitSessionOutcome { session })
+    }
+
+    async fn resolve_submit_skill_attachments(
+        &self,
+        session: &SessionRecord,
+        skill_names: &[String],
+    ) -> anyhow::Result<SkillAttachmentResolution> {
+        self.resolve_skill_attachments(&session.workspace_id, skill_names)
+            .await
+    }
+
+    async fn load_submit_prompt_context(
+        &self,
+        input: PreparedSubmitPromptContextInput,
+    ) -> anyhow::Result<PreparedSubmitPromptContextOutcome> {
+        let PreparedSubmitPromptContextInput { session } = input;
+        let mut prompt_context = load_or_rebuild_session_prompt_context(
+            &session.session_id,
+            &session.workspace_id,
+            &*self.handles.runtime_events,
+            &*self.handles.context_projections,
+            &ContextCompressionPolicy::for_p4_m2(),
+        )
+        .await?;
+        self.apply_optional_llm_compaction_to_prompt_context(&session, &mut prompt_context)
+            .await?;
+        Ok(PreparedSubmitPromptContextOutcome { prompt_context })
+    }
+
+    async fn create_submit_prompt_task(
+        &self,
+        session: &SessionRecord,
+        prompt_text: String,
+    ) -> anyhow::Result<TaskRecord> {
+        self.create_prompt_task(session, prompt_text).await
+    }
+
+    async fn evaluate_prepared_submit_guard(
+        &self,
+        input: PreparedPromptGuardInput,
+    ) -> anyhow::Result<PreparedPromptGuardOutcome> {
+        let PreparedPromptGuardInput {
+            session,
+            prompt_text,
+            planned_task,
+            mut next_sequence_no,
+            source_kind,
+        } = input;
+        let mut task_events = self.list_task_event_records(&planned_task.task_id).await?;
+        let guard_verdict = self
+            .evaluate_prompt_guard_for_task(
+                &session,
+                &planned_task.task_id,
+                &prompt_text,
+                source_kind,
+                &mut next_sequence_no,
+            )
+            .await?;
+        if guard_verdict.outcome != zen_agent_domain::PromptGuardVerdictOutcome::Allow {
+            let reason = match guard_verdict.outcome {
+                zen_agent_domain::PromptGuardVerdictOutcome::Review => {
+                    format!("prompt guard review required: {}", guard_verdict.detail)
+                }
+                zen_agent_domain::PromptGuardVerdictOutcome::Block => {
+                    format!("prompt guard blocked: {}", guard_verdict.detail)
+                }
+                zen_agent_domain::PromptGuardVerdictOutcome::Allow => unreachable!(),
+            };
+            let _ = self
+                .transition_task_and_record_runtime_event(
+                    &session.session_id,
+                    planned_task,
+                    TaskLifecycleState::Failed,
+                    &reason,
+                    &mut task_events,
+                    &mut next_sequence_no,
+                )
+                .await;
+            return Err(anyhow!(reason));
+        }
+        Ok(PreparedPromptGuardOutcome {
+            planned_task,
+            next_sequence_no,
+        })
+    }
+
+    async fn record_submit_user_prompt(
+        &self,
+        input: PreparedSubmitUserPromptInput,
+    ) -> anyhow::Result<i64> {
+        let PreparedSubmitUserPromptInput {
+            session,
+            prompt_text,
+            mut next_sequence_no,
+        } = input;
+        self.record_submit_user_prompt(
+            &session,
+            &prompt_text,
+            &mut next_sequence_no,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await?;
+        Ok(next_sequence_no)
+    }
+
+    async fn record_submit_evidence(
+        &self,
+        input: PreparedSubmitEvidenceInput,
+    ) -> anyhow::Result<PreparedSubmitEvidenceOutcome> {
+        let PreparedSubmitEvidenceInput {
+            session,
+            planned_task,
+            gateway_ingress,
+            channel_evidence,
+            mut next_sequence_no,
+        } = input;
+        let channel_evidence_snapshot = self
+            .record_submit_evidence(
+                &session,
+                &planned_task,
+                gateway_ingress.as_ref(),
+                channel_evidence.as_ref(),
+                &mut next_sequence_no,
+                time::OffsetDateTime::now_utc(),
+            )
+            .await?;
+        Ok(PreparedSubmitEvidenceOutcome {
+            channel_evidence_snapshot,
+            next_sequence_no,
+        })
+    }
+
+    async fn record_submit_skill_context(
+        &self,
+        input: PreparedSubmitSkillContextInput,
+    ) -> anyhow::Result<i64> {
+        let PreparedSubmitSkillContextInput {
+            session,
+            planned_task,
+            skill_resolution,
+            mut next_sequence_no,
+        } = input;
+        self.record_submit_skill_context(
+            &session,
+            &planned_task,
+            &skill_resolution,
+            &mut next_sequence_no,
+        )
+        .await?;
+        Ok(next_sequence_no)
+    }
+
+    async fn prepare_inline_submit_task(
+        &self,
+        input: TaskTransitionInput,
+    ) -> anyhow::Result<TaskExecutionState> {
+        let task = self
+            .transition_task_record(input.task, input.next, &input.reason)
+            .await?;
+        Ok(TaskExecutionState { task })
+    }
+
+    async fn register_background_prompt(
+        &self,
+        input: PreparedBackgroundPromptSubmit,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        RuntimeArchitecture::register_background_prompt(
+            self,
+            input.session,
+            input.planned_task,
+            input.job_type,
+            input.payload_json,
+            input.next_sequence_no,
+        )
+        .await
+    }
+
+    async fn execute_tool_prompt(
+        &self,
+        input: PreparedInlinePromptSubmit,
+        tool_prompt: ParsedToolPrompt,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        let task_events = self
+            .list_task_event_records(&input.executing_task.task_id)
+            .await?;
+        RuntimeArchitecture::execute_tool_prompt(
+            self,
+            input.session,
+            input.next_sequence_no,
+            input.executing_task,
+            task_events,
+            tool_prompt,
+        )
+        .await
+    }
+
+    async fn reject_retired_tool_alias(
+        &self,
+        input: PreparedInlinePromptSubmit,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        let _ = self
+            .prepare_inline_submit_task(TaskTransitionInput {
+                task: input.executing_task,
+                next: TaskLifecycleState::Failed,
+                reason: "retired tool alias".to_owned(),
+            })
+            .await;
+        Err(anyhow!(
+            "tool alias `echo` retired in p5-m4; use `tool:native.echo {{\"text\":\"...\"}}` or `tool:legacy.echo ...`"
+        ))
+    }
+
+    async fn request_prompt_approval(
+        &self,
+        input: PreparedInlinePromptSubmit,
+        requested_action: String,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        let task_events = self
+            .list_task_event_records(&input.executing_task.task_id)
+            .await?;
+        self.create_prompt_approval_request(
+            input.session,
+            input.next_sequence_no,
+            input.prompt_text,
+            input.executing_task,
+            task_events,
+            requested_action,
+        )
+        .await
+    }
+
+    async fn prepare_model_prompt(
+        &self,
+        input: PreparedInlinePromptSubmit,
+    ) -> anyhow::Result<PreparedModelPromptContext> {
+        let pressure_input = self.prompt_pressure_input(&input.prompt_context.replay_events);
+        let prompt_context_snapshot = self
+            .build_prompt_context_snapshot_from_loaded_context(
+                &input.session,
+                input.prompt_context.clone(),
+                &input.prompt_text,
+                &input.skill_resolution,
+                input.channel_evidence_snapshot.clone(),
+                pressure_input,
+            )
+            .await?;
+        let crate::session::context_service::PromptContextSnapshot {
+            messages,
+            prompt_trace,
+            ..
+        } = prompt_context_snapshot;
+        Ok(PreparedModelPromptContext {
+            inline: input,
+            messages,
+            prompt_trace,
+        })
+    }
+
+    async fn emit_model_context_signal(
+        &self,
+        input: &PreparedModelPromptContext,
+        next_sequence_no: &mut i64,
+    ) -> anyhow::Result<()> {
+        self.emit_context_signal(
+            &input.inline.session.session_id,
+            next_sequence_no,
+            &input.inline.executing_task.task_id,
+            &input.prompt_trace,
+        )
+        .await
+    }
+
+    async fn append_inline_execution_started(
+        &self,
+        input: &PreparedModelPromptContext,
+        next_sequence_no: &mut i64,
+    ) -> anyhow::Result<()> {
+        self.append_task_state_changed_event(
+            &input.inline.session.session_id,
+            next_sequence_no,
+            &input.inline.executing_task.task_id,
+            TaskLifecycleState::Planned.as_str(),
+            input.inline.executing_task.lifecycle_state.as_str(),
+            "starting inline execution",
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn execute_tool_call(
+        &self,
+        input: ExecuteToolCallInput,
+    ) -> anyhow::Result<ToolCallExecutionOutcome> {
+        self.execute_tool_runtime_call(input).await
+    }
+
+    async fn execute_approved_tool_call(
+        &self,
+        input: ApprovedToolContinuationInput,
+    ) -> anyhow::Result<RegisteredToolExecutionResult> {
+        self.execute_approved_tool_runtime_call(input).await
+    }
+
+    async fn observe_terminal_task(&self, task: &TaskRecord) -> anyhow::Result<()> {
+        self.project_terminal_experience_for_task(task).await
+    }
+
+    async fn apply_recommended_tool_transition(
+        &self,
+        session_id: &SessionId,
+        task: TaskRecord,
+        recommendation: TaskTransitionRecommendation,
+        next_sequence_no: i64,
+    ) -> anyhow::Result<RuntimeTaskTransitionOutcome> {
+        self.apply_recommended_task_transition(session_id, task, recommendation, next_sequence_no)
+            .await
+    }
+
+    async fn apply_tool_transition_intent(
+        &self,
+        intent: ToolTaskTransitionIntent,
+    ) -> anyhow::Result<TaskExecutionState> {
+        self.apply_tool_transition_intent(intent).await
+    }
+
+    async fn execute_model_completion_with_reactive_retry(
+        &self,
+        input: PreparedModelCompletionAttempt,
+    ) -> anyhow::Result<PreparedModelCompletionAttemptResult> {
+        let mut task_events = self
+            .list_task_event_records(&input.executing_task.task_id)
+            .await?;
+        let mut next_sequence_no = input.next_sequence_no;
+        let completion = ModelCompletionRetryService::execute_model_completion_with_reactive_retry(
+            self,
+            ModelCompletionRetryInput {
+                session: input.session,
+                executing_task: input.executing_task,
+                messages: input.messages,
+                metadata: input.metadata,
+                tools: input.tools,
+            },
+            &mut task_events,
+            &mut next_sequence_no,
+        )
+        .await?;
+        Ok(PreparedModelCompletionAttemptResult {
+            completion,
+            next_sequence_no,
+        })
+    }
+
+    async fn continue_model_completion_after_attempt(
+        &self,
+        input: PreparedModelCompletionContinuation,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        let mut task_events = self
+            .list_task_event_records(&input.executing_task.task_id)
+            .await?;
+        ModelTurnLoopService::execute_model_turn_loop(
+            self,
+            ModelTurnLoopInput {
+                session: input.session,
+                executing_task: input.executing_task,
+                messages: input.messages,
+                next_sequence_no: input.next_sequence_no,
+                prompt_mode: input.prompt_mode,
+                initial_completion: Some(ModelTurnLoopInitialCompletion::Completion(
+                    input.initial_completion,
+                )),
+            },
+            &mut task_events,
+        )
+        .await
+    }
+}
+
+#[async_trait]
+impl ModelLoopControlRuntimePort for RuntimeArchitecture {
+    async fn transition_task_failed_with_runtime_effects(
+        &self,
+        executing_task: TaskRecord,
+        reason: &str,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) -> anyhow::Result<TaskRecord> {
+        self.transition_task_record_with_runtime_effects(
+            executing_task,
+            TaskLifecycleState::Failed,
+            reason,
+            task_events,
+        )
+        .await
+    }
+}

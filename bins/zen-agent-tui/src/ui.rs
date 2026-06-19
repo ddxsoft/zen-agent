@@ -21,12 +21,13 @@ use crate::client::{
     DelegationScopeSnapshot, DependencyPreparationProposalSnapshot, DependencyPreparationRunResult,
     DependencyPreparationSnapshot, DraftFollowUpResumeSnapshot, ExternalSourceTrustPolicySnapshot,
     FeishuCheckSnapshot, FollowUpTaskSnapshot, LearningIntentSnapshot,
-    ManagedRuntimeStatusSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot,
-    ProviderProfileSnapshot, ProviderStatusSnapshot, RuntimeCacheCleanupEvidenceSnapshot,
-    RuntimeCacheEntrySnapshot, RuntimeCachePruneProposalSnapshot, RuntimeEventSnapshot,
-    RuntimeSourcePolicySnapshot, ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot,
-    ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult, SessionDiagnosticsSnapshot,
-    SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
+    ManagedRuntimeStatusSnapshot, MemoryEvidenceSnapshot, MemoryRecallCitationSnapshot,
+    ProfileFactSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot,
+    RuntimeCacheCleanupEvidenceSnapshot, RuntimeCacheEntrySnapshot,
+    RuntimeCachePruneProposalSnapshot, RuntimeEventSnapshot, RuntimeSourcePolicySnapshot,
+    ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot,
+    ScheduledAutomationTickResult, SessionDiagnosticsSnapshot, SessionSnapshot,
+    SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
     StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot, TaskSnapshot,
     WatchTriggerSnapshot,
 };
@@ -364,19 +365,14 @@ impl InteractiveChatState {
             (Some(state), _, _) => Some(state.to_owned()),
             _ => None,
         };
-        self.latest_memory_signal = match (
+        let memory_signal = format_memory_signal(
             snapshot.memory_recall_state.as_deref(),
             snapshot.memory_recall_count,
             snapshot.memory_write_state.as_deref(),
-        ) {
-            (Some(recall), Some(count), Some(write)) => {
-                Some(format!("recall {recall} {count} | write {write}"))
-            }
-            (Some(recall), Some(count), None) => Some(format!("recall {recall} {count}")),
-            (Some(recall), None, Some(write)) => Some(format!("recall {recall} | write {write}")),
-            (None, None, Some(write)) => Some(format!("write {write}")),
-            _ => None,
-        };
+            snapshot.latest_memory_recall_summary.as_deref(),
+            &snapshot.memory_recall_citations,
+        );
+        self.latest_memory_signal = (!memory_signal.is_empty()).then_some(memory_signal);
         self.latest_recovery_signal = match (
             snapshot.recovery_projection_state.as_deref(),
             snapshot.latest_compression_summary.as_deref(),
@@ -1377,19 +1373,13 @@ pub fn draw_session_diagnostics_dashboard(
                 snapshot.profile_context_count,
             ),
             format_learning_diagnostics(snapshot),
-            match (
+            format_memory_signal(
                 snapshot.memory_recall_state.as_deref(),
                 snapshot.memory_recall_count,
-                snapshot.memory_write_state.as_deref()
-            ) {
-                (Some(recall), Some(count), Some(write)) => {
-                    format!("recall {recall} {count} | write {write}")
-                }
-                (Some(recall), Some(count), None) => format!("recall {recall} {count}"),
-                (Some(recall), None, Some(write)) => format!("recall {recall} | write {write}"),
-                (None, None, Some(write)) => format!("write {write}"),
-                _ => String::new(),
-            },
+                snapshot.memory_write_state.as_deref(),
+                snapshot.latest_memory_recall_summary.as_deref(),
+                &snapshot.memory_recall_citations,
+            ),
             match (
                 snapshot.recovery_projection_state.as_deref(),
                 snapshot.latest_compression_summary.as_deref()
@@ -1992,19 +1982,13 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
                 snapshot.profile_context_state.as_deref(),
                 snapshot.profile_context_count,
             ),
-            match (
+            format_memory_signal(
                 snapshot.memory_recall_state.as_deref(),
                 snapshot.memory_recall_count,
-                snapshot.memory_write_state.as_deref()
-            ) {
-                (Some(recall), Some(count), Some(write)) => {
-                    format!("recall {recall} {count} | write {write}")
-                }
-                (Some(recall), Some(count), None) => format!("recall {recall} {count}"),
-                (Some(recall), None, Some(write)) => format!("recall {recall} | write {write}"),
-                (None, None, Some(write)) => format!("write {write}"),
-                _ => String::new(),
-            },
+                snapshot.memory_write_state.as_deref(),
+                snapshot.latest_memory_recall_summary.as_deref(),
+                &snapshot.memory_recall_citations,
+            ),
             match (
                 snapshot.recovery_projection_state.as_deref(),
                 snapshot.latest_compression_summary.as_deref()
@@ -3118,11 +3102,33 @@ fn format_compression_retry_surface(snapshot: &SessionDiagnosticsSnapshot) -> St
     if let Some(layer) = snapshot.latest_checkpoint_layer.as_deref() {
         parts.push(format!("checkpoint={layer}"));
     }
+    if let (Some(start), Some(end)) = (
+        snapshot.latest_checkpoint_source_sequence_start,
+        snapshot.latest_checkpoint_source_sequence_end,
+    ) {
+        parts.push(format!("source={start}..{end}"));
+    }
     if let Some(gap) = snapshot.latest_checkpoint_gap {
         parts.push(format!("gap={gap}"));
     }
     if let Some(state) = snapshot.latest_retry_state.as_deref() {
         parts.push(format!("retry={state}"));
+    }
+    if let Some(mode) = snapshot.llm_compaction_active_mode.as_deref() {
+        parts.push(format!("llm_mode={mode}"));
+    }
+    if let Some(state) = snapshot.llm_compaction_breaker_state.as_deref() {
+        parts.push(format!("breaker={state}"));
+    }
+    if let Some(state) = snapshot.latest_llm_compaction_attempt_state.as_deref() {
+        let layer = snapshot
+            .latest_llm_compaction_attempt_layer
+            .as_deref()
+            .unwrap_or("-");
+        parts.push(format!("llm_attempt={state}:{layer}"));
+    }
+    if let Some(reason) = snapshot.latest_llm_compaction_fallback_reason.as_deref() {
+        parts.push(format!("fallback={reason}"));
     }
     parts.join(" ")
 }
@@ -3527,6 +3533,39 @@ fn format_profile_context(state: Option<&str>, count: Option<u32>) -> String {
         (Some(state), None) => state.to_owned(),
         _ => String::new(),
     }
+}
+
+fn format_memory_signal(
+    recall_state: Option<&str>,
+    recall_count: Option<u32>,
+    write_state: Option<&str>,
+    recall_summary: Option<&str>,
+    citations: &[MemoryRecallCitationSnapshot],
+) -> String {
+    let mut parts = Vec::new();
+    match (recall_state, recall_count) {
+        (Some(recall), Some(count)) => parts.push(format!("recall {recall} {count}")),
+        (Some(recall), None) => parts.push(format!("recall {recall}")),
+        _ => {}
+    }
+    if let Some(summary) = recall_summary.filter(|summary| !summary.is_empty()) {
+        parts.push(format!("recall_summary {summary}"));
+    }
+    if let Some(citation) = citations.first() {
+        let terms = if citation.matched_terms.is_empty() {
+            "none".to_owned()
+        } else {
+            citation.matched_terms.join("|")
+        };
+        parts.push(format!(
+            "citation {} scope={} score={} reason={} terms={}",
+            citation.memory_id, citation.scope, citation.score, citation.reason, terms
+        ));
+    }
+    if let Some(write) = write_state {
+        parts.push(format!("write {write}"));
+    }
+    parts.join(" | ")
 }
 
 fn approval_target(approval: &ApprovalRequestSnapshot) -> String {

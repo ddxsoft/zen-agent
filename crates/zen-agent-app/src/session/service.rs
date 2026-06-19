@@ -1,16 +1,9 @@
 use anyhow::Result;
+use async_trait::async_trait;
 use zen_agent_domain::{ChatCompletionRequest, ModelMessage};
-use zen_agent_ports::{
-    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
-};
 
 use crate::{
+    app::contracts::PromptSubmitExecutor,
     memory::workflow::retrieval::CapturedMessagesPort,
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
@@ -18,115 +11,84 @@ use crate::{
             BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
             SessionRuntimeSnapshot, SessionTranscriptSnapshot,
         },
+        workflow::skill_attachment::SkillAttachmentPolicySource,
     },
-    session_runtime::SessionRuntimeAppService,
 };
 
-#[derive(Clone, Copy)]
-pub struct SessionAppService<
-    'a,
-    S,
-    E,
-    T,
-    TE,
-    TC,
-    AR,
-    BJ,
-    N,
-    P,
-    R,
-    X,
-    M,
-    Y,
-    Z,
-    Q,
-    K,
-    H,
-    I,
-    J,
-    L,
-    G,
-    U,
-> {
-    runtime: &'a SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >,
+#[async_trait(?Send)]
+pub(crate) trait SessionAppRuntimeBoundary {
+    async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>>;
+
+    async fn submit_prompt(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        session_id: String,
+        prompt_text: String,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn submit_prompt_with_skills(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        session_id: String,
+        prompt_text: String,
+        skill_names: Vec<String>,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult>;
+
+    async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult>;
+
+    async fn get_session_transcript(&self, session_id: String)
+        -> Result<SessionTranscriptSnapshot>;
+
+    async fn list_runtime_events_after(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+    ) -> Result<Vec<RuntimeEventDeltaSnapshot>>;
+
+    async fn list_runtime_events_after_bounded(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventDeltaSnapshot>>;
+
+    async fn get_session_budget_usage(&self, session_id: String) -> Result<BudgetUsageAppSnapshot>;
+
+    async fn inspect_session(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<SessionDiagnosticsSnapshot>;
+
+    async fn inspect_session_diagnostics(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionDiagnosticsSnapshot>;
 }
 
-impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    SessionAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    pub fn new(
-        runtime: &'a SessionRuntimeAppService<
-            S,
-            E,
-            T,
-            TE,
-            TC,
-            AR,
-            BJ,
-            N,
-            P,
-            R,
-            X,
-            M,
-            Y,
-            Z,
-            Q,
-            K,
-            H,
-            I,
-            J,
-            L,
-            G,
-            U,
-        >,
+pub struct SessionAppService<'a, C: ?Sized> {
+    runtime: &'a dyn SessionAppRuntimeBoundary,
+    executor: &'a dyn PromptSubmitExecutor,
+    skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+    capture_model: &'a C,
+}
+
+impl<'a, C: ?Sized> SessionAppService<'a, C> {
+    pub(crate) fn new(
+        runtime: &'a dyn SessionAppRuntimeBoundary,
+        executor: &'a dyn PromptSubmitExecutor,
+        skill_attachment_policy_source: &'a SkillAttachmentPolicySource,
+        capture_model: &'a C,
     ) -> Self {
-        Self { runtime }
+        Self {
+            runtime,
+            executor,
+            skill_attachment_policy_source,
+            capture_model,
+        }
     }
 
     pub async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {
@@ -138,7 +100,9 @@ where
         session_id: String,
         prompt_text: String,
     ) -> Result<SubmitPromptResult> {
-        self.runtime.submit_prompt(session_id, prompt_text).await
+        self.runtime
+            .submit_prompt(self.executor, session_id, prompt_text)
+            .await
     }
 
     pub async fn submit_prompt_with_skills(
@@ -148,7 +112,7 @@ where
         skill_names: Vec<String>,
     ) -> Result<SubmitPromptResult> {
         self.runtime
-            .submit_prompt_with_skills(session_id, prompt_text, skill_names)
+            .submit_prompt_with_skills(self.executor, session_id, prompt_text, skill_names)
             .await
     }
 
@@ -214,85 +178,26 @@ where
     }
 
     pub fn disable_skill_package_for_test(&self, skill_name: impl Into<String>) {
-        self.runtime.disable_skill_package_for_test(skill_name);
+        self.skill_attachment_policy_source
+            .disable_for_test(skill_name);
     }
 }
 
-impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    SessionAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort + CapturedMessagesPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
+impl<C: CapturedMessagesPort + ?Sized> SessionAppService<'_, C> {
     pub async fn submit_prompt_and_capture_messages(
         &self,
         session_id: String,
         prompt_text: String,
     ) -> Result<Vec<ModelMessage>> {
-        self.runtime
-            .submit_prompt_and_capture_messages(session_id, prompt_text)
-            .await
+        self.submit_prompt(session_id, prompt_text).await?;
+        Ok(self.capture_model.captured_messages())
     }
 
     pub fn captured_messages_for_test(&self) -> Vec<ModelMessage> {
-        self.runtime.captured_messages_for_test()
+        self.capture_model.captured_messages()
     }
 
     pub fn captured_requests_for_test(&self) -> Vec<ChatCompletionRequest> {
-        self.runtime.captured_requests_for_test()
-    }
-}
-
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    pub fn session(
-        &self,
-    ) -> SessionAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
-        SessionAppService::new(self)
+        self.capture_model.captured_requests()
     }
 }

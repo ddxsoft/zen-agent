@@ -1,11 +1,11 @@
 use anyhow::Result;
 use zen_agent_domain::{
     ManagedRuntimeConfig, ManagedRuntimeKind, RuntimeBootstrapEvidence, RuntimeResolutionEvidence,
-    RuntimeResolutionState, RuntimeSourcePolicy,
+    RuntimeSourcePolicy,
 };
-use zen_agent_ports::{
-    RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeResolveRequest, RuntimeResolverPort,
-};
+use zen_agent_ports::{RuntimeBootstrapPort, RuntimeResolverPort};
+
+use crate::app::services::extensions::ExtensionService;
 
 #[derive(Debug, Clone)]
 pub struct ManagedRuntimeBootstrapWorkflowInput {
@@ -25,29 +25,5 @@ pub async fn run_managed_runtime_bootstrap_workflow(
     resolver: &dyn RuntimeResolverPort,
     input: ManagedRuntimeBootstrapWorkflowInput,
 ) -> Result<ManagedRuntimeBootstrapWorkflowOutput> {
-    let bootstrap = bootstrapper
-        .bootstrap_runtime(RuntimeBootstrapRequest {
-            kind: input.kind,
-            config: input.config.clone(),
-            source_policy: input.source_policy,
-        })
-        .await?;
-
-    let resolved = if bootstrap.state == RuntimeResolutionState::Ready {
-        Some(
-            resolver
-                .resolve_runtime(RuntimeResolveRequest {
-                    kind: input.kind,
-                    config: input.config,
-                })
-                .await?,
-        )
-    } else {
-        None
-    };
-
-    Ok(ManagedRuntimeBootstrapWorkflowOutput {
-        bootstrap,
-        resolved,
-    })
+    ExtensionService::run_managed_runtime_bootstrap_workflow(bootstrapper, resolver, input).await
 }

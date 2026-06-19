@@ -258,6 +258,23 @@ pub struct ContextSignalEmittedPayload {
     pub calibration_source: String,
     #[serde(default)]
     pub degraded_reason: Option<String>,
+    #[serde(default)]
+    pub memory_recall_summary: Option<String>,
+    #[serde(default)]
+    pub memory_recall_citations: Vec<MemoryRecallCitationPayload>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryRecallCitationPayload {
+    pub memory_id: String,
+    pub scope: String,
+    pub score: u32,
+    pub reason: String,
+    pub matched_terms: Vec<String>,
+    pub title: String,
+    pub updated_at: String,
+    #[serde(default)]
+    pub degraded_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

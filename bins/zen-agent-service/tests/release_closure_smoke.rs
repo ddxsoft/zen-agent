@@ -2262,6 +2262,215 @@ fn v0_7_9_release_closure_links_runtime_ecosystem_completion_limits_and_rollback
     assert!(matrix.contains("v0.7.9"));
 }
 
+#[test]
+fn v0_8_0_release_closure_links_context_orchestration_limits_and_rollback() {
+    let _design =
+        read_workspace_file("docs/architecture/v0.8/v0.8.0/2026-06-07-zen-agent-v0.8.0-design.md");
+    let _milestones = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.0/2026-06-07-zen-agent-v0.8.0-development-milestones.md",
+    );
+    let _contracts = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.0/2026-06-07-zen-agent-v0.8.0-context-contracts.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.0/2026-06-07-zen-agent-v0.8.0-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.0-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.0-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.0-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.0-m4-release-validation-notes.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+
+    for milestone in ["V0.8.0-M1", "V0.8.0-M2", "V0.8.0-M3", "V0.8.0-M4"] {
+        assert!(closure.contains(milestone));
+    }
+    assert!(closure.contains("runtime events remain truth"));
+    assert!(closure.contains("provider-grounded pre-call guard"));
+    assert!(closure.contains("prompt section composition"));
+    assert!(closure.contains("does not claim v0.8.2 candidate readiness"));
+
+    assert!(operator.contains("context pressure"));
+    assert!(operator.contains("projection / checkpoint / recovery"));
+    assert!(operator.contains("service-owned"));
+
+    assert!(limitations.contains("no selective recall"));
+    assert!(limitations.contains("no complete memory write sanitization policy"));
+    assert!(limitations.contains("no LLM compaction"));
+
+    assert!(rollback.contains("v0.7.9 posture"));
+    assert!(rollback.contains("preserve runtime events"));
+    assert!(rollback.contains("must not promote projection to truth"));
+
+    assert!(validation.contains("No-New-Leak Regression"));
+    assert!(validation.contains("Boundary Audit"));
+    assert!(validation.contains("Full Serialized Workspace Regression"));
+    assert!(matrix.contains("v0.8.0-M1-context-service"));
+    assert!(matrix.contains("v0.8.0-M2-provider-grounded-guard"));
+    assert!(matrix.contains("v0.8.0-M3-prompt-section-composition"));
+}
+
+#[test]
+fn v0_8_1_release_closure_links_memory_optimization_limits_and_rollback() {
+    let design =
+        read_workspace_file("docs/architecture/v0.8/v0.8.1/2026-06-07-zen-agent-v0.8.1-design.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.1/2026-06-07-zen-agent-v0.8.1-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.1/2026-06-07-zen-agent-v0.8.1-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.1-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.1-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.1-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.1-m4-release-validation-notes.md",
+    );
+    let m1_notes = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.1-m1-memory-recall-contract-notes.md",
+    );
+    let m2_notes = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.1-m2-sqlite-recall-and-prompt-integration-notes.md",
+    );
+    let m3_notes = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.1-m3-write-sanitization-and-retrieval-diagnostics-notes.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+
+    for milestone in ["V0.8.1-M1", "V0.8.1-M2", "V0.8.1-M3", "V0.8.1-M4"] {
+        assert!(closure.contains(milestone));
+    }
+    assert!(closure.contains("Memory Management Optimization"));
+    assert!(closure.contains("MemoryRecallQuery"));
+    assert!(closure.contains("recall_memories_for_context"));
+    assert!(closure.contains("SQLite keyword recall"));
+    assert!(closure.contains("write sanitization"));
+    assert!(closure.contains("recall diagnostics"));
+    assert!(closure.contains("does not claim v0.8.2 candidate readiness"));
+
+    assert!(operator.contains("## Interpret Recall State"));
+    assert!(operator.contains("## Interpret Recall Citations"));
+    assert!(operator.contains("## Inspect Write Sanitization Evidence"));
+    assert!(operator.contains("## Confirm Thin Client Posture"));
+    assert!(operator.contains("## Confirm Redaction Guarantees"));
+
+    assert!(limitations.contains("no embeddings"));
+    assert!(limitations.contains("no vector retrieval"));
+    assert!(limitations.contains("no memory tree"));
+    assert!(limitations.contains("no LLM compaction"));
+    assert!(limitations.contains("no archivist"));
+    assert!(limitations.contains("no historical memory batch sanitization"));
+    assert!(limitations.contains("score is adapter-local"));
+
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("runtime events"));
+    assert!(rollback.contains("memory records"));
+    assert!(rollback.contains("memory evidence"));
+    assert!(rollback.contains("profile facts"));
+    assert!(rollback.contains("learning intents"));
+    assert!(rollback.contains("diagnostics"));
+    assert!(rollback.contains("must not delete historical memory"));
+    assert!(rollback.contains("must not require vector or LLM infrastructure"));
+
+    assert!(validation.contains("Boundary Audit"));
+    assert!(validation.contains("No-New-Leak Evidence"));
+    assert!(validation.contains("Full Serialized Workspace Regression"));
+    assert!(matrix.contains("v0.8.1"));
+    assert!(matrix.contains("v0.8.1-M4-release-closure"));
+    assert!(matrix.contains("2026-06-07-zen-agent-v0.8.1-release-closure.md"));
+    assert!(design.contains("Memory Management Optimization"));
+    assert!(milestones.contains("M4"));
+    assert!(milestones.contains("M4 Landing Status"));
+    assert!(milestones.contains("Full Serialized Workspace Regression"));
+    assert!(m1_notes.contains("MemoryRecallQuery"));
+    assert!(m2_notes.contains("SQLite"));
+    assert!(m3_notes.contains("write sanitization"));
+}
+
+#[test]
+fn v0_8_2_release_closure_links_llm_compaction_limits_and_rollback() {
+    let design =
+        read_workspace_file("docs/architecture/v0.8/v0.8.2/2026-06-07-zen-agent-v0.8.2-design.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.2/2026-06-07-zen-agent-v0.8.2-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.2/2026-06-07-zen-agent-v0.8.2-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.2-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.2-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.2-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.2-m4-release-validation-notes.md",
+    );
+    let m1_notes = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.2-m1-llm-compaction-policy-and-summarizer-contract-notes.md",
+    );
+    let m2_notes = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.2-m2-circuit-breaker-and-diagnostics-foundation-notes.md",
+    );
+    let m3_notes = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.2-m3-prompt-integration-and-operator-surfaces-notes.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+
+    for milestone in ["V0.8.2-M1", "V0.8.2-M2", "V0.8.2-M3", "V0.8.2-M4"] {
+        assert!(closure.contains(milestone));
+    }
+    assert!(closure.contains("Optional LLM Compaction And Circuit Breaker"));
+    assert!(closure.contains("default disabled"));
+    assert!(closure.contains("deterministic fallback"));
+    assert!(closure.contains("service-owned breaker"));
+    assert!(closure.contains("append-only attempt evidence"));
+    assert!(closure.contains("does not claim vector/archivist/backend readiness"));
+
+    assert!(operator.contains("## Interpret LLM Compaction Policy"));
+    assert!(operator.contains("## Interpret Breaker State"));
+    assert!(operator.contains("## Interpret Fallback Reason"));
+    assert!(operator.contains("## Confirm Deterministic Fallback"));
+    assert!(operator.contains("## Confirm Thin Client Posture"));
+    assert!(operator.contains("## Roll Back Safely"));
+
+    assert!(limitations.contains("LLM compaction default disabled"));
+    assert!(limitations.contains("summary is not truth"));
+    assert!(limitations.contains("no embeddings"));
+    assert!(limitations.contains("no vector retrieval"));
+    assert!(limitations.contains("no memory tree"));
+    assert!(limitations.contains("no archivist"));
+    assert!(limitations.contains("no external memory backend"));
+    assert!(limitations.contains("no raw provider response diagnostics"));
+
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("runtime events"));
+    assert!(rollback.contains("compaction checkpoints"));
+    assert!(rollback.contains("llm_compaction_breakers"));
+    assert!(rollback.contains("llm_compaction_attempts"));
+    assert!(rollback.contains("disable LLM compaction"));
+    assert!(rollback.contains("ignore additive diagnostics fields"));
+    assert!(rollback.contains("must not require vector or LLM infrastructure"));
+
+    assert!(validation.contains("Boundary Audit"));
+    assert!(validation.contains("No-New-Leak Evidence"));
+    assert!(validation.contains("Full Serialized Workspace Regression"));
+    assert!(matrix.contains("v0.8.2-M4-release-closure"));
+    assert!(design.contains("Optional LLM Compaction And Circuit Breaker"));
+    assert!(milestones.contains("M4"));
+    assert!(milestones.contains("M4 Landing Status"));
+    assert!(m1_notes.contains("LlmCompactionPolicy"));
+    assert!(m2_notes.contains("LlmCompactionBreakerState"));
+    assert!(m3_notes.contains("Prompt checkpoint context"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client

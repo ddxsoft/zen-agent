@@ -1,15 +1,22 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, CompactionCheckpointRecord, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, SessionContextProjectionRecord, SessionId, ToolCallCompletedPayload,
-    ToolOutputContextProjectionRecord, UserPromptSubmittedPayload,
+    AssistantTurnCompletedPayload, ChatCompletionOutcome, ChatCompletionRequest,
+    ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer, LlmCompactionAttemptRecord,
+    LlmCompactionAttemptState, LlmCompactionBreakerPolicy, LlmCompactionBreakerReason,
+    LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionPolicy,
+    ModelMessage, NormalizedProviderError, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    SessionContextProjectionRecord, SessionId, SessionLifecycleState, SessionRecord,
+    ToolCallCompletedPayload, ToolOutputContextProjectionRecord, UserPromptSubmittedPayload,
 };
-use zen_agent_ports::ContextProjectionStorePort;
+use zen_agent_ports::{ChatModelPort, ContextProjectionStorePort, SessionStorePort};
 
 #[test]
 fn prompt_sections_keep_projection_and_recovery_evidence_order() {
@@ -65,6 +72,527 @@ fn projection_and_recovery_sections_redact_raw_secret_like_values() {
         assert!(!rendered.contains(value));
     }
     assert!(rendered.contains("[REDACTED]"));
+}
+
+#[tokio::test]
+async fn app_service_can_be_built_with_enabled_llm_compaction_policy_for_tests() -> Result<()> {
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+
+    let app = zen_agent_app::build_sqlite_backed_app_service()
+        .await?
+        .with_llm_compaction_policy_for_test(policy);
+    let session = app.start_session().await?;
+
+    let diagnostics = app
+        .inspect_session(session.session_id.clone(), 0, 20)
+        .await?;
+
+    assert_eq!(diagnostics.llm_compaction_policy_enabled, Some(true));
+    assert_eq!(
+        diagnostics.llm_compaction_configured_mode.as_deref(),
+        Some("llm_assisted")
+    );
+    Ok(())
+}
+
+#[test]
+fn compaction_summarizer_request_validates_source_range_and_unit_budget() -> Result<()> {
+    let request = zen_agent_app::CompactionSummarizerRequest {
+        layer: zen_agent_domain::CompressionLayer::Microcompact,
+        source_sequence_start: 2,
+        source_sequence_end: 8,
+        source_summaries: vec!["tool output was truncated".to_owned()],
+        retention_policy: "retain_tool_outcomes_and_compaction_evidence".to_owned(),
+        dropped_policy: "drop_repeated_tool_noise".to_owned(),
+        max_input_units: 4096,
+        max_output_units: 1024,
+        provider_label: None,
+        model_label: None,
+    };
+    request.validate().expect("valid request");
+
+    let mut invalid_range = request.clone();
+    invalid_range.source_sequence_end = 1;
+    assert!(invalid_range
+        .validate()
+        .expect_err("range should fail")
+        .to_string()
+        .contains("source_sequence_end"));
+
+    let mut invalid_units = request;
+    invalid_units.max_output_units = invalid_units.max_input_units;
+    assert!(invalid_units
+        .validate()
+        .expect_err("unit budget should fail")
+        .to_string()
+        .contains("max_output_units"));
+    Ok(())
+}
+
+#[test]
+fn compaction_summarizer_result_rejects_empty_oversize_secret_and_tool_call_outputs() {
+    let valid = zen_agent_app::CompactionSummarizerResult {
+        mode: zen_agent_domain::LlmCompactionMode::LlmAssisted,
+        attempt_state: zen_agent_domain::LlmCompactionAttemptState::Succeeded,
+        summary_text: "LLM COMPACTION CHECKPOINT\n- retained bounded facts".to_owned(),
+        retained_fact_count: 2,
+        dropped_noise_count: 3,
+        input_units: 1000,
+        output_units: 120,
+        provider_label: Some("stub".to_owned()),
+        model_label: Some("stub-model".to_owned()),
+        fallback_reason: None,
+        validation_failure: None,
+        requested_tool_call: false,
+    };
+    valid.validate(200).expect("valid result");
+
+    let mut empty = valid.clone();
+    empty.summary_text.clear();
+    assert_eq!(
+        empty.validate(200).expect_err("empty summary").as_str(),
+        "empty_summary"
+    );
+
+    let mut oversize = valid.clone();
+    oversize.output_units = 201;
+    assert_eq!(
+        oversize.validate(200).expect_err("oversize").as_str(),
+        "output_oversize"
+    );
+
+    let mut secret = valid.clone();
+    secret.summary_text = "api_key=secret-value".to_owned();
+    assert_eq!(
+        secret.validate(200).expect_err("secret").as_str(),
+        "unsafe_secret_like_output"
+    );
+
+    let mut tool = valid;
+    tool.requested_tool_call = true;
+    assert_eq!(
+        tool.validate(200).expect_err("tool call").as_str(),
+        "tool_call_requested"
+    );
+}
+
+#[test]
+fn deterministic_compaction_summarizer_returns_bounded_fallback_result() -> Result<()> {
+    let request = summarizer_request_for_test();
+    let result = zen_agent_app::deterministic_compaction_summary_for_test(&request)?;
+
+    assert_eq!(result.mode.as_str(), "deterministic");
+    assert_eq!(result.attempt_state.as_str(), "succeeded");
+    assert!(result
+        .summary_text
+        .contains("DETERMINISTIC COMPACTION CHECKPOINT"));
+    assert!(result.summary_text.contains("retention_policy="));
+    assert!(result.output_units <= request.max_output_units);
+    assert_eq!(result.provider_label, None);
+    assert_eq!(result.model_label, None);
+    result
+        .validate(request.max_output_units)
+        .expect("deterministic summary should validate");
+    Ok(())
+}
+
+#[test]
+fn stub_llm_compaction_summarizer_returns_provider_evidence_when_enabled() -> Result<()> {
+    let request = summarizer_request_for_test();
+    let result = zen_agent_app::stub_llm_compaction_summary_for_test(
+        &request,
+        "LLM COMPACTION CHECKPOINT\n- retained decision facts",
+    )?;
+
+    assert_eq!(result.mode.as_str(), "llm_assisted");
+    assert_eq!(result.attempt_state.as_str(), "succeeded");
+    assert_eq!(result.provider_label.as_deref(), Some("stub"));
+    assert_eq!(result.model_label.as_deref(), Some("stub-llm-compactor"));
+    assert!(result.summary_text.contains("LLM COMPACTION CHECKPOINT"));
+    result
+        .validate(request.max_output_units)
+        .expect("stub LLM summary should validate");
+    Ok(())
+}
+
+#[test]
+fn stub_llm_compaction_summarizer_falls_back_to_deterministic_on_invalid_output() -> Result<()> {
+    let request = summarizer_request_for_test();
+    let result =
+        zen_agent_app::stub_llm_compaction_summary_for_test(&request, "secret=raw-secret-value")?;
+
+    assert_eq!(result.mode.as_str(), "fallback");
+    assert_eq!(result.attempt_state.as_str(), "fell_back");
+    assert_eq!(
+        result
+            .validation_failure
+            .expect("validation failure")
+            .as_str(),
+        "unsafe_secret_like_output"
+    );
+    assert_eq!(
+        result.fallback_reason.as_deref(),
+        Some("unsafe_secret_like_output")
+    );
+    assert!(result
+        .summary_text
+        .contains("DETERMINISTIC COMPACTION CHECKPOINT"));
+    Ok(())
+}
+
+#[test]
+fn llm_compaction_breaker_skips_disabled_and_open_attempts() -> Result<()> {
+    let session_id = SessionId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    let disabled = zen_agent_app::plan_llm_compaction_attempt_for_test(
+        &LlmCompactionPolicy::default(),
+        &LlmCompactionBreakerPolicy::default(),
+        None,
+        session_id.clone(),
+        now,
+    )?;
+    assert_eq!(disabled.disposition.as_str(), "skip_disabled");
+    assert_eq!(
+        disabled.breaker.state,
+        LlmCompactionBreakerState::OperatorDisabled
+    );
+
+    let mut enabled_policy = LlmCompactionPolicy::default();
+    enabled_policy.enabled = true;
+    enabled_policy.mode = LlmCompactionMode::LlmAssisted;
+    let mut open = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+    open.state = LlmCompactionBreakerState::Open;
+    open.reason = Some(LlmCompactionBreakerReason::ConsecutiveFailures);
+    open.opened_at = Some(now);
+    open.consecutive_failures = 3;
+    let plan = zen_agent_app::plan_llm_compaction_attempt_for_test(
+        &enabled_policy,
+        &LlmCompactionBreakerPolicy::default(),
+        Some(&open),
+        session_id,
+        now + Duration::seconds(30),
+    )?;
+    assert_eq!(plan.disposition.as_str(), "skip_open");
+    let calls = AtomicUsize::new(0);
+    let result = zen_agent_app::run_planned_llm_compaction_attempt_for_test(&plan, || {
+        calls.fetch_add(1, Ordering::SeqCst);
+        Ok::<_, anyhow::Error>("unexpected")
+    })?;
+    assert_eq!(result, None);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn llm_compaction_breaker_opens_after_consecutive_transient_failures() -> Result<()> {
+    let session_id = SessionId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    let policy = LlmCompactionBreakerPolicy {
+        failure_threshold: 2,
+        ..LlmCompactionBreakerPolicy::default()
+    };
+    let current = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+    let first = breaker_attempt(
+        session_id.clone(),
+        LlmCompactionAttemptState::FellBack,
+        Some(LlmCompactionBreakerReason::ProviderTimeout),
+    )?;
+    let after_first =
+        zen_agent_app::apply_llm_compaction_attempt_for_test(&policy, &current, &first, now)?;
+    assert_eq!(after_first.state, LlmCompactionBreakerState::Closed);
+    assert_eq!(after_first.consecutive_failures, 1);
+
+    let second = breaker_attempt(
+        session_id,
+        LlmCompactionAttemptState::FellBack,
+        Some(LlmCompactionBreakerReason::ProviderUnavailable),
+    )?;
+    let opened = zen_agent_app::apply_llm_compaction_attempt_for_test(
+        &policy,
+        &after_first,
+        &second,
+        now + Duration::seconds(1),
+    )?;
+    assert_eq!(opened.state, LlmCompactionBreakerState::Open);
+    assert_eq!(
+        opened.reason,
+        Some(LlmCompactionBreakerReason::ConsecutiveFailures)
+    );
+    assert_eq!(opened.consecutive_failures, 2);
+    Ok(())
+}
+
+#[test]
+fn llm_compaction_breaker_half_open_probe_closes_on_success_and_reopens_on_failure() -> Result<()> {
+    let session_id = SessionId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    let mut enabled_policy = LlmCompactionPolicy::default();
+    enabled_policy.enabled = true;
+    enabled_policy.mode = LlmCompactionMode::LlmAssisted;
+    let breaker_policy = LlmCompactionBreakerPolicy::default();
+    let mut open = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+    open.state = LlmCompactionBreakerState::Open;
+    open.reason = Some(LlmCompactionBreakerReason::ProviderUnavailable);
+    open.opened_at = Some(now);
+    open.consecutive_failures = 3;
+
+    let probe = zen_agent_app::plan_llm_compaction_attempt_for_test(
+        &enabled_policy,
+        &breaker_policy,
+        Some(&open),
+        session_id.clone(),
+        now + Duration::seconds(61),
+    )?;
+    assert_eq!(probe.disposition.as_str(), "probe_half_open");
+    assert_eq!(probe.breaker.state, LlmCompactionBreakerState::HalfOpen);
+
+    let success = breaker_attempt(
+        session_id.clone(),
+        LlmCompactionAttemptState::Succeeded,
+        None,
+    )?;
+    let closed = zen_agent_app::apply_llm_compaction_attempt_for_test(
+        &breaker_policy,
+        &probe.breaker,
+        &success,
+        now + Duration::seconds(62),
+    )?;
+    assert_eq!(closed.state, LlmCompactionBreakerState::Closed);
+    assert_eq!(closed.consecutive_failures, 0);
+
+    let failure = breaker_attempt(
+        session_id,
+        LlmCompactionAttemptState::FellBack,
+        Some(LlmCompactionBreakerReason::ProviderTimeout),
+    )?;
+    let reopened = zen_agent_app::apply_llm_compaction_attempt_for_test(
+        &breaker_policy,
+        &probe.breaker,
+        &failure,
+        now + Duration::seconds(63),
+    )?;
+    assert_eq!(reopened.state, LlmCompactionBreakerState::Open);
+    assert_eq!(
+        reopened.reason,
+        Some(LlmCompactionBreakerReason::ProviderTimeout)
+    );
+    Ok(())
+}
+
+#[test]
+fn llm_compaction_breaker_opens_immediately_for_unsafe_and_cost_failures() -> Result<()> {
+    let session_id = SessionId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    let current = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+    for reason in [
+        LlmCompactionBreakerReason::ProviderAuthFailed,
+        LlmCompactionBreakerReason::ProviderPromptTooLong,
+        LlmCompactionBreakerReason::UnsafeOutput,
+        LlmCompactionBreakerReason::OutputOversize,
+        LlmCompactionBreakerReason::CostOverrun,
+    ] {
+        let attempt = breaker_attempt(
+            session_id.clone(),
+            LlmCompactionAttemptState::FellBack,
+            Some(reason),
+        )?;
+        let opened = zen_agent_app::apply_llm_compaction_attempt_for_test(
+            &LlmCompactionBreakerPolicy::default(),
+            &current,
+            &attempt,
+            now,
+        )?;
+        assert_eq!(opened.state, LlmCompactionBreakerState::Open);
+        assert_eq!(opened.reason, Some(reason));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn llm_compaction_orchestrator_records_stub_success_attempt() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "m3-llm-compaction-orchestrator-success",
+    ))
+    .await?;
+    let session_id = SessionId(Uuid::new_v4());
+    create_session_for_compaction_test(&store, session_id.clone()).await?;
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+    let breaker_policy = LlmCompactionBreakerPolicy::default();
+    let summarizer =
+        zen_agent_app::StubLlmCompactionSummarizer::new("LLM COMPACTION CHECKPOINT\n- ok");
+
+    let output = zen_agent_app::apply_llm_compaction_summary_for_test(
+        &store,
+        &summarizer,
+        zen_agent_app::ApplyLlmCompactionInput {
+            session_id: session_id.clone(),
+            decision_layer: CompressionLayer::Microcompact,
+            checkpoint_id: None,
+            deterministic_summary_text: "MICROCOMPACT CHECKPOINT".to_owned(),
+            summarizer_request: llm_compaction_request(),
+            policy: &policy,
+            breaker_policy: &breaker_policy,
+            provider_label: Some("stub".to_owned()),
+            model_label: Some("stub-llm-compactor".to_owned()),
+            now: OffsetDateTime::now_utc(),
+        },
+    )
+    .await?;
+
+    assert!(output.summary_text.contains("LLM COMPACTION CHECKPOINT"));
+    assert_eq!(output.mode, LlmCompactionMode::LlmAssisted);
+    assert!(output.attempt_id.is_some());
+    let latest = store
+        .get_latest_llm_compaction_attempt(&session_id)
+        .await?
+        .expect("latest attempt");
+    assert_eq!(latest.result_state, LlmCompactionAttemptState::Succeeded);
+    assert_eq!(latest.layer, CompressionLayer::Microcompact);
+    let breaker = store
+        .get_llm_compaction_breaker(&session_id)
+        .await?
+        .expect("breaker");
+    assert_eq!(breaker.state, LlmCompactionBreakerState::Closed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn llm_compaction_orchestrator_falls_back_and_updates_breaker_on_provider_error() -> Result<()>
+{
+    #[derive(Debug)]
+    struct FailingSummarizer;
+
+    #[async_trait]
+    impl zen_agent_app::LlmCompactionSummarizer for FailingSummarizer {
+        async fn summarize(
+            &self,
+            _request: zen_agent_app::CompactionSummarizerRequest,
+        ) -> Result<zen_agent_app::CompactionSummarizerResult> {
+            anyhow::bail!("provider unavailable")
+        }
+    }
+
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "m3-llm-compaction-orchestrator-provider-error",
+    ))
+    .await?;
+    let session_id = SessionId(Uuid::new_v4());
+    create_session_for_compaction_test(&store, session_id.clone()).await?;
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+    let breaker_policy = LlmCompactionBreakerPolicy::default();
+
+    let output = zen_agent_app::apply_llm_compaction_summary_for_test(
+        &store,
+        &FailingSummarizer,
+        zen_agent_app::ApplyLlmCompactionInput {
+            session_id: session_id.clone(),
+            decision_layer: CompressionLayer::Microcompact,
+            checkpoint_id: None,
+            deterministic_summary_text: "MICROCOMPACT CHECKPOINT".to_owned(),
+            summarizer_request: llm_compaction_request(),
+            policy: &policy,
+            breaker_policy: &breaker_policy,
+            provider_label: Some("stub".to_owned()),
+            model_label: Some("stub-llm-compactor".to_owned()),
+            now: OffsetDateTime::now_utc(),
+        },
+    )
+    .await?;
+
+    assert_eq!(output.summary_text, "MICROCOMPACT CHECKPOINT");
+    assert_eq!(output.mode, LlmCompactionMode::Fallback);
+    assert_eq!(
+        output.fallback_reason.as_deref(),
+        Some("provider_unavailable")
+    );
+    let latest = store
+        .get_latest_llm_compaction_attempt(&session_id)
+        .await?
+        .expect("latest attempt");
+    assert_eq!(latest.result_state, LlmCompactionAttemptState::FellBack);
+    assert_eq!(
+        latest.breaker_reason,
+        Some(LlmCompactionBreakerReason::ProviderUnavailable)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn llm_compaction_orchestrator_skips_summarizer_when_breaker_is_open() -> Result<()> {
+    #[derive(Debug)]
+    struct CountingSummarizer<'a>(&'a AtomicUsize);
+
+    #[async_trait]
+    impl zen_agent_app::LlmCompactionSummarizer for CountingSummarizer<'_> {
+        async fn summarize(
+            &self,
+            request: zen_agent_app::CompactionSummarizerRequest,
+        ) -> Result<zen_agent_app::CompactionSummarizerResult> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            zen_agent_app::stub_llm_compaction_summary_for_test(
+                &request,
+                "LLM COMPACTION CHECKPOINT",
+            )
+        }
+    }
+
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "m3-llm-compaction-orchestrator-open",
+    ))
+    .await?;
+    let session_id = SessionId(Uuid::new_v4());
+    create_session_for_compaction_test(&store, session_id.clone()).await?;
+    let now = OffsetDateTime::now_utc();
+    store
+        .upsert_llm_compaction_breaker(LlmCompactionBreakerRecord {
+            session_id: session_id.clone(),
+            state: LlmCompactionBreakerState::Open,
+            reason: Some(LlmCompactionBreakerReason::ProviderUnavailable),
+            consecutive_failures: 3,
+            opened_at: Some(now),
+            half_open_probe_started_at: None,
+            latest_attempt_id: None,
+            updated_at: now,
+        })
+        .await?;
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+    let breaker_policy = LlmCompactionBreakerPolicy::default();
+    let calls = AtomicUsize::new(0);
+
+    let output = zen_agent_app::apply_llm_compaction_summary_for_test(
+        &store,
+        &CountingSummarizer(&calls),
+        zen_agent_app::ApplyLlmCompactionInput {
+            session_id: session_id.clone(),
+            decision_layer: CompressionLayer::Microcompact,
+            checkpoint_id: None,
+            deterministic_summary_text: "MICROCOMPACT CHECKPOINT".to_owned(),
+            summarizer_request: llm_compaction_request(),
+            policy: &policy,
+            breaker_policy: &breaker_policy,
+            provider_label: Some("stub".to_owned()),
+            model_label: Some("stub-llm-compactor".to_owned()),
+            now,
+        },
+    )
+    .await?;
+
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(output.summary_text, "MICROCOMPACT CHECKPOINT");
+    assert_eq!(output.fallback_reason.as_deref(), Some("breaker_open"));
+    assert!(store
+        .get_latest_llm_compaction_attempt(&session_id)
+        .await?
+        .is_none());
+    Ok(())
 }
 
 #[derive(Debug, Clone, Default)]
@@ -195,6 +723,109 @@ async fn context_service_reuses_projection_and_preserves_recovery_metadata() -> 
         .session_prompt_context
         .through_sequence_no
         .is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn default_llm_compaction_policy_does_not_change_prompt_compression_path() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .await?;
+    }
+
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
+        .await?;
+
+    let system = captured.first().expect("system message").content.as_str();
+    assert!(system.contains("COMPRESSED CONTEXT"));
+    assert!(!system.contains("LLM COMPACTION CHECKPOINT"));
+    assert!(!system.contains("provider=stub"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn enabled_llm_compaction_uses_stub_summary_for_prompt_checkpoint() -> Result<()> {
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+    let service = zen_agent_app::build_memory_aware_test_service()
+        .await?
+        .with_llm_compaction_policy_for_test(policy);
+    let started = service.start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .await?;
+    }
+
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
+        .await?;
+
+    let system = captured.first().expect("system message").content.as_str();
+    assert!(system.contains("LLM COMPACTION CHECKPOINT"));
+    let diagnostics = service
+        .inspect_session(started.session_id.clone(), 0, 20)
+        .await?;
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_state.as_deref(),
+        Some("succeeded")
+    );
+    assert_eq!(
+        diagnostics.llm_compaction_breaker_state.as_deref(),
+        Some("closed")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn enabled_llm_compaction_uses_stub_summary_for_reactive_retry() -> Result<()> {
+    let db_url = temp_sqlite_database_url("m3-reactive-retry-llm-compaction");
+    let model = PromptTooLongThenSuccessChatModel::default();
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+            &db_url,
+            unique_workspace("m3-reactive-retry-llm-compaction")?,
+            model.clone(),
+        )
+        .await?
+        .with_llm_compaction_policy_for_test(policy);
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(started.session_id.clone(), "trigger retry".to_owned())
+        .await?;
+
+    let requests = model.requests();
+    assert_eq!(requests.len(), 2);
+    let retry_system = requests[1]
+        .messages
+        .first()
+        .expect("retry system message")
+        .content
+        .as_str();
+    assert!(retry_system.contains("LLM COMPACTION CHECKPOINT"));
+    assert!(retry_system.contains("reactive_retry_compaction"));
+    let diagnostics = service
+        .inspect_session(started.session_id.clone(), 0, 20)
+        .await?;
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_layer.as_deref(),
+        Some("reactive_retry_compaction")
+    );
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_state.as_deref(),
+        Some("succeeded")
+    );
     Ok(())
 }
 
@@ -677,6 +1308,116 @@ fn temp_sqlite_database_url(name: &str) -> String {
 fn sqlite_url_from_path(path: PathBuf) -> String {
     let normalized = path.to_string_lossy().replace('\\', "/");
     format!("sqlite://{normalized}")
+}
+
+fn breaker_attempt(
+    session_id: SessionId,
+    result_state: LlmCompactionAttemptState,
+    breaker_reason: Option<LlmCompactionBreakerReason>,
+) -> Result<LlmCompactionAttemptRecord> {
+    LlmCompactionAttemptRecord::new(
+        session_id,
+        CompressionLayer::Microcompact,
+        if result_state == LlmCompactionAttemptState::Succeeded {
+            LlmCompactionMode::LlmAssisted
+        } else {
+            LlmCompactionMode::Fallback
+        },
+        Some("stub".to_owned()),
+        Some("stub-model".to_owned()),
+        1000,
+        100,
+        result_state,
+        breaker_reason.map(|reason| reason.as_str().to_owned()),
+        None,
+        breaker_reason,
+        None,
+        None,
+    )
+}
+
+fn summarizer_request_for_test() -> zen_agent_app::CompactionSummarizerRequest {
+    zen_agent_app::CompactionSummarizerRequest {
+        layer: zen_agent_domain::CompressionLayer::Microcompact,
+        source_sequence_start: 2,
+        source_sequence_end: 8,
+        source_summaries: vec![
+            "tool native.echo produced repeated diagnostic noise".to_owned(),
+            "operator decision: keep bounded facts".to_owned(),
+        ],
+        retention_policy: "retain_tool_outcomes_and_compaction_evidence".to_owned(),
+        dropped_policy: "drop_repeated_tool_noise".to_owned(),
+        max_input_units: 4096,
+        max_output_units: 1024,
+        provider_label: Some("stub".to_owned()),
+        model_label: Some("stub-llm-compactor".to_owned()),
+    }
+}
+
+fn llm_compaction_request() -> zen_agent_app::CompactionSummarizerRequest {
+    summarizer_request_for_test()
+}
+
+async fn create_session_for_compaction_test(
+    store: &SqliteRuntimeStateStore,
+    session_id: SessionId,
+) -> Result<()> {
+    let now = OffsetDateTime::now_utc();
+    store
+        .create_session(SessionRecord {
+            session_id,
+            workspace_id: "workspace-test".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default)]
+struct PromptTooLongThenSuccessChatModel {
+    calls: Arc<AtomicUsize>,
+    requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
+}
+
+impl PromptTooLongThenSuccessChatModel {
+    fn requests(&self) -> Vec<ChatCompletionRequest> {
+        self.requests
+            .lock()
+            .expect("test model requests mutex poisoned")
+            .clone()
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for PromptTooLongThenSuccessChatModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        self.requests
+            .lock()
+            .expect("test model requests mutex poisoned")
+            .push(request);
+        let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
+        if call_index == 0 {
+            return Err(NormalizedProviderError::prompt_too_long(
+                "maximum context length exceeded",
+            )
+            .into());
+        }
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("retry succeeded"),
+            },
+        })
+    }
+
+    fn provider_label(&self) -> String {
+        "stub".to_owned()
+    }
+
+    fn model_label(&self) -> String {
+        "stub-retry-model".to_owned()
+    }
 }
 
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {

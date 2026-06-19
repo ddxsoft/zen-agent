@@ -1,0 +1,99 @@
+use async_trait::async_trait;
+use uuid::Uuid;
+use zen_agent_domain::{
+    ModelToolCall, RuntimeEventKind, SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState,
+    TaskRecord,
+};
+
+use crate::{
+    app::{
+        core_types::{
+            ExecuteToolCallInput, RegisteredToolCallAppOutcome, ToolCallExecutionOutcome,
+        },
+        services::model_tool_call::ModelToolCallRuntimePort,
+    },
+    session::workflow::prompt_execution::PromptExecutionWorkflow,
+};
+
+use super::RuntimeArchitecture;
+
+#[async_trait]
+impl ModelToolCallRuntimePort for RuntimeArchitecture {
+    async fn fail_model_tool_calls_task(
+        &self,
+        executing_task: TaskRecord,
+        reason: &'static str,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) {
+        let _ = self
+            .transition_task_record_with_runtime_effects(
+                executing_task,
+                TaskLifecycleState::Failed,
+                reason,
+                task_events,
+            )
+            .await;
+    }
+
+    async fn record_model_tool_calls_completed(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(
+            &session.session_id,
+            next_sequence_no,
+            RuntimeEventKind::ModelCallCompleted,
+            serde_json::to_string(&PromptExecutionWorkflow::model_call_completed_payload(
+                executing_task.task_id.0.to_string(),
+                "TOOL_CALLS",
+                0,
+            ))?,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn execute_model_requested_tool_call(
+        &self,
+        session: SessionRecord,
+        executing_task: TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+        tool_call: ModelToolCall,
+        next_sequence_no: i64,
+    ) -> anyhow::Result<RegisteredToolCallAppOutcome> {
+        let mut outcome = match self
+            .execute_tool_runtime_call(ExecuteToolCallInput {
+                session: session.clone(),
+                task: executing_task,
+                tool_call,
+                sequence_start: next_sequence_no,
+                completion_mode: "model_turn_loop".to_owned(),
+            })
+            .await?
+        {
+            ToolCallExecutionOutcome::Completed(outcome) => outcome,
+            ToolCallExecutionOutcome::Failed(failure) => {
+                return self.apply_model_tool_failure(failure).await;
+            }
+        };
+        if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {
+            self.apply_pending_model_tool_transitions(executed).await?;
+            self.compact_executed_tool_outcome_for_replay(&session, executed)
+                .await?;
+            self.apply_recommended_tool_transition_for_model(&session.session_id, executed)
+                .await?;
+        }
+        match &outcome {
+            RegisteredToolCallAppOutcome::Executed(executed) => {
+                *task_events = self.list_task_event_records(&executed.task.task_id).await?;
+            }
+            RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
+                let task_id = TaskId(Uuid::parse_str(&approval.task_id)?);
+                *task_events = self.list_task_event_records(&task_id).await?;
+            }
+        }
+        Ok(outcome)
+    }
+}

@@ -74,6 +74,8 @@ fn assert_runtime_event_domain_smoke() {
         pressure_source: "heuristic".to_owned(),
         calibration_source: "none".to_owned(),
         degraded_reason: None,
+        memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
     };
     let tool_requested = ToolCallRequestedPayload {
         tool_call_id: "call-1".to_owned(),
@@ -186,6 +188,8 @@ fn context_pressure_payload_carries_non_placeholder_accounting() {
         pressure_source: "estimate_provider_metadata".to_owned(),
         calibration_source: "none".to_owned(),
         degraded_reason: None,
+        memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
     };
 
     assert_eq!(payload.pressure_state, "WARN");

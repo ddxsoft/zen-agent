@@ -1,128 +1,24 @@
 use anyhow::Result;
-use zen_agent_ports::{
-    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
-};
 
 use crate::{
-    autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
-    autonomy::snapshot::{
-        AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
-        DelegationScopeSnapshot,
+    app::services::autonomy::AutonomyService,
+    autonomy::{
+        api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
+        snapshot::{
+            AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
+            DelegationScopeSnapshot,
+        },
     },
-    session_runtime::SessionRuntimeAppService,
 };
 
 #[derive(Clone, Copy)]
-pub struct AutonomyAppService<
-    'a,
-    S,
-    E,
-    T,
-    TE,
-    TC,
-    AR,
-    BJ,
-    N,
-    P,
-    R,
-    X,
-    M,
-    Y,
-    Z,
-    Q,
-    K,
-    H,
-    I,
-    J,
-    L,
-    G,
-    U,
-> {
-    runtime: &'a SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >,
+pub struct AutonomyAppService<'a> {
+    service: &'a AutonomyService,
 }
 
-impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    AutonomyAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    pub fn new(
-        runtime: &'a SessionRuntimeAppService<
-            S,
-            E,
-            T,
-            TE,
-            TC,
-            AR,
-            BJ,
-            N,
-            P,
-            R,
-            X,
-            M,
-            Y,
-            Z,
-            Q,
-            K,
-            H,
-            I,
-            J,
-            L,
-            G,
-            U,
-        >,
-    ) -> Self {
-        Self { runtime }
+impl<'a> AutonomyAppService<'a> {
+    pub(crate) fn new(service: &'a AutonomyService) -> Self {
+        Self { service }
     }
 
     pub async fn set_workspace_autonomy_level(
@@ -130,7 +26,7 @@ where
         workspace_id: &str,
         level: &str,
     ) -> Result<AutonomyLevelSnapshot> {
-        self.runtime
+        self.service
             .set_workspace_autonomy_level(workspace_id, level)
             .await
     }
@@ -139,7 +35,7 @@ where
         &self,
         workspace_id: &str,
     ) -> Result<AutonomyLevelSnapshot> {
-        self.runtime
+        self.service
             .get_workspace_autonomy_level(workspace_id)
             .await
     }
@@ -148,7 +44,7 @@ where
         &self,
         request: GrantDelegationScopeRequest,
     ) -> Result<DelegationScopeSnapshot> {
-        self.runtime.grant_delegation_scope(request).await
+        self.service.grant_delegation_scope(request).await
     }
 
     pub async fn revoke_delegation_scope(
@@ -156,7 +52,7 @@ where
         delegation_scope_id: &str,
         revoke_reason: String,
     ) -> Result<Option<DelegationScopeSnapshot>> {
-        self.runtime
+        self.service
             .revoke_delegation_scope(delegation_scope_id, revoke_reason)
             .await
     }
@@ -167,7 +63,7 @@ where
         state: Option<String>,
         limit: usize,
     ) -> Result<Vec<DelegationScopeSnapshot>> {
-        self.runtime
+        self.service
             .list_delegation_scopes(workspace_id, state, limit)
             .await
     }
@@ -176,7 +72,7 @@ where
         &self,
         request: AutonomyDecisionRequest,
     ) -> Result<AutonomyDecisionSnapshot> {
-        self.runtime.decide_autonomy(request).await
+        self.service.decide_autonomy(request).await
     }
 
     pub async fn list_autonomy_audit_events(
@@ -184,42 +80,8 @@ where
         workspace_id: &str,
         limit: usize,
     ) -> Result<Vec<AutonomyAuditEventSnapshot>> {
-        self.runtime
+        self.service
             .list_autonomy_audit_events(workspace_id, limit)
             .await
-    }
-}
-
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    pub fn autonomy(
-        &self,
-    ) -> AutonomyAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
-        AutonomyAppService::new(self)
     }
 }

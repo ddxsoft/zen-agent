@@ -1678,6 +1678,49 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS llm_compaction_breakers (
+            session_id TEXT PRIMARY KEY NOT NULL,
+            state TEXT NOT NULL,
+            reason TEXT,
+            consecutive_failures INTEGER NOT NULL DEFAULT 0,
+            opened_at TEXT,
+            half_open_probe_started_at TEXT,
+            latest_attempt_id TEXT,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS llm_compaction_attempts (
+            attempt_id TEXT PRIMARY KEY NOT NULL,
+            session_id TEXT NOT NULL,
+            checkpoint_id TEXT,
+            layer TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            provider_label TEXT,
+            model_label TEXT,
+            input_units INTEGER NOT NULL,
+            output_units INTEGER NOT NULL,
+            result_state TEXT NOT NULL,
+            fallback_reason TEXT,
+            validation_failure TEXT,
+            breaker_reason TEXT,
+            cost_micros INTEGER,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
     ensure_column(
         pool,
         "session_context_projections",
@@ -2008,6 +2051,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_compaction_checkpoints_session_created
         ON compaction_checkpoints(session_id, created_at DESC, checkpoint_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_llm_compaction_attempts_session_created
+        ON llm_compaction_attempts(session_id, created_at DESC, attempt_id DESC);
         "#,
     )
     .execute(pool)

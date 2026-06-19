@@ -1,121 +1,132 @@
 use anyhow::{anyhow, Result};
+use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_domain::{
-    DelegatedTaskPlanId, DelegatedTaskPlanRecord, TaskGraphEdge, TaskGraphEdgeId,
-    TaskGraphPropagationPolicy, TaskId, TaskLifecycleState, TaskRecord, TaskRelationshipKind,
-};
-use zen_agent_ports::{
-    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort,
-    TaskGraphStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
-};
+use zen_agent_domain::{TaskGraphPropagationPolicy, TaskId, TaskLifecycleState};
+use zen_agent_ports::{TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStorePort};
 
 use crate::{
-    session_runtime::SessionRuntimeAppService,
+    app::core_types::{ApprovalResponseResolution, ApprovalResponseResolutionInput},
     task::{
         api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult},
+        graph_service::TaskGraphService,
         snapshot::{
             ApprovalRequestSnapshot, BackgroundJobSnapshot, DelegatedTaskPlanSnapshot,
             RememberedApprovalDecisionSnapshot, StaticTaskGraphSnapshot, TaskDiagnosticsSnapshot,
             TaskEventDeltaSnapshot, TaskGraphDiagnosticsSnapshot,
             TaskGraphResumeProjectionSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
         },
-        workflow::graph::{
-            build_delegated_scope_from_parent,
-            build_parent_resume_projection_from_graph_diagnostics,
-            build_static_task_graph_edge_for_test, build_static_task_graph_snapshot,
-            build_task_graph_diagnostics_snapshot, DelegatedTaskPlanInput,
-        },
     },
 };
 
-#[derive(Clone, Copy)]
-pub struct TaskAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-{
-    runtime: &'a SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >,
+#[async_trait]
+pub(crate) trait ApprovedToolContinuationRunner: Sync {
+    async fn continue_approved_tool_response(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<ApprovalResponseResult>;
 }
 
-impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    TaskAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+#[async_trait]
+pub(crate) trait TaskTerminalObserver: Sync {
+    async fn observe_terminal_approval_task(
+        &self,
+        task: zen_agent_domain::TaskRecord,
+    ) -> Result<()>;
+}
+
+#[async_trait]
+pub(crate) trait TaskAppRuntimePort: Sync {
+    async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>>;
+
+    async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>>;
+
+    async fn list_session_tasks(&self, session_id: String) -> Result<Vec<TaskRuntimeSnapshot>>;
+
+    async fn list_task_events(&self, task_id: String) -> Result<Vec<TaskEventDeltaSnapshot>>;
+
+    async fn list_task_events_after(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+    ) -> Result<Vec<TaskEventDeltaSnapshot>>;
+
+    async fn inspect_task(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<TaskDiagnosticsSnapshot>;
+
+    async fn list_task_tool_calls(&self, task_id: String) -> Result<Vec<ToolCallSnapshot>>;
+
+    async fn get_background_job(
+        &self,
+        background_job_id: String,
+    ) -> Result<Option<BackgroundJobSnapshot>>;
+
+    async fn list_task_background_jobs(
+        &self,
+        task_id: String,
+    ) -> Result<Vec<BackgroundJobSnapshot>>;
+
+    async fn run_due_background_jobs_once(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<SchedulerTickResult>;
+
+    async fn get_approval_request(
+        &self,
+        approval_request_id: String,
+    ) -> Result<Option<ApprovalRequestSnapshot>>;
+
+    async fn remember_approval_decision_for_test(
+        &self,
+        pattern_key: String,
+        note: String,
+    ) -> Result<()>;
+
+    async fn list_remembered_approvals(&self) -> Result<Vec<RememberedApprovalDecisionSnapshot>>;
+
+    async fn revoke_remembered_approval(&self, remembered_approval_id: String) -> Result<bool>;
+
+    async fn cancel_task(&self, task_id: String, note: String) -> Result<TaskRuntimeSnapshot>;
+
+    async fn resolve_approval_response(
+        &self,
+        input: ApprovalResponseResolutionInput,
+    ) -> Result<ApprovalResponseResolution>;
+
+    async fn complete_resolved_approval_without_tool_continuation(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<zen_agent_domain::TaskRecord>;
+}
+
+#[derive(Clone, Copy)]
+pub struct TaskAppService<'a, T> {
+    runtime: &'a dyn TaskAppRuntimePort,
+    task_store: &'a T,
+    approved_tool_continuation_runner: &'a dyn ApprovedToolContinuationRunner,
+    terminal_observer: &'a dyn TaskTerminalObserver,
+}
+
+impl<'a, T> TaskAppService<'a, T>
 where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
     T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
 {
-    pub fn new(
-        runtime: &'a SessionRuntimeAppService<
-            S,
-            E,
-            T,
-            TE,
-            TC,
-            AR,
-            BJ,
-            N,
-            P,
-            R,
-            X,
-            M,
-            Y,
-            Z,
-            Q,
-            K,
-            H,
-            I,
-            J,
-            L,
-            G,
-            U,
-        >,
+    pub(crate) fn new(
+        runtime: &'a dyn TaskAppRuntimePort,
+        task_store: &'a T,
+        approved_tool_continuation_runner: &'a dyn ApprovedToolContinuationRunner,
+        terminal_observer: &'a dyn TaskTerminalObserver,
     ) -> Self {
-        Self { runtime }
+        Self {
+            runtime,
+            task_store,
+            approved_tool_continuation_runner,
+            terminal_observer,
+        }
     }
 
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
@@ -219,9 +230,13 @@ where
         decision: String,
         note: String,
     ) -> Result<ApprovalResponseResult> {
-        self.runtime
-            .respond_approval(approval_request_id, decision, note)
-            .await
+        self.respond_approval_with_options(
+            approval_request_id,
+            decision,
+            note,
+            RespondApprovalOptions::default(),
+        )
+        .await
     }
 
     pub async fn respond_approval_with_options(
@@ -231,122 +246,94 @@ where
         note: String,
         options: RespondApprovalOptions,
     ) -> Result<ApprovalResponseResult> {
-        self.runtime
-            .respond_approval_with_options(approval_request_id, decision, note, options)
-            .await
+        let resolution = self
+            .runtime
+            .resolve_approval_response(ApprovalResponseResolutionInput {
+                approval_request_id,
+                decision,
+                note,
+                remember_for_profile: options.remember_for_profile,
+            })
+            .await?;
+
+        if resolution.approval_state == "APPROVED" && resolution.policy_tool_action.is_some() {
+            return self
+                .approved_tool_continuation_runner
+                .continue_approved_tool_response(resolution)
+                .await;
+        }
+
+        let task = self
+            .runtime
+            .complete_resolved_approval_without_tool_continuation(resolution.clone())
+            .await?;
+        if is_terminal_task_state(&task.lifecycle_state) {
+            self.terminal_observer
+                .observe_terminal_approval_task(task.clone())
+                .await?;
+        }
+
+        Ok(approval_response_result(&resolution, &task))
     }
 }
 
-impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    TaskAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+fn approval_response_result(
+    resolution: &ApprovalResponseResolution,
+    task: &zen_agent_domain::TaskRecord,
+) -> ApprovalResponseResult {
+    ApprovalResponseResult {
+        approval_request_id: resolution.approval_request_id.clone(),
+        approval_state: resolution.approval_state.clone(),
+        task_id: task.task_id.0.to_string(),
+        task_lifecycle_state: task.lifecycle_state.as_str().to_owned(),
+    }
+}
+
+pub(crate) fn is_terminal_task_state(state: &TaskLifecycleState) -> bool {
+    matches!(
+        state,
+        TaskLifecycleState::Completed | TaskLifecycleState::Failed | TaskLifecycleState::Canceled
+    )
+}
+
+impl<'a, T> TaskAppService<'a, T>
 where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
     T: TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
 {
     pub async fn inspect_static_task_graph(
         &self,
         task_id: String,
     ) -> Result<StaticTaskGraphSnapshot> {
-        let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let task_store = self.runtime.task_store_ref();
-        let inspected = task_store
-            .get_task(&task_id)
-            .await?
-            .ok_or_else(|| anyhow!("task not found: {}", task_id.0))?;
-        let incoming_edge = task_store.get_task_graph_edge_by_child(&task_id).await?;
-        let child_edges = task_store.list_child_task_graph_edges(&task_id).await?;
-        let mut child_pairs = Vec::new();
-        for edge in child_edges {
-            if let Some(child) = task_store.get_task(&edge.child_task_id).await? {
-                child_pairs.push((edge, child));
-            }
-        }
-        build_static_task_graph_snapshot(&inspected, incoming_edge.as_ref(), child_pairs)
+        TaskGraphService::new(self.task_store)
+            .inspect_static_task_graph(task_id)
+            .await
     }
 
     pub async fn inspect_task_graph_diagnostics(
         &self,
         task_id: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
-        let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let task_store = self.runtime.task_store_ref();
-        let inspected = task_store
-            .get_task(&task_id)
-            .await?
-            .ok_or_else(|| anyhow!("task not found: {}", task_id.0))?;
-        let incoming_edge = task_store.get_task_graph_edge_by_child(&task_id).await?;
-        let child_edges = task_store.list_child_task_graph_edges(&task_id).await?;
-        let mut child_pairs = Vec::new();
-        for edge in child_edges {
-            if let Some(child) = task_store.get_task(&edge.child_task_id).await? {
-                child_pairs.push((edge, child));
-            }
-        }
-        build_task_graph_diagnostics_snapshot(&inspected, incoming_edge.as_ref(), child_pairs)
+        TaskGraphService::new(self.task_store)
+            .inspect_task_graph_diagnostics(task_id)
+            .await
     }
 
     pub async fn list_task_graph_diagnostics(
         &self,
         limit: usize,
     ) -> Result<Vec<TaskGraphDiagnosticsSnapshot>> {
-        let task_store = self.runtime.task_store_ref();
-        let mut snapshots = Vec::new();
-        for task in task_store.list_tasks().await? {
-            if limit > 0 && snapshots.len() >= limit {
-                break;
-            }
-            let incoming_edge = task_store
-                .get_task_graph_edge_by_child(&task.task_id)
-                .await?;
-            let child_edges = task_store
-                .list_child_task_graph_edges(&task.task_id)
-                .await?;
-            if incoming_edge.is_none() && child_edges.is_empty() {
-                continue;
-            }
-            let mut child_pairs = Vec::new();
-            for edge in child_edges {
-                if let Some(child) = task_store.get_task(&edge.child_task_id).await? {
-                    child_pairs.push((edge, child));
-                }
-            }
-            snapshots.push(build_task_graph_diagnostics_snapshot(
-                &task,
-                incoming_edge.as_ref(),
-                child_pairs,
-            )?);
-        }
-        Ok(snapshots)
+        TaskGraphService::new(self.task_store)
+            .list_task_graph_diagnostics(limit)
+            .await
     }
 
     pub async fn build_parent_resume_projection_from_graph(
         &self,
         parent_task_id: String,
     ) -> Result<TaskGraphResumeProjectionSnapshot> {
-        let diagnostics = self.inspect_task_graph_diagnostics(parent_task_id).await?;
-        Ok(build_parent_resume_projection_from_graph_diagnostics(
-            &diagnostics,
-        ))
+        TaskGraphService::new(self.task_store)
+            .build_parent_resume_projection_from_graph(parent_task_id)
+            .await
     }
 
     pub async fn resume_parent_from_task_graph_for_test(
@@ -354,10 +341,8 @@ where
         parent_task_id: String,
         operator_reason: String,
     ) -> Result<TaskGraphResumeProjectionSnapshot> {
-        if operator_reason.trim().is_empty() {
-            return Err(anyhow!("operator reason is required"));
-        }
-        self.build_parent_resume_projection_from_graph(parent_task_id)
+        TaskGraphService::new(self.task_store)
+            .resume_parent_from_task_graph_for_test(parent_task_id, operator_reason)
             .await
     }
 
@@ -367,26 +352,9 @@ where
         child_task_id: String,
         operator_reason: String,
     ) -> Result<()> {
-        let parent_task_id = TaskId(Uuid::parse_str(&parent_task_id)?);
-        let child_task_id = TaskId(Uuid::parse_str(&child_task_id)?);
-        let task_store = self.runtime.task_store_ref();
-        let parent = task_store
-            .get_task(&parent_task_id)
-            .await?
-            .ok_or_else(|| anyhow!("parent task not found: {}", parent_task_id.0))?;
-        let child = task_store
-            .get_task(&child_task_id)
-            .await?
-            .ok_or_else(|| anyhow!("child task not found: {}", child_task_id.0))?;
-        let edge = build_static_task_graph_edge_for_test(
-            TaskGraphEdgeId(Uuid::new_v4()),
-            &parent,
-            &child,
-            operator_reason,
-            OffsetDateTime::now_utc(),
-        )?;
-        task_store.upsert_task_graph_edge(edge).await?;
-        Ok(())
+        TaskGraphService::new(self.task_store)
+            .record_static_task_graph_edge_for_test(parent_task_id, child_task_id, operator_reason)
+            .await
     }
 
     pub async fn record_task_graph_edge_with_policy_for_test(
@@ -396,27 +364,14 @@ where
         operator_reason: String,
         propagation_policy: TaskGraphPropagationPolicy,
     ) -> Result<()> {
-        let parent_task_id = TaskId(Uuid::parse_str(&parent_task_id)?);
-        let child_task_id = TaskId(Uuid::parse_str(&child_task_id)?);
-        let task_store = self.runtime.task_store_ref();
-        let parent = task_store
-            .get_task(&parent_task_id)
-            .await?
-            .ok_or_else(|| anyhow!("parent task not found: {}", parent_task_id.0))?;
-        let child = task_store
-            .get_task(&child_task_id)
-            .await?
-            .ok_or_else(|| anyhow!("child task not found: {}", child_task_id.0))?;
-        let mut edge = build_static_task_graph_edge_for_test(
-            TaskGraphEdgeId(Uuid::new_v4()),
-            &parent,
-            &child,
-            operator_reason,
-            OffsetDateTime::now_utc(),
-        )?;
-        edge.propagation_policy = propagation_policy;
-        task_store.upsert_task_graph_edge(edge).await?;
-        Ok(())
+        TaskGraphService::new(self.task_store)
+            .record_task_graph_edge_with_policy_for_test(
+                parent_task_id,
+                child_task_id,
+                operator_reason,
+                propagation_policy,
+            )
+            .await
     }
 
     pub async fn cancel_child_task_for_test(
@@ -425,7 +380,7 @@ where
         note: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
         let parsed_child_task_id = TaskId(Uuid::parse_str(&child_task_id)?);
-        let task_store = self.runtime.task_store_ref();
+        let task_store = self.task_store;
         let incoming_edge = task_store
             .get_task_graph_edge_by_child(&parsed_child_task_id)
             .await?
@@ -441,7 +396,7 @@ where
         note: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
         let root_task_id = TaskId(Uuid::parse_str(&root_task_id)?);
-        let task_store = self.runtime.task_store_ref();
+        let task_store = self.task_store;
         let child_edges = task_store
             .list_child_task_graph_edges(&root_task_id)
             .await?;
@@ -473,28 +428,9 @@ where
         task_id: String,
         lifecycle_state: TaskLifecycleState,
     ) -> Result<TaskRuntimeSnapshot> {
-        let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let task_store = self.runtime.task_store_ref();
-        let mut task = task_store
-            .get_task(&task_id)
-            .await?
-            .ok_or_else(|| anyhow!("task not found: {}", task_id.0))?;
-        task.lifecycle_state = lifecycle_state;
-        task.updated_at = OffsetDateTime::now_utc();
-        let task = task_store.update_task(task).await?;
-        Ok(TaskRuntimeSnapshot {
-            task_id: task.task_id.0.to_string(),
-            session_id: task.session_id.0.to_string(),
-            lifecycle_state: task.lifecycle_state.as_str().to_owned(),
-            workspace_id: task.workspace_id,
-            input_text: task.input_text,
-            task_event_count: 0,
-            last_event_type: None,
-            latest_approval_request_id: None,
-            latest_approval_request_state: None,
-            latest_background_job_id: None,
-            latest_background_job_state: None,
-        })
+        TaskGraphService::new(self.task_store)
+            .set_task_lifecycle_for_test(task_id, lifecycle_state)
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -508,36 +444,17 @@ where
         requested_approval_posture: String,
         operator_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
-        let parent_task_id = TaskId(Uuid::parse_str(&parent_task_id)?);
-        let task_store = self.runtime.task_store_ref();
-        let parent = task_store
-            .get_task(&parent_task_id)
-            .await?
-            .ok_or_else(|| anyhow!("parent task not found: {}", parent_task_id.0))?;
-        let scope = build_delegated_scope_from_parent(
-            &parent,
-            DelegatedTaskPlanInput {
+        TaskGraphService::new(self.task_store)
+            .create_delegated_task_plan_for_test(
+                parent_task_id,
                 goal,
                 requested_toolsets,
                 requested_sandbox_capabilities,
                 requested_budget_cap_units,
                 requested_approval_posture,
                 operator_reason,
-            },
-            &["core".to_owned()],
-            &["workspace_read".to_owned()],
-            3,
-            "parent_or_stricter",
-        )?;
-        let plan = DelegatedTaskPlanRecord::new_draft(
-            DelegatedTaskPlanId(Uuid::new_v4()),
-            parent.task_id,
-            scope,
-            TaskGraphPropagationPolicy::NoAutoCancel,
-            OffsetDateTime::now_utc(),
-        )?;
-        let plan = task_store.upsert_delegated_task_plan(plan).await?;
-        Ok(delegated_plan_snapshot(&plan))
+            )
+            .await
     }
 
     pub async fn reject_delegated_task_plan_for_test(
@@ -545,15 +462,9 @@ where
         plan_id: String,
         review_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
-        let plan_id = DelegatedTaskPlanId(Uuid::parse_str(&plan_id)?);
-        let task_store = self.runtime.task_store_ref();
-        let mut plan = task_store
-            .get_delegated_task_plan(&plan_id)
-            .await?
-            .ok_or_else(|| anyhow!("delegated task plan not found: {}", plan_id.0))?;
-        plan.reject(review_reason, OffsetDateTime::now_utc())?;
-        let plan = task_store.upsert_delegated_task_plan(plan).await?;
-        Ok(delegated_plan_snapshot(&plan))
+        TaskGraphService::new(self.task_store)
+            .reject_delegated_task_plan_for_test(plan_id, review_reason)
+            .await
     }
 
     pub async fn approve_delegated_task_plan_for_test(
@@ -561,87 +472,8 @@ where
         plan_id: String,
         review_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
-        let plan_id = DelegatedTaskPlanId(Uuid::parse_str(&plan_id)?);
-        let task_store = self.runtime.task_store_ref();
-        let mut plan = task_store
-            .get_delegated_task_plan(&plan_id)
-            .await?
-            .ok_or_else(|| anyhow!("delegated task plan not found: {}", plan_id.0))?;
-        let parent = task_store
-            .get_task(&plan.parent_task_id)
-            .await?
-            .ok_or_else(|| anyhow!("parent task not found: {}", plan.parent_task_id.0))?;
-        let now = OffsetDateTime::now_utc();
-        let child = task_store
-            .create_task(TaskRecord {
-                task_id: TaskId(Uuid::new_v4()),
-                session_id: plan.scope.session_id.clone(),
-                workspace_id: parent.workspace_id,
-                input_text: plan.scope.goal.clone(),
-                lifecycle_state: TaskLifecycleState::Queued,
-                created_at: now,
-                updated_at: now,
-            })
-            .await?;
-        plan.approve(child.task_id.clone(), review_reason, now)?;
-        let plan = task_store.upsert_delegated_task_plan(plan).await?;
-        let edge = TaskGraphEdge::new(
-            TaskGraphEdgeId(Uuid::new_v4()),
-            plan.parent_task_id.clone(),
-            child.task_id,
-            TaskRelationshipKind::DelegatedSubtask,
-            plan.propagation_policy,
-            plan.scope.clone(),
-            now,
-        )?;
-        task_store.upsert_task_graph_edge(edge).await?;
-        Ok(delegated_plan_snapshot(&plan))
-    }
-}
-
-fn delegated_plan_snapshot(plan: &DelegatedTaskPlanRecord) -> DelegatedTaskPlanSnapshot {
-    DelegatedTaskPlanSnapshot {
-        plan_id: plan.plan_id.0.to_string(),
-        parent_task_id: plan.parent_task_id.0.to_string(),
-        state: plan.state.as_str().to_owned(),
-        scope: plan.scope.clone(),
-        propagation_policy: plan.propagation_policy.as_str().to_owned(),
-        review_reason: plan.review_reason.clone(),
-        child_task_id: plan.child_task_id.as_ref().map(|id| id.0.to_string()),
-        redaction_marker: plan.scope.redaction_marker.clone(),
-    }
-}
-
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    pub fn task(
-        &self,
-    ) -> TaskAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
-        TaskAppService::new(self)
+        TaskGraphService::new(self.task_store)
+            .approve_delegated_task_plan_for_test(plan_id, review_reason)
+            .await
     }
 }

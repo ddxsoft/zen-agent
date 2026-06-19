@@ -1,0 +1,238 @@
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
+use zen_agent_domain::{ModelMessage, ModelToolCall, SessionRecord, TaskRecord};
+
+use crate::{
+    app::core_types::{
+        PromptExecutionMode, RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
+    },
+    session::api::SubmitPromptResult,
+    task::snapshot::ApprovalRequestSnapshot,
+};
+use zen_agent_domain::TaskEventRecord;
+
+pub(crate) enum LegacyModelToolCallsOutcome {
+    Continue { task: TaskRecord },
+    Complete(SubmitPromptResult),
+}
+
+pub(crate) struct ModelToolCallsOutcomeInput {
+    pub session: SessionRecord,
+    pub executing_task: TaskRecord,
+    pub prompt_mode: PromptExecutionMode,
+    pub tool_calls: Vec<ModelToolCall>,
+}
+
+pub(crate) struct ModelToolCallsExecutionInput {
+    pub session: SessionRecord,
+    pub executing_task: TaskRecord,
+    pub tool_calls: Vec<ModelToolCall>,
+}
+
+pub(crate) enum ModelToolCallsFailFastDecision {
+    Ready,
+    FailTask { reason: &'static str },
+}
+
+pub(crate) struct ModelToolCallOutcomeOrchestrator;
+
+#[async_trait]
+pub(crate) trait ModelToolCallRuntimePort: Sync {
+    async fn fail_model_tool_calls_task(
+        &self,
+        executing_task: TaskRecord,
+        reason: &'static str,
+        task_events: &mut Vec<TaskEventRecord>,
+    );
+
+    async fn record_model_tool_calls_completed(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+    ) -> Result<()>;
+
+    async fn execute_model_requested_tool_call(
+        &self,
+        session: SessionRecord,
+        executing_task: TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+        tool_call: ModelToolCall,
+        next_sequence_no: i64,
+    ) -> Result<RegisteredToolCallAppOutcome>;
+}
+
+pub(crate) struct ModelToolCallOutcomeService;
+
+impl ModelToolCallOutcomeService {
+    pub(crate) async fn handle_model_tool_calls_outcome<R>(
+        runtime: &R,
+        input: ModelToolCallsOutcomeInput,
+        task_events: &mut Vec<TaskEventRecord>,
+        messages: &mut Vec<ModelMessage>,
+        next_sequence_no: &mut i64,
+    ) -> Result<LegacyModelToolCallsOutcome>
+    where
+        R: ModelToolCallRuntimePort + ?Sized,
+    {
+        let ModelToolCallsOutcomeInput {
+            session,
+            executing_task,
+            prompt_mode,
+            tool_calls,
+        } = input;
+        Self::fail_fast_model_tool_calls_outcome(
+            runtime,
+            &session,
+            &executing_task,
+            task_events,
+            next_sequence_no,
+            prompt_mode,
+            &tool_calls,
+        )
+        .await?;
+
+        Self::execute_model_tool_calls_until_blocked(
+            runtime,
+            ModelToolCallsExecutionInput {
+                session,
+                executing_task,
+                tool_calls,
+            },
+            task_events,
+            messages,
+            next_sequence_no,
+        )
+        .await
+    }
+
+    async fn execute_model_tool_calls_until_blocked<R>(
+        runtime: &R,
+        input: ModelToolCallsExecutionInput,
+        task_events: &mut Vec<TaskEventRecord>,
+        messages: &mut Vec<ModelMessage>,
+        next_sequence_no: &mut i64,
+    ) -> Result<LegacyModelToolCallsOutcome>
+    where
+        R: ModelToolCallRuntimePort + ?Sized,
+    {
+        let ModelToolCallsExecutionInput {
+            session,
+            mut executing_task,
+            tool_calls,
+        } = input;
+        messages.push(ModelMessage::assistant_tool_calls(tool_calls.clone()));
+        for tool_call in tool_calls {
+            match runtime
+                .execute_model_requested_tool_call(
+                    session.clone(),
+                    executing_task.clone(),
+                    task_events,
+                    tool_call,
+                    *next_sequence_no,
+                )
+                .await?
+            {
+                RegisteredToolCallAppOutcome::Executed(outcome) => {
+                    ModelToolCallOutcomeOrchestrator::apply_executed_model_tool_call_outcome(
+                        &mut executing_task,
+                        messages,
+                        next_sequence_no,
+                        outcome,
+                    );
+                }
+                RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
+                    return Ok(ModelToolCallOutcomeOrchestrator::complete_waiting_approval(
+                        &session,
+                        *next_sequence_no,
+                        approval,
+                    ));
+                }
+            }
+        }
+        Ok(LegacyModelToolCallsOutcome::Continue {
+            task: executing_task,
+        })
+    }
+
+    async fn fail_fast_model_tool_calls_outcome<R>(
+        runtime: &R,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+        next_sequence_no: &mut i64,
+        prompt_mode: PromptExecutionMode,
+        tool_calls: &[ModelToolCall],
+    ) -> Result<()>
+    where
+        R: ModelToolCallRuntimePort + ?Sized,
+    {
+        match ModelToolCallOutcomeOrchestrator::evaluate_tool_calls_fail_fast(
+            prompt_mode,
+            tool_calls,
+        ) {
+            ModelToolCallsFailFastDecision::Ready => {}
+            ModelToolCallsFailFastDecision::FailTask { reason } => {
+                runtime
+                    .fail_model_tool_calls_task(executing_task.clone(), reason, task_events)
+                    .await;
+                return Err(anyhow!(reason));
+            }
+        }
+        runtime
+            .record_model_tool_calls_completed(session, executing_task, next_sequence_no)
+            .await?;
+        Ok(())
+    }
+}
+
+impl ModelToolCallOutcomeOrchestrator {
+    pub(crate) fn evaluate_tool_calls_fail_fast(
+        prompt_mode: PromptExecutionMode,
+        tool_calls: &[ModelToolCall],
+    ) -> ModelToolCallsFailFastDecision {
+        if prompt_mode == PromptExecutionMode::DraftOnlyNoTools {
+            return ModelToolCallsFailFastDecision::FailTask {
+                reason: "draft resume does not allow model tool calls",
+            };
+        }
+        if tool_calls.is_empty() {
+            return ModelToolCallsFailFastDecision::FailTask {
+                reason: "model returned empty tool call list",
+            };
+        }
+        ModelToolCallsFailFastDecision::Ready
+    }
+
+    pub(crate) fn apply_executed_model_tool_call_outcome(
+        executing_task: &mut TaskRecord,
+        messages: &mut Vec<ModelMessage>,
+        next_sequence_no: &mut i64,
+        outcome: RegisteredToolExecutionOutcome,
+    ) {
+        *next_sequence_no = outcome.next_sequence_no;
+        *executing_task = outcome.task;
+        messages.push(outcome.tool_result_message);
+    }
+
+    pub(crate) fn complete_waiting_approval(
+        session: &SessionRecord,
+        next_sequence_no: i64,
+        approval: ApprovalRequestSnapshot,
+    ) -> LegacyModelToolCallsOutcome {
+        LegacyModelToolCallsOutcome::Complete(SubmitPromptResult {
+            session_id: session.session_id.0.to_string(),
+            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+            workspace_id: session.workspace_id.clone(),
+            assistant_text: String::new(),
+            runtime_event_count: (next_sequence_no + 1) as usize,
+            last_event_type: Some("ApprovalRequired".to_owned()),
+            task_id: approval.task_id,
+            task_lifecycle_state: "WAITING_APPROVAL".to_owned(),
+            approval_request_id: Some(approval.approval_request_id),
+            approval_request_state: Some(approval.approval_state),
+            background_job_id: None,
+            background_job_state: None,
+        })
+    }
+}

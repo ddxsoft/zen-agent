@@ -21,7 +21,7 @@ async fn prompt_sections_redact_raw_secret_like_values() -> Result<()> {
         .await?;
 
     let captured = service
-        .submit_prompt_and_capture_messages(started.session_id, "hello".to_owned())
+        .submit_prompt_and_capture_messages(started.session_id, "redaction".to_owned())
         .await?;
     for value in raw_values {
         assert!(!captured[0].content.contains(value));
@@ -56,12 +56,61 @@ async fn submit_prompt_injects_user_workspace_and_session_memory_into_system_con
         .await?;
 
     let captured = service
-        .submit_prompt_and_capture_messages(started.session_id, "hello".to_owned())
+        .submit_prompt_and_capture_messages(
+            started.session_id,
+            "Use ddxso zen-agent p4-m1 memory context.".to_owned(),
+        )
         .await?;
 
     assert!(captured[0].content.contains("USER MEMORY"));
     assert!(captured[0].content.contains("WORKSPACE MEMORY"));
     assert!(captured[0].content.contains("SESSION MEMORY"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_prompt_selectively_recalls_user_workspace_memory_and_preserves_session_memory(
+) -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .remember_user_memory(
+            "output-preference".to_owned(),
+            "Prefer concise implementation plans with verification commands.".to_owned(),
+        )
+        .await?;
+    service
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "unrelated-travel".to_owned(),
+            "Favorite city is Paris.".to_owned(),
+        )
+        .await?;
+    service
+        .remember_session_memory(
+            started.session_id.clone(),
+            None,
+            "current-thread".to_owned(),
+            "The current session is working on M2 prompt recall.".to_owned(),
+        )
+        .await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(
+            started.session_id,
+            "Please produce concise implementation plans for M2 prompt recall.".to_owned(),
+        )
+        .await?;
+
+    assert!(captured[0]
+        .content
+        .contains("Prefer concise implementation plans"));
+    assert!(captured[0]
+        .content
+        .contains("The current session is working on M2 prompt recall"));
+    assert!(!captured[0].content.contains("Favorite city is Paris"));
+
     Ok(())
 }
 
@@ -90,7 +139,10 @@ async fn context_service_gathers_existing_prompt_inputs_without_regression() -> 
         .await?;
 
     let snapshot = service
-        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "hello")
+        .build_prompt_context_snapshot_for_test(
+            started.session_id.clone(),
+            "Use concise zen-agent v0.8.0-m1 memory context.",
+        )
         .await?;
 
     let system = &snapshot.messages[0].content;
@@ -98,7 +150,7 @@ async fn context_service_gathers_existing_prompt_inputs_without_regression() -> 
     assert!(system.contains("WORKSPACE MEMORY"));
     assert!(system.contains("SESSION MEMORY"));
     assert_eq!(snapshot.memory_recall_state, "ok");
-    assert_eq!(snapshot.memory_recall_note, "used");
+    assert_eq!(snapshot.memory_recall_note, "used_selective");
     Ok(())
 }
 
@@ -119,7 +171,10 @@ async fn submit_prompt_emits_memory_recall_and_context_pressure_trace() -> Resul
         .await?;
 
     service
-        .submit_prompt(started.session_id.clone(), "hello".to_owned())
+        .submit_prompt(
+            started.session_id.clone(),
+            "Use concise zen-agent memory context.".to_owned(),
+        )
         .await?;
     let diagnostics = service.inspect_session(started.session_id, 0, 16).await?;
 
@@ -140,7 +195,7 @@ async fn submit_prompt_emits_memory_recall_and_context_pressure_trace() -> Resul
     assert!(context_event.payload_json.contains("memory_recall_count=2"));
     assert!(context_event
         .payload_json
-        .contains("memory_recall_note=used"));
+        .contains("memory_recall_note=used_selective"));
     Ok(())
 }
 
@@ -164,8 +219,71 @@ async fn memory_recall_empty_context_is_explained_as_skipped() -> Result<()> {
             && event.payload_json.contains("memory_recall=skipped")
             && event
                 .payload_json
-                .contains("memory_recall_note=no_memory_blocks")
+                .contains("memory_recall_note=no_recall_matches")
     }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_prompt_with_unmatched_cross_scope_memory_skips_memory_without_blocking(
+) -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .remember_user_memory(
+            "unrelated-preference".to_owned(),
+            "Always discuss archive naming conventions.".to_owned(),
+        )
+        .await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(
+            started.session_id.clone(),
+            "Explain the current runtime health status.".to_owned(),
+        )
+        .await?;
+
+    assert!(!captured[0]
+        .content
+        .contains("Always discuss archive naming conventions"));
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 16).await?;
+    assert_eq!(diagnostics.memory_recall_state.as_deref(), Some("SKIPPED"));
+    assert_eq!(diagnostics.memory_recall_count, Some(0));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_recall_diagnostics_explain_selected_memory_without_raw_content() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    service
+        .remember_user_memory(
+            "Output preference".to_owned(),
+            "Prefer concise implementation plans token=raw-token".to_owned(),
+        )
+        .await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "Please use concise implementation plans.".to_owned(),
+        )
+        .await?;
+    let diagnostics = service.inspect_session(started.session_id, 0, 32).await?;
+
+    let summary = diagnostics
+        .latest_memory_recall_summary
+        .as_deref()
+        .expect("memory recall summary");
+    assert!(summary.contains("scope=USER"));
+    assert!(summary.contains("reason="));
+    assert!(summary.contains("score="));
+    assert!(summary.contains("terms=concise"));
+    assert!(!summary.contains("Prefer concise implementation plans"));
+    assert!(!summary.contains("raw-token"));
     Ok(())
 }
 
@@ -247,6 +365,48 @@ async fn memory_write_session_lookup_failure_remains_terminal() -> Result<()> {
         .expect_err("missing session should be terminal");
 
     assert!(error.to_string().contains("session not found"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_create_redacts_secret_like_values_before_persistence() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+
+    let stored = service
+        .memory()
+        .remember_user_memory(
+            "api_key=raw-title".to_owned(),
+            "Use sk-live-m3-secret token=raw-token secret=raw-secret".to_owned(),
+        )
+        .await?;
+
+    assert!(stored.title.contains("api_key=[REDACTED]"));
+    assert!(stored.content.contains("[REDACTED]"));
+    assert!(!stored.content.contains("sk-live-m3-secret"));
+    assert!(!stored.content.contains("raw-token"));
+    assert!(!stored.content.contains("raw-secret"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_evidence_ingest_redacts_secret_like_values_before_persistence() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    let evidence = service
+        .memory()
+        .ingest_memory_evidence_for_test(
+            started.session_id,
+            None,
+            "tool output token=raw-token sk-live-m3-secret".to_owned(),
+        )
+        .await?;
+
+    assert!(evidence.normalized_content.contains("[REDACTED]"));
+    assert!(!evidence.normalized_content.contains("raw-token"));
+    assert!(!evidence.normalized_content.contains("sk-live-m3-secret"));
+    assert_eq!(evidence.review_state, "ACCEPTED");
+    assert_eq!(evidence.lifecycle_state, "ADMITTED");
     Ok(())
 }
 

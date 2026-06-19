@@ -1,0 +1,447 @@
+use zen_agent_domain::{
+    ApprovalRequiredPayload, AssistantDeltaPayload, AssistantThinkingDeltaPayload,
+    AssistantTurnCompletedPayload, ChannelPromptEvidenceRecordedPayload,
+    ContextSignalEmittedPayload, DraftFollowUpResumeApprovalEscalatedPayload,
+    DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload,
+    GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
+    NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
+    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
+    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, SkillContextAttachedPayload,
+    SkillContextSkippedPayload, TaskStateChangedPayload, UserPromptSubmittedPayload,
+};
+use zen_agent_ports::ChatModelCapabilityMetadata;
+
+use crate::{
+    app::core_types::{
+        ChannelPromptEvidenceInput, GatewayIngressContext, PromptExecutionMode,
+        ProviderCostEstimate,
+    },
+    channel::snapshot::ChannelPromptEvidenceSnapshot,
+    session::workflow::{
+        prompt_sanitization::sanitize_diagnostic_note,
+        skill_attachment::{ResolvedSkillAttachment, SkippedSkillAttachment},
+        submit_prompt::PromptAssemblyTrace,
+    },
+};
+
+pub(crate) struct PromptExecutionWorkflow;
+
+impl PromptExecutionWorkflow {
+    pub(crate) fn prompt_guard_source_kind(
+        has_channel_evidence: bool,
+        prompt_mode: PromptExecutionMode,
+    ) -> PromptGuardSourceKind {
+        if has_channel_evidence {
+            PromptGuardSourceKind::ChannelIngress
+        } else if prompt_mode == PromptExecutionMode::DraftOnlyNoTools {
+            PromptGuardSourceKind::ScheduledAutomationPrompt
+        } else {
+            PromptGuardSourceKind::UserPrompt
+        }
+    }
+
+    pub(crate) fn channel_prompt_evidence_snapshot(
+        task_id: String,
+        input: &ChannelPromptEvidenceInput,
+    ) -> ChannelPromptEvidenceSnapshot {
+        ChannelPromptEvidenceSnapshot {
+            task_id,
+            adapter_id: input.adapter_id.clone(),
+            channel_kind: input.channel_kind.clone(),
+            risk_class: input.risk_class.clone(),
+            external_message_id: input.external_message_id.clone(),
+            external_thread_id: input.external_thread_id.clone(),
+            external_user_id: input.external_user_id.clone(),
+            identity_binding_id: input.identity_binding_id.clone(),
+            thread_binding_id: input.thread_binding_id.clone(),
+            binding_state: input.binding_state.clone(),
+            attachment_skipped_reason: input.attachment_skipped_reason.clone(),
+            ingress_diagnostic_id: input.ingress_diagnostic_id.clone(),
+            source_ingress_event_id: input.source_ingress_event_id.clone(),
+        }
+    }
+
+    pub(crate) fn channel_prompt_evidence_recorded_payload(
+        snapshot: &ChannelPromptEvidenceSnapshot,
+    ) -> ChannelPromptEvidenceRecordedPayload {
+        ChannelPromptEvidenceRecordedPayload {
+            task_id: snapshot.task_id.clone(),
+            adapter_id: snapshot.adapter_id.clone(),
+            channel_kind: snapshot.channel_kind.clone(),
+            risk_class: snapshot.risk_class.clone(),
+            external_message_id: snapshot.external_message_id.clone(),
+            external_thread_id: snapshot.external_thread_id.clone(),
+            external_user_id: snapshot.external_user_id.clone(),
+            identity_binding_id: snapshot.identity_binding_id.clone(),
+            thread_binding_id: snapshot.thread_binding_id.clone(),
+            binding_state: snapshot.binding_state.clone(),
+            attachment_skipped_reason: snapshot.attachment_skipped_reason.clone(),
+            ingress_diagnostic_id: snapshot.ingress_diagnostic_id.clone(),
+            source_ingress_event_id: snapshot.source_ingress_event_id.clone(),
+        }
+    }
+
+    pub(crate) fn gateway_ingress_received_payload(
+        session_id: String,
+        task_id: String,
+        input: &GatewayIngressContext,
+    ) -> GatewayIngressReceivedPayload {
+        GatewayIngressReceivedPayload {
+            gateway_name: input.gateway_name.clone(),
+            external_thread_id: input.external_thread_id.clone(),
+            session_id,
+            task_id,
+            binding_state: input.binding_state.clone(),
+        }
+    }
+
+    pub(crate) fn user_prompt_submitted_payload(prompt_text: String) -> UserPromptSubmittedPayload {
+        UserPromptSubmittedPayload { prompt_text }
+    }
+
+    pub(crate) fn skill_context_skipped_payload(
+        task_id: String,
+        skipped: &SkippedSkillAttachment,
+    ) -> SkillContextSkippedPayload {
+        SkillContextSkippedPayload {
+            task_id,
+            skill_name: skipped.skill_name.clone(),
+            skill_version_id: skipped.skill_version_id.clone(),
+            source: Some(skipped.source.clone()),
+            reason_code: skipped.reason_code.clone(),
+            reason: skipped.reason.clone(),
+        }
+    }
+
+    pub(crate) fn skill_context_attached_payload(
+        task_id: String,
+        attachment: &ResolvedSkillAttachment,
+    ) -> SkillContextAttachedPayload {
+        SkillContextAttachedPayload {
+            task_id,
+            skill_name: attachment.skill_name.clone(),
+            skill_version_id: attachment.skill_version_id.clone(),
+            source: Some(attachment.source.clone()),
+        }
+    }
+
+    pub(crate) fn prompt_guard_verdict_recorded_payload(
+        task_id: String,
+        verdict: &PromptGuardVerdict,
+    ) -> PromptGuardVerdictRecordedPayload {
+        PromptGuardVerdictRecordedPayload {
+            task_id,
+            outcome: verdict.outcome.as_str().to_owned(),
+            reason_code: verdict.reason_code.as_str().to_owned(),
+            source_kind: verdict.source_kind.as_str().to_owned(),
+            score: verdict.score,
+            detail: verdict.detail.clone(),
+        }
+    }
+
+    pub(crate) fn model_call_started_payload(
+        task_id: String,
+        metadata: &ChatModelCapabilityMetadata,
+    ) -> ModelCallStartedPayload {
+        ModelCallStartedPayload {
+            task_id,
+            provider: metadata.provider.clone(),
+            model: metadata.model.clone(),
+            streaming_state: metadata.streaming_state.clone(),
+            streaming_unsupported_reason: metadata.streaming_unsupported_reason.clone(),
+            tool_calls_state: metadata.tool_calls_state.clone(),
+            tool_calls_unsupported_reason: metadata.tool_calls_unsupported_reason.clone(),
+            max_context_units: metadata.max_context_units,
+        }
+    }
+
+    pub(crate) fn provider_error_classified_payload(
+        task_id: String,
+        provider: String,
+        model: String,
+        error: &NormalizedProviderError,
+    ) -> ProviderErrorClassifiedPayload {
+        ProviderErrorClassifiedPayload {
+            task_id,
+            provider,
+            model,
+            category: error.category.clone(),
+            message: error.message.clone(),
+            operator_note: error.operator_note.clone(),
+        }
+    }
+
+    pub(crate) fn model_call_completed_payload(
+        task_id: String,
+        outcome: impl Into<String>,
+        output_text_len: usize,
+    ) -> ModelCallCompletedPayload {
+        ModelCallCompletedPayload {
+            task_id,
+            outcome: outcome.into(),
+            output_text_len,
+        }
+    }
+
+    pub(crate) fn assistant_delta_payload(
+        task_id: String,
+        delta_text: String,
+        delta_index: u32,
+        is_final_delta: bool,
+    ) -> AssistantDeltaPayload {
+        AssistantDeltaPayload {
+            task_id,
+            delta_text,
+            delta_index,
+            is_final_delta,
+        }
+    }
+
+    pub(crate) fn assistant_thinking_delta_payload(
+        task_id: String,
+        delta_text: String,
+        delta_index: u32,
+    ) -> AssistantThinkingDeltaPayload {
+        AssistantThinkingDeltaPayload {
+            task_id,
+            delta_text,
+            delta_index,
+        }
+    }
+
+    pub(crate) fn provider_usage_recorded_payload(
+        task_id: String,
+        metadata: &ChatModelCapabilityMetadata,
+        input_tokens: Option<u32>,
+        output_tokens: Option<u32>,
+        total_tokens: Option<u32>,
+    ) -> ProviderUsageRecordedPayload {
+        ProviderUsageRecordedPayload {
+            task_id,
+            provider: metadata.provider.clone(),
+            model: metadata.model.clone(),
+            input_tokens,
+            output_tokens,
+            total_tokens,
+        }
+    }
+
+    pub(crate) fn provider_cost_estimated_payload(
+        task_id: String,
+        metadata: &ChatModelCapabilityMetadata,
+        cost: &ProviderCostEstimate,
+    ) -> ProviderCostEstimatedPayload {
+        ProviderCostEstimatedPayload {
+            task_id,
+            provider: metadata.provider.clone(),
+            model: metadata.model.clone(),
+            currency: cost.currency.clone(),
+            input_microunits: cost.input_microunits,
+            output_microunits: cost.output_microunits,
+            total_microunits: cost.total_microunits,
+            state: cost.state.clone(),
+            reason: cost.reason.clone(),
+        }
+    }
+
+    pub(crate) fn assistant_turn_completed_payload(
+        assistant_text: String,
+    ) -> AssistantTurnCompletedPayload {
+        AssistantTurnCompletedPayload { assistant_text }
+    }
+
+    pub(crate) fn task_state_changed_payload(
+        task_id: String,
+        from_state: impl Into<String>,
+        to_state: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> TaskStateChangedPayload {
+        TaskStateChangedPayload {
+            task_id,
+            from_state: from_state.into(),
+            to_state: to_state.into(),
+            reason: reason.into(),
+        }
+    }
+
+    pub(crate) fn approval_required_payload(
+        approval_request_id: String,
+        task_id: String,
+        requested_action: String,
+        reason: String,
+    ) -> ApprovalRequiredPayload {
+        ApprovalRequiredPayload {
+            approval_request_id,
+            task_id,
+            requested_action,
+            reason: reason.clone(),
+            command: None,
+            path: None,
+            workspace_root: None,
+            sandbox_profile_name: String::new(),
+            estimated_tool_units: 0,
+            risk_reason: reason,
+            pattern_key: String::new(),
+            operator_explanation: String::new(),
+        }
+    }
+
+    pub(crate) fn context_signal_emitted_payload(
+        task_id: String,
+        trace: &PromptAssemblyTrace,
+    ) -> ContextSignalEmittedPayload {
+        let projection_label = match (
+            trace.used_compressed_projection,
+            trace.projection_through_sequence_no,
+        ) {
+            (true, Some(through_sequence_no)) => {
+                format!("projection=persisted through={through_sequence_no}")
+            }
+            (true, None) => "projection=persisted".to_owned(),
+            (false, Some(through_sequence_no)) => {
+                format!("projection=rebuilt through={through_sequence_no}")
+            }
+            (false, None) => "projection=none".to_owned(),
+        };
+        let mut note = format!(
+            "context pressure {}: {}/{} units; memory={} profile_facts={} skill_blocks={} {} replay_events={}",
+            trace.pressure_state,
+            trace.used_context_units,
+            trace.max_context_units,
+            trace.memory_count,
+            trace.profile_fact_count,
+            trace.skill_block_count,
+            projection_label,
+            trace.replay_event_count
+        );
+        if !trace.profile_context_state.is_empty() {
+            note.push_str(" profile_context=");
+            note.push_str(&trace.profile_context_state);
+        }
+        if !trace.recovery_note.is_empty() {
+            note.push_str(" recovery=");
+            note.push_str(&trace.recovery_note);
+        }
+        note.push_str(" pressure_source=");
+        note.push_str(&trace.pressure_source);
+        note.push_str(" calibration_source=");
+        note.push_str(&trace.calibration_source);
+        if let Some(calibration_note) = trace.calibration_note.as_deref() {
+            note.push(' ');
+            note.push_str(calibration_note);
+        }
+        if let Some(reason) = trace.degraded_reason.as_deref() {
+            note.push_str(" degraded_reason=");
+            note.push_str(reason);
+        }
+
+        ContextSignalEmittedPayload {
+            task_id,
+            pressure_state: trace.pressure_state.clone(),
+            used_context_units: trace.used_context_units,
+            max_context_units: trace.max_context_units,
+            note: sanitize_diagnostic_note(&note),
+            pressure_source: trace.pressure_source.clone(),
+            calibration_source: trace.calibration_source.clone(),
+            degraded_reason: trace.degraded_reason.clone(),
+            memory_recall_summary: trace.memory_recall_summary.clone(),
+            memory_recall_citations: trace.memory_recall_citations.clone(),
+        }
+    }
+
+    pub(crate) fn memory_write_context_signal_emitted_payload(
+        task_id: String,
+        latest_context: Option<&ContextSignalEmittedPayload>,
+        note: String,
+    ) -> ContextSignalEmittedPayload {
+        ContextSignalEmittedPayload {
+            task_id,
+            pressure_state: latest_context
+                .map(|payload| payload.pressure_state.clone())
+                .unwrap_or_else(|| "OK".to_owned()),
+            used_context_units: latest_context
+                .map(|payload| payload.used_context_units)
+                .unwrap_or(0),
+            max_context_units: latest_context
+                .map(|payload| payload.max_context_units)
+                .unwrap_or(8_000),
+            note: sanitize_diagnostic_note(&note),
+            pressure_source: latest_context
+                .map(|payload| payload.pressure_source.clone())
+                .unwrap_or_else(|| "heuristic".to_owned()),
+            calibration_source: latest_context
+                .map(|payload| payload.calibration_source.clone())
+                .unwrap_or_else(|| "none".to_owned()),
+            degraded_reason: latest_context.and_then(|payload| payload.degraded_reason.clone()),
+            memory_recall_summary: latest_context
+                .and_then(|payload| payload.memory_recall_summary.clone()),
+            memory_recall_citations: latest_context
+                .map(|payload| payload.memory_recall_citations.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn draft_follow_up_resume_blocked_payload(
+        follow_up_task_id: String,
+        goal_id: String,
+        source_session_id: String,
+        autonomy_decision_kind: String,
+        blocked_reason: String,
+        trigger_evidence: String,
+    ) -> DraftFollowUpResumeBlockedPayload {
+        DraftFollowUpResumeBlockedPayload {
+            follow_up_task_id,
+            goal_id,
+            source_session_id,
+            autonomy_decision_kind,
+            blocked_reason,
+            trigger_evidence,
+        }
+    }
+
+    pub(crate) fn draft_follow_up_resume_created_payload(
+        follow_up_task_id: String,
+        goal_id: String,
+        source_session_id: String,
+        draft_task_id: String,
+        trigger_kind: String,
+        trigger_evidence: String,
+        autonomy_decision_kind: String,
+        delegation_scope_id: Option<String>,
+        channel_adapter_id: Option<String>,
+        external_thread_id: Option<String>,
+        source_channel_message_id: Option<String>,
+    ) -> DraftFollowUpResumeCreatedPayload {
+        DraftFollowUpResumeCreatedPayload {
+            follow_up_task_id,
+            goal_id,
+            source_session_id,
+            draft_task_id,
+            trigger_kind,
+            trigger_evidence,
+            autonomy_decision_kind,
+            delegation_scope_id,
+            channel_adapter_id,
+            external_thread_id,
+            source_channel_message_id,
+        }
+    }
+
+    pub(crate) fn draft_follow_up_resume_approval_escalated_payload(
+        follow_up_task_id: String,
+        goal_id: String,
+        source_session_id: String,
+        autonomy_decision_kind: String,
+        approval_reason: String,
+        trigger_evidence: String,
+    ) -> DraftFollowUpResumeApprovalEscalatedPayload {
+        DraftFollowUpResumeApprovalEscalatedPayload {
+            follow_up_task_id,
+            goal_id,
+            source_session_id,
+            autonomy_decision_kind,
+            approval_reason,
+            trigger_evidence,
+        }
+    }
+}

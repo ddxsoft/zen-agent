@@ -1,9 +1,13 @@
+use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ApprovalRequestState, CompactionCheckpointRecord, CompressionLayer, McpConnectionState,
-    McpReadOnlyMode, McpServerId, McpTransport, NormalizedProviderError,
-    ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId, ToolBackend,
-    ToolCallLifecycleState, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ApprovalRequestState, CompactionCheckpointRecord, CompressionLayer, LlmCompactionAttemptId,
+    LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerPolicy,
+    LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
+    LlmCompactionFallbackPolicy, LlmCompactionMode, LlmCompactionPolicy,
+    LlmCompactionValidationFailure, McpConnectionState, McpReadOnlyMode, McpServerId, McpTransport,
+    NormalizedProviderError, ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId,
+    ToolBackend, ToolCallLifecycleState, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
     ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome, ToolSource,
 };
 
@@ -61,6 +65,220 @@ fn tool_runtime_outcome_contract_names_are_stable() {
         ToolRuntimeContractKind::ToolSucceeded.as_str(),
         "tool_succeeded"
     );
+}
+
+#[test]
+fn llm_compaction_policy_vocabulary_serializes_stably_and_defaults_disabled() {
+    assert_eq!(LlmCompactionMode::Deterministic.as_str(), "deterministic");
+    assert_eq!(LlmCompactionMode::LlmAssisted.as_str(), "llm_assisted");
+    assert_eq!(LlmCompactionMode::Fallback.as_str(), "fallback");
+
+    assert_eq!(
+        LlmCompactionFallbackPolicy::Deterministic.as_str(),
+        "deterministic"
+    );
+    assert_eq!(LlmCompactionFallbackPolicy::Reject.as_str(), "reject");
+
+    assert_eq!(LlmCompactionAttemptState::Disabled.as_str(), "disabled");
+    assert_eq!(LlmCompactionAttemptState::Prepared.as_str(), "prepared");
+    assert_eq!(LlmCompactionAttemptState::Succeeded.as_str(), "succeeded");
+    assert_eq!(LlmCompactionAttemptState::FellBack.as_str(), "fell_back");
+    assert_eq!(LlmCompactionAttemptState::Rejected.as_str(), "rejected");
+
+    assert_eq!(
+        LlmCompactionValidationFailure::EmptySummary.as_str(),
+        "empty_summary"
+    );
+    assert_eq!(
+        LlmCompactionValidationFailure::OutputOversize.as_str(),
+        "output_oversize"
+    );
+    assert_eq!(
+        LlmCompactionValidationFailure::UnsafeSecretLikeOutput.as_str(),
+        "unsafe_secret_like_output"
+    );
+    assert_eq!(
+        LlmCompactionValidationFailure::ToolCallRequested.as_str(),
+        "tool_call_requested"
+    );
+
+    let policy = LlmCompactionPolicy::default();
+    assert!(!policy.enabled);
+    assert_eq!(policy.mode.as_str(), "deterministic");
+    assert_eq!(policy.fallback.as_str(), "deterministic");
+}
+
+#[test]
+fn llm_compaction_breaker_vocabulary_is_stable() {
+    assert_eq!(LlmCompactionBreakerState::Closed.as_str(), "closed");
+    assert_eq!(LlmCompactionBreakerState::Open.as_str(), "open");
+    assert_eq!(LlmCompactionBreakerState::HalfOpen.as_str(), "half_open");
+    assert_eq!(
+        LlmCompactionBreakerState::OperatorDisabled.as_str(),
+        "operator_disabled"
+    );
+    assert_eq!(
+        LlmCompactionBreakerReason::ProviderTimeout.as_str(),
+        "provider_timeout"
+    );
+    assert_eq!(
+        LlmCompactionBreakerReason::ProviderUnavailable.as_str(),
+        "provider_unavailable"
+    );
+    assert_eq!(
+        LlmCompactionBreakerReason::ProviderAuthFailed.as_str(),
+        "provider_auth_failed"
+    );
+    assert_eq!(
+        LlmCompactionBreakerReason::ProviderPromptTooLong.as_str(),
+        "provider_prompt_too_long"
+    );
+    assert_eq!(
+        LlmCompactionBreakerReason::UnsafeOutput.as_str(),
+        "unsafe_output"
+    );
+    assert_eq!(
+        LlmCompactionBreakerReason::OutputOversize.as_str(),
+        "output_oversize"
+    );
+    assert_eq!(
+        LlmCompactionBreakerReason::CostOverrun.as_str(),
+        "cost_overrun"
+    );
+    assert_eq!(
+        LlmCompactionBreakerReason::ConsecutiveFailures.as_str(),
+        "consecutive_failures"
+    );
+    assert_eq!(
+        LlmCompactionBreakerReason::OperatorDisabled.as_str(),
+        "operator_disabled"
+    );
+}
+
+#[test]
+fn llm_compaction_breaker_policy_rejects_zero_thresholds() {
+    let valid = LlmCompactionBreakerPolicy::default();
+    valid.validate().expect("default breaker policy");
+
+    let mut invalid_failures = valid.clone();
+    invalid_failures.failure_threshold = 0;
+    assert!(invalid_failures.validate().is_err());
+
+    let mut invalid_cooldown = valid;
+    invalid_cooldown.open_cooldown_seconds = 0;
+    assert!(invalid_cooldown.validate().is_err());
+}
+
+#[test]
+fn llm_compaction_breaker_record_starts_closed_or_operator_disabled() {
+    let session_id = SessionId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    let enabled = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+    let disabled = LlmCompactionBreakerRecord::new(session_id, false, now);
+
+    assert_eq!(enabled.state, LlmCompactionBreakerState::Closed);
+    assert_eq!(enabled.reason, None);
+    assert_eq!(disabled.state, LlmCompactionBreakerState::OperatorDisabled);
+    assert_eq!(
+        disabled.reason,
+        Some(LlmCompactionBreakerReason::OperatorDisabled)
+    );
+}
+
+#[test]
+fn llm_compaction_attempt_rejects_unsafe_labels_and_invalid_units() {
+    let session_id = SessionId(Uuid::new_v4());
+    let valid = LlmCompactionAttemptRecord::new(
+        session_id.clone(),
+        CompressionLayer::Microcompact,
+        LlmCompactionMode::LlmAssisted,
+        Some("stub".to_owned()),
+        Some("stub-model".to_owned()),
+        1000,
+        120,
+        LlmCompactionAttemptState::Succeeded,
+        None,
+        None,
+        None,
+        Some(42),
+        None,
+    )
+    .expect("valid attempt");
+    assert_ne!(valid.attempt_id, LlmCompactionAttemptId(Uuid::nil()));
+
+    let unsafe_label = LlmCompactionAttemptRecord::new(
+        session_id.clone(),
+        CompressionLayer::Microcompact,
+        LlmCompactionMode::LlmAssisted,
+        Some("api_key=raw-secret".to_owned()),
+        None,
+        1000,
+        120,
+        LlmCompactionAttemptState::FellBack,
+        Some("provider_error".to_owned()),
+        None,
+        Some(LlmCompactionBreakerReason::ProviderUnavailable),
+        None,
+        None,
+    )
+    .expect_err("unsafe provider label");
+    assert!(unsafe_label.to_string().contains("provider_label"));
+
+    let invalid_units = LlmCompactionAttemptRecord::new(
+        session_id,
+        CompressionLayer::Microcompact,
+        LlmCompactionMode::Fallback,
+        None,
+        None,
+        100,
+        101,
+        LlmCompactionAttemptState::FellBack,
+        Some("output_oversize".to_owned()),
+        Some(LlmCompactionValidationFailure::OutputOversize),
+        Some(LlmCompactionBreakerReason::OutputOversize),
+        None,
+        None,
+    )
+    .expect_err("output units must not exceed input units");
+    assert!(invalid_units.to_string().contains("output_units"));
+}
+
+#[test]
+fn llm_compaction_policy_validates_unit_budget_and_timeout() {
+    let valid = LlmCompactionPolicy {
+        enabled: true,
+        mode: LlmCompactionMode::LlmAssisted,
+        max_input_units: 4096,
+        max_output_units: 1024,
+        timeout_ms: 3_000,
+        min_pressure_state: "WARN".to_owned(),
+        fallback: LlmCompactionFallbackPolicy::Deterministic,
+    };
+    valid.validate().expect("valid policy");
+
+    let mut invalid_output = valid.clone();
+    invalid_output.max_output_units = invalid_output.max_input_units;
+    assert!(invalid_output
+        .validate()
+        .expect_err("output must be smaller than input")
+        .to_string()
+        .contains("max_output_units"));
+
+    let mut invalid_timeout = valid.clone();
+    invalid_timeout.timeout_ms = 0;
+    assert!(invalid_timeout
+        .validate()
+        .expect_err("timeout must be positive")
+        .to_string()
+        .contains("timeout_ms"));
+
+    let mut invalid_pressure = valid;
+    invalid_pressure.min_pressure_state.clear();
+    assert!(invalid_pressure
+        .validate()
+        .expect_err("pressure state must be present")
+        .to_string()
+        .contains("min_pressure_state"));
 }
 
 #[test]

@@ -26,6 +26,8 @@ pub struct PromptContextSnapshot {
     pub memory_recall_state: String,
     pub memory_recall_error: Option<MemoryFailureCategory>,
     pub memory_recall_note: String,
+    pub memory_recall_summary: Option<String>,
+    pub memory_recall_citations: Vec<zen_agent_domain::MemoryRecallCitationPayload>,
     pub(crate) profile_facts: Vec<ProfileFact>,
     pub profile_context_state: String,
     pub profile_context_note: String,
@@ -47,6 +49,8 @@ pub(crate) struct PromptContextBuildInput<'a> {
     pub memory_recall_state: String,
     pub memory_recall_error: Option<MemoryFailureCategory>,
     pub memory_recall_note: String,
+    pub memory_recall_summary: Option<String>,
+    pub memory_recall_citations: Vec<zen_agent_domain::MemoryRecallCitationPayload>,
     pub profile_facts: Vec<ProfileFact>,
     pub profile_context_state: String,
     pub profile_context_note: String,
@@ -93,6 +97,8 @@ pub(crate) fn build_prompt_context_snapshot(
         )?;
     apply_prompt_pressure_input(&mut prompt_trace, input.pressure_input);
     prompt_trace.profile_context_state = input.profile_context_state.to_ascii_uppercase();
+    prompt_trace.memory_recall_summary = input.memory_recall_summary.clone();
+    prompt_trace.memory_recall_citations = input.memory_recall_citations.clone();
 
     Ok(PromptContextSnapshot {
         workspace_id: input.workspace_id.to_owned(),
@@ -101,6 +107,8 @@ pub(crate) fn build_prompt_context_snapshot(
         memory_recall_state: input.memory_recall_state,
         memory_recall_error: input.memory_recall_error,
         memory_recall_note: input.memory_recall_note,
+        memory_recall_summary: input.memory_recall_summary,
+        memory_recall_citations: input.memory_recall_citations,
         profile_facts: input.profile_facts,
         profile_context_state: input.profile_context_state,
         profile_context_note: input.profile_context_note,

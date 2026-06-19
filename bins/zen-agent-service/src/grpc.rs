@@ -40,13 +40,14 @@ use zen_agent_domain::{
     CredentialScope, DependencyManagerKind, DependencyPreparationDeclaration,
     DependencyPreparationProposal, DependencyPreparationReviewDecision, ExternalSourceId,
     ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
-    ExternalSourceTrustReadinessState, ManagedRuntimeConfig, ManagedRuntimeKind, ModelMessage,
-    NormalizedProviderError, ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor,
-    ProviderProfile, ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
-    RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot,
-    RuntimeCacheLifecycleReasonCode, RuntimeCacheManifestStatus, RuntimeCachePruneProposal,
-    RuntimeCacheVerificationState, RuntimeResolutionEvidence, RuntimeSourcePolicy,
-    SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
+    ExternalSourceTrustReadinessState, ManagedRuntimeConfig, ManagedRuntimeKind,
+    MemoryRecallCitationPayload, ModelMessage, NormalizedProviderError, ProviderApiFormat,
+    ProviderAuthSource, ProviderModelDescriptor, ProviderProfile, ProviderProfileId,
+    ProviderProfileName, ProviderProfileReadinessState, RuntimeBootstrapEvidence,
+    RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode,
+    RuntimeCacheManifestStatus, RuntimeCachePruneProposal, RuntimeCacheVerificationState,
+    RuntimeResolutionEvidence, RuntimeSourcePolicy, SecretInjectionMode,
+    SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
 use zen_agent_llm_bridge::{
     config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
@@ -163,9 +164,9 @@ use zen_agent_proto::control::{
     ManualResumeFollowUpRequest, McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
     McpServerCheckEvidence, McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot,
     McpToolInvokeOutcomeSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
-    ModelDescriptor, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
-    PollChannelTransportReply, PollChannelTransportRequest, PreviewScheduleReply,
-    PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    MemoryRecallCitationSnapshot, ModelDescriptor, PauseRecurringTriggerReply,
+    PauseRecurringTriggerRequest, PollChannelTransportReply, PollChannelTransportRequest,
+    PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
     ProviderRouteSummary, ProviderStatusSnapshot,
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
@@ -4132,6 +4133,12 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_context_max_units: snapshot.latest_context_max_units.unwrap_or_default(),
             memory_recall_state: snapshot.memory_recall_state.unwrap_or_default(),
             memory_recall_count: snapshot.memory_recall_count.unwrap_or_default(),
+            latest_memory_recall_summary: snapshot.latest_memory_recall_summary.unwrap_or_default(),
+            memory_recall_citations: snapshot
+                .memory_recall_citations
+                .into_iter()
+                .map(map_memory_recall_citation_snapshot)
+                .collect(),
             memory_write_state: snapshot.memory_write_state.unwrap_or_default(),
             recovery_projection_state: snapshot.recovery_projection_state.unwrap_or_default(),
             latest_compression_summary: snapshot.latest_compression_summary.unwrap_or_default(),
@@ -4249,6 +4256,12 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_checkpoint_trigger_reason: snapshot
                 .latest_checkpoint_trigger_reason
                 .unwrap_or_default(),
+            latest_checkpoint_source_sequence_start: snapshot
+                .latest_checkpoint_source_sequence_start
+                .unwrap_or_default(),
+            latest_checkpoint_source_sequence_end: snapshot
+                .latest_checkpoint_source_sequence_end
+                .unwrap_or_default(),
             latest_checkpoint_gap: snapshot.latest_checkpoint_gap.unwrap_or_default(),
             microcompact_available: snapshot.microcompact_available.unwrap_or_default(),
             reactive_retry_available: snapshot.reactive_retry_available.unwrap_or_default(),
@@ -4270,6 +4283,51 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .latest_provider_usage_summary
                 .unwrap_or_default(),
             latest_provider_cost_summary: snapshot.latest_provider_cost_summary.unwrap_or_default(),
+            llm_compaction_policy_enabled: snapshot
+                .llm_compaction_policy_enabled
+                .unwrap_or_default(),
+            llm_compaction_configured_mode: snapshot
+                .llm_compaction_configured_mode
+                .unwrap_or_default(),
+            llm_compaction_active_mode: snapshot.llm_compaction_active_mode.unwrap_or_default(),
+            llm_compaction_breaker_state: snapshot.llm_compaction_breaker_state.unwrap_or_default(),
+            llm_compaction_breaker_reason: snapshot
+                .llm_compaction_breaker_reason
+                .unwrap_or_default(),
+            llm_compaction_consecutive_failures: snapshot
+                .llm_compaction_consecutive_failures
+                .unwrap_or_default(),
+            latest_llm_compaction_attempt_id: snapshot
+                .latest_llm_compaction_attempt_id
+                .unwrap_or_default(),
+            latest_llm_compaction_attempt_layer: snapshot
+                .latest_llm_compaction_attempt_layer
+                .unwrap_or_default(),
+            latest_llm_compaction_attempt_state: snapshot
+                .latest_llm_compaction_attempt_state
+                .unwrap_or_default(),
+            latest_llm_compaction_provider: snapshot
+                .latest_llm_compaction_provider
+                .unwrap_or_default(),
+            latest_llm_compaction_model: snapshot.latest_llm_compaction_model.unwrap_or_default(),
+            latest_llm_compaction_input_units: snapshot
+                .latest_llm_compaction_input_units
+                .unwrap_or_default(),
+            latest_llm_compaction_output_units: snapshot
+                .latest_llm_compaction_output_units
+                .unwrap_or_default(),
+            latest_llm_compaction_fallback_reason: snapshot
+                .latest_llm_compaction_fallback_reason
+                .unwrap_or_default(),
+            latest_llm_compaction_validation_failure: snapshot
+                .latest_llm_compaction_validation_failure
+                .unwrap_or_default(),
+            latest_llm_compaction_cost_micros: snapshot
+                .latest_llm_compaction_cost_micros
+                .unwrap_or_default(),
+            llm_compaction_deterministic_fallback_available: snapshot
+                .llm_compaction_deterministic_fallback_available
+                .unwrap_or_default(),
         }))
     }
 
@@ -6167,6 +6225,21 @@ fn map_budget_usage_snapshot(budget: zen_agent_app::BudgetUsageAppSnapshot) -> B
         session_id: budget.session_id,
         consumed_tool_units: budget.consumed_tool_units,
         max_tool_units: budget.max_tool_units,
+    }
+}
+
+fn map_memory_recall_citation_snapshot(
+    citation: MemoryRecallCitationPayload,
+) -> MemoryRecallCitationSnapshot {
+    MemoryRecallCitationSnapshot {
+        memory_id: citation.memory_id,
+        scope: citation.scope,
+        score: citation.score,
+        reason: citation.reason,
+        matched_terms: citation.matched_terms,
+        title: citation.title,
+        updated_at: citation.updated_at,
+        degraded_reason: citation.degraded_reason,
     }
 }
 

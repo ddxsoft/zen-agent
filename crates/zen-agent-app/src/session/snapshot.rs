@@ -1,7 +1,11 @@
+use crate::memory::diagnostics::MemoryRecallCitationSnapshot;
 use crate::task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, TaskRuntimeSnapshot, ToolDiagnosticsSnapshot,
 };
-use zen_agent_domain::LocalEcosystemSnapshot;
+use zen_agent_domain::{
+    ApprovalRequestRecord, BackgroundJobRecord, LocalEcosystemSnapshot, RuntimeEventRecord,
+    SessionRecord, TaskRecord,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRuntimeSnapshot {
@@ -50,6 +54,35 @@ pub struct BudgetUsageAppSnapshot {
     pub max_tool_units: u32,
 }
 
+pub(crate) fn build_session_snapshot(
+    session: &SessionRecord,
+    events: &[RuntimeEventRecord],
+    latest_task: Option<&TaskRecord>,
+    latest_approval: Option<&ApprovalRequestRecord>,
+    latest_background_job: Option<&BackgroundJobRecord>,
+) -> SessionRuntimeSnapshot {
+    SessionRuntimeSnapshot {
+        session_id: session.session_id.0.to_string(),
+        lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+        workspace_id: session.workspace_id.clone(),
+        runtime_event_count: events.len(),
+        last_event_type: events
+            .last()
+            .map(|event| event.event_kind.as_str().to_owned()),
+        latest_task_id: latest_task.map(|task| task.task_id.0.to_string()),
+        latest_task_lifecycle_state: latest_task
+            .map(|task| task.lifecycle_state.as_str().to_owned()),
+        latest_approval_request_id: latest_approval
+            .map(|approval| approval.approval_request_id.0.to_string()),
+        latest_approval_request_state: latest_approval
+            .map(|approval| approval.approval_state.as_str().to_owned()),
+        latest_background_job_id: latest_background_job
+            .map(|background_job| background_job.background_job_id.0.to_string()),
+        latest_background_job_state: latest_background_job
+            .map(|background_job| background_job.lifecycle_state.as_str().to_owned()),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionDiagnosticsSnapshot {
     pub session: SessionRuntimeSnapshot,
@@ -74,6 +107,8 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_context_degraded_reason: Option<String>,
     pub memory_recall_state: Option<String>,
     pub memory_recall_count: Option<u32>,
+    pub latest_memory_recall_summary: Option<String>,
+    pub memory_recall_citations: Vec<MemoryRecallCitationSnapshot>,
     pub profile_context_state: Option<String>,
     pub profile_context_count: Option<u32>,
     pub active_skill_version_count: Option<u32>,
@@ -90,6 +125,8 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_checkpoint_id: Option<String>,
     pub latest_checkpoint_layer: Option<String>,
     pub latest_checkpoint_trigger_reason: Option<String>,
+    pub latest_checkpoint_source_sequence_start: Option<i64>,
+    pub latest_checkpoint_source_sequence_end: Option<i64>,
     pub latest_checkpoint_gap: Option<i64>,
     pub microcompact_available: Option<bool>,
     pub reactive_retry_available: Option<bool>,
@@ -98,6 +135,23 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_retry_trigger_error: Option<String>,
     pub latest_retry_input_units_before: Option<u32>,
     pub latest_retry_input_units_after: Option<u32>,
+    pub llm_compaction_policy_enabled: Option<bool>,
+    pub llm_compaction_configured_mode: Option<String>,
+    pub llm_compaction_active_mode: Option<String>,
+    pub llm_compaction_breaker_state: Option<String>,
+    pub llm_compaction_breaker_reason: Option<String>,
+    pub llm_compaction_consecutive_failures: Option<u32>,
+    pub latest_llm_compaction_attempt_id: Option<String>,
+    pub latest_llm_compaction_attempt_layer: Option<String>,
+    pub latest_llm_compaction_attempt_state: Option<String>,
+    pub latest_llm_compaction_provider: Option<String>,
+    pub latest_llm_compaction_model: Option<String>,
+    pub latest_llm_compaction_input_units: Option<u32>,
+    pub latest_llm_compaction_output_units: Option<u32>,
+    pub latest_llm_compaction_fallback_reason: Option<String>,
+    pub latest_llm_compaction_validation_failure: Option<String>,
+    pub latest_llm_compaction_cost_micros: Option<u64>,
+    pub llm_compaction_deterministic_fallback_available: Option<bool>,
     pub latest_provider_error_category: Option<String>,
     pub latest_provider_error_message: Option<String>,
     pub latest_provider_error_provider: Option<String>,

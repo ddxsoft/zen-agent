@@ -261,3 +261,51 @@ async fn high_risk_learning_intent_cannot_route_without_review() -> Result<()> {
         .contains("only approved learning intents can route"));
     Ok(())
 }
+
+#[tokio::test]
+async fn approved_skill_candidate_learning_intent_route_redacts_secret_like_values_before_write(
+) -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(
+            started.session_id,
+            "propose skill candidate learning intent".to_owned(),
+        )
+        .await?;
+    let intent = service
+        .learning()
+        .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
+        .await?
+        .into_iter()
+        .find(|intent| intent.kind == "SKILL_CANDIDATE")
+        .expect("skill candidate intent");
+
+    service
+        .learning()
+        .review_learning_intent(
+            intent.learning_intent_id.clone(),
+            "APPROVED".to_owned(),
+            "operator".to_owned(),
+            "approved".to_owned(),
+        )
+        .await?;
+    service
+        .learning()
+        .route_learning_intent(
+            intent.learning_intent_id,
+            "operator".to_owned(),
+            "route token=raw-route-token sk-live-m3-secret".to_owned(),
+        )
+        .await?;
+
+    let candidates = service
+        .learning()
+        .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 10)
+        .await?;
+    let rendered = format!("{candidates:?}");
+    assert!(rendered.contains("[REDACTED]"));
+    assert!(!rendered.contains("raw-route-token"));
+    assert!(!rendered.contains("sk-live-m3-secret"));
+    Ok(())
+}

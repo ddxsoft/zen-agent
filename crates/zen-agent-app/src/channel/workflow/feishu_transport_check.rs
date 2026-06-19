@@ -15,8 +15,8 @@ pub async fn run_feishu_transport_check<G, F>(
     transport: &F,
 ) -> anyhow::Result<FeishuTransportCheckSnapshot>
 where
-    G: ChannelStorePort,
-    F: FeishuOutboundTransportPort,
+    G: ChannelStorePort + ?Sized,
+    F: FeishuOutboundTransportPort + ?Sized,
 {
     let now = OffsetDateTime::now_utc();
     let evidence = match store

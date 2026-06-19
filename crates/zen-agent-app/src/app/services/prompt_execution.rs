@@ -1,0 +1,469 @@
+use anyhow::{anyhow, Result};
+use serde_json::json;
+use zen_agent_domain::{SessionId, TaskLifecycleState, TaskRecord};
+
+use super::super::contracts::PromptSubmitExecutor;
+use super::model_call_start::{ModelCallStartInput, ModelCallStartService};
+use crate::app::core_types::{
+    ApprovedToolContinuationInput, ExecuteToolCallInput, PreparedBackgroundPromptSubmit,
+    PreparedInlinePromptSubmit, PreparedModelCompletionAttempt,
+    PreparedModelCompletionContinuation, PreparedModelPromptSubmit, PreparedPromptGuardInput,
+    PreparedPromptSubmit, PreparedSubmitEvidenceInput, PreparedSubmitForSessionInput,
+    PreparedSubmitPromptContextInput, PreparedSubmitSessionInput, PreparedSubmitSkillContextInput,
+    PreparedSubmitUserPromptInput, PreparedTaskSubmitBranch, RegisteredToolCallAppOutcome,
+    RegisteredToolExecutionOutcome, RegisteredToolExecutionResult, TaskTransitionInput,
+    ToolCallExecutionOutcome, ToolCallFailureOutcome, ToolTaskTransitionIntent,
+};
+use crate::session::workflow::prompt_execution::PromptExecutionWorkflow;
+use crate::task::workflow::{
+    approvals::parse_approval_prompt,
+    background_jobs::{parse_background_echo_prompt, parse_background_unsupported_prompt},
+    tool_calls::parse_tool_prompt,
+};
+
+#[derive(Clone)]
+pub(crate) struct PromptExecutionEngineDeps;
+
+#[derive(Clone)]
+pub(crate) struct PromptExecutionEngine {
+    deps: PromptExecutionEngineDeps,
+}
+
+impl PromptExecutionEngine {
+    pub(crate) fn new(deps: PromptExecutionEngineDeps) -> Self {
+        Self { deps }
+    }
+
+    pub(crate) const fn service_name(&self) -> &'static str {
+        "prompt_execution"
+    }
+
+    pub(crate) fn dependency_count(&self) -> usize {
+        let _ = &self.deps;
+        0
+    }
+
+    pub(crate) async fn execute_submit(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        session_id: String,
+        prompt_text: String,
+    ) -> Result<crate::session::api::SubmitPromptResult> {
+        self.execute_submit_with_skills(executor, session_id, prompt_text, Vec::new())
+            .await
+    }
+
+    pub(crate) async fn execute_submit_with_skills(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        session_id: String,
+        prompt_text: String,
+        skill_names: Vec<String>,
+    ) -> Result<crate::session::api::SubmitPromptResult> {
+        let prepared_session = executor
+            .prepare_submit_session(PreparedSubmitSessionInput { session_id })
+            .await?;
+        let session = prepared_session.session;
+        let skill_resolution = executor
+            .resolve_submit_skill_attachments(&session, &skill_names)
+            .await?;
+        let prompt_context = executor
+            .load_submit_prompt_context(PreparedSubmitPromptContextInput {
+                session: session.clone(),
+            })
+            .await?;
+        let prompt_context = prompt_context.prompt_context;
+        let planned_task = executor
+            .create_submit_prompt_task(&session, prompt_text.clone())
+            .await?;
+        let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
+        next_sequence_no = executor
+            .record_submit_user_prompt(PreparedSubmitUserPromptInput {
+                session: session.clone(),
+                prompt_text: prompt_text.clone(),
+                next_sequence_no,
+            })
+            .await?;
+        let guard = executor
+            .evaluate_prepared_submit_guard(PreparedPromptGuardInput {
+                session: session.clone(),
+                prompt_text: prompt_text.clone(),
+                planned_task,
+                next_sequence_no,
+                source_kind: zen_agent_domain::PromptGuardSourceKind::UserPrompt,
+            })
+            .await?;
+        next_sequence_no = guard.next_sequence_no;
+        let planned_task = guard.planned_task;
+        next_sequence_no = executor
+            .record_submit_skill_context(PreparedSubmitSkillContextInput {
+                session: session.clone(),
+                planned_task: planned_task.clone(),
+                skill_resolution: skill_resolution.clone(),
+                next_sequence_no,
+            })
+            .await?;
+        self.execute_prepared_task_submit(
+            executor,
+            PreparedPromptSubmit {
+                session,
+                prompt_text,
+                skill_resolution,
+                prompt_context,
+                planned_task,
+                next_sequence_no,
+                channel_evidence_snapshot: None,
+                prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn execute_prepared_submit_for_session(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: PreparedSubmitForSessionInput,
+    ) -> Result<crate::session::api::SubmitPromptResult> {
+        let PreparedSubmitForSessionInput {
+            session,
+            prompt_text,
+            skill_resolution,
+            gateway_ingress,
+            channel_evidence,
+            prompt_mode,
+        } = input;
+        let prompt_context = executor
+            .load_submit_prompt_context(PreparedSubmitPromptContextInput {
+                session: session.clone(),
+            })
+            .await?;
+        let prompt_context = prompt_context.prompt_context;
+        let planned_task = executor
+            .create_submit_prompt_task(&session, prompt_text.clone())
+            .await?;
+        let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
+        let evidence = executor
+            .record_submit_evidence(PreparedSubmitEvidenceInput {
+                session: session.clone(),
+                planned_task: planned_task.clone(),
+                gateway_ingress,
+                channel_evidence,
+                next_sequence_no,
+            })
+            .await?;
+        next_sequence_no = evidence.next_sequence_no;
+        let channel_evidence_snapshot = evidence.channel_evidence_snapshot;
+        next_sequence_no = executor
+            .record_submit_user_prompt(PreparedSubmitUserPromptInput {
+                session: session.clone(),
+                prompt_text: prompt_text.clone(),
+                next_sequence_no,
+            })
+            .await?;
+        let guard = executor
+            .evaluate_prepared_submit_guard(PreparedPromptGuardInput {
+                session: session.clone(),
+                prompt_text: prompt_text.clone(),
+                planned_task,
+                next_sequence_no,
+                source_kind: PromptExecutionWorkflow::prompt_guard_source_kind(
+                    channel_evidence_snapshot.is_some(),
+                    prompt_mode,
+                ),
+            })
+            .await?;
+        next_sequence_no = guard.next_sequence_no;
+        let planned_task = guard.planned_task;
+        next_sequence_no = executor
+            .record_submit_skill_context(PreparedSubmitSkillContextInput {
+                session: session.clone(),
+                planned_task: planned_task.clone(),
+                skill_resolution: skill_resolution.clone(),
+                next_sequence_no,
+            })
+            .await?;
+
+        self.execute_prepared_task_submit(
+            executor,
+            PreparedPromptSubmit {
+                session,
+                prompt_text,
+                skill_resolution,
+                prompt_context,
+                planned_task,
+                next_sequence_no,
+                channel_evidence_snapshot,
+                prompt_mode,
+            },
+        )
+        .await
+    }
+
+    async fn execute_prepared_task_submit(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: PreparedPromptSubmit,
+    ) -> Result<crate::session::api::SubmitPromptResult> {
+        let branch = self.resolve_prepared_submit_branch(&input);
+        match branch {
+            PreparedTaskSubmitBranch::Background {
+                job_type,
+                payload_json,
+            } => {
+                executor
+                    .register_background_prompt(PreparedBackgroundPromptSubmit {
+                        session: input.session,
+                        planned_task: input.planned_task,
+                        job_type,
+                        payload_json,
+                        next_sequence_no: input.next_sequence_no,
+                    })
+                    .await
+            }
+            PreparedTaskSubmitBranch::Tool { tool_prompt } => {
+                let inline = self.prepare_inline_submit(executor, input).await?;
+                executor.execute_tool_prompt(inline, tool_prompt).await
+            }
+            PreparedTaskSubmitBranch::RetiredToolAlias => {
+                let inline = self.prepare_inline_submit(executor, input).await?;
+                executor.reject_retired_tool_alias(inline).await
+            }
+            PreparedTaskSubmitBranch::Approval { requested_action } => {
+                let inline = self.prepare_inline_submit(executor, input).await?;
+                executor
+                    .request_prompt_approval(inline, requested_action)
+                    .await
+            }
+            PreparedTaskSubmitBranch::Model => {
+                let inline = self.prepare_inline_submit(executor, input).await?;
+                self.execute_model_prompt_branch(executor, inline).await
+            }
+        }
+    }
+
+    fn resolve_prepared_submit_branch(
+        &self,
+        input: &PreparedPromptSubmit,
+    ) -> PreparedTaskSubmitBranch {
+        if input.prompt_mode != crate::app::core_types::PromptExecutionMode::Normal {
+            return PreparedTaskSubmitBranch::Model;
+        }
+        if let Some(echo_text) = parse_background_echo_prompt(&input.prompt_text) {
+            return PreparedTaskSubmitBranch::Background {
+                job_type: "background:echo".to_owned(),
+                payload_json: json!({ "text": echo_text }).to_string(),
+            };
+        }
+        if let Some(unsupported_text) = parse_background_unsupported_prompt(&input.prompt_text) {
+            return PreparedTaskSubmitBranch::Background {
+                job_type: "background:unsupported".to_owned(),
+                payload_json: json!({ "text": unsupported_text }).to_string(),
+            };
+        }
+        if let Some(tool_prompt) = parse_tool_prompt(&input.prompt_text) {
+            return PreparedTaskSubmitBranch::Tool { tool_prompt };
+        }
+        if input.prompt_text.starts_with("tool:echo ") || input.prompt_text.trim() == "tool:echo" {
+            return PreparedTaskSubmitBranch::RetiredToolAlias;
+        }
+        if let Some(requested_action) = parse_approval_prompt(&input.prompt_text) {
+            return PreparedTaskSubmitBranch::Approval { requested_action };
+        }
+        PreparedTaskSubmitBranch::Model
+    }
+
+    async fn execute_model_prompt_branch(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        inline: PreparedInlinePromptSubmit,
+    ) -> Result<crate::session::api::SubmitPromptResult> {
+        let prepared = executor.prepare_model_prompt(inline).await?;
+        let mut next_sequence_no = prepared.inline.next_sequence_no;
+        executor
+            .emit_model_context_signal(&prepared, &mut next_sequence_no)
+            .await?;
+        executor
+            .append_inline_execution_started(&prepared, &mut next_sequence_no)
+            .await?;
+        let inline = prepared.inline;
+        self.execute_model_turn_loop(
+            executor,
+            PreparedModelPromptSubmit {
+                session: inline.session,
+                executing_task: inline.executing_task,
+                messages: prepared.messages,
+                next_sequence_no,
+                prompt_mode: inline.prompt_mode,
+            },
+        )
+        .await
+    }
+
+    async fn execute_model_turn_loop(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: PreparedModelPromptSubmit,
+    ) -> Result<crate::session::api::SubmitPromptResult> {
+        let PreparedModelPromptSubmit {
+            session,
+            executing_task,
+            messages,
+            mut next_sequence_no,
+            prompt_mode,
+        } = input;
+        let mut task_events = Vec::new();
+        let started = ModelCallStartService::prepare_model_call_start(
+            executor,
+            ModelCallStartInput {
+                session: session.clone(),
+                executing_task: executing_task.clone(),
+                prompt_mode,
+            },
+            &mut task_events,
+            &mut next_sequence_no,
+        )
+        .await?;
+        let attempt = executor
+            .execute_model_completion_with_reactive_retry(PreparedModelCompletionAttempt {
+                session: session.clone(),
+                executing_task: executing_task.clone(),
+                messages: messages.clone(),
+                next_sequence_no,
+                metadata: started.metadata,
+                tools: started.tools,
+            })
+            .await?;
+        executor
+            .continue_model_completion_after_attempt(PreparedModelCompletionContinuation {
+                session,
+                executing_task,
+                messages,
+                next_sequence_no: attempt.next_sequence_no,
+                prompt_mode,
+                initial_completion: attempt.completion,
+            })
+            .await
+    }
+
+    async fn prepare_inline_submit(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: PreparedPromptSubmit,
+    ) -> Result<PreparedInlinePromptSubmit> {
+        let executing_task = executor
+            .prepare_inline_submit_task(TaskTransitionInput {
+                task: input.planned_task,
+                next: TaskLifecycleState::Executing,
+                reason: "starting inline execution".to_owned(),
+            })
+            .await?
+            .task;
+        Ok(PreparedInlinePromptSubmit {
+            session: input.session,
+            prompt_text: input.prompt_text,
+            skill_resolution: input.skill_resolution,
+            prompt_context: input.prompt_context,
+            executing_task,
+            next_sequence_no: input.next_sequence_no,
+            channel_evidence_snapshot: input.channel_evidence_snapshot,
+            prompt_mode: input.prompt_mode,
+        })
+    }
+
+    pub(crate) async fn execute_tool_call(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: ExecuteToolCallInput,
+    ) -> Result<RegisteredToolCallAppOutcome> {
+        let mut outcome = match executor.execute_tool_call(input).await? {
+            ToolCallExecutionOutcome::Completed(outcome) => outcome,
+            ToolCallExecutionOutcome::Failed(failure) => {
+                return self.apply_tool_failure(executor, failure).await
+            }
+        };
+        if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {
+            self.apply_pending_tool_transitions(executor, executed)
+                .await?;
+        }
+        Ok(outcome)
+    }
+
+    pub(crate) async fn execute_approved_tool_call(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: ApprovedToolContinuationInput,
+    ) -> Result<RegisteredToolExecutionOutcome> {
+        let mut outcome = match executor.execute_approved_tool_call(input).await? {
+            RegisteredToolExecutionResult::Executed(outcome) => outcome,
+            RegisteredToolExecutionResult::Failed(failure) => {
+                return self.apply_tool_failure(executor, failure).await;
+            }
+        };
+        self.apply_pending_tool_transitions(executor, &mut outcome)
+            .await?;
+        Ok(outcome)
+    }
+
+    pub(crate) async fn apply_recommended_tool_transition(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        session_id: &SessionId,
+        outcome: &mut RegisteredToolExecutionOutcome,
+    ) -> Result<()> {
+        let Some(recommendation) = outcome.recommended_task_transition.take() else {
+            return Ok(());
+        };
+        let transition = executor
+            .apply_recommended_tool_transition(
+                session_id,
+                outcome.task.clone(),
+                recommendation,
+                outcome.next_sequence_no,
+            )
+            .await?;
+        outcome.task = transition.task;
+        outcome.next_sequence_no = transition.next_sequence_no;
+        Ok(())
+    }
+
+    async fn apply_pending_tool_transitions(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        outcome: &mut RegisteredToolExecutionOutcome,
+    ) -> Result<()> {
+        let transitions = std::mem::take(&mut outcome.pending_task_transitions);
+        for intent in transitions {
+            let task = self.apply_tool_transition_intent(executor, intent).await?;
+            outcome.task = task;
+        }
+        Ok(())
+    }
+
+    async fn apply_tool_failure<T>(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        failure: ToolCallFailureOutcome,
+    ) -> Result<T> {
+        for intent in failure.pending_task_transitions {
+            self.apply_tool_transition_intent(executor, intent).await?;
+        }
+        Err(anyhow!(failure.message))
+    }
+
+    async fn apply_tool_transition_intent(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        intent: ToolTaskTransitionIntent,
+    ) -> Result<TaskRecord> {
+        let task = executor.apply_tool_transition_intent(intent).await?.task;
+        if matches!(
+            task.lifecycle_state,
+            TaskLifecycleState::Completed
+                | TaskLifecycleState::Failed
+                | TaskLifecycleState::Canceled
+        ) {
+            let _ = executor.observe_terminal_task(&task).await;
+        }
+        Ok(task)
+    }
+}

@@ -347,6 +347,8 @@ fn chat_screen_renders_transcript_task_and_approval_state() {
         latest_context_max_units: None,
         memory_recall_state: None,
         memory_recall_count: None,
+        latest_memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
         memory_write_state: None,
         recovery_projection_state: None,
         latest_compression_summary: None,
@@ -407,6 +409,8 @@ fn chat_screen_renders_denied_approval_note() {
         latest_context_max_units: None,
         memory_recall_state: None,
         memory_recall_count: None,
+        latest_memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
         memory_write_state: None,
         recovery_projection_state: None,
         latest_compression_summary: None,
@@ -476,6 +480,8 @@ fn tui_approval_safety_smoke() {
         latest_context_max_units: None,
         memory_recall_state: None,
         memory_recall_count: None,
+        latest_memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
         memory_write_state: None,
         recovery_projection_state: None,
         latest_compression_summary: None,
@@ -534,6 +540,8 @@ fn chat_screen_renders_background_job_identity_and_state() {
         latest_context_max_units: None,
         memory_recall_state: None,
         memory_recall_count: None,
+        latest_memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
         memory_write_state: None,
         recovery_projection_state: None,
         latest_compression_summary: None,
@@ -744,6 +752,8 @@ fn tui_chat_snapshot_does_not_restore_pending_approval_feedback_after_resolution
         latest_context_max_units: None,
         memory_recall_state: None,
         memory_recall_count: None,
+        latest_memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
         memory_write_state: None,
         recovery_projection_state: None,
         latest_compression_summary: None,
@@ -805,6 +815,8 @@ fn tui_chat_snapshot_does_not_drop_locally_observed_assistant_output() {
         latest_context_max_units: None,
         memory_recall_state: None,
         memory_recall_count: None,
+        latest_memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
         memory_write_state: None,
         recovery_projection_state: None,
         latest_compression_summary: None,
@@ -880,6 +892,31 @@ fn tui_session_diagnostics_renders_compression_retry_surface() {
     assert!(rendered.contains("checkpoint=microcompact"));
     assert!(rendered.contains("gap=3"));
     assert!(rendered.contains("retry=succeeded"));
+}
+
+#[test]
+fn tui_session_diagnostics_renders_llm_compaction_operator_surface() {
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        latest_checkpoint_id: Some("checkpoint-1".to_owned()),
+        latest_checkpoint_layer: Some("microcompact".to_owned()),
+        latest_checkpoint_source_sequence_start: Some(10),
+        latest_checkpoint_source_sequence_end: Some(42),
+        llm_compaction_active_mode: Some("llm_assisted".to_owned()),
+        llm_compaction_breaker_state: Some("closed".to_owned()),
+        latest_llm_compaction_attempt_layer: Some("microcompact".to_owned()),
+        latest_llm_compaction_attempt_state: Some("succeeded".to_owned()),
+        latest_llm_compaction_fallback_reason: Some("deterministic".to_owned()),
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 260, 30);
+
+    assert!(rendered.contains("compression:"));
+    assert!(rendered.contains("source=10..42"));
+    assert!(rendered.contains("llm_mode=llm_assisted"));
+    assert!(rendered.contains("breaker=closed"));
+    assert!(rendered.contains("llm_attempt=succeeded:microcompact"));
+    assert!(rendered.contains("fallback=deterministic"));
 }
 
 #[test]
@@ -1918,6 +1955,8 @@ fn tui_chat_workflow_renders_failed_tool_degradation_after_snapshot_refresh() {
         latest_context_max_units: None,
         memory_recall_state: None,
         memory_recall_count: None,
+        latest_memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
         memory_write_state: None,
         recovery_projection_state: None,
         latest_compression_summary: None,
@@ -1999,6 +2038,8 @@ fn tui_chat_workflow_renders_profile_context_signal() {
         latest_context_max_units: None,
         memory_recall_state: None,
         memory_recall_count: None,
+        latest_memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
         memory_write_state: None,
         recovery_projection_state: None,
         latest_compression_summary: None,
@@ -2071,6 +2112,8 @@ fn tui_chat_screen_renders_normalized_provider_error_contract() {
         latest_context_max_units: None,
         memory_recall_state: None,
         memory_recall_count: None,
+        latest_memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
         memory_write_state: None,
         recovery_projection_state: None,
         latest_compression_summary: None,
@@ -2257,6 +2300,17 @@ fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
         latest_context_max_units: Some(8000),
         memory_recall_state: Some("OK".to_owned()),
         memory_recall_count: Some(3),
+        latest_memory_recall_summary: Some("limit=12".to_owned()),
+        memory_recall_citations: vec![zen_agent_tui::client::MemoryRecallCitationSnapshot {
+            memory_id: "memory-1".to_owned(),
+            scope: "USER".to_owned(),
+            score: 5,
+            reason: "content_term_match".to_owned(),
+            matched_terms: vec!["concise".to_owned()],
+            title: "Output preference".to_owned(),
+            updated_at: "2026-06-07T00:00:00Z".to_owned(),
+            degraded_reason: None,
+        }],
         memory_write_state: Some("DEGRADED".to_owned()),
         recovery_projection_state: Some("PERSISTED".to_owned()),
         latest_compression_summary: Some("threshold_exceeded through=17".to_owned()),
@@ -2299,6 +2353,8 @@ fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
     assert!(rendered.contains("memory"));
     assert!(rendered.contains("recovery"));
     assert!(workflow.contains("memory"));
+    assert!(workflow.contains("recall_summary limit=12"));
+    assert!(workflow.contains("citation memory-1 scope=USER score=5"));
     assert!(workflow.contains("recovery"));
     assert!(workflow.contains("latest_recovery_path: projection=PERSISTED memory_recall=OK"));
     assert!(workflow.contains("latest_replay_rebuild_source: projection=PERSISTED"));

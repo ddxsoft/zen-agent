@@ -1,0 +1,1097 @@
+use std::{collections::HashSet, sync::Arc};
+
+use anyhow::Result;
+use async_trait::async_trait;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_domain::{
+    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryFailureCategory, MemoryRecallQuery,
+    MemoryRecallResult, MemoryRuntimeState, MemoryScope, SessionId,
+};
+use zen_agent_ports::{
+    MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
+};
+
+use crate::app::{
+    contracts::PromptContextSources,
+    core_types::{PromptContextSourceData, PromptContextSourceRequest},
+};
+use crate::memory::diagnostics::{
+    build_memory_recall_citations, memory_records_rendered_chars, render_memory_recall_summary,
+    select_memory_recall_results_for_prompt,
+};
+
+const MEMORY_RECALL_LIMIT: usize = 12;
+const MEMORY_RECALL_CHAR_BUDGET: usize = 4096;
+
+#[derive(Clone)]
+pub(crate) struct PromptContextServiceDeps {
+    pub memories: Arc<dyn MemoryStorePort>,
+    pub evidence: Arc<dyn MemoryEvidenceStorePort>,
+    pub profiles: Arc<dyn ProfileFactStorePort>,
+    pub skill_registry: Arc<dyn SkillRegistryStorePort>,
+}
+
+#[derive(Clone)]
+pub(crate) struct PromptContextService {
+    deps: PromptContextServiceDeps,
+}
+
+impl PromptContextService {
+    pub(crate) fn new(deps: PromptContextServiceDeps) -> Self {
+        Self { deps }
+    }
+
+    pub(crate) const fn service_name(&self) -> &'static str {
+        "prompt_context"
+    }
+
+    pub(crate) fn dependency_count(&self) -> usize {
+        let _ = (
+            &self.deps.memories,
+            &self.deps.evidence,
+            &self.deps.profiles,
+            &self.deps.skill_registry,
+        );
+        4
+    }
+}
+
+#[async_trait]
+impl PromptContextSources for PromptContextService {
+    async fn load(&self, input: PromptContextSourceRequest) -> Result<PromptContextSourceData> {
+        let session_id = SessionId(Uuid::parse_str(&input.session_id)?);
+        let memory_recall = match self
+            .deps
+            .memories
+            .recall_memories_for_context(MemoryRecallQuery {
+                workspace_id: input.workspace_id.clone(),
+                session_id: Some(session_id.clone()),
+                scopes: vec![
+                    MemoryScope::Session,
+                    MemoryScope::User,
+                    MemoryScope::Workspace,
+                ],
+                prompt: input.prompt_text.clone(),
+                limit: MEMORY_RECALL_LIMIT,
+                char_budget: MEMORY_RECALL_CHAR_BUDGET,
+                min_score: Some(1),
+                now: OffsetDateTime::now_utc(),
+            })
+            .await
+        {
+            Ok(results) => build_memory_recall_source_data(results),
+            Err(error) => MemoryRecallSourceData {
+                memories: Vec::new(),
+                memory_recall_state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
+                memory_recall_error: Some(classify_memory_error_category(&error.to_string())),
+                memory_recall_note: "fallback_without_memory".to_owned(),
+                memory_recall_summary: None,
+                memory_recall_citations: Vec::new(),
+            },
+        };
+        let memory_evidence = self
+            .load_memory_evidence(
+                &input.workspace_id,
+                &session_id,
+                input.active_goal_id.as_deref(),
+            )
+            .await?;
+        let profile_facts = self
+            .deps
+            .profiles
+            .list_active_profile_facts_for_context(&input.workspace_id, 16)
+            .await?;
+        let skill_blocks = self
+            .deps
+            .skill_registry
+            .list_active_skill_versions()
+            .await?
+            .into_iter()
+            .flat_map(|version| version.context_blocks)
+            .collect();
+
+        Ok(PromptContextSourceData {
+            memories: memory_recall.memories,
+            memory_evidence,
+            profile_facts,
+            skill_blocks,
+            memory_recall_state: memory_recall.memory_recall_state,
+            memory_recall_error: memory_recall.memory_recall_error,
+            memory_recall_note: memory_recall.memory_recall_note,
+            memory_recall_summary: memory_recall.memory_recall_summary,
+            memory_recall_citations: memory_recall.memory_recall_citations,
+            ..PromptContextSourceData::default()
+        })
+    }
+}
+
+struct MemoryRecallSourceData {
+    memories: Vec<zen_agent_domain::MemoryRecord>,
+    memory_recall_state: String,
+    memory_recall_error: Option<MemoryFailureCategory>,
+    memory_recall_note: String,
+    memory_recall_summary: Option<String>,
+    memory_recall_citations: Vec<zen_agent_domain::MemoryRecallCitationPayload>,
+}
+
+fn build_memory_recall_source_data(results: Vec<MemoryRecallResult>) -> MemoryRecallSourceData {
+    if results.is_empty() {
+        return MemoryRecallSourceData {
+            memories: Vec::new(),
+            memory_recall_state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+            memory_recall_error: None,
+            memory_recall_note: "no_recall_matches".to_owned(),
+            memory_recall_summary: None,
+            memory_recall_citations: Vec::new(),
+        };
+    }
+
+    let selected_results =
+        select_memory_recall_results_for_prompt(results, MEMORY_RECALL_CHAR_BUDGET);
+    let rendered_chars = memory_records_rendered_chars(&selected_results);
+    let memory_recall_citations = build_memory_recall_citations(&selected_results);
+    let memory_recall_summary = render_memory_recall_summary(
+        &memory_recall_citations,
+        MEMORY_RECALL_LIMIT,
+        MEMORY_RECALL_CHAR_BUDGET,
+        rendered_chars,
+    );
+    let memories = selected_results
+        .into_iter()
+        .map(|result| result.record)
+        .collect::<Vec<_>>();
+
+    if memories.is_empty() {
+        MemoryRecallSourceData {
+            memories,
+            memory_recall_state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+            memory_recall_error: None,
+            memory_recall_note: "no_recall_matches".to_owned(),
+            memory_recall_summary: None,
+            memory_recall_citations: Vec::new(),
+        }
+    } else {
+        MemoryRecallSourceData {
+            memories,
+            memory_recall_state: MemoryRuntimeState::Ok.as_note_str().to_owned(),
+            memory_recall_error: None,
+            memory_recall_note: "used_selective".to_owned(),
+            memory_recall_summary,
+            memory_recall_citations,
+        }
+    }
+}
+
+fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("sqlite") || lower.contains("database") || lower.contains("sql") {
+        MemoryFailureCategory::Store
+    } else if lower.contains("validation") || lower.contains("invalid") || lower.contains("must ") {
+        MemoryFailureCategory::Validation
+    } else if lower.contains("io") || lower.contains("path") || lower.contains("file") {
+        MemoryFailureCategory::Io
+    } else {
+        MemoryFailureCategory::Unknown
+    }
+}
+
+impl PromptContextService {
+    async fn load_memory_evidence(
+        &self,
+        workspace_id: &str,
+        session_id: &SessionId,
+        active_goal_id: Option<&str>,
+    ) -> Result<Vec<zen_agent_domain::MemoryEvidenceChunk>> {
+        const MEMORY_EVIDENCE_LIMIT: usize = 8;
+
+        let mut chunks = Vec::new();
+        let mut seen_chunk_ids = HashSet::new();
+        if let Some(goal_id) = active_goal_id {
+            self.append_memory_evidence_query_results(
+                &mut chunks,
+                &mut seen_chunk_ids,
+                MemoryEvidenceQuery {
+                    workspace_id: workspace_id.to_string(),
+                    scope: MemoryEvidenceRetrievalScope::Goal,
+                    goal_id: Some(goal_id.to_string()),
+                    session_id: None,
+                    include_lifecycle_states: None,
+                    include_review_states: None,
+                    limit: MEMORY_EVIDENCE_LIMIT as u32,
+                },
+                MEMORY_EVIDENCE_LIMIT,
+            )
+            .await?;
+        }
+
+        if chunks.len() < MEMORY_EVIDENCE_LIMIT {
+            let remaining = MEMORY_EVIDENCE_LIMIT - chunks.len();
+            self.append_memory_evidence_query_results(
+                &mut chunks,
+                &mut seen_chunk_ids,
+                MemoryEvidenceQuery {
+                    workspace_id: workspace_id.to_string(),
+                    scope: MemoryEvidenceRetrievalScope::Session,
+                    goal_id: None,
+                    session_id: Some(session_id.clone()),
+                    include_lifecycle_states: None,
+                    include_review_states: None,
+                    limit: remaining as u32,
+                },
+                MEMORY_EVIDENCE_LIMIT,
+            )
+            .await?;
+        }
+
+        if active_goal_id.is_some() && chunks.len() < MEMORY_EVIDENCE_LIMIT {
+            let remaining = MEMORY_EVIDENCE_LIMIT - chunks.len();
+            self.append_memory_evidence_query_results(
+                &mut chunks,
+                &mut seen_chunk_ids,
+                MemoryEvidenceQuery {
+                    workspace_id: workspace_id.to_string(),
+                    scope: MemoryEvidenceRetrievalScope::Workspace,
+                    goal_id: None,
+                    session_id: None,
+                    include_lifecycle_states: None,
+                    include_review_states: None,
+                    limit: remaining as u32,
+                },
+                MEMORY_EVIDENCE_LIMIT,
+            )
+            .await?;
+        }
+
+        Ok(chunks)
+    }
+
+    async fn append_memory_evidence_query_results(
+        &self,
+        chunks: &mut Vec<zen_agent_domain::MemoryEvidenceChunk>,
+        seen_chunk_ids: &mut HashSet<zen_agent_domain::MemoryEvidenceChunkId>,
+        query: MemoryEvidenceQuery,
+        limit: usize,
+    ) -> Result<()> {
+        for chunk in self.deps.evidence.list_memory_evidence(query).await? {
+            if seen_chunk_ids.insert(chunk.chunk_id.clone()) {
+                chunks.push(chunk);
+            }
+            if chunks.len() >= limit {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use anyhow::Result;
+    use async_trait::async_trait;
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        ExperienceRecordId, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
+        MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
+        MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState,
+        MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryRecallQuery,
+        MemoryRecallResult, MemoryRecord, ProfileFact, ProfileFactId, ProfileFactKind,
+        ProfileFactScope, ProfileFactState, SessionId, SkillContextBlock, SkillRegistryEntry,
+        SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness,
+        SkillVersionId, SkillVersionRolloutState,
+    };
+    use zen_agent_ports::{
+        MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
+    };
+
+    use super::{PromptContextService, PromptContextServiceDeps};
+    use crate::app::{contracts::PromptContextSources, core_types::PromptContextSourceRequest};
+
+    #[tokio::test]
+    async fn prompt_context_sources_load_memories_for_workspace_and_session() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let expected_memory = MemoryRecord::new_session(
+            "workspace-1".to_string(),
+            session_id.clone(),
+            None,
+            "project convention".to_string(),
+            "Always cite operation ids in runbook updates.".to_string(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        let memories = Arc::new(FakeMemoryStore::with_recall_results(vec![
+            MemoryRecallResult {
+                record: expected_memory.clone(),
+                score: 42,
+                reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
+                matched_terms: vec!["runbook".to_string()],
+                degraded_reason: None,
+            },
+        ]));
+        let service = prompt_context_service(memories.clone(), None, None, None);
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.0.to_string(),
+                active_goal_id: None,
+                prompt_text: "update the runbook".to_string(),
+            },
+        )
+        .await?;
+
+        assert_eq!(loaded.memories, vec![expected_memory]);
+        assert_eq!(
+            memories
+                .last_recall_query
+                .lock()
+                .expect("lock poisoned")
+                .as_ref()
+                .map(|query| (&query.workspace_id, &query.session_id)),
+            Some((&"workspace-1".to_string(), &Some(session_id)))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn prompt_context_sources_use_selective_memory_recall() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let expected_memory = MemoryRecord::new_session(
+            "workspace-1".to_string(),
+            session_id.clone(),
+            None,
+            "project convention".to_string(),
+            "Always cite operation ids in runbook updates.".to_string(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        let memories = Arc::new(FakeMemoryStore::with_recall_results(vec![
+            MemoryRecallResult {
+                record: expected_memory.clone(),
+                score: 42,
+                reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
+                matched_terms: vec!["runbook".to_string()],
+                degraded_reason: None,
+            },
+        ]));
+        let service = prompt_context_service(memories.clone(), None, None, None);
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.clone().0.to_string(),
+                active_goal_id: None,
+                prompt_text: "update the runbook".to_string(),
+            },
+        )
+        .await?;
+
+        assert_eq!(loaded.memories, vec![expected_memory]);
+        let query = memories
+            .last_recall_query
+            .lock()
+            .expect("lock poisoned")
+            .clone()
+            .expect("recall query");
+        assert_eq!(query.workspace_id, "workspace-1");
+        assert_eq!(query.session_id, Some(session_id));
+        assert_eq!(query.prompt, "update the runbook");
+        assert_eq!(query.limit, 12);
+        assert_eq!(query.char_budget, 4096);
+        assert_eq!(query.min_score, Some(1));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn prompt_context_sources_return_memory_recall_diagnostics() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let expected_memory = MemoryRecord::new_session(
+            "workspace-1".to_string(),
+            session_id.clone(),
+            None,
+            "project convention".to_string(),
+            "Always cite operation ids in runbook updates.".to_string(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        let memories = Arc::new(FakeMemoryStore::with_recall_results(vec![
+            MemoryRecallResult {
+                record: expected_memory.clone(),
+                score: 42,
+                reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
+                matched_terms: vec!["runbook".to_string()],
+                degraded_reason: None,
+            },
+        ]));
+        let service = prompt_context_service(memories, None, None, None);
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.0.to_string(),
+                active_goal_id: None,
+                prompt_text: "update the runbook".to_string(),
+            },
+        )
+        .await?;
+
+        assert_eq!(loaded.memories, vec![expected_memory]);
+        assert_eq!(loaded.memory_recall_state, "ok");
+        assert_eq!(loaded.memory_recall_error, None);
+        assert_eq!(loaded.memory_recall_note, "used_selective");
+        assert!(loaded
+            .memory_recall_summary
+            .as_deref()
+            .is_some_and(|summary| summary.contains("results=1")));
+        assert_eq!(loaded.memory_recall_citations.len(), 1);
+        assert_eq!(loaded.memory_recall_citations[0].score, 42);
+        assert_eq!(
+            loaded.memory_recall_citations[0].matched_terms,
+            vec!["runbook".to_string()]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn prompt_context_sources_degrade_memory_recall_without_failing_other_sources(
+    ) -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let expected_fact = profile_fact("workspace-1");
+        let memories = Arc::new(FakeMemoryStore::with_recall_error(
+            "sqlite database unavailable",
+        ));
+        let profiles = Arc::new(FakeProfileFactStore::new(vec![expected_fact.clone()]));
+        let service = prompt_context_service(memories, None, Some(profiles), None);
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.0.to_string(),
+                active_goal_id: None,
+                prompt_text: "update the runbook".to_string(),
+            },
+        )
+        .await?;
+
+        assert!(loaded.memories.is_empty());
+        assert_eq!(loaded.memory_recall_state, "degraded");
+        assert_eq!(
+            loaded.memory_recall_error,
+            Some(zen_agent_domain::MemoryFailureCategory::Store)
+        );
+        assert_eq!(loaded.memory_recall_note, "fallback_without_memory");
+        assert_eq!(loaded.profile_facts, vec![expected_fact]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn prompt_context_sources_load_session_memory_evidence() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let expected_chunk = memory_evidence_chunk("workspace-1", session_id.clone())?;
+        let evidence = Arc::new(FakeMemoryEvidenceStore::new(vec![expected_chunk.clone()]));
+        let service = prompt_context_service(
+            Arc::new(FakeMemoryStore::default()),
+            Some(evidence.clone()),
+            None,
+            None,
+        );
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.clone().0.to_string(),
+                active_goal_id: None,
+                prompt_text: "summarize tool findings".to_string(),
+            },
+        )
+        .await?;
+
+        assert_eq!(loaded.memory_evidence, vec![expected_chunk]);
+        assert_eq!(
+            evidence.last_query.lock().expect("lock poisoned").as_ref(),
+            Some(&MemoryEvidenceQuery {
+                workspace_id: "workspace-1".to_string(),
+                scope: MemoryEvidenceRetrievalScope::Session,
+                goal_id: None,
+                session_id: Some(session_id),
+                include_lifecycle_states: None,
+                include_review_states: None,
+                limit: 8,
+            })
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn prompt_context_sources_load_goal_session_workspace_memory_evidence_in_order(
+    ) -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let goal_chunk = memory_evidence_chunk_with_identity(
+            "workspace-1",
+            Some(session_id.clone()),
+            Some("goal-1"),
+            "goal-event",
+            "Goal-scoped finding.",
+        )?;
+        let session_chunk = memory_evidence_chunk_with_identity(
+            "workspace-1",
+            Some(session_id.clone()),
+            None,
+            "session-event",
+            "Session finding.",
+        )?;
+        let workspace_chunk = memory_evidence_chunk_with_identity(
+            "workspace-1",
+            None,
+            None,
+            "workspace-event",
+            "Workspace fallback finding.",
+        )?;
+        let evidence = Arc::new(FakeMemoryEvidenceStore::with_scoped_chunks(vec![
+            (MemoryEvidenceRetrievalScope::Goal, goal_chunk.clone()),
+            (MemoryEvidenceRetrievalScope::Session, session_chunk.clone()),
+            (
+                MemoryEvidenceRetrievalScope::Workspace,
+                workspace_chunk.clone(),
+            ),
+        ]));
+        let service = prompt_context_service(
+            Arc::new(FakeMemoryStore::default()),
+            Some(evidence.clone()),
+            None,
+            None,
+        );
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.clone().0.to_string(),
+                active_goal_id: Some("goal-1".to_string()),
+                prompt_text: "use goal memory".to_string(),
+            },
+        )
+        .await?;
+
+        assert_eq!(
+            loaded.memory_evidence,
+            vec![goal_chunk, session_chunk, workspace_chunk]
+        );
+        assert_eq!(
+            evidence.queries.lock().expect("lock poisoned").as_slice(),
+            [
+                MemoryEvidenceRetrievalScope::Goal,
+                MemoryEvidenceRetrievalScope::Session,
+                MemoryEvidenceRetrievalScope::Workspace,
+            ]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn prompt_context_sources_load_active_profile_facts_for_workspace() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let expected_fact = profile_fact("workspace-1");
+        let profiles = Arc::new(FakeProfileFactStore::new(vec![expected_fact.clone()]));
+        let service = prompt_context_service(
+            Arc::new(FakeMemoryStore::default()),
+            None,
+            Some(profiles.clone()),
+            None,
+        );
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.0.to_string(),
+                active_goal_id: None,
+                prompt_text: "apply workspace preference".to_string(),
+            },
+        )
+        .await?;
+
+        assert_eq!(loaded.profile_facts, vec![expected_fact]);
+        assert_eq!(
+            profiles
+                .last_request
+                .lock()
+                .expect("lock poisoned")
+                .as_ref(),
+            Some(&("workspace-1".to_string(), 16))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn prompt_context_sources_load_active_skill_version_blocks() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let expected_block = SkillContextBlock::new(
+            "runbook updater",
+            "Use concise operation-focused runbook updates.",
+        );
+        let skills = Arc::new(FakeSkillRegistryStore::new(vec![skill_version(vec![
+            expected_block.clone(),
+        ])]));
+        let service = prompt_context_service(
+            Arc::new(FakeMemoryStore::default()),
+            None,
+            None,
+            Some(skills.clone()),
+        );
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.0.to_string(),
+                active_goal_id: None,
+                prompt_text: "update runbook".to_string(),
+            },
+        )
+        .await?;
+
+        assert_eq!(loaded.skill_blocks, vec![expected_block]);
+        assert_eq!(*skills.list_active_calls.lock().expect("lock poisoned"), 1);
+        Ok(())
+    }
+
+    fn prompt_context_service(
+        memories: Arc<FakeMemoryStore>,
+        evidence: Option<Arc<FakeMemoryEvidenceStore>>,
+        profiles: Option<Arc<FakeProfileFactStore>>,
+        skill_registry: Option<Arc<FakeSkillRegistryStore>>,
+    ) -> PromptContextService {
+        PromptContextService::new(PromptContextServiceDeps {
+            memories,
+            evidence: evidence.unwrap_or_else(|| Arc::new(FakeMemoryEvidenceStore::default())),
+            profiles: profiles.unwrap_or_else(|| Arc::new(FakeProfileFactStore::default())),
+            skill_registry: skill_registry
+                .unwrap_or_else(|| Arc::new(FakeSkillRegistryStore::default())),
+        })
+    }
+
+    #[derive(Default)]
+    struct FakeMemoryStore {
+        memories: Vec<MemoryRecord>,
+        recall_results: Vec<MemoryRecallResult>,
+        recall_error: Option<String>,
+        last_request: Mutex<Option<(String, Option<SessionId>)>>,
+        last_recall_query: Mutex<Option<MemoryRecallQuery>>,
+    }
+
+    impl FakeMemoryStore {
+        fn with_recall_results(recall_results: Vec<MemoryRecallResult>) -> Self {
+            Self {
+                memories: Vec::new(),
+                recall_results,
+                recall_error: None,
+                last_request: Mutex::new(None),
+                last_recall_query: Mutex::new(None),
+            }
+        }
+
+        fn with_recall_error(message: &str) -> Self {
+            Self {
+                memories: Vec::new(),
+                recall_results: Vec::new(),
+                recall_error: Some(message.to_string()),
+                last_request: Mutex::new(None),
+                last_recall_query: Mutex::new(None),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl MemoryStorePort for FakeMemoryStore {
+        async fn create_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord> {
+            Ok(memory)
+        }
+
+        async fn update_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord> {
+            Ok(memory)
+        }
+
+        async fn get_memory(&self, _memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
+            Ok(None)
+        }
+
+        async fn recall_memories_for_context(
+            &self,
+            query: MemoryRecallQuery,
+        ) -> Result<Vec<MemoryRecallResult>> {
+            *self.last_recall_query.lock().expect("lock poisoned") = Some(query);
+            if let Some(error) = &self.recall_error {
+                anyhow::bail!(error.clone());
+            }
+            Ok(self.recall_results.clone())
+        }
+
+        async fn list_memories_for_context(
+            &self,
+            workspace_id: &str,
+            session_id: Option<&SessionId>,
+        ) -> Result<Vec<MemoryRecord>> {
+            *self.last_request.lock().expect("lock poisoned") =
+                Some((workspace_id.to_string(), session_id.cloned()));
+            Ok(self.memories.clone())
+        }
+    }
+
+    struct FakeMemoryEvidenceStore {
+        chunks: Vec<MemoryEvidenceChunk>,
+        scoped_chunks: Vec<(MemoryEvidenceRetrievalScope, MemoryEvidenceChunk)>,
+        last_query: Mutex<Option<MemoryEvidenceQuery>>,
+        queries: Mutex<Vec<MemoryEvidenceRetrievalScope>>,
+    }
+
+    impl FakeMemoryEvidenceStore {
+        fn new(chunks: Vec<MemoryEvidenceChunk>) -> Self {
+            Self {
+                chunks,
+                scoped_chunks: Vec::new(),
+                last_query: Mutex::new(None),
+                queries: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn with_scoped_chunks(
+            scoped_chunks: Vec<(MemoryEvidenceRetrievalScope, MemoryEvidenceChunk)>,
+        ) -> Self {
+            Self {
+                chunks: Vec::new(),
+                scoped_chunks,
+                last_query: Mutex::new(None),
+                queries: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Default for FakeMemoryEvidenceStore {
+        fn default() -> Self {
+            Self::new(Vec::new())
+        }
+    }
+
+    #[async_trait]
+    impl MemoryEvidenceStorePort for FakeMemoryEvidenceStore {
+        async fn ingest_memory_evidence(
+            &self,
+            _batch: MemoryEvidenceIngestBatch,
+        ) -> Result<MemoryEvidenceIngestReceipt> {
+            Ok(MemoryEvidenceIngestReceipt {
+                admitted_count: 0,
+                dropped_count: 0,
+                duplicate_count: 0,
+                chunk_ids: Vec::new(),
+                degraded_reason: None,
+            })
+        }
+
+        async fn get_memory_evidence_chunk(
+            &self,
+            _chunk_id: &MemoryEvidenceChunkId,
+        ) -> Result<Option<MemoryEvidenceChunk>> {
+            Ok(None)
+        }
+
+        async fn list_memory_evidence(
+            &self,
+            query: MemoryEvidenceQuery,
+        ) -> Result<Vec<MemoryEvidenceChunk>> {
+            self.queries
+                .lock()
+                .expect("lock poisoned")
+                .push(query.scope);
+            *self.last_query.lock().expect("lock poisoned") = Some(query);
+            if self.scoped_chunks.is_empty() {
+                return Ok(self.chunks.clone());
+            }
+
+            let query = self.last_query.lock().expect("lock poisoned").clone();
+            let Some(query) = query else {
+                return Ok(Vec::new());
+            };
+            Ok(self
+                .scoped_chunks
+                .iter()
+                .filter(|(scope, _)| *scope == query.scope)
+                .map(|(_, chunk)| chunk.clone())
+                .collect())
+        }
+
+        async fn list_memory_evidence_source_links(
+            &self,
+            _chunk_id: &MemoryEvidenceChunkId,
+        ) -> Result<Vec<MemoryEvidenceSourceLink>> {
+            Ok(Vec::new())
+        }
+
+        async fn update_memory_evidence_lifecycle(
+            &self,
+            _chunk_id: &MemoryEvidenceChunkId,
+            _lifecycle: MemoryEvidenceLifecycleState,
+            _review_state: MemoryEvidenceReviewState,
+            _reason: Option<String>,
+        ) -> Result<Option<MemoryEvidenceChunk>> {
+            Ok(None)
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeProfileFactStore {
+        facts: Vec<ProfileFact>,
+        last_request: Mutex<Option<(String, usize)>>,
+    }
+
+    impl FakeProfileFactStore {
+        fn new(facts: Vec<ProfileFact>) -> Self {
+            Self {
+                facts,
+                last_request: Mutex::new(None),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl ProfileFactStorePort for FakeProfileFactStore {
+        async fn upsert_profile_fact(&self, fact: ProfileFact) -> Result<ProfileFact> {
+            Ok(fact)
+        }
+
+        async fn get_profile_fact(
+            &self,
+            _profile_fact_id: &ProfileFactId,
+        ) -> Result<Option<ProfileFact>> {
+            Ok(None)
+        }
+
+        async fn get_profile_fact_by_key(&self, _profile_key: &str) -> Result<Option<ProfileFact>> {
+            Ok(None)
+        }
+
+        async fn list_profile_facts(
+            &self,
+            _state: Option<ProfileFactState>,
+            _limit: usize,
+        ) -> Result<Vec<ProfileFact>> {
+            Ok(Vec::new())
+        }
+
+        async fn list_active_profile_facts_for_context(
+            &self,
+            workspace_id: &str,
+            limit: usize,
+        ) -> Result<Vec<ProfileFact>> {
+            *self.last_request.lock().expect("lock poisoned") =
+                Some((workspace_id.to_string(), limit));
+            Ok(self.facts.clone())
+        }
+
+        async fn disable_profile_fact(
+            &self,
+            _profile_fact_id: &ProfileFactId,
+            _reason: String,
+        ) -> Result<Option<ProfileFact>> {
+            Ok(None)
+        }
+
+        async fn reset_profile_facts(&self) -> Result<u64> {
+            Ok(0)
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeSkillRegistryStore {
+        active_versions: Vec<SkillVersion>,
+        list_active_calls: Mutex<u32>,
+    }
+
+    impl FakeSkillRegistryStore {
+        fn new(active_versions: Vec<SkillVersion>) -> Self {
+            Self {
+                active_versions,
+                list_active_calls: Mutex::new(0),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SkillRegistryStorePort for FakeSkillRegistryStore {
+        async fn upsert_skill_registry_entry(
+            &self,
+            entry: SkillRegistryEntry,
+        ) -> Result<SkillRegistryEntry> {
+            Ok(entry)
+        }
+
+        async fn create_skill_version(&self, version: SkillVersion) -> Result<SkillVersion> {
+            Ok(version)
+        }
+
+        async fn get_skill_registry_entry(
+            &self,
+            _id: &SkillRegistryEntryId,
+        ) -> Result<Option<SkillRegistryEntry>> {
+            Ok(None)
+        }
+
+        async fn get_skill_registry_entry_by_stable_name(
+            &self,
+            _stable_name: &str,
+        ) -> Result<Option<SkillRegistryEntry>> {
+            Ok(None)
+        }
+
+        async fn get_skill_version(&self, _id: &SkillVersionId) -> Result<Option<SkillVersion>> {
+            Ok(None)
+        }
+
+        async fn list_skill_registry_entries(
+            &self,
+            _state: Option<SkillRegistryEntryState>,
+            _limit: usize,
+        ) -> Result<Vec<SkillRegistryEntry>> {
+            Ok(Vec::new())
+        }
+
+        async fn list_skill_versions(
+            &self,
+            _entry_id: &SkillRegistryEntryId,
+        ) -> Result<Vec<SkillVersion>> {
+            Ok(Vec::new())
+        }
+
+        async fn list_active_skill_versions(&self) -> Result<Vec<SkillVersion>> {
+            *self.list_active_calls.lock().expect("lock poisoned") += 1;
+            Ok(self.active_versions.clone())
+        }
+
+        async fn set_active_skill_version(
+            &self,
+            _entry_id: &SkillRegistryEntryId,
+            _version_id: &SkillVersionId,
+        ) -> Result<Option<SkillVersion>> {
+            Ok(None)
+        }
+
+        async fn set_skill_registry_entry_state(
+            &self,
+            _entry_id: &SkillRegistryEntryId,
+            _state: SkillRegistryEntryState,
+        ) -> Result<Option<SkillRegistryEntry>> {
+            Ok(None)
+        }
+
+        async fn mark_skill_version_rolled_back(
+            &self,
+            _from_version_id: &SkillVersionId,
+            _to_version_id: &SkillVersionId,
+        ) -> Result<Option<SkillVersion>> {
+            Ok(None)
+        }
+
+        async fn update_skill_version_effectiveness(
+            &self,
+            version: SkillVersion,
+        ) -> Result<SkillVersion> {
+            Ok(version)
+        }
+    }
+
+    fn memory_evidence_chunk(
+        workspace_id: &str,
+        session_id: SessionId,
+    ) -> Result<MemoryEvidenceChunk> {
+        memory_evidence_chunk_with_identity(
+            workspace_id,
+            Some(session_id),
+            None,
+            "runtime-event-1",
+            "Tool output included operation id op_123.",
+        )
+    }
+
+    fn memory_evidence_chunk_with_identity(
+        workspace_id: &str,
+        session_id: Option<SessionId>,
+        goal_id: Option<&str>,
+        source_identity: &str,
+        content: &str,
+    ) -> Result<MemoryEvidenceChunk> {
+        let provenance = MemoryEvidenceProvenance {
+            source_kind: MemoryEvidenceSourceKind::RuntimeEvent,
+            source_identity: source_identity.to_string(),
+            source_session_id: session_id,
+            source_task_id: None,
+            source_goal_id: goal_id.map(str::to_owned),
+            source_tool_call_id: None,
+            source_channel_id: None,
+            source_runtime_event_id: Some(source_identity.to_string()),
+            captured_at: OffsetDateTime::UNIX_EPOCH,
+            normalization_version: "test-v1".to_string(),
+        };
+        let chunk_id = MemoryEvidenceChunkId::from_content_address(
+            content,
+            provenance.source_kind.as_str(),
+            &provenance.source_identity,
+            0,
+            &provenance.normalization_version,
+        );
+
+        MemoryEvidenceChunk::new(
+            chunk_id,
+            workspace_id,
+            content,
+            0,
+            80,
+            MemoryEvidenceLifecycleState::Admitted,
+            MemoryEvidenceReviewState::Accepted,
+            provenance,
+            OffsetDateTime::UNIX_EPOCH,
+        )
+    }
+
+    fn profile_fact(workspace_id: &str) -> ProfileFact {
+        ProfileFact {
+            profile_fact_id: ProfileFactId(Uuid::new_v4()),
+            profile_key: "workspace.response_style".to_string(),
+            workspace_id: Some(workspace_id.to_string()),
+            kind: ProfileFactKind::Workspace,
+            scope: ProfileFactScope::Workspace,
+            state: ProfileFactState::Active,
+            value: "Prefer concise runbook updates.".to_string(),
+            explanation: "Captured from repeated user feedback.".to_string(),
+            confidence: 80,
+            stable_evidence_count: 1,
+            source_experience_ids: vec![ExperienceRecordId(Uuid::new_v4())],
+            disabled_reason: None,
+            reset_at: None,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn skill_version(context_blocks: Vec<SkillContextBlock>) -> SkillVersion {
+        SkillVersion {
+            skill_version_id: SkillVersionId(Uuid::new_v4()),
+            skill_registry_entry_id: SkillRegistryEntryId(Uuid::new_v4()),
+            version: 1,
+            source_candidate_id: None,
+            content_hash: "hash-1".to_string(),
+            context_blocks,
+            rollout_state: SkillVersionRolloutState::Active,
+            rollback_target_version_id: None,
+            operator_note: "activate for tests".to_string(),
+            filesystem_provenance: None,
+            effectiveness: SkillVersionEffectiveness::default(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+}

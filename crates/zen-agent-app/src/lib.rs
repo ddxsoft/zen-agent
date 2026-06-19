@@ -43,6 +43,7 @@ use zen_agent_domain::{
     ManagedRuntimeReasonCode, MemoryEvidenceChunk, MemoryEvidenceChunkId,
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId,
+    MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
     MemoryRecord, PersonalBudgetLimit, ProfileFact, ProfileFactId, ProfileFactState,
     RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
     RuntimeSideEffectMode, ScheduleIntent, ScheduleIntentId, ScheduledAutomationRun,
@@ -55,6 +56,7 @@ use zen_agent_ports::{
     RuntimeResolverPort, SkillPackageStateStorePort, StewardshipStorePort,
 };
 
+pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::runtime::ZenAgentApp;
 pub use app::wiring::{
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,
@@ -151,6 +153,7 @@ pub use readiness::workflow::{
     build_feishu_channel_readiness_check as build_feishu_channel_readiness_check_for_test,
     build_hook_lifecycle_readiness_check as build_hook_lifecycle_readiness_check_for_test,
     build_invalid_mcp_server_static_readiness_input as build_invalid_mcp_server_static_readiness_input_for_test,
+    build_llm_compaction_readiness_check as build_llm_compaction_readiness_check_for_test,
     build_local_executable_sources_readiness_check as build_local_executable_sources_readiness_check_for_test,
     build_local_plugin_executable_readiness_check as build_local_plugin_executable_readiness_check_for_test,
     build_managed_runtime_readiness_check as build_managed_runtime_readiness_check_for_test,
@@ -172,13 +175,14 @@ pub use readiness::workflow::{
     CoderToolPlaceholderReadinessInput, CoderToolReadinessInput, CredentialReadinessInput,
     CredentialReadinessReferenceInput, ExternalSourceTrustReadinessInput,
     ExternalSourceTrustReadinessSourceInput, FeishuChannelReadinessInput, HookReadinessInput,
-    LocalExecutableSourceReadinessInput, LocalExecutableSourcesReadinessInput,
-    ManagedRuntimeReadinessInput, McpServerStaticReadinessConfigInput,
-    McpServerStaticReadinessErrorInput, McpServerStaticReadinessInput, McpStaticReadinessInput,
-    PathReadinessInput, PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
-    ProviderProfileReadinessInput, ReadinessBuildInput, RegistryStaticReadinessInput,
-    RegistryStaticReadinessSourceInput, ShellReadinessInput, SkillLifecycleReadinessCheckInput,
-    SkillPackageReadinessCheckInput, SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
+    LlmCompactionReadinessInput, LocalExecutableSourceReadinessInput,
+    LocalExecutableSourcesReadinessInput, ManagedRuntimeReadinessInput,
+    McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
+    McpServerStaticReadinessInput, McpStaticReadinessInput, PathReadinessInput,
+    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderProfileReadinessInput,
+    ReadinessBuildInput, RegistryStaticReadinessInput, RegistryStaticReadinessSourceInput,
+    ShellReadinessInput, SkillLifecycleReadinessCheckInput, SkillPackageReadinessCheckInput,
+    SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
 };
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
@@ -187,7 +191,8 @@ pub use session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPrompt
 pub use session::context_service::PromptContextSnapshot;
 pub use session::diagnostics::{
     build_latest_compaction_checkpoint_diagnostics as build_latest_compaction_checkpoint_diagnostics_for_test,
-    LatestCompactionCheckpointDiagnosticsSnapshot,
+    build_llm_compaction_diagnostics as build_llm_compaction_diagnostics_for_test,
+    LatestCompactionCheckpointDiagnosticsSnapshot, LlmCompactionDiagnosticsSnapshot,
 };
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
@@ -199,7 +204,21 @@ pub use session::workflow::compression::{
     build_session_memory_checkpoint_decision as build_session_memory_checkpoint_decision_for_test,
     checkpoint_record_from_decision as checkpoint_record_from_decision_for_test,
     checkpoint_record_from_reactive_retry_decision as checkpoint_record_from_reactive_retry_decision_for_test,
-    CompressionWorkflowDecision, ReactiveRetryCompactionDecision,
+    deterministic_compaction_summary as deterministic_compaction_summary_for_test,
+    stub_llm_compaction_summary as stub_llm_compaction_summary_for_test,
+    CompactionSummarizerRequest, CompactionSummarizerResult, CompressionWorkflowDecision,
+    ReactiveRetryCompactionDecision,
+};
+pub use session::workflow::llm_compaction_breaker::{
+    apply_llm_compaction_attempt as apply_llm_compaction_attempt_for_test,
+    plan_llm_compaction_attempt as plan_llm_compaction_attempt_for_test,
+    run_planned_llm_compaction_attempt as run_planned_llm_compaction_attempt_for_test,
+    LlmCompactionAttemptDisposition, LlmCompactionAttemptPlan,
+};
+pub use session::workflow::llm_compaction_integration::{
+    apply_llm_compaction_summary as apply_llm_compaction_summary_for_test, ApplyLlmCompactionInput,
+    ApplyLlmCompactionOutput, DeterministicCompactionSummarizer, LlmCompactionSummarizer,
+    StubLlmCompactionSummarizer,
 };
 pub use session::workflow::prompt_sanitization::sanitize_context_diagnostic_note_for_test;
 pub use session::workflow::prompt_sections::{
@@ -341,6 +360,33 @@ impl MemoryStorePort for FaultInjectingMemoryStore {
 
     async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
         self.inner.get_memory(memory_id).await
+    }
+
+    async fn recall_memories_for_context(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<Vec<MemoryRecallResult>> {
+        query.validate()?;
+        if self.fail_recall {
+            return Err(anyhow!("memory recall fault injected"));
+        }
+
+        let records = self
+            .inner
+            .list_memories_for_context(&query.workspace_id, query.session_id.as_ref())
+            .await?;
+
+        Ok(records
+            .into_iter()
+            .take(query.limit)
+            .map(|record| MemoryRecallResult {
+                record,
+                score: 0,
+                reason: MemoryRecallReason::LegacyFallback,
+                matched_terms: Vec::new(),
+                degraded_reason: Some(MemoryRecallDegradedReason::ScoreUnavailable),
+            })
+            .collect())
     }
 
     async fn list_memories_for_context(
@@ -950,7 +996,7 @@ pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_an
     chat_model: M,
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<M>>
 where
-    M: ChatModelPort + Clone,
+    M: ChatModelPort + Clone + 'static,
 {
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
         database_url,
@@ -971,8 +1017,8 @@ pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_ch
     extension_catalog: K,
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K>>
 where
-    M: ChatModelPort + Clone,
-    K: ExtensionCatalogPort + Clone,
+    M: ChatModelPort + Clone + 'static,
+    K: ExtensionCatalogPort + Clone + 'static,
 {
     std::fs::create_dir_all(&workspace_root)?;
     let store = SqliteRuntimeStateStore::connect(database_url).await?;
@@ -1824,7 +1870,7 @@ pub async fn build_sqlite_backed_app_service_with_database_url_and_chat_model<M>
     chat_model: M,
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<M>>
 where
-    M: ChatModelPort + Clone,
+    M: ChatModelPort + Clone + 'static,
 {
     build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
         database_url,

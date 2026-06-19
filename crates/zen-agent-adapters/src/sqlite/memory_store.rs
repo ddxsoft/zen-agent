@@ -1,12 +1,14 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sqlx::Row;
+use std::collections::HashSet;
 use uuid::Uuid;
 use zen_agent_domain::{
     MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MemoryEvidenceSourceLink, MemoryId, MemoryRecord, MemoryScope, SessionId, TaskId,
+    MemoryEvidenceSourceLink, MemoryId, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
+    MemoryRecord, MemoryScope, SessionId, TaskId,
 };
 use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort};
 
@@ -94,6 +96,39 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         row.map(map_memory_row).transpose()
     }
 
+    async fn recall_memories_for_context(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<Vec<MemoryRecallResult>> {
+        query.validate()?;
+        let terms = tokenize_recall_prompt(&query.prompt);
+        let min_score = query.min_score.unwrap_or(1);
+        let records = self
+            .list_memories_for_context(&query.workspace_id, query.session_id.as_ref())
+            .await?;
+
+        let mut results = records
+            .into_iter()
+            .filter(|record| query.scopes.contains(&record.scope))
+            .filter_map(|record| score_memory_recall_candidate(record, &query, &terms, min_score))
+            .collect::<Vec<_>>();
+
+        results.sort_by(|left, right| {
+            right
+                .score
+                .cmp(&left.score)
+                .then_with(|| {
+                    memory_scope_rank(&right.record.scope)
+                        .cmp(&memory_scope_rank(&left.record.scope))
+                })
+                .then_with(|| right.record.updated_at.cmp(&left.record.updated_at))
+                .then_with(|| left.record.memory_id.0.cmp(&right.record.memory_id.0))
+        });
+        results.truncate(query.limit);
+
+        Ok(results)
+    }
+
     async fn list_memories_for_context(
         &self,
         workspace_id: &str,
@@ -124,6 +159,116 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         .await?;
 
         rows.into_iter().map(map_memory_row).collect()
+    }
+}
+
+fn tokenize_recall_prompt(prompt: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    prompt
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter_map(|part| {
+            let token = part.trim().to_ascii_lowercase();
+            if token.len() >= 2 && seen.insert(token.clone()) {
+                Some(token)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn memory_scope_rank(scope: &MemoryScope) -> i64 {
+    match scope {
+        MemoryScope::Session => 3,
+        MemoryScope::Workspace => 2,
+        MemoryScope::User => 1,
+    }
+}
+
+fn score_memory_recall_candidate(
+    record: MemoryRecord,
+    query: &MemoryRecallQuery,
+    terms: &[String],
+    min_score: u32,
+) -> Option<MemoryRecallResult> {
+    if !memory_matches_query_scope(&record, query) {
+        return None;
+    }
+
+    let title = record.title.to_ascii_lowercase();
+    let content = record.content.to_ascii_lowercase();
+    let prompt = query.prompt.trim().to_ascii_lowercase();
+    let mut score = 0u32;
+    let mut reason = MemoryRecallReason::ScopePriority;
+    let mut matched_terms = Vec::new();
+
+    if !prompt.is_empty() && title.contains(&prompt) {
+        score = score.saturating_add(60);
+        reason = MemoryRecallReason::TitleExact;
+    }
+
+    for term in terms {
+        let title_match = title.contains(term);
+        let content_match = content.contains(term);
+        if title_match {
+            score = score.saturating_add(20);
+            if !matches!(reason, MemoryRecallReason::TitleExact) {
+                reason = MemoryRecallReason::TitlePartial;
+            }
+        }
+        if content_match {
+            score = score.saturating_add(8);
+            if matches!(reason, MemoryRecallReason::ScopePriority) {
+                reason = MemoryRecallReason::ContentTermMatch;
+            }
+        }
+        if title_match || content_match {
+            matched_terms.push(term.clone());
+        }
+    }
+
+    match record.scope {
+        MemoryScope::Session => {
+            score = score.saturating_add(30);
+            if matched_terms.is_empty() {
+                reason = MemoryRecallReason::ScopePriority;
+            }
+        }
+        MemoryScope::Workspace if !matched_terms.is_empty() => {
+            score = score.saturating_add(6);
+        }
+        MemoryScope::User if !matched_terms.is_empty() => {
+            score = score.saturating_add(4);
+        }
+        _ => {}
+    }
+
+    if !matches!(record.scope, MemoryScope::Session) && score < min_score {
+        return None;
+    }
+
+    Some(MemoryRecallResult {
+        record,
+        score,
+        reason,
+        matched_terms,
+        degraded_reason: None,
+    })
+}
+
+fn memory_matches_query_scope(record: &MemoryRecord, query: &MemoryRecallQuery) -> bool {
+    match record.scope {
+        MemoryScope::User => true,
+        MemoryScope::Workspace => {
+            record.workspace_id.as_deref() == Some(query.workspace_id.as_str())
+        }
+        MemoryScope::Session => {
+            record.workspace_id.as_deref() == Some(query.workspace_id.as_str())
+                && query
+                    .session_id
+                    .as_ref()
+                    .is_some_and(|session_id| record.session_id.as_ref() == Some(session_id))
+        }
     }
 }
 

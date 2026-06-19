@@ -43,7 +43,7 @@ pub async fn build_sqlite_zen_agent_app_with_database_url_and_chat_model<M>(
     chat_model: M,
 ) -> Result<ConfiguredSqliteZenAgentApp<M>>
 where
-    M: ChatModelPort + Clone,
+    M: ChatModelPort + Clone + 'static,
 {
     Ok(ZenAgentApp::new(
         build_sqlite_backed_app_service_with_database_url_and_chat_model(database_url, chat_model)
@@ -57,7 +57,7 @@ pub async fn build_sqlite_zen_agent_app_with_database_url_workspace_root_and_cha
     chat_model: M,
 ) -> Result<ConfiguredSqliteZenAgentApp<M>>
 where
-    M: ChatModelPort + Clone,
+    M: ChatModelPort + Clone + 'static,
 {
     Ok(ZenAgentApp::new(
         build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
@@ -79,8 +79,8 @@ pub async fn build_sqlite_zen_agent_app_with_database_url_workspace_root_chat_mo
     extension_catalog: K,
 ) -> Result<ConfiguredSqliteZenAgentAppWithCatalog<M, K>>
 where
-    M: ChatModelPort + Clone,
-    K: ExtensionCatalogPort + Clone,
+    M: ChatModelPort + Clone + 'static,
+    K: ExtensionCatalogPort + Clone + 'static,
 {
     Ok(ZenAgentApp::new(
         build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(

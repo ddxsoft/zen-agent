@@ -1,0 +1,254 @@
+use anyhow::Result;
+use zen_agent_domain::{
+    ChatCompletionOutcome, ChatCompletionResult, ModelMessage, SessionRecord, TaskEventRecord,
+    TaskRecord, ToolSpec,
+};
+use zen_agent_ports::ChatModelCapabilityMetadata;
+
+use crate::{
+    app::{
+        core_types::PromptExecutionMode,
+        services::{
+            model_assistant_completion::{
+                FinalAssistantCompletionInput, ModelAssistantCompletionRuntimePort,
+                ModelAssistantCompletionService,
+            },
+            model_call_start::{
+                ModelCallStartInput, ModelCallStartRuntimePort, ModelCallStartService,
+            },
+            model_completion_retry::{
+                ModelCompletionRetryInput, ModelCompletionRetryRuntimePort,
+                ModelCompletionRetryService,
+            },
+            model_loop_context::{
+                ModelLoopContextRuntimePort, ModelLoopContextService, ModelLoopContextSignalInput,
+            },
+            model_loop_control::{
+                ModelLoopControlRuntimePort, ModelLoopControlService, ModelLoopExhaustedInput,
+                MAX_MODEL_TOOL_TURNS,
+            },
+            model_tool_call::{
+                LegacyModelToolCallsOutcome, ModelToolCallOutcomeService, ModelToolCallRuntimePort,
+                ModelToolCallsOutcomeInput,
+            },
+        },
+    },
+    session::api::SubmitPromptResult,
+};
+
+pub(crate) struct ModelTurnLoopInput {
+    pub session: SessionRecord,
+    pub executing_task: TaskRecord,
+    pub messages: Vec<ModelMessage>,
+    pub next_sequence_no: i64,
+    pub prompt_mode: PromptExecutionMode,
+    pub initial_completion: Option<ModelTurnLoopInitialCompletion>,
+}
+
+#[allow(dead_code)]
+pub(crate) enum ModelTurnLoopInitialCompletion {
+    ModelCall {
+        metadata: ChatModelCapabilityMetadata,
+        tools: Vec<ToolSpec>,
+    },
+    Completion(ChatCompletionResult),
+}
+
+pub(crate) trait ModelTurnLoopRuntimePort:
+    ModelLoopContextRuntimePort
+    + ModelCallStartRuntimePort
+    + ModelCompletionRetryRuntimePort
+    + ModelAssistantCompletionRuntimePort
+    + ModelToolCallRuntimePort
+    + ModelLoopControlRuntimePort
+    + Sync
+{
+}
+
+pub(crate) struct ModelTurnLoopService;
+
+impl ModelTurnLoopService {
+    pub(crate) async fn execute_model_turn_loop<R>(
+        runtime: &R,
+        input: ModelTurnLoopInput,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) -> Result<SubmitPromptResult>
+    where
+        R: ModelTurnLoopRuntimePort + ?Sized,
+    {
+        let ModelTurnLoopInput {
+            session,
+            mut executing_task,
+            mut messages,
+            mut next_sequence_no,
+            prompt_mode,
+            mut initial_completion,
+        } = input;
+
+        for turn_index in 0..MAX_MODEL_TOOL_TURNS {
+            if turn_index > 0 {
+                ModelLoopContextService::emit_repeated_model_loop_context_signal(
+                    runtime,
+                    ModelLoopContextSignalInput {
+                        session: session.clone(),
+                        executing_task: executing_task.clone(),
+                        messages: messages.clone(),
+                    },
+                    &mut next_sequence_no,
+                )
+                .await?;
+            }
+
+            let completion = if turn_index == 0 {
+                match initial_completion.take() {
+                    Some(ModelTurnLoopInitialCompletion::Completion(completion)) => completion,
+                    Some(ModelTurnLoopInitialCompletion::ModelCall { metadata, tools }) => {
+                        Self::execute_model_completion_with_reactive_retry(
+                            runtime,
+                            &session,
+                            &executing_task,
+                            &messages,
+                            task_events,
+                            &mut next_sequence_no,
+                            metadata,
+                            tools,
+                        )
+                        .await?
+                    }
+                    None => {
+                        Self::prepare_and_execute_model_completion(
+                            runtime,
+                            &session,
+                            &executing_task,
+                            &messages,
+                            task_events,
+                            &mut next_sequence_no,
+                            prompt_mode,
+                        )
+                        .await?
+                    }
+                }
+            } else {
+                Self::prepare_and_execute_model_completion(
+                    runtime,
+                    &session,
+                    &executing_task,
+                    &messages,
+                    task_events,
+                    &mut next_sequence_no,
+                    prompt_mode,
+                )
+                .await?
+            };
+
+            match completion.outcome {
+                ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
+                    return ModelAssistantCompletionService::complete_final_assistant_model_turn(
+                        runtime,
+                        FinalAssistantCompletionInput::model_assistant(
+                            session.clone(),
+                            executing_task,
+                            assistant_message.content,
+                        ),
+                        task_events,
+                        &mut next_sequence_no,
+                    )
+                    .await;
+                }
+                ChatCompletionOutcome::ToolCalls { tool_calls } => {
+                    match ModelToolCallOutcomeService::handle_model_tool_calls_outcome(
+                        runtime,
+                        ModelToolCallsOutcomeInput {
+                            session: session.clone(),
+                            executing_task,
+                            prompt_mode,
+                            tool_calls,
+                        },
+                        task_events,
+                        &mut messages,
+                        &mut next_sequence_no,
+                    )
+                    .await?
+                    {
+                        LegacyModelToolCallsOutcome::Continue { task } => {
+                            executing_task = task;
+                        }
+                        LegacyModelToolCallsOutcome::Complete(result) => return Ok(result),
+                    }
+                }
+            }
+        }
+
+        ModelLoopControlService::fail_exhausted_model_tool_loop(
+            runtime,
+            ModelLoopExhaustedInput { executing_task },
+            task_events,
+        )
+        .await?;
+        unreachable!("model loop exhaustion service always returns an error")
+    }
+
+    async fn prepare_and_execute_model_completion<R>(
+        runtime: &R,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        messages: &[ModelMessage],
+        task_events: &mut Vec<TaskEventRecord>,
+        next_sequence_no: &mut i64,
+        prompt_mode: PromptExecutionMode,
+    ) -> Result<ChatCompletionResult>
+    where
+        R: ModelTurnLoopRuntimePort + ?Sized,
+    {
+        let outcome = ModelCallStartService::prepare_model_call_start(
+            runtime,
+            ModelCallStartInput {
+                session: session.clone(),
+                executing_task: executing_task.clone(),
+                prompt_mode,
+            },
+            task_events,
+            next_sequence_no,
+        )
+        .await?;
+        Self::execute_model_completion_with_reactive_retry(
+            runtime,
+            session,
+            executing_task,
+            messages,
+            task_events,
+            next_sequence_no,
+            outcome.metadata,
+            outcome.tools,
+        )
+        .await
+    }
+
+    async fn execute_model_completion_with_reactive_retry<R>(
+        runtime: &R,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        messages: &[ModelMessage],
+        task_events: &mut Vec<TaskEventRecord>,
+        next_sequence_no: &mut i64,
+        metadata: ChatModelCapabilityMetadata,
+        tools: Vec<ToolSpec>,
+    ) -> Result<ChatCompletionResult>
+    where
+        R: ModelTurnLoopRuntimePort + ?Sized,
+    {
+        ModelCompletionRetryService::execute_model_completion_with_reactive_retry(
+            runtime,
+            ModelCompletionRetryInput {
+                session: session.clone(),
+                executing_task: executing_task.clone(),
+                messages: messages.to_vec(),
+                metadata,
+                tools,
+            },
+            task_events,
+            next_sequence_no,
+        )
+        .await
+    }
+}

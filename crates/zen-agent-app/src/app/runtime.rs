@@ -64,7 +64,9 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
-    T: TaskStorePort,
+    T: TaskStorePort
+        + zen_agent_ports::TaskGraphStorePort
+        + zen_agent_ports::TaskDelegationPlanStorePort,
     TE: TaskEventStorePort,
     TC: ToolCallStorePort,
     AR: ApprovalRequestStorePort,
@@ -85,105 +87,38 @@ where
     G: GatewayBindingStorePort + ChannelStorePort,
     U: StewardshipStorePort + AutonomyStorePort,
 {
-    pub fn session(
-        &self,
-    ) -> SessionAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    pub fn session(&self) -> SessionAppService<'_, M>
+    where
+        H: Sync,
     {
         self.runtime.session()
     }
 
-    pub fn task(
-        &self,
-    ) -> TaskAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    pub fn task(&self) -> TaskAppService<'_, T> {
         self.runtime.task()
     }
 
-    pub fn memory(
-        &self,
-    ) -> MemoryAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    pub fn memory(&self) -> MemoryAppService<'_> {
         self.runtime.memory()
     }
 
-    pub fn learning(
-        &self,
-    ) -> LearningAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    pub fn learning(&self) -> LearningAppService<'_> {
         self.runtime.learning()
     }
 
-    pub fn channel(
-        &self,
-    ) -> ChannelAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    pub fn channel(&self) -> ChannelAppService<'_> {
         self.runtime.channel()
     }
 
-    pub fn stewardship(
-        &self,
-    ) -> StewardshipAppService<
-        '_,
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    > {
+    pub fn stewardship(&self) -> StewardshipAppService<'_> {
         self.runtime.stewardship()
     }
 
-    pub fn autonomy(
-        &self,
-    ) -> AutonomyAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    pub fn autonomy(&self) -> AutonomyAppService<'_> {
         self.runtime.autonomy()
     }
 
-    pub fn extensions(
-        &self,
-    ) -> ExtensionsAppService<
-        '_,
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    > {
+    pub fn extensions(&self) -> ExtensionsAppService<'_> {
         self.runtime.extensions()
     }
 

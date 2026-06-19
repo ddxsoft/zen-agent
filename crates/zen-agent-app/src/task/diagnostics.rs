@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use zen_agent_domain::{
+    ChannelPromptEvidenceRecordedPayload, DraftFollowUpResumeCreatedPayload,
     ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleReasonCode,
-    LocalExecutableSourceSnapshot, ToolSpec,
+    LocalExecutableSourceSnapshot, RuntimeEventKind, RuntimeEventRecord, ToolSpec,
 };
 use zen_agent_ports::ToolRegistryConflict;
 
@@ -12,11 +13,156 @@ use crate::mcp::diagnostics::{
 };
 use crate::task::{
     snapshot::{
-        ExecutableSourceDiagnosticsSnapshot, ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot,
-        ToolRegistryConflictSnapshot,
+        ApprovalRequestSnapshot, BackgroundJobSnapshot, ExecutableSourceDiagnosticsSnapshot,
+        TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+        ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot,
     },
     workflow::visible_tools::{VisibleToolDecision, VisibleToolResolution, VISIBLE},
 };
+use crate::{ChannelPromptEvidenceSnapshot, DraftFollowUpResumeSnapshot};
+
+pub(crate) fn build_task_diagnostics_snapshot(
+    task: TaskRuntimeSnapshot,
+    latest_approval: Option<ApprovalRequestSnapshot>,
+    background_jobs: Vec<BackgroundJobSnapshot>,
+    tool_calls: Vec<ToolCallSnapshot>,
+    task_events: Vec<TaskEventDeltaSnapshot>,
+    session_runtime_events: &[RuntimeEventRecord],
+) -> TaskDiagnosticsSnapshot {
+    let channel_prompt_evidence =
+        latest_channel_prompt_evidence(session_runtime_events, Some(&task.task_id));
+    let draft_follow_up_resume =
+        latest_draft_follow_up_resume(session_runtime_events, Some(&task.task_id));
+    let latest_failure_chain = build_task_latest_failure_chain(&task, &tool_calls);
+    let latest_stuck_reason =
+        build_latest_stuck_reason(latest_approval.as_ref(), Some(&task), None);
+
+    TaskDiagnosticsSnapshot {
+        task,
+        latest_approval,
+        background_jobs,
+        tool_calls,
+        task_events,
+        channel_prompt_evidence,
+        draft_follow_up_resume,
+        latest_failure_chain,
+        latest_stuck_reason,
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
+    }
+}
+
+pub(crate) fn latest_channel_prompt_evidence(
+    events: &[RuntimeEventRecord],
+    task_id: Option<&str>,
+) -> Option<ChannelPromptEvidenceSnapshot> {
+    events.iter().rev().find_map(|event| {
+        if event.event_kind != RuntimeEventKind::ChannelPromptEvidenceRecorded {
+            return None;
+        }
+        let payload: ChannelPromptEvidenceRecordedPayload =
+            serde_json::from_str(&event.payload_json).ok()?;
+        if task_id.is_some_and(|expected| payload.task_id != expected) {
+            return None;
+        }
+        Some(ChannelPromptEvidenceSnapshot {
+            task_id: payload.task_id,
+            adapter_id: payload.adapter_id,
+            channel_kind: payload.channel_kind,
+            risk_class: payload.risk_class,
+            external_message_id: payload.external_message_id,
+            external_thread_id: payload.external_thread_id,
+            external_user_id: payload.external_user_id,
+            identity_binding_id: payload.identity_binding_id,
+            thread_binding_id: payload.thread_binding_id,
+            binding_state: payload.binding_state,
+            attachment_skipped_reason: payload.attachment_skipped_reason,
+            ingress_diagnostic_id: payload.ingress_diagnostic_id,
+            source_ingress_event_id: payload.source_ingress_event_id,
+        })
+    })
+}
+
+pub(crate) fn latest_draft_follow_up_resume(
+    events: &[RuntimeEventRecord],
+    draft_task_id: Option<&str>,
+) -> Option<DraftFollowUpResumeSnapshot> {
+    events
+        .iter()
+        .rev()
+        .find_map(|event| match event.event_kind {
+            RuntimeEventKind::DraftFollowUpResumeCreated => {
+                let payload: DraftFollowUpResumeCreatedPayload =
+                    serde_json::from_str(&event.payload_json).ok()?;
+                if draft_task_id.is_some_and(|expected| payload.draft_task_id != expected) {
+                    return None;
+                }
+                Some(DraftFollowUpResumeSnapshot {
+                    follow_up_task_id: payload.follow_up_task_id,
+                    goal_id: payload.goal_id,
+                    source_session_id: payload.source_session_id,
+                    draft_task_id: payload.draft_task_id,
+                    status: "DRAFT_CREATED".to_owned(),
+                    autonomy_decision_kind: payload.autonomy_decision_kind,
+                    blocked_reason: String::new(),
+                    delegation_scope_id: payload.delegation_scope_id.unwrap_or_default(),
+                    channel_adapter_id: payload.channel_adapter_id.unwrap_or_default(),
+                    external_thread_id: payload.external_thread_id.unwrap_or_default(),
+                    source_channel_message_id: payload
+                        .source_channel_message_id
+                        .unwrap_or_default(),
+                    trigger_evidence: payload.trigger_evidence,
+                })
+            }
+            _ => None,
+        })
+}
+
+fn build_task_latest_failure_chain(
+    task: &TaskRuntimeSnapshot,
+    tool_calls: &[ToolCallSnapshot],
+) -> Option<String> {
+    tool_calls
+        .iter()
+        .rev()
+        .find(|call| call.lifecycle_state == "FAILED")
+        .map(|call| {
+            format!(
+                "latest_failure_chain: latest tool: {} outcome=FAILED",
+                call.tool_name
+            )
+        })
+        .or_else(|| {
+            (task.lifecycle_state == "FAILED")
+                .then(|| "latest_failure_chain: task_state=FAILED".to_owned())
+        })
+}
+
+pub(crate) fn build_latest_stuck_reason(
+    latest_approval: Option<&ApprovalRequestSnapshot>,
+    latest_task: Option<&TaskRuntimeSnapshot>,
+    latest_background_job: Option<&BackgroundJobSnapshot>,
+) -> Option<String> {
+    if let Some(approval) = latest_approval.filter(|approval| approval.approval_state == "PENDING")
+    {
+        return Some(format!(
+            "latest_stuck_reason: waiting_approval approval_state={}",
+            approval.approval_state
+        ));
+    }
+    if let Some(job) = latest_background_job
+        .filter(|job| matches!(job.lifecycle_state.as_str(), "SCHEDULED" | "RUNNING"))
+    {
+        return Some(format!(
+            "latest_stuck_reason: background_job job_state={}",
+            job.lifecycle_state
+        ));
+    }
+    latest_task.and_then(|task| match task.lifecycle_state.as_str() {
+        "CANCELED" => Some("latest_stuck_reason: task_state=CANCELED".to_owned()),
+        _ => None,
+    })
+}
 
 #[cfg(test)]
 pub(crate) fn build_tool_diagnostics_snapshot(

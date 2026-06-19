@@ -4,7 +4,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    CompactionCheckpointRecord, CompressionLayer, SessionContextProjectionId,
+    CompactionCheckpointRecord, CompressionLayer, LlmCompactionAttemptRecord,
+    LlmCompactionAttemptState, LlmCompactionBreakerReason, LlmCompactionBreakerRecord,
+    LlmCompactionBreakerState, LlmCompactionMode, SessionContextProjectionId,
     SessionContextProjectionRecord, SessionId, SessionLifecycleState, SessionRecord,
     ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
 };
@@ -234,6 +236,109 @@ async fn sqlite_compaction_checkpoint_persists_latest_checkpoint_across_reopen()
     assert_eq!(loaded.evidence.checkpoint_id, checkpoint_id);
     assert_eq!(loaded.evidence.layer.as_str(), "microcompact");
     assert_eq!(loaded.evidence.trigger_reason, "threshold_warn");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_llm_compaction_breaker_upserts_current_state_across_reopen() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v082-m2-breaker");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let now = OffsetDateTime::now_utc();
+    store.create_session(session.clone()).await?;
+
+    let mut breaker = LlmCompactionBreakerRecord::new(session.session_id.clone(), true, now);
+    store.upsert_llm_compaction_breaker(breaker.clone()).await?;
+    breaker.state = LlmCompactionBreakerState::Open;
+    breaker.reason = Some(LlmCompactionBreakerReason::ConsecutiveFailures);
+    breaker.consecutive_failures = 3;
+    breaker.opened_at = Some(now);
+    store.upsert_llm_compaction_breaker(breaker.clone()).await?;
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let loaded = reopened
+        .get_llm_compaction_breaker(&session.session_id)
+        .await?
+        .expect("breaker");
+    assert_eq!(loaded, breaker);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_llm_compaction_attempts_are_append_only_and_latest_is_ordered() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v082-m2-attempts");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+
+    let first = LlmCompactionAttemptRecord::new(
+        session.session_id.clone(),
+        CompressionLayer::Microcompact,
+        LlmCompactionMode::LlmAssisted,
+        Some("stub".to_owned()),
+        Some("model-a".to_owned()),
+        1000,
+        100,
+        LlmCompactionAttemptState::FellBack,
+        Some("provider_timeout".to_owned()),
+        None,
+        Some(LlmCompactionBreakerReason::ProviderTimeout),
+        None,
+        None,
+    )?;
+    let mut second = LlmCompactionAttemptRecord::new(
+        session.session_id.clone(),
+        CompressionLayer::ReactiveRetryCompaction,
+        LlmCompactionMode::Fallback,
+        Some("stub".to_owned()),
+        Some("model-a".to_owned()),
+        800,
+        80,
+        LlmCompactionAttemptState::FellBack,
+        Some("consecutive_failures".to_owned()),
+        None,
+        Some(LlmCompactionBreakerReason::ConsecutiveFailures),
+        Some(99),
+        None,
+    )?;
+    second.created_at = first.created_at + time::Duration::seconds(1);
+    store.insert_llm_compaction_attempt(first).await?;
+    store.insert_llm_compaction_attempt(second.clone()).await?;
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let loaded = reopened
+        .get_latest_llm_compaction_attempt(&session.session_id)
+        .await?
+        .expect("latest attempt");
+    assert_eq!(loaded, second);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_llm_compaction_attempt_schema_excludes_raw_content_columns() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v082-m2-attempt-schema");
+    let _store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let columns = sqlx::query_scalar::<_, String>(
+        "SELECT name FROM pragma_table_info('llm_compaction_attempts') ORDER BY cid",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let joined = columns.join(" ").to_ascii_lowercase();
+    for forbidden in [
+        "summary",
+        "prompt",
+        "transcript",
+        "memory",
+        "secret",
+        "response",
+    ] {
+        assert!(!joined.contains(forbidden), "forbidden column: {forbidden}");
+    }
+    assert!(joined.contains("attempt_id"));
+    assert!(joined.contains("breaker_reason"));
     Ok(())
 }
 

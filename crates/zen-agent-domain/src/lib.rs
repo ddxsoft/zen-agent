@@ -68,9 +68,12 @@ pub use coder_tools::{
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context_projection::{
     CompactionCheckpointEvidence, CompactionCheckpointId, CompactionCheckpointRecord,
-    CompressionLayer, CompressionTriggerReason, ProjectionLifecycleSource,
-    SessionContextProjectionId, SessionContextProjectionRecord, ToolOutputContextProjectionId,
-    ToolOutputContextProjectionRecord,
+    CompressionLayer, CompressionTriggerReason, LlmCompactionAttemptId, LlmCompactionAttemptRecord,
+    LlmCompactionAttemptState, LlmCompactionBreakerPolicy, LlmCompactionBreakerReason,
+    LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionFallbackPolicy,
+    LlmCompactionMode, LlmCompactionPolicy, LlmCompactionValidationFailure,
+    ProjectionLifecycleSource, SessionContextProjectionId, SessionContextProjectionRecord,
+    ToolOutputContextProjectionId, ToolOutputContextProjectionRecord,
 };
 pub use credential::{
     CredentialAuditEvent, CredentialId, CredentialKind, CredentialRedactionPolicy,
@@ -142,6 +145,7 @@ pub use memory::{
     MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
     MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState,
     MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryFailureCategory, MemoryId,
+    MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
     MemoryRecord, MemoryRuntimeState, MemoryScope,
 };
 pub use policy::{
@@ -166,9 +170,10 @@ pub use runtime_event::{
     BackgroundJobScheduledPayload, BackgroundJobStartedPayload, BudgetChargedPayload,
     ChannelPromptEvidenceRecordedPayload, ContextSignalEmittedPayload,
     DraftFollowUpResumeApprovalEscalatedPayload, DraftFollowUpResumeBlockedPayload,
-    DraftFollowUpResumeCreatedPayload, GatewayIngressReceivedPayload, ModelCallCompletedPayload,
-    ModelCallStartedPayload, PolicyDecisionRecordedPayload, PromptGuardVerdictRecordedPayload,
-    ProviderCostEstimatedPayload, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    DraftFollowUpResumeCreatedPayload, GatewayIngressReceivedPayload, MemoryRecallCitationPayload,
+    ModelCallCompletedPayload, ModelCallStartedPayload, PolicyDecisionRecordedPayload,
+    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
+    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
     ReactiveRetryAttemptRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     SandboxProfileSelectedPayload, SessionInterruptedPayload, SessionResumedPayload,
     SkillContextAttachedPayload, SkillContextSkippedPayload, TaskStateChangedPayload,

@@ -39,27 +39,28 @@ use zen_agent_proto::control::{
     ListSkillPackagesReply, ListSkillPackagesRequest, ListTaskGraphsRequest, ListTasksReply,
     ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest, ManagedRuntimeStatusSnapshot,
     McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot,
-    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, PreviewScheduleReply,
-    PreviewScheduleRequest, ProfileFactSnapshot, ProviderCheckEvidenceSnapshot,
-    ProviderProfileSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot, ReadinessSnapshot,
-    ReadinessSummarySnapshot, RejectScheduleIntentReply, RejectScheduleIntentRequest,
-    RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
-    RemoteRegistryReviewReply, RemoteRegistrySourceOperatorSnapshot,
-    RemoteRegistryStagedProposalSnapshot, RespondApprovalReply, ResumeParentFromTaskGraphRequest,
-    ResumeSessionReply, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
-    ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply,
-    ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
-    RouteLearningIntentReply, RouteLearningIntentRequest, ScheduleRunPreviewSnapshot,
-    ScheduledAutomationRunSnapshot, SetExecutableSourceLifecycleReply,
-    SetExecutableSourceLifecycleRequest, SetMcpServerEnabledReply, SetMcpServerEnabledRequest,
-    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue,
-    SkillAuthoringDiagnostics, SkillCandidateContentBlock, SkillCandidateSnapshot,
-    SkillCandidateSource, SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest,
-    SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
-    SwitchModelRequest, SwitchProviderProfileRequest, TaskGraphChildDiagnosticsSnapshot,
-    TaskGraphDiagnosticsSnapshot, TaskGraphResumeProjectionSnapshot, TaskSnapshot,
-    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
-    WatchSessionEventsRequest, WatchTaskEventsReply,
+    MemoryEvidenceProvenanceSnapshot, MemoryRecallCitationSnapshot, ModelDescriptor,
+    PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot,
+    ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot,
+    ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot, RejectScheduleIntentReply,
+    RejectScheduleIntentRequest, RemoteCatalogEntryOperatorSnapshot,
+    RemoteRegistryInstallReviewSnapshot, RemoteRegistryReviewReply,
+    RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
+    RespondApprovalReply, ResumeParentFromTaskGraphRequest, ResumeSessionReply,
+    ResumeSessionRequest, ReviewDelegatedTaskPlanRequest, ReviewLearningIntentReply,
+    ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply, ReviewRemoteCatalogEntryRequest,
+    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
+    RouteLearningIntentRequest, ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot,
+    SetExecutableSourceLifecycleReply, SetExecutableSourceLifecycleRequest,
+    SetMcpServerEnabledReply, SetMcpServerEnabledRequest, SetSkillPackageStateReply,
+    SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnostics,
+    SkillCandidateContentBlock, SkillCandidateSnapshot, SkillCandidateSource,
+    SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest, SubmitGatewayPromptReply,
+    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
+    SwitchProviderProfileRequest, TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
+    TaskGraphResumeProjectionSnapshot, TaskSnapshot, ViewSkillPackageFileReply,
+    ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
+    WatchTaskEventsReply,
 };
 
 #[test]
@@ -1121,6 +1122,19 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
         latest_context_max_units: 8000,
         memory_recall_state: "OK".to_owned(),
         memory_recall_count: 2,
+        latest_memory_recall_summary:
+            "limit=12,char_budget=4096,rendered_chars=42,results=1,memory=memory-1,scope=USER,score=5,reason=content_term_match,terms=concise"
+                .to_owned(),
+        memory_recall_citations: vec![MemoryRecallCitationSnapshot {
+            memory_id: "memory-1".to_owned(),
+            scope: "USER".to_owned(),
+            score: 5,
+            reason: "content_term_match".to_owned(),
+            matched_terms: vec!["concise".to_owned()],
+            title: "Output preference".to_owned(),
+            updated_at: "2026-06-07T00:00:00Z".to_owned(),
+            degraded_reason: None,
+        }],
         memory_write_state: "OK".to_owned(),
         recovery_projection_state: "REBUILT".to_owned(),
         latest_compression_summary: "threshold_exceeded through=17".to_owned(),
@@ -1150,6 +1164,8 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
 
     assert_eq!(reply.recovery_projection_state, "REBUILT");
     assert_eq!(reply.active_model, "qwen2.5-coder");
+    assert!(reply.latest_memory_recall_summary.contains("scope=USER"));
+    assert_eq!(reply.memory_recall_citations[0].matched_terms, ["concise"]);
     assert_eq!(reply.latest_provider_error_model, "qwen2.5-coder");
     assert!(reply
         .latest_failure_chain
@@ -1180,6 +1196,39 @@ fn proto_exposes_m3_compression_retry_diagnostics_contract() {
     assert_eq!(diagnostics.latest_checkpoint_layer, "microcompact");
     assert!(diagnostics.reactive_retry_available);
     assert_eq!(diagnostics.latest_retry_state, "succeeded");
+}
+
+#[test]
+fn proto_exposes_v082_m3_llm_compaction_diagnostics_contract() {
+    let diagnostics = GetSessionDiagnosticsReply {
+        latest_checkpoint_id: "checkpoint-1".to_owned(),
+        latest_checkpoint_layer: "microcompact".to_owned(),
+        latest_checkpoint_source_sequence_start: 10,
+        latest_checkpoint_source_sequence_end: 42,
+        llm_compaction_policy_enabled: true,
+        llm_compaction_configured_mode: "llm_assisted".to_owned(),
+        llm_compaction_active_mode: "llm_assisted".to_owned(),
+        llm_compaction_breaker_state: "closed".to_owned(),
+        llm_compaction_breaker_reason: String::new(),
+        llm_compaction_consecutive_failures: 0,
+        latest_llm_compaction_attempt_id: "attempt-1".to_owned(),
+        latest_llm_compaction_attempt_layer: "microcompact".to_owned(),
+        latest_llm_compaction_attempt_state: "succeeded".to_owned(),
+        latest_llm_compaction_provider: "stub".to_owned(),
+        latest_llm_compaction_model: "stub-llm-compactor".to_owned(),
+        latest_llm_compaction_input_units: 100,
+        latest_llm_compaction_output_units: 40,
+        latest_llm_compaction_fallback_reason: String::new(),
+        latest_llm_compaction_validation_failure: String::new(),
+        latest_llm_compaction_cost_micros: 0,
+        llm_compaction_deterministic_fallback_available: true,
+        ..Default::default()
+    };
+
+    assert!(!zen_agent_proto::FILE_DESCRIPTOR_SET.is_empty());
+    assert_eq!(diagnostics.latest_checkpoint_source_sequence_start, 10);
+    assert_eq!(diagnostics.latest_llm_compaction_attempt_state, "succeeded");
+    assert!(diagnostics.llm_compaction_deterministic_fallback_available);
 }
 
 #[test]

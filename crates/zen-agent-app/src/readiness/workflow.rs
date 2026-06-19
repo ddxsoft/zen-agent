@@ -379,6 +379,19 @@ pub struct PromptContextReadinessInput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LlmCompactionReadinessInput {
+    pub policy_enabled: bool,
+    pub configured_mode: String,
+    pub provider_capable: bool,
+    pub breaker_state: String,
+    pub breaker_reason: Option<String>,
+    pub consecutive_failures: u32,
+    pub latest_attempt_state: Option<String>,
+    pub latest_fallback_reason: Option<String>,
+    pub deterministic_fallback_available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicySandboxBudgetReadinessInput {
     pub session_id: Option<String>,
     pub requested_tool_name: Option<String>,
@@ -1844,6 +1857,63 @@ pub fn build_prompt_context_readiness_check(
             "latest_retry_state": input.latest_retry_state,
             "input_units": input.input_units,
             "projected_output_units": input.projected_output_units,
+        }),
+        next_action,
+    )
+}
+
+pub fn build_llm_compaction_readiness_check(
+    input: LlmCompactionReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = if !input.policy_enabled
+        || input.breaker_state == "operator_disabled"
+    {
+        (
+            ReadinessState::Ready,
+            "readiness.llm_compaction.disabled",
+            "LLM compaction is disabled; deterministic compaction remains available",
+            None,
+        )
+    } else if !input.provider_capable {
+        (
+            ReadinessState::Warning,
+            "readiness.llm_compaction.provider_capability_missing",
+            "LLM compaction is enabled but provider capability metadata is insufficient",
+            Some("Use deterministic compaction or configure a capable provider model.".to_owned()),
+        )
+    } else if matches!(input.breaker_state.as_str(), "open" | "half_open") {
+        (
+            ReadinessState::Warning,
+            "readiness.llm_compaction.fallback_only",
+            "LLM compaction breaker requires deterministic fallback",
+            Some("Inspect the latest compaction attempt and breaker reason.".to_owned()),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.llm_compaction.ready",
+            "LLM compaction policy and breaker evidence are ready",
+            None,
+        )
+    };
+
+    readiness_check(
+        "prompt.llm_compaction",
+        ReadinessCheckCategory::Prompt,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "policy_enabled": input.policy_enabled,
+            "configured_mode": input.configured_mode,
+            "provider_capable": input.provider_capable,
+            "breaker_state": input.breaker_state,
+            "breaker_reason": input.breaker_reason,
+            "consecutive_failures": input.consecutive_failures,
+            "latest_attempt_state": input.latest_attempt_state,
+            "latest_fallback_reason": input.latest_fallback_reason,
+            "deterministic_fallback_available": input.deterministic_fallback_available,
+            "side_effects": ReadinessSideEffectMode::None.as_str(),
         }),
         next_action,
     )

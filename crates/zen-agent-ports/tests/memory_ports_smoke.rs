@@ -5,7 +5,8 @@ use zen_agent_domain::{
     MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MemoryEvidenceSourceLink, MemoryId, MemoryRecord, SessionId, TaskId,
+    MemoryEvidenceSourceLink, MemoryId, MemoryRecallDegradedReason, MemoryRecallQuery,
+    MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope, SessionId, TaskId,
 };
 use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort};
 
@@ -23,6 +24,24 @@ impl MemoryStorePort for InMemoryFakeStore {
 
     async fn get_memory(&self, _memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
         Ok(None)
+    }
+
+    async fn recall_memories_for_context(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<Vec<MemoryRecallResult>> {
+        query.validate()?;
+        Ok(vec![MemoryRecallResult {
+            record: MemoryRecord::new_user(
+                "output preference".to_owned(),
+                "Prefer concise implementation plans.".to_owned(),
+                OffsetDateTime::UNIX_EPOCH,
+            ),
+            score: 75,
+            reason: MemoryRecallReason::LegacyFallback,
+            matched_terms: vec!["concise".to_owned()],
+            degraded_reason: Some(MemoryRecallDegradedReason::KeywordFallback),
+        }])
     }
 
     async fn list_memories_for_context(
@@ -88,6 +107,39 @@ impl MemoryEvidenceStorePort for InMemoryFakeStore {
 #[tokio::test]
 async fn memory_store_port_exposes_context_query_contract() -> Result<()> {
     let store = InMemoryFakeStore;
+    let records = store.list_memories_for_context("default", None).await?;
+    assert!(records.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_store_port_exposes_selective_recall_contract() -> Result<()> {
+    let store = InMemoryFakeStore;
+    let results = store
+        .recall_memories_for_context(MemoryRecallQuery {
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+            prompt: "concise implementation plans".to_owned(),
+            limit: 4,
+            char_budget: 1024,
+            min_score: Some(10),
+            now: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?;
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].score, 75);
+    assert_eq!(results[0].reason.as_str(), "legacy_fallback");
+    assert_eq!(results[0].matched_terms, vec!["concise"]);
+    assert_eq!(
+        results[0]
+            .degraded_reason
+            .expect("degraded reason")
+            .as_str(),
+        "keyword_fallback"
+    );
+
     let records = store.list_memories_for_context("default", None).await?;
     assert!(records.is_empty());
     Ok(())
