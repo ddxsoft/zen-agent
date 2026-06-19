@@ -10,7 +10,7 @@ use zen_agent_domain::{
     FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
     LlmCompactionBreakerPolicy, LlmCompactionPolicy, McpServerCheckEvidence,
     McpServerOperatorSnapshot, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
-    ModelMessage, NormalizedProviderError, PersonalBudgetLimit,
+    ModelMessage, NormalizedProviderError, PersonalBudgetLimit, ProviderUsageRecordedPayload,
     ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent,
     ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
     StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, WatchTrigger,
@@ -60,6 +60,7 @@ use crate::{
                 ModelChatRequestInput, ModelChatRequestRuntimePort, ModelChatRequestService,
             },
             model_completion_retry::ModelCompletionRetryRuntimePort,
+            model_loop_context::ModelLoopContextRuntimePort,
             model_loop_control::ModelLoopControlRuntimePort,
             prompt_context::{PromptContextService, PromptContextServiceDeps},
             prompt_execution::{PromptExecutionEngine, PromptExecutionEngineDeps},
@@ -115,6 +116,7 @@ use crate::{
             },
             prompt_execution::PromptExecutionWorkflow,
             skill_attachment::{SkillAttachmentPolicySource, SkillAttachmentResolution},
+            submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
         },
     },
     stewardship::service::StewardshipRuntimeBoundary,
@@ -3177,6 +3179,43 @@ impl RuntimeArchitecture {
             .await
     }
 
+    fn prompt_pressure_input(&self, events: &[RuntimeEventRecord]) -> PromptPressureInput {
+        let metadata = self.handles.chat_model.capability_metadata();
+        let latest_usage = latest_provider_usage_payload(events);
+        PromptPressureInput {
+            provider_max_context_units: metadata.max_context_units,
+            latest_usage_total_tokens: latest_usage.as_ref().and_then(|payload| {
+                payload.total_tokens.or_else(|| {
+                    match (payload.input_tokens, payload.output_tokens) {
+                        (Some(input), Some(output)) => Some(input.saturating_add(output)),
+                        _ => None,
+                    }
+                })
+            }),
+            latest_usage_summary: latest_usage.as_ref().map(format_provider_usage_calibration),
+        }
+    }
+
+    async fn emit_context_signal(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        task_id: &TaskId,
+        trace: &PromptAssemblyTrace,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::ContextSignalEmitted,
+            serde_json::to_string(&PromptExecutionWorkflow::context_signal_emitted_payload(
+                task_id.0.to_string(),
+                trace,
+            ))?,
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn record_provider_usage_and_cost(
         &self,
         session_id: &SessionId,
@@ -3237,6 +3276,32 @@ impl RuntimeArchitecture {
 
         Ok(())
     }
+}
+
+fn latest_provider_usage_payload(
+    events: &[RuntimeEventRecord],
+) -> Option<ProviderUsageRecordedPayload> {
+    events.iter().rev().find_map(|event| {
+        if event.event_kind != RuntimeEventKind::ProviderUsageRecorded {
+            return None;
+        }
+        serde_json::from_str::<ProviderUsageRecordedPayload>(&event.payload_json).ok()
+    })
+}
+
+fn format_provider_usage_calibration(payload: &ProviderUsageRecordedPayload) -> String {
+    format!(
+        "provider={} model={} total={}",
+        payload.provider,
+        payload.model,
+        option_u32_label(payload.total_tokens)
+    )
+}
+
+fn option_u32_label(value: Option<u32>) -> String {
+    value
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "unknown".to_owned())
 }
 
 #[async_trait]
@@ -3611,6 +3676,39 @@ impl ModelCallStartRuntimePort for RuntimeArchitecture {
             }
         }
         Ok(())
+    }
+}
+
+#[async_trait]
+impl ModelLoopContextRuntimePort for RuntimeArchitecture {
+    async fn load_model_loop_events(
+        &self,
+        session: &SessionRecord,
+    ) -> anyhow::Result<Vec<RuntimeEventRecord>> {
+        self.handles
+            .runtime_events
+            .list_session_events(&session.session_id)
+            .await
+    }
+
+    fn model_loop_pressure_input(&self, events: &[RuntimeEventRecord]) -> PromptPressureInput {
+        self.prompt_pressure_input(events)
+    }
+
+    async fn emit_model_loop_context_signal(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+        trace: &PromptAssemblyTrace,
+    ) -> anyhow::Result<()> {
+        self.emit_context_signal(
+            &session.session_id,
+            next_sequence_no,
+            &executing_task.task_id,
+            trace,
+        )
+        .await
     }
 }
 

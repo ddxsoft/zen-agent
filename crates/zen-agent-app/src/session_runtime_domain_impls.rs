@@ -2134,7 +2134,7 @@ where
         next_sequence_no: &mut i64,
     ) -> Result<()> {
         ModelLoopContextService::emit_repeated_model_loop_context_signal(
-            self,
+            self.runtime_architecture_ref(),
             ModelLoopContextSignalInput {
                 session: session.clone(),
                 executing_task: executing_task.clone(),

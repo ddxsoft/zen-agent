@@ -3283,6 +3283,7 @@ fn model_turn_loop_state_machine_is_owned_by_service() {
 #[test]
 fn legacy_model_turn_loop_delegates_repeated_context_signal() {
     let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let model_loop_context_service = app_source("app/services/model_loop_context.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -3374,13 +3375,22 @@ fn legacy_model_turn_loop_delegates_repeated_context_signal() {
         );
     }
 
-    let port_impl_body = runtime
-        .split("ModelLoopContextRuntimePort")
-        .nth(2)
-        .and_then(|tail| tail.split("ModelLoopControlRuntimePort").next())
+    assert!(
+        !runtime.contains("ModelLoopContextRuntimePort\r\n    for SessionRuntimeAppService")
+            && !runtime.contains("ModelLoopContextRuntimePort\n    for SessionRuntimeAppService"),
+        "ModelLoopContextRuntimePort must not be implemented by the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl ModelLoopContextRuntimePort for RuntimeArchitecture"),
+        "RuntimeArchitecture must own the model loop context runtime port adapter"
+    );
+    let port_impl_body = composition
+        .split("impl ModelLoopContextRuntimePort for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model loop context runtime port impl body");
     for required in [
-        "runtime_event_store",
+        "runtime_events",
         "prompt_pressure_input",
         "emit_context_signal",
     ] {

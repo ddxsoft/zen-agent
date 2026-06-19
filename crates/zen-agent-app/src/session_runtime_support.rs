@@ -119,7 +119,7 @@ use crate::{
         ModelCompletionRetryInput, ModelCompletionRetryService,
     },
     app::services::model_loop_context::{
-        ModelLoopContextRuntimePort, ModelLoopContextService, ModelLoopContextSignalInput,
+        ModelLoopContextService, ModelLoopContextSignalInput,
     },
     app::services::model_loop_control::{
         ModelLoopControlService, ModelLoopExhaustedInput,
