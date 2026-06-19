@@ -262,8 +262,13 @@ fn session_app_facade_uses_runtime_architecture_as_runtime_port() {
         "SessionAppService must own the runtime adapter boundary instead of a facade runtime port"
     );
     assert!(
-        composition.contains("impl SessionAppRuntimeBoundary for RuntimeArchitecture"),
-        "RuntimeArchitecture must adapt the bounded session app runtime boundary"
+        !composition.contains("impl SessionAppRuntimeBoundary for RuntimeArchitecture"),
+        "RuntimeArchitecture session boundary impls must move out of the composition root"
+    );
+    let session_boundary = app_source("app/boundaries/session.rs");
+    assert!(
+        session_boundary.contains("impl SessionAppRuntimeBoundary for RuntimeArchitecture"),
+        "RuntimeArchitecture must adapt the bounded session app runtime boundary from app/boundaries/session.rs"
     );
 }
 
@@ -278,9 +283,19 @@ fn stewardship_app_service_uses_runtime_architecture_boundary() {
         "StewardshipRuntimeFacade must not be implemented for the compatibility facade"
     );
     assert!(
-        adapter.contains("pub fn stewardship(&self) -> StewardshipAppService<'_>")
-            && adapter.contains("StewardshipAppService::new(self.runtime_architecture_ref(), self, self)"),
-        "SessionRuntimeAppService::stewardship must construct the app service from RuntimeArchitecture"
+        adapter.contains("pub fn stewardship(&self) -> StewardshipAppService<'_>"),
+        "SessionRuntimeAppService::stewardship must expose the bounded app service"
+    );
+    let stewardship_accessor = adapter
+        .split("pub fn stewardship(&self) -> StewardshipAppService<'_>")
+        .nth(1)
+        .and_then(|tail| tail.split("pub fn extensions(&self)").next())
+        .expect("SessionRuntimeAppService::stewardship body");
+    assert!(
+        stewardship_accessor.matches("self.runtime_architecture_ref()").count() >= 3
+            && !stewardship_accessor.contains(", self,")
+            && !stewardship_accessor.contains(", self)"),
+        "SessionRuntimeAppService::stewardship must route runtime and handoffs through RuntimeArchitecture"
     );
     assert!(
         stewardship_service.contains("runtime: &'a dyn StewardshipRuntimeBoundary")
@@ -288,8 +303,26 @@ fn stewardship_app_service_uses_runtime_architecture_boundary() {
         "StewardshipAppService must depend on a bounded runtime boundary, not the compatibility facade"
     );
     assert!(
-        composition.contains("impl StewardshipRuntimeBoundary for RuntimeArchitecture"),
-        "RuntimeArchitecture must adapt the bounded stewardship app runtime boundary"
+        !composition.contains("impl StewardshipRuntimeBoundary for RuntimeArchitecture"),
+        "RuntimeArchitecture stewardship boundary impls must move out of the composition root"
+    );
+    let stewardship_boundary = app_source("app/boundaries/stewardship.rs");
+    let stewardship_handoff = app_source("app/boundaries/stewardship_handoff.rs");
+    assert!(
+        stewardship_boundary.contains("impl StewardshipRuntimeBoundary for RuntimeArchitecture"),
+        "RuntimeArchitecture must adapt the bounded stewardship app runtime boundary from app/boundaries/stewardship.rs"
+    );
+    assert!(
+        !adapter.contains("DraftFollowUpResumeHandoff\r\n    for SessionRuntimeAppService")
+            && !adapter.contains("DraftFollowUpResumeHandoff\n    for SessionRuntimeAppService")
+            && !adapter.contains("ScheduledAutomationHandoff\r\n    for SessionRuntimeAppService")
+            && !adapter.contains("ScheduledAutomationHandoff\n    for SessionRuntimeAppService"),
+        "stewardship handoff traits must not be implemented by the compatibility facade"
+    );
+    assert!(
+        stewardship_handoff.contains("impl DraftFollowUpResumeHandoff for RuntimeArchitecture")
+            && stewardship_handoff.contains("impl ScheduledAutomationHandoff for RuntimeArchitecture"),
+        "RuntimeArchitecture must own stewardship handoff adapters from app/boundaries/stewardship_handoff.rs"
     );
 }
 
@@ -314,8 +347,13 @@ fn extensions_app_service_uses_runtime_architecture_boundary() {
         "ExtensionsAppService must depend on a bounded runtime boundary, not the compatibility facade"
     );
     assert!(
-        composition.contains("impl ExtensionsRuntimeBoundary for RuntimeArchitecture"),
-        "RuntimeArchitecture must adapt the bounded extensions app runtime boundary"
+        !composition.contains("impl ExtensionsRuntimeBoundary for RuntimeArchitecture"),
+        "RuntimeArchitecture extensions boundary impls must move out of the composition root"
+    );
+    let extensions_boundary = app_source("app/boundaries/extensions.rs");
+    assert!(
+        extensions_boundary.contains("impl ExtensionsRuntimeBoundary for RuntimeArchitecture"),
+        "RuntimeArchitecture must adapt the bounded extensions app runtime boundary from app/boundaries/extensions.rs"
     );
 }
 
@@ -477,6 +515,31 @@ fn task_app_service_carries_only_task_store_boundary() {
             && !task_service.contains("PhantomData"),
         "TaskAppService must retain only the task-store boundary, not full facade generics"
     );
+    let task_accessor = adapter
+        .split("pub fn task(&self) -> TaskAppService<'_, T>")
+        .nth(1)
+        .and_then(|tail| tail.split("pub fn memory(&self)").next())
+        .expect("SessionRuntimeAppService::task body");
+    assert!(
+        task_accessor.matches("self.runtime_architecture_ref()").count() >= 3
+            && !task_accessor.contains(", self,"),
+        "SessionRuntimeAppService::task must route runtime and approval handoffs through RuntimeArchitecture"
+    );
+    assert!(
+        !adapter.contains("ApprovedToolContinuationRunner\r\n    for SessionRuntimeAppService")
+            && !adapter
+                .contains("ApprovedToolContinuationRunner\n    for SessionRuntimeAppService")
+            && !adapter.contains("TaskTerminalObserver\r\n    for SessionRuntimeAppService")
+            && !adapter.contains("TaskTerminalObserver\n    for SessionRuntimeAppService"),
+        "task approval handoff traits must not be implemented by the compatibility facade"
+    );
+    let task_boundary = app_source("app/boundaries/task.rs");
+    assert!(
+        task_boundary.contains("impl TaskAppRuntimePort for RuntimeArchitecture")
+            && task_boundary.contains("impl ApprovedToolContinuationRunner for RuntimeArchitecture")
+            && task_boundary.contains("impl TaskTerminalObserver for RuntimeArchitecture"),
+        "RuntimeArchitecture must adapt task runtime and approval handoffs from app/boundaries/task.rs"
+    );
 }
 
 #[test]
@@ -498,11 +561,17 @@ fn diagnostics_reader_glue_does_not_live_on_session_facade() {
         "public aggregated diagnostics must pass RuntimeArchitecture as the diagnostics reader"
     );
     assert!(
-        composition.contains("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
-            && composition.contains("impl SessionDiagnosticsReader for RuntimeArchitecture"),
-        "RuntimeArchitecture must own diagnostics reader bridge implementations"
+        !composition.contains("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
+            && !composition.contains("impl SessionDiagnosticsReader for RuntimeArchitecture"),
+        "RuntimeArchitecture diagnostics reader bridge impls must move out of the composition root"
     );
-    let runtime_aggregated_reader_impl = composition
+    let session_boundary = app_source("app/boundaries/session.rs");
+    assert!(
+        session_boundary.contains("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
+            && session_boundary.contains("impl SessionDiagnosticsReader for RuntimeArchitecture"),
+        "RuntimeArchitecture must own diagnostics reader bridge implementations from app/boundaries/session.rs"
+    );
+    let runtime_aggregated_reader_impl = session_boundary
         .split("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -525,7 +594,7 @@ fn composition_root_does_not_own_long_runtime_workflows_after_m4() {
     let composition = app_source("app/composition.rs");
     let line_count = composition.lines().count();
     assert!(
-        line_count <= 6650,
+        line_count <= 4500,
         "app/composition.rs must stay a composition root during M4; got {line_count} lines"
     );
 
@@ -560,15 +629,37 @@ fn runtime_architecture_boundary_impls_live_in_boundary_modules_after_m4() {
     );
 
     let app_mod = app_source("app/mod.rs");
+    let composition = app_source("app/composition.rs");
     assert!(
-        app_mod.contains("pub(crate) mod boundaries;"),
-        "app/mod.rs must declare app/boundaries as the owner for RuntimeArchitecture boundary adapters"
+        !app_mod.contains("pub(crate) mod boundaries;"),
+        "boundaries must be a composition child module, not a top-level app module"
+    );
+    assert!(
+        composition.contains("pub(crate) mod boundaries;"),
+        "composition.rs must declare app/boundaries as a child module for private field access"
     );
 
     let boundaries_mod = app_source("app/boundaries/mod.rs");
+    for module in [
+        "channel",
+        "session",
+        "stewardship",
+        "extensions",
+        "task",
+        "model",
+        "tool",
+    ] {
+        assert!(
+            boundaries_mod.contains(&format!("pub(crate) mod {module};")),
+            "app/boundaries/mod.rs must expose {module} boundary adapters"
+        );
+    }
     assert!(
-        boundaries_mod.contains("pub(crate) mod channel;"),
-        "app/boundaries/mod.rs must expose channel boundary adapters"
+        !composition.contains("impl TaskAppRuntimePort for RuntimeArchitecture")
+            && !composition.contains("impl PromptSubmitExecutor for RuntimeArchitecture")
+            && !composition.contains("impl ModelChatRequestRuntimePort for RuntimeArchitecture")
+            && !composition.contains("impl ModelToolCallRuntimePort for RuntimeArchitecture"),
+        "hot-path RuntimeArchitecture boundary impls must move out of the composition root"
     );
 }
 
@@ -1009,7 +1100,9 @@ fn scheduled_automation_uses_stewardship_service_and_narrow_handoff() {
         .expect("runtime execute scheduled automation body");
     assert!(
         runtime_body.contains("runtime_architecture")
-            && runtime_body.contains("execute_scheduled_automation_runs(self, request)"),
+            && runtime_body.contains(
+                "execute_scheduled_automation_runs(self.runtime_architecture_ref(), request)"
+            ),
         "compatibility runtime must hand scheduled automation to RuntimeArchitecture"
     );
     assert!(
@@ -1028,23 +1121,18 @@ fn scheduled_automation_uses_stewardship_service_and_narrow_handoff() {
 
 #[test]
 fn scoped_scheduled_actions_handoff_uses_runtime_architecture() {
-    let runtime = runtime_impl_source();
-    let impl_body = runtime
-        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    ScheduledAutomationHandoff")
+    let handoff = app_source("app/boundaries/stewardship_handoff.rs");
+    let impl_body = handoff
+        .split("impl ScheduledAutomationHandoff for RuntimeArchitecture")
         .nth(1)
-        .and_then(|tail| tail.split("#[async_trait]\nimpl<S, E, T, TE, TC").next())
         .expect("ScheduledAutomationHandoff impl body");
     for method in [
         "execute_scoped_scheduled_channel_send",
         "execute_scoped_scheduled_tool_execution",
     ] {
         assert!(
-            impl_body.contains(&format!("runtime_architecture\n            .{method}")),
+            impl_body.contains(&format!("RuntimeArchitecture::{method}")),
             "ScheduledAutomationHandoff::{method} must delegate to RuntimeArchitecture"
-        );
-        assert!(
-            !impl_body.contains(&format!("SessionRuntimeAppService::{method}")),
-            "ScheduledAutomationHandoff::{method} must not call compatibility runtime helpers"
         );
     }
 
@@ -1062,20 +1150,14 @@ fn scoped_scheduled_actions_handoff_uses_runtime_architecture() {
 
 #[test]
 fn scheduled_automation_approval_handoff_uses_runtime_architecture() {
-    let runtime = runtime_impl_source();
-    let impl_body = runtime
-        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\n    ScheduledAutomationHandoff")
+    let handoff = app_source("app/boundaries/stewardship_handoff.rs");
+    let impl_body = handoff
+        .split("impl ScheduledAutomationHandoff for RuntimeArchitecture")
         .nth(1)
-        .and_then(|tail| tail.split("#[async_trait]\nimpl<S, E, T, TE, TC").next())
         .expect("ScheduledAutomationHandoff impl body");
     assert!(
-        impl_body.contains("runtime_architecture\n            .create_scheduled_automation_approval_request"),
+        impl_body.contains("RuntimeArchitecture::create_scheduled_automation_approval_request"),
         "ScheduledAutomationHandoff::create_scheduled_automation_approval_request must delegate to RuntimeArchitecture"
-    );
-    assert!(
-        !impl_body
-            .contains("SessionRuntimeAppService::create_scheduled_automation_approval_request"),
-        "ScheduledAutomationHandoff approval creation must not call compatibility runtime helper"
     );
 
     let composition = app_source("app/composition.rs");
@@ -1135,7 +1217,7 @@ fn follow_up_resume_is_owned_by_stewardship_service() {
         ),
         (
             "draft_resume_follow_up",
-            "async fn execute_draft_resume_handoff",
+            "pub async fn list_ready_follow_ups",
         ),
     ] {
         let body = runtime
@@ -1331,12 +1413,12 @@ fn session_runtime_channel_ingress_session_lookup_uses_runtime_architecture() {
 #[test]
 fn session_runtime_model_tool_call_refreshes_task_events_through_runtime_architecture() {
     let runtime = runtime_impl_source();
-    let composition = app_source("app/composition.rs");
     assert!(
         !runtime.contains("async fn execute_model_requested_tool_call("),
         "SessionRuntimeAppService must not keep the model requested tool-call helper after RuntimeArchitecture owns the port"
     );
-    let body = composition
+    let tool_boundary = runtime_tool_boundary_source();
+    let body = tool_boundary
         .split("async fn execute_model_requested_tool_call(")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -1530,8 +1612,8 @@ fn session_runtime_inline_task_event_loader_uses_runtime_architecture() {
 #[test]
 fn session_runtime_approved_tool_task_events_use_runtime_architecture() {
     let runtime = runtime_impl_source();
-    let composition = app_source("app/composition.rs");
-    let body = composition
+    let task_boundary = runtime_task_boundary_source();
+    let body = task_boundary
         .split("async fn list_approved_tool_task_events(")
         .nth(1)
         .and_then(|tail| {
@@ -1556,8 +1638,8 @@ fn session_runtime_approved_tool_task_events_use_runtime_architecture() {
 
 #[test]
 fn session_runtime_prepare_submit_session_uses_runtime_architecture() {
-    let composition = app_source("app/composition.rs");
-    let body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let body = model_boundary
         .split("async fn prepare_submit_session(")
         .nth(1)
         .and_then(|tail| {
@@ -1802,20 +1884,21 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         .nth(1)
         .and_then(|tail| tail.split("async fn build_prompt_context_snapshot").next())
         .expect("submit prompt body");
-    let evidence_body = runtime
+    let composition = app_source("app/composition.rs");
+    let evidence_body = composition
         .split("async fn record_submit_evidence")
         .nth(1)
-        .and_then(|tail| tail.split("async fn submit_prompt_for_session").next())
+        .and_then(|tail| tail.split("async fn record_submit_user_prompt").next())
         .expect("submit evidence helper body");
-    let user_prompt_body = runtime
+    let user_prompt_body = composition
         .split("async fn record_submit_user_prompt")
         .nth(1)
-        .and_then(|tail| tail.split("async fn submit_prompt_for_session").next())
+        .and_then(|tail| tail.split("async fn record_submit_skill_context").next())
         .expect("submit user prompt helper body");
-    let skill_context_body = runtime
+    let skill_context_body = composition
         .split("async fn record_submit_skill_context")
         .nth(1)
-        .and_then(|tail| tail.split("async fn submit_prompt_for_session").next())
+        .and_then(|tail| tail.split("async fn evaluate_prompt_guard_for_task").next())
         .expect("submit skill context helper body");
     assert!(
         evidence_body.contains("PromptExecutionWorkflow::channel_prompt_evidence_snapshot"),
@@ -1901,7 +1984,8 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
             && !engine_model_loop_body.contains("ModelCallStartedPayload {"),
         "model turn loop must not construct model call started payloads inline"
     );
-    let model_call_started_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let model_call_started_body = model_boundary
         .split("async fn record_model_call_started")
         .nth(1)
         .and_then(|tail| tail.split("async fn handle_unsupported_model_tools").next())
@@ -1914,12 +1998,14 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         !model_call_started_body.contains("ModelCallStartedPayload {"),
         "model call started recording helper must not construct payloads inline"
     );
-    let completion_retry_runtime_port_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let completion_retry_runtime_port_body = model_boundary
         .split("impl ModelCompletionRetryRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model completion retry runtime port adapter body");
-    let tool_calls_runtime_port_body = composition
+    let tool_boundary = runtime_tool_boundary_source();
+    let tool_calls_runtime_port_body = tool_boundary
         .split("impl ModelToolCallRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -1955,7 +2041,8 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         !assistant_persist_body.contains("ModelCallCompletedPayload {"),
         "assistant turn persistence must not construct model call completed payloads inline"
     );
-    let chat_request_runtime_port_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let chat_request_runtime_port_body = model_boundary
         .split("impl ModelChatRequestRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -2070,15 +2157,19 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         !memory_write_body.contains("ContextSignalEmittedPayload {"),
         "memory write diagnostic path must not construct context signal payloads inline"
     );
-    let draft_resume_body = runtime
-        .split("pub async fn draft_resume_follow_up")
+    let stewardship_service = app_source("app/services/stewardship.rs");
+    let draft_resume_body = stewardship_service
+        .split("pub(crate) async fn execute_draft_resume_handoff")
         .nth(1)
-        .and_then(|tail| tail.split("pub async fn list_ready_follow_ups").next())
-        .expect("draft resume body");
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn evaluate_follow_up_triggers")
+                .next()
+        })
+        .expect("draft resume owner body");
     assert!(
         draft_resume_body
             .contains("PromptExecutionWorkflow::draft_follow_up_resume_blocked_payload"),
-        "draft resume flow must delegate blocked payload construction to workflow"
+        "draft resume flow must delegate blocked payload construction to workflow from StewardshipService"
     );
     assert!(
         !draft_resume_body.contains("DraftFollowUpResumeBlockedPayload {"),
@@ -2106,6 +2197,40 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         !runtime.contains("legacy_submit_prompt"),
         "Task 9 must not create permanent legacy prompt execution paths"
     );
+}
+
+#[test]
+fn stewardship_handoff_boundary_is_thin_after_m4() {
+    let handoff = runtime_stewardship_handoff_boundary_source();
+    let draft_resume_impl = handoff
+        .split("impl DraftFollowUpResumeHandoff for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("impl ScheduledAutomationHandoff for RuntimeArchitecture")
+                .next()
+        })
+        .expect("DraftFollowUpResumeHandoff RuntimeArchitecture impl body");
+    assert!(
+        draft_resume_impl.contains("stewardship_service()")
+            && draft_resume_impl
+                .contains("execute_draft_resume_handoff(self, follow_up, goal, request)"),
+        "DraftFollowUpResumeHandoff boundary impl must delegate to the stewardship owner service"
+    );
+
+    for forbidden in [
+        "PromptGuardRequest",
+        "PromptExecutionWorkflow::",
+        "DraftFollowUpResumeSnapshot {",
+        "execute_prepared_submit_for_session",
+        "append_runtime_event",
+        "record_goal_memory_link",
+        ".handles.",
+    ] {
+        assert!(
+            !draft_resume_impl.contains(forbidden),
+            "DraftFollowUpResumeHandoff boundary impl must not own draft-resume workflow body token {forbidden}"
+        );
+    }
 }
 
 #[test]
@@ -2682,8 +2807,8 @@ fn prompt_submit_executor_no_longer_exposes_approval_or_retired_tool_branch_brid
 
 #[test]
 fn retired_tool_alias_rejection_uses_task_transition_input() {
-    let composition = app_source("app/composition.rs");
-    let body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let body = model_boundary
         .split("async fn reject_retired_tool_alias")
         .nth(1)
         .and_then(|tail| tail.split("async fn request_prompt_approval").next())
@@ -2704,8 +2829,8 @@ fn retired_tool_alias_rejection_uses_task_transition_input() {
 
 #[test]
 fn request_prompt_approval_uses_prepared_approval_request() {
-    let composition = app_source("app/composition.rs");
-    let body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let body = model_boundary
         .split("async fn request_prompt_approval")
         .nth(1)
         .and_then(|tail| tail.split("async fn prepare_model_prompt").next())
@@ -2836,14 +2961,14 @@ fn session_runtime_inline_submit_adapter_is_not_legacy_named() {
 #[test]
 fn session_runtime_model_call_start_adapter_is_not_legacy_named() {
     let runtime = runtime_impl_source();
-    let composition = app_source("app/composition.rs");
     assert!(
         !runtime.contains("prepare_legacy_model_call_start"),
         "model call start compatibility adapter must not retain legacy naming"
     );
     assert!(
         !runtime.contains("ModelCallStartService::prepare_model_call_start")
-            && composition.contains("ModelCallStartService::prepare_model_call_start"),
+            && runtime_model_boundary_source()
+                .contains("ModelCallStartService::prepare_model_call_start"),
         "RuntimeArchitecture should delegate model call start through the extracted service"
     );
 }
@@ -2880,8 +3005,8 @@ fn prompt_submit_executor_no_longer_exposes_model_turn_loop_hook() {
         "PromptSubmitExecutor must not expose the model loop as a compatibility hook"
     );
 
-    let composition = app_source("app/composition.rs");
-    let prompt_submit_impl = composition
+    let model_boundary = runtime_model_boundary_source();
+    let prompt_submit_impl = model_boundary
         .split("impl PromptSubmitExecutor for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -2905,21 +3030,25 @@ fn prompt_submit_executor_runtime_port_is_owned_by_runtime_architecture() {
         "PromptSubmitExecutor must not be implemented by the compatibility facade"
     );
     assert!(
-        composition.contains("impl PromptSubmitExecutor for RuntimeArchitecture"),
-        "RuntimeArchitecture must own PromptSubmitExecutor orchestration callbacks"
+        !composition.contains("impl PromptSubmitExecutor for RuntimeArchitecture"),
+        "PromptSubmitExecutor boundary impl must move out of the composition root"
+    );
+    let model_boundary = app_source("app/boundaries/model.rs");
+    assert!(
+        model_boundary.contains("impl PromptSubmitExecutor for RuntimeArchitecture"),
+        "RuntimeArchitecture must own PromptSubmitExecutor orchestration callbacks from app/boundaries/model.rs"
     );
 }
 
 #[test]
 fn session_runtime_no_longer_retains_legacy_model_turn_loop_helper() {
     let runtime = runtime_impl_source();
-    let composition = app_source("app/composition.rs");
     assert!(
         !runtime.contains("legacy_execute_model_turn_loop"),
         "SessionRuntimeAppService must not retain a legacy model turn loop helper"
     );
     assert!(
-        composition.contains("ModelTurnLoopService::execute_model_turn_loop"),
+        runtime_model_boundary_source().contains("ModelTurnLoopService::execute_model_turn_loop"),
         "RuntimeArchitecture prompt submit executor should call the extracted model turn loop service directly"
     );
 }
@@ -2970,7 +3099,6 @@ fn prompt_execution_engine_owns_model_call_start_and_tool_visibility_gate() {
 #[test]
 fn model_call_start_runtime_adapter_delegates_to_service() {
     let runtime = runtime_impl_source();
-    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let model_call_start_service = app_source("app/services/model_call_start.rs");
 
@@ -2987,7 +3115,8 @@ fn model_call_start_runtime_adapter_delegates_to_service() {
         "model call start seam should live outside session_runtime"
     );
 
-    let adapter_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let adapter_body = model_boundary
         .split("impl ModelTurnLoopRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -3055,10 +3184,12 @@ fn model_call_start_runtime_adapter_delegates_to_service() {
         "ModelCallStartRuntimePort must not be implemented by the compatibility facade"
     );
     assert!(
-        composition.contains("impl ModelCallStartRuntimePort for RuntimeArchitecture"),
+        runtime_model_boundary_source()
+            .contains("impl ModelCallStartRuntimePort for RuntimeArchitecture"),
         "RuntimeArchitecture must own the model call start runtime port adapter"
     );
-    let port_impl_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let port_impl_body = model_boundary
         .split("impl ModelCallStartRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -3089,7 +3220,6 @@ fn model_call_start_runtime_adapter_delegates_to_service() {
 #[test]
 fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
     let runtime = runtime_impl_source();
-    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let retry_service = app_source("app/services/model_completion_retry.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -3129,7 +3259,8 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         );
     }
 
-    let prompt_submit_impl = composition
+    let model_boundary = runtime_model_boundary_source();
+    let prompt_submit_impl = model_boundary
         .split("impl PromptSubmitExecutor for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -3211,10 +3342,12 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         "ModelCompletionRetryRuntimePort must not be implemented by the compatibility facade"
     );
     assert!(
-        composition.contains("impl ModelCompletionRetryRuntimePort for RuntimeArchitecture"),
+        runtime_model_boundary_source()
+            .contains("impl ModelCompletionRetryRuntimePort for RuntimeArchitecture"),
         "RuntimeArchitecture must own the model completion retry runtime port adapter"
     );
-    let port_impl_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let port_impl_body = model_boundary
         .split("impl ModelCompletionRetryRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -3247,7 +3380,6 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
 #[test]
 fn legacy_chat_model_request_delegates_streaming_state_machine() {
     let runtime = runtime_impl_source();
-    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let chat_request_service = app_source("app/services/model_chat_request.rs");
 
@@ -3314,17 +3446,14 @@ fn legacy_chat_model_request_delegates_streaming_state_machine() {
         "ModelChatRequestRuntimePort must not be implemented by the compatibility facade"
     );
     assert!(
-        composition.contains("impl ModelChatRequestRuntimePort for RuntimeArchitecture"),
+        runtime_model_boundary_source()
+            .contains("impl ModelChatRequestRuntimePort for RuntimeArchitecture"),
         "RuntimeArchitecture must own the model chat request runtime port adapter"
     );
-    let port_impl_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let port_impl_body = model_boundary
         .split("impl ModelChatRequestRuntimePort for RuntimeArchitecture")
-        .nth(2)
-        .or_else(|| {
-            composition
-                .split("impl ModelChatRequestRuntimePort for RuntimeArchitecture")
-                .nth(1)
-        })
+        .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model chat request runtime port impl body");
     for required in [
@@ -3350,7 +3479,6 @@ fn legacy_chat_model_request_delegates_streaming_state_machine() {
 #[test]
 fn model_turn_loop_state_machine_is_owned_by_service() {
     let runtime = runtime_impl_source();
-    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
 
@@ -3401,10 +3529,12 @@ fn model_turn_loop_state_machine_is_owned_by_service() {
         "ModelTurnLoopRuntimePort must not be implemented by the compatibility facade"
     );
     assert!(
-        composition.contains("impl ModelTurnLoopRuntimePort for RuntimeArchitecture"),
+        runtime_model_boundary_source()
+            .contains("impl ModelTurnLoopRuntimePort for RuntimeArchitecture"),
         "RuntimeArchitecture must own the model turn loop runtime port adapter"
     );
-    let port_impl_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let port_impl_body = model_boundary
         .split("impl ModelTurnLoopRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -3431,7 +3561,6 @@ fn model_turn_loop_state_machine_is_owned_by_service() {
 #[test]
 fn legacy_model_turn_loop_delegates_repeated_context_signal() {
     let runtime = runtime_impl_source();
-    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let model_loop_context_service = app_source("app/services/model_loop_context.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -3469,7 +3598,8 @@ fn legacy_model_turn_loop_delegates_repeated_context_signal() {
         );
     }
 
-    let helper_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let helper_body = model_boundary
         .split("impl ModelTurnLoopRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -3529,10 +3659,12 @@ fn legacy_model_turn_loop_delegates_repeated_context_signal() {
         "ModelLoopContextRuntimePort must not be implemented by the compatibility facade"
     );
     assert!(
-        composition.contains("impl ModelLoopContextRuntimePort for RuntimeArchitecture"),
+        runtime_model_boundary_source()
+            .contains("impl ModelLoopContextRuntimePort for RuntimeArchitecture"),
         "RuntimeArchitecture must own the model loop context runtime port adapter"
     );
-    let port_impl_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let port_impl_body = model_boundary
         .split("impl ModelLoopContextRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -3633,7 +3765,8 @@ fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
         );
     }
 
-    let helper_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let helper_body = model_boundary
         .split("impl ModelTurnLoopRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -3713,10 +3846,12 @@ fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
         "ModelAssistantCompletionRuntimePort must not be implemented by the compatibility facade"
     );
     assert!(
-        composition.contains("impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture"),
+        runtime_model_boundary_source()
+            .contains("impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture"),
         "RuntimeArchitecture must own the model assistant completion runtime port adapter"
     );
-    let port_impl_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let port_impl_body = model_boundary
         .split("impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -3796,7 +3931,8 @@ fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
         );
     }
 
-    let helper_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let helper_body = model_boundary
         .split("impl ModelTurnLoopRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -3890,10 +4026,12 @@ fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
         "ModelToolCallRuntimePort must not be implemented by the compatibility facade"
     );
     assert!(
-        composition.contains("impl ModelToolCallRuntimePort for RuntimeArchitecture"),
+        runtime_tool_boundary_source()
+            .contains("impl ModelToolCallRuntimePort for RuntimeArchitecture"),
         "RuntimeArchitecture must own the model tool-call runtime port adapter"
     );
-    let port_impl_body = composition
+    let tool_boundary = runtime_tool_boundary_source();
+    let port_impl_body = tool_boundary
         .split("impl ModelToolCallRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -3930,7 +4068,6 @@ fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
 #[test]
 fn legacy_model_turn_loop_delegates_loop_exhaustion_failure() {
     let runtime = runtime_impl_source();
-    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let model_loop_control_service = app_source("app/services/model_loop_control.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -3967,7 +4104,8 @@ fn legacy_model_turn_loop_delegates_loop_exhaustion_failure() {
         );
     }
 
-    let helper_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let helper_body = model_boundary
         .split("impl ModelTurnLoopRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -4028,10 +4166,12 @@ fn legacy_model_turn_loop_delegates_loop_exhaustion_failure() {
         "ModelLoopControlRuntimePort must not be implemented by the compatibility facade"
     );
     assert!(
-        composition.contains("impl ModelLoopControlRuntimePort for RuntimeArchitecture"),
+        runtime_model_boundary_source()
+            .contains("impl ModelLoopControlRuntimePort for RuntimeArchitecture"),
         "RuntimeArchitecture must own the model loop control runtime port adapter"
     );
-    let port_impl_body = composition
+    let model_boundary = runtime_model_boundary_source();
+    let port_impl_body = model_boundary
         .split("impl ModelLoopControlRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -4404,7 +4544,6 @@ fn approved_tool_continuation_service_owns_remaining_model_loop_continuation() {
 #[test]
 fn approved_tool_continuation_delegates_stub_tool_completion_to_assistant_service() {
     let runtime_source = runtime_impl_source();
-    let composition = app_source("app/composition.rs");
     let assistant_completion_service = app_source("app/services/model_assistant_completion.rs");
     let approved_tool_service = app_source("app/services/approved_tool_continuation.rs");
     let continuation_start = runtime_source
@@ -4426,11 +4565,11 @@ fn approved_tool_continuation_delegates_stub_tool_completion_to_assistant_servic
         "approved tool continuation compatibility facade must not own assistant completion service details"
     );
     assert!(
-        composition.contains("impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture")
-            && composition.contains(
+        runtime_task_boundary_source().contains("impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture")
+            && runtime_task_boundary_source().contains(
                 "ModelAssistantCompletionService::complete_final_assistant_model_turn"
             )
-            && composition.contains("FinalAssistantCompletionInput::stub_tool_completion"),
+            && runtime_task_boundary_source().contains("FinalAssistantCompletionInput::stub_tool_completion"),
         "RuntimeArchitecture approved tool continuation runtime port should use the assistant completion service and stub-tool input constructor"
     );
     assert!(
@@ -4447,7 +4586,6 @@ fn approved_tool_continuation_delegates_stub_tool_completion_to_assistant_servic
 #[test]
 fn approved_tool_continuation_delegates_model_loop_replay_preparation_to_service() {
     let runtime_source = runtime_impl_source();
-    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let approved_tool_service = app_source("app/services/approved_tool_continuation.rs");
     let continuation_start = runtime_source
@@ -4486,10 +4624,12 @@ fn approved_tool_continuation_delegates_model_loop_replay_preparation_to_service
         "ApprovedToolContinuationRuntimePort must not be implemented by the compatibility facade"
     );
     assert!(
-        composition.contains("impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture"),
+        runtime_task_boundary_source()
+            .contains("impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture"),
         "RuntimeArchitecture must own the approved tool continuation runtime port adapter"
     );
-    let port_impl_body = composition
+    let task_boundary = runtime_task_boundary_source();
+    let port_impl_body = task_boundary
         .split("impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -4686,7 +4826,7 @@ fn submit_prompt_for_session_delegates_gateway_channel_evidence_recording() {
     let evidence_helper = composition
         .split("async fn record_submit_evidence")
         .nth(1)
-        .and_then(|tail| tail.split("async fn submit_prompt_for_session").next())
+        .and_then(|tail| tail.split("async fn record_submit_user_prompt").next())
         .expect("submit evidence helper body");
     for required in [
         "GatewayIngressReceived",
@@ -4758,8 +4898,8 @@ fn submit_executor_no_longer_exposes_user_prompt_side_effect_hook() {
         "PromptSubmitExecutor should not expose a separate user-prompt side-effect hook after record_submit_user_prompt owns the event and hook observation"
     );
 
-    let composition = app_source("app/composition.rs");
-    let prompt_submit_impl = composition
+    let model_boundary = runtime_model_boundary_source();
+    let prompt_submit_impl = model_boundary
         .split("impl PromptSubmitExecutor for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -4783,8 +4923,8 @@ fn submit_executor_no_longer_exposes_lifecycle_skill_side_effect_hook() {
         "PromptSubmitExecutor should not expose a separate lifecycle skill side-effect hook after record_submit_skill_context owns skill context recording"
     );
 
-    let composition = app_source("app/composition.rs");
-    let prompt_submit_impl = composition
+    let model_boundary = runtime_model_boundary_source();
+    let prompt_submit_impl = model_boundary
         .split("impl PromptSubmitExecutor for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -4822,8 +4962,8 @@ fn submit_prompt_for_session_delegates_prompt_guard_orchestration() {
         );
     }
 
-    let composition = app_source("app/composition.rs");
-    let helper = composition
+    let model_boundary = runtime_model_boundary_source();
+    let helper = model_boundary
         .split("async fn evaluate_prepared_submit_guard")
         .nth(1)
         .and_then(|tail| tail.split("async fn record_submit_user_prompt").next())
@@ -7013,7 +7153,8 @@ fn m3_operator_services_use_reader_contracts() {
         diagnostics_aggregated_entry.contains(".inspect_aggregated_goal_diagnostics("),
         "DiagnosticsService must route GOAL aggregated diagnostics to service-owned assembly"
     );
-    let runtime_aggregated_reader_impl = composition
+    let session_boundary = app_source("app/boundaries/session.rs");
+    let runtime_aggregated_reader_impl = session_boundary
         .split("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
@@ -7608,4 +7749,20 @@ fn runtime_impl_source() -> String {
     source.push('\n');
     source.push_str(&app_source("session_runtime_hot_path.rs"));
     source
+}
+
+fn runtime_model_boundary_source() -> String {
+    app_source("app/boundaries/model.rs")
+}
+
+fn runtime_task_boundary_source() -> String {
+    app_source("app/boundaries/task.rs")
+}
+
+fn runtime_stewardship_handoff_boundary_source() -> String {
+    app_source("app/boundaries/stewardship_handoff.rs")
+}
+
+fn runtime_tool_boundary_source() -> String {
+    app_source("app/boundaries/tool.rs")
 }

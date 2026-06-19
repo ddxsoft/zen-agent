@@ -1,4 +1,3 @@
-pub(crate) mod boundaries;
 pub(crate) mod composition;
 pub(crate) mod contracts;
 pub(crate) mod coordinator;

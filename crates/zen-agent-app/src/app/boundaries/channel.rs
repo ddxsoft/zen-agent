@@ -4,7 +4,6 @@ use zen_agent_ports::{FeishuCallbackVerifierPort, FeishuOutboundTransportPort};
 
 use crate::{
     app::{
-        composition::RuntimeArchitecture,
         core_types::PreparedSubmitForSessionInput,
         services::channel::{
             ChannelIngressPromptSubmit, ChannelIngressPromptSubmitExecutionPort,
@@ -25,6 +24,8 @@ use crate::{
     },
     session::{api::SubmitPromptResult, workflow::skill_attachment::SkillAttachmentResolution},
 };
+
+use super::RuntimeArchitecture;
 
 #[async_trait]
 impl ChannelRuntimeBoundary for RuntimeArchitecture {
