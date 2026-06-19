@@ -3548,7 +3548,11 @@ where
         &self,
         resolution: crate::app::core_types::ApprovalResponseResolution,
     ) -> Result<ApprovalResponseResult> {
-        ApprovedToolContinuationService::continue_after_approved_tool(self, resolution).await
+        ApprovedToolContinuationService::continue_after_approved_tool(
+            self.runtime_architecture_ref(),
+            resolution,
+        )
+        .await
     }
 
     pub(crate) async fn observe_terminal_approval_task(&self, task: TaskRecord) -> Result<()> {

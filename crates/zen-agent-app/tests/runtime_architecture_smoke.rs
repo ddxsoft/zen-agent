@@ -1419,7 +1419,8 @@ fn session_runtime_inline_task_event_loader_uses_runtime_architecture() {
 #[test]
 fn session_runtime_approved_tool_task_events_use_runtime_architecture() {
     let runtime = runtime_impl_source();
-    let body = runtime
+    let composition = app_source("app/composition.rs");
+    let body = composition
         .split("async fn list_approved_tool_task_events(")
         .nth(1)
         .and_then(|tail| {
@@ -1429,10 +1430,12 @@ fn session_runtime_approved_tool_task_events_use_runtime_architecture() {
         .expect("list approved tool task events body");
 
     assert!(
-        body.contains("runtime_architecture")
-            && body.contains("list_task_event_records")
-            && body.contains("&task.task_id"),
-        "list_approved_tool_task_events should load raw task events through RuntimeArchitecture"
+        body.contains("list_task_event_records") && body.contains("&task.task_id"),
+        "RuntimeArchitecture list_approved_tool_task_events should load raw task events through its task service facade"
+    );
+    assert!(
+        !runtime.contains("async fn list_approved_tool_task_events("),
+        "compatibility facade must not own approved tool task-event loading"
     );
     assert!(
         !body.contains("task_event_store"),
@@ -4266,6 +4269,7 @@ fn approved_tool_continuation_service_owns_remaining_model_loop_continuation() {
 #[test]
 fn approved_tool_continuation_delegates_stub_tool_completion_to_assistant_service() {
     let runtime_source = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     let assistant_completion_service = app_source("app/services/model_assistant_completion.rs");
     let approved_tool_service = app_source("app/services/approved_tool_continuation.rs");
     let continuation_start = runtime_source
@@ -4281,9 +4285,18 @@ fn approved_tool_continuation_delegates_stub_tool_completion_to_assistant_servic
         "approved tool continuation service should delegate stub-tool completion through its runtime port"
     );
     assert!(
-        runtime_source.contains("ModelAssistantCompletionService::complete_final_assistant_model_turn")
-            && runtime_source.contains("FinalAssistantCompletionInput::stub_tool_completion"),
-        "approved tool continuation runtime port should use the assistant completion service and stub-tool input constructor"
+        !runtime_source.contains(
+            "ModelAssistantCompletionService::complete_final_assistant_model_turn"
+        ) && !runtime_source.contains("FinalAssistantCompletionInput::stub_tool_completion"),
+        "approved tool continuation compatibility facade must not own assistant completion service details"
+    );
+    assert!(
+        composition.contains("impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture")
+            && composition.contains(
+                "ModelAssistantCompletionService::complete_final_assistant_model_turn"
+            )
+            && composition.contains("FinalAssistantCompletionInput::stub_tool_completion"),
+        "RuntimeArchitecture approved tool continuation runtime port should use the assistant completion service and stub-tool input constructor"
     );
     assert!(
         !continuation_body.contains("persist_assistant_turn_and_complete_task"),
@@ -4299,6 +4312,7 @@ fn approved_tool_continuation_delegates_stub_tool_completion_to_assistant_servic
 #[test]
 fn approved_tool_continuation_delegates_model_loop_replay_preparation_to_service() {
     let runtime_source = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let approved_tool_service = app_source("app/services/approved_tool_continuation.rs");
     let continuation_start = runtime_source
@@ -4329,6 +4343,38 @@ fn approved_tool_continuation_delegates_model_loop_replay_preparation_to_service
         approved_tool_service.contains("ApprovedToolContinuationService::prepare_model_loop_replay"),
         "approved tool continuation service should delegate model-loop replay preparation through its replay helper"
     );
+    assert!(
+        !runtime_source
+            .contains("ApprovedToolContinuationRuntimePort\r\n    for SessionRuntimeAppService")
+            && !runtime_source
+                .contains("ApprovedToolContinuationRuntimePort\n    for SessionRuntimeAppService"),
+        "ApprovedToolContinuationRuntimePort must not be implemented by the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture"),
+        "RuntimeArchitecture must own the approved tool continuation runtime port adapter"
+    );
+    let port_impl_body = composition
+        .split("impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
+        .expect("approved tool continuation runtime port impl body");
+    for required in [
+        "prepare_approved_tool_continuation",
+        "execute_approved_tool_runtime_call",
+        "compact_executed_tool_outcome_for_replay",
+        "apply_recommended_tool_transition",
+        "ModelTurnLoopService::execute_model_turn_loop",
+        "ModelAssistantCompletionService::complete_final_assistant_model_turn",
+        "load_or_rebuild_session_prompt_context",
+        "build_replay_events_with_compacted_tool_outputs",
+        "emit_context_signal",
+    ] {
+        assert!(
+            port_impl_body.contains(required),
+            "approved tool continuation runtime port adapter must own side effect detail: {required}"
+        );
+    }
     for forbidden in [
         "load_or_rebuild_session_prompt_context",
         "list_memories_for_context",

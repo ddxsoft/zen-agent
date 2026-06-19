@@ -3,6 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use anyhow::anyhow;
 use async_trait::async_trait;
 use uuid::Uuid;
+use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
     AssistantTurnCompletedPayload, ChatCompletionRequest, ChatCompletionResult,
@@ -10,14 +11,15 @@ use zen_agent_domain::{
     ExecutableSourceLifecycleSnapshot, ExperienceRecord, FeishuChannelConfig, FollowUpTask,
     GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
     LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, ModelMessage, ModelToolCall,
-    NormalizedProviderError, PersonalBudgetLimit, ProviderErrorClassifiedPayload,
-    ProviderUsageRecordedPayload, ReactiveRetryAttemptRecordedPayload, RuntimeEventKind,
-    RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SessionId, SkillContextAttachedPayload, SkillVersionId,
-    StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState,
-    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord, WatchTrigger,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord,
+    MemoryRuntimeState, ModelMessage, ModelToolCall, NormalizedProviderError, PersonalBudgetLimit,
+    ProfileFact, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent,
+    ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
+    SkillContextAttachedPayload, SkillVersionId, StewardshipGoal, StewardshipGoalId,
+    TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
+    WatchTrigger,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -45,14 +47,19 @@ use crate::{
         },
         coordinator::RuntimeCoordinator,
         core_types::{
-            ApprovalResponseResolution, ApprovalResponseResolutionInput, ExecuteToolCallInput,
-            PromptContextSourceData, PromptContextSourceRequest, ProviderCostEstimate,
-            ProviderCostEstimateRequest, ProviderCostEstimator, RegisteredToolCallAppOutcome,
-            RegisteredToolExecutionOutcome, RuntimeTaskTransitionOutcome, TaskExecutionState,
+            ApprovalResponseResolution, ApprovalResponseResolutionInput,
+            ApprovedToolContinuationInput, ExecuteToolCallInput, PromptContextSourceData,
+            PromptContextSourceRequest, ProviderCostEstimate, ProviderCostEstimateRequest,
+            ProviderCostEstimator, RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
+            RegisteredToolExecutionResult, RuntimeTaskTransitionOutcome, TaskExecutionState,
             TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolExecutionAppOutcome,
             ToolTaskTransitionIntent,
         },
         services::{
+            approved_tool_continuation::{
+                ApprovedToolContinuationRuntimePort, ApprovedToolContinuationTaskOutcome,
+                ApprovedToolMemoryContext, ApprovedToolModelLoopReplay, ApprovedToolProfileContext,
+            },
             autonomy::{AutonomyService, AutonomyServiceDeps},
             channel::{
                 ChannelIngressWorkflowStep, ChannelService, ChannelServiceDeps,
@@ -86,7 +93,7 @@ use crate::{
                 LegacyModelToolCallsOutcome, ModelToolCallOutcomeService, ModelToolCallRuntimePort,
                 ModelToolCallsOutcomeInput,
             },
-            model_turn_loop::ModelTurnLoopRuntimePort,
+            model_turn_loop::{ModelTurnLoopInput, ModelTurnLoopRuntimePort, ModelTurnLoopService},
             prompt_context::{PromptContextService, PromptContextServiceDeps},
             prompt_execution::{PromptExecutionEngine, PromptExecutionEngineDeps},
             readiness::{ReadinessService, ReadinessServiceDeps},
@@ -147,6 +154,7 @@ use crate::{
                 apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
             },
             prompt_execution::PromptExecutionWorkflow,
+            replay::{load_or_rebuild_session_prompt_context, SessionPromptContext},
             skill_attachment::{SkillAttachmentPolicySource, SkillAttachmentResolution},
             submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
         },
@@ -3672,6 +3680,42 @@ impl RuntimeArchitecture {
         Ok(())
     }
 
+    async fn build_replay_events_with_compacted_tool_outputs(
+        &self,
+        replay_events: &[RuntimeEventRecord],
+    ) -> anyhow::Result<Vec<RuntimeEventRecord>> {
+        let mut effective_events = Vec::with_capacity(replay_events.len());
+        for event in replay_events {
+            if event.event_kind != RuntimeEventKind::ToolCallCompleted {
+                effective_events.push(event.clone());
+                continue;
+            }
+
+            let mut payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
+            let Some(projection) = self
+                .handles
+                .context_projections
+                .get_tool_output_projection(&payload.tool_call_id)
+                .await?
+            else {
+                effective_events.push(event.clone());
+                continue;
+            };
+
+            payload.output_json = projection.compacted_output_json;
+            effective_events.push(RuntimeEventRecord {
+                event_id: event.event_id.clone(),
+                session_id: event.session_id.clone(),
+                sequence_no: event.sequence_no,
+                event_kind: event.event_kind.clone(),
+                payload_json: serde_json::to_string(&payload)?,
+                recorded_at: event.recorded_at,
+            });
+        }
+
+        Ok(effective_events)
+    }
+
     fn prompt_pressure_input(&self, events: &[RuntimeEventRecord]) -> PromptPressureInput {
         let metadata = self.handles.chat_model.capability_metadata();
         let latest_usage = latest_provider_usage_payload(events);
@@ -3825,6 +3869,19 @@ fn derive_terminal_profile_key(
         Some("workspace.default.validation_commands".to_owned())
     } else {
         None
+    }
+}
+
+fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("sqlite") || lower.contains("database") || lower.contains("sql") {
+        MemoryFailureCategory::Store
+    } else if lower.contains("validation") || lower.contains("invalid") || lower.contains("must ") {
+        MemoryFailureCategory::Validation
+    } else if lower.contains("io") || lower.contains("path") || lower.contains("file") {
+        MemoryFailureCategory::Io
+    } else {
+        MemoryFailureCategory::Unknown
     }
 }
 
@@ -4427,6 +4484,216 @@ impl ModelTurnLoopRuntimePort for RuntimeArchitecture {
         )
         .await?;
         unreachable!("model loop exhaustion service always returns an error")
+    }
+}
+
+#[async_trait]
+impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
+    async fn prepare_approved_tool_continuation(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> anyhow::Result<crate::app::core_types::ApprovedToolContinuationPreparation> {
+        self.prepare_approved_tool_continuation(resolution).await
+    }
+
+    async fn load_approved_tool_session(
+        &self,
+        session_id: &SessionId,
+    ) -> anyhow::Result<SessionRecord> {
+        self.handles
+            .sessions
+            .get_session(session_id)
+            .await?
+            .ok_or_else(|| anyhow!("session not found"))
+    }
+
+    async fn execute_approved_tool_call(
+        &self,
+        input: ApprovedToolContinuationInput,
+    ) -> anyhow::Result<RegisteredToolExecutionOutcome> {
+        let mut outcome = match self.execute_approved_tool_runtime_call(input).await? {
+            RegisteredToolExecutionResult::Executed(outcome) => outcome,
+            RegisteredToolExecutionResult::Failed(failure) => {
+                return self.apply_model_tool_failure(failure).await;
+            }
+        };
+        self.apply_pending_model_tool_transitions(&mut outcome)
+            .await?;
+        Ok(outcome)
+    }
+
+    async fn compact_approved_tool_outcome_for_replay(
+        &self,
+        session: &SessionRecord,
+        outcome: &mut RegisteredToolExecutionOutcome,
+    ) -> anyhow::Result<()> {
+        self.compact_executed_tool_outcome_for_replay(session, outcome)
+            .await
+    }
+
+    async fn apply_approved_tool_transition(
+        &self,
+        session_id: &SessionId,
+        outcome: &mut RegisteredToolExecutionOutcome,
+    ) -> anyhow::Result<()> {
+        self.apply_recommended_tool_transition_for_model(session_id, outcome)
+            .await
+    }
+
+    async fn list_approved_tool_task_events(
+        &self,
+        task: &TaskRecord,
+    ) -> anyhow::Result<Vec<TaskEventRecord>> {
+        self.list_task_event_records(&task.task_id).await
+    }
+
+    async fn continue_approved_tool_model_loop(
+        &self,
+        replay: ApprovedToolModelLoopReplay,
+        next_sequence_no: i64,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) -> anyhow::Result<TaskRecord> {
+        let continued = ModelTurnLoopService::execute_model_turn_loop(
+            self,
+            ModelTurnLoopInput {
+                session: replay.session,
+                executing_task: replay.executing_task,
+                messages: replay.messages,
+                next_sequence_no,
+                prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
+                initial_completion: None,
+            },
+            task_events,
+        )
+        .await?;
+        let continued_task_id = TaskId(
+            Uuid::parse_str(&continued.task_id)
+                .map_err(|error| anyhow!("invalid continued task id: {error}"))?,
+        );
+        self.get_task_record(&continued_task_id)
+            .await?
+            .ok_or_else(|| anyhow!("continued task not found"))
+    }
+
+    async fn complete_stub_tool_result(
+        &self,
+        session: SessionRecord,
+        outcome: RegisteredToolExecutionOutcome,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) -> anyhow::Result<ApprovedToolContinuationTaskOutcome> {
+        let mut next_sequence_no = outcome.next_sequence_no;
+        let completed = ModelAssistantCompletionService::complete_final_assistant_model_turn(
+            self,
+            FinalAssistantCompletionInput::stub_tool_completion(
+                session,
+                outcome.task,
+                format!("stub-tool: {}", outcome.tool_result_message.content),
+            ),
+            task_events,
+            &mut next_sequence_no,
+        )
+        .await?;
+        Ok(ApprovedToolContinuationTaskOutcome {
+            task_id: completed.task_id,
+            task_lifecycle_state: completed.task_lifecycle_state,
+        })
+    }
+
+    async fn load_approved_tool_prompt_context(
+        &self,
+        session: &SessionRecord,
+    ) -> anyhow::Result<SessionPromptContext> {
+        load_or_rebuild_session_prompt_context(
+            &session.session_id,
+            &session.workspace_id,
+            &*self.handles.runtime_events,
+            &*self.handles.context_projections,
+            &ContextCompressionPolicy::for_p4_m2(),
+        )
+        .await
+    }
+
+    async fn load_approved_tool_memory_context(
+        &self,
+        session: &SessionRecord,
+    ) -> ApprovedToolMemoryContext {
+        match self
+            .handles
+            .memories
+            .list_memories_for_context(&session.workspace_id, Some(&session.session_id))
+            .await
+        {
+            Ok(memories) if memories.is_empty() => ApprovedToolMemoryContext {
+                memories,
+                recall_state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+                recall_error: None,
+                recall_note: "no_memory_blocks".to_owned(),
+            },
+            Ok(memories) => ApprovedToolMemoryContext {
+                memories,
+                recall_state: MemoryRuntimeState::Ok.as_note_str().to_owned(),
+                recall_error: None,
+                recall_note: "used".to_owned(),
+            },
+            Err(error) => ApprovedToolMemoryContext {
+                memories: Vec::<MemoryRecord>::new(),
+                recall_state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
+                recall_error: Some(classify_memory_error_category(&error.to_string())),
+                recall_note: "fallback_without_memory".to_owned(),
+            },
+        }
+    }
+
+    async fn load_approved_tool_profile_context(
+        &self,
+        session: &SessionRecord,
+    ) -> ApprovedToolProfileContext {
+        match self
+            .handles
+            .profiles
+            .list_active_profile_facts_for_context(&session.workspace_id, 16)
+            .await
+        {
+            Ok(profile_facts) if profile_facts.is_empty() => ApprovedToolProfileContext {
+                profile_facts,
+                context_state: "skipped".to_owned(),
+                context_note: "no_profile_facts".to_owned(),
+            },
+            Ok(profile_facts) => ApprovedToolProfileContext {
+                profile_facts,
+                context_state: "ok".to_owned(),
+                context_note: "used".to_owned(),
+            },
+            Err(_) => ApprovedToolProfileContext {
+                profile_facts: Vec::<ProfileFact>::new(),
+                context_state: "degraded".to_owned(),
+                context_note: "fallback_without_profile".to_owned(),
+            },
+        }
+    }
+
+    async fn build_approved_tool_replay_events(
+        &self,
+        prompt_context: &SessionPromptContext,
+    ) -> anyhow::Result<Vec<RuntimeEventRecord>> {
+        self.build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
+            .await
+    }
+
+    async fn emit_approved_tool_context_signal(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+        trace: &PromptAssemblyTrace,
+    ) -> anyhow::Result<()> {
+        self.emit_context_signal(
+            &session.session_id,
+            next_sequence_no,
+            &executing_task.task_id,
+            trace,
+        )
+        .await
     }
 }
 

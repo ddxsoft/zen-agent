@@ -53,7 +53,7 @@ pub struct SessionRuntimeAppService<
     pub(crate) tool_call_store: TC,
     pub(crate) approval_request_store: AR,
     pub(crate) background_job_store: PhantomData<BJ>,
-    pub(crate) memory_store: N,
+    pub(crate) memory_store: PhantomData<N>,
     pub(crate) context_projection_store: P,
     #[allow(dead_code)]
     pub(crate) tool_registry: R,
@@ -202,7 +202,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             tool_call_store,
             approval_request_store,
             background_job_store: PhantomData,
-            memory_store,
+            memory_store: PhantomData,
             context_projection_store,
             tool_registry,
             tool_executor,
@@ -453,19 +453,3 @@ include!("session_runtime_adapter_impls.rs");
 include!("session_runtime_helpers.rs");
 
 include!("session_runtime_hot_path.rs");
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use zen_agent_domain::MemoryFailureCategory;
-
-    #[test]
-    fn classifies_memory_validation_errors() {
-        assert_eq!(
-            classify_memory_error_category(
-                "SESSION memory must carry both workspace_id and session_id"
-            ),
-            MemoryFailureCategory::Validation
-        );
-    }
-}

@@ -160,19 +160,6 @@ fn build_recovery_note(
     note
 }
 
-fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
-    let lower = message.to_ascii_lowercase();
-    if lower.contains("sqlite") || lower.contains("database") || lower.contains("sql") {
-        MemoryFailureCategory::Store
-    } else if lower.contains("validation") || lower.contains("invalid") || lower.contains("must ") {
-        MemoryFailureCategory::Validation
-    } else if lower.contains("io") || lower.contains("path") || lower.contains("file") {
-        MemoryFailureCategory::Io
-    } else {
-        MemoryFailureCategory::Unknown
-    }
-}
-
 fn latest_provider_error_payload(
     events: &[RuntimeEventRecord],
 ) -> Option<ProviderErrorClassifiedPayload> {
