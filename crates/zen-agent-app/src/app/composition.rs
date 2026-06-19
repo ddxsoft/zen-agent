@@ -10,12 +10,14 @@ use zen_agent_domain::{
     ExecutableSourceLifecycleSnapshot, ExperienceRecord, FeishuChannelConfig, FollowUpTask,
     GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
     LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, ModelMessage, NormalizedProviderError,
-    PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
-    ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent,
-    ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
-    SkillContextAttachedPayload, SkillVersionId, StewardshipGoal, StewardshipGoalId,
-    TaskEventRecord, TaskId, TaskLifecycleState, WatchTrigger,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, ModelMessage, ModelToolCall,
+    NormalizedProviderError, PersonalBudgetLimit, ProviderErrorClassifiedPayload,
+    ProviderUsageRecordedPayload, ReactiveRetryAttemptRecordedPayload, RuntimeEventKind,
+    RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SessionId, SkillContextAttachedPayload, SkillVersionId,
+    StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState,
+    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputContextProjectionRecord, WatchTrigger,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -30,7 +32,8 @@ use zen_agent_ports::{
     RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
     SessionStorePort, SkillCandidateStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
     StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
-    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
+    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort,
+    ToolSpecQuery,
 };
 
 use crate::{
@@ -42,10 +45,12 @@ use crate::{
         },
         coordinator::RuntimeCoordinator,
         core_types::{
-            ApprovalResponseResolution, ApprovalResponseResolutionInput, PromptContextSourceData,
-            PromptContextSourceRequest, ProviderCostEstimate, ProviderCostEstimateRequest,
-            ProviderCostEstimator, RuntimeTaskTransitionOutcome, TaskExecutionState,
-            TaskTransitionRecommendation, ToolExecutionAppOutcome, ToolTaskTransitionIntent,
+            ApprovalResponseResolution, ApprovalResponseResolutionInput, ExecuteToolCallInput,
+            PromptContextSourceData, PromptContextSourceRequest, ProviderCostEstimate,
+            ProviderCostEstimateRequest, ProviderCostEstimator, RegisteredToolCallAppOutcome,
+            RegisteredToolExecutionOutcome, RuntimeTaskTransitionOutcome, TaskExecutionState,
+            TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolExecutionAppOutcome,
+            ToolTaskTransitionIntent,
         },
         services::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
@@ -65,6 +70,7 @@ use crate::{
             model_completion_retry::ModelCompletionRetryRuntimePort,
             model_loop_context::ModelLoopContextRuntimePort,
             model_loop_control::ModelLoopControlRuntimePort,
+            model_tool_call::ModelToolCallRuntimePort,
             prompt_context::{PromptContextService, PromptContextServiceDeps},
             prompt_execution::{PromptExecutionEngine, PromptExecutionEngineDeps},
             readiness::{ReadinessService, ReadinessServiceDeps},
@@ -3458,6 +3464,198 @@ impl RuntimeArchitecture {
         Ok(())
     }
 
+    async fn apply_model_tool_transition_intent(
+        &self,
+        intent: ToolTaskTransitionIntent,
+    ) -> anyhow::Result<TaskRecord> {
+        let task = self.apply_tool_transition_intent(intent).await?.task;
+        if is_terminal_task_state(&task.lifecycle_state) {
+            self.fire_task_outcome_watch_triggers(
+                &task.task_id,
+                &task.lifecycle_state,
+                time::OffsetDateTime::now_utc(),
+            )
+            .await?;
+            let _ = self.project_terminal_experience_for_task(&task).await;
+        }
+        Ok(task)
+    }
+
+    async fn apply_pending_model_tool_transitions(
+        &self,
+        outcome: &mut RegisteredToolExecutionOutcome,
+    ) -> anyhow::Result<()> {
+        let transitions = std::mem::take(&mut outcome.pending_task_transitions);
+        for intent in transitions {
+            outcome.task = self.apply_model_tool_transition_intent(intent).await?;
+        }
+        Ok(())
+    }
+
+    async fn apply_recommended_tool_transition_for_model(
+        &self,
+        session_id: &SessionId,
+        outcome: &mut RegisteredToolExecutionOutcome,
+    ) -> anyhow::Result<()> {
+        let Some(recommendation) = outcome.recommended_task_transition.take() else {
+            return Ok(());
+        };
+        let transition = self
+            .apply_recommended_task_transition(
+                session_id,
+                outcome.task.clone(),
+                recommendation,
+                outcome.next_sequence_no,
+            )
+            .await?;
+        outcome.task = transition.task;
+        outcome.next_sequence_no = transition.next_sequence_no;
+        Ok(())
+    }
+
+    async fn apply_model_tool_failure<T>(
+        &self,
+        failure: crate::app::core_types::ToolCallFailureOutcome,
+    ) -> anyhow::Result<T> {
+        for intent in failure.pending_task_transitions {
+            self.apply_model_tool_transition_intent(intent).await?;
+        }
+        Err(anyhow!(failure.message))
+    }
+
+    async fn compact_tool_output_for_replay(
+        &self,
+        session: &SessionRecord,
+        task_id: &TaskId,
+        tool_call: &ToolCallRecord,
+        original_output_json: &str,
+    ) -> anyhow::Result<String> {
+        let request = ToolOutputCompactionRequest {
+            workspace_id: session.workspace_id.clone(),
+            session_id: session.session_id.0.to_string(),
+            task_id: task_id.0.to_string(),
+            tool_call_id: tool_call.tool_call_id.0.to_string(),
+            tool_name: tool_call.tool_name.clone(),
+            original_output_json: original_output_json.to_owned(),
+        };
+
+        match self
+            .handles
+            .tool_output_compactor
+            .compact_tool_output(request)
+            .await
+        {
+            Ok(compacted) => {
+                let projection = ToolOutputContextProjectionRecord::new(
+                    session.session_id.clone(),
+                    task_id.0.to_string(),
+                    tool_call.tool_call_id.0.to_string(),
+                    tool_call.tool_name.clone(),
+                    original_output_json.to_owned(),
+                    compacted.compacted_output_json.clone(),
+                    compacted.evidence,
+                )?;
+                self.handles
+                    .context_projections
+                    .insert_tool_output_projection(projection)
+                    .await?;
+                let source_goal_id = self
+                    .active_goal_for_session(&session.session_id)
+                    .await?
+                    .map(|goal| goal.goal_id.0.to_string());
+                let _ = self
+                    .ingest_memory_evidence_from_source(
+                        &session.workspace_id,
+                        &compacted.compacted_output_json,
+                        MemoryEvidenceSourceKind::ToolOutputProjection,
+                        format!("tool-output:{}", tool_call.tool_call_id.0),
+                        Some(session.session_id.clone()),
+                        Some(task_id.clone()),
+                        source_goal_id,
+                        Some(tool_call.tool_call_id.0.to_string()),
+                        None,
+                        None,
+                        80,
+                    )
+                    .await;
+                Ok(compacted.compacted_output_json)
+            }
+            Err(error) => {
+                let evidence = ToolOutputCompactionEvidence::new(
+                    tool_call.tool_call_id.0.to_string(),
+                    tool_call.tool_name.clone(),
+                    ToolOutputCompactionRule::None,
+                    original_output_json.len(),
+                    original_output_json.len(),
+                    Some(format!("compaction_failed: {error}")),
+                )?;
+                let projection = ToolOutputContextProjectionRecord::new(
+                    session.session_id.clone(),
+                    task_id.0.to_string(),
+                    tool_call.tool_call_id.0.to_string(),
+                    tool_call.tool_name.clone(),
+                    original_output_json.to_owned(),
+                    original_output_json.to_owned(),
+                    evidence,
+                )?;
+                self.handles
+                    .context_projections
+                    .insert_tool_output_projection(projection)
+                    .await?;
+                let source_goal_id = self
+                    .active_goal_for_session(&session.session_id)
+                    .await?
+                    .map(|goal| goal.goal_id.0.to_string());
+                let _ = self
+                    .ingest_memory_evidence_from_source(
+                        &session.workspace_id,
+                        original_output_json,
+                        MemoryEvidenceSourceKind::ToolOutputProjection,
+                        format!("tool-output:{}", tool_call.tool_call_id.0),
+                        Some(session.session_id.clone()),
+                        Some(task_id.clone()),
+                        source_goal_id,
+                        Some(tool_call.tool_call_id.0.to_string()),
+                        None,
+                        None,
+                        40,
+                    )
+                    .await;
+                Ok(original_output_json.to_owned())
+            }
+        }
+    }
+
+    async fn compact_executed_tool_outcome_for_replay(
+        &self,
+        session: &SessionRecord,
+        outcome: &mut RegisteredToolExecutionOutcome,
+    ) -> anyhow::Result<()> {
+        let tool_call = self
+            .handles
+            .tool_calls
+            .list_task_tool_calls(&outcome.task.task_id)
+            .await?
+            .into_iter()
+            .rev()
+            .find(|tool_call| tool_call.output_json.is_some())
+            .ok_or_else(|| anyhow!("executed tool call not found"))?;
+        let original_output_json = tool_call
+            .output_json
+            .clone()
+            .unwrap_or_else(|| outcome.tool_result_message.content.clone());
+        let compacted_output_json = self
+            .compact_tool_output_for_replay(
+                session,
+                &outcome.task.task_id,
+                &tool_call,
+                &original_output_json,
+            )
+            .await?;
+        outcome.tool_result_message.content = compacted_output_json;
+        Ok(())
+    }
+
     fn prompt_pressure_input(&self, events: &[RuntimeEventRecord]) -> PromptPressureInput {
         let metadata = self.handles.chat_model.capability_metadata();
         let latest_usage = latest_provider_usage_payload(events);
@@ -4011,6 +4209,87 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
             runtime_event_count: (*next_sequence_no - 1) as usize,
             last_event_type: RuntimeEventKind::TaskStateChanged.as_str().to_owned(),
         })
+    }
+}
+
+#[async_trait]
+impl ModelToolCallRuntimePort for RuntimeArchitecture {
+    async fn fail_model_tool_calls_task(
+        &self,
+        executing_task: TaskRecord,
+        reason: &'static str,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) {
+        let _ = self
+            .transition_task_record_with_runtime_effects(
+                executing_task,
+                TaskLifecycleState::Failed,
+                reason,
+                task_events,
+            )
+            .await;
+    }
+
+    async fn record_model_tool_calls_completed(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(
+            &session.session_id,
+            next_sequence_no,
+            RuntimeEventKind::ModelCallCompleted,
+            serde_json::to_string(&PromptExecutionWorkflow::model_call_completed_payload(
+                executing_task.task_id.0.to_string(),
+                "TOOL_CALLS",
+                0,
+            ))?,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn execute_model_requested_tool_call(
+        &self,
+        session: SessionRecord,
+        executing_task: TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+        tool_call: ModelToolCall,
+        next_sequence_no: i64,
+    ) -> anyhow::Result<RegisteredToolCallAppOutcome> {
+        let mut outcome = match self
+            .execute_tool_runtime_call(ExecuteToolCallInput {
+                session: session.clone(),
+                task: executing_task,
+                tool_call,
+                sequence_start: next_sequence_no,
+                completion_mode: "model_turn_loop".to_owned(),
+            })
+            .await?
+        {
+            ToolCallExecutionOutcome::Completed(outcome) => outcome,
+            ToolCallExecutionOutcome::Failed(failure) => {
+                return self.apply_model_tool_failure(failure).await;
+            }
+        };
+        if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {
+            self.apply_pending_model_tool_transitions(executed).await?;
+            self.compact_executed_tool_outcome_for_replay(&session, executed)
+                .await?;
+            self.apply_recommended_tool_transition_for_model(&session.session_id, executed)
+                .await?;
+        }
+        match &outcome {
+            RegisteredToolCallAppOutcome::Executed(executed) => {
+                *task_events = self.list_task_event_records(&executed.task.task_id).await?;
+            }
+            RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
+                let task_id = TaskId(Uuid::parse_str(&approval.task_id)?);
+                *task_events = self.list_task_event_records(&task_id).await?;
+            }
+        }
+        Ok(outcome)
     }
 }
 

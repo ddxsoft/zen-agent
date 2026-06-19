@@ -1220,18 +1220,22 @@ fn session_runtime_channel_ingress_session_lookup_uses_runtime_architecture() {
 #[test]
 fn session_runtime_model_tool_call_refreshes_task_events_through_runtime_architecture() {
     let runtime = runtime_impl_source();
-    let body = runtime
+    let composition = app_source("app/composition.rs");
+    assert!(
+        !runtime.contains("async fn execute_model_requested_tool_call("),
+        "SessionRuntimeAppService must not keep the model requested tool-call helper after RuntimeArchitecture owns the port"
+    );
+    let body = composition
         .split("async fn execute_model_requested_tool_call(")
         .nth(1)
-        .and_then(|tail| tail.split("pub async fn remember_workspace_memory").next())
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("execute model requested tool call body");
 
     assert!(
-        body.contains("runtime_architecture")
-            && body.contains("list_task_event_records")
+        body.contains("list_task_event_records")
             && body.contains("executed.task.task_id")
             && body.contains("task_id"),
-        "execute_model_requested_tool_call should refresh raw task events through RuntimeArchitecture"
+        "RuntimeArchitecture model tool-call port should refresh raw task events through architecture task APIs"
     );
     assert!(
         !body.contains("task_event_store"),
@@ -1803,13 +1807,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model completion retry runtime port adapter body");
-    let tool_calls_runtime_port_body = runtime
-        .split("ModelToolCallRuntimePort")
+    let tool_calls_runtime_port_body = composition
+        .split("impl ModelToolCallRuntimePort for RuntimeArchitecture")
         .nth(1)
-        .and_then(|tail| {
-            tail.split("#[async_trait(?Send)]\r\nimpl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> PromptSubmitExecutor")
-                .next()
-        })
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("tool calls runtime port adapter body");
     assert!(
         completion_retry_runtime_port_body
@@ -3601,6 +3602,7 @@ fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
 #[test]
 fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
     let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let model_tool_call_service = app_source("app/services/model_tool_call.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -3741,21 +3743,37 @@ fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
         "model tool-call fail-fast decisions should be represented as a narrow DTO"
     );
 
-    let port_impl_body = runtime
-        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> ModelToolCallRuntimePort")
+    assert!(
+        !runtime.contains("ModelToolCallRuntimePort\r\n    for SessionRuntimeAppService")
+            && !runtime.contains("ModelToolCallRuntimePort\n    for SessionRuntimeAppService"),
+        "ModelToolCallRuntimePort must not be implemented by the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl ModelToolCallRuntimePort for RuntimeArchitecture"),
+        "RuntimeArchitecture must own the model tool-call runtime port adapter"
+    );
+    let port_impl_body = composition
+        .split("impl ModelToolCallRuntimePort for RuntimeArchitecture")
         .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model tool-call runtime port impl body");
     for required in [
         "RuntimeEventKind::ModelCallCompleted",
         "PromptExecutionWorkflow::model_call_completed_payload",
-        "execute_model_requested_tool_call",
-        "transition_task",
+        "execute_tool_runtime_call",
+        "compact_executed_tool_outcome_for_replay",
+        "apply_recommended_tool_transition",
+        "transition_task_record",
     ] {
         assert!(
             port_impl_body.contains(required),
             "runtime port adapter must own runtime side effect detail: {required}"
         );
     }
+    assert!(
+        composition.contains("async fn apply_model_tool_transition_intent"),
+        "RuntimeArchitecture must own model tool-call transition intent side effects"
+    );
     for forbidden in [
         "prompt_mode == PromptExecutionMode::DraftOnlyNoTools",
         "tool_calls.is_empty()",

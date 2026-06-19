@@ -124,8 +124,7 @@ use crate::{
         ModelLoopControlService, ModelLoopExhaustedInput,
     },
     app::services::model_tool_call::{
-        LegacyModelToolCallsOutcome, ModelToolCallOutcomeService, ModelToolCallRuntimePort,
-        ModelToolCallsOutcomeInput,
+        LegacyModelToolCallsOutcome, ModelToolCallOutcomeService, ModelToolCallsOutcomeInput,
     },
     app::services::model_turn_loop::{
         ModelTurnLoopInitialCompletion, ModelTurnLoopInput, ModelTurnLoopRuntimePort,

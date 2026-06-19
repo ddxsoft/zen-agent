@@ -2188,7 +2188,7 @@ where
         next_sequence_no: &mut i64,
     ) -> Result<LegacyModelToolCallsOutcome> {
         ModelToolCallOutcomeService::handle_model_tool_calls_outcome(
-            self,
+            self.runtime_architecture_ref(),
             input,
             task_events,
             messages,
@@ -2376,52 +2376,6 @@ where
             .await?;
         }
         Ok(updated)
-    }
-
-    async fn execute_model_requested_tool_call(
-        &self,
-        session: SessionRecord,
-        executing_task: TaskRecord,
-        task_events: &mut Vec<TaskEventRecord>,
-        tool_call: ModelToolCall,
-        sequence_start: i64,
-    ) -> Result<RegisteredToolCallAppOutcome> {
-        let mut outcome = self
-            .runtime_architecture
-            .execute_tool_call(
-                self,
-                ExecuteToolCallInput {
-                    session: session.clone(),
-                    task: executing_task,
-                    tool_call,
-                    sequence_start,
-                    completion_mode: "model_turn_loop".to_owned(),
-                },
-            )
-            .await?;
-        if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {
-            self.compact_executed_tool_outcome_for_replay(&session, executed)
-                .await?;
-            self.runtime_architecture
-                .apply_recommended_tool_transition(self, &session.session_id, executed)
-                .await?;
-        }
-        match &outcome {
-            RegisteredToolCallAppOutcome::Executed(executed) => {
-                *task_events = self
-                    .runtime_architecture
-                    .list_task_event_records(&executed.task.task_id)
-                    .await?;
-            }
-            RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
-                let task_id = TaskId(Uuid::parse_str(&approval.task_id)?);
-                *task_events = self
-                    .runtime_architecture
-                    .list_task_event_records(&task_id)
-                    .await?;
-            }
-        }
-        Ok(outcome)
     }
 
     pub async fn remember_workspace_memory(
