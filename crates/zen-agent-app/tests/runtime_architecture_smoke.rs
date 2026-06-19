@@ -366,6 +366,28 @@ fn channel_app_service_uses_runtime_architecture_boundary() {
                 .contains("impl ChannelIngressPromptSubmitRunner for RuntimeArchitecture"),
         "RuntimeArchitecture must adapt channel runtime and prompt-submit handoff from app/boundaries/channel.rs"
     );
+    let prompt_submit_boundary_impl = channel_boundary
+        .split("impl ChannelIngressPromptSubmitRunner for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| tail.split("\n}").next())
+        .expect("ChannelIngressPromptSubmitRunner RuntimeArchitecture impl body");
+    assert!(
+        prompt_submit_boundary_impl.contains("channel_service()")
+            && prompt_submit_boundary_impl
+                .contains("execute_channel_ingress_prompt_submit(self, prepared)"),
+        "ChannelIngressPromptSubmitRunner boundary impl must be a thin delegate to the channel owner service"
+    );
+    for forbidden in [
+        "resolve_skill_attachments",
+        "execute_prepared_submit_for_session",
+        "fire_channel_message_watch_triggers",
+        "ChannelIngressResult {",
+    ] {
+        assert!(
+            !prompt_submit_boundary_impl.contains(forbidden),
+            "ChannelIngressPromptSubmitRunner boundary impl must not own prompt-submit workflow body token {forbidden}"
+        );
+    }
 }
 
 #[test]
@@ -503,7 +525,7 @@ fn composition_root_does_not_own_long_runtime_workflows_after_m4() {
     let composition = app_source("app/composition.rs");
     let line_count = composition.lines().count();
     assert!(
-        line_count <= 6900,
+        line_count <= 6650,
         "app/composition.rs must stay a composition root during M4; got {line_count} lines"
     );
 

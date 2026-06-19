@@ -707,6 +707,10 @@ impl RuntimeArchitecture {
         self.services.autonomy.as_ref()
     }
 
+    pub(crate) fn channel_service(&self) -> &ChannelService {
+        self.services.channel.as_ref()
+    }
+
     pub(crate) fn service_names(&self) -> Vec<&'static str> {
         self.coordinator.service_names()
     }

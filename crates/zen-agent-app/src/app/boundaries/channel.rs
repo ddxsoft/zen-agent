@@ -5,9 +5,10 @@ use zen_agent_ports::{FeishuCallbackVerifierPort, FeishuOutboundTransportPort};
 use crate::{
     app::{
         composition::RuntimeArchitecture,
-        core_types::{PreparedSubmitForSessionInput, PromptExecutionMode},
+        core_types::PreparedSubmitForSessionInput,
         services::channel::{
-            ChannelIngressPromptSubmit, ChannelIngressWorkflowStep, ChannelTransportPollWorkflow,
+            ChannelIngressPromptSubmit, ChannelIngressPromptSubmitExecutionPort,
+            ChannelIngressWorkflowStep, ChannelTransportPollWorkflow,
             FeishuCallbackIngressWorkflowStep,
         },
     },
@@ -22,6 +23,7 @@ use crate::{
             QueuedChannelDeliverySnapshot,
         },
     },
+    session::{api::SubmitPromptResult, workflow::skill_attachment::SkillAttachmentResolution},
 };
 
 #[async_trait]
@@ -218,45 +220,49 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
 }
 
 #[async_trait]
+impl ChannelIngressPromptSubmitExecutionPort for RuntimeArchitecture {
+    async fn resolve_channel_ingress_skill_attachments(
+        &self,
+        workspace_id: &str,
+        skill_names: &[String],
+    ) -> anyhow::Result<SkillAttachmentResolution> {
+        self.resolve_skill_attachments(workspace_id, skill_names)
+            .await
+    }
+
+    async fn execute_channel_ingress_prepared_submit(
+        &self,
+        input: PreparedSubmitForSessionInput,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        RuntimeArchitecture::execute_prepared_submit_for_session(self, self, input).await
+    }
+
+    async fn fire_channel_ingress_watch_triggers(
+        &self,
+        channel_adapter_id: &str,
+        external_thread_id: &str,
+        external_message_id: &str,
+        now: time::OffsetDateTime,
+    ) -> anyhow::Result<()> {
+        self.fire_channel_message_watch_triggers(
+            channel_adapter_id,
+            external_thread_id,
+            external_message_id,
+            now,
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
 impl ChannelIngressPromptSubmitRunner for RuntimeArchitecture {
     async fn execute_channel_ingress_prompt_submit(
         &self,
         prepared: ChannelIngressPromptSubmit,
     ) -> anyhow::Result<ChannelIngressResult> {
-        let skill_resolution = self
-            .resolve_skill_attachments(&prepared.session.workspace_id, &prepared.skill_names)
-            .await?;
-        let result = RuntimeArchitecture::execute_prepared_submit_for_session(
-            self,
-            self,
-            PreparedSubmitForSessionInput {
-                session: prepared.session,
-                prompt_text: prepared.prompt_text,
-                skill_resolution,
-                gateway_ingress: Some(prepared.gateway_ingress),
-                channel_evidence: Some(prepared.channel_evidence),
-                prompt_mode: PromptExecutionMode::Normal,
-            },
-        )
-        .await?;
-        self.fire_channel_message_watch_triggers(
-            &prepared.trigger_adapter_id,
-            &prepared.trigger_external_thread_id,
-            &prepared.trigger_external_message_id,
-            time::OffsetDateTime::now_utc(),
-        )
-        .await?;
-
-        Ok(ChannelIngressResult {
-            session_id: result.session_id,
-            task_id: result.task_id,
-            task_lifecycle_state: result.task_lifecycle_state,
-            created_session: false,
-            duplicate_ingress: false,
-            binding_state: "ACTIVE".to_owned(),
-            binding_decision_id: prepared.binding_decision_id,
-            ingress_diagnostic_id: Some(prepared.ingress_diagnostic_id),
-            duplicate_reason: None,
-        })
+        self.channel_service()
+            .execute_channel_ingress_prompt_submit(self, prepared)
+            .await
     }
 }

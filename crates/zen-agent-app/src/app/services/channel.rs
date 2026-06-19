@@ -25,7 +25,10 @@ use crate::{
             AggregatedChannelDiagnosticsInput, ChannelDiagnosticsReader, ChannelSessionResolver,
             ChannelTaskReader, SessionChannelDiagnosticsInput, StewardshipChannelReader,
         },
-        core_types::{ChannelPromptEvidenceInput, GatewayIngressContext},
+        core_types::{
+            ChannelPromptEvidenceInput, GatewayIngressContext, PreparedSubmitForSessionInput,
+            PromptExecutionMode,
+        },
     },
     channel::{
         api::{
@@ -44,6 +47,7 @@ use crate::{
             feishu_transport_check as feishu_transport_check_workflow,
         },
     },
+    session::{api::SubmitPromptResult, workflow::skill_attachment::SkillAttachmentResolution},
     shared::{
         hashes::compute_channel_payload_hash,
         time::{format_optional_timestamp, format_rfc3339, parse_optional_rfc3339},
@@ -90,6 +94,28 @@ pub(crate) struct ChannelIngressPromptSubmit {
     pub ingress_diagnostic_id: String,
 }
 
+#[async_trait]
+pub(crate) trait ChannelIngressPromptSubmitExecutionPort: Send + Sync {
+    async fn resolve_channel_ingress_skill_attachments(
+        &self,
+        workspace_id: &str,
+        skill_names: &[String],
+    ) -> Result<SkillAttachmentResolution>;
+
+    async fn execute_channel_ingress_prepared_submit(
+        &self,
+        input: PreparedSubmitForSessionInput,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn fire_channel_ingress_watch_triggers(
+        &self,
+        channel_adapter_id: &str,
+        external_thread_id: &str,
+        external_message_id: &str,
+        now: OffsetDateTime,
+    ) -> Result<()>;
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum ChannelIngressWorkflowStep {
     Complete(ChannelIngressResult),
@@ -126,6 +152,52 @@ impl ChannelService {
             &self.deps.tasks,
         );
         4
+    }
+
+    pub(crate) async fn execute_channel_ingress_prompt_submit<E>(
+        &self,
+        executor: &E,
+        prepared: ChannelIngressPromptSubmit,
+    ) -> Result<ChannelIngressResult>
+    where
+        E: ChannelIngressPromptSubmitExecutionPort + ?Sized,
+    {
+        let skill_resolution = executor
+            .resolve_channel_ingress_skill_attachments(
+                &prepared.session.workspace_id,
+                &prepared.skill_names,
+            )
+            .await?;
+        let result = executor
+            .execute_channel_ingress_prepared_submit(PreparedSubmitForSessionInput {
+                session: prepared.session,
+                prompt_text: prepared.prompt_text,
+                skill_resolution,
+                gateway_ingress: Some(prepared.gateway_ingress),
+                channel_evidence: Some(prepared.channel_evidence),
+                prompt_mode: PromptExecutionMode::Normal,
+            })
+            .await?;
+        executor
+            .fire_channel_ingress_watch_triggers(
+                &prepared.trigger_adapter_id,
+                &prepared.trigger_external_thread_id,
+                &prepared.trigger_external_message_id,
+                OffsetDateTime::now_utc(),
+            )
+            .await?;
+
+        Ok(ChannelIngressResult {
+            session_id: result.session_id,
+            task_id: result.task_id,
+            task_lifecycle_state: result.task_lifecycle_state,
+            created_session: false,
+            duplicate_ingress: false,
+            binding_state: "ACTIVE".to_owned(),
+            binding_decision_id: prepared.binding_decision_id,
+            ingress_diagnostic_id: Some(prepared.ingress_diagnostic_id),
+            duplicate_reason: None,
+        })
     }
 
     pub(crate) async fn ensure_builtin_channel_seeds(&self) -> Result<Vec<ChannelSnapshot>> {
