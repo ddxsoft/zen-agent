@@ -2168,7 +2168,7 @@ where
         assistant_text: String,
     ) -> Result<SubmitPromptResult> {
         ModelAssistantCompletionService::complete_final_assistant_model_turn(
-            self,
+            self.runtime_architecture_ref(),
             FinalAssistantCompletionInput::model_assistant(
                 session.clone(),
                 executing_task,

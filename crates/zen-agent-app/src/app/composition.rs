@@ -5,15 +5,17 @@ use async_trait::async_trait;
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer,
-    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, FeishuChannelConfig,
-    FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
-    LlmCompactionBreakerPolicy, LlmCompactionPolicy, McpServerCheckEvidence,
-    McpServerOperatorSnapshot, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
-    ModelMessage, NormalizedProviderError, PersonalBudgetLimit, ProviderUsageRecordedPayload,
+    AssistantTurnCompletedPayload, ChatCompletionRequest, ChatCompletionResult,
+    CompactionCheckpointRecord, CompressionLayer, ExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleSnapshot, ExperienceRecord, FeishuChannelConfig, FollowUpTask,
+    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
+    LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, ModelMessage, NormalizedProviderError,
+    PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
     ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent,
     ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
-    StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, WatchTrigger,
+    SkillContextAttachedPayload, SkillVersionId, StewardshipGoal, StewardshipGoalId,
+    TaskEventRecord, TaskId, TaskLifecycleState, WatchTrigger,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -43,7 +45,7 @@ use crate::{
             ApprovalResponseResolution, ApprovalResponseResolutionInput, PromptContextSourceData,
             PromptContextSourceRequest, ProviderCostEstimate, ProviderCostEstimateRequest,
             ProviderCostEstimator, RuntimeTaskTransitionOutcome, TaskExecutionState,
-            TaskTransitionRecommendation, ToolTaskTransitionIntent,
+            TaskTransitionRecommendation, ToolExecutionAppOutcome, ToolTaskTransitionIntent,
         },
         services::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
@@ -55,6 +57,7 @@ use crate::{
             extensions::{ExtensionService, ExtensionServiceDeps},
             learning::{LearningService, LearningServiceDeps},
             memory::{MemoryService, MemoryServiceDeps},
+            model_assistant_completion::ModelAssistantCompletionRuntimePort,
             model_call_start::ModelCallStartRuntimePort,
             model_chat_request::{
                 ModelChatRequestInput, ModelChatRequestRuntimePort, ModelChatRequestService,
@@ -99,6 +102,13 @@ use crate::{
     extensions::{
         lifecycle::ExecutableSourceRollbackEvidenceRequest, service::ExtensionsRuntimeBoundary,
     },
+    learning::workflow::{
+        experience::{
+            build_experience_record_from_terminal_task, extract_learning_intents_from_terminal_task,
+        },
+        profile_projection::derive_profile_fact_update,
+        skill_candidate::{derive_skill_candidate_dedupe_key, derive_skill_candidate_update},
+    },
     mcp::{
         diagnostics::McpRuntimeDiagnosticsInput, operator::McpOperatorConfigCatalogInput,
         resource_read::ReadMcpResourceRequest, snapshot::McpResourceReadSnapshot,
@@ -134,6 +144,7 @@ use crate::{
         TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
         ToolDiagnosticsSnapshot,
     },
+    task::workflow::tool_calls::latest_tool_outcome_projection,
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
 
@@ -3179,6 +3190,274 @@ impl RuntimeArchitecture {
             .await
     }
 
+    async fn append_task_state_changed_event(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        task_id: &TaskId,
+        from_state: &str,
+        to_state: &str,
+        reason: &str,
+    ) -> anyhow::Result<RuntimeEventRecord> {
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::TaskStateChanged,
+            serde_json::to_string(&PromptExecutionWorkflow::task_state_changed_payload(
+                task_id.0.to_string(),
+                from_state,
+                to_state,
+                reason,
+            ))?,
+        )
+        .await
+    }
+
+    async fn transition_task_record_with_runtime_effects(
+        &self,
+        task: TaskRecord,
+        next: TaskLifecycleState,
+        reason: &str,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) -> anyhow::Result<TaskRecord> {
+        let updated = self.transition_task_record(task, next, reason).await?;
+        *task_events = self
+            .handles
+            .task_events
+            .list_task_events(&updated.task_id)
+            .await?;
+        if is_terminal_task_state(&updated.lifecycle_state) {
+            let _ = self.project_terminal_experience_for_task(&updated).await;
+        }
+        Ok(updated)
+    }
+
+    async fn project_terminal_experience_for_task(&self, task: &TaskRecord) -> anyhow::Result<()> {
+        if self
+            .handles
+            .experiences
+            .get_experience_record_for_task(&task.task_id)
+            .await?
+            .is_some()
+        {
+            return Ok(());
+        }
+
+        let runtime_events = self
+            .handles
+            .runtime_events
+            .list_session_events(&task.session_id)
+            .await?;
+        let latest_tool_outcome_projection = latest_tool_outcome_projection(&runtime_events);
+        let latest_tool_outcome = latest_tool_outcome_projection
+            .as_ref()
+            .map(|item| item.outcome.as_str());
+        let latest_provider_error = latest_provider_error_payload(&runtime_events);
+        let latest_provider_error_category = latest_provider_error
+            .as_ref()
+            .map(|item| item.category.as_str());
+        let experience = build_experience_record_from_terminal_task(
+            task.session_id.clone(),
+            task,
+            &runtime_events,
+            latest_tool_outcome,
+            latest_provider_error_category,
+            time::OffsetDateTime::now_utc(),
+        )?;
+        let experience = self
+            .handles
+            .experiences
+            .create_experience_record(experience)
+            .await?;
+        let active_goal = self.active_goal_for_session(&task.session_id).await?;
+        let assistant_text = latest_assistant_text(&runtime_events).unwrap_or_default();
+        for intent in extract_learning_intents_from_terminal_task(
+            &task.workspace_id,
+            &experience,
+            task,
+            &assistant_text,
+            &runtime_events,
+            active_goal.as_ref().map(|goal| goal.goal_id.0.to_string()),
+            time::OffsetDateTime::now_utc(),
+        ) {
+            self.handles
+                .learning_intents
+                .upsert_learning_intent(intent)
+                .await?;
+        }
+        if let Some(goal) = active_goal {
+            self.record_goal_memory_link(
+                goal.goal_id.clone(),
+                GoalMemoryLinkKind::Task,
+                task.task_id.0.to_string(),
+                format!(
+                    "Task {} terminal outcome {} for session {}",
+                    task.task_id.0,
+                    task.lifecycle_state.as_str(),
+                    task.session_id.0
+                ),
+                format!("TASK:{}", task.task_id.0),
+                90,
+            )
+            .await?;
+            self.record_goal_memory_link(
+                goal.goal_id,
+                GoalMemoryLinkKind::ExperienceRecord,
+                experience.experience_id.0.to_string(),
+                format!(
+                    "Experience {} derived from task {}",
+                    experience.experience_id.0, task.task_id.0
+                ),
+                format!("EXPERIENCE_RECORD:{}", experience.experience_id.0),
+                experience.confidence,
+            )
+            .await?;
+        }
+        self.project_profile_for_experience(task, &experience)
+            .await?;
+        self.project_skill_candidate_for_experience(task, &experience)
+            .await?;
+        let _ = self
+            .update_skill_effectiveness_for_terminal_task(task)
+            .await;
+        Ok(())
+    }
+
+    async fn project_profile_for_experience(
+        &self,
+        task: &TaskRecord,
+        experience: &ExperienceRecord,
+    ) -> anyhow::Result<()> {
+        let profile_key = derive_terminal_profile_key(experience, &task.input_text);
+        let existing = match profile_key.as_deref() {
+            Some(profile_key) => {
+                self.handles
+                    .profiles
+                    .get_profile_fact_by_key(profile_key)
+                    .await?
+            }
+            None => None,
+        };
+        let Some(update) = derive_profile_fact_update(
+            &task.workspace_id,
+            existing,
+            experience,
+            &task.input_text,
+            time::OffsetDateTime::now_utc(),
+        ) else {
+            return Ok(());
+        };
+        let profile_fact = self.handles.profiles.upsert_profile_fact(update).await?;
+        if let Some(goal) = self.active_goal_for_session(&task.session_id).await? {
+            self.record_goal_memory_link(
+                goal.goal_id,
+                GoalMemoryLinkKind::ProfileFact,
+                profile_fact.profile_fact_id.0.to_string(),
+                format!(
+                    "Profile fact {} used or updated from experience {}",
+                    profile_fact.profile_key, experience.experience_id.0
+                ),
+                format!("PROFILE_FACT:{}", profile_fact.profile_fact_id.0),
+                profile_fact.confidence,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn project_skill_candidate_for_experience(
+        &self,
+        task: &TaskRecord,
+        experience: &ExperienceRecord,
+    ) -> anyhow::Result<()> {
+        let Some(dedupe_key) = derive_skill_candidate_dedupe_key(experience, &task.input_text)
+        else {
+            return Ok(());
+        };
+        let existing = self
+            .handles
+            .skill_candidates
+            .get_skill_candidate_by_dedupe_key(&dedupe_key)
+            .await?;
+        let active_profile_facts = self
+            .handles
+            .profiles
+            .list_active_profile_facts_for_context(&task.workspace_id, 16)
+            .await
+            .unwrap_or_default();
+        let Some(candidate) = derive_skill_candidate_update(
+            existing,
+            experience,
+            &active_profile_facts,
+            &task.input_text,
+            time::OffsetDateTime::now_utc(),
+        ) else {
+            return Ok(());
+        };
+        self.handles
+            .skill_candidates
+            .upsert_skill_candidate(candidate)
+            .await?;
+        Ok(())
+    }
+
+    async fn update_skill_effectiveness_for_terminal_task(
+        &self,
+        task: &TaskRecord,
+    ) -> anyhow::Result<()> {
+        let runtime_events = self
+            .handles
+            .runtime_events
+            .list_session_events(&task.session_id)
+            .await?;
+        let version_ids = runtime_events
+            .into_iter()
+            .filter(|event| event.event_kind == RuntimeEventKind::SkillContextAttached)
+            .filter_map(|event| {
+                serde_json::from_str::<SkillContextAttachedPayload>(&event.payload_json).ok()
+            })
+            .filter(|payload| payload.task_id == task.task_id.0.to_string())
+            .filter(|payload| payload.source.as_deref() == Some("lifecycle"))
+            .filter_map(|payload| payload.skill_version_id)
+            .fold(Vec::<String>::new(), |mut acc, version_id| {
+                if !acc.iter().any(|existing| existing == &version_id) {
+                    acc.push(version_id);
+                }
+                acc
+            });
+
+        for version_id in version_ids {
+            let version_id = SkillVersionId(Uuid::parse_str(&version_id)?);
+            let Some(mut version) = self
+                .handles
+                .skill_registry
+                .get_skill_version(&version_id)
+                .await?
+            else {
+                continue;
+            };
+            version.effectiveness.usage_count += 1;
+            match task.lifecycle_state {
+                TaskLifecycleState::Completed => {
+                    version.effectiveness.successful_usage_count += 1;
+                }
+                TaskLifecycleState::Failed | TaskLifecycleState::Canceled => {
+                    version.effectiveness.failed_usage_count += 1;
+                }
+                _ => {}
+            }
+            version.effectiveness.latest_outcome = Some(task.lifecycle_state.as_str().to_owned());
+            version.updated_at = time::OffsetDateTime::now_utc();
+            let _ = self
+                .handles
+                .skill_registry
+                .update_skill_version_effectiveness(version)
+                .await;
+        }
+
+        Ok(())
+    }
+
     fn prompt_pressure_input(&self, events: &[RuntimeEventRecord]) -> PromptPressureInput {
         let metadata = self.handles.chat_model.capability_metadata();
         let latest_usage = latest_provider_usage_payload(events);
@@ -3287,6 +3566,59 @@ fn latest_provider_usage_payload(
         }
         serde_json::from_str::<ProviderUsageRecordedPayload>(&event.payload_json).ok()
     })
+}
+
+fn latest_provider_error_payload(
+    events: &[RuntimeEventRecord],
+) -> Option<ProviderErrorClassifiedPayload> {
+    events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == RuntimeEventKind::ProviderErrorClassified)
+        .and_then(|event| {
+            serde_json::from_str::<ProviderErrorClassifiedPayload>(&event.payload_json).ok()
+        })
+}
+
+fn latest_assistant_text(runtime_events: &[RuntimeEventRecord]) -> Option<String> {
+    runtime_events.iter().rev().find_map(|event| {
+        if event.event_kind != RuntimeEventKind::AssistantTurnCompleted {
+            return None;
+        }
+        serde_json::from_str::<AssistantTurnCompletedPayload>(&event.payload_json)
+            .ok()
+            .map(|payload| payload.assistant_text)
+    })
+}
+
+fn derive_terminal_profile_key(
+    experience: &ExperienceRecord,
+    task_input_text: &str,
+) -> Option<String> {
+    let lower = task_input_text.to_ascii_lowercase();
+    if lower.contains("concise") && lower.contains("plan") {
+        Some("preference.output.concise_plans".to_owned())
+    } else if experience
+        .signals
+        .iter()
+        .any(|signal| signal.kind.as_str() == "approval_denied")
+    {
+        Some("risk.approval.denied_actions".to_owned())
+    } else if lower.contains("cargo test")
+        || lower.contains("pytest")
+        || lower.contains("workspace")
+    {
+        Some("workspace.default.validation_commands".to_owned())
+    } else {
+        None
+    }
+}
+
+fn is_terminal_task_state(state: &TaskLifecycleState) -> bool {
+    matches!(
+        state,
+        TaskLifecycleState::Completed | TaskLifecycleState::Failed | TaskLifecycleState::Canceled
+    )
 }
 
 fn format_provider_usage_calibration(payload: &ProviderUsageRecordedPayload) -> String {
@@ -3596,6 +3928,89 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         )
         .await?;
         Ok(())
+    }
+}
+
+#[async_trait]
+impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
+    async fn persist_final_assistant_turn(
+        &self,
+        session: &SessionRecord,
+        executing_task: TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+        next_sequence_no: &mut i64,
+        assistant_text: String,
+        completion_reason: &'static str,
+        write_assistant_delta: Option<bool>,
+    ) -> anyhow::Result<ToolExecutionAppOutcome> {
+        let previous_state = executing_task.lifecycle_state.as_str().to_owned();
+        let write_assistant_delta =
+            write_assistant_delta.unwrap_or_else(|| !self.handles.chat_model.supports_streaming());
+        if write_assistant_delta {
+            self.append_runtime_event(
+                &session.session_id,
+                next_sequence_no,
+                RuntimeEventKind::AssistantDelta,
+                serde_json::to_string(&PromptExecutionWorkflow::assistant_delta_payload(
+                    executing_task.task_id.0.to_string(),
+                    assistant_text.clone(),
+                    0,
+                    true,
+                ))?,
+            )
+            .await?;
+        }
+        self.append_runtime_event(
+            &session.session_id,
+            next_sequence_no,
+            RuntimeEventKind::ModelCallCompleted,
+            serde_json::to_string(&PromptExecutionWorkflow::model_call_completed_payload(
+                executing_task.task_id.0.to_string(),
+                "SUCCEEDED",
+                assistant_text.len(),
+            ))?,
+        )
+        .await?;
+        self.append_runtime_event(
+            &session.session_id,
+            next_sequence_no,
+            RuntimeEventKind::AssistantTurnCompleted,
+            serde_json::to_string(&PromptExecutionWorkflow::assistant_turn_completed_payload(
+                assistant_text.clone(),
+            ))?,
+        )
+        .await?;
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::AssistantTurnCompleted)
+            .await;
+        let completed_task = self
+            .transition_task_record_with_runtime_effects(
+                executing_task,
+                TaskLifecycleState::Completed,
+                completion_reason,
+                task_events,
+            )
+            .await?;
+        self.append_task_state_changed_event(
+            &session.session_id,
+            next_sequence_no,
+            &completed_task.task_id,
+            &previous_state,
+            completed_task.lifecycle_state.as_str(),
+            completion_reason,
+        )
+        .await?;
+        self.fire_task_outcome_watch_triggers(
+            &completed_task.task_id,
+            &completed_task.lifecycle_state,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await?;
+        Ok(ToolExecutionAppOutcome {
+            task: completed_task,
+            assistant_text,
+            runtime_event_count: (*next_sequence_no - 1) as usize,
+            last_event_type: RuntimeEventKind::TaskStateChanged.as_str().to_owned(),
+        })
     }
 }
 

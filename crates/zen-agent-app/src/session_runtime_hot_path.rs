@@ -139,7 +139,7 @@ where
     ) -> Result<ApprovedToolContinuationTaskOutcome> {
         let mut next_sequence_no = outcome.next_sequence_no;
         let completed = ModelAssistantCompletionService::complete_final_assistant_model_turn(
-            self,
+            self.runtime_architecture_ref(),
             FinalAssistantCompletionInput::stub_tool_completion(
                 session,
                 outcome.task,
@@ -397,80 +397,6 @@ where
     ) -> Result<SubmitPromptResult> {
         self.fail_exhausted_model_tool_loop(executing_task, task_events)
             .await
-    }
-}
-
-#[async_trait]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    ModelAssistantCompletionRuntimePort
-    for SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    async fn persist_final_assistant_turn(
-        &self,
-        session: &SessionRecord,
-        executing_task: TaskRecord,
-        task_events: &mut Vec<TaskEventRecord>,
-        next_sequence_no: &mut i64,
-        assistant_text: String,
-        completion_reason: &'static str,
-        write_assistant_delta: Option<bool>,
-    ) -> Result<ToolExecutionAppOutcome> {
-        self.persist_assistant_turn_and_complete_task(
-            &session.session_id,
-            executing_task,
-            task_events,
-            next_sequence_no,
-            assistant_text,
-            completion_reason,
-            write_assistant_delta.unwrap_or_else(|| !self.chat_model.supports_streaming()),
-        )
-        .await
     }
 }
 

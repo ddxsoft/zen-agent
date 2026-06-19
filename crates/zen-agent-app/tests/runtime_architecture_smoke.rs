@@ -3443,6 +3443,7 @@ fn prompt_execution_engine_owns_initial_model_completion_attempt_orchestration()
 #[test]
 fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
     let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let assistant_completion_service = app_source("app/services/model_assistant_completion.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -3559,13 +3560,26 @@ fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
         );
     }
 
-    let port_impl_body = runtime
-        .split("ModelAssistantCompletionRuntimePort")
-        .nth(2)
-        .and_then(|tail| tail.split("ModelToolCallRuntimePort").next())
+    assert!(
+        !runtime
+            .contains("ModelAssistantCompletionRuntimePort\r\n    for SessionRuntimeAppService")
+            && !runtime
+                .contains("ModelAssistantCompletionRuntimePort\n    for SessionRuntimeAppService"),
+        "ModelAssistantCompletionRuntimePort must not be implemented by the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture"),
+        "RuntimeArchitecture must own the model assistant completion runtime port adapter"
+    );
+    let port_impl_body = composition
+        .split("impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model assistant completion runtime port impl body");
     for required in [
-        "persist_assistant_turn_and_complete_task",
+        "transition_task_record_with_runtime_effects",
+        "append_task_state_changed_event",
+        "fire_task_outcome_watch_triggers",
         "supports_streaming",
     ] {
         assert!(
@@ -3573,6 +3587,10 @@ fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
             "runtime final assistant port adapter must own runtime side effect detail: {required}"
         );
     }
+    assert!(
+        composition.contains("async fn project_terminal_experience_for_task"),
+        "RuntimeArchitecture must preserve terminal experience projection for assistant completion"
+    );
     assert!(
         !runtime.contains("struct ModelAssistantCompletionOrchestrator")
             && !runtime.contains("struct FinalAssistantCompletionInput"),

@@ -111,8 +111,7 @@ use crate::{
         ApprovedToolModelLoopReplay, ApprovedToolProfileContext,
     },
     app::services::model_assistant_completion::{
-        FinalAssistantCompletionInput, ModelAssistantCompletionRuntimePort,
-        ModelAssistantCompletionService,
+        FinalAssistantCompletionInput, ModelAssistantCompletionService,
     },
     app::services::model_call_start::{ModelCallStartInput, ModelCallStartService},
     app::services::model_completion_retry::{
