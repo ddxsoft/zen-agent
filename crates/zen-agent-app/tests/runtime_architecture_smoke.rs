@@ -491,6 +491,52 @@ fn diagnostics_reader_glue_does_not_live_on_session_facade() {
 }
 
 #[test]
+fn composition_root_does_not_own_long_runtime_workflows_after_m4() {
+    let composition = app_source("app/composition.rs");
+    let line_count = composition.lines().count();
+    assert!(
+        line_count <= 6900,
+        "app/composition.rs must stay a composition root during M4; got {line_count} lines"
+    );
+
+    for (forbidden, max_count) in [
+        ("RuntimeEventRecord {", 6),
+        ("TaskEventRecord {", 0),
+        ("serde_json::json!", 7),
+        ("AggregatedDiagnosticsSnapshot {", 0),
+        ("PromptExecutionWorkflow::", 24),
+    ] {
+        let count = composition.matches(forbidden).count();
+        assert!(
+            count <= max_count,
+            "app/composition.rs must not grow workflow/snapshot/event assembly token {forbidden}; got {count}, max {max_count}"
+        );
+    }
+
+    assert_eq!(
+        composition.matches("ChannelIngressResult {").count(),
+        1,
+        "app/composition.rs may only keep the temporary channel ingress result assembly until Slice 4.2c"
+    );
+}
+
+#[test]
+fn runtime_architecture_boundary_impls_live_in_boundary_modules_after_m4() {
+    let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let boundaries_root = src_root.join("app").join("boundaries");
+    assert!(
+        boundaries_root.join("mod.rs").exists(),
+        "RuntimeArchitecture boundary adapters must move under app/boundaries before more M4 staging is migrated"
+    );
+
+    let app_mod = app_source("app/mod.rs");
+    assert!(
+        app_mod.contains("pub(crate) mod boundaries;"),
+        "app/mod.rs must declare app/boundaries as the owner for RuntimeArchitecture boundary adapters"
+    );
+}
+
+#[test]
 fn m4_dependency_direction_does_not_point_back_to_facade() {
     let services_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")
