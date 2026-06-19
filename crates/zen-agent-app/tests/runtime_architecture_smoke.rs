@@ -354,9 +354,17 @@ fn channel_app_service_uses_runtime_architecture_boundary() {
         "ChannelAppService must depend on bounded runtime/handoff traits, not the compatibility facade"
     );
     assert!(
-        composition.contains("impl ChannelRuntimeBoundary for RuntimeArchitecture")
-            && composition.contains("impl ChannelIngressPromptSubmitRunner for RuntimeArchitecture"),
-        "RuntimeArchitecture must adapt the bounded channel app runtime and prompt-submit handoff boundaries"
+        !composition.contains("impl ChannelRuntimeBoundary for RuntimeArchitecture")
+            && !composition
+                .contains("impl ChannelIngressPromptSubmitRunner for RuntimeArchitecture"),
+        "RuntimeArchitecture channel boundary impls must move out of the composition root"
+    );
+    let channel_boundary = app_source("app/boundaries/channel.rs");
+    assert!(
+        channel_boundary.contains("impl ChannelRuntimeBoundary for RuntimeArchitecture")
+            && channel_boundary
+                .contains("impl ChannelIngressPromptSubmitRunner for RuntimeArchitecture"),
+        "RuntimeArchitecture must adapt channel runtime and prompt-submit handoff from app/boundaries/channel.rs"
     );
 }
 
@@ -515,7 +523,7 @@ fn composition_root_does_not_own_long_runtime_workflows_after_m4() {
 
     assert_eq!(
         composition.matches("ChannelIngressResult {").count(),
-        1,
+        0,
         "app/composition.rs may only keep the temporary channel ingress result assembly until Slice 4.2c"
     );
 }
@@ -533,6 +541,12 @@ fn runtime_architecture_boundary_impls_live_in_boundary_modules_after_m4() {
     assert!(
         app_mod.contains("pub(crate) mod boundaries;"),
         "app/mod.rs must declare app/boundaries as the owner for RuntimeArchitecture boundary adapters"
+    );
+
+    let boundaries_mod = app_source("app/boundaries/mod.rs");
+    assert!(
+        boundaries_mod.contains("pub(crate) mod channel;"),
+        "app/boundaries/mod.rs must expose channel boundary adapters"
     );
 }
 
