@@ -48,7 +48,7 @@ use zen_agent_ports::{
 pub use crate::app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 use crate::autonomy::service::AutonomyAppService;
 pub use crate::channel::api::GatewaySubmitPromptResult;
-use crate::channel::service::{ChannelAppService, ChannelIngressPromptSubmitRunner};
+use crate::channel::service::ChannelAppService;
 use crate::extensions::service::ExtensionsAppService;
 pub use crate::extensions::snapshot::ExtensionsCatalogSnapshot;
 use crate::learning::service::LearningAppService;
@@ -94,7 +94,6 @@ use crate::{
         RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, ToolExecutionAppOutcome,
     },
     app::services::approved_tool_continuation::ApprovedToolContinuationService,
-    app::services::channel::ChannelIngressPromptSubmit,
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
     autonomy::snapshot::{
         AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,

@@ -329,10 +329,22 @@ fn channel_app_service_uses_runtime_architecture_boundary() {
         !adapter.contains("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> ChannelRuntimeFacade"),
         "ChannelRuntimeFacade must not be implemented for the compatibility facade"
     );
+    let channel_accessor = adapter
+        .split("pub fn channel(&self) -> ChannelAppService<'_>")
+        .nth(1)
+        .and_then(|tail| tail.split("pub fn stewardship(&self)").next())
+        .expect("SessionRuntimeAppService::channel body");
     assert!(
-        adapter.contains("pub fn channel(&self) -> ChannelAppService<'_>")
-            && adapter.contains("ChannelAppService::new(self.runtime_architecture_ref(), self)"),
-        "SessionRuntimeAppService::channel must construct the app service from RuntimeArchitecture and a narrow prompt-submit handoff"
+        channel_accessor.contains("ChannelAppService::new(")
+            && channel_accessor.matches("self.runtime_architecture_ref()").count() >= 2
+            && !channel_accessor.contains(", self)"),
+        "SessionRuntimeAppService::channel must construct the app service with RuntimeArchitecture as both runtime and prompt-submit handoff"
+    );
+    assert!(
+        !adapter.contains("ChannelIngressPromptSubmitRunner\r\n    for SessionRuntimeAppService")
+            && !adapter
+                .contains("ChannelIngressPromptSubmitRunner\n    for SessionRuntimeAppService"),
+        "ChannelIngressPromptSubmitRunner must not be implemented by the compatibility facade"
     );
     assert!(
         channel_service.contains("runtime: &'a dyn ChannelRuntimeBoundary")
@@ -342,8 +354,9 @@ fn channel_app_service_uses_runtime_architecture_boundary() {
         "ChannelAppService must depend on bounded runtime/handoff traits, not the compatibility facade"
     );
     assert!(
-        composition.contains("impl ChannelRuntimeBoundary for RuntimeArchitecture"),
-        "RuntimeArchitecture must adapt the bounded channel app runtime boundary"
+        composition.contains("impl ChannelRuntimeBoundary for RuntimeArchitecture")
+            && composition.contains("impl ChannelIngressPromptSubmitRunner for RuntimeArchitecture"),
+        "RuntimeArchitecture must adapt the bounded channel app runtime and prompt-submit handoff boundaries"
     );
 }
 

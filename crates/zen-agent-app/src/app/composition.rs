@@ -53,12 +53,12 @@ use crate::{
             PreparedModelCompletionAttemptResult, PreparedModelCompletionContinuation,
             PreparedModelPromptContext, PreparedModelPromptSubmit, PreparedPromptGuardInput,
             PreparedPromptGuardOutcome, PreparedSubmitEvidenceInput, PreparedSubmitEvidenceOutcome,
-            PreparedSubmitPromptContextInput, PreparedSubmitPromptContextOutcome,
-            PreparedSubmitSessionInput, PreparedSubmitSessionOutcome,
-            PreparedSubmitSkillContextInput, PreparedSubmitUserPromptInput,
-            PromptContextSourceData, PromptContextSourceRequest, PromptExecutionMode,
-            ProviderCostEstimate, ProviderCostEstimateRequest, ProviderCostEstimator,
-            RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
+            PreparedSubmitForSessionInput, PreparedSubmitPromptContextInput,
+            PreparedSubmitPromptContextOutcome, PreparedSubmitSessionInput,
+            PreparedSubmitSessionOutcome, PreparedSubmitSkillContextInput,
+            PreparedSubmitUserPromptInput, PromptContextSourceData, PromptContextSourceRequest,
+            PromptExecutionMode, ProviderCostEstimate, ProviderCostEstimateRequest,
+            ProviderCostEstimator, RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
             RegisteredToolExecutionResult, RuntimeTaskTransitionOutcome, TaskExecutionState,
             TaskTransitionInput, TaskTransitionRecommendation, ToolCallExecutionOutcome,
             ToolExecutionAppOutcome, ToolTaskTransitionIntent,
@@ -70,8 +70,9 @@ use crate::{
             },
             autonomy::{AutonomyService, AutonomyServiceDeps},
             channel::{
-                ChannelIngressWorkflowStep, ChannelService, ChannelServiceDeps,
-                ChannelTransportPollWorkflow, FeishuCallbackIngressWorkflowStep,
+                ChannelIngressPromptSubmit, ChannelIngressWorkflowStep, ChannelService,
+                ChannelServiceDeps, ChannelTransportPollWorkflow,
+                FeishuCallbackIngressWorkflowStep,
             },
             diagnostics::{DiagnosticsService, DiagnosticsServiceDeps},
             extensions::{ExtensionService, ExtensionServiceDeps},
@@ -123,7 +124,8 @@ use crate::{
         },
     },
     channel::{
-        service::ChannelRuntimeBoundary,
+        api::ChannelIngressResult,
+        service::{ChannelIngressPromptSubmitRunner, ChannelRuntimeBoundary},
         snapshot::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
             ChannelDeliveryTickResult, ChannelIdentityBindingSnapshot,
@@ -6815,5 +6817,49 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
         transport: &(dyn FeishuOutboundTransportPort + Send + Sync),
     ) -> anyhow::Result<ChannelDeliveryTickResult> {
         RuntimeArchitecture::tick_feishu_delivery(self, adapter_id, limit, transport).await
+    }
+}
+
+#[async_trait]
+impl ChannelIngressPromptSubmitRunner for RuntimeArchitecture {
+    async fn execute_channel_ingress_prompt_submit(
+        &self,
+        prepared: ChannelIngressPromptSubmit,
+    ) -> anyhow::Result<ChannelIngressResult> {
+        let skill_resolution = self
+            .resolve_skill_attachments(&prepared.session.workspace_id, &prepared.skill_names)
+            .await?;
+        let result = RuntimeArchitecture::execute_prepared_submit_for_session(
+            self,
+            self,
+            PreparedSubmitForSessionInput {
+                session: prepared.session,
+                prompt_text: prepared.prompt_text,
+                skill_resolution,
+                gateway_ingress: Some(prepared.gateway_ingress),
+                channel_evidence: Some(prepared.channel_evidence),
+                prompt_mode: PromptExecutionMode::Normal,
+            },
+        )
+        .await?;
+        self.fire_channel_message_watch_triggers(
+            &prepared.trigger_adapter_id,
+            &prepared.trigger_external_thread_id,
+            &prepared.trigger_external_message_id,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await?;
+
+        Ok(ChannelIngressResult {
+            session_id: result.session_id,
+            task_id: result.task_id,
+            task_lifecycle_state: result.task_lifecycle_state,
+            created_session: false,
+            duplicate_ingress: false,
+            binding_state: "ACTIVE".to_owned(),
+            binding_decision_id: prepared.binding_decision_id,
+            ingress_diagnostic_id: Some(prepared.ingress_diagnostic_id),
+            duplicate_reason: None,
+        })
     }
 }

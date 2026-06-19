@@ -57,7 +57,10 @@ where
     }
 
     pub fn channel(&self) -> ChannelAppService<'_> {
-        ChannelAppService::new(self.runtime_architecture_ref(), self)
+        ChannelAppService::new(
+            self.runtime_architecture_ref(),
+            self.runtime_architecture_ref(),
+        )
     }
 
     pub fn stewardship(&self) -> StewardshipAppService<'_> {
@@ -70,65 +73,6 @@ where
 
     pub fn autonomy(&self) -> AutonomyAppService<'_> {
         AutonomyAppService::new(self.runtime_architecture.autonomy_service())
-    }
-}
-
-#[async_trait]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    ChannelIngressPromptSubmitRunner
-    for SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    async fn execute_channel_ingress_prompt_submit(
-        &self,
-        prepared: ChannelIngressPromptSubmit,
-    ) -> Result<ChannelIngressResult> {
-        SessionRuntimeAppService::execute_channel_ingress_prompt_submit(self, prepared).await
     }
 }
 
