@@ -1445,8 +1445,8 @@ fn session_runtime_approved_tool_task_events_use_runtime_architecture() {
 
 #[test]
 fn session_runtime_prepare_submit_session_uses_runtime_architecture() {
-    let runtime = runtime_impl_source();
-    let body = runtime
+    let composition = app_source("app/composition.rs");
+    let body = composition
         .split("async fn prepare_submit_session(")
         .nth(1)
         .and_then(|tail| {
@@ -1456,10 +1456,8 @@ fn session_runtime_prepare_submit_session_uses_runtime_architecture() {
         .expect("prepare submit session body");
 
     assert!(
-        body.contains("runtime_architecture")
-            && body.contains("get_session_record")
-            && body.contains("&session_id"),
-        "prepare_submit_session should load sessions through RuntimeArchitecture"
+        body.contains("get_session_record") && body.contains("&session_id"),
+        "RuntimeArchitecture prepare_submit_session should load sessions through its session service facade"
     );
     assert!(
         !body.contains("session_store"),
@@ -1792,7 +1790,7 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
             && !engine_model_loop_body.contains("ModelCallStartedPayload {"),
         "model turn loop must not construct model call started payloads inline"
     );
-    let model_call_started_body = runtime
+    let model_call_started_body = composition
         .split("async fn record_model_call_started")
         .nth(1)
         .and_then(|tail| tail.split("async fn handle_unsupported_model_tools").next())
@@ -2197,14 +2195,13 @@ fn prompt_execution_engine_owns_recommended_tool_transition_application() {
         "PromptExecutionEngine must delegate terminal task side effects through the submit executor"
     );
 
-    let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     assert!(
-        runtime.contains("async fn apply_recommended_tool_transition")
-            && runtime.contains(".apply_recommended_task_transition("),
-        "compatibility session runtime should expose only the submit-executor recommended transition port"
+        composition.contains("async fn apply_recommended_tool_transition")
+            && composition.contains(".apply_recommended_task_transition("),
+        "RuntimeArchitecture should expose the submit-executor recommended transition port"
     );
 
-    let composition = app_source("app/composition.rs");
     assert!(
         composition.contains(".prompt_execution")
             && composition.contains(".apply_recommended_tool_transition(executor, session_id, outcome)"),
@@ -2286,7 +2283,9 @@ fn coordinator_submit_flow_is_routed_through_prompt_execution_engine() {
         .expect("public submit prompt body");
     assert!(
         public_submit_body.contains("self.runtime_architecture")
-            && public_submit_body.contains(".submit_prompt(self, session_id, prompt_text)"),
+            && public_submit_body.contains(
+                ".submit_prompt(self.runtime_architecture_ref(), session_id, prompt_text)"
+            ),
         "SessionRuntimeAppService::submit_prompt must forward through RuntimeArchitecture"
     );
     let public_submit_with_skills_body = runtime
@@ -2296,8 +2295,9 @@ fn coordinator_submit_flow_is_routed_through_prompt_execution_engine() {
         .expect("public skill-aware submit body");
     assert!(
         public_submit_with_skills_body.contains("self.runtime_architecture")
-            && public_submit_with_skills_body
-                .contains(".submit_prompt_with_skills(self, session_id, prompt_text, skill_names)"),
+            && public_submit_with_skills_body.contains(
+                ".submit_prompt_with_skills(\n                self.runtime_architecture_ref(),"
+            ),
         "SessionRuntimeAppService::submit_prompt_with_skills must forward through RuntimeArchitecture"
     );
 }
@@ -2571,8 +2571,8 @@ fn prompt_submit_executor_no_longer_exposes_approval_or_retired_tool_branch_brid
 
 #[test]
 fn retired_tool_alias_rejection_uses_task_transition_input() {
-    let runtime = runtime_impl_source();
-    let body = runtime
+    let composition = app_source("app/composition.rs");
+    let body = composition
         .split("async fn reject_retired_tool_alias")
         .nth(1)
         .and_then(|tail| tail.split("async fn request_prompt_approval").next())
@@ -2593,16 +2593,16 @@ fn retired_tool_alias_rejection_uses_task_transition_input() {
 
 #[test]
 fn request_prompt_approval_uses_prepared_approval_request() {
-    let runtime = runtime_impl_source();
-    let body = runtime
+    let composition = app_source("app/composition.rs");
+    let body = composition
         .split("async fn request_prompt_approval")
         .nth(1)
         .and_then(|tail| tail.split("async fn prepare_model_prompt").next())
         .expect("request prompt approval body");
     assert!(
-        body.contains("PreparedApprovalPromptRequest {")
-            && body.contains("execute_prepared_approval_prompt("),
-        "request_prompt_approval should delegate through a prepared approval request"
+        body.contains("list_task_event_records")
+            && body.contains("create_prompt_approval_request("),
+        "request_prompt_approval should delegate through the RuntimeArchitecture approval request command"
     );
     for forbidden in ["task_event_store", "list_task_events("] {
         assert!(
@@ -2769,11 +2769,11 @@ fn prompt_submit_executor_no_longer_exposes_model_turn_loop_hook() {
         "PromptSubmitExecutor must not expose the model loop as a compatibility hook"
     );
 
-    let runtime = runtime_impl_source();
-    let prompt_submit_impl = runtime
-        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> PromptSubmitExecutor")
+    let composition = app_source("app/composition.rs");
+    let prompt_submit_impl = composition
+        .split("impl PromptSubmitExecutor for RuntimeArchitecture")
         .nth(1)
-        .and_then(|tail| tail.split("#[cfg(test)]").next())
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("PromptSubmitExecutor impl body");
     assert!(
         !prompt_submit_impl.contains("async fn execute_model_turn_loop"),
@@ -2782,15 +2782,34 @@ fn prompt_submit_executor_no_longer_exposes_model_turn_loop_hook() {
 }
 
 #[test]
+fn prompt_submit_executor_runtime_port_is_owned_by_runtime_architecture() {
+    let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
+
+    assert!(
+        !runtime.contains("PromptSubmitExecutor\r\n    for SessionRuntimeAppService")
+            && !runtime.contains("PromptSubmitExecutor\n    for SessionRuntimeAppService")
+            && !runtime
+                .contains("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> PromptSubmitExecutor"),
+        "PromptSubmitExecutor must not be implemented by the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl PromptSubmitExecutor for RuntimeArchitecture"),
+        "RuntimeArchitecture must own PromptSubmitExecutor orchestration callbacks"
+    );
+}
+
+#[test]
 fn session_runtime_no_longer_retains_legacy_model_turn_loop_helper() {
     let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     assert!(
         !runtime.contains("legacy_execute_model_turn_loop"),
         "SessionRuntimeAppService must not retain a legacy model turn loop helper"
     );
     assert!(
-        runtime.contains("ModelTurnLoopService::execute_model_turn_loop"),
-        "remaining compatibility paths should call the extracted model turn loop service directly"
+        composition.contains("ModelTurnLoopService::execute_model_turn_loop"),
+        "RuntimeArchitecture prompt submit executor should call the extracted model turn loop service directly"
     );
 }
 
@@ -2999,11 +3018,16 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         );
     }
 
-    let helper_body = runtime
+    let prompt_submit_impl = composition
+        .split("impl PromptSubmitExecutor for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
+        .expect("PromptSubmitExecutor impl body");
+    let helper_body = prompt_submit_impl
         .split("async fn execute_model_completion_with_reactive_retry")
         .nth(1)
         .and_then(|tail| {
-            tail.split("async fn persist_assistant_turn_and_complete_task")
+            tail.split("async fn continue_model_completion_after_attempt")
                 .next()
         })
         .expect("model completion retry helper body");
@@ -4536,32 +4560,19 @@ fn submit_prompt_for_session_delegates_prompt_task_planning() {
 
 #[test]
 fn submit_prompt_for_session_delegates_gateway_channel_evidence_recording() {
-    let source = runtime_impl_source();
-    let body = source
-        .split("async fn submit_prompt_for_session")
+    let prompt_execution = app_source("app/services/prompt_execution.rs");
+    let body = prompt_execution
+        .split("pub(crate) async fn execute_prepared_submit_for_session")
         .nth(1)
-        .and_then(|tail| {
-            tail.split("self.runtime_event_store\r\n            .append_event(RuntimeEventRecord")
-                .next()
-        })
-        .or_else(|| {
-            source
-                .split("async fn submit_prompt_for_session")
-                .nth(1)
-                .and_then(|tail| {
-                    tail.split(
-                        "self.runtime_event_store\n            .append_event(RuntimeEventRecord",
-                    )
-                    .next()
-                })
-        })
+        .and_then(|tail| tail.split("record_submit_user_prompt").next())
         .expect("submit prompt evidence body");
     assert!(
         body.contains("record_submit_evidence("),
         "submit prompt should delegate gateway/channel evidence recording"
     );
 
-    let evidence_helper = source
+    let composition = app_source("app/composition.rs");
+    let evidence_helper = composition
         .split("async fn record_submit_evidence")
         .nth(1)
         .and_then(|tail| tail.split("async fn submit_prompt_for_session").next())
@@ -4571,7 +4582,7 @@ fn submit_prompt_for_session_delegates_gateway_channel_evidence_recording() {
         "channel_prompt_evidence_snapshot",
         "ChannelPromptEvidenceRecorded",
         "GoalMemoryLinkKind::ChannelEvidence",
-        "record_goal_memory_link_idempotent",
+        "record_goal_memory_link",
     ] {
         assert!(
             evidence_helper.contains(required),
@@ -4604,8 +4615,8 @@ fn submit_prompt_for_session_delegates_user_prompt_event_recording() {
         );
     }
 
-    let runtime = runtime_impl_source();
-    let helper = runtime
+    let composition = app_source("app/composition.rs");
+    let helper = composition
         .split("async fn record_submit_user_prompt")
         .nth(1)
         .and_then(|tail| tail.split("async fn record_submit_skill_context").next())
@@ -4636,11 +4647,11 @@ fn submit_executor_no_longer_exposes_user_prompt_side_effect_hook() {
         "PromptSubmitExecutor should not expose a separate user-prompt side-effect hook after record_submit_user_prompt owns the event and hook observation"
     );
 
-    let runtime = runtime_impl_source();
-    let prompt_submit_impl = runtime
-        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> PromptSubmitExecutor")
+    let composition = app_source("app/composition.rs");
+    let prompt_submit_impl = composition
+        .split("impl PromptSubmitExecutor for RuntimeArchitecture")
         .nth(1)
-        .and_then(|tail| tail.split("#[cfg(test)]").next())
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("PromptSubmitExecutor impl body");
     assert!(
         !prompt_submit_impl.contains("async fn observe_user_prompt_submitted"),
@@ -4661,11 +4672,11 @@ fn submit_executor_no_longer_exposes_lifecycle_skill_side_effect_hook() {
         "PromptSubmitExecutor should not expose a separate lifecycle skill side-effect hook after record_submit_skill_context owns skill context recording"
     );
 
-    let runtime = runtime_impl_source();
-    let prompt_submit_impl = runtime
-        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> PromptSubmitExecutor")
+    let composition = app_source("app/composition.rs");
+    let prompt_submit_impl = composition
+        .split("impl PromptSubmitExecutor for RuntimeArchitecture")
         .nth(1)
-        .and_then(|tail| tail.split("#[cfg(test)]").next())
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("PromptSubmitExecutor impl body");
     assert!(
         !prompt_submit_impl.contains("async fn record_lifecycle_skill_attachment"),
@@ -4700,8 +4711,8 @@ fn submit_prompt_for_session_delegates_prompt_guard_orchestration() {
         );
     }
 
-    let runtime = runtime_impl_source();
-    let helper = runtime
+    let composition = app_source("app/composition.rs");
+    let helper = composition
         .split("async fn evaluate_prepared_submit_guard")
         .nth(1)
         .and_then(|tail| tail.split("async fn record_submit_user_prompt").next())

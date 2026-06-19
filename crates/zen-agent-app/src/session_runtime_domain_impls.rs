@@ -1140,7 +1140,7 @@ where
         prompt_text: String,
     ) -> Result<SubmitPromptResult> {
         self.runtime_architecture
-            .submit_prompt(self, session_id, prompt_text)
+            .submit_prompt(self.runtime_architecture_ref(), session_id, prompt_text)
             .await
     }
 
@@ -1151,7 +1151,12 @@ where
         skill_names: Vec<String>,
     ) -> Result<SubmitPromptResult> {
         self.runtime_architecture
-            .submit_prompt_with_skills(self, session_id, prompt_text, skill_names)
+            .submit_prompt_with_skills(
+                self.runtime_architecture_ref(),
+                session_id,
+                prompt_text,
+                skill_names,
+            )
             .await
     }
 
@@ -1808,7 +1813,7 @@ where
     ) -> Result<SubmitPromptResult> {
         self.runtime_architecture
             .execute_prepared_submit_for_session(
-                self,
+                self.runtime_architecture_ref(),
                 PreparedSubmitForSessionInput {
                     session,
                     prompt_text,
@@ -3580,7 +3585,7 @@ where
         let mut outcome = self
             .runtime_architecture
             .execute_tool_call(
-                self,
+                self.runtime_architecture_ref(),
                 ExecuteToolCallInput {
                     session: session.clone(),
                     task: executing_task,
@@ -3598,7 +3603,11 @@ where
             self.compact_executed_tool_outcome_for_replay(&session, executed)
                 .await?;
             self.runtime_architecture
-                .apply_recommended_tool_transition(self, &session.session_id, executed)
+                .apply_recommended_tool_transition(
+                    self.runtime_architecture_ref(),
+                    &session.session_id,
+                    executed,
+                )
                 .await?;
         }
         match &outcome {

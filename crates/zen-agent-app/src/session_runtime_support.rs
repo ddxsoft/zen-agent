@@ -87,31 +87,13 @@ use crate::{
         RuntimeArchitecture, RuntimeArchitectureSnapshot, RuntimeDependencyHandles, RuntimeOptions,
         RuntimeOptionsSnapshot,
     },
-    app::contracts::PromptSubmitExecutor,
     app::core_types::{
-        ApprovalResponseResolution, ApprovalResponseResolutionInput, ApprovedToolContinuationInput,
-        ChannelPromptEvidenceInput, ExecuteToolCallInput, GatewayIngressContext,
-        PreparedApprovalPromptRequest, PreparedBackgroundPromptSubmit, PreparedInlinePromptSubmit,
-        PreparedModelCallStart, PreparedModelCompletionAttempt,
-        PreparedModelCompletionAttemptResult, PreparedModelCompletionContinuation,
-        PreparedModelPromptContext, PreparedModelPromptSubmit, PreparedPromptGuardInput,
-        PreparedPromptGuardOutcome, PreparedSubmitEvidenceInput, PreparedSubmitEvidenceOutcome,
-        PreparedSubmitForSessionInput, PreparedSubmitPromptContextInput,
-        PreparedSubmitPromptContextOutcome, PreparedSubmitSessionInput,
-        PreparedSubmitSessionOutcome, PreparedSubmitSkillContextInput,
-        PreparedSubmitUserPromptInput, PromptContextSourceRequest, PromptExecutionMode,
-        RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
-        RegisteredToolExecutionResult, RuntimeTaskTransitionOutcome, TaskExecutionState,
-        TaskTransitionInput, TaskTransitionRecommendation, ToolCallExecutionOutcome,
-        ToolExecutionAppOutcome, ToolTaskTransitionIntent,
+        ApprovalResponseResolution, ApprovalResponseResolutionInput, ChannelPromptEvidenceInput,
+        ExecuteToolCallInput, GatewayIngressContext, PreparedApprovalPromptRequest,
+        PreparedSubmitForSessionInput, PromptContextSourceRequest, PromptExecutionMode,
+        RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, ToolExecutionAppOutcome,
     },
     app::services::approved_tool_continuation::ApprovedToolContinuationService,
-    app::services::model_completion_retry::{
-        ModelCompletionRetryInput, ModelCompletionRetryService,
-    },
-    app::services::model_turn_loop::{
-        ModelTurnLoopInitialCompletion, ModelTurnLoopInput, ModelTurnLoopService,
-    },
     app::services::channel::ChannelIngressPromptSubmit,
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
     autonomy::snapshot::{
@@ -184,7 +166,6 @@ use crate::{
     task::diagnostics::latest_channel_prompt_evidence,
     task::workflow::{
         tool_calls::{latest_tool_outcome_projection, ParsedToolPrompt},
-        visible_tools::VisibleToolResolution,
     },
 };
 

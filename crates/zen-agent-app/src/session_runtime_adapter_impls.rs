@@ -30,7 +30,7 @@ where
     {
         SessionAppService::new(
             self.runtime_architecture_ref(),
-            self,
+            self.runtime_architecture_ref(),
             &self.skill_attachment_policy_source,
             &self.chat_model,
         )
@@ -298,7 +298,7 @@ where
     ) -> Result<ScheduledAutomationRun> {
         self.runtime_architecture
             .execute_scoped_scheduled_tool_execution(
-                self,
+                self.runtime_architecture_ref(),
                 self,
                 goal,
                 follow_up,
