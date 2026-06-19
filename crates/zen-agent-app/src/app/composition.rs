@@ -645,6 +645,18 @@ impl RuntimeArchitecture {
         &self.options
     }
 
+    pub(crate) fn skill_attachment_policy_source(&self) -> &SkillAttachmentPolicySource {
+        &self.skill_attachment_policy_source
+    }
+
+    pub(crate) fn task_store(&self) -> &dyn TaskStorePort {
+        self.handles.tasks.as_ref()
+    }
+
+    pub(crate) fn chat_model(&self) -> &dyn ChatModelPort {
+        self.handles.chat_model.as_ref()
+    }
+
     pub(crate) fn memory_service(&self) -> &MemoryService {
         self.services.memory.as_ref()
     }

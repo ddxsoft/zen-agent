@@ -53,36 +53,11 @@ pub struct SessionRuntimeAppService<
     G,
     U,
 > {
-    pub(crate) session_store: S,
-    pub(crate) runtime_event_store: E,
+    pub(crate) legacy_marker_a: PhantomData<(S, E, TE, TC, AR, BJ, N, P, R, X, Y)>,
+    pub(crate) legacy_marker_b: PhantomData<(Q, K, H, I, J, L, G, U)>,
     pub(crate) task_store: T,
-    pub(crate) task_event_store: TE,
-    pub(crate) tool_call_store: TC,
-    pub(crate) approval_request_store: AR,
-    pub(crate) background_job_store: PhantomData<BJ>,
-    pub(crate) memory_store: PhantomData<N>,
-    pub(crate) context_projection_store: P,
-    #[allow(dead_code)]
-    pub(crate) tool_registry: R,
-    #[allow(dead_code)]
-    pub(crate) tool_executor: X,
-    pub(crate) prompt_guard: BuiltinPromptInjectionGuard,
-    pub(crate) tool_output_compactor: BuiltinToolOutputCompactor,
     pub(crate) chat_model: M,
-    #[allow(dead_code)]
-    pub(crate) policy_evaluator: Y,
     pub(crate) budget_ledger: Z,
-    #[allow(dead_code)]
-    pub(crate) sandbox_profile_catalog: Q,
-    pub(crate) extension_catalog: K,
-    pub(crate) experience_record_store: H,
-    pub(crate) profile_fact_store: I,
-    pub(crate) skill_candidate_store: J,
-    pub(crate) skill_registry_store: L,
-    pub(crate) skill_package_state_store: Arc<dyn SkillPackageStateStorePort>,
-    pub(crate) gateway_binding_store: G,
-    pub(crate) stewardship_store: U,
-    pub(crate) autonomy_store: U,
     pub(crate) session_tool_budget_limit: PersonalBudgetLimit,
     pub(crate) skill_attachment_policy_source: SkillAttachmentPolicySource,
     pub(crate) credential_pool: OptionalCredentialPool,
@@ -98,7 +73,7 @@ pub struct SessionRuntimeAppService<
     pub(crate) remote_registry_review_store: OptionalRemoteRegistryReviewStore,
     pub(crate) provider_cost_estimator: OptionalProviderCostEstimator,
     pub(crate) llm_compaction: LlmCompactionRuntimeConfig,
-    pub(crate) runtime_architecture: RuntimeArchitecture,
+    pub(crate) app: crate::app::runtime::ZenAgentApp,
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
@@ -158,76 +133,46 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         G: GatewayBindingStorePort + ChannelStorePort + Clone + 'static,
         U: StewardshipStorePort + AutonomyStorePort + Clone + 'static,
     {
-        let memory_handle = Arc::new(memory_store.clone());
-        let learning_handle = Arc::new(experience_record_store.clone());
-        let channel_handle = Arc::new(gateway_binding_store.clone());
-        let stewardship_handle = Arc::new(stewardship_store.clone());
         let runtime_options = RuntimeOptions::default();
         let skill_attachment_policy_source = SkillAttachmentPolicySource::default();
-        let runtime_architecture = RuntimeArchitecture::new(
-            RuntimeDependencyHandles {
-                sessions: Arc::new(session_store.clone()),
-                runtime_events: Arc::new(runtime_event_store.clone()),
-                tasks: Arc::new(task_store.clone()),
-                task_events: Arc::new(task_event_store.clone()),
-                tool_calls: Arc::new(tool_call_store.clone()),
-                approvals: Arc::new(approval_request_store.clone()),
-                background_jobs: Arc::new(background_job_store.clone()),
-                memories: memory_handle.clone(),
-                memory_evidence: memory_handle,
-                context_projections: Arc::new(context_projection_store.clone()),
-                tool_registry: Arc::new(tool_registry.clone()),
-                tool_executor: Arc::new(tool_executor.clone()),
-                prompt_guard: Arc::new(prompt_guard.clone()),
-                tool_output_compactor: Arc::new(tool_output_compactor.clone()),
-                chat_model: Arc::new(chat_model.clone()),
-                policy: Arc::new(policy_evaluator.clone()),
-                budget: Arc::new(budget_ledger.clone()),
-                sandbox_profiles: Arc::new(sandbox_profile_catalog.clone()),
-                extensions: Arc::new(extension_catalog.clone()),
-                experiences: learning_handle.clone(),
-                learning_intents: learning_handle,
-                profiles: Arc::new(profile_fact_store.clone()),
-                skill_candidates: Arc::new(skill_candidate_store.clone()),
-                skill_registry: Arc::new(skill_registry_store.clone()),
-                skill_package_state: skill_package_state_store.clone(),
-                gateway_bindings: channel_handle.clone(),
-                channels: channel_handle,
-                stewardship: stewardship_handle,
-                autonomy: Arc::new(autonomy_store.clone()),
-            },
-            runtime_options,
-            skill_attachment_policy_source.clone(),
+        let runtime_architecture = crate::app::runtime_builder::build_runtime_architecture(
+            &session_store,
+            &runtime_event_store,
+            &task_store,
+            &task_event_store,
+            &tool_call_store,
+            &approval_request_store,
+            &background_job_store,
+            &memory_store,
+            &context_projection_store,
+            &tool_registry,
+            &tool_executor,
+            &prompt_guard,
+            &tool_output_compactor,
+            &chat_model,
+            &policy_evaluator,
+            &budget_ledger,
+            &sandbox_profile_catalog,
+            &extension_catalog,
+            &experience_record_store,
+            &profile_fact_store,
+            &skill_candidate_store,
+            &skill_registry_store,
+            skill_package_state_store.clone(),
+            &gateway_binding_store,
+            &stewardship_store,
+            &autonomy_store,
             workspace_root.clone(),
             session_tool_budget_limit.clone(),
+            skill_attachment_policy_source.clone(),
+            runtime_options,
         );
         Self {
-            session_store,
-            runtime_event_store,
+            legacy_marker_a: PhantomData,
+            legacy_marker_b: PhantomData,
             task_store,
-            task_event_store,
-            tool_call_store,
-            approval_request_store,
-            background_job_store: PhantomData,
-            memory_store: PhantomData,
-            context_projection_store,
-            tool_registry,
-            tool_executor,
-            prompt_guard,
-            tool_output_compactor,
             chat_model,
-            policy_evaluator,
             budget_ledger,
-            sandbox_profile_catalog,
-            extension_catalog,
-            experience_record_store,
-            profile_fact_store,
-            skill_candidate_store,
-            skill_registry_store,
-            skill_package_state_store,
-            gateway_binding_store,
-            stewardship_store,
-            autonomy_store,
             session_tool_budget_limit,
             skill_attachment_policy_source,
             credential_pool: OptionalCredentialPool::default(),
@@ -243,39 +188,39 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             remote_registry_review_store: OptionalRemoteRegistryReviewStore::default(),
             provider_cost_estimator: OptionalProviderCostEstimator::default(),
             llm_compaction: LlmCompactionRuntimeConfig::default(),
-            runtime_architecture,
+            app: crate::app::runtime::ZenAgentApp::from_architecture(runtime_architecture),
         }
     }
 
     pub fn runtime_options_for_test(&self) -> RuntimeOptionsSnapshot {
-        self.runtime_architecture.options().snapshot()
+        self.arch().options().snapshot()
     }
 
     pub fn runtime_service_names_for_test(&self) -> Vec<&'static str> {
-        self.runtime_architecture.service_names()
+        self.arch().service_names()
     }
 
     pub fn runtime_architecture_snapshot_for_test(&self) -> RuntimeArchitectureSnapshot {
-        self.runtime_architecture.snapshot()
+        self.arch().snapshot()
     }
 
     pub fn with_credential_pool(mut self, credential_pool: Arc<dyn CredentialPoolPort>) -> Self {
         self.credential_pool = OptionalCredentialPool(Some(credential_pool.clone()));
-        self.runtime_architecture
+        self.arch_mut()
             .update_options(|options| options.credential_pool = Some(credential_pool));
         self
     }
 
     pub fn with_mcp_client(mut self, mcp_client: Arc<dyn McpClientPort>) -> Self {
         self.mcp_client = OptionalMcpClient(Some(mcp_client.clone()));
-        self.runtime_architecture
+        self.arch_mut()
             .update_options(|options| options.mcp_client = Some(mcp_client));
         self
     }
 
     pub fn with_mcp_operator_store(mut self, store: Arc<dyn McpOperatorStorePort>) -> Self {
         self.mcp_operator_store = OptionalMcpOperatorStore(Some(store.clone()));
-        self.runtime_architecture
+        self.arch_mut()
             .update_options(|options| options.mcp_operator_store = Some(store));
         self
     }
@@ -285,7 +230,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         catalog: McpOperatorConfigCatalogInput,
     ) -> Self {
         self.mcp_operator_config_catalog = catalog.clone();
-        self.runtime_architecture
+        self.arch_mut()
             .update_options(|options| options.mcp_operator_config_catalog = catalog);
         self
     }
@@ -296,7 +241,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ) -> Self {
         self.executable_source_lifecycle_store =
             OptionalExecutableSourceLifecycleStore(Some(store.clone()));
-        self.runtime_architecture
+        self.arch_mut()
             .update_options(|options| options.executable_source_lifecycle_store = Some(store));
         self
     }
@@ -307,7 +252,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ) -> Self {
         self.external_source_trust_policy_store =
             OptionalExternalSourceTrustPolicyStore(Some(trust_policy_store.clone()));
-        self.runtime_architecture.update_options(|options| {
+        self.arch_mut().update_options(|options| {
             options.external_source_trust_policy_store = Some(trust_policy_store)
         });
         self
@@ -315,7 +260,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 
     pub fn with_hook_registry(mut self, hook_registry: Arc<dyn HookRegistryPort>) -> Self {
         self.hook_registry = OptionalHookRegistry(Some(hook_registry.clone()));
-        self.runtime_architecture
+        self.arch_mut()
             .update_options(|options| options.hook_registry = Some(hook_registry));
         self
     }
@@ -325,7 +270,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         observer: Arc<dyn HookLifecycleObserverPort>,
     ) -> Self {
         self.hook_lifecycle_observer = OptionalHookLifecycleObserver(Some(observer.clone()));
-        self.runtime_architecture
+        self.arch_mut()
             .update_options(|options| options.hook_lifecycle_observer = Some(observer));
         self
     }
@@ -335,7 +280,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         catalog: Arc<dyn RemoteRegistryCatalogPort>,
     ) -> Self {
         self.remote_registry_catalog = OptionalRemoteRegistryCatalog(Some(catalog.clone()));
-        self.runtime_architecture
+        self.arch_mut()
             .update_options(|options| options.remote_registry_catalog = Some(catalog));
         self
     }
@@ -346,7 +291,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ) -> Self {
         self.remote_registry_evidence_store =
             OptionalRemoteRegistryEvidenceStore(Some(store.clone()));
-        self.runtime_architecture
+        self.arch_mut()
             .update_options(|options| options.remote_registry_evidence_store = Some(store));
         self
     }
@@ -356,7 +301,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         store: Arc<dyn RemoteRegistryReviewStorePort>,
     ) -> Self {
         self.remote_registry_review_store = OptionalRemoteRegistryReviewStore(Some(store.clone()));
-        self.runtime_architecture
+        self.arch_mut()
             .update_options(|options| options.remote_registry_review_store = Some(store));
         self
     }
@@ -367,21 +312,16 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ) -> Self {
         let estimator = Arc::new(estimator);
         self.provider_cost_estimator = OptionalProviderCostEstimator(Some(estimator.clone()));
-        self.runtime_architecture
+        self.arch_mut()
             .update_options(|options| options.provider_cost_estimator = Some(estimator));
         self
     }
 
     pub fn with_llm_compaction_policy_for_test(mut self, policy: LlmCompactionPolicy) -> Self {
         self.llm_compaction.policy = policy.clone();
-        self.runtime_architecture
+        self.arch_mut()
             .update_options(|options| options.llm_compaction_policy = policy);
         self
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn tool_registry_ref(&self) -> &R {
-        &self.tool_registry
     }
 
     pub(crate) fn task_store_ref(&self) -> &T {
@@ -389,7 +329,15 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     }
 
     pub(crate) fn runtime_architecture_ref(&self) -> &RuntimeArchitecture {
-        &self.runtime_architecture
+        self.arch()
+    }
+
+    pub(crate) fn arch(&self) -> &RuntimeArchitecture {
+        self.app.architecture()
+    }
+
+    pub(crate) fn arch_mut(&mut self) -> &mut RuntimeArchitecture {
+        self.app.architecture_mut()
     }
 
     #[allow(dead_code)]
@@ -428,7 +376,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         G: GatewayBindingStorePort + ChannelStorePort,
         U: StewardshipStorePort + AutonomyStorePort,
     {
-        self.runtime_architecture
+        self.arch()
             .submit_prompt_and_capture_messages(
                 self.submit_prompt(session_id, prompt_text),
                 &self.chat_model,
@@ -440,15 +388,45 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     where
         M: CapturedMessagesPort,
     {
-        self.runtime_architecture
-            .captured_messages_for_test(&self.chat_model)
+        self.arch().captured_messages_for_test(&self.chat_model)
     }
 
     pub fn captured_requests_for_test(&self) -> CapturedModelRequests
     where
         M: CapturedMessagesPort,
     {
-        self.runtime_architecture
-            .captured_requests_for_test(&self.chat_model)
+        self.arch().captured_requests_for_test(&self.chat_model)
+    }
+}
+
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    crate::app::runtime_builder::RuntimeArchitectureSource
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
+{
+    fn runtime_architecture(&self) -> &RuntimeArchitecture {
+        self.runtime_architecture_ref()
     }
 }

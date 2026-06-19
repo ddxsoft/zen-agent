@@ -2,71 +2,61 @@ use anyhow::Result;
 use std::path::PathBuf;
 use zen_agent_ports::{ChatModelPort, ExtensionCatalogPort};
 
-use crate::{
-    app::runtime::ZenAgentApp, build_sqlite_backed_app_service,
-    build_sqlite_backed_app_service_with_database_url,
-    build_sqlite_backed_app_service_with_database_url_and_chat_model,
-    build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model,
-    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
-    build_sqlite_backed_app_service_with_session_tool_budget,
-    build_sqlite_backed_app_service_with_workspace_root, ConfiguredSqliteSessionRuntimeAppService,
-    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, SqliteSessionRuntimeAppService,
-};
+use crate::{app::runtime::ZenAgentApp, app::runtime_builder::RuntimeBuilder};
 
-pub type SqliteZenAgentApp = ZenAgentApp<SqliteSessionRuntimeAppService>;
-pub type ConfiguredSqliteZenAgentApp<M> = ZenAgentApp<ConfiguredSqliteSessionRuntimeAppService<M>>;
-pub type ConfiguredSqliteZenAgentAppWithCatalog<M, K> =
-    ZenAgentApp<ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K>>;
+pub type SqliteZenAgentApp = ZenAgentApp;
+pub type ConfiguredSqliteZenAgentApp = ZenAgentApp;
+pub type ConfiguredSqliteZenAgentAppWithCatalog = ZenAgentApp;
 
 pub async fn build_sqlite_zen_agent_app() -> Result<SqliteZenAgentApp> {
-    Ok(ZenAgentApp::new(build_sqlite_backed_app_service().await?))
+    RuntimeBuilder::sqlite_defaults().build().await
 }
 
 pub async fn build_sqlite_zen_agent_app_with_database_url(
     database_url: &str,
 ) -> Result<SqliteZenAgentApp> {
-    Ok(ZenAgentApp::new(
-        build_sqlite_backed_app_service_with_database_url(database_url).await?,
-    ))
+    RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .build()
+        .await
 }
 
 pub async fn build_sqlite_zen_agent_app_with_workspace_root(
     workspace_root: PathBuf,
 ) -> Result<SqliteZenAgentApp> {
-    Ok(ZenAgentApp::new(
-        build_sqlite_backed_app_service_with_workspace_root(workspace_root).await?,
-    ))
+    RuntimeBuilder::sqlite_defaults()
+        .with_workspace_root(workspace_root)
+        .build()
+        .await
 }
 
 pub async fn build_sqlite_zen_agent_app_with_database_url_and_chat_model<M>(
     database_url: &str,
     chat_model: M,
-) -> Result<ConfiguredSqliteZenAgentApp<M>>
+) -> Result<ConfiguredSqliteZenAgentApp>
 where
     M: ChatModelPort + Clone + 'static,
 {
-    Ok(ZenAgentApp::new(
-        build_sqlite_backed_app_service_with_database_url_and_chat_model(database_url, chat_model)
-            .await?,
-    ))
+    RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .with_workspace_root(crate::unique_temp_workspace_root("zen-agent-app-workspace"))
+        .build_with_chat_model(chat_model)
+        .await
 }
 
 pub async fn build_sqlite_zen_agent_app_with_database_url_workspace_root_and_chat_model<M>(
     database_url: &str,
     workspace_root: PathBuf,
     chat_model: M,
-) -> Result<ConfiguredSqliteZenAgentApp<M>>
+) -> Result<ConfiguredSqliteZenAgentApp>
 where
     M: ChatModelPort + Clone + 'static,
 {
-    Ok(ZenAgentApp::new(
-        build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-            database_url,
-            workspace_root,
-            chat_model,
-        )
-        .await?,
-    ))
+    RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .with_workspace_root(workspace_root)
+        .build_with_chat_model(chat_model)
+        .await
 }
 
 pub async fn build_sqlite_zen_agent_app_with_database_url_workspace_root_chat_model_and_extension_catalog<
@@ -77,26 +67,27 @@ pub async fn build_sqlite_zen_agent_app_with_database_url_workspace_root_chat_mo
     workspace_root: PathBuf,
     chat_model: M,
     extension_catalog: K,
-) -> Result<ConfiguredSqliteZenAgentAppWithCatalog<M, K>>
+) -> Result<ConfiguredSqliteZenAgentAppWithCatalog>
 where
     M: ChatModelPort + Clone + 'static,
     K: ExtensionCatalogPort + Clone + 'static,
 {
-    Ok(ZenAgentApp::new(
-        build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
-            database_url,
-            workspace_root,
-            chat_model,
-            extension_catalog,
-        )
-        .await?,
-    ))
+    RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .with_workspace_root(workspace_root)
+        .build_with_chat_model_and_extension_catalog(chat_model, extension_catalog)
+        .await
 }
 
 pub async fn build_sqlite_zen_agent_app_with_session_tool_budget(
     max_tool_units: u32,
 ) -> Result<SqliteZenAgentApp> {
-    Ok(ZenAgentApp::new(
-        build_sqlite_backed_app_service_with_session_tool_budget(max_tool_units).await?,
-    ))
+    RuntimeBuilder::sqlite_defaults()
+        .with_session_tool_budget(max_tool_units)
+        .build()
+        .await
+}
+
+pub async fn build_runtime_builder_sqlite_app() -> Result<SqliteZenAgentApp> {
+    build_sqlite_zen_agent_app().await
 }

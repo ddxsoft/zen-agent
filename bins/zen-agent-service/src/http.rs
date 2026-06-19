@@ -2,14 +2,14 @@ use anyhow::{anyhow, Result};
 use std::collections::BTreeMap;
 use std::future::Future;
 use tokio::net::{TcpListener, TcpStream};
-use zen_agent_app::{FeishuCallbackIngressRequest, SqliteSessionRuntimeAppService};
+use zen_agent_app::{FeishuCallbackIngressRequest, ZenAgentApp};
 use zen_agent_ports::{FeishuCallbackHeaders, FeishuCallbackVerifierPort};
 
 const MAX_CALLBACK_BODY_BYTES: usize = 256 * 1024;
 
 pub async fn serve_feishu_callback_http_with_listener_shutdown<V, F>(
     listener: TcpListener,
-    app: SqliteSessionRuntimeAppService,
+    app: ZenAgentApp,
     verifier: V,
     shutdown: F,
 ) -> Result<()>
@@ -33,11 +33,7 @@ where
     }
 }
 
-async fn handle_connection<V>(
-    mut stream: TcpStream,
-    app: SqliteSessionRuntimeAppService,
-    verifier: V,
-) -> Result<()>
+async fn handle_connection<V>(mut stream: TcpStream, app: ZenAgentApp, verifier: V) -> Result<()>
 where
     V: FeishuCallbackVerifierPort,
 {
@@ -47,11 +43,7 @@ where
     Ok(())
 }
 
-async fn handle_request<V>(
-    request: RawHttpRequest,
-    app: SqliteSessionRuntimeAppService,
-    verifier: &V,
-) -> String
+async fn handle_request<V>(request: RawHttpRequest, app: ZenAgentApp, verifier: &V) -> String
 where
     V: FeishuCallbackVerifierPort,
 {
@@ -75,6 +67,7 @@ where
     }
 
     match app
+        .runtime()
         .submit_feishu_callback_ingress(
             FeishuCallbackIngressRequest {
                 adapter_id,

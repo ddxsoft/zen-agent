@@ -1,14 +1,7 @@
-use zen_agent_ports::{
-    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
-};
+use zen_agent_ports::{ChatModelPort, TaskStorePort};
 
 use crate::{
+    app::composition::RuntimeArchitecture, app::runtime_compat::CompatFacadeHolder,
     autonomy::service::AutonomyAppService, channel::service::ChannelAppService,
     extensions::service::ExtensionsAppService, learning::service::LearningAppService,
     memory::service::MemoryAppService, session::service::SessionAppService,
@@ -16,27 +9,55 @@ use crate::{
     task::service::TaskAppService,
 };
 
-pub struct ZenAgentApp<Runtime> {
-    runtime: Runtime,
+#[derive(Clone, Debug)]
+pub struct ZenAgentApp {
+    architecture: RuntimeArchitecture,
+    compat: Option<CompatFacadeHolder>,
 }
 
-impl<Runtime> ZenAgentApp<Runtime> {
-    pub fn new(runtime: Runtime) -> Self {
-        Self { runtime }
+impl ZenAgentApp {
+    pub(crate) fn from_architecture(architecture: RuntimeArchitecture) -> Self {
+        Self {
+            architecture,
+            compat: None,
+        }
     }
 
-    pub fn runtime(&self) -> &Runtime {
-        &self.runtime
+    pub(crate) fn from_architecture_and_compat(
+        architecture: RuntimeArchitecture,
+        compat: CompatFacadeHolder,
+    ) -> Self {
+        Self {
+            architecture,
+            compat: Some(compat),
+        }
     }
 
-    pub fn into_runtime(self) -> Runtime {
-        self.runtime
-    }
-}
-
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    ZenAgentApp<
-        SessionRuntimeAppService<
+    pub fn from_session_runtime<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >(
+        facade: SessionRuntimeAppService<
             S,
             E,
             T,
@@ -60,72 +81,110 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             G,
             U,
         >,
-    >
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort
-        + zen_agent_ports::TaskGraphStorePort
-        + zen_agent_ports::TaskDelegationPlanStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    pub fn session(&self) -> SessionAppService<'_, M>
+    ) -> Self
     where
-        H: Sync,
+        S: Clone + Send + Sync + 'static,
+        E: Clone + Send + Sync + 'static,
+        T: Clone + Send + Sync + 'static,
+        TE: Clone + Send + Sync + 'static,
+        TC: Clone + Send + Sync + 'static,
+        AR: Clone + Send + Sync + 'static,
+        BJ: Send + Sync + 'static,
+        N: Send + Sync + 'static,
+        P: Clone + Send + Sync + 'static,
+        R: Clone + Send + Sync + 'static,
+        X: Clone + Send + Sync + 'static,
+        M: Clone + Send + Sync + 'static,
+        Y: Clone + Send + Sync + 'static,
+        Z: Clone + Send + Sync + 'static,
+        Q: Clone + Send + Sync + 'static,
+        K: Clone + Send + Sync + 'static,
+        H: Clone + Send + Sync + 'static,
+        I: Clone + Send + Sync + 'static,
+        J: Clone + Send + Sync + 'static,
+        L: Clone + Send + Sync + 'static,
+        G: Clone + Send + Sync + 'static,
+        U: Clone + Send + Sync + 'static,
     {
-        self.runtime.session()
+        let architecture = facade.runtime_architecture_ref().clone();
+        Self::from_architecture_and_compat(architecture, CompatFacadeHolder::from_facade(facade))
     }
 
-    pub fn task(&self) -> TaskAppService<'_, T> {
-        self.runtime.task()
+    /// M1 transitional accessor for legacy facade call sites (removed in M2).
+    #[doc(hidden)]
+    pub fn session_runtime_compat<R>(&self) -> &R
+    where
+        R: 'static,
+    {
+        self.compat
+            .as_ref()
+            .expect("ZenAgentApp has no compatibility facade")
+            .downcast_ref::<R>()
+            .expect("ZenAgentApp compat facade downcast failed")
+    }
+
+    pub fn runtime(&self) -> &crate::SqliteSessionRuntimeAppService {
+        self.session_runtime_compat()
+    }
+
+    pub(crate) fn architecture(&self) -> &RuntimeArchitecture {
+        &self.architecture
+    }
+
+    pub(crate) fn architecture_mut(&mut self) -> &mut RuntimeArchitecture {
+        &mut self.architecture
+    }
+
+    pub fn session(&self) -> SessionAppService<'_, dyn ChatModelPort + '_> {
+        SessionAppService::new(
+            self.architecture(),
+            self.architecture(),
+            self.architecture.skill_attachment_policy_source(),
+            self.architecture.chat_model(),
+        )
+    }
+
+    pub fn task(&self) -> TaskAppService<'_, dyn TaskStorePort + '_> {
+        TaskAppService::new(
+            self.architecture(),
+            self.architecture().task_store(),
+            self.architecture(),
+            self.architecture(),
+        )
     }
 
     pub fn memory(&self) -> MemoryAppService<'_> {
-        self.runtime.memory()
+        MemoryAppService::new(self.architecture().memory_service())
     }
 
     pub fn learning(&self) -> LearningAppService<'_> {
-        self.runtime.learning()
+        LearningAppService::new(self.architecture().learning_service())
     }
 
     pub fn channel(&self) -> ChannelAppService<'_> {
-        self.runtime.channel()
+        ChannelAppService::new(self.architecture(), self.architecture())
     }
 
     pub fn stewardship(&self) -> StewardshipAppService<'_> {
-        self.runtime.stewardship()
+        StewardshipAppService::new(
+            self.architecture(),
+            self.architecture(),
+            self.architecture(),
+        )
     }
 
     pub fn autonomy(&self) -> AutonomyAppService<'_> {
-        self.runtime.autonomy()
+        AutonomyAppService::new(self.architecture().autonomy_service())
     }
 
     pub fn extensions(&self) -> ExtensionsAppService<'_> {
-        self.runtime.extensions()
+        ExtensionsAppService::new(self.architecture())
     }
 
     pub async fn get_readiness(
         &self,
         request: crate::ReadinessRequest,
     ) -> anyhow::Result<crate::ReadinessSnapshot> {
-        self.runtime.get_readiness(request).await
+        self.architecture().get_readiness(request).await
     }
 }

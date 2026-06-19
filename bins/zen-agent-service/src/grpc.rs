@@ -27,13 +27,13 @@ use zen_agent_adapters::{
     StaticCompatibilityCatalog, StaticFeishuOutboundSecretResolver, StubChatModel,
 };
 use zen_agent_app::{
-    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
     ChannelIngressRequest, CompatibilityAppService,
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, McpOperatorConfigCatalogInput,
     McpOperatorConfigErrorInput, McpOperatorConfigInput,
     ProviderCheckRequest as AppProviderCheckRequest, ProviderCheckRunInput, ProviderCheckRunOutput,
-    ProviderCheckRunner, ProviderCheckSnapshot as AppProviderCheckSnapshot, ServiceShellAppService,
+    ProviderCheckRunner, ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
+    ServiceShellAppService, ZenAgentApp,
 };
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, CredentialKind, CredentialReference,
@@ -336,10 +336,7 @@ impl ChatModelPort for SwitchableChatModel {
 #[derive(Debug, Clone)]
 pub struct ControlPlaneGrpc {
     shell: ServiceShellAppService,
-    session_runtime: ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<
-        SwitchableChatModel,
-        FilesystemSkillCatalog,
-    >,
+    app: ZenAgentApp,
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
     provider_state: SwitchableChatModel,
     provider_profiles: SqliteRuntimeStateStore,
@@ -533,29 +530,29 @@ impl ControlPlaneGrpc {
             }
         }
         let mcp_client = Arc::new(McpClientRouter::new(routes)?);
-        let session_runtime =
-            build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
-                    &config.database_url,
-                    config.workspace_root.clone(),
-                    provider_state.clone(),
-                    FilesystemSkillCatalog::new(
-                        config.profile_dir.join("skills"),
-                        config.workspace_root.join("skills"),
-                    ),
-                )
-                .await?
-                .with_credential_pool(Arc::new(credential_pool_from_config(config)?))
-                .with_mcp_client(mcp_client)
-                .with_mcp_operator_store(Arc::new(provider_profiles.clone()))
-                .with_mcp_operator_config_catalog(mcp_operator_config_catalog)
-                .with_executable_source_lifecycle_store(Arc::new(provider_profiles.clone()))
-                .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog))
-                .with_remote_registry_evidence_store(Arc::new(provider_profiles.clone()))
-                .with_remote_registry_review_store(Arc::new(provider_profiles.clone()));
+        let app = RuntimeBuilder::sqlite_defaults()
+            .with_database_url(&config.database_url)
+            .with_workspace_root(config.workspace_root.clone())
+            .with_credential_pool(Arc::new(credential_pool_from_config(config)?))
+            .with_mcp_client(mcp_client)
+            .with_mcp_operator_store(Arc::new(provider_profiles.clone()))
+            .with_mcp_operator_config_catalog(mcp_operator_config_catalog)
+            .with_executable_source_lifecycle_store(Arc::new(provider_profiles.clone()))
+            .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog))
+            .with_remote_registry_evidence_store(Arc::new(provider_profiles.clone()))
+            .with_remote_registry_review_store(Arc::new(provider_profiles.clone()))
+            .build_with_chat_model_and_extension_catalog(
+                provider_state.clone(),
+                FilesystemSkillCatalog::new(
+                    config.profile_dir.join("skills"),
+                    config.workspace_root.join("skills"),
+                ),
+            )
+            .await?;
 
         Ok(Self {
             shell: ServiceShellAppService::for_phase4_ready(),
-            session_runtime,
+            app,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
             provider_state,
             provider_profiles,
@@ -571,6 +568,15 @@ impl ControlPlaneGrpc {
             .read()
             .map(|status| status.clone())
             .map_err(|_| tonic::Status::internal("provider status lock poisoned"))
+    }
+
+    fn session_runtime(
+        &self,
+    ) -> &ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<
+        SwitchableChatModel,
+        FilesystemSkillCatalog,
+    > {
+        self.app.session_runtime_compat()
     }
 
     fn active_runtime_implementation(&self) -> Result<String, tonic::Status> {
@@ -960,7 +966,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         _request: tonic::Request<ListExtensionsRequest>,
     ) -> Result<tonic::Response<ListExtensionsReply>, tonic::Status> {
         let snapshot = self
-            .session_runtime
+            .session_runtime()
             .list_extensions()
             .await
             .map_err(map_session_runtime_error)?;
@@ -1007,7 +1013,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         _request: tonic::Request<ListSkillPackagesRequest>,
     ) -> Result<tonic::Response<ListSkillPackagesReply>, tonic::Status> {
         let packages = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .list_skill_packages()
             .await
@@ -1054,7 +1060,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<InspectSkillPackageRequest>,
     ) -> Result<tonic::Response<InspectSkillPackageReply>, tonic::Status> {
         let package = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .inspect_skill_package(request.into_inner().skill_name)
             .await
@@ -1131,7 +1137,7 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ViewSkillPackageFileReply>, tonic::Status> {
         let request = request.into_inner();
         let view = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .view_skill_package_file(request.skill_name, request.relative_path)
             .await
@@ -1152,13 +1158,13 @@ impl ExtensionControl for ControlPlaneGrpc {
         let request = request.into_inner();
         let state = match request.runtime_state.as_str() {
             "enabled" | "ENABLED" => {
-                self.session_runtime
+                self.session_runtime()
                     .extensions()
                     .enable_skill_package(request.skill_name)
                     .await
             }
             "disabled" | "DISABLED" => {
-                self.session_runtime
+                self.session_runtime()
                     .extensions()
                     .disable_skill_package(
                         request.skill_name,
@@ -1187,7 +1193,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<ExplainSkillPackageRequest>,
     ) -> Result<tonic::Response<ExplainSkillPackageReply>, tonic::Status> {
         let explanation = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .explain_skill_package(request.into_inner().skill_name)
             .await
@@ -1214,7 +1220,7 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SubmitGatewayPromptReply>, tonic::Status> {
         let request = request.into_inner();
         let reply = self
-            .session_runtime
+            .session_runtime()
             .submit_gateway_prompt(
                 request.gateway_name,
                 request.external_thread_id,
@@ -1238,7 +1244,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         _request: tonic::Request<ListMcpServersRequest>,
     ) -> Result<tonic::Response<ListMcpServersReply>, tonic::Status> {
         let servers = self
-            .session_runtime
+            .session_runtime()
             .list_mcp_servers_for_operator()
             .await
             .map_err(map_session_runtime_error)?;
@@ -1255,7 +1261,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<InspectMcpServerRequest>,
     ) -> Result<tonic::Response<InspectMcpServerReply>, tonic::Status> {
         let server = self
-            .session_runtime
+            .session_runtime()
             .inspect_mcp_server_for_operator(request.into_inner().server_id)
             .await
             .map_err(map_session_runtime_error)?;
@@ -1270,11 +1276,11 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SetMcpServerEnabledReply>, tonic::Status> {
         let request = request.into_inner();
         let server = if request.enabled {
-            self.session_runtime
+            self.session_runtime()
                 .enable_mcp_server_for_operator(request.server_id)
                 .await
         } else {
-            self.session_runtime
+            self.session_runtime()
                 .disable_mcp_server_for_operator(
                     request.server_id,
                     (!request.reason.is_empty()).then_some(request.reason),
@@ -1292,7 +1298,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<CheckMcpServerRequest>,
     ) -> Result<tonic::Response<CheckMcpServerReply>, tonic::Status> {
         let evidence = self
-            .session_runtime
+            .session_runtime()
             .check_mcp_server_for_operator(request.into_inner().server_id)
             .await
             .map_err(map_session_runtime_error)?;
@@ -1307,7 +1313,7 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<InspectExecutableSourceLifecycleReply>, tonic::Status> {
         let request = request.into_inner();
         let source = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .inspect_executable_source_lifecycle(request.source_kind, request.source_id)
             .await
@@ -1324,7 +1330,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<SetExecutableSourceLifecycleRequest>,
     ) -> Result<tonic::Response<SetExecutableSourceLifecycleReply>, tonic::Status> {
         let request = request.into_inner();
-        let extensions = self.session_runtime.extensions();
+        let extensions = self.session_runtime().extensions();
         let evidence = match request.action.as_str() {
             "enable" => {
                 extensions
@@ -1396,7 +1402,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         _request: tonic::Request<ListRemoteRegistriesRequest>,
     ) -> Result<tonic::Response<ListRemoteRegistriesReply>, tonic::Status> {
         let registries = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .list_remote_registries()
             .await
@@ -1415,7 +1421,7 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<InspectRemoteRegistryReply>, tonic::Status> {
         let request = request.into_inner();
         let registry = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .inspect_remote_registry(request.registry_id)
             .await
@@ -1431,7 +1437,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<RefreshRemoteRegistryRequest>,
     ) -> Result<tonic::Response<RefreshRemoteRegistryReply>, tonic::Status> {
         let refresh = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .refresh_remote_registry(request.into_inner().registry_id)
             .await
@@ -1446,7 +1452,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<ListRemoteCatalogEntriesRequest>,
     ) -> Result<tonic::Response<ListRemoteCatalogEntriesReply>, tonic::Status> {
         let entries = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .list_remote_catalog_entries(request.into_inner().registry_id)
             .await
@@ -1465,7 +1471,7 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<InspectRemoteCatalogEntryReply>, tonic::Status> {
         let request = request.into_inner();
         let entry = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .inspect_remote_catalog_entry(request.registry_id, request.entry_id)
             .await
@@ -1482,7 +1488,7 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ReviewRemoteCatalogEntryReply>, tonic::Status> {
         let request = request.into_inner();
         let review = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .open_remote_registry_install_review(request.registry_id, request.entry_id)
             .await
@@ -1498,7 +1504,7 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<RemoteRegistryReviewReply>, tonic::Status> {
         let request = request.into_inner();
         let review = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .approve_remote_registry_install_review(
                 request.review_id,
@@ -1518,7 +1524,7 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<RemoteRegistryReviewReply>, tonic::Status> {
         let request = request.into_inner();
         let review = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .reject_remote_registry_install_review(
                 request.review_id,
@@ -1537,7 +1543,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         _request: tonic::Request<ListRemoteRegistryStagedProposalsRequest>,
     ) -> Result<tonic::Response<ListRemoteRegistryStagedProposalsReply>, tonic::Status> {
         let proposals = self
-            .session_runtime
+            .session_runtime()
             .extensions()
             .list_remote_registry_staged_proposals()
             .await
@@ -1560,7 +1566,7 @@ impl ChannelControl for ControlPlaneGrpc {
         _request: tonic::Request<ListChannelsRequest>,
     ) -> Result<tonic::Response<ListChannelsReply>, tonic::Status> {
         let channels = self
-            .session_runtime
+            .session_runtime()
             .ensure_builtin_channel_seeds()
             .await
             .map_err(map_session_runtime_error)?;
@@ -1573,17 +1579,17 @@ impl ChannelControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<SetChannelEnabledRequest>,
     ) -> Result<tonic::Response<SetChannelEnabledReply>, tonic::Status> {
-        self.session_runtime
+        self.session_runtime()
             .ensure_builtin_channel_seeds()
             .await
             .map_err(map_session_runtime_error)?;
         let request = request.into_inner();
         let channel = if request.enabled {
-            self.session_runtime
+            self.session_runtime()
                 .enable_channel_by_adapter_id(&request.adapter_id)
                 .await
         } else {
-            self.session_runtime
+            self.session_runtime()
                 .disable_channel_by_adapter_id(&request.adapter_id)
                 .await
         }
@@ -1598,7 +1604,7 @@ impl ChannelControl for ControlPlaneGrpc {
         request: tonic::Request<TestChannelRequest>,
     ) -> Result<tonic::Response<TestChannelReply>, tonic::Status> {
         let adapter_id = request.into_inner().adapter_id;
-        self.session_runtime
+        self.session_runtime()
             .ensure_builtin_channel_seeds()
             .await
             .map_err(map_session_runtime_error)?;
@@ -1614,12 +1620,12 @@ impl ChannelControl for ControlPlaneGrpc {
         request: tonic::Request<TestChannelTransportRequest>,
     ) -> Result<tonic::Response<TestChannelTransportReply>, tonic::Status> {
         let adapter_id = request.into_inner().adapter_id;
-        self.session_runtime
+        self.session_runtime()
             .ensure_builtin_channel_seeds()
             .await
             .map_err(map_session_runtime_error)?;
         let snapshot = self
-            .session_runtime
+            .session_runtime()
             .test_channel_transport(&adapter_id)
             .await
             .map_err(map_session_runtime_error)?;
@@ -1637,7 +1643,7 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SubmitChannelIngressReply>, tonic::Status> {
         let request = request.into_inner();
         let result = self
-            .session_runtime
+            .session_runtime()
             .submit_channel_ingress(ChannelIngressRequest {
                 adapter_id: request.adapter_id,
                 external_message_id: request.external_message_id,
@@ -1670,12 +1676,12 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListChannelBindingsReply>, tonic::Status> {
         let adapter_id = request.into_inner().adapter_id;
         let identity_bindings = self
-            .session_runtime
+            .session_runtime()
             .list_channel_identity_bindings((!adapter_id.is_empty()).then_some(adapter_id.as_str()))
             .await
             .map_err(map_session_runtime_error)?;
         let thread_bindings = self
-            .session_runtime
+            .session_runtime()
             .list_channel_thread_bindings((!adapter_id.is_empty()).then_some(adapter_id.as_str()))
             .await
             .map_err(map_session_runtime_error)?;
@@ -1712,7 +1718,7 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ApproveChannelBindingReply>, tonic::Status> {
         let request = request.into_inner();
         let decision = self
-            .session_runtime
+            .session_runtime()
             .approve_channel_binding(ChannelBindingReviewRequest {
                 adapter_id: request.adapter_id,
                 external_user_id: request.external_user_id,
@@ -1735,7 +1741,7 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<RejectChannelBindingReply>, tonic::Status> {
         let request = request.into_inner();
         let decision = self
-            .session_runtime
+            .session_runtime()
             .reject_channel_binding(ChannelBindingReviewRequest {
                 adapter_id: request.adapter_id,
                 external_user_id: request.external_user_id,
@@ -1759,7 +1765,7 @@ impl ChannelControl for ControlPlaneGrpc {
         let request = request.into_inner();
         let (identity_binding, thread_binding) = match request.binding_kind.as_str() {
             "IDENTITY" => (
-                self.session_runtime
+                self.session_runtime()
                     .reset_channel_identity_binding(
                         &request.binding_id,
                         request.reason,
@@ -1771,7 +1777,7 @@ impl ChannelControl for ControlPlaneGrpc {
             ),
             "THREAD" => (
                 None,
-                self.session_runtime
+                self.session_runtime()
                     .reset_channel_thread_binding(
                         &request.binding_id,
                         request.reason,
@@ -1809,7 +1815,7 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<RebindChannelThreadReply>, tonic::Status> {
         let request = request.into_inner();
         let thread_binding = self
-            .session_runtime
+            .session_runtime()
             .rebind_channel_thread(
                 &request.thread_binding_id,
                 &request.session_id,
@@ -1838,7 +1844,7 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListChannelBindingDecisionsReply>, tonic::Status> {
         let request = request.into_inner();
         let decisions = self
-            .session_runtime
+            .session_runtime()
             .list_channel_binding_decisions(
                 (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
                 limit_or_default(request.limit, 20),
@@ -1859,7 +1865,7 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListChannelIngressDiagnosticsReply>, tonic::Status> {
         let request = request.into_inner();
         let diagnostics = self
-            .session_runtime
+            .session_runtime()
             .list_channel_ingress_diagnostics(
                 (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
                 limit_or_default(request.limit, 20),
@@ -1880,7 +1886,7 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListChannelThreadBindingsReply>, tonic::Status> {
         let adapter_id = request.into_inner().adapter_id;
         let bindings = self
-            .session_runtime
+            .session_runtime()
             .list_channel_thread_bindings((!adapter_id.is_empty()).then_some(adapter_id.as_str()))
             .await
             .map_err(map_session_runtime_error)?;
@@ -1906,7 +1912,7 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListChannelDeliveryAttemptsReply>, tonic::Status> {
         let limit = request.into_inner().limit;
         let attempts = self
-            .session_runtime
+            .session_runtime()
             .list_channel_delivery_attempts(if limit == 0 { 20 } else { limit as usize })
             .await
             .map_err(map_session_runtime_error)?;
@@ -1935,7 +1941,7 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<TickChannelDeliveryReply>, tonic::Status> {
         let limit = request.into_inner().limit;
         let result = self
-            .session_runtime
+            .session_runtime()
             .tick_channel_delivery(if limit == 0 { 20 } else { limit as usize })
             .await
             .map_err(map_session_runtime_error)?;
@@ -1954,7 +1960,7 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<PollChannelTransportReply>, tonic::Status> {
         let request = request.into_inner();
         let snapshot = self
-            .session_runtime
+            .session_runtime()
             .poll_channel_transport(
                 &request.adapter_id,
                 (!request.cursor.is_empty()).then_some(request.cursor),
@@ -1984,7 +1990,7 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<TickChannelTransportDeliveryReply>, tonic::Status> {
         let request = request.into_inner();
         let result = self
-            .session_runtime
+            .session_runtime()
             .tick_channel_transport_delivery(
                 &request.adapter_id,
                 if request.limit == 0 {
@@ -2017,7 +2023,7 @@ impl ChannelControl for ControlPlaneGrpc {
             ScriptedFeishuHttpClient::new(),
         );
         let snapshot = self
-            .session_runtime
+            .session_runtime()
             .channel()
             .run_feishu_transport_check(
                 zen_agent_app::FeishuTransportCheckRequest {
@@ -2073,7 +2079,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CreateStewardshipGoalReply>, tonic::Status> {
         let request = request.into_inner();
         let goal = self
-            .session_runtime
+            .session_runtime()
             .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
                 title: request.title,
                 success_criteria: request.success_criteria,
@@ -2092,7 +2098,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListStewardshipGoalsReply>, tonic::Status> {
         let request = request.into_inner();
         let goals = self
-            .session_runtime
+            .session_runtime()
             .list_stewardship_goals(
                 (!request.state.is_empty()).then_some(request.state),
                 limit_or_default(request.limit, 20),
@@ -2112,7 +2118,7 @@ impl StewardshipControl for ControlPlaneGrpc {
         request: tonic::Request<GetStewardshipGoalRequest>,
     ) -> Result<tonic::Response<GetStewardshipGoalReply>, tonic::Status> {
         let goal = self
-            .session_runtime
+            .session_runtime()
             .get_stewardship_goal(&request.into_inner().goal_id)
             .await
             .map_err(map_stewardship_error)?
@@ -2126,7 +2132,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CloseStewardshipGoalReply>, tonic::Status> {
         let request = request.into_inner();
         let goal = self
-            .session_runtime
+            .session_runtime()
             .close_stewardship_goal(&request.goal_id, request.reason)
             .await
             .map_err(map_stewardship_error)?
@@ -2140,7 +2146,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CreateFollowUpReply>, tonic::Status> {
         let request = request.into_inner();
         let follow_up = self
-            .session_runtime
+            .session_runtime()
             .create_follow_up(zen_agent_app::CreateFollowUpRequest {
                 goal_id: request.goal_id,
                 session_id: request.session_id,
@@ -2159,7 +2165,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListFollowUpsReply>, tonic::Status> {
         let request = request.into_inner();
         let follow_ups = self
-            .session_runtime
+            .session_runtime()
             .list_follow_ups_for_goal(&request.goal_id, limit_or_default(request.limit, 20))
             .await
             .map_err(map_stewardship_error)?;
@@ -2173,7 +2179,7 @@ impl StewardshipControl for ControlPlaneGrpc {
         request: tonic::Request<GetFollowUpRequest>,
     ) -> Result<tonic::Response<GetFollowUpReply>, tonic::Status> {
         let follow_up = self
-            .session_runtime
+            .session_runtime()
             .get_follow_up(&request.into_inner().follow_up_task_id)
             .await
             .map_err(map_stewardship_error)?
@@ -2187,7 +2193,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CancelFollowUpReply>, tonic::Status> {
         let request = request.into_inner();
         let follow_up = self
-            .session_runtime
+            .session_runtime()
             .cancel_follow_up(&request.follow_up_task_id, request.reason)
             .await
             .map_err(map_stewardship_error)?;
@@ -2202,7 +2208,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ExplainFollowUpReply>, tonic::Status> {
         let follow_up_task_id = request.into_inner().follow_up_task_id;
         let explanation = self
-            .session_runtime
+            .session_runtime()
             .explain_follow_up(&follow_up_task_id)
             .await
             .map_err(map_stewardship_error)?;
@@ -2223,7 +2229,7 @@ impl StewardshipControl for ControlPlaneGrpc {
             Some(parse_rfc3339(&request.due_at).map_err(map_stewardship_error)?)
         };
         let trigger = self
-            .session_runtime
+            .session_runtime()
             .create_watch_trigger(zen_agent_app::CreateWatchTriggerRequest {
                 goal_id: request.goal_id,
                 follow_up_task_id: request.follow_up_task_id,
@@ -2248,7 +2254,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListWatchTriggersReply>, tonic::Status> {
         let request = request.into_inner();
         let triggers = self
-            .session_runtime
+            .session_runtime()
             .list_watch_triggers_for_goal(&request.goal_id, limit_or_default(request.limit, 20))
             .await
             .map_err(map_stewardship_error)?;
@@ -2266,7 +2272,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CreateScheduleIntentReply>, tonic::Status> {
         let request = request.into_inner();
         let intent = self
-            .session_runtime
+            .session_runtime()
             .create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
                 workspace_id: request.workspace_id,
                 goal_id: (!request.goal_id.is_empty()).then_some(request.goal_id),
@@ -2289,7 +2295,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListScheduleIntentsReply>, tonic::Status> {
         let request = request.into_inner();
         let intents = self
-            .session_runtime
+            .session_runtime()
             .list_schedule_intents(
                 &request.workspace_id,
                 (!request.state.is_empty()).then_some(request.state),
@@ -2310,7 +2316,7 @@ impl StewardshipControl for ControlPlaneGrpc {
         request: tonic::Request<GetScheduleIntentRequest>,
     ) -> Result<tonic::Response<GetScheduleIntentReply>, tonic::Status> {
         let intent = self
-            .session_runtime
+            .session_runtime()
             .get_schedule_intent(&request.into_inner().schedule_intent_id)
             .await
             .map_err(map_stewardship_error)?
@@ -2324,7 +2330,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<PreviewScheduleReply>, tonic::Status> {
         let request = request.into_inner();
         let preview = self
-            .session_runtime
+            .session_runtime()
             .preview_schedule(zen_agent_app::PreviewScheduleRequest {
                 schedule_intent_id: request.schedule_intent_id,
                 now: parse_rfc3339(&request.now).map_err(map_stewardship_error)?,
@@ -2341,7 +2347,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ApproveScheduleIntentReply>, tonic::Status> {
         let request = request.into_inner();
         let intent = self
-            .session_runtime
+            .session_runtime()
             .approve_schedule_intent(&request.schedule_intent_id, request.review_note)
             .await
             .map_err(map_stewardship_error)?
@@ -2355,7 +2361,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CancelScheduleIntentReply>, tonic::Status> {
         let request = request.into_inner();
         let intent = self
-            .session_runtime
+            .session_runtime()
             .cancel_schedule_intent(&request.schedule_intent_id, request.reason)
             .await
             .map_err(map_stewardship_error)?
@@ -2369,7 +2375,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<RejectScheduleIntentReply>, tonic::Status> {
         let request = request.into_inner();
         let intent = self
-            .session_runtime
+            .session_runtime()
             .reject_schedule_intent(zen_agent_app::RejectScheduleIntentRequest {
                 schedule_intent_id: request.schedule_intent_id,
                 review_note: request.review_note,
@@ -2386,7 +2392,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ActivateScheduleIntentReply>, tonic::Status> {
         let request = request.into_inner();
         let result = self
-            .session_runtime
+            .session_runtime()
             .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
                 schedule_intent_id: request.schedule_intent_id,
                 operator_note: request.operator_note,
@@ -2407,7 +2413,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<PauseRecurringTriggerReply>, tonic::Status> {
         let request = request.into_inner();
         let trigger = self
-            .session_runtime
+            .session_runtime()
             .pause_recurring_trigger(zen_agent_app::PauseRecurringTriggerRequest {
                 watch_trigger_id: request.watch_trigger_id,
                 reason: request.reason,
@@ -2424,7 +2430,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ResumeRecurringTriggerReply>, tonic::Status> {
         let request = request.into_inner();
         let trigger = self
-            .session_runtime
+            .session_runtime()
             .resume_recurring_trigger(zen_agent_app::ResumeRecurringTriggerRequest {
                 watch_trigger_id: request.watch_trigger_id,
                 reason: request.reason,
@@ -2443,7 +2449,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CancelRecurringTriggerReply>, tonic::Status> {
         let request = request.into_inner();
         let trigger = self
-            .session_runtime
+            .session_runtime()
             .cancel_recurring_trigger(zen_agent_app::CancelRecurringTriggerRequest {
                 watch_trigger_id: request.watch_trigger_id,
                 reason: request.reason,
@@ -2462,7 +2468,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListUpcomingSchedulesReply>, tonic::Status> {
         let request = request.into_inner();
         let previews = self
-            .session_runtime
+            .session_runtime()
             .list_upcoming_schedules(zen_agent_app::ListUpcomingSchedulesRequest {
                 workspace_id: if request.workspace_id.is_empty() {
                     "default".to_owned()
@@ -2487,7 +2493,7 @@ impl StewardshipControl for ControlPlaneGrpc {
         request: tonic::Request<EvaluateFollowUpTriggersRequest>,
     ) -> Result<tonic::Response<EvaluateFollowUpTriggersReply>, tonic::Status> {
         let result = self
-            .session_runtime
+            .session_runtime()
             .evaluate_follow_up_triggers(
                 OffsetDateTime::now_utc(),
                 limit_or_default(request.into_inner().limit, 20),
@@ -2510,7 +2516,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ExecuteScheduledAutomationRunsReply>, tonic::Status> {
         let request = request.into_inner();
         let result = self
-            .session_runtime
+            .session_runtime()
             .execute_scheduled_automation_runs(
                 zen_agent_app::ExecuteScheduledAutomationRunsRequest {
                     workspace_id: if request.workspace_id.is_empty() {
@@ -2545,7 +2551,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListScheduledAutomationRunsReply>, tonic::Status> {
         let request = request.into_inner();
         let runs = self
-            .session_runtime
+            .session_runtime()
             .list_scheduled_automation_runs_for_goal(
                 request.goal_id,
                 limit_or_default(request.limit, 20),
@@ -2566,7 +2572,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ManualResumeFollowUpReply>, tonic::Status> {
         let request = request.into_inner();
         let follow_up = self
-            .session_runtime
+            .session_runtime()
             .manual_resume_follow_up(&request.follow_up_task_id, request.reason)
             .await
             .map_err(map_stewardship_error)?;
@@ -2581,7 +2587,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<DraftResumeFollowUpReply>, tonic::Status> {
         let request = request.into_inner();
         let draft = self
-            .session_runtime
+            .session_runtime()
             .draft_resume_follow_up(zen_agent_app::DraftFollowUpResumeRequest {
                 follow_up_task_id: request.follow_up_task_id,
                 operator_reason: request.operator_reason,
@@ -2599,7 +2605,7 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListGoalMemoryLinksReply>, tonic::Status> {
         let request = request.into_inner();
         let links = self
-            .session_runtime
+            .session_runtime()
             .list_goal_memory_links(&request.goal_id, limit_or_default(request.limit, 20))
             .await
             .map_err(map_stewardship_error)?;
@@ -2620,7 +2626,7 @@ impl AutonomyControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SetAutonomyLevelReply>, tonic::Status> {
         let request = request.into_inner();
         let level = self
-            .session_runtime
+            .session_runtime()
             .set_workspace_autonomy_level(&request.workspace_id, &request.level)
             .await
             .map_err(map_session_runtime_error)?;
@@ -2634,7 +2640,7 @@ impl AutonomyControl for ControlPlaneGrpc {
         request: tonic::Request<GetAutonomyLevelRequest>,
     ) -> Result<tonic::Response<GetAutonomyLevelReply>, tonic::Status> {
         let level = self
-            .session_runtime
+            .session_runtime()
             .get_workspace_autonomy_level(&request.into_inner().workspace_id)
             .await
             .map_err(map_session_runtime_error)?;
@@ -2660,7 +2666,7 @@ impl AutonomyControl for ControlPlaneGrpc {
             parse_rfc3339(&request.expires_at).map_err(map_session_runtime_error)?
         };
         let scope = self
-            .session_runtime
+            .session_runtime()
             .grant_delegation_scope(zen_agent_app::GrantDelegationScopeRequest {
                 workspace_id: request.workspace_id,
                 goal_id: request.goal_id,
@@ -2685,7 +2691,7 @@ impl AutonomyControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListDelegationScopesReply>, tonic::Status> {
         let request = request.into_inner();
         let scopes = self
-            .session_runtime
+            .session_runtime()
             .list_delegation_scopes(
                 &request.workspace_id,
                 (!request.state.is_empty()).then_some(request.state),
@@ -2707,7 +2713,7 @@ impl AutonomyControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<RevokeDelegationScopeReply>, tonic::Status> {
         let request = request.into_inner();
         let scope = self
-            .session_runtime
+            .session_runtime()
             .revoke_delegation_scope(&request.delegation_scope_id, request.reason)
             .await
             .map_err(map_session_runtime_error)?
@@ -2721,7 +2727,7 @@ impl AutonomyControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<DecideAutonomyReply>, tonic::Status> {
         let request = request.into_inner();
         let decision = self
-            .session_runtime
+            .session_runtime()
             .decide_autonomy(AppAutonomyDecisionRequest {
                 workspace_id: request.workspace_id,
                 goal_id: (!request.goal_id.is_empty()).then_some(request.goal_id),
@@ -2745,7 +2751,7 @@ impl AutonomyControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListAutonomyAuditEventsReply>, tonic::Status> {
         let request = request.into_inner();
         let events = self
-            .session_runtime
+            .session_runtime()
             .list_autonomy_audit_events(&request.workspace_id, limit_or_default(request.limit, 20))
             .await
             .map_err(map_session_runtime_error)?;
@@ -2976,7 +2982,7 @@ impl ApprovalControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<RespondApprovalReply>, tonic::Status> {
         let request = request.into_inner();
         let reply = self
-            .session_runtime
+            .session_runtime()
             .respond_approval_with_options(
                 request.approval_request_id,
                 request.decision,
@@ -3001,7 +3007,7 @@ impl ApprovalControl for ControlPlaneGrpc {
         _request: tonic::Request<ListRememberedApprovalsRequest>,
     ) -> Result<tonic::Response<ListRememberedApprovalsReply>, tonic::Status> {
         let decisions = self
-            .session_runtime
+            .session_runtime()
             .list_remembered_approvals()
             .await
             .map_err(map_approval_error)?;
@@ -3025,7 +3031,7 @@ impl ApprovalControl for ControlPlaneGrpc {
         request: tonic::Request<RevokeRememberedApprovalRequest>,
     ) -> Result<tonic::Response<RevokeRememberedApprovalReply>, tonic::Status> {
         let revoked = self
-            .session_runtime
+            .session_runtime()
             .revoke_remembered_approval(request.into_inner().remembered_approval_id)
             .await
             .map_err(map_approval_error)?;
@@ -3048,7 +3054,7 @@ impl ProfileControl for ControlPlaneGrpc {
             Some(request.state)
         };
         let facts = self
-            .session_runtime
+            .session_runtime()
             .list_profile_facts(state, request.limit as usize)
             .await
             .map_err(internal_error)?;
@@ -3062,7 +3068,7 @@ impl ProfileControl for ControlPlaneGrpc {
         request: tonic::Request<GetProfileFactRequest>,
     ) -> Result<tonic::Response<GetProfileFactReply>, tonic::Status> {
         let fact = self
-            .session_runtime
+            .session_runtime()
             .get_profile_fact(request.into_inner().profile_fact_id)
             .await
             .map_err(internal_error)?;
@@ -3077,7 +3083,7 @@ impl ProfileControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ExplainProfileFactReply>, tonic::Status> {
         let profile_fact_id = request.into_inner().profile_fact_id;
         let fact = self
-            .session_runtime
+            .session_runtime()
             .get_profile_fact(profile_fact_id.clone())
             .await
             .map_err(internal_error)?;
@@ -3097,7 +3103,7 @@ impl ProfileControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<DisableProfileFactReply>, tonic::Status> {
         let request = request.into_inner();
         let fact = self
-            .session_runtime
+            .session_runtime()
             .disable_profile_fact(request.profile_fact_id, request.reason)
             .await
             .map_err(internal_error)?;
@@ -3111,7 +3117,7 @@ impl ProfileControl for ControlPlaneGrpc {
         _request: tonic::Request<ResetProfileFactsRequest>,
     ) -> Result<tonic::Response<ResetProfileFactsReply>, tonic::Status> {
         let reset_count = self
-            .session_runtime
+            .session_runtime()
             .reset_profile_facts()
             .await
             .map_err(internal_error)?;
@@ -3127,7 +3133,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ImportSkillCandidateReply>, tonic::Status> {
         let request = request.into_inner();
         let entry = self
-            .session_runtime
+            .session_runtime()
             .import_skill_candidate(request.skill_candidate_id, request.operator_note)
             .await
             .map_err(internal_error)?;
@@ -3142,7 +3148,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ImportSkillPackageReply>, tonic::Status> {
         let request = request.into_inner();
         let entry = self
-            .session_runtime
+            .session_runtime()
             .learning()
             .import_filesystem_skill_package(request.skill_name, request.operator_note)
             .await
@@ -3163,7 +3169,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
             Some(request.target_package_dir)
         };
         let export = self
-            .session_runtime
+            .session_runtime()
             .learning()
             .export_active_skill_version(
                 request.skill_registry_entry_id,
@@ -3189,7 +3195,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
             Some(request.state)
         };
         let entries = self
-            .session_runtime
+            .session_runtime()
             .list_skill_registry_entries(state, request.limit as usize)
             .await
             .map_err(internal_error)?;
@@ -3207,7 +3213,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
         let request = request.into_inner();
         let entry = self
-            .session_runtime
+            .session_runtime()
             .activate_skill_version(request.skill_registry_entry_id, request.skill_version_id)
             .await
             .map_err(internal_error)?;
@@ -3221,7 +3227,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
         request: tonic::Request<DisableSkillRegistryEntryRequest>,
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
         let entry = self
-            .session_runtime
+            .session_runtime()
             .disable_skill_registry_entry(request.into_inner().skill_registry_entry_id)
             .await
             .map_err(internal_error)?;
@@ -3235,7 +3241,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
         request: tonic::Request<RetireSkillRegistryEntryRequest>,
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
         let entry = self
-            .session_runtime
+            .session_runtime()
             .retire_skill_registry_entry(request.into_inner().skill_registry_entry_id)
             .await
             .map_err(internal_error)?;
@@ -3250,7 +3256,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
         let request = request.into_inner();
         let entry = self
-            .session_runtime
+            .session_runtime()
             .rollback_skill_registry_entry(
                 request.skill_registry_entry_id,
                 request.target_skill_version_id,
@@ -3276,7 +3282,7 @@ impl SkillCandidateControl for ControlPlaneGrpc {
             Some(request.state)
         };
         let candidates = self
-            .session_runtime
+            .session_runtime()
             .list_skill_candidates(state, request.limit as usize)
             .await
             .map_err(internal_error)?;
@@ -3293,7 +3299,7 @@ impl SkillCandidateControl for ControlPlaneGrpc {
         request: tonic::Request<GetSkillCandidateRequest>,
     ) -> Result<tonic::Response<GetSkillCandidateReply>, tonic::Status> {
         let candidate = self
-            .session_runtime
+            .session_runtime()
             .get_skill_candidate(request.into_inner().skill_candidate_id)
             .await
             .map_err(internal_error)?;
@@ -3309,17 +3315,17 @@ impl SkillCandidateControl for ControlPlaneGrpc {
         let request = request.into_inner();
         let candidate = match request.decision.as_str() {
             "ACCEPTED" => {
-                self.session_runtime
+                self.session_runtime()
                     .accept_skill_candidate(request.skill_candidate_id, request.operator_note)
                     .await
             }
             "REJECTED" => {
-                self.session_runtime
+                self.session_runtime()
                     .reject_skill_candidate(request.skill_candidate_id, request.operator_note)
                     .await
             }
             "ARCHIVED" => {
-                self.session_runtime
+                self.session_runtime()
                     .archive_skill_candidate(request.skill_candidate_id, request.operator_note)
                     .await
             }
@@ -3354,7 +3360,7 @@ impl LearningIntentControl for ControlPlaneGrpc {
             request.workspace_id
         };
         let intents = self
-            .session_runtime
+            .session_runtime()
             .list_learning_intents(workspace_id, state, limit_or_default(request.limit, 20))
             .await
             .map_err(internal_error)?;
@@ -3372,7 +3378,7 @@ impl LearningIntentControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ReviewLearningIntentReply>, tonic::Status> {
         let request = request.into_inner();
         let intent = self
-            .session_runtime
+            .session_runtime()
             .review_learning_intent(
                 request.learning_intent_id,
                 request.decision,
@@ -3392,7 +3398,7 @@ impl LearningIntentControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<RouteLearningIntentReply>, tonic::Status> {
         let request = request.into_inner();
         let intent = self
-            .session_runtime
+            .session_runtime()
             .route_learning_intent(
                 request.learning_intent_id,
                 request.operator_id,
@@ -3429,7 +3435,7 @@ impl SessionControl for ControlPlaneGrpc {
         _request: tonic::Request<StartSessionRequest>,
     ) -> Result<tonic::Response<StartSessionReply>, tonic::Status> {
         let snapshot = self
-            .session_runtime
+            .session_runtime()
             .start_session()
             .await
             .map_err(internal_error)?;
@@ -3447,7 +3453,7 @@ impl SessionControl for ControlPlaneGrpc {
         request: tonic::Request<GetSessionRequest>,
     ) -> Result<tonic::Response<GetSessionReply>, tonic::Status> {
         let snapshot = self
-            .session_runtime
+            .session_runtime()
             .get_session(request.into_inner().session_id)
             .await
             .map_err(internal_error)?;
@@ -3477,7 +3483,7 @@ impl SessionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SubmitPromptReply>, tonic::Status> {
         let request = request.into_inner();
         let reply = self
-            .session_runtime
+            .session_runtime()
             .submit_prompt_with_skills(
                 request.session_id,
                 request.prompt_text,
@@ -3508,7 +3514,7 @@ impl SessionControl for ControlPlaneGrpc {
         request: tonic::Request<InterruptSessionRequest>,
     ) -> Result<tonic::Response<InterruptSessionReply>, tonic::Status> {
         let reply = self
-            .session_runtime
+            .session_runtime()
             .interrupt_session(request.into_inner().session_id)
             .await
             .map_err(map_session_runtime_error)?;
@@ -3527,7 +3533,7 @@ impl SessionControl for ControlPlaneGrpc {
         request: tonic::Request<ResumeSessionRequest>,
     ) -> Result<tonic::Response<ResumeSessionReply>, tonic::Status> {
         let reply = self
-            .session_runtime
+            .session_runtime()
             .resume_session(request.into_inner().session_id)
             .await
             .map_err(map_session_runtime_error)?;
@@ -3546,7 +3552,7 @@ impl SessionControl for ControlPlaneGrpc {
         request: tonic::Request<GetSessionTranscriptRequest>,
     ) -> Result<tonic::Response<GetSessionTranscriptReply>, tonic::Status> {
         let snapshot = self
-            .session_runtime
+            .session_runtime()
             .get_session_transcript(request.into_inner().session_id)
             .await
             .map_err(map_session_runtime_error)?;
@@ -3584,7 +3590,7 @@ impl SessionControl for ControlPlaneGrpc {
         };
 
         let snapshot = self
-            .session_runtime
+            .session_runtime()
             .get_session(session_id.clone())
             .await
             .map_err(map_session_runtime_error)?
@@ -3613,7 +3619,7 @@ impl SessionControl for ControlPlaneGrpc {
             ));
         }
 
-        let runtime = self.session_runtime.clone();
+        let runtime = self.session_runtime().clone();
         let (tx, rx) = mpsc::channel(16);
 
         tokio::spawn(async move {
@@ -3704,7 +3710,7 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
                     ));
                 }
                 let Some(goal) = self
-                    .session_runtime
+                    .session_runtime()
                     .get_stewardship_goal(&request.goal_id)
                     .await
                     .map_err(map_stewardship_error)?
@@ -3718,7 +3724,7 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
                         "goal does not belong to workspace_id",
                     ));
                 }
-                self.session_runtime
+                self.session_runtime()
                     .list_memory_evidence_for_goal(request.goal_id, limit)
                     .await
                     .map_err(map_session_runtime_error)?
@@ -3730,7 +3736,7 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
                     ));
                 }
                 let Some(session) = self
-                    .session_runtime
+                    .session_runtime()
                     .get_session(request.session_id.clone())
                     .await
                     .map_err(map_session_runtime_error)?
@@ -3744,13 +3750,13 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
                         "session does not belong to workspace_id",
                     ));
                 }
-                self.session_runtime
+                self.session_runtime()
                     .list_memory_evidence_for_session(request.session_id, limit)
                     .await
                     .map_err(map_session_runtime_error)?
             }
             "WORKSPACE" => self
-                .session_runtime
+                .session_runtime()
                 .list_memory_evidence_for_workspace(request.workspace_id, limit)
                 .await
                 .map_err(map_session_runtime_error)?,
@@ -3780,7 +3786,7 @@ impl TaskControl for ControlPlaneGrpc {
         _request: tonic::Request<ListTasksRequest>,
     ) -> Result<tonic::Response<ListTasksReply>, tonic::Status> {
         let tasks = self
-            .session_runtime
+            .session_runtime()
             .list_tasks()
             .await
             .map_err(map_session_runtime_error)?;
@@ -3795,7 +3801,7 @@ impl TaskControl for ControlPlaneGrpc {
         request: tonic::Request<GetTaskRequest>,
     ) -> Result<tonic::Response<GetTaskReply>, tonic::Status> {
         let task = self
-            .session_runtime
+            .session_runtime()
             .get_task(request.into_inner().task_id)
             .await
             .map_err(map_session_runtime_error)?;
@@ -3811,7 +3817,7 @@ impl TaskControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CancelTaskReply>, tonic::Status> {
         let request = request.into_inner();
         let task = self
-            .session_runtime
+            .session_runtime()
             .cancel_task(request.task_id, request.note)
             .await
             .map_err(map_task_control_error)?;
@@ -3827,7 +3833,7 @@ impl TaskControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListTaskGraphsReply>, tonic::Status> {
         let limit = request.into_inner().limit as usize;
         let graphs = self
-            .session_runtime
+            .session_runtime()
             .task()
             .list_task_graph_diagnostics(limit)
             .await
@@ -3846,7 +3852,7 @@ impl TaskControl for ControlPlaneGrpc {
         request: tonic::Request<GetTaskGraphRequest>,
     ) -> Result<tonic::Response<GetTaskGraphReply>, tonic::Status> {
         let graph = self
-            .session_runtime
+            .session_runtime()
             .task()
             .inspect_task_graph_diagnostics(request.into_inner().task_id)
             .await
@@ -3863,7 +3869,7 @@ impl TaskControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CreateDelegatedTaskPlanReply>, tonic::Status> {
         let request = request.into_inner();
         let plan = self
-            .session_runtime
+            .session_runtime()
             .task()
             .create_delegated_task_plan_for_test(
                 request.parent_task_id,
@@ -3890,13 +3896,13 @@ impl TaskControl for ControlPlaneGrpc {
         let decision = request.decision.to_ascii_uppercase();
         let plan = match decision.as_str() {
             "APPROVED" | "APPROVE" => {
-                self.session_runtime
+                self.session_runtime()
                     .task()
                     .approve_delegated_task_plan_for_test(request.plan_id, request.operator_reason)
                     .await
             }
             "REJECTED" | "REJECT" => {
-                self.session_runtime
+                self.session_runtime()
                     .task()
                     .reject_delegated_task_plan_for_test(request.plan_id, request.operator_reason)
                     .await
@@ -3920,7 +3926,7 @@ impl TaskControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CancelChildTaskReply>, tonic::Status> {
         let request = request.into_inner();
         let graph = self
-            .session_runtime
+            .session_runtime()
             .task()
             .cancel_child_task_for_test(request.child_task_id, request.note)
             .await
@@ -3937,7 +3943,7 @@ impl TaskControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CancelTaskGraphReply>, tonic::Status> {
         let request = request.into_inner();
         let graph = self
-            .session_runtime
+            .session_runtime()
             .task()
             .cancel_task_graph_for_test(request.root_task_id, request.note)
             .await
@@ -3954,7 +3960,7 @@ impl TaskControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ResumeParentFromTaskGraphReply>, tonic::Status> {
         let request = request.into_inner();
         let projection = self
-            .session_runtime
+            .session_runtime()
             .task()
             .resume_parent_from_task_graph_for_test(request.parent_task_id, request.operator_reason)
             .await
@@ -3973,13 +3979,13 @@ impl TaskControl for ControlPlaneGrpc {
         let task_id = request.task_id;
         let after_sequence_no = request.after_sequence_no as i64;
 
-        self.session_runtime
+        self.session_runtime()
             .get_task(task_id.clone())
             .await
             .map_err(map_session_runtime_error)?
             .ok_or_else(|| tonic::Status::not_found("task not found"))?;
 
-        let runtime = self.session_runtime.clone();
+        let runtime = self.session_runtime().clone();
         let (tx, rx) = mpsc::channel(16);
 
         tokio::spawn(async move {
@@ -4050,7 +4056,7 @@ impl DiagnosticsControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<GetReadinessReply>, tonic::Status> {
         let request = request.into_inner();
         let mut snapshot = self
-            .session_runtime
+            .session_runtime()
             .get_readiness(zen_agent_app::ReadinessRequest {
                 session_id: request.session_id,
                 prompt_text: optional_non_empty(request.prompt_text),
@@ -4102,7 +4108,7 @@ impl DiagnosticsControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<GetSessionDiagnosticsReply>, tonic::Status> {
         let request = request.into_inner();
         let snapshot = self
-            .session_runtime
+            .session_runtime()
             .inspect_session(
                 request.session_id,
                 request.after_sequence_no as i64,
@@ -4337,7 +4343,7 @@ impl DiagnosticsControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<GetTaskDiagnosticsReply>, tonic::Status> {
         let request = request.into_inner();
         let snapshot = self
-            .session_runtime
+            .session_runtime()
             .inspect_task(
                 request.task_id,
                 request.after_sequence_no as i64,
@@ -4383,7 +4389,7 @@ impl DiagnosticsControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<GetAggregatedDiagnosticsReply>, tonic::Status> {
         let request = request.into_inner();
         let snapshot = self
-            .session_runtime
+            .session_runtime()
             .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
                 session_id: optional_non_empty(request.session_id),
                 goal_id: optional_non_empty(request.goal_id),
@@ -4410,7 +4416,7 @@ where
     let grpc = ControlPlaneGrpc::new(&config).await?;
     let (scheduler_stop_tx, mut scheduler_stop_rx) = watch::channel(false);
     let scheduler_task = if config.background_scheduler_enabled {
-        let scheduler_runtime = grpc.session_runtime.clone();
+        let scheduler_runtime = grpc.session_runtime().clone();
         let scheduler_interval =
             Duration::from_millis(config.background_scheduler_tick_interval_ms);
         Some(tokio::spawn(async move {

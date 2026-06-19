@@ -3,7 +3,7 @@ use std::net::TcpStream;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 use zen_agent_adapters::{FeishuCallbackVerifier, StaticFeishuCallbackSecretResolver};
-use zen_agent_app::build_sqlite_backed_app_service;
+use zen_agent_app::{build_sqlite_backed_app_service, ZenAgentApp};
 use zen_agent_domain::{
     FeishuCallbackEventMode, FeishuChannelConfig, FeishuChannelConfigId,
     FeishuChannelReadinessState, FeishuChannelReasonCode,
@@ -90,6 +90,7 @@ async fn spawn_callback_server(
     service
         .upsert_feishu_channel_config(feishu_config("feishu.default"))
         .await?;
+    let app = ZenAgentApp::from_session_runtime(service);
 
     let verifier = FeishuCallbackVerifier::new(
         StaticFeishuCallbackSecretResolver::new()
@@ -101,7 +102,7 @@ async fn spawn_callback_server(
     tokio::spawn(async move {
         let _ = zen_agent_service::http::serve_feishu_callback_http_with_listener_shutdown(
             listener,
-            service,
+            app,
             verifier,
             async {
                 let _ = shutdown_rx.await;

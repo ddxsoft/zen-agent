@@ -104,14 +104,14 @@ pub(crate) trait TaskAppRuntimePort: Sync {
 }
 
 #[derive(Clone, Copy)]
-pub struct TaskAppService<'a, T> {
+pub struct TaskAppService<'a, T: ?Sized> {
     runtime: &'a dyn TaskAppRuntimePort,
     task_store: &'a T,
     approved_tool_continuation_runner: &'a dyn ApprovedToolContinuationRunner,
     terminal_observer: &'a dyn TaskTerminalObserver,
 }
 
-impl<'a, T> TaskAppService<'a, T>
+impl<'a, T: ?Sized> TaskAppService<'a, T>
 where
     T: TaskStorePort,
 {

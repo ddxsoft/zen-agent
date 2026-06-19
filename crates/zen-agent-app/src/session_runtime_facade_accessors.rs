@@ -52,11 +52,11 @@ where
     }
 
     pub fn memory(&self) -> MemoryAppService<'_> {
-        MemoryAppService::new(self.runtime_architecture.memory_service())
+        MemoryAppService::new(self.arch().memory_service())
     }
 
     pub fn learning(&self) -> LearningAppService<'_> {
-        LearningAppService::new(self.runtime_architecture.learning_service())
+        LearningAppService::new(self.arch().learning_service())
     }
 
     pub fn channel(&self) -> ChannelAppService<'_> {
@@ -79,6 +79,6 @@ where
     }
 
     pub fn autonomy(&self) -> AutonomyAppService<'_> {
-        AutonomyAppService::new(self.runtime_architecture.autonomy_service())
+        AutonomyAppService::new(self.arch().autonomy_service())
     }
 }

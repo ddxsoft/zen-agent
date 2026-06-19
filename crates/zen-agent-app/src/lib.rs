@@ -58,6 +58,7 @@ use zen_agent_ports::{
 
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::runtime::ZenAgentApp;
+pub use app::runtime_builder::{RuntimeBuilder, RuntimeDependencyConfig};
 pub use app::wiring::{
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,
     build_sqlite_zen_agent_app_with_database_url_and_chat_model,

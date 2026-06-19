@@ -600,11 +600,11 @@ fn task_app_service_carries_only_task_store_boundary() {
         "SessionRuntimeAppService::task must expose only the task-store bounded app service"
     );
     assert!(
-        app_runtime.contains("pub fn task(&self) -> TaskAppService<'_, T>"),
+        app_runtime.contains("pub fn task(&self) -> TaskAppService<'_, dyn TaskStorePort + '_>"),
         "ZenAgentApp::task must expose only the task-store bounded app service"
     );
     assert!(
-        task_service.contains("pub struct TaskAppService<'a, T>")
+        task_service.contains("pub struct TaskAppService<'a, T: ?Sized>")
             && task_service.contains("task_store: &'a T")
             && !task_service.contains("TaskAppService<'a, S")
             && !task_service.contains("PhantomData"),
@@ -1012,16 +1012,24 @@ fn session_runtime_direct_core_store_access_is_limited_to_runtime_architecture_w
 
     assert_eq!(
         direct_core_store_accesses,
-        vec![
-            "sessions: Arc::new(session_store.clone()),",
-            "tasks: Arc::new(task_store.clone()),",
-            "task_events: Arc::new(task_event_store.clone()),",
-            "tool_calls: Arc::new(tool_call_store.clone()),",
-            "approvals: Arc::new(approval_request_store.clone()),",
-            "background_jobs: Arc::new(background_job_store.clone()),",
-        ],
-        "session_runtime direct core store access must stay limited to RuntimeArchitecture dependency wiring"
+        Vec::<String>::new(),
+        "session_runtime direct core store access must move out of the compatibility facade"
     );
+
+    let runtime_builder = app_source("app/runtime_builder.rs");
+    for expected in [
+        "sessions: Arc::new(session_store.clone()),",
+        "tasks: Arc::new(task_store.clone()),",
+        "task_events: Arc::new(task_event_store.clone()),",
+        "tool_calls: Arc::new(tool_call_store.clone()),",
+        "approvals: Arc::new(approval_request_store.clone()),",
+        "background_jobs: Arc::new(background_job_store.clone()),",
+    ] {
+        assert!(
+            runtime_builder.contains(expected),
+            "RuntimeBuilder architecture wiring must retain core store dependency: {expected}"
+        );
+    }
 }
 
 #[test]
@@ -1034,7 +1042,7 @@ fn session_runtime_tool_call_listing_uses_runtime_architecture() {
         .expect("list task tool calls body");
 
     assert!(
-        body.contains("self.runtime_architecture")
+        runtime_body_uses_architecture(body)
             && body.contains(".list_task_tool_calls(task_id)"),
         "SessionRuntimeAppService::list_task_tool_calls should delegate through RuntimeArchitecture"
     );
@@ -1054,7 +1062,7 @@ fn session_runtime_get_session_uses_runtime_architecture() {
         .expect("get session body");
 
     assert!(
-        body.contains("self.runtime_architecture")
+        runtime_body_uses_architecture(body)
             && body.contains(".get_session(session_id)")
             && body.contains(".await"),
         "SessionRuntimeAppService::get_session should delegate through RuntimeArchitecture"
@@ -1084,7 +1092,7 @@ fn session_runtime_get_readiness_delegates_to_readiness_service() {
         .expect("get readiness body");
 
     assert!(
-        body.contains("self.runtime_architecture")
+        runtime_body_uses_architecture(body)
             && body.contains(".get_readiness(")
             && body.contains("request")
             && body.contains(".await"),
@@ -1122,7 +1130,7 @@ fn session_runtime_follow_up_session_lookup_uses_runtime_architecture() {
         .expect("create follow up body");
 
     assert!(
-        body.contains("runtime_architecture") && body.contains("create_follow_up(request)"),
+        runtime_body_uses_architecture(body) && body.contains("create_follow_up(request)"),
         "SessionRuntimeAppService::create_follow_up should delegate validation to StewardshipService"
     );
     assert!(
@@ -1147,7 +1155,7 @@ fn session_runtime_schedule_intent_writes_use_runtime_architecture() {
             .unwrap_or_else(|| panic!("{method} body"));
 
         assert!(
-            body.contains("runtime_architecture") && body.contains(&format!(".{method}(request)")),
+            runtime_body_uses_architecture(body) && body.contains(&format!(".{method}(request)")),
             "SessionRuntimeAppService::{method} should delegate to StewardshipService"
         );
         assert!(
@@ -1197,10 +1205,9 @@ fn scheduled_automation_uses_stewardship_service_and_narrow_handoff() {
         })
         .expect("runtime execute scheduled automation body");
     assert!(
-        runtime_body.contains("runtime_architecture")
-            && runtime_body.contains(
-                "execute_scheduled_automation_runs(self.runtime_architecture_ref(), request)"
-            ),
+        runtime_body_uses_architecture(runtime_body)
+            && runtime_body.contains("execute_scheduled_automation_runs")
+            && runtime_body.contains("request"),
         "compatibility runtime must hand scheduled automation to RuntimeArchitecture"
     );
     assert!(
@@ -1324,7 +1331,7 @@ fn follow_up_resume_is_owned_by_stewardship_service() {
             .and_then(|tail| tail.split(next_method).next())
             .unwrap_or_else(|| panic!("{method} body"));
         assert!(
-            body.contains("runtime_architecture"),
+            runtime_body_uses_architecture(body),
             "compatibility runtime must delegate {method} to RuntimeArchitecture"
         );
         assert!(
@@ -1359,7 +1366,7 @@ fn trigger_evaluation_is_owned_by_stewardship_service() {
         })
         .expect("runtime evaluate body");
     assert!(
-        eval_body.contains("runtime_architecture")
+        runtime_body_uses_architecture(eval_body)
             && eval_body.contains("evaluate_follow_up_triggers(now, limit)"),
         "compatibility runtime must delegate evaluate_follow_up_triggers"
     );
@@ -1402,7 +1409,7 @@ fn session_runtime_autonomy_methods_delegate_to_autonomy_service() {
             .and_then(|tail| tail.split(next_method).next())
             .unwrap_or_else(|| panic!("{method} body"));
         assert!(
-            body.contains("runtime_architecture"),
+            runtime_body_uses_architecture(body),
             "SessionRuntimeAppService::{method} must delegate to RuntimeArchitecture/AutonomyService"
         );
         for forbidden in [
@@ -1449,7 +1456,7 @@ fn session_runtime_goal_task_link_delegates_to_stewardship_service() {
         .expect("link task to goal memory body");
 
     assert!(
-        body.contains("runtime_architecture")
+        runtime_body_uses_architecture(body)
             && body.contains(".link_task_to_goal_memory(goal_id, task_id, source_description)"),
         "SessionRuntimeAppService::link_task_to_goal_memory should delegate to StewardshipService via RuntimeArchitecture"
     );
@@ -1472,7 +1479,7 @@ fn session_runtime_gateway_prompt_session_lookup_uses_runtime_architecture() {
         .expect("submit gateway prompt body");
 
     assert!(
-        body.contains("runtime_architecture") && body.contains("submit_gateway_prompt"),
+        runtime_body_uses_architecture(body) && body.contains("submit_gateway_prompt"),
         "SessionRuntimeAppService::submit_gateway_prompt should delegate to RuntimeArchitecture/ChannelService"
     );
     for forbidden in [
@@ -1502,7 +1509,7 @@ fn session_runtime_channel_ingress_session_lookup_uses_runtime_architecture() {
 
     assert!(
         (body.contains("self.channel()") && body.contains("submit_channel_ingress"))
-            || (body.contains("runtime_architecture") && body.contains("submit_channel_ingress")),
+            || (runtime_body_uses_architecture(body) && body.contains("submit_channel_ingress")),
         "SessionRuntimeAppService::submit_channel_ingress should delegate to ChannelAppService or RuntimeArchitecture"
     );
     for forbidden in [
@@ -1580,7 +1587,7 @@ fn session_runtime_domain_impls_does_not_own_stewardship_store_reads() {
         .and_then(|tail| tail.split("pub async fn manual_resume_follow_up").next())
         .expect("list scheduled automation runs body");
     assert!(
-        list_body.contains("runtime_architecture")
+        runtime_body_uses_architecture(list_body)
             && list_body.contains("list_scheduled_automation_runs_for_goal"),
         "SessionRuntimeAppService::list_scheduled_automation_runs_for_goal should delegate to RuntimeArchitecture/StewardshipService"
     );
@@ -1734,7 +1741,7 @@ fn session_runtime_remember_session_memory_delegates_to_memory_service() {
         .expect("remember session memory body");
 
     assert!(
-        body.contains("runtime_architecture")
+        runtime_body_uses_architecture(body)
             && body
                 .contains(".remember_session_memory(session_id, source_task_id, title, content)")
             && body.contains(".await"),
@@ -1762,7 +1769,7 @@ fn session_runtime_list_memory_evidence_for_session_delegates_to_memory_service(
         .expect("list memory evidence for session body");
 
     assert!(
-        body.contains("runtime_architecture")
+        runtime_body_uses_architecture(body)
             && body.contains(".list_memory_evidence_for_session(session_id, limit)")
             && body.contains(".await"),
         "SessionRuntimeAppService::list_memory_evidence_for_session should delegate to MemoryService"
@@ -1788,7 +1795,7 @@ fn session_runtime_ingest_memory_evidence_for_test_delegates_to_memory_service()
         .expect("ingest memory evidence for test body");
 
     assert!(
-        body.contains("runtime_architecture")
+        runtime_body_uses_architecture(body)
             && body.contains(".ingest_memory_evidence_for_test(session_id, goal_id, source_text)")
             && body.contains(".await"),
         "SessionRuntimeAppService::ingest_memory_evidence_for_test should delegate to MemoryService"
@@ -1812,7 +1819,7 @@ fn session_runtime_attempt_session_memory_write_delegates_to_memory_service() {
         .expect("attempt session memory write body");
 
     assert!(
-        body.contains("runtime_architecture")
+        runtime_body_uses_architecture(body)
             && body.contains(
                 ".attempt_session_memory_write_for_test(session_id, task_id, title, content)"
             )
@@ -1838,7 +1845,7 @@ fn session_runtime_session_budget_usage_uses_runtime_architecture() {
         .expect("get session budget usage body");
 
     assert!(
-        body.contains("runtime_architecture")
+        runtime_body_uses_architecture(body)
             && body.contains("get_session_record")
             && body.contains("&session_id_value"),
         "get_session_budget_usage should verify sessions through RuntimeArchitecture"
@@ -1862,7 +1869,7 @@ fn session_runtime_get_experience_record_delegates_to_learning_service() {
         .expect("get experience record for task body");
 
     assert!(
-        body.contains("runtime_architecture")
+        runtime_body_uses_architecture(body)
             && body.contains(".get_experience_record_for_task(task_id)"),
         "SessionRuntimeAppService::get_experience_record_for_task should delegate to LearningService"
     );
@@ -1882,7 +1889,7 @@ fn session_runtime_route_learning_intent_delegates_to_learning_service() {
         .expect("route learning intent body");
 
     assert!(
-        body.contains("runtime_architecture")
+        runtime_body_uses_architecture(body)
             && body.contains(".route_learning_intent(learning_intent_id, operator_id, route_note)"),
         "SessionRuntimeAppService::route_learning_intent should delegate to LearningService"
     );
@@ -2961,10 +2968,10 @@ fn coordinator_submit_flow_is_routed_through_prompt_execution_engine() {
         .and_then(|tail| tail.split("pub async fn submit_prompt_with_skills").next())
         .expect("public submit prompt body");
     assert!(
-        public_submit_body.contains("self.runtime_architecture")
-            && public_submit_body.contains(
-                ".submit_prompt(self.runtime_architecture_ref(), session_id, prompt_text)"
-            ),
+        runtime_body_uses_architecture(public_submit_body)
+            && public_submit_body.contains(".submit_prompt(")
+            && public_submit_body.contains("session_id")
+            && public_submit_body.contains("prompt_text"),
         "SessionRuntimeAppService::submit_prompt must forward through RuntimeArchitecture"
     );
     let public_submit_with_skills_body = runtime
@@ -2973,10 +2980,8 @@ fn coordinator_submit_flow_is_routed_through_prompt_execution_engine() {
         .and_then(|tail| tail.split("pub async fn submit_gateway_prompt").next())
         .expect("public skill-aware submit body");
     assert!(
-        public_submit_with_skills_body.contains("self.runtime_architecture")
-            && public_submit_with_skills_body.contains(
-                ".submit_prompt_with_skills(\n                self.runtime_architecture_ref(),"
-            ),
+        runtime_body_uses_architecture(public_submit_with_skills_body)
+            && public_submit_with_skills_body.contains(".submit_prompt_with_skills("),
         "SessionRuntimeAppService::submit_prompt_with_skills must forward through RuntimeArchitecture"
     );
 }
@@ -6710,7 +6715,7 @@ fn session_runtime_delegates_mcp_operator_workflow() {
             .and_then(|tail| tail.split(next_method).next())
             .unwrap_or_else(|| panic!("SessionRuntimeAppService::{method} body"));
         assert!(
-            body.contains("runtime_architecture"),
+            runtime_body_uses_architecture(body),
             "SessionRuntimeAppService::{method} must delegate through RuntimeArchitecture"
         );
         for forbidden in [
@@ -7116,7 +7121,7 @@ fn session_runtime_delegates_mcp_resource_read_for_test() {
         .and_then(|tail| tail.split("fn prompt_pressure_input").next())
         .expect("SessionRuntimeAppService::read_mcp_resource_for_test body");
     assert!(
-        body.contains("runtime_architecture"),
+        runtime_body_uses_architecture(body),
         "SessionRuntimeAppService::read_mcp_resource_for_test must delegate through RuntimeArchitecture"
     );
     for forbidden in [
@@ -7887,7 +7892,7 @@ fn m3_operator_services_use_reader_contracts() {
         })
         .expect("SessionRuntimeAppService::inspect_session_diagnostics body");
     assert!(
-        runtime_public_session_diagnostics.contains("self.runtime_architecture")
+        runtime_body_uses_architecture(runtime_public_session_diagnostics)
             && runtime_public_session_diagnostics.contains(".inspect_session_diagnostics("),
         "SessionRuntimeAppService::inspect_session_diagnostics must delegate through RuntimeArchitecture"
     );
@@ -7904,7 +7909,7 @@ fn m3_operator_services_use_reader_contracts() {
         })
         .expect("SessionRuntimeAppService::inspect_aggregated_diagnostics body");
     assert!(
-        runtime_public_aggregated_diagnostics.contains("self.runtime_architecture")
+        runtime_body_uses_architecture(runtime_public_aggregated_diagnostics)
             && runtime_public_aggregated_diagnostics.contains(".inspect_aggregated_diagnostics("),
         "SessionRuntimeAppService::inspect_aggregated_diagnostics must delegate through RuntimeArchitecture"
     );
@@ -8254,6 +8259,145 @@ fn m3_operator_services_use_reader_contracts() {
         "aggregated diagnostics must obtain tool diagnostics through RuntimeArchitecture/diagnostics boundaries, not the compatibility runtime facade"
     );
 }
+
+const V0_8_2_6_BASELINE_DOC: &str = include_str!(
+    "../../../docs/operations/2026-06-19-zen-agent-v0.8.2.6-entry-convergence-baseline.md"
+);
+
+const V0_8_2_6_FACADE_LINE_BASELINE: [(&str, usize); 4] = [
+    ("crates/zen-agent-app/src/session_runtime.rs", 425),
+    (
+        "crates/zen-agent-app/src/session_runtime_facade_accessors.rs",
+        76,
+    ),
+    (
+        "crates/zen-agent-app/src/session_runtime_facade_delegates.rs",
+        1277,
+    ),
+    (
+        "crates/zen-agent-app/src/session_runtime_facade_support.rs",
+        286,
+    ),
+];
+
+fn v0_8_2_6_facade_line_count(relative: &str) -> usize {
+    let relative = relative
+        .strip_prefix("crates/zen-agent-app/src/")
+        .unwrap_or(relative);
+    app_source(relative).lines().count()
+}
+
+#[test]
+fn v0_8_2_6_entry_convergence_baseline_is_exact() {
+    for forbidden in ["~", "<count>", "<summary>", "TODO", "approx"] {
+        assert!(
+            !V0_8_2_6_BASELINE_DOC.contains(forbidden),
+            "baseline document must not contain placeholder token `{forbidden}`"
+        );
+    }
+    for (path, expected) in V0_8_2_6_FACADE_LINE_BASELINE {
+        assert!(
+            V0_8_2_6_BASELINE_DOC.contains(path),
+            "baseline document must list facade path `{path}`"
+        );
+        assert!(
+            V0_8_2_6_BASELINE_DOC.contains(&expected.to_string()),
+            "baseline document must contain exact line count for `{path}`"
+        );
+    }
+}
+
+#[test]
+fn v0_8_2_6_session_runtime_facade_line_counts_do_not_increase() {
+    let mut baseline_total = 0usize;
+    let mut current_total = 0usize;
+    for (relative, baseline) in V0_8_2_6_FACADE_LINE_BASELINE {
+        baseline_total += baseline;
+        current_total += v0_8_2_6_facade_line_count(relative);
+    }
+    assert!(
+        current_total <= baseline_total,
+        "facade module family grew from {baseline_total} to {current_total} lines"
+    );
+}
+
+#[test]
+fn v0_8_2_6_runtime_builder_is_declared_as_entry_owner() {
+    let runtime_builder = app_source("app/runtime_builder.rs");
+    assert!(
+        runtime_builder.contains("struct RuntimeBuilder"),
+        "RuntimeBuilder must be declared in app/runtime_builder.rs"
+    );
+    assert!(
+        runtime_builder.contains("struct RuntimeDependencyConfig"),
+        "RuntimeDependencyConfig must be declared alongside RuntimeBuilder"
+    );
+    assert!(
+        runtime_builder.contains("async fn build"),
+        "RuntimeBuilder must expose async build for sqlite construction"
+    );
+    assert!(
+        runtime_builder.contains("ZenAgentApp"),
+        "RuntimeBuilder must construct ZenAgentApp"
+    );
+}
+
+#[test]
+fn v0_8_2_6_zen_agent_app_owns_runtime_architecture() {
+    let runtime = app_source("app/runtime.rs");
+    let struct_body = runtime
+        .split("pub struct ZenAgentApp")
+        .nth(1)
+        .and_then(|tail| tail.split("impl ZenAgentApp").next())
+        .expect("ZenAgentApp struct definition should exist");
+    assert!(
+        runtime.contains("RuntimeArchitecture"),
+        "ZenAgentApp must reference RuntimeArchitecture"
+    );
+    assert!(
+        runtime.contains("architecture: RuntimeArchitecture"),
+        "ZenAgentApp must store RuntimeArchitecture directly"
+    );
+    assert!(
+        !runtime.contains("pub struct ZenAgentApp<Runtime>"),
+        "ZenAgentApp must not remain a generic wrapper around an arbitrary runtime type"
+    );
+    assert!(
+        !struct_body.contains("SessionRuntimeAppService"),
+        "ZenAgentApp must not depend on SessionRuntimeAppService in its struct definition"
+    );
+}
+
+#[test]
+fn v0_8_2_6_production_code_does_not_default_to_session_runtime_facade() {
+    for relative in ["app/runtime.rs", "app/wiring.rs"] {
+        let source = app_source(relative);
+        assert!(
+            !source.contains("ConfiguredSqliteSessionRuntimeAppService"),
+            "{relative} must not default to configured session runtime facade aliases"
+        );
+        assert!(
+            !source.contains("ZenAgentApp<SessionRuntimeAppService"),
+            "{relative} must not wrap SessionRuntimeAppService as the primary runtime holder"
+        );
+    }
+
+    let grpc = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bins/zen-agent-service/src/grpc.rs"),
+    )
+    .expect("grpc source should be readable")
+    .replace("\r\n", "\n");
+    assert!(
+        !grpc.contains("session_runtime: ConfiguredSqliteSessionRuntimeAppService"),
+        "service grpc must not default to configured session runtime facade field type"
+    );
+    assert!(
+        grpc.contains("app: ConfiguredSqliteZenAgentAppWithCatalog")
+            || grpc.contains("app: ZenAgentApp"),
+        "service grpc must default to ZenAgentApp holder"
+    );
+}
+
 use std::{fs, path::PathBuf};
 
 fn app_source(relative: &str) -> String {
@@ -8291,6 +8435,12 @@ fn runtime_impl_source() -> String {
     source.push('\n');
     source.push_str(&app_source("session_runtime_hot_path.rs"));
     source
+}
+
+fn runtime_body_uses_architecture(body: &str) -> bool {
+    body.contains("runtime_architecture")
+        || body.contains("self.arch()")
+        || body.contains(".architecture()")
 }
 
 fn runtime_model_boundary_source() -> String {
