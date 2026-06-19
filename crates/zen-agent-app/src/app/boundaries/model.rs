@@ -37,7 +37,8 @@ use crate::{
                 ModelCallStartInput, ModelCallStartRuntimePort, ModelCallStartService,
             },
             model_chat_request::{
-                ModelChatRequestInput, ModelChatRequestRuntimePort, ModelChatRequestService,
+                ModelChatRequestEventRecorderPort, ModelChatRequestInput,
+                ModelChatRequestRuntimePort, ModelChatRequestService,
             },
             model_completion_retry::{
                 ModelCompletionRetryInput, ModelCompletionRetryRuntimePort,
@@ -76,6 +77,22 @@ use crate::{
 };
 
 use super::RuntimeArchitecture;
+
+#[async_trait]
+impl ModelChatRequestEventRecorderPort for RuntimeArchitecture {
+    async fn append_model_chat_runtime_event(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(session_id, next_sequence_no, event_kind, payload_json)
+            .await?;
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl ModelChatRequestRuntimePort for RuntimeArchitecture {
     fn model_supports_streaming(&self) -> bool {
@@ -104,19 +121,15 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
         delta: String,
         delta_index: u32,
     ) -> anyhow::Result<()> {
-        self.append_runtime_event(
+        ModelChatRequestService::record_stream_assistant_delta(
+            self,
             session_id,
+            task_id,
             next_sequence_no,
-            RuntimeEventKind::AssistantDelta,
-            serde_json::to_string(&PromptExecutionWorkflow::assistant_delta_payload(
-                task_id.to_owned(),
-                delta,
-                delta_index,
-                false,
-            ))?,
+            delta,
+            delta_index,
         )
-        .await?;
-        Ok(())
+        .await
     }
 
     async fn record_stream_assistant_thinking_delta(
@@ -127,18 +140,15 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
         delta: String,
         delta_index: u32,
     ) -> anyhow::Result<()> {
-        self.append_runtime_event(
+        ModelChatRequestService::record_stream_assistant_thinking_delta(
+            self,
             session_id,
+            task_id,
             next_sequence_no,
-            RuntimeEventKind::AssistantThinkingDelta,
-            serde_json::to_string(&PromptExecutionWorkflow::assistant_thinking_delta_payload(
-                task_id.to_owned(),
-                delta,
-                delta_index,
-            ))?,
+            delta,
+            delta_index,
         )
-        .await?;
-        Ok(())
+        .await
     }
 
     async fn record_stream_provider_usage(

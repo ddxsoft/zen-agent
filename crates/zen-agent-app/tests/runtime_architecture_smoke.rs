@@ -2054,18 +2054,29 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         .nth(1)
         .and_then(|tail| tail.split("#[async_trait").next())
         .expect("chat model request runtime port adapter body");
+    let model_chat_request_service = app_source("app/services/model_chat_request.rs");
     assert!(
-        chat_request_runtime_port_body.contains("PromptExecutionWorkflow::assistant_delta_payload"),
-        "chat model request runtime port adapter must delegate assistant delta payload construction to workflow"
+        model_chat_request_service.contains("PromptExecutionWorkflow::assistant_delta_payload"),
+        "model chat request service must own assistant delta payload construction"
+    );
+    assert!(
+        !chat_request_runtime_port_body
+            .contains("PromptExecutionWorkflow::assistant_delta_payload"),
+        "chat model request runtime port adapter must not own assistant delta payload construction"
     );
     assert!(
         !chat_request_runtime_port_body.contains("AssistantDeltaPayload {"),
         "chat model request runtime port adapter must not construct assistant delta payloads inline"
     );
     assert!(
-        chat_request_runtime_port_body
+        model_chat_request_service
             .contains("PromptExecutionWorkflow::assistant_thinking_delta_payload"),
-        "chat model request runtime port adapter must delegate assistant thinking delta payload construction to workflow"
+        "model chat request service must own assistant thinking delta payload construction"
+    );
+    assert!(
+        !chat_request_runtime_port_body
+            .contains("PromptExecutionWorkflow::assistant_thinking_delta_payload"),
+        "chat model request runtime port adapter must not own assistant thinking delta payload construction"
     );
     assert!(
         !chat_request_runtime_port_body.contains("AssistantThinkingDeltaPayload {"),
@@ -3467,13 +3478,22 @@ fn legacy_chat_model_request_delegates_streaming_state_machine() {
         "supports_streaming",
         "chat_model.complete",
         "chat_model.stream",
-        "PromptExecutionWorkflow::assistant_delta_payload",
-        "PromptExecutionWorkflow::assistant_thinking_delta_payload",
+        "ModelChatRequestService::record_stream_assistant_delta",
+        "ModelChatRequestService::record_stream_assistant_thinking_delta",
         "record_provider_usage_and_cost",
     ] {
         assert!(
             port_impl_body.contains(required),
-            "runtime chat request port adapter must own runtime side effect detail: {required}"
+            "runtime chat request port adapter must delegate runtime side effect detail: {required}"
+        );
+    }
+    for forbidden in [
+        "PromptExecutionWorkflow::assistant_delta_payload",
+        "PromptExecutionWorkflow::assistant_thinking_delta_payload",
+    ] {
+        assert!(
+            !port_impl_body.contains(forbidden),
+            "runtime chat request port adapter must not own payload construction: {forbidden}"
         );
     }
     assert!(

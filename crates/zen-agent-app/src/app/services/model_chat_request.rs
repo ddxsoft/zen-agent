@@ -3,9 +3,11 @@ use async_trait::async_trait;
 use tokio_stream::StreamExt;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    ModelMessage, ModelToolCall, SessionId,
+    ModelMessage, ModelToolCall, RuntimeEventKind, SessionId,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream};
+
+use crate::session::workflow::prompt_execution::PromptExecutionWorkflow;
 
 pub(crate) struct ModelChatRequestInput {
     pub session_id: SessionId,
@@ -53,6 +55,17 @@ pub(crate) trait ModelChatRequestRuntimePort: Sync {
         input_tokens: Option<u32>,
         output_tokens: Option<u32>,
         total_tokens: Option<u32>,
+    ) -> Result<()>;
+}
+
+#[async_trait]
+pub(crate) trait ModelChatRequestEventRecorderPort: Sync {
+    async fn append_model_chat_runtime_event(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
     ) -> Result<()>;
 }
 
@@ -168,6 +181,57 @@ impl ModelChatRequestService {
             assistant_text,
             tool_calls,
         ))
+    }
+
+    pub(crate) async fn record_stream_assistant_delta<R>(
+        runtime: &R,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        delta: String,
+        delta_index: u32,
+    ) -> Result<()>
+    where
+        R: ModelChatRequestEventRecorderPort,
+    {
+        runtime
+            .append_model_chat_runtime_event(
+                session_id,
+                next_sequence_no,
+                RuntimeEventKind::AssistantDelta,
+                serde_json::to_string(&PromptExecutionWorkflow::assistant_delta_payload(
+                    task_id.to_owned(),
+                    delta,
+                    delta_index,
+                    false,
+                ))?,
+            )
+            .await
+    }
+
+    pub(crate) async fn record_stream_assistant_thinking_delta<R>(
+        runtime: &R,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        delta: String,
+        delta_index: u32,
+    ) -> Result<()>
+    where
+        R: ModelChatRequestEventRecorderPort,
+    {
+        runtime
+            .append_model_chat_runtime_event(
+                session_id,
+                next_sequence_no,
+                RuntimeEventKind::AssistantThinkingDelta,
+                serde_json::to_string(&PromptExecutionWorkflow::assistant_thinking_delta_payload(
+                    task_id.to_owned(),
+                    delta,
+                    delta_index,
+                ))?,
+            )
+            .await
     }
 }
 
