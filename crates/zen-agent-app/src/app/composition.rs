@@ -5,14 +5,15 @@ use async_trait::async_trait;
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    ChatCompletionRequest, ChatCompletionResult, ExecutableSourceLifecycleEvidence,
-    ExecutableSourceLifecycleSnapshot, FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind,
-    HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
-    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, PersonalBudgetLimit, RuntimeEventKind, RuntimeEventRecord,
-    ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SessionId, StewardshipGoal, StewardshipGoalId, TaskEventRecord,
-    TaskId, TaskLifecycleState, WatchTrigger,
+    ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, FeishuChannelConfig,
+    FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, McpServerCheckEvidence,
+    McpServerOperatorSnapshot, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
+    ModelMessage, NormalizedProviderError, PersonalBudgetLimit,
+    ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent,
+    ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
+    StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, WatchTrigger,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -54,7 +55,10 @@ use crate::{
             extensions::{ExtensionService, ExtensionServiceDeps},
             learning::{LearningService, LearningServiceDeps},
             memory::{MemoryService, MemoryServiceDeps},
-            model_chat_request::ModelChatRequestRuntimePort,
+            model_chat_request::{
+                ModelChatRequestInput, ModelChatRequestRuntimePort, ModelChatRequestService,
+            },
+            model_completion_retry::ModelCompletionRetryRuntimePort,
             prompt_context::{PromptContextService, PromptContextServiceDeps},
             prompt_execution::{PromptExecutionEngine, PromptExecutionEngineDeps},
             readiness::{ReadinessService, ReadinessServiceDeps},
@@ -103,6 +107,10 @@ use crate::{
         service::SessionAppRuntimeBoundary,
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
         workflow::{
+            compression::{prepare_reactive_retry_compaction, PreparedReactiveRetryCompaction},
+            llm_compaction_integration::{
+                apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
+            },
             prompt_execution::PromptExecutionWorkflow,
             skill_attachment::{SkillAttachmentPolicySource, SkillAttachmentResolution},
         },
@@ -3143,6 +3151,17 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
 }
 
 impl RuntimeArchitecture {
+    async fn observe_hook_lifecycle_best_effort(&self, event: HookLifecycleEvent) {
+        if let Some(observer) = self.options.hook_lifecycle_observer.as_ref() {
+            let _ = observer
+                .observe_lifecycle_event(HookLifecycleObservationRequest {
+                    lifecycle_event: event,
+                    dry_run_mode: HookDryRunMode::InspectOnly,
+                })
+                .await;
+        }
+    }
+
     async fn append_runtime_event(
         &self,
         session_id: &SessionId,
@@ -3303,6 +3322,213 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
             total_tokens,
         )
         .await
+    }
+}
+
+#[async_trait]
+impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
+    async fn execute_model_completion_request(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+        metadata: &ChatModelCapabilityMetadata,
+        request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatCompletionResult> {
+        ModelChatRequestService::execute_chat_model_request(
+            self,
+            ModelChatRequestInput {
+                session_id: session.session_id.clone(),
+                task_id: executing_task.task_id.0.to_string(),
+                metadata: metadata.clone(),
+                request,
+            },
+            next_sequence_no,
+        )
+        .await
+    }
+
+    async fn record_provider_error_classified(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+        metadata: &ChatModelCapabilityMetadata,
+        normalized: &NormalizedProviderError,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(
+            &session.session_id,
+            next_sequence_no,
+            RuntimeEventKind::ProviderErrorClassified,
+            serde_json::to_string(&PromptExecutionWorkflow::provider_error_classified_payload(
+                executing_task.task_id.0.to_string(),
+                metadata.provider.clone(),
+                metadata.model.clone(),
+                normalized,
+            ))?,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn fail_model_completion_task(
+        &self,
+        executing_task: TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) {
+        if let Ok(updated) = self
+            .transition_task_record(
+                executing_task,
+                TaskLifecycleState::Failed,
+                "model completion failed",
+            )
+            .await
+        {
+            if let Ok(updated_events) = self
+                .handles
+                .task_events
+                .list_task_events(&updated.task_id)
+                .await
+            {
+                *task_events = updated_events;
+            }
+        }
+    }
+
+    async fn latest_reactive_retry_checkpoint(
+        &self,
+        session: &SessionRecord,
+    ) -> Option<CompactionCheckpointRecord> {
+        self.handles
+            .context_projections
+            .get_latest_compaction_checkpoint(&session.session_id)
+            .await
+            .ok()
+            .flatten()
+    }
+
+    fn prepare_reactive_retry_compaction(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        normalized: &NormalizedProviderError,
+        latest_checkpoint: Option<&CompactionCheckpointRecord>,
+        messages: &[ModelMessage],
+    ) -> anyhow::Result<PreparedReactiveRetryCompaction> {
+        prepare_reactive_retry_compaction(
+            session.session_id.clone(),
+            &executing_task.task_id.0.to_string(),
+            &normalized.message,
+            latest_checkpoint,
+            messages,
+        )
+    }
+
+    async fn apply_reactive_retry_compaction(
+        &self,
+        session: &SessionRecord,
+        prepared_retry: &mut PreparedReactiveRetryCompaction,
+    ) -> anyhow::Result<()> {
+        if !self.options.llm_compaction_policy.enabled {
+            return Ok(());
+        }
+        let deterministic_summary = prepared_retry
+            .retry_messages
+            .first()
+            .and_then(|message| {
+                message
+                    .content
+                    .split("REACTIVE RETRY COMPACTION")
+                    .nth(1)
+                    .map(|suffix| format!("REACTIVE RETRY COMPACTION{suffix}"))
+            })
+            .unwrap_or_else(|| "REACTIVE RETRY COMPACTION".to_owned());
+        let source_sequence_start = prepared_retry.checkpoint.evidence.source_sequence_start;
+        let source_sequence_end = prepared_retry.checkpoint.evidence.source_sequence_end;
+        let request = crate::session::workflow::compression::CompactionSummarizerRequest {
+            layer: CompressionLayer::ReactiveRetryCompaction,
+            source_sequence_start,
+            source_sequence_end,
+            source_summaries: vec![deterministic_summary.clone()],
+            retention_policy: "retain_checkpoint_context_for_single_retry".to_owned(),
+            dropped_policy: "drop_redundant_prompt_context_for_retry".to_owned(),
+            max_input_units: self.options.llm_compaction_policy.max_input_units,
+            max_output_units: self.options.llm_compaction_policy.max_output_units,
+            provider_label: Some(self.handles.chat_model.provider_label()),
+            model_label: Some(self.handles.chat_model.model_label()),
+        };
+        let summarizer = StubLlmCompactionSummarizer::new(format!(
+            "LLM COMPACTION CHECKPOINT\n- layer=reactive_retry_compaction\n- source_range={}..{}\n- source=stub",
+            source_sequence_start, source_sequence_end
+        ));
+        let output = apply_llm_compaction_summary(
+            &*self.handles.context_projections,
+            &summarizer,
+            ApplyLlmCompactionInput {
+                session_id: session.session_id.clone(),
+                decision_layer: CompressionLayer::ReactiveRetryCompaction,
+                checkpoint_id: Some(prepared_retry.checkpoint.evidence.checkpoint_id.clone()),
+                deterministic_summary_text: deterministic_summary.clone(),
+                summarizer_request: request,
+                policy: &self.options.llm_compaction_policy,
+                breaker_policy: &self.options.llm_compaction_breaker_policy,
+                provider_label: Some(self.handles.chat_model.provider_label()),
+                model_label: Some(self.handles.chat_model.model_label()),
+                now: time::OffsetDateTime::now_utc(),
+            },
+        )
+        .await?;
+        prepared_retry.replace_summary_text(&deterministic_summary, &output.summary_text);
+        Ok(())
+    }
+
+    async fn store_reactive_retry_checkpoint(
+        &self,
+        prepared_retry: &PreparedReactiveRetryCompaction,
+    ) {
+        let _ = self
+            .handles
+            .context_projections
+            .insert_compaction_checkpoint(prepared_retry.checkpoint.clone())
+            .await;
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::CompactionCheckpoint)
+            .await;
+    }
+
+    async fn record_reactive_retry_attempt(
+        &self,
+        session: &SessionRecord,
+        next_sequence_no: &mut i64,
+        payload: ReactiveRetryAttemptRecordedPayload,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(
+            &session.session_id,
+            next_sequence_no,
+            RuntimeEventKind::ReactiveRetryAttemptRecorded,
+            serde_json::to_string(&payload)?,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn record_retry_model_call_started(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+        metadata: &ChatModelCapabilityMetadata,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(
+            &session.session_id,
+            next_sequence_no,
+            RuntimeEventKind::ModelCallStarted,
+            serde_json::to_string(&PromptExecutionWorkflow::model_call_started_payload(
+                executing_task.task_id.0.to_string(),
+                metadata,
+            ))?,
+        )
+        .await?;
+        Ok(())
     }
 }
 

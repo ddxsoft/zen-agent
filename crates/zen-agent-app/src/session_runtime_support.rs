@@ -117,9 +117,8 @@ use crate::{
     app::services::model_call_start::{
         ModelCallStartInput, ModelCallStartRuntimePort, ModelCallStartService,
     },
-    app::services::model_chat_request::{ModelChatRequestInput, ModelChatRequestService},
     app::services::model_completion_retry::{
-        ModelCompletionRetryInput, ModelCompletionRetryRuntimePort, ModelCompletionRetryService,
+        ModelCompletionRetryInput, ModelCompletionRetryService,
     },
     app::services::model_loop_context::{
         ModelLoopContextRuntimePort, ModelLoopContextService, ModelLoopContextSignalInput,
@@ -173,10 +172,7 @@ use crate::{
     memory::workflow::retrieval::CapturedMessagesPort,
     memory::workflow::write::sanitize_memory_write_text,
     readiness::snapshot::{ReadinessRequest, ReadinessSnapshot},
-    session::workflow::compression::{
-        prepare_reactive_retry_compaction, CompactionSummarizerRequest,
-        PreparedReactiveRetryCompaction,
-    },
+    session::workflow::compression::CompactionSummarizerRequest,
     session::workflow::llm_compaction_integration::{
         apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
     },

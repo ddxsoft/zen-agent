@@ -1632,64 +1632,6 @@ where
         Ok(())
     }
 
-    async fn apply_optional_llm_compaction_to_reactive_retry(
-        &self,
-        session: &SessionRecord,
-        prepared_retry: &mut PreparedReactiveRetryCompaction,
-    ) -> Result<()> {
-        if !self.llm_compaction.policy.enabled {
-            return Ok(());
-        }
-        let deterministic_summary = prepared_retry
-            .retry_messages
-            .first()
-            .and_then(|message| {
-                message
-                    .content
-                    .split("REACTIVE RETRY COMPACTION")
-                    .nth(1)
-                    .map(|suffix| format!("REACTIVE RETRY COMPACTION{suffix}"))
-            })
-            .unwrap_or_else(|| "REACTIVE RETRY COMPACTION".to_owned());
-        let source_sequence_start = prepared_retry.checkpoint.evidence.source_sequence_start;
-        let source_sequence_end = prepared_retry.checkpoint.evidence.source_sequence_end;
-        let request = CompactionSummarizerRequest {
-            layer: CompressionLayer::ReactiveRetryCompaction,
-            source_sequence_start,
-            source_sequence_end,
-            source_summaries: vec![deterministic_summary.clone()],
-            retention_policy: "retain_checkpoint_context_for_single_retry".to_owned(),
-            dropped_policy: "drop_redundant_prompt_context_for_retry".to_owned(),
-            max_input_units: self.llm_compaction.policy.max_input_units,
-            max_output_units: self.llm_compaction.policy.max_output_units,
-            provider_label: Some(self.chat_model.provider_label()),
-            model_label: Some(self.chat_model.model_label()),
-        };
-        let summarizer = StubLlmCompactionSummarizer::new(format!(
-            "LLM COMPACTION CHECKPOINT\n- layer=reactive_retry_compaction\n- source_range={}..{}\n- source=stub",
-            source_sequence_start, source_sequence_end
-        ));
-        let output = apply_llm_compaction_summary(
-            &self.context_projection_store,
-            &summarizer,
-            ApplyLlmCompactionInput {
-                session_id: session.session_id.clone(),
-                decision_layer: CompressionLayer::ReactiveRetryCompaction,
-                checkpoint_id: Some(prepared_retry.checkpoint.evidence.checkpoint_id.clone()),
-                deterministic_summary_text: deterministic_summary.clone(),
-                summarizer_request: request,
-                policy: &self.llm_compaction.policy,
-                breaker_policy: &self.llm_compaction.breaker_policy,
-                provider_label: Some(self.chat_model.provider_label()),
-                model_label: Some(self.chat_model.model_label()),
-                now: OffsetDateTime::now_utc(),
-            },
-        )
-        .await?;
-        prepared_retry.replace_summary_text(&deterministic_summary, &output.summary_text);
-        Ok(())
-    }
-
     async fn record_submit_evidence(
         &self,
         session: &SessionRecord,
@@ -2275,7 +2217,7 @@ where
         tools: Vec<zen_agent_domain::ToolSpec>,
     ) -> Result<ChatCompletionResult> {
         ModelCompletionRetryService::execute_model_completion_with_reactive_retry(
-            self,
+            self.runtime_architecture_ref(),
             ModelCompletionRetryInput {
                 session: session.clone(),
                 executing_task: executing_task.clone(),
@@ -2284,27 +2226,6 @@ where
                 tools,
             },
             task_events,
-            next_sequence_no,
-        )
-        .await
-    }
-
-    async fn execute_chat_model_request(
-        &self,
-        session_id: &SessionId,
-        task_id: &str,
-        next_sequence_no: &mut i64,
-        metadata: &ChatModelCapabilityMetadata,
-        request: ChatCompletionRequest,
-    ) -> Result<ChatCompletionResult> {
-        ModelChatRequestService::execute_chat_model_request(
-            self.runtime_architecture_ref(),
-            ModelChatRequestInput {
-                session_id: session_id.clone(),
-                task_id: task_id.to_owned(),
-                metadata: metadata.clone(),
-                request,
-            },
             next_sequence_no,
         )
         .await

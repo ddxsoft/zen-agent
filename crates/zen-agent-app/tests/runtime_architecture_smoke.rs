@@ -1798,10 +1798,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         !model_call_started_body.contains("ModelCallStartedPayload {"),
         "model call started recording helper must not construct payloads inline"
     );
-    let completion_retry_runtime_port_body = runtime
-        .split("ModelCompletionRetryRuntimePort")
-        .nth(2)
-        .and_then(|tail| tail.split("ModelCallStartRuntimePort").next())
+    let completion_retry_runtime_port_body = composition
+        .split("impl ModelCompletionRetryRuntimePort for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model completion retry runtime port adapter body");
     let tool_calls_runtime_port_body = runtime
         .split("ModelToolCallRuntimePort")
@@ -2946,6 +2946,7 @@ fn model_call_start_runtime_adapter_delegates_to_service() {
 #[test]
 fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
     let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let retry_service = app_source("app/services/model_completion_retry.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -2988,7 +2989,10 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
     let helper_body = runtime
         .split("async fn execute_model_completion_with_reactive_retry")
         .nth(1)
-        .and_then(|tail| tail.split("async fn execute_chat_model_request").next())
+        .and_then(|tail| {
+            tail.split("async fn persist_assistant_turn_and_complete_task")
+                .next()
+        })
         .expect("model completion retry helper body");
     assert!(
         helper_body
@@ -3052,22 +3056,33 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         );
     }
 
-    let port_impl_body = runtime
-        .split("ModelCompletionRetryRuntimePort")
-        .nth(2)
-        .and_then(|tail| tail.split("ModelCallStartRuntimePort").next())
+    assert!(
+        !runtime.contains("ModelCompletionRetryRuntimePort\r\n    for SessionRuntimeAppService")
+            && !runtime
+                .contains("ModelCompletionRetryRuntimePort\n    for SessionRuntimeAppService"),
+        "ModelCompletionRetryRuntimePort must not be implemented by the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl ModelCompletionRetryRuntimePort for RuntimeArchitecture"),
+        "RuntimeArchitecture must own the model completion retry runtime port adapter"
+    );
+    let port_impl_body = composition
+        .split("impl ModelCompletionRetryRuntimePort for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model completion retry runtime port impl body");
     for required in [
-        "execute_chat_model_request",
+        "ModelChatRequestService::execute_chat_model_request",
         "PromptExecutionWorkflow::provider_error_classified_payload",
         "get_latest_compaction_checkpoint",
-        "apply_optional_llm_compaction_to_reactive_retry",
+        "apply_llm_compaction_summary",
+        "CompressionLayer::ReactiveRetryCompaction",
         "insert_compaction_checkpoint",
         "HookLifecycleEvent::CompactionCheckpoint",
         "RuntimeEventKind::ReactiveRetryAttemptRecorded",
         "PromptExecutionWorkflow::model_call_started_payload",
         "TaskLifecycleState::Failed",
-        "transition_task",
+        "transition_task_record",
     ] {
         assert!(
             port_impl_body.contains(required),
@@ -3100,36 +3115,10 @@ fn legacy_chat_model_request_delegates_streaming_state_machine() {
         "model chat request seam should live outside session_runtime"
     );
 
-    let helper_body = runtime
-        .split("async fn execute_chat_model_request")
-        .nth(1)
-        .and_then(|tail| {
-            tail.split("async fn persist_assistant_turn_and_complete_task")
-                .next()
-        })
-        .expect("chat model request helper body");
     assert!(
-        helper_body.contains("ModelChatRequestService::execute_chat_model_request"),
-        "runtime chat model request helper should delegate orchestration to the chat request service"
+        !runtime.contains("async fn execute_chat_model_request"),
+        "compatibility facade must not retain a private chat model request helper after architecture ownership moves"
     );
-    for forbidden in [
-        "supports_streaming",
-        "chat_model.complete",
-        "chat_model.stream",
-        "ChatModelStreamEvent::",
-        "active_tool_call_id",
-        "assistant_text.push_str",
-        "ModelMessage::assistant",
-        "ChatCompletionOutcome::ToolCalls",
-        "RuntimeEventKind::AssistantDelta",
-        "RuntimeEventKind::AssistantThinkingDelta",
-        "record_provider_usage_and_cost",
-    ] {
-        assert!(
-            !helper_body.contains(forbidden),
-            "runtime chat model request helper must not inline delegated streaming detail: {forbidden}"
-        );
-    }
 
     let service_body = chat_request_service
         .split("impl ModelChatRequestService")
