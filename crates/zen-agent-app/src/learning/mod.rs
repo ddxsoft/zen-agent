@@ -10,4 +10,5 @@ pub mod workflow {
     pub mod skill_candidate;
     pub mod skill_registry;
     pub mod skill_rollout;
+    pub mod terminal_projection;
 }

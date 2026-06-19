@@ -3,39 +3,35 @@ use std::{path::PathBuf, sync::Arc};
 use anyhow::anyhow;
 use async_trait::async_trait;
 use uuid::Uuid;
-use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    AssistantTurnCompletedPayload, ChatCompletionRequest, ChatCompletionResult,
-    CompactionCheckpointRecord, CompressionLayer, ExecutableSourceLifecycleEvidence,
+    AssistantTurnCompletedPayload, CompressionLayer, ExecutableSourceLifecycleEvidence,
     ExecutableSourceLifecycleSnapshot, ExperienceRecord, FeishuChannelConfig, FollowUpTask,
     GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
     LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord,
-    MemoryRuntimeState, ModelMessage, ModelToolCall, NormalizedProviderError, PersonalBudgetLimit,
-    ProfileFact, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
-    ReactiveRetryAttemptRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SessionId, SessionLifecycleState, SkillContextAttachedPayload,
-    SkillContextBlock, SkillVersionId, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId,
-    TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, WatchTrigger,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
+    PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
+    SkillContextAttachedPayload, SkillContextBlock, SkillVersionId, StewardshipGoal,
+    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
+    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputContextProjectionRecord, WatchTrigger,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream,
-    ContextProjectionStorePort, CredentialPoolPort, ExecutableSourceLifecycleStorePort,
-    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
-    FeishuCallbackVerifierPort, FeishuOutboundTransportPort, GatewayBindingStorePort,
-    HookLifecycleObservationRequest, HookLifecycleObserverPort, HookRegistryPort,
-    LearningIntentStorePort, McpClientPort, McpOperatorStorePort, MemoryEvidenceStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort,
-    PromptGuardRequest, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
-    RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
-    SessionStorePort, SkillCandidateStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
-    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort,
-    ToolSpecQuery,
+    ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort,
+    CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
+    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
+    FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
+    HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort, McpClientPort,
+    McpOperatorStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
+    ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
+    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
+    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest,
+    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
@@ -47,27 +43,13 @@ use crate::{
         },
         coordinator::RuntimeCoordinator,
         core_types::{
-            ApprovalResponseResolution, ApprovalResponseResolutionInput,
-            ApprovedToolContinuationInput, ExecuteToolCallInput, PreparedBackgroundPromptSubmit,
-            PreparedInlinePromptSubmit, PreparedModelCallStart, PreparedModelCompletionAttempt,
-            PreparedModelCompletionAttemptResult, PreparedModelCompletionContinuation,
-            PreparedModelPromptContext, PreparedModelPromptSubmit, PreparedPromptGuardInput,
-            PreparedPromptGuardOutcome, PreparedSubmitEvidenceInput, PreparedSubmitEvidenceOutcome,
-            PreparedSubmitPromptContextInput, PreparedSubmitPromptContextOutcome,
-            PreparedSubmitSessionInput, PreparedSubmitSessionOutcome,
-            PreparedSubmitSkillContextInput, PreparedSubmitUserPromptInput,
-            PromptContextSourceData, PromptContextSourceRequest, PromptExecutionMode,
+            ExecuteToolCallInput, PromptContextSourceData, PromptContextSourceRequest,
             ProviderCostEstimate, ProviderCostEstimateRequest, ProviderCostEstimator,
             RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
-            RegisteredToolExecutionResult, RuntimeTaskTransitionOutcome, TaskExecutionState,
-            TaskTransitionInput, TaskTransitionRecommendation, ToolCallExecutionOutcome,
-            ToolExecutionAppOutcome, ToolTaskTransitionIntent,
+            RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionRecommendation,
+            ToolTaskTransitionIntent,
         },
         services::{
-            approved_tool_continuation::{
-                ApprovedToolContinuationRuntimePort, ApprovedToolContinuationTaskOutcome,
-                ApprovedToolMemoryContext, ApprovedToolModelLoopReplay, ApprovedToolProfileContext,
-            },
             autonomy::{AutonomyService, AutonomyServiceDeps},
             channel::{
                 ChannelIngressWorkflowStep, ChannelService, ChannelServiceDeps,
@@ -78,32 +60,7 @@ use crate::{
             learning::{LearningService, LearningServiceDeps},
             memory::{MemoryService, MemoryServiceDeps},
             model_assistant_completion::{
-                FinalAssistantCompletionInput, ModelAssistantCompletionRuntimePort,
-                ModelAssistantCompletionService,
-            },
-            model_call_start::{
-                ModelCallStartInput, ModelCallStartRuntimePort, ModelCallStartService,
-            },
-            model_chat_request::{
-                ModelChatRequestInput, ModelChatRequestRuntimePort, ModelChatRequestService,
-            },
-            model_completion_retry::{
-                ModelCompletionRetryInput, ModelCompletionRetryRuntimePort,
-                ModelCompletionRetryService,
-            },
-            model_loop_context::{
-                ModelLoopContextRuntimePort, ModelLoopContextService, ModelLoopContextSignalInput,
-            },
-            model_loop_control::{
-                ModelLoopControlRuntimePort, ModelLoopControlService, ModelLoopExhaustedInput,
-            },
-            model_tool_call::{
-                LegacyModelToolCallsOutcome, ModelToolCallOutcomeService, ModelToolCallRuntimePort,
-                ModelToolCallsOutcomeInput,
-            },
-            model_turn_loop::{
-                ModelTurnLoopInitialCompletion, ModelTurnLoopInput, ModelTurnLoopRuntimePort,
-                ModelTurnLoopService,
+                FinalAssistantCompletionInput, ModelAssistantCompletionService,
             },
             prompt_context::{PromptContextService, PromptContextServiceDeps},
             prompt_execution::{PromptExecutionEngine, PromptExecutionEngineDeps},
@@ -136,13 +93,6 @@ use crate::{
         SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
         SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
     },
-    learning::workflow::{
-        experience::{
-            build_experience_record_from_terminal_task, extract_learning_intents_from_terminal_task,
-        },
-        profile_projection::derive_profile_fact_update,
-        skill_candidate::{derive_skill_candidate_dedupe_key, derive_skill_candidate_update},
-    },
     mcp::{
         diagnostics::McpRuntimeDiagnosticsInput, operator::McpOperatorConfigCatalogInput,
         resource_read::ReadMcpResourceRequest, snapshot::McpResourceReadSnapshot,
@@ -153,12 +103,11 @@ use crate::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
         workflow::{
-            compression::{prepare_reactive_retry_compaction, PreparedReactiveRetryCompaction},
             llm_compaction_integration::{
                 apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
             },
             prompt_execution::PromptExecutionWorkflow,
-            replay::{load_or_rebuild_session_prompt_context, SessionPromptContext},
+            replay::SessionPromptContext,
             skill_attachment::{
                 build_skill_runtime_environment_from_tools,
                 resolve_skill_attachments_with_environment, SkillAttachmentPolicySource,
@@ -174,13 +123,12 @@ use crate::{
     stewardship::workflow::schedules::build_scheduled_automation_run,
     task::api::SchedulerTickResult,
     task::diagnostics::build_task_diagnostics_snapshot,
-    task::service::TaskAppRuntimePort,
     task::snapshot::{
         ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
         TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
         ToolDiagnosticsSnapshot,
     },
-    task::workflow::tool_calls::{latest_tool_outcome_projection, ParsedToolPrompt},
+    task::workflow::tool_calls::ParsedToolPrompt,
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
 
@@ -436,6 +384,7 @@ impl RuntimeServices {
             channels: handles.channels.clone(),
             sessions: session.clone(),
             tasks: task.clone(),
+            extension_catalog: handles.extensions.clone(),
         }));
         let autonomy = Arc::new(AutonomyService::new(AutonomyServiceDeps {
             autonomy: handles.autonomy.clone(),
@@ -447,6 +396,10 @@ impl RuntimeServices {
             channels: channel.clone(),
             autonomy: autonomy.clone(),
             prompt_guard: handles.prompt_guard.clone(),
+            tasks: task.clone(),
+            experiences: handles.experiences.clone(),
+            profiles: handles.profiles.clone(),
+            skill_registry: handles.skill_registry.clone(),
         }));
         let memory = Arc::new(MemoryService::new(MemoryServiceDeps {
             memories: handles.memories.clone(),
@@ -482,6 +435,8 @@ impl RuntimeServices {
             memory_evidence: memory.clone(),
             goal_links: stewardship.clone(),
             extension_catalog: handles.extensions.clone(),
+            journal: session.clone(),
+            terminal_projection: stewardship.clone(),
         }));
         let side_effects = Arc::new(RuntimeSideEffectBridge::new(RuntimeSideEffectBridgeDeps {
             hook_lifecycle_observer: options.hook_lifecycle_observer.clone(),
@@ -815,6 +770,25 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn submit_gateway_prompt(
+        &self,
+        gateway_name: String,
+        external_thread_id: String,
+        prompt_text: String,
+        skill_names: Vec<String>,
+    ) -> anyhow::Result<crate::channel::api::GatewaySubmitPromptResult> {
+        self.services
+            .channel
+            .submit_gateway_prompt(
+                self,
+                gateway_name,
+                external_thread_id,
+                prompt_text,
+                skill_names,
+            )
+            .await
+    }
+
     pub(crate) async fn submit_channel_ingress(
         &self,
         request: crate::channel::api::ChannelIngressRequest,
@@ -998,6 +972,45 @@ impl RuntimeArchitecture {
         self.services
             .diagnostics
             .read_session_budget_usage(session_id)
+            .await
+    }
+
+    pub async fn build_prompt_context_snapshot_for_test(
+        &self,
+        session_id: String,
+        prompt_text: &str,
+    ) -> anyhow::Result<crate::session::context_service::PromptContextSnapshot> {
+        let session_id_value = SessionId(Uuid::parse_str(&session_id)?);
+        let session = self
+            .get_session_record(&session_id_value)
+            .await?
+            .ok_or_else(|| anyhow!("session not found"))?;
+        let prompt_context = crate::session::workflow::replay::load_or_rebuild_session_prompt_context(
+            &session.session_id,
+            &session.workspace_id,
+            &*self.handles.runtime_events,
+            &*self.handles.context_projections,
+            &zen_agent_core::ContextCompressionPolicy::for_p4_m2(),
+        )
+        .await?;
+        self.build_prompt_context_snapshot_from_parts(
+            &session,
+            prompt_context,
+            prompt_text,
+            Vec::new(),
+            None,
+            PromptPressureInput::default(),
+        )
+        .await
+    }
+
+    pub async fn get_tool_output_projection(
+        &self,
+        tool_call_id: &str,
+    ) -> anyhow::Result<Option<ToolOutputContextProjectionRecord>> {
+        self.handles
+            .context_projections
+            .get_tool_output_projection(tool_call_id)
             .await
     }
 
@@ -1565,6 +1578,17 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn list_scheduled_automation_runs_for_goal(
+        &self,
+        goal_id: String,
+        limit: usize,
+    ) -> anyhow::Result<Vec<crate::stewardship::snapshot::ScheduledAutomationRunSnapshot>> {
+        self.services
+            .stewardship
+            .list_scheduled_automation_runs_for_goal(&goal_id, limit)
+            .await
+    }
+
     pub(crate) async fn execute_scoped_scheduled_channel_send(
         &self,
         goal: &StewardshipGoal,
@@ -2049,6 +2073,12 @@ impl RuntimeArchitecture {
 
     pub(crate) async fn list_extensions(&self) -> anyhow::Result<ExtensionsCatalogSnapshot> {
         self.services.extensions.list_extensions().await
+    }
+
+    pub(crate) async fn load_skill_index_entries(
+        &self,
+    ) -> Vec<crate::session::workflow::skill_context::SkillIndexEntry> {
+        self.services.extensions.load_skill_index_entries().await
     }
 
     pub(crate) async fn list_skill_packages(
@@ -3157,235 +3187,13 @@ impl RuntimeArchitecture {
             .list_task_events(&updated.task_id)
             .await?;
         if is_terminal_task_state(&updated.lifecycle_state) {
-            let _ = self.project_terminal_experience_for_task(&updated).await;
-        }
-        Ok(updated)
-    }
-
-    async fn project_terminal_experience_for_task(&self, task: &TaskRecord) -> anyhow::Result<()> {
-        if self
-            .handles
-            .experiences
-            .get_experience_record_for_task(&task.task_id)
-            .await?
-            .is_some()
-        {
-            return Ok(());
-        }
-
-        let runtime_events = self
-            .handles
-            .runtime_events
-            .list_session_events(&task.session_id)
-            .await?;
-        let latest_tool_outcome_projection = latest_tool_outcome_projection(&runtime_events);
-        let latest_tool_outcome = latest_tool_outcome_projection
-            .as_ref()
-            .map(|item| item.outcome.as_str());
-        let latest_provider_error = latest_provider_error_payload(&runtime_events);
-        let latest_provider_error_category = latest_provider_error
-            .as_ref()
-            .map(|item| item.category.as_str());
-        let experience = build_experience_record_from_terminal_task(
-            task.session_id.clone(),
-            task,
-            &runtime_events,
-            latest_tool_outcome,
-            latest_provider_error_category,
-            time::OffsetDateTime::now_utc(),
-        )?;
-        let experience = self
-            .handles
-            .experiences
-            .create_experience_record(experience)
-            .await?;
-        let active_goal = self.active_goal_for_session(&task.session_id).await?;
-        let assistant_text = latest_assistant_text(&runtime_events).unwrap_or_default();
-        for intent in extract_learning_intents_from_terminal_task(
-            &task.workspace_id,
-            &experience,
-            task,
-            &assistant_text,
-            &runtime_events,
-            active_goal.as_ref().map(|goal| goal.goal_id.0.to_string()),
-            time::OffsetDateTime::now_utc(),
-        ) {
-            self.handles
-                .learning_intents
-                .upsert_learning_intent(intent)
-                .await?;
-        }
-        if let Some(goal) = active_goal {
-            self.record_goal_memory_link(
-                goal.goal_id.clone(),
-                GoalMemoryLinkKind::Task,
-                task.task_id.0.to_string(),
-                format!(
-                    "Task {} terminal outcome {} for session {}",
-                    task.task_id.0,
-                    task.lifecycle_state.as_str(),
-                    task.session_id.0
-                ),
-                format!("TASK:{}", task.task_id.0),
-                90,
-            )
-            .await?;
-            self.record_goal_memory_link(
-                goal.goal_id,
-                GoalMemoryLinkKind::ExperienceRecord,
-                experience.experience_id.0.to_string(),
-                format!(
-                    "Experience {} derived from task {}",
-                    experience.experience_id.0, task.task_id.0
-                ),
-                format!("EXPERIENCE_RECORD:{}", experience.experience_id.0),
-                experience.confidence,
-            )
-            .await?;
-        }
-        self.project_profile_for_experience(task, &experience)
-            .await?;
-        self.project_skill_candidate_for_experience(task, &experience)
-            .await?;
-        let _ = self
-            .update_skill_effectiveness_for_terminal_task(task)
-            .await;
-        Ok(())
-    }
-
-    async fn project_profile_for_experience(
-        &self,
-        task: &TaskRecord,
-        experience: &ExperienceRecord,
-    ) -> anyhow::Result<()> {
-        let profile_key = derive_terminal_profile_key(experience, &task.input_text);
-        let existing = match profile_key.as_deref() {
-            Some(profile_key) => {
-                self.handles
-                    .profiles
-                    .get_profile_fact_by_key(profile_key)
-                    .await?
-            }
-            None => None,
-        };
-        let Some(update) = derive_profile_fact_update(
-            &task.workspace_id,
-            existing,
-            experience,
-            &task.input_text,
-            time::OffsetDateTime::now_utc(),
-        ) else {
-            return Ok(());
-        };
-        let profile_fact = self.handles.profiles.upsert_profile_fact(update).await?;
-        if let Some(goal) = self.active_goal_for_session(&task.session_id).await? {
-            self.record_goal_memory_link(
-                goal.goal_id,
-                GoalMemoryLinkKind::ProfileFact,
-                profile_fact.profile_fact_id.0.to_string(),
-                format!(
-                    "Profile fact {} used or updated from experience {}",
-                    profile_fact.profile_key, experience.experience_id.0
-                ),
-                format!("PROFILE_FACT:{}", profile_fact.profile_fact_id.0),
-                profile_fact.confidence,
-            )
-            .await?;
-        }
-        Ok(())
-    }
-
-    async fn project_skill_candidate_for_experience(
-        &self,
-        task: &TaskRecord,
-        experience: &ExperienceRecord,
-    ) -> anyhow::Result<()> {
-        let Some(dedupe_key) = derive_skill_candidate_dedupe_key(experience, &task.input_text)
-        else {
-            return Ok(());
-        };
-        let existing = self
-            .handles
-            .skill_candidates
-            .get_skill_candidate_by_dedupe_key(&dedupe_key)
-            .await?;
-        let active_profile_facts = self
-            .handles
-            .profiles
-            .list_active_profile_facts_for_context(&task.workspace_id, 16)
-            .await
-            .unwrap_or_default();
-        let Some(candidate) = derive_skill_candidate_update(
-            existing,
-            experience,
-            &active_profile_facts,
-            &task.input_text,
-            time::OffsetDateTime::now_utc(),
-        ) else {
-            return Ok(());
-        };
-        self.handles
-            .skill_candidates
-            .upsert_skill_candidate(candidate)
-            .await?;
-        Ok(())
-    }
-
-    async fn update_skill_effectiveness_for_terminal_task(
-        &self,
-        task: &TaskRecord,
-    ) -> anyhow::Result<()> {
-        let runtime_events = self
-            .handles
-            .runtime_events
-            .list_session_events(&task.session_id)
-            .await?;
-        let version_ids = runtime_events
-            .into_iter()
-            .filter(|event| event.event_kind == RuntimeEventKind::SkillContextAttached)
-            .filter_map(|event| {
-                serde_json::from_str::<SkillContextAttachedPayload>(&event.payload_json).ok()
-            })
-            .filter(|payload| payload.task_id == task.task_id.0.to_string())
-            .filter(|payload| payload.source.as_deref() == Some("lifecycle"))
-            .filter_map(|payload| payload.skill_version_id)
-            .fold(Vec::<String>::new(), |mut acc, version_id| {
-                if !acc.iter().any(|existing| existing == &version_id) {
-                    acc.push(version_id);
-                }
-                acc
-            });
-
-        for version_id in version_ids {
-            let version_id = SkillVersionId(Uuid::parse_str(&version_id)?);
-            let Some(mut version) = self
-                .handles
-                .skill_registry
-                .get_skill_version(&version_id)
-                .await?
-            else {
-                continue;
-            };
-            version.effectiveness.usage_count += 1;
-            match task.lifecycle_state {
-                TaskLifecycleState::Completed => {
-                    version.effectiveness.successful_usage_count += 1;
-                }
-                TaskLifecycleState::Failed | TaskLifecycleState::Canceled => {
-                    version.effectiveness.failed_usage_count += 1;
-                }
-                _ => {}
-            }
-            version.effectiveness.latest_outcome = Some(task.lifecycle_state.as_str().to_owned());
-            version.updated_at = time::OffsetDateTime::now_utc();
             let _ = self
-                .handles
-                .skill_registry
-                .update_skill_version_effectiveness(version)
+                .services
+                .learning
+                .project_terminal_experience_for_task(&updated)
                 .await;
         }
-
-        Ok(())
+        Ok(updated)
     }
 
     async fn apply_model_tool_transition_intent(
@@ -3400,7 +3208,11 @@ impl RuntimeArchitecture {
                 time::OffsetDateTime::now_utc(),
             )
             .await?;
-            let _ = self.project_terminal_experience_for_task(&task).await;
+            let _ = self
+                .services
+                .learning
+                .project_terminal_experience_for_task(&task)
+                .await;
         }
         Ok(task)
     }
@@ -3447,7 +3259,7 @@ impl RuntimeArchitecture {
         Err(anyhow!(failure.message))
     }
 
-    async fn compact_tool_output_for_replay(
+    pub(crate) async fn compact_tool_output_for_replay(
         &self,
         session: &SessionRecord,
         task_id: &TaskId,
@@ -3550,7 +3362,7 @@ impl RuntimeArchitecture {
         }
     }
 
-    async fn compact_executed_tool_outcome_for_replay(
+    pub(crate) async fn compact_executed_tool_outcome_for_replay(
         &self,
         session: &SessionRecord,
         outcome: &mut RegisteredToolExecutionOutcome,
@@ -3580,7 +3392,7 @@ impl RuntimeArchitecture {
         Ok(())
     }
 
-    async fn build_replay_events_with_compacted_tool_outputs(
+    pub(crate) async fn build_replay_events_with_compacted_tool_outputs(
         &self,
         replay_events: &[RuntimeEventRecord],
     ) -> anyhow::Result<Vec<RuntimeEventRecord>> {
@@ -4341,6 +4153,8 @@ impl RuntimeArchitecture {
     }
 }
 
+include!("runtime_architecture_learning_delegates.rs");
+
 fn latest_provider_usage_payload(
     events: &[RuntimeEventRecord],
 ) -> Option<ProviderUsageRecordedPayload> {
@@ -4350,52 +4164,6 @@ fn latest_provider_usage_payload(
         }
         serde_json::from_str::<ProviderUsageRecordedPayload>(&event.payload_json).ok()
     })
-}
-
-fn latest_provider_error_payload(
-    events: &[RuntimeEventRecord],
-) -> Option<ProviderErrorClassifiedPayload> {
-    events
-        .iter()
-        .rev()
-        .find(|event| event.event_kind == RuntimeEventKind::ProviderErrorClassified)
-        .and_then(|event| {
-            serde_json::from_str::<ProviderErrorClassifiedPayload>(&event.payload_json).ok()
-        })
-}
-
-fn latest_assistant_text(runtime_events: &[RuntimeEventRecord]) -> Option<String> {
-    runtime_events.iter().rev().find_map(|event| {
-        if event.event_kind != RuntimeEventKind::AssistantTurnCompleted {
-            return None;
-        }
-        serde_json::from_str::<AssistantTurnCompletedPayload>(&event.payload_json)
-            .ok()
-            .map(|payload| payload.assistant_text)
-    })
-}
-
-fn derive_terminal_profile_key(
-    experience: &ExperienceRecord,
-    task_input_text: &str,
-) -> Option<String> {
-    let lower = task_input_text.to_ascii_lowercase();
-    if lower.contains("concise") && lower.contains("plan") {
-        Some("preference.output.concise_plans".to_owned())
-    } else if experience
-        .signals
-        .iter()
-        .any(|signal| signal.kind.as_str() == "approval_denied")
-    {
-        Some("risk.approval.denied_actions".to_owned())
-    } else if lower.contains("cargo test")
-        || lower.contains("pytest")
-        || lower.contains("workspace")
-    {
-        Some("workspace.default.validation_commands".to_owned())
-    } else {
-        None
-    }
 }
 
 fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {

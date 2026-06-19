@@ -116,6 +116,7 @@ use crate::{
         evaluate_skill_package_attachment, resolve_skill_attachments_with_environment,
         SkillAttachmentDecision, SkillAttachmentPolicy, SkillAttachmentResolution,
     },
+    session::workflow::skill_context::{load_skill_index_entries, SkillIndexEntry},
     shared::time::format_rfc3339,
 };
 
@@ -198,6 +199,10 @@ impl ExtensionService {
             &self.deps.workspace_root,
         );
         5 + optional_count
+    }
+
+    pub(crate) async fn load_skill_index_entries(&self) -> Vec<SkillIndexEntry> {
+        load_skill_index_entries(self.deps.catalog.as_ref()).await
     }
 
     pub(crate) async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {

@@ -1,21 +1,18 @@
 use anyhow::{anyhow, Result};
-use async_trait::async_trait;
 use std::{marker::PhantomData, path::PathBuf, sync::Arc};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::{BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor};
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantTurnCompletedPayload,
-    AutonomyActionKind, AutonomyLevel, ChatCompletionRequest, CompressionLayer, DelegationScope,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantTurnCompletedPayload, ChatCompletionRequest, CompressionLayer,
     ExperienceRecord, ExperienceRecordId, FeishuChannelConfig,
     FollowUpTask, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
     LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
     LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
     LearningIntentSourceKind, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
     MemoryEvidenceSourceKind, MemoryFailureCategory, ModelMessage, ModelToolCall,
-    PersonalBudgetLimit, ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
-    PromptGuardVerdictOutcome, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    PersonalBudgetLimit, ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
     ScheduledAutomationRunState, SessionId, SessionLifecycleState, SessionRecord, SkillCandidate,
@@ -88,7 +85,7 @@ use crate::{
         RuntimeOptionsSnapshot,
     },
     app::core_types::{
-        ApprovalResponseResolution, ApprovalResponseResolutionInput, ChannelPromptEvidenceInput,
+        ApprovalResponseResolutionInput, ChannelPromptEvidenceInput,
         ExecuteToolCallInput, GatewayIngressContext, PreparedApprovalPromptRequest,
         PreparedSubmitForSessionInput, PromptContextSourceRequest, PromptExecutionMode,
         RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, ToolExecutionAppOutcome,
@@ -161,8 +158,6 @@ use crate::{
         ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
         StewardshipGoalSnapshot, WatchTriggerSnapshot,
     },
-    stewardship::workflow::schedules::{DraftFollowUpResumeHandoff, ScheduledAutomationHandoff},
-    task::diagnostics::latest_channel_prompt_evidence,
     task::workflow::{
         tool_calls::{latest_tool_outcome_projection, ParsedToolPrompt},
     },

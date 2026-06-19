@@ -7,20 +7,21 @@ use zen_agent_domain::{
     LocalExecutableSourceSnapshot, MemoryEvidenceChunkId, MemoryEvidenceRetrievalScope,
     MemoryEvidenceSourceKind, MemoryRecallCitationPayload, RuntimeEventKind, RuntimeEventRecord,
     SessionId, SessionRecord, StewardshipGoal, StewardshipGoalId, TaskId, TaskRecord,
+    GoalMemoryLinkKind,
 };
 
 use super::core_types::{
     ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
     PolicyToolApprovalRequest, PreparedBackgroundPromptSubmit, PreparedInlinePromptSubmit,
-    PreparedModelCallStart, PreparedModelCompletionAttempt, PreparedModelCompletionAttemptResult,
-    PreparedModelCompletionContinuation, PreparedModelPromptContext, PreparedModelPromptSubmit,
-    PreparedPromptGuardInput, PreparedPromptGuardOutcome, PreparedSubmitEvidenceInput,
-    PreparedSubmitEvidenceOutcome, PreparedSubmitPromptContextInput,
-    PreparedSubmitPromptContextOutcome, PreparedSubmitSessionInput, PreparedSubmitSessionOutcome,
-    PreparedSubmitSkillContextInput, PreparedSubmitUserPromptInput, PromptContextSourceData,
-    PromptContextSourceRequest, PromptExecutionMode, RegisteredToolExecutionResult,
-    RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionInput,
-    TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolTaskTransitionIntent,
+    PreparedModelCompletionAttempt, PreparedModelCompletionAttemptResult,
+    PreparedModelCompletionContinuation, PreparedModelPromptContext, PreparedPromptGuardInput,
+    PreparedPromptGuardOutcome, PreparedSubmitEvidenceInput, PreparedSubmitEvidenceOutcome,
+    PreparedSubmitPromptContextInput, PreparedSubmitPromptContextOutcome,
+    PreparedSubmitSessionInput, PreparedSubmitSessionOutcome, PreparedSubmitSkillContextInput,
+    PreparedSubmitUserPromptInput, PromptContextSourceData, PromptContextSourceRequest,
+    PromptExecutionMode, RegisteredToolExecutionResult, RuntimeTaskTransitionOutcome,
+    TaskExecutionState, TaskTransitionInput, TaskTransitionRecommendation,
+    ToolCallExecutionOutcome, ToolTaskTransitionIntent,
 };
 use crate::mcp::diagnostics::McpRuntimeDiagnosticsInput;
 use crate::mcp::snapshot::McpToolInvokeOutcomeSnapshot;
@@ -41,6 +42,8 @@ use crate::task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, TaskRuntimeSnapshot, ToolDiagnosticsSnapshot,
 };
 use crate::task::workflow::visible_tools::VisibleToolResolution;
+
+use super::services::model_call_start::ModelCallStartRuntimePort;
 
 #[async_trait]
 pub(crate) trait RuntimeEventJournal: Send + Sync {
@@ -107,6 +110,24 @@ pub(crate) trait LearningMemoryEvidenceRecorder: Send + Sync {
 #[async_trait]
 pub(crate) trait LearningGoalLinkRecorder: Send + Sync {
     async fn record_learning_intent_goal_link(&self, intent: &LearningIntent) -> Result<()>;
+}
+
+#[async_trait]
+pub(crate) trait LearningTerminalProjectionPort: Send + Sync {
+    async fn active_goal_for_terminal_projection(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<StewardshipGoal>>;
+
+    async fn record_terminal_projection_goal_link(
+        &self,
+        goal_id: StewardshipGoalId,
+        kind: GoalMemoryLinkKind,
+        source_id: String,
+        source_description: String,
+        dedupe_key: String,
+        confidence: u8,
+    ) -> Result<()>;
 }
 
 #[async_trait]
@@ -840,7 +861,7 @@ pub(crate) trait PromptContextSources: Send + Sync {
 }
 
 #[async_trait]
-pub(crate) trait PromptSubmitExecutor: Sync {
+pub(crate) trait PromptSubmitExecutor: ModelCallStartRuntimePort + Sync {
     async fn prepare_submit_session(
         &self,
         input: PreparedSubmitSessionInput,
@@ -924,22 +945,6 @@ pub(crate) trait PromptSubmitExecutor: Sync {
         next_sequence_no: &mut i64,
     ) -> Result<()>;
 
-    async fn prepare_model_call_start(
-        &self,
-        input: PreparedModelPromptSubmit,
-    ) -> Result<PreparedModelCallStart>;
-
-    async fn record_model_call_started(
-        &self,
-        input: &PreparedModelCallStart,
-        next_sequence_no: i64,
-    ) -> Result<i64>;
-
-    async fn resolve_visible_tools(
-        &self,
-        mode: PromptExecutionMode,
-    ) -> Result<VisibleToolResolution>;
-
     async fn execute_tool_call(
         &self,
         input: ExecuteToolCallInput,
@@ -964,12 +969,6 @@ pub(crate) trait PromptSubmitExecutor: Sync {
         &self,
         intent: ToolTaskTransitionIntent,
     ) -> Result<TaskExecutionState>;
-
-    async fn handle_unsupported_model_tools(
-        &self,
-        input: PreparedModelCallStart,
-        next_sequence_no: i64,
-    ) -> Result<SubmitPromptResult>;
 
     async fn execute_model_completion_with_reactive_retry(
         &self,

@@ -446,7 +446,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     }
 }
 
-include!("session_runtime_domain_impls.rs");
+include!("session_runtime_delegates.rs");
 
 include!("session_runtime_adapter_impls.rs");
 

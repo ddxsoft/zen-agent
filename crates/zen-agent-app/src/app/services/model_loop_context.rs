@@ -1,9 +1,14 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{ModelMessage, RuntimeEventRecord, SessionRecord, TaskRecord};
+use zen_agent_domain::{
+    ModelMessage, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, TaskRecord,
+};
 
-use crate::session::workflow::submit_prompt::{
-    build_prompt_pressure_trace_for_messages, PromptAssemblyTrace, PromptPressureInput,
+use crate::session::workflow::{
+    prompt_execution::PromptExecutionWorkflow,
+    submit_prompt::{
+        build_prompt_pressure_trace_for_messages, PromptAssemblyTrace, PromptPressureInput,
+    },
 };
 
 pub(crate) struct ModelLoopContextSignalInput {
@@ -21,12 +26,12 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
 
     fn model_loop_pressure_input(&self, events: &[RuntimeEventRecord]) -> PromptPressureInput;
 
-    async fn emit_model_loop_context_signal(
+    async fn append_model_loop_context_runtime_event(
         &self,
-        session: &SessionRecord,
-        executing_task: &TaskRecord,
+        session_id: &SessionId,
         next_sequence_no: &mut i64,
-        trace: &PromptAssemblyTrace,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
     ) -> Result<()>;
 }
 
@@ -39,7 +44,7 @@ impl ModelLoopContextService {
         next_sequence_no: &mut i64,
     ) -> Result<()>
     where
-        R: ModelLoopContextRuntimePort,
+        R: ModelLoopContextRuntimePort + ?Sized,
     {
         let ModelLoopContextSignalInput {
             session,
@@ -50,8 +55,36 @@ impl ModelLoopContextService {
         let pressure_input = runtime.model_loop_pressure_input(&events);
         let trace =
             ModelLoopContextOrchestrator::build_repeated_context_trace(&messages, pressure_input);
+        Self::record_model_loop_context_signal(
+            runtime,
+            &session,
+            &executing_task,
+            next_sequence_no,
+            &trace,
+        )
+        .await
+    }
+
+    pub(crate) async fn record_model_loop_context_signal<R>(
+        runtime: &R,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+        trace: &PromptAssemblyTrace,
+    ) -> Result<()>
+    where
+        R: ModelLoopContextRuntimePort + ?Sized,
+    {
         runtime
-            .emit_model_loop_context_signal(&session, &executing_task, next_sequence_no, &trace)
+            .append_model_loop_context_runtime_event(
+                &session.session_id,
+                next_sequence_no,
+                RuntimeEventKind::ContextSignalEmitted,
+                serde_json::to_string(&PromptExecutionWorkflow::context_signal_emitted_payload(
+                    executing_task.task_id.0.to_string(),
+                    trace,
+                ))?,
+            )
             .await
     }
 }

@@ -4,14 +4,15 @@ use anyhow::{anyhow, Result};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ExperienceRecord, ExperienceRecordId, LearningIntent, LearningIntentId, LearningIntentKind,
-    LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
-    LearningIntentRouteTarget, LearningIntentSourceKind, MemoryEvidenceSourceKind, ProfileFact,
-    ProfileFactId, RuntimeEventKind, RuntimeEventRecord, SessionId, SkillCandidate,
-    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
-    SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
-    SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
-    SkillVersion, SkillVersionId, SkillVersionRolloutState, TaskId,
+    ExperienceRecord, ExperienceRecordId, GoalMemoryLinkKind, LearningIntent, LearningIntentId,
+    LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
+    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
+    MemoryEvidenceSourceKind, ProfileFact, ProfileFactId, RuntimeEventKind, RuntimeEventRecord,
+    SessionId, SkillCandidate, SkillCandidateContentBlock, SkillCandidateId,
+    SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
+    SkillContextAttachedPayload, SkillContextBlock, SkillPackageScanVerdict, SkillRegistryEntry,
+    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId,
+    SkillVersionRolloutState, StewardshipGoalId, TaskId, TaskLifecycleState, TaskRecord,
 };
 use zen_agent_ports::{
     ExperienceRecordStorePort, ExtensionCatalogPort, LearningIntentStorePort, ProfileFactStorePort,
@@ -21,9 +22,9 @@ use zen_agent_ports::{
 use crate::{
     app::contracts::{
         LearningDiagnosticsReader, LearningGoalLinkRecorder, LearningIntentDiagnostics,
-        LearningMemoryEvidenceRecorder, LearningTaskReader, ReadinessLearningReader,
-        SessionActiveSkillDiagnosticsInput, SessionLearningDiagnosticsInput,
-        SessionSkillContextEventDiagnosticsInput,
+        LearningMemoryEvidenceRecorder, LearningTaskReader, LearningTerminalProjectionPort,
+        ReadinessLearningReader, RuntimeEventJournal, SessionActiveSkillDiagnosticsInput,
+        SessionLearningDiagnosticsInput, SessionSkillContextEventDiagnosticsInput,
     },
     learning::{
         diagnostics::collect_active_skill_filesystem_diagnostics,
@@ -34,8 +35,16 @@ use crate::{
             SkillRegistryEntrySnapshot,
         },
         workflow::{
+            experience::{
+                build_experience_record_from_terminal_task,
+                extract_learning_intents_from_terminal_task,
+            },
             profile_projection::derive_profile_fact_update,
-            skill_candidate::build_skill_candidate_snapshot,
+            skill_candidate::{
+                build_skill_candidate_snapshot, derive_skill_candidate_dedupe_key,
+                derive_skill_candidate_update,
+            },
+            terminal_projection::{latest_assistant_text, latest_provider_error_payload},
             skill_registry::{
                 build_imported_skill_version,
                 build_skill_lifecycle_readiness_snapshot_from_snapshots,
@@ -57,6 +66,7 @@ use crate::{
         parse_learning_intent_review_state_value, parse_profile_fact_state_value,
         parse_skill_candidate_state_value, parse_skill_registry_entry_state_value,
     },
+    task::workflow::tool_calls::latest_tool_outcome_projection,
 };
 
 #[async_trait::async_trait]
@@ -77,6 +87,8 @@ pub(crate) struct LearningServiceDeps {
     pub memory_evidence: Arc<dyn LearningMemoryEvidenceRecorder>,
     pub goal_links: Arc<dyn LearningGoalLinkRecorder>,
     pub extension_catalog: Arc<dyn ExtensionCatalogPort>,
+    pub journal: Arc<dyn RuntimeEventJournal>,
+    pub terminal_projection: Arc<dyn LearningTerminalProjectionPort>,
 }
 
 #[derive(Clone)]
@@ -104,8 +116,10 @@ impl LearningService {
             &self.deps.memory_evidence,
             &self.deps.goal_links,
             &self.deps.extension_catalog,
+            &self.deps.journal,
+            &self.deps.terminal_projection,
         );
-        9
+        11
     }
 
     pub(crate) async fn get_experience_record_for_task(
@@ -977,6 +991,240 @@ impl LearningService {
                 evidence_json: readiness.evidence_json,
             },
         )])
+    }
+
+    pub(crate) async fn observe_terminal_task(&self, task: &TaskRecord) -> Result<()> {
+        self.project_terminal_experience_for_task(task).await
+    }
+
+    pub(crate) async fn project_terminal_experience_for_task(&self, task: &TaskRecord) -> Result<()> {
+        if self
+            .deps
+            .experiences
+            .get_experience_record_for_task(&task.task_id)
+            .await?
+            .is_some()
+        {
+            return Ok(());
+        }
+
+        let runtime_events = self.deps.journal.list(&task.session_id).await?;
+        let latest_tool_outcome_projection = latest_tool_outcome_projection(&runtime_events);
+        let latest_tool_outcome = latest_tool_outcome_projection
+            .as_ref()
+            .map(|item| item.outcome.as_str());
+        let latest_provider_error = latest_provider_error_payload(&runtime_events);
+        let latest_provider_error_category = latest_provider_error
+            .as_ref()
+            .map(|item| item.category.as_str());
+        let experience = build_experience_record_from_terminal_task(
+            task.session_id.clone(),
+            task,
+            &runtime_events,
+            latest_tool_outcome,
+            latest_provider_error_category,
+            OffsetDateTime::now_utc(),
+        )?;
+        let experience = self
+            .deps
+            .experiences
+            .create_experience_record(experience)
+            .await?;
+        let active_goal = self
+            .deps
+            .terminal_projection
+            .active_goal_for_terminal_projection(&task.session_id)
+            .await?;
+        let assistant_text = latest_assistant_text(&runtime_events).unwrap_or_default();
+        for intent in extract_learning_intents_from_terminal_task(
+            &task.workspace_id,
+            &experience,
+            task,
+            &assistant_text,
+            &runtime_events,
+            active_goal.as_ref().map(|goal| goal.goal_id.0.to_string()),
+            OffsetDateTime::now_utc(),
+        ) {
+            self.deps
+                .learning_intents
+                .upsert_learning_intent(intent)
+                .await?;
+        }
+        if let Some(goal) = active_goal {
+            self.deps
+                .terminal_projection
+                .record_terminal_projection_goal_link(
+                    goal.goal_id.clone(),
+                    GoalMemoryLinkKind::Task,
+                    task.task_id.0.to_string(),
+                    format!(
+                        "Task {} terminal outcome {} for session {}",
+                        task.task_id.0,
+                        task.lifecycle_state.as_str(),
+                        task.session_id.0
+                    ),
+                    format!("TASK:{}", task.task_id.0),
+                    90,
+                )
+                .await?;
+            self.deps
+                .terminal_projection
+                .record_terminal_projection_goal_link(
+                    goal.goal_id,
+                    GoalMemoryLinkKind::ExperienceRecord,
+                    experience.experience_id.0.to_string(),
+                    format!(
+                        "Experience {} derived from task {}",
+                        experience.experience_id.0, task.task_id.0
+                    ),
+                    format!("EXPERIENCE_RECORD:{}", experience.experience_id.0),
+                    experience.confidence,
+                )
+                .await?;
+        }
+        self.project_profile_for_experience(task, &experience)
+            .await?;
+        self.project_skill_candidate_for_experience(task, &experience)
+            .await?;
+        let _ = self
+            .update_skill_effectiveness_for_terminal_task(task)
+            .await;
+        Ok(())
+    }
+
+    async fn project_profile_for_experience(
+        &self,
+        task: &TaskRecord,
+        experience: &ExperienceRecord,
+    ) -> Result<()> {
+        let profile_key = derive_profile_key(experience, &task.input_text);
+        let existing = match profile_key.as_deref() {
+            Some(profile_key) => {
+                self.deps
+                    .profiles
+                    .get_profile_fact_by_key(profile_key)
+                    .await?
+            }
+            None => None,
+        };
+        let Some(update) = derive_profile_fact_update(
+            &task.workspace_id,
+            existing,
+            experience,
+            &task.input_text,
+            OffsetDateTime::now_utc(),
+        ) else {
+            return Ok(());
+        };
+        let profile_fact = self.deps.profiles.upsert_profile_fact(update).await?;
+        if let Some(goal) = self
+            .deps
+            .terminal_projection
+            .active_goal_for_terminal_projection(&task.session_id)
+            .await?
+        {
+            self.deps
+                .terminal_projection
+                .record_terminal_projection_goal_link(
+                    goal.goal_id,
+                    GoalMemoryLinkKind::ProfileFact,
+                    profile_fact.profile_fact_id.0.to_string(),
+                    format!(
+                        "Profile fact {} used or updated from experience {}",
+                        profile_fact.profile_key, experience.experience_id.0
+                    ),
+                    format!("PROFILE_FACT:{}", profile_fact.profile_fact_id.0),
+                    profile_fact.confidence,
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn project_skill_candidate_for_experience(
+        &self,
+        task: &TaskRecord,
+        experience: &ExperienceRecord,
+    ) -> Result<()> {
+        let Some(dedupe_key) = derive_skill_candidate_dedupe_key(experience, &task.input_text)
+        else {
+            return Ok(());
+        };
+        let existing = self
+            .deps
+            .skill_candidates
+            .get_skill_candidate_by_dedupe_key(&dedupe_key)
+            .await?;
+        let active_profile_facts = self
+            .deps
+            .profiles
+            .list_active_profile_facts_for_context(&task.workspace_id, 16)
+            .await
+            .unwrap_or_default();
+        let Some(candidate) = derive_skill_candidate_update(
+            existing,
+            experience,
+            &active_profile_facts,
+            &task.input_text,
+            OffsetDateTime::now_utc(),
+        ) else {
+            return Ok(());
+        };
+        self.deps
+            .skill_candidates
+            .upsert_skill_candidate(candidate)
+            .await?;
+        Ok(())
+    }
+
+    async fn update_skill_effectiveness_for_terminal_task(&self, task: &TaskRecord) -> Result<()> {
+        let runtime_events = self.deps.journal.list(&task.session_id).await?;
+        let version_ids = runtime_events
+            .into_iter()
+            .filter(|event| event.event_kind == RuntimeEventKind::SkillContextAttached)
+            .filter_map(|event| {
+                serde_json::from_str::<SkillContextAttachedPayload>(&event.payload_json).ok()
+            })
+            .filter(|payload| payload.task_id == task.task_id.0.to_string())
+            .filter(|payload| payload.source.as_deref() == Some("lifecycle"))
+            .filter_map(|payload| payload.skill_version_id)
+            .fold(Vec::<String>::new(), |mut acc, version_id| {
+                if !acc.iter().any(|existing| existing == &version_id) {
+                    acc.push(version_id);
+                }
+                acc
+            });
+
+        for version_id in version_ids {
+            let version_id = SkillVersionId(Uuid::parse_str(&version_id)?);
+            let Some(mut version) = self
+                .deps
+                .skill_registry
+                .get_skill_version(&version_id)
+                .await?
+            else {
+                continue;
+            };
+            version.effectiveness.usage_count += 1;
+            match task.lifecycle_state {
+                TaskLifecycleState::Completed => {
+                    version.effectiveness.successful_usage_count += 1;
+                }
+                TaskLifecycleState::Failed | TaskLifecycleState::Canceled => {
+                    version.effectiveness.failed_usage_count += 1;
+                }
+                _ => {}
+            }
+            version.effectiveness.latest_outcome = Some(task.lifecycle_state.as_str().to_owned());
+            version.updated_at = OffsetDateTime::now_utc();
+            let _ = self
+                .deps
+                .skill_registry
+                .update_skill_version_effectiveness(version)
+                .await;
+        }
+
+        Ok(())
     }
 
     async fn set_skill_registry_entry_state(

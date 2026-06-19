@@ -3,6 +3,7 @@ use serde_json::json;
 use zen_agent_domain::{SessionId, TaskLifecycleState, TaskRecord};
 
 use super::super::contracts::PromptSubmitExecutor;
+use super::model_call_start::{ModelCallStartInput, ModelCallStartService};
 use crate::app::core_types::{
     ApprovedToolContinuationInput, ExecuteToolCallInput, PreparedBackgroundPromptSubmit,
     PreparedInlinePromptSubmit, PreparedModelCompletionAttempt,
@@ -303,26 +304,25 @@ impl PromptExecutionEngine {
         executor: &dyn PromptSubmitExecutor,
         input: PreparedModelPromptSubmit,
     ) -> Result<crate::session::api::SubmitPromptResult> {
-        let started = executor.prepare_model_call_start(input).await?;
-        let mut next_sequence_no = started.input.next_sequence_no;
-        next_sequence_no = executor
-            .record_model_call_started(&started, next_sequence_no)
-            .await?;
-        let visible_tools = executor
-            .resolve_visible_tools(started.input.prompt_mode)
-            .await?;
-        if visible_tools.would_be_visible_without_model_capability_count > 0
-            && !started.model_supports_tools
-        {
-            return executor
-                .handle_unsupported_model_tools(started, next_sequence_no)
-                .await;
-        }
-        let prepared = started.input;
-        let session = prepared.session;
-        let executing_task = prepared.executing_task;
-        let messages = prepared.messages;
-        let prompt_mode = prepared.prompt_mode;
+        let PreparedModelPromptSubmit {
+            session,
+            executing_task,
+            messages,
+            mut next_sequence_no,
+            prompt_mode,
+        } = input;
+        let mut task_events = Vec::new();
+        let started = ModelCallStartService::prepare_model_call_start(
+            executor,
+            ModelCallStartInput {
+                session: session.clone(),
+                executing_task: executing_task.clone(),
+                prompt_mode,
+            },
+            &mut task_events,
+            &mut next_sequence_no,
+        )
+        .await?;
         let attempt = executor
             .execute_model_completion_with_reactive_retry(PreparedModelCompletionAttempt {
                 session: session.clone(),
@@ -330,7 +330,7 @@ impl PromptExecutionEngine {
                 messages: messages.clone(),
                 next_sequence_no,
                 metadata: started.metadata,
-                tools: visible_tools.visible_tools,
+                tools: started.tools,
             })
             .await?;
         executor

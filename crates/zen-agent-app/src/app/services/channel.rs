@@ -14,8 +14,9 @@ use zen_agent_domain::{
     RuntimeEventRecord, SessionId, SessionLifecycleState, SessionRecord,
 };
 use zen_agent_ports::{
-    ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, FeishuCallbackVerifierPort,
-    FeishuOutboundTransportPort, FeishuSendTextRequest, GatewayBindingStorePort,
+    ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ExtensionCatalogPort,
+    FeishuCallbackVerifierPort, FeishuOutboundTransportPort, FeishuSendTextRequest,
+    GatewayBindingStorePort,
 };
 
 use crate::shared::hashes::compute_payload_hash;
@@ -34,6 +35,7 @@ use crate::{
         api::{
             ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
             FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
+            GatewaySubmitPromptResult,
         },
         snapshot::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
@@ -61,6 +63,7 @@ pub(crate) struct ChannelServiceDeps {
     pub channels: Arc<dyn ChannelStorePort>,
     pub sessions: Arc<dyn ChannelSessionResolver>,
     pub tasks: Arc<dyn ChannelTaskReader>,
+    pub extension_catalog: Arc<dyn ExtensionCatalogPort>,
 }
 
 #[async_trait]
@@ -116,6 +119,20 @@ pub(crate) trait ChannelIngressPromptSubmitExecutionPort: Send + Sync {
     ) -> Result<()>;
 }
 
+#[async_trait]
+pub(crate) trait GatewayPromptSubmitExecutionPort: Send + Sync {
+    async fn resolve_gateway_skill_attachments(
+        &self,
+        workspace_id: &str,
+        skill_names: &[String],
+    ) -> Result<SkillAttachmentResolution>;
+
+    async fn execute_gateway_prepared_submit(
+        &self,
+        input: PreparedSubmitForSessionInput,
+    ) -> Result<SubmitPromptResult>;
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum ChannelIngressWorkflowStep {
     Complete(ChannelIngressResult),
@@ -150,8 +167,99 @@ impl ChannelService {
             &self.deps.channels,
             &self.deps.sessions,
             &self.deps.tasks,
+            &self.deps.extension_catalog,
         );
-        4
+        5
+    }
+
+    pub(crate) async fn submit_gateway_prompt<E>(
+        &self,
+        executor: &E,
+        gateway_name: String,
+        external_thread_id: String,
+        prompt_text: String,
+        skill_names: Vec<String>,
+    ) -> Result<GatewaySubmitPromptResult>
+    where
+        E: GatewayPromptSubmitExecutionPort + ?Sized,
+    {
+        let Some(_gateway) = self
+            .deps
+            .extension_catalog
+            .get_gateway(&gateway_name)
+            .await?
+        else {
+            return Err(anyhow!("gateway not found"));
+        };
+
+        let existing_binding = self
+            .deps
+            .gateway_bindings
+            .get_binding(&gateway_name, &external_thread_id)
+            .await?;
+        let (session, created_session, binding_state) = if let Some(binding) = existing_binding {
+            let session_id = SessionId(Uuid::parse_str(&binding.session_id)?);
+            let Some(session) = self
+                .deps
+                .sessions
+                .get_channel_session(&session_id)
+                .await?
+            else {
+                return Err(anyhow!("gateway binding session not found"));
+            };
+            (session, false, "REUSED".to_owned())
+        } else {
+            let session = self.deps.sessions.create_channel_session().await?;
+            self.deps
+                .gateway_bindings
+                .upsert_binding(zen_agent_domain::GatewaySessionBindingRecord::new(
+                    Uuid::new_v4(),
+                    gateway_name.clone(),
+                    external_thread_id.clone(),
+                    session.session_id.0.to_string(),
+                    session.workspace_id.clone(),
+                    OffsetDateTime::now_utc(),
+                ))
+                .await?;
+            (session, true, "CREATED".to_owned())
+        };
+
+        if session.lifecycle_state == SessionLifecycleState::Interrupted {
+            return Err(anyhow!("session interrupted"));
+        }
+
+        let skill_resolution = executor
+            .resolve_gateway_skill_attachments(&session.workspace_id, &skill_names)
+            .await?;
+        let applied_skills = skill_resolution
+            .attached
+            .iter()
+            .filter(|attachment| attachment.source != "lifecycle")
+            .map(|attachment| attachment.skill_name.clone())
+            .collect();
+
+        let result = executor
+            .execute_gateway_prepared_submit(PreparedSubmitForSessionInput {
+                session,
+                prompt_text,
+                skill_resolution,
+                gateway_ingress: Some(GatewayIngressContext {
+                    gateway_name,
+                    external_thread_id,
+                    binding_state,
+                }),
+                channel_evidence: None,
+                prompt_mode: PromptExecutionMode::Normal,
+            })
+            .await?;
+
+        Ok(GatewaySubmitPromptResult {
+            session_id: result.session_id,
+            task_id: result.task_id,
+            task_lifecycle_state: result.task_lifecycle_state,
+            created_session,
+            applied_skills,
+        })
     }
 
     pub(crate) async fn execute_channel_ingress_prompt_submit<E>(

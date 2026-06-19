@@ -8,7 +8,7 @@ use crate::{
         services::channel::{
             ChannelIngressPromptSubmit, ChannelIngressPromptSubmitExecutionPort,
             ChannelIngressWorkflowStep, ChannelTransportPollWorkflow,
-            FeishuCallbackIngressWorkflowStep,
+            FeishuCallbackIngressWorkflowStep, GatewayPromptSubmitExecutionPort,
         },
     },
     channel::{
@@ -253,6 +253,25 @@ impl ChannelIngressPromptSubmitExecutionPort for RuntimeArchitecture {
         )
         .await?;
         Ok(())
+    }
+}
+
+#[async_trait]
+impl GatewayPromptSubmitExecutionPort for RuntimeArchitecture {
+    async fn resolve_gateway_skill_attachments(
+        &self,
+        workspace_id: &str,
+        skill_names: &[String],
+    ) -> anyhow::Result<SkillAttachmentResolution> {
+        self.resolve_skill_attachments(workspace_id, skill_names)
+            .await
+    }
+
+    async fn execute_gateway_prepared_submit(
+        &self,
+        input: PreparedSubmitForSessionInput,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        RuntimeArchitecture::execute_prepared_submit_for_session(self, self, input).await
     }
 }
 

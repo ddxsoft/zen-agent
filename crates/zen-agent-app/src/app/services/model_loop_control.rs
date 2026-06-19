@@ -10,12 +10,12 @@ pub(crate) struct ModelLoopExhaustedInput {
 
 #[async_trait]
 pub(crate) trait ModelLoopControlRuntimePort: Sync {
-    async fn fail_model_loop_task(
+    async fn transition_task_failed_with_runtime_effects(
         &self,
         executing_task: TaskRecord,
-        reason: &'static str,
+        reason: &str,
         task_events: &mut Vec<TaskEventRecord>,
-    );
+    ) -> Result<TaskRecord>;
 }
 
 pub(crate) struct ModelLoopControlService;
@@ -27,14 +27,25 @@ impl ModelLoopControlService {
         task_events: &mut Vec<TaskEventRecord>,
     ) -> Result<()>
     where
-        R: ModelLoopControlRuntimePort,
+        R: ModelLoopControlRuntimePort + ?Sized,
     {
         let ModelLoopExhaustedInput { executing_task } = input;
         let reason = ModelLoopControlOrchestrator::exhausted_reason();
-        runtime
-            .fail_model_loop_task(executing_task, reason, task_events)
-            .await;
+        Self::fail_model_loop_task(runtime, executing_task, reason, task_events).await;
         Err(ModelLoopControlOrchestrator::exhausted_error())
+    }
+
+    pub(crate) async fn fail_model_loop_task<R>(
+        runtime: &R,
+        executing_task: TaskRecord,
+        reason: &'static str,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) where
+        R: ModelLoopControlRuntimePort + ?Sized,
+    {
+        let _ = runtime
+            .transition_task_failed_with_runtime_effects(executing_task, reason, task_events)
+            .await;
     }
 }
 

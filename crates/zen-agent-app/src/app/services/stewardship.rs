@@ -5,26 +5,32 @@ use async_trait::async_trait;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    AutonomyLevel, DelegationScope, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
-    GoalMemoryLink, GoalMemoryLinkKind, LearningIntent, MemoryEvidenceChunkId,
-    PromptGuardSourceKind, PromptGuardVerdictOutcome, RuntimeEventKind, ScheduleIntent,
-    ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction, ScheduleMissedRunPolicy,
-    ScheduledAutomationRun, ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason,
-    SessionId, SessionLifecycleState, StewardshipGoal, StewardshipGoalId, TaskId,
+    AutonomyLevel, DelegationScope, ExperienceRecordId, FollowUpTask, FollowUpTaskId,
+    FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkKind, LearningIntent,
+    MemoryEvidenceChunkId, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdictOutcome,
+    RuntimeEventKind, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
+    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
+    ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason, SessionId,
+    SessionLifecycleState, SkillVersionId, StewardshipGoal, StewardshipGoalId, TaskId,
     TaskLifecycleState, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
-use zen_agent_ports::{PromptGuardPort, PromptGuardRequest, StewardshipStorePort};
+use zen_agent_ports::{
+    ExperienceRecordStorePort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
+    SkillRegistryStorePort, StewardshipStorePort,
+};
 
 use crate::{
     app::{
         contracts::{
             AggregatedGoalDiagnosticsInput, AggregatedSessionDiagnosticsInput,
-            LearningGoalLinkRecorder, MemoryGoalLinkRecorder, MemoryGoalReader,
-            RecurringTriggerDiagnostics, ScheduleIntentDiagnostics, ScheduledAutomationDiagnostics,
-            SessionMemorySourceOrderingDiagnosticsInput, StewardshipAutonomyReader,
-            StewardshipChannelReader, StewardshipDiagnosticsReader, StewardshipSessionReader,
+            LearningGoalLinkRecorder, LearningTerminalProjectionPort, MemoryGoalLinkRecorder,
+            MemoryGoalReader, RecurringTriggerDiagnostics, ScheduleIntentDiagnostics,
+            ScheduledAutomationDiagnostics, SessionMemorySourceOrderingDiagnosticsInput,
+            StewardshipAutonomyReader, StewardshipChannelReader, StewardshipDiagnosticsReader,
+            StewardshipSessionReader,
         },
         core_types::{PreparedSubmitForSessionInput, PromptExecutionMode},
+        services::task::TaskService,
     },
     autonomy::{api::AutonomyDecisionRequest, snapshot::AutonomyDecisionSnapshot},
     build_bootstrap_workspace,
@@ -49,9 +55,10 @@ use crate::{
         snapshot::{
             build_follow_up_snapshot, build_goal_memory_link_snapshot,
             build_schedule_intent_snapshot, build_schedule_intent_snapshot_with_trigger_state,
-            build_stewardship_goal_snapshot, build_watch_trigger_snapshot,
-            DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult, FollowUpTaskSnapshot,
-            GoalMemoryLinkSnapshot, ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot,
+            build_scheduled_automation_run_snapshot, build_stewardship_goal_snapshot,
+            build_watch_trigger_snapshot, DraftFollowUpResumeSnapshot,
+            FollowUpSchedulerTickResult, FollowUpTaskSnapshot, GoalMemoryLinkSnapshot,
+            ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot,
             ScheduledAutomationTickResult, StewardshipGoalSnapshot, WatchTriggerSnapshot,
         },
         workflow::schedules::{
@@ -445,6 +452,10 @@ pub(crate) struct StewardshipServiceDeps {
     pub channels: Arc<dyn StewardshipChannelReader>,
     pub autonomy: Arc<dyn StewardshipAutonomyReader>,
     pub prompt_guard: Arc<dyn PromptGuardPort>,
+    pub tasks: Arc<TaskService>,
+    pub experiences: Arc<dyn ExperienceRecordStorePort + Send + Sync>,
+    pub profiles: Arc<dyn ProfileFactStorePort>,
+    pub skill_registry: Arc<dyn SkillRegistryStorePort>,
 }
 
 #[derive(Clone)]
@@ -501,8 +512,12 @@ impl StewardshipService {
             &self.deps.channels,
             &self.deps.autonomy,
             &self.deps.prompt_guard,
+            &self.deps.tasks,
+            &self.deps.experiences,
+            &self.deps.profiles,
+            &self.deps.skill_registry,
         );
-        5
+        9
     }
 
     pub(crate) async fn create_stewardship_goal(
@@ -562,6 +577,126 @@ impl StewardshipService {
             .into_iter()
             .map(build_goal_memory_link_snapshot)
             .collect()
+    }
+
+    pub(crate) async fn link_task_to_goal_memory(
+        &self,
+        goal_id: &str,
+        task_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        let goal_id = self.require_stewardship_goal(goal_id).await?;
+        let task_id = TaskId(Uuid::parse_str(task_id)?);
+        if self
+            .deps
+            .tasks
+            .get_task(task_id.0.to_string())
+            .await?
+            .is_none()
+        {
+            return Err(anyhow!("task not found"));
+        }
+        self.record_goal_memory_link_idempotent(
+            goal_id,
+            GoalMemoryLinkKind::Task,
+            task_id.0.to_string(),
+            source_description,
+            format!("TASK:{}", task_id.0),
+            100,
+        )
+        .await
+    }
+
+    pub(crate) async fn link_experience_to_goal_memory(
+        &self,
+        goal_id: &str,
+        experience_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        let goal_id = self.require_stewardship_goal(goal_id).await?;
+        let experience_id = ExperienceRecordId(Uuid::parse_str(experience_id)?);
+        if self
+            .deps
+            .experiences
+            .get_experience_record(&experience_id)
+            .await?
+            .is_none()
+        {
+            return Err(anyhow!("experience record not found"));
+        }
+        self.record_goal_memory_link_idempotent(
+            goal_id,
+            GoalMemoryLinkKind::ExperienceRecord,
+            experience_id.0.to_string(),
+            source_description,
+            format!("EXPERIENCE_RECORD:{}", experience_id.0),
+            100,
+        )
+        .await
+    }
+
+    pub(crate) async fn link_profile_fact_to_goal_memory(
+        &self,
+        goal_id: &str,
+        profile_fact_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        let goal_id = self.require_stewardship_goal(goal_id).await?;
+        let profile_fact_id = ProfileFactId(Uuid::parse_str(profile_fact_id)?);
+        if self
+            .deps
+            .profiles
+            .get_profile_fact(&profile_fact_id)
+            .await?
+            .is_none()
+        {
+            return Err(anyhow!("profile fact not found"));
+        }
+        self.record_goal_memory_link_idempotent(
+            goal_id,
+            GoalMemoryLinkKind::ProfileFact,
+            profile_fact_id.0.to_string(),
+            source_description,
+            format!("PROFILE_FACT:{}", profile_fact_id.0),
+            100,
+        )
+        .await
+    }
+
+    pub(crate) async fn link_skill_version_to_goal_memory(
+        &self,
+        goal_id: &str,
+        skill_version_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        let goal_id = self.require_stewardship_goal(goal_id).await?;
+        let skill_version_id = SkillVersionId(Uuid::parse_str(skill_version_id)?);
+        if self
+            .deps
+            .skill_registry
+            .get_skill_version(&skill_version_id)
+            .await?
+            .is_none()
+        {
+            return Err(anyhow!("skill version not found"));
+        }
+        self.record_goal_memory_link_idempotent(
+            goal_id,
+            GoalMemoryLinkKind::SkillVersion,
+            skill_version_id.0.to_string(),
+            source_description,
+            format!("SKILL_VERSION:{}", skill_version_id.0),
+            100,
+        )
+        .await
+    }
+
+    async fn require_stewardship_goal(&self, goal_id: &str) -> Result<StewardshipGoalId> {
+        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
+        if self.deps.stewardship.get_goal(&goal_id).await?.is_none() {
+            return Err(anyhow!("stewardship goal not found"));
+        }
+        Ok(goal_id)
     }
 
     pub(crate) async fn close_stewardship_goal(
@@ -1978,6 +2113,21 @@ impl StewardshipService {
         })
     }
 
+    pub(crate) async fn list_scheduled_automation_runs_for_goal(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ScheduledAutomationRunSnapshot>> {
+        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
+        self.deps
+            .stewardship
+            .list_scheduled_automation_runs_for_goal(&goal_id, limit.clamp(1, 100))
+            .await?
+            .into_iter()
+            .map(build_scheduled_automation_run_snapshot)
+            .collect()
+    }
+
     pub(crate) async fn execute_scheduled_automation_runs(
         &self,
         handoff: &dyn ScheduledAutomationHandoff,
@@ -2142,6 +2292,37 @@ impl LearningGoalLinkRecorder for StewardshipService {
         );
         link.validate()?;
         self.deps.stewardship.record_goal_memory_link(link).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl LearningTerminalProjectionPort for StewardshipService {
+    async fn active_goal_for_terminal_projection(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<StewardshipGoal>> {
+        self.active_goal_for_session(session_id).await
+    }
+
+    async fn record_terminal_projection_goal_link(
+        &self,
+        goal_id: StewardshipGoalId,
+        kind: GoalMemoryLinkKind,
+        source_id: String,
+        source_description: String,
+        dedupe_key: String,
+        confidence: u8,
+    ) -> Result<()> {
+        self.record_goal_memory_link(
+            goal_id,
+            kind,
+            source_id,
+            source_description,
+            dedupe_key,
+            confidence,
+        )
+        .await?;
         Ok(())
     }
 }

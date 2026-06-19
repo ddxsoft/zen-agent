@@ -73,7 +73,7 @@ impl ModelToolCallOutcomeService {
         next_sequence_no: &mut i64,
     ) -> Result<LegacyModelToolCallsOutcome>
     where
-        R: ModelToolCallRuntimePort,
+        R: ModelToolCallRuntimePort + ?Sized,
     {
         let ModelToolCallsOutcomeInput {
             session,
@@ -114,7 +114,7 @@ impl ModelToolCallOutcomeService {
         next_sequence_no: &mut i64,
     ) -> Result<LegacyModelToolCallsOutcome>
     where
-        R: ModelToolCallRuntimePort,
+        R: ModelToolCallRuntimePort + ?Sized,
     {
         let ModelToolCallsExecutionInput {
             session,
@@ -165,7 +165,7 @@ impl ModelToolCallOutcomeService {
         tool_calls: &[ModelToolCall],
     ) -> Result<()>
     where
-        R: ModelToolCallRuntimePort,
+        R: ModelToolCallRuntimePort + ?Sized,
     {
         match ModelToolCallOutcomeOrchestrator::evaluate_tool_calls_fail_fast(
             prompt_mode,
