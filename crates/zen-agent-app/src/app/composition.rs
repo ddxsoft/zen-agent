@@ -60,6 +60,7 @@ use crate::{
                 ModelChatRequestInput, ModelChatRequestRuntimePort, ModelChatRequestService,
             },
             model_completion_retry::ModelCompletionRetryRuntimePort,
+            model_loop_control::ModelLoopControlRuntimePort,
             prompt_context::{PromptContextService, PromptContextServiceDeps},
             prompt_execution::{PromptExecutionEngine, PromptExecutionEngineDeps},
             readiness::{ReadinessService, ReadinessServiceDeps},
@@ -3610,6 +3611,30 @@ impl ModelCallStartRuntimePort for RuntimeArchitecture {
             }
         }
         Ok(())
+    }
+}
+
+#[async_trait]
+impl ModelLoopControlRuntimePort for RuntimeArchitecture {
+    async fn fail_model_loop_task(
+        &self,
+        executing_task: TaskRecord,
+        reason: &'static str,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) {
+        if let Ok(updated) = self
+            .transition_task_record(executing_task, TaskLifecycleState::Failed, reason)
+            .await
+        {
+            if let Ok(updated_events) = self
+                .handles
+                .task_events
+                .list_task_events(&updated.task_id)
+                .await
+            {
+                *task_events = updated_events;
+            }
+        }
     }
 }
 

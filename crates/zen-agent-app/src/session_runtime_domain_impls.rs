@@ -2151,7 +2151,7 @@ where
         task_events: &mut Vec<TaskEventRecord>,
     ) -> Result<SubmitPromptResult> {
         ModelLoopControlService::fail_exhausted_model_tool_loop(
-            self,
+            self.runtime_architecture_ref(),
             ModelLoopExhaustedInput { executing_task },
             task_events,
         )

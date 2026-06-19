@@ -122,7 +122,7 @@ use crate::{
         ModelLoopContextRuntimePort, ModelLoopContextService, ModelLoopContextSignalInput,
     },
     app::services::model_loop_control::{
-        ModelLoopControlRuntimePort, ModelLoopControlService, ModelLoopExhaustedInput,
+        ModelLoopControlService, ModelLoopExhaustedInput,
     },
     app::services::model_tool_call::{
         LegacyModelToolCallsOutcome, ModelToolCallOutcomeService, ModelToolCallRuntimePort,

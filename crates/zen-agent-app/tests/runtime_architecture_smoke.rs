@@ -3743,6 +3743,7 @@ fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
 #[test]
 fn legacy_model_turn_loop_delegates_loop_exhaustion_failure() {
     let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let model_loop_control_service = app_source("app/services/model_loop_control.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
@@ -3837,12 +3838,21 @@ fn legacy_model_turn_loop_delegates_loop_exhaustion_failure() {
         );
     }
 
-    let port_impl_body = runtime
-        .split("ModelLoopControlRuntimePort")
-        .nth(2)
-        .and_then(|tail| tail.split("ModelAssistantCompletionRuntimePort").next())
+    assert!(
+        !runtime.contains("ModelLoopControlRuntimePort\r\n    for SessionRuntimeAppService")
+            && !runtime.contains("ModelLoopControlRuntimePort\n    for SessionRuntimeAppService"),
+        "ModelLoopControlRuntimePort must not be implemented by the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl ModelLoopControlRuntimePort for RuntimeArchitecture"),
+        "RuntimeArchitecture must own the model loop control runtime port adapter"
+    );
+    let port_impl_body = composition
+        .split("impl ModelLoopControlRuntimePort for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model loop control runtime port impl body");
-    for required in ["TaskLifecycleState::Failed", "transition_task"] {
+    for required in ["TaskLifecycleState::Failed", "transition_task_record"] {
         assert!(
             port_impl_body.contains(required),
             "runtime loop control port adapter must own runtime side effect detail: {required}"
