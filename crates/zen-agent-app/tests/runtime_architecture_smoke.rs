@@ -459,6 +459,22 @@ fn diagnostics_reader_glue_does_not_live_on_session_facade() {
             && composition.contains("impl SessionDiagnosticsReader for RuntimeArchitecture"),
         "RuntimeArchitecture must own diagnostics reader bridge implementations"
     );
+    let runtime_aggregated_reader_impl = composition
+        .split("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
+        .expect("RuntimeArchitecture AggregatedDiagnosticsReader impl body");
+    assert!(
+        runtime_aggregated_reader_impl.contains("RuntimeArchitecture::inspect_aggregated_diagnostics(")
+            && runtime_aggregated_reader_impl.contains("AggregatedDiagnosticsRequest")
+            && runtime_aggregated_reader_impl.contains("session_id: Some(session_id)"),
+        "RuntimeArchitecture aggregated diagnostics reader must delegate session scope through DiagnosticsService"
+    );
+    assert!(
+        !runtime_aggregated_reader_impl
+            .contains("session aggregated diagnostics are owned by DiagnosticsService"),
+        "RuntimeArchitecture aggregated diagnostics reader must not return a placeholder error"
+    );
 }
 
 #[test]

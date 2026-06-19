@@ -6027,10 +6027,17 @@ impl AggregatedDiagnosticsReader for RuntimeArchitecture {
         session_id: String,
         limit: usize,
     ) -> anyhow::Result<AggregatedDiagnosticsSnapshot> {
-        let _ = (session_id, limit);
-        Err(anyhow!(
-            "session aggregated diagnostics are owned by DiagnosticsService"
-        ))
+        RuntimeArchitecture::inspect_aggregated_diagnostics(
+            self,
+            self,
+            crate::stewardship::api::AggregatedDiagnosticsRequest {
+                session_id: Some(session_id),
+                goal_id: None,
+                channel_adapter_id: None,
+                limit,
+            },
+        )
+        .await
     }
 }
 
