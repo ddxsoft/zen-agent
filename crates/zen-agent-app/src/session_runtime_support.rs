@@ -7,8 +7,8 @@ use zen_agent_adapters::{BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantTurnCompletedPayload,
-    AutonomyActionKind, AutonomyLevel, ChatCompletionRequest, ChatCompletionResult,
-    CompressionLayer, DelegationScope, ExperienceRecord, ExperienceRecordId, FeishuChannelConfig,
+    AutonomyActionKind, AutonomyLevel, ChatCompletionRequest, CompressionLayer, DelegationScope,
+    ExperienceRecord, ExperienceRecordId, FeishuChannelConfig,
     FollowUpTask, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
     LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
     LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
@@ -29,8 +29,8 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    BudgetUsageQuery, ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort,
-    ContextProjectionStorePort, CredentialPoolPort, ExecutableSourceLifecycleStorePort,
+    BudgetUsageQuery, ChannelStorePort, ChatModelPort, ContextProjectionStorePort,
+    CredentialPoolPort, ExecutableSourceLifecycleStorePort,
     ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
     FeishuCallbackVerifierPort, FeishuOutboundTransportPort, GatewayBindingStorePort,
     HookLifecycleObservationRequest, HookLifecycleObserverPort, HookRegistryPort,
@@ -113,22 +113,11 @@ use crate::{
     app::services::model_assistant_completion::{
         FinalAssistantCompletionInput, ModelAssistantCompletionService,
     },
-    app::services::model_call_start::{ModelCallStartInput, ModelCallStartService},
     app::services::model_completion_retry::{
         ModelCompletionRetryInput, ModelCompletionRetryService,
     },
-    app::services::model_loop_context::{
-        ModelLoopContextService, ModelLoopContextSignalInput,
-    },
-    app::services::model_loop_control::{
-        ModelLoopControlService, ModelLoopExhaustedInput,
-    },
-    app::services::model_tool_call::{
-        LegacyModelToolCallsOutcome, ModelToolCallOutcomeService, ModelToolCallsOutcomeInput,
-    },
     app::services::model_turn_loop::{
-        ModelTurnLoopInitialCompletion, ModelTurnLoopInput, ModelTurnLoopRuntimePort,
-        ModelTurnLoopService,
+        ModelTurnLoopInitialCompletion, ModelTurnLoopInput, ModelTurnLoopService,
     },
     app::services::channel::ChannelIngressPromptSubmit,
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},

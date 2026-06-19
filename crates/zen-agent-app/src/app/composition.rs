@@ -62,15 +62,31 @@ use crate::{
             extensions::{ExtensionService, ExtensionServiceDeps},
             learning::{LearningService, LearningServiceDeps},
             memory::{MemoryService, MemoryServiceDeps},
-            model_assistant_completion::ModelAssistantCompletionRuntimePort,
-            model_call_start::ModelCallStartRuntimePort,
+            model_assistant_completion::{
+                FinalAssistantCompletionInput, ModelAssistantCompletionRuntimePort,
+                ModelAssistantCompletionService,
+            },
+            model_call_start::{
+                ModelCallStartInput, ModelCallStartRuntimePort, ModelCallStartService,
+            },
             model_chat_request::{
                 ModelChatRequestInput, ModelChatRequestRuntimePort, ModelChatRequestService,
             },
-            model_completion_retry::ModelCompletionRetryRuntimePort,
-            model_loop_context::ModelLoopContextRuntimePort,
-            model_loop_control::ModelLoopControlRuntimePort,
-            model_tool_call::ModelToolCallRuntimePort,
+            model_completion_retry::{
+                ModelCompletionRetryInput, ModelCompletionRetryRuntimePort,
+                ModelCompletionRetryService,
+            },
+            model_loop_context::{
+                ModelLoopContextRuntimePort, ModelLoopContextService, ModelLoopContextSignalInput,
+            },
+            model_loop_control::{
+                ModelLoopControlRuntimePort, ModelLoopControlService, ModelLoopExhaustedInput,
+            },
+            model_tool_call::{
+                LegacyModelToolCallsOutcome, ModelToolCallOutcomeService, ModelToolCallRuntimePort,
+                ModelToolCallsOutcomeInput,
+            },
+            model_turn_loop::ModelTurnLoopRuntimePort,
             prompt_context::{PromptContextService, PromptContextServiceDeps},
             prompt_execution::{PromptExecutionEngine, PromptExecutionEngineDeps},
             readiness::{ReadinessService, ReadinessServiceDeps},
@@ -4290,6 +4306,127 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
             }
         }
         Ok(outcome)
+    }
+}
+
+#[async_trait]
+impl ModelTurnLoopRuntimePort for RuntimeArchitecture {
+    async fn emit_repeated_model_loop_context_signal(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        messages: &[ModelMessage],
+        next_sequence_no: &mut i64,
+    ) -> anyhow::Result<()> {
+        ModelLoopContextService::emit_repeated_model_loop_context_signal(
+            self,
+            ModelLoopContextSignalInput {
+                session: session.clone(),
+                executing_task: executing_task.clone(),
+                messages: messages.to_vec(),
+            },
+            next_sequence_no,
+        )
+        .await
+    }
+
+    async fn prepare_model_call_start(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+        next_sequence_no: &mut i64,
+        prompt_mode: crate::app::core_types::PromptExecutionMode,
+    ) -> anyhow::Result<(ChatModelCapabilityMetadata, Vec<zen_agent_domain::ToolSpec>)> {
+        let outcome = ModelCallStartService::prepare_model_call_start(
+            self,
+            ModelCallStartInput {
+                session: session.clone(),
+                executing_task: executing_task.clone(),
+                prompt_mode,
+            },
+            task_events,
+            next_sequence_no,
+        )
+        .await?;
+        Ok((outcome.metadata, outcome.tools))
+    }
+
+    async fn execute_model_completion_with_reactive_retry(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+        messages: &[ModelMessage],
+        next_sequence_no: &mut i64,
+        metadata: &ChatModelCapabilityMetadata,
+        tools: Vec<zen_agent_domain::ToolSpec>,
+    ) -> anyhow::Result<ChatCompletionResult> {
+        ModelCompletionRetryService::execute_model_completion_with_reactive_retry(
+            self,
+            ModelCompletionRetryInput {
+                session: session.clone(),
+                executing_task: executing_task.clone(),
+                messages: messages.to_vec(),
+                metadata: metadata.clone(),
+                tools,
+            },
+            task_events,
+            next_sequence_no,
+        )
+        .await
+    }
+
+    async fn complete_final_assistant_model_turn(
+        &self,
+        session: &SessionRecord,
+        executing_task: TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+        next_sequence_no: &mut i64,
+        assistant_text: String,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        ModelAssistantCompletionService::complete_final_assistant_model_turn(
+            self,
+            FinalAssistantCompletionInput::model_assistant(
+                session.clone(),
+                executing_task,
+                assistant_text,
+            ),
+            task_events,
+            next_sequence_no,
+        )
+        .await
+    }
+
+    async fn handle_model_tool_calls_outcome(
+        &self,
+        input: ModelToolCallsOutcomeInput,
+        task_events: &mut Vec<TaskEventRecord>,
+        messages: &mut Vec<ModelMessage>,
+        next_sequence_no: &mut i64,
+    ) -> anyhow::Result<LegacyModelToolCallsOutcome> {
+        ModelToolCallOutcomeService::handle_model_tool_calls_outcome(
+            self,
+            input,
+            task_events,
+            messages,
+            next_sequence_no,
+        )
+        .await
+    }
+
+    async fn fail_exhausted_model_tool_loop(
+        &self,
+        executing_task: TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        ModelLoopControlService::fail_exhausted_model_tool_loop(
+            self,
+            ModelLoopExhaustedInput { executing_task },
+            task_events,
+        )
+        .await?;
+        unreachable!("model loop exhaustion service always returns an error")
     }
 }
 

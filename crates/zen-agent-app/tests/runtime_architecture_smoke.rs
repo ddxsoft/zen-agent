@@ -2722,13 +2722,15 @@ fn session_runtime_inline_submit_adapter_is_not_legacy_named() {
 #[test]
 fn session_runtime_model_call_start_adapter_is_not_legacy_named() {
     let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     assert!(
         !runtime.contains("prepare_legacy_model_call_start"),
         "model call start compatibility adapter must not retain legacy naming"
     );
     assert!(
-        runtime.contains("ModelCallStartService::prepare_model_call_start"),
-        "session runtime should delegate model call start through the extracted service"
+        !runtime.contains("ModelCallStartService::prepare_model_call_start")
+            && composition.contains("ModelCallStartService::prepare_model_call_start"),
+        "RuntimeArchitecture should delegate model call start through the extracted service"
     );
 }
 
@@ -2852,13 +2854,10 @@ fn model_call_start_runtime_adapter_delegates_to_service() {
         "model call start seam should live outside session_runtime"
     );
 
-    let adapter_body = runtime
-        .split("async fn prepare_model_call_start")
+    let adapter_body = composition
+        .split("impl ModelTurnLoopRuntimePort for RuntimeArchitecture")
         .nth(1)
-        .and_then(|tail| {
-            tail.split("async fn execute_model_completion_with_reactive_retry")
-                .next()
-        })
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model call start runtime adapter body");
     assert!(
         adapter_body.contains("ModelCallStartService::prepare_model_call_start"),
@@ -3213,6 +3212,7 @@ fn legacy_chat_model_request_delegates_streaming_state_machine() {
 #[test]
 fn model_turn_loop_state_machine_is_owned_by_service() {
     let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
 
@@ -3257,10 +3257,19 @@ fn model_turn_loop_state_machine_is_owned_by_service() {
         );
     }
 
-    let port_impl_body = runtime
-        .split("ModelTurnLoopRuntimePort")
-        .nth(2)
-        .and_then(|tail| tail.split("ModelLoopControlRuntimePort").next())
+    assert!(
+        !runtime.contains("ModelTurnLoopRuntimePort\r\n    for SessionRuntimeAppService")
+            && !runtime.contains("ModelTurnLoopRuntimePort\n    for SessionRuntimeAppService"),
+        "ModelTurnLoopRuntimePort must not be implemented by the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl ModelTurnLoopRuntimePort for RuntimeArchitecture"),
+        "RuntimeArchitecture must own the model turn loop runtime port adapter"
+    );
+    let port_impl_body = composition
+        .split("impl ModelTurnLoopRuntimePort for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model turn loop runtime port impl body");
     for required in [
         "ModelCallStartService::prepare_model_call_start",
@@ -3322,10 +3331,10 @@ fn legacy_model_turn_loop_delegates_repeated_context_signal() {
         );
     }
 
-    let helper_body = runtime
-        .split("async fn emit_repeated_model_loop_context_signal")
+    let helper_body = composition
+        .split("impl ModelTurnLoopRuntimePort for RuntimeArchitecture")
         .nth(1)
-        .and_then(|tail| tail.split("async fn fail_exhausted_model_tool_loop").next())
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("repeated context signal helper body");
     assert!(
         helper_body.contains("ModelLoopContextService::emit_repeated_model_loop_context_signal"),
@@ -3486,13 +3495,10 @@ fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
         );
     }
 
-    let helper_body = runtime
-        .split("async fn complete_final_assistant_model_turn")
+    let helper_body = composition
+        .split("impl ModelTurnLoopRuntimePort for RuntimeArchitecture")
         .nth(1)
-        .and_then(|tail| {
-            tail.split("async fn handle_model_tool_calls_outcome")
-                .next()
-        })
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("final assistant completion helper body");
     assert!(
         helper_body.contains("ModelAssistantCompletionService::complete_final_assistant_model_turn"),
@@ -3652,13 +3658,10 @@ fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
         );
     }
 
-    let helper_body = runtime
-        .split("async fn handle_model_tool_calls_outcome")
+    let helper_body = composition
+        .split("impl ModelTurnLoopRuntimePort for RuntimeArchitecture")
         .nth(1)
-        .and_then(|tail| {
-            tail.split("async fn execute_model_completion_with_reactive_retry")
-                .next()
-        })
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("tool calls outcome helper body");
     assert!(
         helper_body.contains("ModelToolCallOutcomeService::handle_model_tool_calls_outcome"),
@@ -3826,13 +3829,10 @@ fn legacy_model_turn_loop_delegates_loop_exhaustion_failure() {
         );
     }
 
-    let helper_body = runtime
-        .split("async fn fail_exhausted_model_tool_loop")
+    let helper_body = composition
+        .split("impl ModelTurnLoopRuntimePort for RuntimeArchitecture")
         .nth(1)
-        .and_then(|tail| {
-            tail.split("async fn complete_final_assistant_model_turn")
-                .next()
-        })
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("loop exhaustion helper body");
     assert!(
         helper_body.contains("ModelLoopControlService::fail_exhausted_model_tool_loop"),

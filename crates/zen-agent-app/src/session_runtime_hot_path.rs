@@ -109,7 +109,7 @@ where
         task_events: &mut Vec<TaskEventRecord>,
     ) -> Result<TaskRecord> {
         let continued = ModelTurnLoopService::execute_model_turn_loop(
-            self,
+            self.runtime_architecture_ref(),
             ModelTurnLoopInput {
                 session: replay.session,
                 executing_task: replay.executing_task,
@@ -248,155 +248,6 @@ where
             trace,
         )
         .await
-    }
-}
-
-#[async_trait]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> ModelTurnLoopRuntimePort
-    for SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    async fn emit_repeated_model_loop_context_signal(
-        &self,
-        session: &SessionRecord,
-        executing_task: &TaskRecord,
-        messages: &[ModelMessage],
-        next_sequence_no: &mut i64,
-    ) -> Result<()> {
-        self.emit_repeated_model_loop_context_signal(
-            session,
-            executing_task,
-            messages,
-            next_sequence_no,
-        )
-        .await
-    }
-
-    async fn prepare_model_call_start(
-        &self,
-        session: &SessionRecord,
-        executing_task: &TaskRecord,
-        task_events: &mut Vec<TaskEventRecord>,
-        next_sequence_no: &mut i64,
-        prompt_mode: PromptExecutionMode,
-    ) -> Result<(ChatModelCapabilityMetadata, Vec<zen_agent_domain::ToolSpec>)> {
-        let outcome = ModelCallStartService::prepare_model_call_start(
-            self.runtime_architecture_ref(),
-            ModelCallStartInput {
-                session: session.clone(),
-                executing_task: executing_task.clone(),
-                prompt_mode,
-            },
-            task_events,
-            next_sequence_no,
-        )
-        .await?;
-        Ok((outcome.metadata, outcome.tools))
-    }
-
-    async fn execute_model_completion_with_reactive_retry(
-        &self,
-        session: &SessionRecord,
-        executing_task: &TaskRecord,
-        task_events: &mut Vec<TaskEventRecord>,
-        messages: &[ModelMessage],
-        next_sequence_no: &mut i64,
-        metadata: &ChatModelCapabilityMetadata,
-        tools: Vec<zen_agent_domain::ToolSpec>,
-    ) -> Result<ChatCompletionResult> {
-        self.execute_model_completion_with_reactive_retry(
-            session,
-            executing_task,
-            task_events,
-            messages,
-            next_sequence_no,
-            metadata,
-            tools,
-        )
-        .await
-    }
-
-    async fn complete_final_assistant_model_turn(
-        &self,
-        session: &SessionRecord,
-        executing_task: TaskRecord,
-        task_events: &mut Vec<TaskEventRecord>,
-        next_sequence_no: &mut i64,
-        assistant_text: String,
-    ) -> Result<SubmitPromptResult> {
-        self.complete_final_assistant_model_turn(
-            session,
-            executing_task,
-            task_events,
-            next_sequence_no,
-            assistant_text,
-        )
-        .await
-    }
-
-    async fn handle_model_tool_calls_outcome(
-        &self,
-        input: ModelToolCallsOutcomeInput,
-        task_events: &mut Vec<TaskEventRecord>,
-        messages: &mut Vec<ModelMessage>,
-        next_sequence_no: &mut i64,
-    ) -> Result<LegacyModelToolCallsOutcome> {
-        self.handle_model_tool_calls_outcome(input, task_events, messages, next_sequence_no)
-            .await
-    }
-
-    async fn fail_exhausted_model_tool_loop(
-        &self,
-        executing_task: TaskRecord,
-        task_events: &mut Vec<TaskEventRecord>,
-    ) -> Result<SubmitPromptResult> {
-        self.fail_exhausted_model_tool_loop(executing_task, task_events)
-            .await
     }
 }
 
@@ -883,17 +734,19 @@ where
             .list_task_events(&input.executing_task.task_id)
             .await?;
         let mut next_sequence_no = input.next_sequence_no;
-        let completion = self
-            .execute_model_completion_with_reactive_retry(
-                &input.session,
-                &input.executing_task,
-                &mut task_events,
-                &input.messages,
-                &mut next_sequence_no,
-                &input.metadata,
-                input.tools,
-            )
-            .await?;
+        let completion = ModelCompletionRetryService::execute_model_completion_with_reactive_retry(
+            self.runtime_architecture_ref(),
+            ModelCompletionRetryInput {
+                session: input.session,
+                executing_task: input.executing_task,
+                messages: input.messages,
+                metadata: input.metadata,
+                tools: input.tools,
+            },
+            &mut task_events,
+            &mut next_sequence_no,
+        )
+        .await?;
         Ok(PreparedModelCompletionAttemptResult {
             completion,
             next_sequence_no,
@@ -909,7 +762,7 @@ where
             .list_task_events(&input.executing_task.task_id)
             .await?;
         ModelTurnLoopService::execute_model_turn_loop(
-            self,
+            self.runtime_architecture_ref(),
             ModelTurnLoopInput {
                 session: input.session,
                 executing_task: input.executing_task,
