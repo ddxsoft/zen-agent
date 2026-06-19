@@ -2834,6 +2834,7 @@ fn prompt_execution_engine_owns_model_call_start_and_tool_visibility_gate() {
 #[test]
 fn model_call_start_runtime_adapter_delegates_to_service() {
     let runtime = runtime_impl_source();
+    let composition = app_source("app/composition.rs");
     let services_mod = app_source("app/services/mod.rs");
     let model_call_start_service = app_source("app/services/model_call_start.rs");
 
@@ -2915,10 +2916,19 @@ fn model_call_start_runtime_adapter_delegates_to_service() {
         );
     }
 
-    let port_impl_body = runtime
-        .split("ModelCallStartRuntimePort")
-        .nth(2)
-        .and_then(|tail| tail.split("ModelLoopContextRuntimePort").next())
+    assert!(
+        !runtime.contains("ModelCallStartRuntimePort\r\n    for SessionRuntimeAppService")
+            && !runtime.contains("ModelCallStartRuntimePort\n    for SessionRuntimeAppService"),
+        "ModelCallStartRuntimePort must not be implemented by the compatibility facade"
+    );
+    assert!(
+        composition.contains("impl ModelCallStartRuntimePort for RuntimeArchitecture"),
+        "RuntimeArchitecture must own the model call start runtime port adapter"
+    );
+    let port_impl_body = composition
+        .split("impl ModelCallStartRuntimePort for RuntimeArchitecture")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
         .expect("model call start runtime port impl body");
     for required in [
         "capability_metadata",

@@ -55,6 +55,7 @@ use crate::{
             extensions::{ExtensionService, ExtensionServiceDeps},
             learning::{LearningService, LearningServiceDeps},
             memory::{MemoryService, MemoryServiceDeps},
+            model_call_start::ModelCallStartRuntimePort,
             model_chat_request::{
                 ModelChatRequestInput, ModelChatRequestRuntimePort, ModelChatRequestService,
             },
@@ -3528,6 +3529,86 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             ))?,
         )
         .await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl ModelCallStartRuntimePort for RuntimeArchitecture {
+    fn model_call_capabilities(&self) -> (ChatModelCapabilityMetadata, bool) {
+        (
+            self.handles.chat_model.capability_metadata(),
+            self.handles.chat_model.supports_tools(),
+        )
+    }
+
+    async fn record_model_call_started(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        metadata: &ChatModelCapabilityMetadata,
+        next_sequence_no: &mut i64,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(
+            &session.session_id,
+            next_sequence_no,
+            RuntimeEventKind::ModelCallStarted,
+            serde_json::to_string(&PromptExecutionWorkflow::model_call_started_payload(
+                executing_task.task_id.0.to_string(),
+                metadata,
+            ))?,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn resolve_model_call_visible_tools(
+        &self,
+        prompt_mode: crate::app::core_types::PromptExecutionMode,
+    ) -> anyhow::Result<crate::task::workflow::visible_tools::VisibleToolResolution> {
+        self.resolve_visible_tools_for_prompt_mode(prompt_mode)
+            .await
+    }
+
+    async fn fail_unsupported_model_call_tools(
+        &self,
+        session: &SessionRecord,
+        executing_task: TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+        next_sequence_no: &mut i64,
+        normalized: &NormalizedProviderError,
+        metadata: &ChatModelCapabilityMetadata,
+    ) -> anyhow::Result<()> {
+        self.append_runtime_event(
+            &session.session_id,
+            next_sequence_no,
+            RuntimeEventKind::ProviderErrorClassified,
+            serde_json::to_string(&PromptExecutionWorkflow::provider_error_classified_payload(
+                executing_task.task_id.0.to_string(),
+                metadata.provider.clone(),
+                metadata.model.clone(),
+                normalized,
+            ))?,
+        )
+        .await?;
+
+        if let Ok(updated) = self
+            .transition_task_record(
+                executing_task,
+                TaskLifecycleState::Failed,
+                &normalized.message,
+            )
+            .await
+        {
+            if let Ok(updated_events) = self
+                .handles
+                .task_events
+                .list_task_events(&updated.task_id)
+                .await
+            {
+                *task_events = updated_events;
+            }
+        }
         Ok(())
     }
 }

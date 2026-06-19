@@ -114,9 +114,7 @@ use crate::{
         FinalAssistantCompletionInput, ModelAssistantCompletionRuntimePort,
         ModelAssistantCompletionService,
     },
-    app::services::model_call_start::{
-        ModelCallStartInput, ModelCallStartRuntimePort, ModelCallStartService,
-    },
+    app::services::model_call_start::{ModelCallStartInput, ModelCallStartService},
     app::services::model_completion_retry::{
         ModelCompletionRetryInput, ModelCompletionRetryService,
     },

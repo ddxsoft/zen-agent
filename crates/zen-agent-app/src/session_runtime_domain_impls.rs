@@ -50,15 +50,6 @@ where
             .await
     }
 
-    async fn resolve_visible_tools_for_prompt_mode(
-        &self,
-        prompt_mode: PromptExecutionMode,
-    ) -> Result<VisibleToolResolution> {
-        self.runtime_architecture
-            .resolve_visible_tools_for_prompt_mode(prompt_mode)
-            .await
-    }
-
     pub async fn list_tool_registry_conflicts(
         &self,
     ) -> Result<Vec<zen_agent_ports::ToolRegistryConflict>> {
