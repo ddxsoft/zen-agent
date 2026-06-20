@@ -1,131 +1,24 @@
-use zen_agent_ports::{ChatModelPort, TaskStorePort};
+use zen_agent_domain::LlmCompactionPolicy;
+use zen_agent_ports::ChatModelPort;
 
 use crate::{
-    app::composition::RuntimeArchitecture,
-    app::runtime_compat::CompatFacadeHolder,
+    app::composition::{RuntimeArchitecture, TaskGraphRuntimeStore},
     autonomy::service::AutonomyAppService, channel::service::ChannelAppService,
     extensions::service::ExtensionsAppService, learning::service::LearningAppService,
-    memory::service::MemoryAppService, session::service::SessionAppService,
-    session_runtime::SessionRuntimeAppService, stewardship::service::StewardshipAppService,
-    task::service::TaskAppService,
+    memory::service::MemoryAppService,
+    session::service::{SessionAppService, SessionEventWatchRunner},
+    stewardship::service::StewardshipAppService,
+    task::service::{BackgroundSchedulerRunner, TaskAppService, TaskEventWatchRunner},
 };
 
 #[derive(Clone, Debug)]
 pub struct ZenAgentApp {
     architecture: RuntimeArchitecture,
-    compat: Option<CompatFacadeHolder>,
 }
 
 impl ZenAgentApp {
     pub(crate) fn from_architecture(architecture: RuntimeArchitecture) -> Self {
-        Self {
-            architecture,
-            compat: None,
-        }
-    }
-
-    pub(crate) fn from_architecture_and_compat(
-        architecture: RuntimeArchitecture,
-        compat: CompatFacadeHolder,
-    ) -> Self {
-        Self {
-            architecture,
-            compat: Some(compat),
-        }
-    }
-
-    pub fn from_session_runtime<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >(
-        facade: SessionRuntimeAppService<
-            S,
-            E,
-            T,
-            TE,
-            TC,
-            AR,
-            BJ,
-            N,
-            P,
-            R,
-            X,
-            M,
-            Y,
-            Z,
-            Q,
-            K,
-            H,
-            I,
-            J,
-            L,
-            G,
-            U,
-        >,
-    ) -> Self
-    where
-        S: Clone + Send + Sync + 'static,
-        E: Clone + Send + Sync + 'static,
-        T: Clone + Send + Sync + 'static,
-        TE: Clone + Send + Sync + 'static,
-        TC: Clone + Send + Sync + 'static,
-        AR: Clone + Send + Sync + 'static,
-        BJ: Send + Sync + 'static,
-        N: Send + Sync + 'static,
-        P: Clone + Send + Sync + 'static,
-        R: Clone + Send + Sync + 'static,
-        X: Clone + Send + Sync + 'static,
-        M: Clone + Send + Sync + 'static,
-        Y: Clone + Send + Sync + 'static,
-        Z: Clone + Send + Sync + 'static,
-        Q: Clone + Send + Sync + 'static,
-        K: Clone + Send + Sync + 'static,
-        H: Clone + Send + Sync + 'static,
-        I: Clone + Send + Sync + 'static,
-        J: Clone + Send + Sync + 'static,
-        L: Clone + Send + Sync + 'static,
-        G: Clone + Send + Sync + 'static,
-        U: Clone + Send + Sync + 'static,
-    {
-        let architecture = facade.runtime_architecture_ref().clone();
-        Self::from_architecture_and_compat(architecture, CompatFacadeHolder::from_facade(facade))
-    }
-
-    /// M1 transitional accessor for legacy facade call sites (removed in M2).
-    #[doc(hidden)]
-    pub fn session_runtime_compat<R>(&self) -> &R
-    where
-        R: 'static,
-    {
-        self.compat
-            .as_ref()
-            .expect("ZenAgentApp has no compatibility facade")
-            .downcast_ref::<R>()
-            .expect("ZenAgentApp compat facade downcast failed")
-    }
-
-    pub fn runtime(&self) -> &crate::SqliteSessionRuntimeAppService {
-        self.session_runtime_compat()
+        Self { architecture }
     }
 
     pub(crate) fn architecture(&self) -> &RuntimeArchitecture {
@@ -145,10 +38,22 @@ impl ZenAgentApp {
         )
     }
 
-    pub fn task(&self) -> TaskAppService<'_, dyn TaskStorePort + '_> {
+    pub fn session_event_watch_runner(&self) -> SessionEventWatchRunner {
+        self.architecture().session_event_watch_runner()
+    }
+
+    pub fn task_event_watch_runner(&self) -> TaskEventWatchRunner {
+        self.architecture().task_event_watch_runner()
+    }
+
+    pub fn background_scheduler_runner(&self) -> BackgroundSchedulerRunner {
+        self.architecture().background_scheduler_runner()
+    }
+
+    pub fn task(&self) -> TaskAppService<'_, dyn TaskGraphRuntimeStore + '_> {
         TaskAppService::new(
             self.architecture(),
-            self.architecture().task_store(),
+            self.architecture().task_graph_store(),
             self.architecture(),
             self.architecture(),
         )
@@ -188,11 +93,55 @@ impl ZenAgentApp {
         }
     }
 
+    pub fn runtime_options_for_test(&self) -> crate::RuntimeOptionsSnapshot {
+        self.architecture().options().snapshot()
+    }
+
+    pub fn runtime_service_names_for_test(&self) -> Vec<&'static str> {
+        self.architecture().service_names()
+    }
+
+    pub fn runtime_architecture_snapshot_for_test(&self) -> crate::RuntimeArchitectureSnapshot {
+        self.architecture().snapshot()
+    }
+
+    pub fn with_llm_compaction_policy_for_test(mut self, policy: LlmCompactionPolicy) -> Self {
+        self.architecture_mut()
+            .update_options(|options| options.llm_compaction_policy = policy);
+        self
+    }
+
     pub async fn get_readiness(
         &self,
         request: crate::ReadinessRequest,
     ) -> anyhow::Result<crate::ReadinessSnapshot> {
         self.architecture().get_readiness(request).await
+    }
+
+    pub async fn read_mcp_resource_for_test(
+        &self,
+        request: crate::ReadMcpResourceRequest,
+    ) -> anyhow::Result<crate::McpResourceReadSnapshot> {
+        self.architecture().read_mcp_resource_for_test(request).await
+    }
+
+    pub async fn list_registered_tools(
+        &self,
+        query: zen_agent_ports::ToolSpecQuery,
+    ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
+        self.architecture().list_registered_tools(query).await
+    }
+
+    pub async fn list_visible_tools_for_model(
+        &self,
+    ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
+        self.architecture().list_visible_tools_for_model().await
+    }
+
+    pub async fn list_tool_registry_conflicts(
+        &self,
+    ) -> anyhow::Result<Vec<zen_agent_ports::ToolRegistryConflict>> {
+        self.architecture().list_tool_registry_conflicts().await
     }
 }
 

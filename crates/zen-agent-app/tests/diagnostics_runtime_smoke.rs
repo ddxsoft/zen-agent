@@ -2069,7 +2069,7 @@ async fn readiness_prompt_context_reports_compression_checkpoint_and_retry_evide
     let db_url = temp_db_url("m3-readiness-compression-evidence");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
-        .build_memory_aware().await?.app;
+        .build_memory_aware().await?;
     let started = service.session().start_session().await?;
 
     for turn in 0..6 {
@@ -3116,7 +3116,7 @@ async fn aggregated_diagnostics_by_goal_reports_evidence_graph() -> Result<()> {
 #[tokio::test]
 async fn diagnostics_include_memory_evidence_counts_and_latest_source_state() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware().await?.app;
+        .build_memory_aware().await?;
     let started = service.session().start_session().await?;
 
     service.session().submit_prompt(
@@ -3194,7 +3194,7 @@ async fn diagnostics_include_memory_evidence_counts_and_latest_source_state() ->
 #[tokio::test]
 async fn inspect_session_surfaces_budget_and_recent_runtime_events() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware().await?.app;
+        .build_memory_aware().await?;
     let started = service.session().start_session().await?;
 
     let submitted = service.session().submit_prompt(
@@ -3222,7 +3222,7 @@ async fn inspect_session_surfaces_budget_and_recent_runtime_events() -> Result<(
 #[tokio::test]
 async fn inspect_task_surfaces_latest_approval_and_task_events() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware().await?.app;
+        .build_memory_aware().await?;
     let started = service.session().start_session().await?;
     let waiting = service.session().submit_prompt(
             started.session_id.clone(),
@@ -3251,7 +3251,7 @@ async fn inspect_task_surfaces_latest_approval_and_task_events() -> Result<()> {
 #[tokio::test]
 async fn inspect_task_surfaces_completed_tool_calls() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware().await?.app;
+        .build_memory_aware().await?;
     let started = service.session().start_session().await?;
     let completed = service.session().submit_prompt(
             started.session_id.clone(),
@@ -3277,7 +3277,7 @@ async fn inspect_task_surfaces_completed_tool_calls() -> Result<()> {
 #[tokio::test]
 async fn inspect_session_surfaces_denied_approval_resolution_note() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware().await?.app;
+        .build_memory_aware().await?;
     let started = service.session().start_session().await?;
     let waiting = service.session().submit_prompt(
             started.session_id.clone(),
@@ -3338,7 +3338,7 @@ async fn diagnostics_surface_failed_model_tool_loop_reason() -> Result<()> {
 #[tokio::test]
 async fn task_diagnostics_explain_waiting_approval_as_stuck_reason() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware().await?.app;
+        .build_memory_aware().await?;
     let started = service.session().start_session().await?;
     let waiting = service.session().submit_prompt(
             started.session_id.clone(),
@@ -3379,7 +3379,9 @@ async fn inspect_session_reports_latest_streaming_cursor_and_event_type() -> Res
 
 #[tokio::test]
 async fn memory_write_failure_is_visible_in_diagnostics_without_blocking_turn() -> Result<()> {
-    let service = zen_agent_app::build_memory_write_failing_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_write_failing()
+        .await?;
     let started = service.session().start_session().await?;
 
     let submitted = service.session().submit_prompt(
@@ -3412,7 +3414,7 @@ async fn memory_write_failure_is_visible_in_diagnostics_without_blocking_turn() 
 #[tokio::test]
 async fn memory_write_success_is_visible_in_diagnostics() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware().await?.app;
+        .build_memory_aware().await?;
     let started = service.session().start_session().await?;
 
     let submitted = service.session().submit_prompt(started.session_id.clone(), "remember success".to_owned())
@@ -3438,7 +3440,7 @@ async fn memory_write_success_is_visible_in_diagnostics() -> Result<()> {
 #[tokio::test]
 async fn inspect_session_reports_m3_context_memory_compression_recovery_state() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware().await?.app;
+        .build_memory_aware().await?;
     let started = service.session().start_session().await?;
     service.memory().remember_user_memory(
             "preference".to_owned(),
@@ -4242,7 +4244,7 @@ async fn inspect_session_surfaces_latest_experience_extraction_status() -> Resul
 #[tokio::test]
 async fn inspect_session_surfaces_profile_context_evidence() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware().await?.app;
+        .build_memory_aware().await?;
     let started = service.session().start_session().await?;
     service.session().submit_prompt(
             started.session_id.clone(),
@@ -4355,7 +4357,7 @@ async fn inspect_session_surfaces_learning_intent_review_and_route_evidence() ->
 #[tokio::test]
 async fn inspect_session_surfaces_active_skill_version_evidence() -> Result<()> {
     let app = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware().await?.app;
+        .build_memory_aware().await?;
     let session = app.session().start_session().await?;
     let imported = seed_and_activate_lifecycle_skill_for_test(&app, &session.session_id).await?;
 
@@ -5560,7 +5562,7 @@ async fn feishu_transport_check_does_not_create_ingress_or_delivery_attempt() ->
         .await?;
 
     assert!(service.channel().list_channel_delivery_attempts(10).await?.is_empty());
-    assert!(service.channel().list_channel_ingress_diagnostics("feishu.production", 10)
+    assert!(service.channel().list_channel_ingress_diagnostics(Some("feishu.production"), 10)
         .await?
         .is_empty());
     Ok(())

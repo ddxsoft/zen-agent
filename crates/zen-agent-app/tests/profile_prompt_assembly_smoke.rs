@@ -35,17 +35,17 @@ fn prompt_assembly_renders_bounded_checkpoint_context_and_recovery_note() -> Res
 #[tokio::test]
 async fn active_profile_facts_are_injected_into_system_context() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    service
+    service.session()
         .submit_prompt(
             started.session_id.clone(),
             "concise implementation plan".to_owned(),
         )
         .await?;
-    service
+    service.session()
         .submit_prompt(
             started.session_id.clone(),
             "another concise implementation plan".to_owned(),
@@ -69,30 +69,30 @@ async fn active_profile_facts_are_injected_into_system_context() -> Result<()> {
 #[tokio::test]
 async fn disabled_profile_facts_are_not_injected() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
-    service
+    let started = service.session().start_session().await?;
+    service.session()
         .submit_prompt(
             started.session_id.clone(),
             "concise implementation plan".to_owned(),
         )
         .await?;
-    service
+    service.session()
         .submit_prompt(
             started.session_id.clone(),
             "another concise implementation plan".to_owned(),
         )
         .await?;
 
-    let fact = service
+    let fact = service.learning()
         .list_profile_facts(Some("ACTIVE".to_owned()), 16)
         .await?
         .into_iter()
         .find(|fact| fact.profile_key == "preference.output.concise_plans")
         .expect("active fact");
     service
-        .disable_profile_fact(fact.profile_fact_id, "operator disabled".to_owned())
+        .learning().disable_profile_fact(fact.profile_fact_id, "operator disabled".to_owned())
         .await?;
 
     let captured = service
@@ -105,9 +105,9 @@ async fn disabled_profile_facts_are_not_injected() -> Result<()> {
 #[tokio::test]
 async fn prompt_assembly_renders_self_improvement_policy() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
     let captured = service
         .submit_prompt_and_capture_messages(
@@ -129,11 +129,11 @@ async fn prompt_assembly_renders_self_improvement_policy() -> Result<()> {
 #[tokio::test]
 async fn prompt_assembly_injects_bounded_memory_evidence_summary() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    service
+    service.memory()
         .ingest_memory_evidence_for_test(
             started.session_id.clone(),
             None,
@@ -158,10 +158,10 @@ async fn prompt_assembly_injects_bounded_memory_evidence_summary() -> Result<()>
 #[tokio::test]
 async fn dropped_buffered_and_sealed_evidence_are_not_injected_until_policy_allows() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
-    service
+    let started = service.session().start_session().await?;
+    service.memory()
         .ingest_memory_evidence_for_test(started.session_id.clone(), None, "   \n".to_owned())
         .await?;
 
@@ -175,7 +175,7 @@ async fn dropped_buffered_and_sealed_evidence_are_not_injected_until_policy_allo
 #[tokio::test]
 async fn readiness_includes_ecosystem_local_without_runtime_side_effects() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
     let readiness = service
         .get_readiness(zen_agent_app::ReadinessRequest::default())
@@ -194,31 +194,31 @@ async fn readiness_includes_ecosystem_local_without_runtime_side_effects() -> Re
 #[tokio::test]
 async fn goal_view_retrieval_prefers_goal_scoped_evidence_over_workspace_fallback() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
-    let goal = service
+    let started = service.session().start_session().await?;
+    let goal = service.stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Evidence order".to_owned(),
             success_criteria: "Goal evidence is first.".to_owned(),
             stewardship_scope: "memory evidence".to_owned(),
         })
         .await?;
-    service
+    service.stewardship()
         .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: started.session_id.clone(),
             action_summary: "Keep goal active".to_owned(),
         })
         .await?;
-    service
+    service.memory()
         .ingest_memory_evidence_for_test(
             started.session_id.clone(),
             None,
             "workspace fallback fact".to_owned(),
         )
         .await?;
-    service
+    service.memory()
         .ingest_memory_evidence_for_test(
             started.session_id.clone(),
             Some(goal.goal_id),
@@ -240,18 +240,18 @@ async fn goal_view_retrieval_prefers_goal_scoped_evidence_over_workspace_fallbac
 async fn session_view_retrieval_does_not_leak_unrelated_workspace_evidence_when_goal_absent(
 ) -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let first = service.start_session().await?;
-    let second = service.start_session().await?;
-    service
+    let first = service.session().start_session().await?;
+    let second = service.session().start_session().await?;
+    service.memory()
         .ingest_memory_evidence_for_test(
             first.session_id.clone(),
             None,
             "first session fact".to_owned(),
         )
         .await?;
-    service
+    service.memory()
         .ingest_memory_evidence_for_test(
             second.session_id.clone(),
             None,
@@ -270,9 +270,9 @@ async fn session_view_retrieval_does_not_leak_unrelated_workspace_evidence_when_
 #[tokio::test]
 async fn visible_tool_resolution_does_not_remove_profile_context() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
     let captured = service
         .submit_prompt_and_capture_messages(started.session_id, "hello".to_owned())

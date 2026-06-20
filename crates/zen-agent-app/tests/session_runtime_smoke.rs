@@ -3,10 +3,10 @@ use anyhow::Result;
 #[tokio::test]
 async fn start_session_creates_persisted_session_with_initial_event() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let snapshot = service.start_session().await?;
+    let snapshot = service.session().start_session().await?;
 
     assert_eq!(snapshot.lifecycle_state, "IDLE");
     assert_eq!(snapshot.runtime_event_count, 1);
@@ -17,11 +17,11 @@ async fn start_session_creates_persisted_session_with_initial_event() -> Result<
 #[tokio::test]
 async fn get_session_returns_same_backend_state_created_by_start_session() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let started = service.start_session().await?;
-    let fetched = service.get_session(started.session_id.clone()).await?;
+    let started = service.session().start_session().await?;
+    let fetched = service.session().get_session(started.session_id.clone()).await?;
 
     assert_eq!(
         Some(started.session_id),
@@ -33,7 +33,7 @@ async fn get_session_returns_same_backend_state_created_by_start_session() -> Re
 #[tokio::test]
 async fn readiness_dry_run_returns_basic_snapshot_without_session() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
     let snapshot = service
@@ -55,11 +55,11 @@ async fn readiness_dry_run_returns_basic_snapshot_without_session() -> anyhow::R
 async fn readiness_dry_run_loads_existing_session_without_changing_lifecycle() -> anyhow::Result<()>
 {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let before = service
+    let before = service.session()
         .get_session(started.session_id.clone())
         .await?
         .expect("session before readiness");
@@ -71,7 +71,7 @@ async fn readiness_dry_run_loads_existing_session_without_changing_lifecycle() -
         })
         .await?;
 
-    let after = service
+    let after = service.session()
         .get_session(started.session_id.clone())
         .await?
         .expect("session after readiness");
@@ -99,7 +99,7 @@ async fn readiness_dry_run_loads_existing_session_without_changing_lifecycle() -
 #[tokio::test]
 async fn readiness_dry_run_marks_missing_requested_session_blocked() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
     let missing_session_id = uuid::Uuid::new_v4().to_string();
 
@@ -128,28 +128,28 @@ async fn readiness_dry_run_marks_missing_requested_session_blocked() -> anyhow::
 async fn session_runtime_bounded_replay_clamps_limit_and_keeps_after_cursor_exclusive() -> Result<()>
 {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    service
+    service.session()
         .submit_prompt(
             started.session_id.clone(),
             "hello bounded replay".to_owned(),
         )
         .await?;
 
-    let first = service
+    let first = service.session()
         .list_runtime_events_after_bounded(started.session_id.clone(), 1, 1)
         .await?;
     assert_eq!(first.len(), 1);
     assert!(first[0].sequence_no > 1);
 
-    let latest = service
+    let latest = service.session()
         .get_session(started.session_id.clone())
         .await?
         .unwrap();
-    let empty = service
+    let empty = service.session()
         .list_runtime_events_after_bounded(
             started.session_id.clone(),
             latest.runtime_event_count as i64,
@@ -164,18 +164,18 @@ async fn session_runtime_bounded_replay_clamps_limit_and_keeps_after_cursor_excl
 #[tokio::test]
 async fn session_runtime_streaming_filter_smoke_records_assistant_delta_events() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    service
+    service.session()
         .submit_prompt(
             started.session_id.clone(),
             "hello streaming smoke".to_owned(),
         )
         .await?;
 
-    let events = service
+    let events = service.session()
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
 
@@ -191,11 +191,11 @@ async fn session_runtime_streaming_filter_smoke_records_assistant_delta_events()
 #[tokio::test]
 async fn compatibility_runtime_and_session_facade_observe_same_session_state() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let runtime_view = service
+    let runtime_view = service.session()
         .get_session(started.session_id.clone())
         .await?
         .expect("runtime view");

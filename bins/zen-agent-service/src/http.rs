@@ -67,7 +67,7 @@ where
     }
 
     match app
-        .runtime()
+        .channel()
         .submit_feishu_callback_ingress(
             FeishuCallbackIngressRequest {
                 adapter_id,

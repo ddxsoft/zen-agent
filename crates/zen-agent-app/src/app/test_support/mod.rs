@@ -20,4 +20,4 @@ pub use mcp::{
     build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
     http_mcp_trust_policy_for_test,
 };
-pub use runtime_test_builder::RuntimeTestBuilder;
+pub use runtime_test_builder::{MemoryAwareZenAgentApp, RuntimeTestBuilder};

@@ -905,7 +905,7 @@ async fn active_skill_version_does_not_create_remembered_approval_or_bypass_poli
     let app = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_memory_aware()
         .await?
-        .app;
+        .into_app();
     let session = app.session().start_session().await?;
     seed_and_activate_lifecycle_skill_for_test(&app, &session.session_id).await?;
 

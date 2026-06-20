@@ -11,7 +11,7 @@ use crate::{
 
 use super::RuntimeArchitecture;
 
-#[async_trait(?Send)]
+#[async_trait]
 impl SessionAppRuntimeBoundary for RuntimeArchitecture {
     async fn start_session(&self) -> anyhow::Result<SessionRuntimeSnapshot> {
         RuntimeArchitecture::start_session(self).await

@@ -9,7 +9,7 @@ async fn zen_agent_app_exposes_bounded_context_facades_from_composition_root() -
 {
     let app = zen_agent_app::build_sqlite_zen_agent_app().await?;
 
-    let started = app.runtime().start_session().await?;
+    let started = app.session().start_session().await?;
     let fetched = app
         .session()
         .get_session(started.session_id.clone())
@@ -37,7 +37,7 @@ async fn zen_agent_app_exposes_bounded_context_facades_from_composition_root() -
 #[tokio::test]
 async fn zen_agent_app_task_and_learning_facades_cover_skill_tool_flow() -> anyhow::Result<()> {
     let app = zen_agent_app::build_sqlite_zen_agent_app().await?;
-    let started = app.runtime().start_session().await?;
+    let started = app.session().start_session().await?;
 
     let submitted = app
         .session()

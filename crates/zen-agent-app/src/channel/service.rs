@@ -11,6 +11,7 @@ use crate::{
     channel::api::{
         ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
         FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
+        GatewaySubmitPromptResult,
     },
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
@@ -23,6 +24,13 @@ use crate::{
 
 #[async_trait]
 pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
+    async fn submit_gateway_prompt(
+        &self,
+        gateway_name: String,
+        external_thread_id: String,
+        prompt_text: String,
+        skill_names: Vec<String>,
+    ) -> Result<GatewaySubmitPromptResult>;
     async fn ensure_builtin_channel_seeds(&self) -> Result<Vec<ChannelSnapshot>>;
     async fn list_channels(&self) -> Result<Vec<ChannelSnapshot>>;
     async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot>;
@@ -93,12 +101,12 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
     ) -> Result<Vec<ChannelThreadBindingSnapshot>>;
     async fn list_channel_binding_decisions(
         &self,
-        adapter_id: &str,
+        adapter_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ChannelBindingDecisionSnapshot>>;
     async fn list_channel_ingress_diagnostics(
         &self,
-        adapter_id: &str,
+        adapter_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ChannelIngressDiagnosticSnapshot>>;
     async fn queue_channel_assistant_response(
@@ -147,6 +155,23 @@ impl<'a> ChannelAppService<'a> {
             runtime,
             prompt_submit_runner,
         }
+    }
+
+    pub async fn submit_gateway_prompt(
+        &self,
+        gateway_name: String,
+        external_thread_id: String,
+        prompt_text: String,
+        skill_names: Vec<String>,
+    ) -> Result<GatewaySubmitPromptResult> {
+        self.runtime
+            .submit_gateway_prompt(
+                gateway_name,
+                external_thread_id,
+                prompt_text,
+                skill_names,
+            )
+            .await
     }
 
     pub async fn ensure_builtin_channel_seeds(&self) -> Result<Vec<ChannelSnapshot>> {
@@ -316,7 +341,7 @@ impl<'a> ChannelAppService<'a> {
 
     pub async fn list_channel_binding_decisions(
         &self,
-        adapter_id: &str,
+        adapter_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ChannelBindingDecisionSnapshot>> {
         self.runtime
@@ -326,7 +351,7 @@ impl<'a> ChannelAppService<'a> {
 
     pub async fn list_channel_ingress_diagnostics(
         &self,
-        adapter_id: &str,
+        adapter_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ChannelIngressDiagnosticSnapshot>> {
         self.runtime

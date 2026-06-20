@@ -10,7 +10,7 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
 async fn mcp_resource_read_returns_bounded_audit_snapshot() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(unique_workspace("mcp-resource-read")?)
-        .build_fake_mcp_runtime_compat()
+        .build_fake_mcp_runtime()
         .await?;
 
     let snapshot = service
@@ -52,7 +52,7 @@ async fn mcp_resource_read_returns_bounded_audit_snapshot() -> Result<()> {
 async fn mcp_resource_read_rejects_disallowed_prefix_without_calling_client() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(unique_workspace("mcp-resource-prefix")?)
-        .build_fake_mcp_runtime_compat()
+        .build_fake_mcp_runtime()
         .await?;
 
     let err = service

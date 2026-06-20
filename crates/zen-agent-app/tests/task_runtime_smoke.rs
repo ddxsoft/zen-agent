@@ -12,22 +12,22 @@ use zen_agent_ports::StewardshipStorePort;
 #[tokio::test]
 async fn submit_prompt_creates_completed_task_and_links_it_to_session() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let started = service.start_session().await?;
-    let reply = service
+    let started = service.session().start_session().await?;
+    let reply = service.session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
-    let session = service
+    let session = service.session()
         .get_session(started.session_id.clone())
         .await?
         .expect("session should exist");
-    let task = service
+    let task = service.task()
         .get_task(reply.task_id.clone())
         .await?
         .expect("task should exist");
-    let task_events = service.list_task_events(reply.task_id.clone()).await?;
+    let task_events = service.task().list_task_events(reply.task_id.clone()).await?;
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
     assert_eq!(task.lifecycle_state, "COMPLETED");
@@ -55,19 +55,19 @@ async fn submit_prompt_creates_completed_task_and_links_it_to_session() -> Resul
 #[tokio::test]
 async fn list_tasks_returns_cross_session_snapshots_in_reverse_created_order() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let first = service.start_session().await?;
-    let second = service.start_session().await?;
-    let older = service
+    let first = service.session().start_session().await?;
+    let second = service.session().start_session().await?;
+    let older = service.session()
         .submit_prompt(first.session_id.clone(), "hello from first".to_owned())
         .await?;
-    let newer = service
+    let newer = service.session()
         .submit_prompt(second.session_id.clone(), "approval:deploy prod".to_owned())
         .await?;
 
-    let tasks = service.list_tasks().await?;
+    let tasks = service.task().list_tasks().await?;
 
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].task_id, newer.task_id);
@@ -80,14 +80,14 @@ async fn list_tasks_returns_cross_session_snapshots_in_reverse_created_order() -
 #[tokio::test]
 async fn list_task_events_after_returns_incremental_task_deltas() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let submitted = service
+    let started = service.session().start_session().await?;
+    let submitted = service.session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
 
-    let deltas = service
+    let deltas = service.task()
         .list_task_events_after(submitted.task_id.clone(), 1)
         .await?;
 
@@ -99,10 +99,10 @@ async fn list_task_events_after_returns_incremental_task_deltas() -> Result<()> 
 #[tokio::test]
 async fn task_graph_static_snapshot_treats_unlinked_task_as_root() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let submitted = service
+    let started = service.session().start_session().await?;
+    let submitted = service.session()
         .submit_prompt(started.session_id, "root graph task".to_owned())
         .await?;
 
@@ -123,14 +123,14 @@ async fn task_graph_static_snapshot_treats_unlinked_task_as_root() -> Result<()>
 #[tokio::test]
 async fn task_graph_static_snapshot_lists_child_edges_from_service_store() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let parent_session = service.start_session().await?;
-    let child_session = service.start_session().await?;
-    let parent = service
+    let parent_session = service.session().start_session().await?;
+    let child_session = service.session().start_session().await?;
+    let parent = service.session()
         .submit_prompt(parent_session.session_id, "parent graph task".to_owned())
         .await?;
-    let child = service
+    let child = service.session()
         .submit_prompt(child_session.session_id, "child graph task".to_owned())
         .await?;
 
@@ -159,10 +159,10 @@ async fn task_graph_static_snapshot_lists_child_edges_from_service_store() -> Re
 #[tokio::test]
 async fn task_graph_progress_aggregates_child_states() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let parent_session = service.start_session().await?;
-    let parent = service
+    let parent_session = service.session().start_session().await?;
+    let parent = service.session()
         .submit_prompt(parent_session.session_id, "parent graph task".to_owned())
         .await?;
 
@@ -186,8 +186,8 @@ async fn task_graph_progress_aggregates_child_states() -> Result<()> {
         )
         .await?;
 
-    let completed_session = service.start_session().await?;
-    let completed_child = service
+    let completed_session = service.session().start_session().await?;
+    let completed_child = service.session()
         .submit_prompt(completed_session.session_id, "completed child".to_owned())
         .await?;
     service
@@ -199,8 +199,8 @@ async fn task_graph_progress_aggregates_child_states() -> Result<()> {
         )
         .await?;
 
-    let waiting_session = service.start_session().await?;
-    let waiting_child = service
+    let waiting_session = service.session().start_session().await?;
+    let waiting_child = service.session()
         .submit_prompt(
             waiting_session.session_id,
             "approval:deploy child".to_owned(),
@@ -215,8 +215,8 @@ async fn task_graph_progress_aggregates_child_states() -> Result<()> {
         )
         .await?;
 
-    let failed_session = service.start_session().await?;
-    let failed_child = service
+    let failed_session = service.session().start_session().await?;
+    let failed_child = service.session()
         .submit_prompt(failed_session.session_id, "failed child".to_owned())
         .await?;
     service
@@ -282,10 +282,10 @@ async fn task_graph_progress_aggregates_child_states() -> Result<()> {
 #[tokio::test]
 async fn delegated_task_plan_rejects_cross_workspace_or_widened_scope() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let parent = service
+    let started = service.session().start_session().await?;
+    let parent = service.session()
         .submit_prompt(started.session_id, "parent task".to_owned())
         .await?;
 
@@ -312,10 +312,10 @@ async fn delegated_task_plan_rejects_cross_workspace_or_widened_scope() -> Resul
 #[tokio::test]
 async fn delegated_task_plan_rejection_does_not_create_child_edge() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let parent = service
+    let started = service.session().start_session().await?;
+    let parent = service.session()
         .submit_prompt(started.session_id, "parent task".to_owned())
         .await?;
 
@@ -349,10 +349,10 @@ async fn delegated_task_plan_rejection_does_not_create_child_edge() -> Result<()
 #[tokio::test]
 async fn delegated_task_plan_approval_creates_child_task_and_graph_edge() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let parent = service
+    let started = service.session().start_session().await?;
+    let parent = service.session()
         .submit_prompt(started.session_id, "parent task".to_owned())
         .await?;
 
@@ -400,13 +400,13 @@ async fn scheduled_graph_handoff_records_bounded_evidence_without_child_scope_wi
     let db_url = temp_sqlite_database_url("m3-graph-handoff");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
-        .build_compat()
+        .build_app()
         .await?;
-    service
+    service.autonomy()
         .set_workspace_autonomy_level("default", "OBSERVE_ONLY")
         .await?;
-    let parent_session = service.start_session().await?;
-    let parent = service
+    let parent_session = service.session().start_session().await?;
+    let parent = service.session()
         .submit_prompt(
             parent_session.session_id.clone(),
             "parent scheduled graph".to_owned(),
@@ -437,14 +437,14 @@ async fn scheduled_graph_handoff_records_bounded_evidence_without_child_scope_wi
         .await?;
     assert_eq!(before_graph.child_count, 1);
 
-    let goal = service
+    let goal = service.stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Scheduled graph evidence".to_owned(),
             success_criteria: "records bounded handoff evidence".to_owned(),
             stewardship_scope: "task graph".to_owned(),
         })
         .await?;
-    let intent = service
+    let intent = service.stewardship()
         .create_schedule_intent(CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
@@ -454,21 +454,21 @@ async fn scheduled_graph_handoff_records_bounded_evidence_without_child_scope_wi
             required_autonomy_level: "OBSERVE_ONLY".to_owned(),
         })
         .await?;
-    service
+    service.stewardship()
         .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
         .await?
         .expect("approved");
-    let activated = service
+    let activated = service.stewardship()
         .activate_schedule_intent(ActivateScheduleIntentRequest {
             schedule_intent_id: intent.schedule_intent_id,
             operator_note: "activate graph evidence schedule".to_owned(),
         })
         .await?;
     let due = force_recurring_trigger_due(&db_url, &activated.watch_trigger_id).await?;
-    service
+    service.stewardship()
         .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
-    let tick = service
+    let tick = service.stewardship()
         .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),
@@ -477,8 +477,8 @@ async fn scheduled_graph_handoff_records_bounded_evidence_without_child_scope_wi
         .await?;
 
     assert_eq!(tick.observed_count, 1);
-    let runs = service
-        .list_scheduled_automation_runs_for_goal(goal.goal_id, 10)
+    let runs = service.stewardship()
+        .list_scheduled_automation_runs_for_goal(&goal.goal_id, 10)
         .await?;
     assert_eq!(runs.len(), 1);
     assert!(runs[0]
@@ -498,14 +498,14 @@ async fn scheduled_graph_handoff_records_bounded_evidence_without_child_scope_wi
 #[tokio::test]
 async fn task_graph_cancel_preserves_child_evidence() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let parent_session = service.start_session().await?;
-    let parent = service
+    let parent_session = service.session().start_session().await?;
+    let parent = service.session()
         .submit_prompt(parent_session.session_id, "cancel graph parent".to_owned())
         .await?;
-    let child_session = service.start_session().await?;
-    let child = service
+    let child_session = service.session().start_session().await?;
+    let child = service.session()
         .submit_prompt(
             child_session.session_id,
             "approval:cancelable child".to_owned(),
@@ -525,7 +525,7 @@ async fn task_graph_cancel_preserves_child_evidence() -> Result<()> {
         .task()
         .cancel_task_graph_for_test(parent.task_id.clone(), "operator canceled graph".to_owned())
         .await?;
-    let child_after_cancel = service
+    let child_after_cancel = service.task()
         .get_task(child.task_id.clone())
         .await?
         .expect("child task remains");
@@ -548,17 +548,17 @@ async fn task_graph_cancel_preserves_child_evidence() -> Result<()> {
 #[tokio::test]
 async fn task_graph_parent_cancel_respects_no_auto_cancel_policy() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let parent_session = service.start_session().await?;
-    let parent = service
+    let parent_session = service.session().start_session().await?;
+    let parent = service.session()
         .submit_prompt(
             parent_session.session_id,
             "approval:cancel parent only".to_owned(),
         )
         .await?;
-    let child_session = service.start_session().await?;
-    let child = service
+    let child_session = service.session().start_session().await?;
+    let child = service.session()
         .submit_prompt(
             child_session.session_id,
             "approval:no auto cancel child".to_owned(),
@@ -574,14 +574,14 @@ async fn task_graph_parent_cancel_respects_no_auto_cancel_policy() -> Result<()>
         )
         .await?;
 
-    service
+    service.task()
         .cancel_task(
             parent.task_id.clone(),
             "operator canceled parent".to_owned(),
         )
         .await?;
 
-    let child_after_parent_cancel = service
+    let child_after_parent_cancel = service.task()
         .get_task(child.task_id.clone())
         .await?
         .expect("child task remains");
@@ -603,10 +603,10 @@ async fn task_graph_parent_cancel_respects_no_auto_cancel_policy() -> Result<()>
 #[tokio::test]
 async fn delegated_plan_scope_uses_names_only_redaction_marker() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let parent = service
+    let started = service.session().start_session().await?;
+    let parent = service.session()
         .submit_prompt(started.session_id, "parent task".to_owned())
         .await?;
 
@@ -633,14 +633,14 @@ async fn delegated_plan_scope_uses_names_only_redaction_marker() -> Result<()> {
 #[tokio::test]
 async fn task_transitions_are_visible_on_session_runtime_event_cursor() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
+    let reply = service.session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
-    let events = service
+    let events = service.session()
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
 
@@ -661,10 +661,10 @@ async fn task_transitions_are_visible_on_session_runtime_event_cursor() -> Resul
 async fn task_outcome_trigger_does_not_create_new_task_or_delivery_or_autonomy_action() -> Result<()>
 {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let waiting = service
+    let started = service.session().start_session().await?;
+    let waiting = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.write {\"path\":\"task-trigger-no-action.txt\",\"content\":\"ok\"}"
@@ -672,21 +672,21 @@ async fn task_outcome_trigger_does_not_create_new_task_or_delivery_or_autonomy_a
         )
         .await?;
 
-    let goal = service
+    let goal = service.stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Task outcome only".to_owned(),
             success_criteria: "follow-up becomes ready".to_owned(),
             stewardship_scope: "task".to_owned(),
         })
         .await?;
-    let follow_up = service
+    let follow_up = service.stewardship()
         .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: started.session_id,
             action_summary: "observe task completion".to_owned(),
         })
         .await?;
-    service
+    service.stewardship()
         .create_watch_trigger(CreateWatchTriggerRequest {
             goal_id: goal.goal_id,
             follow_up_task_id: follow_up.follow_up_task_id.clone(),
@@ -699,7 +699,7 @@ async fn task_outcome_trigger_does_not_create_new_task_or_delivery_or_autonomy_a
         .await?;
 
     let approval_id = waiting.approval_request_id.expect("approval request");
-    service
+    service.task()
         .respond_approval_with_options(
             approval_id,
             "approve".to_owned(),
@@ -710,18 +710,18 @@ async fn task_outcome_trigger_does_not_create_new_task_or_delivery_or_autonomy_a
         )
         .await?;
 
-    let tasks = service.list_tasks().await?;
+    let tasks = service.task().list_tasks().await?;
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].task_id, waiting.task_id);
 
-    let deliveries = service.list_channel_delivery_attempts(10).await?;
+    let deliveries = service.channel().list_channel_delivery_attempts(10).await?;
     assert!(deliveries.is_empty());
-    assert!(service
+    assert!(service.autonomy()
         .list_autonomy_audit_events("default", 10)
         .await?
         .is_empty());
 
-    let ready = service.list_ready_follow_ups(10).await?;
+    let ready = service.stewardship().list_ready_follow_ups(10).await?;
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);
     Ok(())
@@ -730,13 +730,13 @@ async fn task_outcome_trigger_does_not_create_new_task_or_delivery_or_autonomy_a
 #[tokio::test]
 async fn channel_task_diagnostics_include_source_channel_evidence() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
-    service
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service.channel()
         .enable_channel_by_adapter_id("email.default")
         .await?;
-    service
+    service.channel()
         .approve_channel_binding(zen_agent_app::ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "pilot@example.com".to_owned(),
@@ -748,7 +748,7 @@ async fn channel_task_diagnostics_include_source_channel_evidence() -> Result<()
         })
         .await?;
 
-    let accepted = service
+    let accepted = service.channel()
         .submit_channel_ingress(zen_agent_app::ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "diag-m2-msg".to_owned(),
@@ -762,7 +762,7 @@ async fn channel_task_diagnostics_include_source_channel_evidence() -> Result<()
         })
         .await?;
 
-    let diagnostics = service.inspect_task(accepted.task_id, 0, 50).await?;
+    let diagnostics = service.task().inspect_task(accepted.task_id, 0, 50).await?;
     let evidence = diagnostics
         .channel_prompt_evidence
         .expect("channel source evidence");
@@ -776,14 +776,14 @@ async fn channel_task_diagnostics_include_source_channel_evidence() -> Result<()
 #[tokio::test]
 async fn plain_prompt_task_diagnostics_have_no_channel_source_evidence() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let submitted = service
+    let started = service.session().start_session().await?;
+    let submitted = service.session()
         .submit_prompt(started.session_id, "plain prompt".to_owned())
         .await?;
 
-    let diagnostics = service.inspect_task(submitted.task_id, 0, 50).await?;
+    let diagnostics = service.task().inspect_task(submitted.task_id, 0, 50).await?;
     assert!(diagnostics.channel_prompt_evidence.is_none());
     Ok(())
 }
@@ -791,37 +791,37 @@ async fn plain_prompt_task_diagnostics_have_no_channel_source_evidence() -> Resu
 #[tokio::test]
 async fn draft_task_diagnostics_include_followup_resume_evidence() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service
+    service.autonomy()
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
-    let session = service.start_session().await?;
-    let goal = service
+    let session = service.session().start_session().await?;
+    let goal = service.stewardship()
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Diagnostics".to_owned(),
             success_criteria: "draft evidence".to_owned(),
             stewardship_scope: "draft".to_owned(),
         })
         .await?;
-    let follow_up = service
+    let follow_up = service.stewardship()
         .create_follow_up(zen_agent_app::CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id,
             action_summary: "diagnostic draft".to_owned(),
         })
         .await?;
-    service
+    service.stewardship()
         .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
         .await?;
-    let draft = service
+    let draft = service.stewardship()
         .draft_resume_follow_up(zen_agent_app::DraftFollowUpResumeRequest {
             follow_up_task_id: follow_up.follow_up_task_id.clone(),
             operator_reason: "inspect evidence".to_owned(),
         })
         .await?;
 
-    let diagnostics = service.inspect_task(draft.draft_task_id, 0, 50).await?;
+    let diagnostics = service.task().inspect_task(draft.draft_task_id, 0, 50).await?;
     let evidence = diagnostics.draft_follow_up_resume.expect("draft evidence");
     assert_eq!(evidence.follow_up_task_id, follow_up.follow_up_task_id);
     assert_eq!(evidence.goal_id, goal.goal_id);

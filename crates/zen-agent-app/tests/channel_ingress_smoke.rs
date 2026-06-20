@@ -44,7 +44,7 @@ async fn unbound_channel_ingress_records_review_and_does_not_create_task() -> an
     assert!(result.task_id.is_empty());
 
     let diagnostics = service
-        .channel().list_channel_ingress_diagnostics("feishu.default", 10)
+        .channel().list_channel_ingress_diagnostics(Some("feishu.default"), 10)
         .await?;
     assert_eq!(diagnostics[0].external_message_id, "review-m1");
     assert_eq!(diagnostics[0].binding_state, "REVIEW_NEEDED");
@@ -200,7 +200,7 @@ async fn unsupported_attachment_records_skipped_reason_and_keeps_text() -> anyho
 
     assert_eq!(result.binding_state, "REVIEW_NEEDED");
     let diagnostics = service
-        .channel().list_channel_ingress_diagnostics("email.default", 10)
+        .channel().list_channel_ingress_diagnostics(Some("email.default"), 10)
         .await?;
     assert!(diagnostics[0]
         .attachment_skipped_reason
@@ -231,7 +231,7 @@ async fn email_transport_poll_uses_service_owned_binding_flow() -> anyhow::Resul
     assert_eq!(poll.next_cursor.as_deref(), Some("fixture-mail-2"));
 
     let diagnostics = service
-        .channel().list_channel_ingress_diagnostics("email.default", 10)
+        .channel().list_channel_ingress_diagnostics(Some("email.default"), 10)
         .await?;
     assert_eq!(diagnostics[0].external_message_id, "fixture-mail-1");
     assert_eq!(diagnostics[0].binding_state, "REVIEW_NEEDED");
@@ -398,7 +398,7 @@ async fn feishu_callback_challenge_does_not_create_ingress_or_prompt() -> anyhow
     assert_eq!(result.response_json, r#"{"challenge":"challenge-fixture"}"#);
     assert!(!result.accepted);
     assert!(service
-        .channel().list_channel_ingress_diagnostics("feishu.default", 10)
+        .channel().list_channel_ingress_diagnostics(Some("feishu.default"), 10)
         .await?
         .is_empty());
     assert!(service.task().list_tasks().await?.is_empty());
@@ -421,7 +421,7 @@ async fn feishu_callback_text_event_with_unknown_binding_enters_review_needed() 
     assert!(result.ingress_diagnostic_id.is_some());
     assert_eq!(
         service
-            .channel().list_channel_ingress_diagnostics("feishu.default", 10)
+            .channel().list_channel_ingress_diagnostics(Some("feishu.default"), 10)
             .await?[0]
             .binding_state,
         "REVIEW_NEEDED"
@@ -484,7 +484,7 @@ async fn feishu_callback_duplicate_event_records_diagnostic_without_second_ingre
     );
     assert_eq!(
         service
-            .channel().list_channel_ingress_diagnostics("feishu.default", 10)
+            .channel().list_channel_ingress_diagnostics(Some("feishu.default"), 10)
             .await?
             .len(),
         2

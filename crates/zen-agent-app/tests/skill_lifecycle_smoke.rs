@@ -7,7 +7,7 @@ async fn approved_remote_registry_staged_proposal_review_creates_staged_proposal
     let registry_index = write_remote_registry_fixture_index()?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
-        .build_remote_registry_compat(registry_index.to_string_lossy().to_string())
+        .build_remote_registry(registry_index.to_string_lossy().to_string())
         .await?;
     service
         .extensions()
@@ -58,7 +58,7 @@ async fn rejected_remote_registry_staged_proposal_review_creates_no_staged_propo
     let registry_index = write_remote_registry_fixture_index()?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
-        .build_remote_registry_compat(registry_index.to_string_lossy().to_string())
+        .build_remote_registry(registry_index.to_string_lossy().to_string())
         .await?;
     service
         .extensions()
@@ -93,24 +93,24 @@ async fn rejected_remote_registry_staged_proposal_review_creates_no_staged_propo
 #[tokio::test]
 async fn accepted_skill_candidate_imports_into_inactive_lifecycle_entry_and_can_activate(
 ) -> Result<()> {
-    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_compat().await?;
-    let session = app.start_session().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let session = app.session().start_session().await?;
 
-    app.submit_prompt(
+    app.session().submit_prompt(
         session.session_id.clone(),
         "Create a concise implementation plan for cargo test validation".to_owned(),
     )
     .await?;
-    app.submit_prompt(
+    app.session().submit_prompt(
         session.session_id.clone(),
         "Create a concise implementation plan for workspace validation".to_owned(),
     )
     .await?;
 
-    let mut candidates = app
+    let mut candidates = app.learning()
         .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
         .await?;
-    let accepted = app
+    let accepted = app.learning()
         .accept_skill_candidate(
             candidates.remove(0).skill_candidate_id,
             "accepted for lifecycle import".to_owned(),
@@ -118,7 +118,7 @@ async fn accepted_skill_candidate_imports_into_inactive_lifecycle_entry_and_can_
         .await?
         .expect("accepted candidate");
 
-    let imported = app
+    let imported = app.learning()
         .import_skill_candidate(
             accepted.skill_candidate_id.clone(),
             "import accepted candidate".to_owned(),
@@ -135,7 +135,7 @@ async fn accepted_skill_candidate_imports_into_inactive_lifecycle_entry_and_can_
         Some(accepted.skill_candidate_id.as_str())
     );
 
-    let activated = app
+    let activated = app.learning()
         .activate_skill_version(
             imported.skill_registry_entry_id.clone(),
             imported.versions[0].skill_version_id.clone(),
@@ -148,13 +148,13 @@ async fn accepted_skill_candidate_imports_into_inactive_lifecycle_entry_and_can_
     );
     assert_eq!(activated.versions[0].rollout_state, "ACTIVE");
 
-    let disabled = app
+    let disabled = app.learning()
         .disable_skill_registry_entry(imported.skill_registry_entry_id.clone())
         .await?
         .expect("disabled entry");
     assert_eq!(disabled.state, "DISABLED");
 
-    let retired = app
+    let retired = app.learning()
         .retire_skill_registry_entry(imported.skill_registry_entry_id)
         .await?
         .expect("retired entry");
@@ -164,22 +164,22 @@ async fn accepted_skill_candidate_imports_into_inactive_lifecycle_entry_and_can_
 
 #[tokio::test]
 async fn non_accepted_skill_candidate_cannot_be_imported_into_lifecycle_registry() -> Result<()> {
-    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_compat().await?;
-    let session = app.start_session().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let session = app.session().start_session().await?;
 
-    app.submit_prompt(
+    app.session().submit_prompt(
         session.session_id,
         "Create a concise implementation plan for cargo test validation".to_owned(),
     )
     .await?;
-    let candidate = app
+    let candidate = app.learning()
         .list_skill_candidates(None, 20)
         .await?
         .into_iter()
         .find(|candidate| candidate.state == "PROPOSED")
         .expect("proposed candidate");
 
-    let err = app
+    let err = app.learning()
         .import_skill_candidate(
             candidate.skill_candidate_id,
             "should be rejected".to_owned(),
@@ -193,8 +193,8 @@ async fn non_accepted_skill_candidate_cannot_be_imported_into_lifecycle_registry
 #[tokio::test]
 async fn submit_prompt_auto_attaches_active_lifecycle_skill_context_and_emits_version_evidence(
 ) -> Result<()> {
-    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
-    let session = app.start_session().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let session = app.session().start_session().await?;
     let imported = seed_and_activate_lifecycle_skill(&app, &session.session_id).await?;
 
     app.submit_prompt_and_capture_messages(
@@ -209,7 +209,7 @@ async fn submit_prompt_auto_attaches_active_lifecycle_skill_context_and_emits_ve
         .content
         .contains("Prefer concise implementation plans and include focused validation commands."));
 
-    let events = app.list_runtime_events_after(session.session_id, 0).await?;
+    let events = app.session().list_runtime_events_after(session.session_id, 0).await?;
     let attached = events
         .iter()
         .rev()
@@ -224,13 +224,13 @@ async fn submit_prompt_auto_attaches_active_lifecycle_skill_context_and_emits_ve
 
 #[tokio::test]
 async fn terminal_task_updates_active_skill_effectiveness_metrics() -> Result<()> {
-    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
-    let session = app.start_session().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let session = app.session().start_session().await?;
     let imported = seed_and_activate_lifecycle_skill(&app, &session.session_id).await?;
 
-    app.submit_prompt(session.session_id.clone(), "hello metrics".to_owned())
+    app.session().submit_prompt(session.session_id.clone(), "hello metrics".to_owned())
         .await?;
-    let entries = app
+    let entries = app.learning()
         .list_skill_registry_entries(Some("ACTIVE".to_owned()), 20)
         .await?;
     let entry = entries
@@ -250,8 +250,8 @@ async fn terminal_task_updates_active_skill_effectiveness_metrics() -> Result<()
 
 #[tokio::test]
 async fn skill_lifecycle_readiness_reports_active_versions_and_rollback_posture() -> Result<()> {
-    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
-    let session = app.start_session().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let session = app.session().start_session().await?;
     let imported = seed_and_activate_lifecycle_skill(&app, &session.session_id).await?;
 
     let readiness = app.learning().inspect_skill_lifecycle_readiness().await?;
@@ -273,43 +273,43 @@ async fn skill_lifecycle_readiness_reports_active_versions_and_rollback_posture(
 
 #[tokio::test]
 async fn skill_lifecycle_readiness_reports_rollback_capable_entries() -> Result<()> {
-    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
-    let session = app.start_session().await?;
-    app.submit_prompt(
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let session = app.session().start_session().await?;
+    app.session().submit_prompt(
         session.session_id.clone(),
         "Create a concise implementation plan for cargo test validation".to_owned(),
     )
     .await?;
-    app.submit_prompt(
+    app.session().submit_prompt(
         session.session_id.clone(),
         "Create a concise implementation plan for workspace validation".to_owned(),
     )
     .await?;
-    let mut candidates = app
+    let mut candidates = app.learning()
         .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
         .await?;
-    let accepted = app
+    let accepted = app.learning()
         .accept_skill_candidate(
             candidates.remove(0).skill_candidate_id,
             "accepted for rollback test".to_owned(),
         )
         .await?
         .expect("accepted");
-    let imported_v1 = app
+    let imported_v1 = app.learning()
         .import_skill_candidate(
             accepted.skill_candidate_id.clone(),
             "import first version".to_owned(),
         )
         .await?
         .expect("imported v1");
-    let activated_v1 = app
+    let activated_v1 = app.learning()
         .activate_skill_version(
             imported_v1.skill_registry_entry_id.clone(),
             imported_v1.versions[0].skill_version_id.clone(),
         )
         .await?
         .expect("activated v1");
-    let imported_v2 = app
+    let imported_v2 = app.learning()
         .import_skill_candidate(
             accepted.skill_candidate_id,
             "import second version".to_owned(),
@@ -323,12 +323,12 @@ async fn skill_lifecycle_readiness_reports_rollback_capable_entries() -> Result<
         .expect("second version")
         .skill_version_id
         .clone();
-    let activated_v2 = app
+    let activated_v2 = app.learning()
         .activate_skill_version(imported_v2.skill_registry_entry_id.clone(), v2)
         .await?
         .expect("activated v2");
 
-    let rolled_back = app
+    let rolled_back = app.learning()
         .rollback_skill_registry_entry(
             activated_v2.skill_registry_entry_id.clone(),
             activated_v1.versions[0].skill_version_id.clone(),
@@ -350,35 +350,35 @@ async fn skill_lifecycle_readiness_reports_rollback_capable_entries() -> Result<
 
 #[tokio::test]
 async fn skill_lifecycle_readiness_does_not_mutate_registry_state() -> Result<()> {
-    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
-    let session = app.start_session().await?;
-    app.submit_prompt(
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let session = app.session().start_session().await?;
+    app.session().submit_prompt(
         session.session_id.clone(),
         "Create a concise implementation plan for cargo test validation".to_owned(),
     )
     .await?;
-    app.submit_prompt(
+    app.session().submit_prompt(
         session.session_id,
         "Create a concise implementation plan for workspace validation".to_owned(),
     )
     .await?;
-    let mut candidates = app
+    let mut candidates = app.learning()
         .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
         .await?;
-    let accepted = app
+    let accepted = app.learning()
         .accept_skill_candidate(
             candidates.remove(0).skill_candidate_id,
             "accepted for read-only readiness test".to_owned(),
         )
         .await?
         .expect("accepted");
-    app.import_skill_candidate(accepted.skill_candidate_id, "import inactive".to_owned())
+    app.learning().import_skill_candidate(accepted.skill_candidate_id, "import inactive".to_owned())
         .await?
         .expect("imported inactive");
 
-    let before = app.list_skill_registry_entries(None, 20).await?;
+    let before = app.learning().list_skill_registry_entries(None, 20).await?;
     let _readiness = app.learning().inspect_skill_lifecycle_readiness().await?;
-    let after = app.list_skill_registry_entries(None, 20).await?;
+    let after = app.learning().list_skill_registry_entries(None, 20).await?;
 
     assert_eq!(before, after);
     Ok(())
@@ -388,35 +388,35 @@ async fn seed_and_activate_lifecycle_skill(
     app: &zen_agent_app::MemoryAwareRecordingApp,
     session_id: &str,
 ) -> Result<zen_agent_app::SkillRegistryEntrySnapshot> {
-    app.submit_prompt(
+    app.session().submit_prompt(
         session_id.to_owned(),
         "Create a concise implementation plan for cargo test validation".to_owned(),
     )
     .await?;
-    app.submit_prompt(
+    app.session().submit_prompt(
         session_id.to_owned(),
         "Create a concise implementation plan for workspace validation".to_owned(),
     )
     .await?;
 
-    let mut candidates = app
+    let mut candidates = app.learning()
         .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
         .await?;
-    let accepted = app
+    let accepted = app.learning()
         .accept_skill_candidate(
             candidates.remove(0).skill_candidate_id,
             "accepted for lifecycle import".to_owned(),
         )
         .await?
         .expect("accepted");
-    let imported = app
+    let imported = app.learning()
         .import_skill_candidate(
             accepted.skill_candidate_id,
             "import accepted candidate".to_owned(),
         )
         .await?
         .expect("imported");
-    app.activate_skill_version(
+    app.learning().activate_skill_version(
         imported.skill_registry_entry_id.clone(),
         imported.versions[0].skill_version_id.clone(),
     )

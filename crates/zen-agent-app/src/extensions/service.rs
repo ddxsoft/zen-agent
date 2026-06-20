@@ -1,6 +1,9 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot};
+use zen_agent_domain::{
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
+    McpServerOperatorSnapshot,
+};
 
 use crate::{
     extensions::{
@@ -19,6 +22,20 @@ use crate::{
 
 #[async_trait]
 pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
+    async fn list_mcp_servers_for_operator(&self) -> Result<Vec<McpServerOperatorSnapshot>>;
+    async fn inspect_mcp_server_for_operator(
+        &self,
+        server_id: String,
+    ) -> Result<McpServerOperatorSnapshot>;
+    async fn enable_mcp_server_for_operator(
+        &self,
+        server_id: String,
+    ) -> Result<McpServerOperatorSnapshot>;
+    async fn disable_mcp_server_for_operator(
+        &self,
+        server_id: String,
+        disabled_reason: Option<String>,
+    ) -> Result<McpServerOperatorSnapshot>;
     async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot>;
     async fn refresh_remote_registry(
         &self,
@@ -126,6 +143,34 @@ pub struct ExtensionsAppService<'a> {
 impl<'a> ExtensionsAppService<'a> {
     pub(crate) fn new(runtime: &'a dyn ExtensionsRuntimeBoundary) -> Self {
         Self { runtime }
+    }
+
+    pub async fn list_mcp_servers_for_operator(&self) -> Result<Vec<McpServerOperatorSnapshot>> {
+        self.runtime.list_mcp_servers_for_operator().await
+    }
+
+    pub async fn inspect_mcp_server_for_operator(
+        &self,
+        server_id: String,
+    ) -> Result<McpServerOperatorSnapshot> {
+        self.runtime.inspect_mcp_server_for_operator(server_id).await
+    }
+
+    pub async fn enable_mcp_server_for_operator(
+        &self,
+        server_id: String,
+    ) -> Result<McpServerOperatorSnapshot> {
+        self.runtime.enable_mcp_server_for_operator(server_id).await
+    }
+
+    pub async fn disable_mcp_server_for_operator(
+        &self,
+        server_id: String,
+        disabled_reason: Option<String>,
+    ) -> Result<McpServerOperatorSnapshot> {
+        self.runtime
+            .disable_mcp_server_for_operator(server_id, disabled_reason)
+            .await
     }
 
     pub async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {

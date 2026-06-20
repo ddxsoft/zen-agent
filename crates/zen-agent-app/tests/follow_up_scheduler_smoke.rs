@@ -1436,7 +1436,7 @@ async fn channel_message_trigger_conflict_cancels_duplicate_watch() -> anyhow::R
 
 #[tokio::test]
 async fn draft_only_ready_followup_creates_draft_task_with_diagnostics() -> anyhow::Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
     service
         .autonomy().set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;

@@ -19,11 +19,11 @@ use zen_agent_ports::ChatModelPort;
 #[tokio::test]
 async fn core_start_session_records_session_started_event() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let started = service.start_session().await?;
-    let events = service
+    let started = service.session().start_session().await?;
+    let events = service.session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 
@@ -39,14 +39,14 @@ async fn core_start_session_records_session_started_event() -> Result<()> {
 #[tokio::test]
 async fn core_plain_prompt_preserves_runtime_and_task_event_order() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
+    let reply = service.session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
-    let runtime_events = service
+    let runtime_events = service.session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     let task_events = service
@@ -92,14 +92,14 @@ async fn core_plain_prompt_preserves_runtime_and_task_event_order() -> Result<()
 #[tokio::test]
 async fn core_streaming_prompt_preserves_assistant_delta_and_usage_events() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
+    let reply = service.session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
-    let events = service
+    let events = service.session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 
@@ -120,11 +120,11 @@ async fn core_streaming_prompt_preserves_assistant_delta_and_usage_events() -> R
 #[tokio::test]
 async fn core_direct_tool_prompt_executes_tool_and_records_task_context() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
+    let reply = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"hello\"}".to_owned(),
@@ -134,7 +134,7 @@ async fn core_direct_tool_prompt_executes_tool_and_records_task_context() -> Res
         .task()
         .list_task_tool_calls(reply.task_id.clone())
         .await?;
-    let events = service
+    let events = service.session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 
@@ -154,17 +154,17 @@ async fn core_direct_tool_prompt_executes_tool_and_records_task_context() -> Res
 #[tokio::test]
 async fn core_model_requested_tool_resumes_to_final_answer() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
+    let reply = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "please use a tool to echo hello".to_owned(),
         )
         .await?;
-    let events = service
+    let events = service.session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     let event_types = events
@@ -189,11 +189,11 @@ async fn core_model_requested_tool_resumes_to_final_answer() -> Result<()> {
 #[tokio::test]
 async fn core_policy_approval_preserves_wait_and_resume_behavior() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let waiting = service
+    let waiting = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "please request approval to echo hello".to_owned(),
@@ -223,11 +223,11 @@ async fn core_policy_approval_preserves_wait_and_resume_behavior() -> Result<()>
 #[tokio::test]
 async fn core_background_prompt_preserves_registration_and_scheduler_completion() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let submitted = service
+    let submitted = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "background:echo hello world".to_owned(),
@@ -259,20 +259,20 @@ async fn core_background_prompt_preserves_registration_and_scheduler_completion(
 #[tokio::test]
 async fn core_interrupt_resume_preserves_pending_approval() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let waiting = service
+    let waiting = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "please request approval to echo hello".to_owned(),
         )
         .await?;
-    service
+    service.session()
         .interrupt_session(started.session_id.clone())
         .await?;
-    let resumed = service.resume_session(started.session_id.clone()).await?;
+    let resumed = service.session().resume_session(started.session_id.clone()).await?;
     let approval = service
         .task()
         .get_approval_request(
@@ -295,14 +295,14 @@ async fn core_prompt_too_long_reactive_retry_preserves_success_path() -> Result<
     let database_url = temp_sqlite_database_url("m2-reactive-retry");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&database_url)
-        .build_compat_with_chat_model(model.clone())
+        .build_app_with_chat_model(model.clone())
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
+    let reply = service.session()
         .submit_prompt(started.session_id.clone(), "hello retry".to_owned())
         .await?;
-    let events = service
+    let events = service.session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 
@@ -315,25 +315,6 @@ async fn core_prompt_too_long_reactive_retry_preserves_success_path() -> Result<
         .iter()
         .any(|event| event.event_kind == "ProviderErrorClassified"));
     Ok(())
-}
-
-#[ignore = "enabled after M2 coordinator switch removes legacy core method bodies"]
-#[test]
-fn legacy_core_runtime_method_bodies_are_removed_after_m2() {
-    let source = include_str!("../src/session_runtime.rs");
-    for needle in [
-        "async fn submit_prompt_for_session",
-        "async fn execute_model_turn_loop",
-        "async fn execute_registered_tool_request",
-        "async fn transition_task",
-        "async fn register_background_prompt",
-        "async fn execute_background_job",
-    ] {
-        assert!(
-            !source.contains(needle),
-            "legacy runtime method body remains: {needle}"
-        );
-    }
 }
 
 #[derive(Debug, Clone, Default)]

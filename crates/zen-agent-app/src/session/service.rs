@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{ChatCompletionRequest, ModelMessage};
@@ -15,8 +17,8 @@ use crate::{
     },
 };
 
-#[async_trait(?Send)]
-pub(crate) trait SessionAppRuntimeBoundary {
+#[async_trait]
+pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
     async fn start_session(&self) -> Result<SessionRuntimeSnapshot>;
 
     async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>>;
@@ -69,6 +71,69 @@ pub(crate) trait SessionAppRuntimeBoundary {
         &self,
         session_id: &str,
     ) -> Result<SessionDiagnosticsSnapshot>;
+}
+
+#[async_trait]
+pub(crate) trait SessionEventWatchPort: Send + Sync {
+    async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>>;
+
+    async fn list_runtime_events_after_bounded(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventDeltaSnapshot>>;
+}
+
+#[async_trait]
+impl SessionEventWatchPort for crate::app::services::session::SessionService {
+    async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {
+        crate::app::services::session::SessionService::get_session(self, session_id).await
+    }
+
+    async fn list_runtime_events_after_bounded(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
+        crate::app::services::session::SessionService::list_runtime_events_after_bounded(
+            self,
+            session_id,
+            after_sequence_no,
+            limit,
+        )
+        .await
+    }
+}
+
+#[derive(Clone)]
+pub struct SessionEventWatchRunner {
+    reader: Arc<dyn SessionEventWatchPort>,
+}
+
+impl SessionEventWatchRunner {
+    pub(crate) fn new(reader: Arc<dyn SessionEventWatchPort>) -> Self {
+        Self { reader }
+    }
+
+    pub async fn get_session(
+        &self,
+        session_id: String,
+    ) -> Result<Option<SessionRuntimeSnapshot>> {
+        self.reader.get_session(session_id).await
+    }
+
+    pub async fn list_runtime_events_after_bounded(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
+        self.reader
+            .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
+            .await
+    }
 }
 
 pub struct SessionAppService<'a, C: ?Sized> {

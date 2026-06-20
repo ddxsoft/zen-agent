@@ -81,12 +81,12 @@ async fn app_service_can_be_built_with_enabled_llm_compaction_policy_for_tests()
     policy.mode = LlmCompactionMode::LlmAssisted;
 
     let app = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?
         .with_llm_compaction_policy_for_test(policy);
-    let session = app.start_session().await?;
+    let session = app.session().start_session().await?;
 
-    let diagnostics = app
+    let diagnostics = app.session()
         .inspect_session(session.session_id.clone(), 0, 20)
         .await?;
 
@@ -705,11 +705,11 @@ impl ContextProjectionStorePort for FailingProjectionStore {
 
 #[tokio::test]
 async fn context_service_reuses_projection_and_preserves_recovery_metadata() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
+        service.session()
             .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
             .await?;
     }
@@ -729,11 +729,11 @@ async fn context_service_reuses_projection_and_preserves_recovery_metadata() -> 
 
 #[tokio::test]
 async fn default_llm_compaction_policy_does_not_change_prompt_compression_path() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
+        service.session()
             .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
             .await?;
     }
@@ -754,13 +754,13 @@ async fn enabled_llm_compaction_uses_stub_summary_for_prompt_checkpoint() -> Res
     let mut policy = LlmCompactionPolicy::default();
     policy.enabled = true;
     policy.mode = LlmCompactionMode::LlmAssisted;
-    let service = zen_agent_app::build_memory_aware_test_service()
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware()
         .await?
         .with_llm_compaction_policy_for_test(policy);
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
+        service.session()
             .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
             .await?;
     }
@@ -771,7 +771,7 @@ async fn enabled_llm_compaction_uses_stub_summary_for_prompt_checkpoint() -> Res
 
     let system = captured.first().expect("system message").content.as_str();
     assert!(system.contains("LLM COMPACTION CHECKPOINT"));
-    let diagnostics = service
+    let diagnostics = service.session()
         .inspect_session(started.session_id.clone(), 0, 20)
         .await?;
     assert_eq!(
@@ -795,12 +795,12 @@ async fn enabled_llm_compaction_uses_stub_summary_for_reactive_retry() -> Result
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
         .with_workspace_root(unique_workspace("m3-reactive-retry-llm-compaction")?)
-        .build_compat_with_chat_model(model.clone())
+        .build_app_with_chat_model(model.clone())
         .await?
         .with_llm_compaction_policy_for_test(policy);
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    service
+    service.session()
         .submit_prompt(started.session_id.clone(), "trigger retry".to_owned())
         .await?;
 
@@ -814,7 +814,7 @@ async fn enabled_llm_compaction_uses_stub_summary_for_reactive_retry() -> Result
         .as_str();
     assert!(retry_system.contains("LLM COMPACTION CHECKPOINT"));
     assert!(retry_system.contains("reactive_retry_compaction"));
-    let diagnostics = service
+    let diagnostics = service.session()
         .inspect_session(started.session_id.clone(), 0, 20)
         .await?;
     assert_eq!(
@@ -941,11 +941,11 @@ fn reactive_retry_decision_uses_latest_checkpoint_and_bounds_units() -> Result<(
 #[tokio::test]
 async fn replay_rebuild_persists_microcompact_checkpoint_evidence() -> Result<()> {
     let db_url = temp_sqlite_database_url("v0615-m2-microcompact-checkpoint-evidence");
-    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
+    let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
+        service.session()
             .submit_prompt(
                 started.session_id.clone(),
                 format!("tool:native.echo {{\"text\":\"noise-{turn} noise-{turn} noise-{turn}\"}}"),
@@ -982,17 +982,17 @@ async fn replay_rebuild_persists_microcompact_checkpoint_evidence() -> Result<()
 #[tokio::test]
 async fn replay_rebuild_persists_session_memory_checkpoint_evidence() -> Result<()> {
     let db_url = temp_sqlite_database_url("v0615-m2-session-checkpoint-evidence");
-    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
+    let started = service.session().start_session().await?;
 
-    service
+    service.session()
         .submit_prompt(
             started.session_id.clone(),
             "current_task_goal: finish M2 replay checkpoint evidence; constraint: no profile write"
                 .to_owned(),
         )
         .await?;
-    service
+    service.session()
         .submit_prompt(
             started.session_id.clone(),
             "completed_steps: added deterministic session checkpoint test".to_owned(),
@@ -1031,11 +1031,11 @@ async fn replay_rebuild_persists_session_memory_checkpoint_evidence() -> Result<
 #[tokio::test]
 async fn recovery_rebuild_exposes_lifecycle_source_range_and_reason() -> Result<()> {
     let db_url = temp_sqlite_database_url("v031-m1-rebuilt-recovery");
-    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
+    let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
+        service.session()
             .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
             .await?;
     }
@@ -1068,18 +1068,18 @@ async fn recovery_rebuild_exposes_lifecycle_source_range_and_reason() -> Result<
 #[tokio::test]
 async fn reopened_submit_prefers_persisted_projection_and_replays_only_tail_turns() -> Result<()> {
     let db_url = temp_sqlite_database_url("compression-recovery");
-    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
+    let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
+        service.session()
             .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
             .await?;
     }
     drop(service);
 
     let reopened =
-        zen_agent_app::build_projection_read_test_service_with_database_url(&db_url).await?;
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
     let captured = reopened
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
@@ -1094,15 +1094,15 @@ async fn reopened_submit_prefers_persisted_projection_and_replays_only_tail_turn
 async fn reopened_submit_reuses_persisted_projection_after_tool_turn_without_full_event_replay(
 ) -> Result<()> {
     let db_url = temp_sqlite_database_url("p4-m3-tool-recovery");
-    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
+    let started = service.session().start_session().await?;
 
     for turn in 0..4 {
-        service
+        service.session()
             .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
             .await?;
     }
-    service
+    service.session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"hello\"}".to_owned(),
@@ -1111,7 +1111,7 @@ async fn reopened_submit_reuses_persisted_projection_after_tool_turn_without_ful
     drop(service);
 
     let reopened =
-        zen_agent_app::build_projection_read_test_service_with_database_url(&db_url).await?;
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
     let captured = reopened
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
@@ -1129,10 +1129,10 @@ async fn reopened_submit_reuses_persisted_projection_after_tool_turn_without_ful
 #[tokio::test]
 async fn resumed_prompt_explains_recovery_inputs_after_projection_reuse() -> Result<()> {
     let db_url = temp_sqlite_database_url("m3-recovery-explanation");
-    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
+    let started = service.session().start_session().await?;
 
-    service
+    service.memory()
         .remember_session_memory(
             started.session_id.clone(),
             None,
@@ -1141,14 +1141,14 @@ async fn resumed_prompt_explains_recovery_inputs_after_projection_reuse() -> Res
         )
         .await?;
     for turn in 0..6 {
-        service
+        service.session()
             .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
             .await?;
     }
     drop(service);
 
     let reopened =
-        zen_agent_app::build_projection_read_test_service_with_database_url(&db_url).await?;
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
     let captured = reopened
         .submit_prompt_and_capture_messages(started.session_id, "follow-up".to_owned())
         .await?;
@@ -1163,11 +1163,11 @@ async fn resumed_prompt_explains_recovery_inputs_after_projection_reuse() -> Res
 #[tokio::test]
 async fn recovery_degrades_to_event_replay_when_projection_store_read_fails() -> Result<()> {
     let db_url = temp_sqlite_database_url("v031-m1-degraded-recovery");
-    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
+    let started = service.session().start_session().await?;
 
     for turn in 0..3 {
-        service
+        service.session()
             .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
             .await?;
     }
@@ -1210,25 +1210,25 @@ async fn projection_rebuild_preserves_failed_and_partial_tool_semantics() -> Res
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
         .with_workspace_root(workspace)
-        .build_compat_with_chat_model(StubChatModel)
+        .build_app_with_chat_model(StubChatModel)
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let _ = service
+    let _ = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "please call a failing tool".to_owned(),
         )
         .await
         .expect_err("failing tool should fail");
-    let _ = service
+    let _ = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.read {\"path\":\"large.txt\"}".to_owned(),
         )
         .await?;
     for turn in 0..5 {
-        service
+        service.session()
             .submit_prompt(started.session_id.clone(), format!("tail-turn-{turn}"))
             .await?;
     }
@@ -1258,11 +1258,11 @@ async fn projection_rebuild_preserves_failed_and_partial_tool_semantics() -> Res
 #[tokio::test]
 async fn latest_projection_reuse_replays_tail_tool_failure_after_reopen() -> Result<()> {
     let db_url = temp_sqlite_database_url("m4-tail-tool-failure");
-    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
+    let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
+        service.session()
             .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
             .await?;
     }
@@ -1270,9 +1270,9 @@ async fn latest_projection_reuse_replays_tail_tool_failure_after_reopen() -> Res
 
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
-        .build_compat()
+        .build_app()
         .await?;
-    let _ = service
+    let _ = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "please call a failing tool".to_owned(),
@@ -1282,7 +1282,7 @@ async fn latest_projection_reuse_replays_tail_tool_failure_after_reopen() -> Res
     drop(service);
 
     let reopened =
-        zen_agent_app::build_projection_read_test_service_with_database_url(&db_url).await?;
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
     let captured = reopened
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;

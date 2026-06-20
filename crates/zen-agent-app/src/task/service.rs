@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use time::OffsetDateTime;
@@ -141,6 +143,86 @@ pub(crate) trait TaskAppRuntimePort: Sync {
     ) -> Result<zen_agent_domain::TaskRecord>;
 }
 
+#[async_trait]
+pub(crate) trait TaskEventWatchPort: Send + Sync {
+    async fn list_task_events_after(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+    ) -> Result<Vec<TaskEventDeltaSnapshot>>;
+}
+
+#[async_trait]
+impl TaskEventWatchPort for crate::app::services::task::TaskService {
+    async fn list_task_events_after(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+    ) -> Result<Vec<TaskEventDeltaSnapshot>> {
+        crate::app::services::task::TaskService::list_task_events_after(
+            self,
+            task_id,
+            after_sequence_no,
+        )
+        .await
+    }
+}
+
+#[derive(Clone)]
+pub struct TaskEventWatchRunner {
+    reader: Arc<dyn TaskEventWatchPort>,
+}
+
+impl TaskEventWatchRunner {
+    pub(crate) fn new(reader: Arc<dyn TaskEventWatchPort>) -> Self {
+        Self { reader }
+    }
+
+    pub async fn list_task_events_after(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+    ) -> Result<Vec<TaskEventDeltaSnapshot>> {
+        self.reader
+            .list_task_events_after(task_id, after_sequence_no)
+            .await
+    }
+}
+
+#[async_trait]
+pub(crate) trait BackgroundSchedulerPort: Send + Sync {
+    async fn run_due_background_jobs_once(&self, now: OffsetDateTime)
+        -> Result<SchedulerTickResult>;
+}
+
+#[async_trait]
+impl BackgroundSchedulerPort for crate::app::services::task::TaskService {
+    async fn run_due_background_jobs_once(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<SchedulerTickResult> {
+        crate::app::services::task::TaskService::run_due_background_jobs_once(self, now).await
+    }
+}
+
+#[derive(Clone)]
+pub struct BackgroundSchedulerRunner {
+    scheduler: Arc<dyn BackgroundSchedulerPort>,
+}
+
+impl BackgroundSchedulerRunner {
+    pub(crate) fn new(scheduler: Arc<dyn BackgroundSchedulerPort>) -> Self {
+        Self { scheduler }
+    }
+
+    pub async fn run_due_background_jobs_once(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<SchedulerTickResult> {
+        self.scheduler.run_due_background_jobs_once(now).await
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct TaskAppService<'a, T: ?Sized> {
     runtime: &'a dyn TaskAppRuntimePort,
@@ -197,6 +279,29 @@ where
                 operator_reason,
             )
             .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_delegated_task_plan(
+        &self,
+        parent_task_id: String,
+        goal: String,
+        requested_toolsets: Vec<String>,
+        requested_sandbox_capabilities: Vec<String>,
+        requested_budget_cap_units: u32,
+        requested_approval_posture: String,
+        operator_reason: String,
+    ) -> Result<DelegatedTaskPlanSnapshot> {
+        self.create_delegated_task_plan_for_test(
+            parent_task_id,
+            goal,
+            requested_toolsets,
+            requested_sandbox_capabilities,
+            requested_budget_cap_units,
+            requested_approval_posture,
+            operator_reason,
+        )
+        .await
     }
 
     pub async fn inspect_task_graph_diagnostics(
@@ -441,6 +546,15 @@ where
             .await
     }
 
+    pub async fn resume_parent_from_task_graph(
+        &self,
+        parent_task_id: String,
+        operator_reason: String,
+    ) -> Result<TaskGraphResumeProjectionSnapshot> {
+        self.resume_parent_from_task_graph_for_test(parent_task_id, operator_reason)
+            .await
+    }
+
     pub async fn record_static_task_graph_edge_for_test(
         &self,
         parent_task_id: String,
@@ -467,6 +581,14 @@ where
         self.runtime.cancel_task(child_task_id, note).await?;
         self.inspect_task_graph_diagnostics(incoming_edge.parent_task_id.0.to_string())
             .await
+    }
+
+    pub async fn cancel_child_task(
+        &self,
+        child_task_id: String,
+        note: String,
+    ) -> Result<TaskGraphDiagnosticsSnapshot> {
+        self.cancel_child_task_for_test(child_task_id, note).await
     }
 
     pub async fn cancel_task_graph_for_test(
@@ -502,6 +624,14 @@ where
             .await
     }
 
+    pub async fn cancel_task_graph(
+        &self,
+        root_task_id: String,
+        note: String,
+    ) -> Result<TaskGraphDiagnosticsSnapshot> {
+        self.cancel_task_graph_for_test(root_task_id, note).await
+    }
+
 
     pub async fn reject_delegated_task_plan_for_test(
         &self,
@@ -513,6 +643,15 @@ where
             .await
     }
 
+    pub async fn reject_delegated_task_plan(
+        &self,
+        plan_id: String,
+        review_reason: String,
+    ) -> Result<DelegatedTaskPlanSnapshot> {
+        self.reject_delegated_task_plan_for_test(plan_id, review_reason)
+            .await
+    }
+
     pub async fn approve_delegated_task_plan_for_test(
         &self,
         plan_id: String,
@@ -520,6 +659,15 @@ where
     ) -> Result<DelegatedTaskPlanSnapshot> {
         TaskGraphService::new(self.task_store)
             .approve_delegated_task_plan_for_test(plan_id, review_reason)
+            .await
+    }
+
+    pub async fn approve_delegated_task_plan(
+        &self,
+        plan_id: String,
+        review_reason: String,
+    ) -> Result<DelegatedTaskPlanSnapshot> {
+        self.approve_delegated_task_plan_for_test(plan_id, review_reason)
             .await
     }
 }

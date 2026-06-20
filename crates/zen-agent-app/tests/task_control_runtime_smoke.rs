@@ -4,19 +4,19 @@ use time::OffsetDateTime;
 #[tokio::test]
 async fn list_tasks_returns_cross_session_snapshots_in_reverse_created_order() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let first = service.start_session().await?;
-    let second = service.start_session().await?;
-    let older = service
+    let first = service.session().start_session().await?;
+    let second = service.session().start_session().await?;
+    let older = service.session()
         .submit_prompt(first.session_id.clone(), "hello from first".to_owned())
         .await?;
-    let newer = service
+    let newer = service.session()
         .submit_prompt(second.session_id.clone(), "approval:deploy prod".to_owned())
         .await?;
 
-    let tasks = service.list_tasks().await?;
+    let tasks = service.task().list_tasks().await?;
 
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].task_id, newer.task_id);
@@ -29,24 +29,24 @@ async fn list_tasks_returns_cross_session_snapshots_in_reverse_created_order() -
 #[tokio::test]
 async fn cancel_task_cancels_pending_background_job_before_scheduler_tick() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let started = service.start_session().await?;
-    let submitted = service
+    let started = service.session().start_session().await?;
+    let submitted = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "background:echo do-not-run".to_owned(),
         )
         .await?;
 
-    let canceled = service
+    let canceled = service.task()
         .cancel_task(submitted.task_id.clone(), "operator canceled".to_owned())
         .await?;
-    let jobs = service
+    let jobs = service.task()
         .list_task_background_jobs(submitted.task_id.clone())
         .await?;
-    let ran = service
+    let ran = service.task()
         .run_due_background_jobs_once(OffsetDateTime::now_utc())
         .await?;
 
@@ -59,14 +59,14 @@ async fn cancel_task_cancels_pending_background_job_before_scheduler_tick() -> R
 #[tokio::test]
 async fn list_task_events_after_returns_incremental_task_deltas() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let submitted = service
+    let started = service.session().start_session().await?;
+    let submitted = service.session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
 
-    let deltas = service
+    let deltas = service.task()
         .list_task_events_after(submitted.task_id.clone(), 1)
         .await?;
 

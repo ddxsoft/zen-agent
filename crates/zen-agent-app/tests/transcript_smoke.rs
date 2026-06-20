@@ -3,15 +3,15 @@ use anyhow::Result;
 #[tokio::test]
 async fn get_session_transcript_projects_runtime_events_into_ordered_messages() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let started = service.start_session().await?;
-    service
+    let started = service.session().start_session().await?;
+    service.session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
 
-    let transcript = service
+    let transcript = service.session()
         .get_session_transcript(started.session_id.clone())
         .await?;
 
@@ -28,15 +28,15 @@ async fn get_session_transcript_projects_runtime_events_into_ordered_messages() 
 #[tokio::test]
 async fn list_runtime_events_after_only_returns_unseen_events() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let started = service.start_session().await?;
-    service
+    let started = service.session().start_session().await?;
+    service.session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
 
-    let events = service
+    let events = service.session()
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
 
@@ -55,21 +55,21 @@ async fn list_runtime_events_after_only_returns_unseen_events() -> Result<()> {
 #[tokio::test]
 async fn transcript_projection_ignores_policy_budget_and_sandbox_events() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let started = service.start_session().await?;
-    service
+    let started = service.session().start_session().await?;
+    service.session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"hello\"}".to_owned(),
         )
         .await?;
 
-    let transcript = service
+    let transcript = service.session()
         .get_session_transcript(started.session_id.clone())
         .await?;
-    let events = service
+    let events = service.session()
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
 
@@ -92,13 +92,13 @@ async fn transcript_projection_ignores_policy_budget_and_sandbox_events() -> Res
 #[tokio::test]
 async fn transcript_projection_ignores_channel_prompt_evidence_events() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
-    service
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service.channel()
         .enable_channel_by_adapter_id("email.default")
         .await?;
-    service
+    service.channel()
         .approve_channel_binding(zen_agent_app::ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "pilot@example.com".to_owned(),
@@ -110,7 +110,7 @@ async fn transcript_projection_ignores_channel_prompt_evidence_events() -> Resul
         })
         .await?;
 
-    let accepted = service
+    let accepted = service.channel()
         .submit_channel_ingress(zen_agent_app::ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "transcript-m2-msg".to_owned(),
@@ -124,7 +124,7 @@ async fn transcript_projection_ignores_channel_prompt_evidence_events() -> Resul
         })
         .await?;
 
-    let transcript = service.get_session_transcript(accepted.session_id).await?;
+    let transcript = service.session().get_session_transcript(accepted.session_id).await?;
     assert_eq!(transcript.items[0].role, "user");
     assert_eq!(transcript.items[0].text, "hello transcript");
     assert!(!transcript

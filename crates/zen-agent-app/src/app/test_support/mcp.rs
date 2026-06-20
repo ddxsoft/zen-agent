@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
+use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     CredentialScope, ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy,
     ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState, ManagedRuntimeKind,
@@ -12,12 +12,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{ExternalSourceTrustPolicyStorePort, McpClientPort};
 
-use crate::{
-    ConfiguredSqliteSessionRuntimeAppService, McpOperatorConfigCatalogInput,
-    McpOperatorConfigInput,
-};
-
-use super::RuntimeTestBuilder;
+use crate::{McpOperatorConfigCatalogInput, McpOperatorConfigInput, RuntimeBuilder, ZenAgentApp};
 
 pub fn http_mcp_trust_policy_for_test(
     policy_id: &str,
@@ -44,18 +39,16 @@ pub async fn build_http_mcp_operator_service_for_test(
     workspace_root: PathBuf,
     mcp_client: Arc<dyn McpClientPort>,
     trust_policy: Option<ExternalSourceTrustPolicy>,
-) -> Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+) -> Result<ZenAgentApp> {
     std::fs::create_dir_all(&workspace_root)?;
     let database_url = temp_db_url("mcp-http-operator");
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;
     if let Some(policy) = trust_policy {
         store.upsert_trust_policy(policy).await?;
     }
-    Ok(RuntimeTestBuilder::sqlite()
+    RuntimeBuilder::sqlite_defaults()
         .with_database_url(database_url)
         .with_workspace_root(workspace_root)
-        .build_compat_with_chat_model(StubChatModel)
-        .await?
         .with_mcp_client(mcp_client)
         .with_mcp_operator_store(Arc::new(store.clone()))
         .with_external_source_trust_policy_store(Arc::new(store.clone()))
@@ -89,21 +82,21 @@ pub async fn build_http_mcp_operator_service_for_test(
                 trust_state: None,
             }],
             errors: vec![],
-        }))
+        })
+        .build()
+        .await
 }
 
 pub async fn build_runtime_mcp_operator_service_for_test(
     workspace_root: PathBuf,
     mcp_client: Arc<dyn McpClientPort>,
-) -> Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+) -> Result<ZenAgentApp> {
     std::fs::create_dir_all(&workspace_root)?;
     let database_url = temp_db_url("mcp-runtime-operator");
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;
-    Ok(RuntimeTestBuilder::sqlite()
+    RuntimeBuilder::sqlite_defaults()
         .with_database_url(database_url)
         .with_workspace_root(workspace_root)
-        .build_compat_with_chat_model(StubChatModel)
-        .await?
         .with_mcp_client(mcp_client)
         .with_mcp_operator_store(Arc::new(store.clone()))
         .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
@@ -147,7 +140,9 @@ pub async fn build_runtime_mcp_operator_service_for_test(
                 trust_state: None,
             }],
             errors: vec![],
-        }))
+        })
+        .build()
+        .await
 }
 
 fn temp_db_url(prefix: &str) -> String {

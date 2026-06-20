@@ -1,5 +1,8 @@
 use async_trait::async_trait;
-use zen_agent_domain::{ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot};
+use zen_agent_domain::{
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
+    McpServerOperatorSnapshot,
+};
 
 use crate::{
     extensions::{
@@ -21,6 +24,35 @@ use super::RuntimeArchitecture;
 
 #[async_trait]
 impl ExtensionsRuntimeBoundary for RuntimeArchitecture {
+    async fn list_mcp_servers_for_operator(
+        &self,
+    ) -> anyhow::Result<Vec<McpServerOperatorSnapshot>> {
+        RuntimeArchitecture::list_mcp_servers_for_operator(self).await
+    }
+
+    async fn inspect_mcp_server_for_operator(
+        &self,
+        server_id: String,
+    ) -> anyhow::Result<McpServerOperatorSnapshot> {
+        RuntimeArchitecture::inspect_mcp_server_for_operator(self, &server_id).await
+    }
+
+    async fn enable_mcp_server_for_operator(
+        &self,
+        server_id: String,
+    ) -> anyhow::Result<McpServerOperatorSnapshot> {
+        RuntimeArchitecture::enable_mcp_server_for_operator(self, &server_id).await
+    }
+
+    async fn disable_mcp_server_for_operator(
+        &self,
+        server_id: String,
+        disabled_reason: Option<String>,
+    ) -> anyhow::Result<McpServerOperatorSnapshot> {
+        RuntimeArchitecture::disable_mcp_server_for_operator(self, &server_id, disabled_reason)
+            .await
+    }
+
     async fn list_extensions(&self) -> anyhow::Result<ExtensionsCatalogSnapshot> {
         RuntimeArchitecture::list_extensions(self).await
     }

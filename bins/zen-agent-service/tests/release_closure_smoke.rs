@@ -956,7 +956,7 @@ async fn v0_5_3_release_validation_covers_proactive_learning_schedule_automation
     let direct_service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&database_url)
         .with_workspace_root(temp.path().join("v0.5.3-runtime-workspace"))
-        .build_compat()
+        .build_app()
         .await?;
 
     let started = zen_agent_cli::run_start_session_command(endpoint.clone()).await?;
@@ -1013,6 +1013,7 @@ async fn v0_5_3_release_validation_covers_proactive_learning_schedule_automation
         .expect("schedule_intent_id")
         .to_owned();
     direct_service
+        .stewardship()
         .approve_schedule_intent(
             &schedule_intent_id,
             "release validation approval".to_owned(),
@@ -1020,6 +1021,7 @@ async fn v0_5_3_release_validation_covers_proactive_learning_schedule_automation
         .await?
         .expect("approved schedule intent");
     let activated = direct_service
+        .stewardship()
         .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
             schedule_intent_id,
             operator_note: "release validation activate".to_owned(),

@@ -29,6 +29,23 @@ use super::RuntimeArchitecture;
 
 #[async_trait]
 impl ChannelRuntimeBoundary for RuntimeArchitecture {
+    async fn submit_gateway_prompt(
+        &self,
+        gateway_name: String,
+        external_thread_id: String,
+        prompt_text: String,
+        skill_names: Vec<String>,
+    ) -> anyhow::Result<crate::channel::api::GatewaySubmitPromptResult> {
+        RuntimeArchitecture::submit_gateway_prompt(
+            self,
+            gateway_name,
+            external_thread_id,
+            prompt_text,
+            skill_names,
+        )
+        .await
+    }
+
     async fn ensure_builtin_channel_seeds(&self) -> anyhow::Result<Vec<ChannelSnapshot>> {
         RuntimeArchitecture::ensure_builtin_channel_seeds(self).await
     }
@@ -166,18 +183,18 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
 
     async fn list_channel_binding_decisions(
         &self,
-        adapter_id: &str,
+        adapter_id: Option<&str>,
         limit: usize,
     ) -> anyhow::Result<Vec<ChannelBindingDecisionSnapshot>> {
-        RuntimeArchitecture::list_channel_binding_decisions(self, Some(adapter_id), limit).await
+        RuntimeArchitecture::list_channel_binding_decisions(self, adapter_id, limit).await
     }
 
     async fn list_channel_ingress_diagnostics(
         &self,
-        adapter_id: &str,
+        adapter_id: Option<&str>,
         limit: usize,
     ) -> anyhow::Result<Vec<ChannelIngressDiagnosticSnapshot>> {
-        RuntimeArchitecture::list_channel_ingress_diagnostics(self, Some(adapter_id), limit).await
+        RuntimeArchitecture::list_channel_ingress_diagnostics(self, adapter_id, limit).await
     }
 
     async fn queue_channel_assistant_response(

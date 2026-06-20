@@ -879,13 +879,15 @@ async fn grpc_channel_delivery_tick_reports_retry_and_degraded_diagnostics() -> 
     let service = RuntimeTestBuilder::sqlite()
         .with_database_url(&config.database_url)
         .with_workspace_root(config.workspace_root.clone())
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     service
+        .channel()
         .enable_channel_by_adapter_id("email.default")
         .await?;
     service
+        .channel()
         .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "grpc@example.com".to_owned(),
@@ -898,6 +900,7 @@ async fn grpc_channel_delivery_tick_reports_retry_and_degraded_diagnostics() -> 
         .await?;
 
     let ingress = service
+        .channel()
         .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "grpc-delivery-1".to_owned(),
@@ -911,6 +914,7 @@ async fn grpc_channel_delivery_tick_reports_retry_and_degraded_diagnostics() -> 
         })
         .await?;
     service
+        .channel()
         .queue_channel_assistant_response(&ingress.session_id, "simulate:render-failure".to_owned())
         .await?;
 
@@ -1319,15 +1323,17 @@ async fn grpc_channel_message_trigger_reports_fired_reason() -> Result<()> {
     let service = RuntimeTestBuilder::sqlite()
         .with_database_url(&config.database_url)
         .with_workspace_root(config.workspace_root.clone())
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     service
+        .channel()
         .enable_channel_by_adapter_id("email.default")
         .await?;
 
-    let session = service.start_session().await?;
+    let session = service.session().start_session().await?;
     let goal = service
+        .stewardship()
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Customer reply".to_owned(),
             success_criteria: "becomes ready on reply".to_owned(),
@@ -1335,6 +1341,7 @@ async fn grpc_channel_message_trigger_reports_fired_reason() -> Result<()> {
         })
         .await?;
     let follow_up = service
+        .stewardship()
         .create_follow_up(zen_agent_app::CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id,
@@ -1342,6 +1349,7 @@ async fn grpc_channel_message_trigger_reports_fired_reason() -> Result<()> {
         })
         .await?;
     service
+        .stewardship()
         .create_watch_trigger(zen_agent_app::CreateWatchTriggerRequest {
             goal_id: goal.goal_id.clone(),
             follow_up_task_id: follow_up.follow_up_task_id.clone(),
@@ -1353,6 +1361,7 @@ async fn grpc_channel_message_trigger_reports_fired_reason() -> Result<()> {
         })
         .await?;
     service
+        .channel()
         .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "grpc-trigger@example.com".to_owned(),
@@ -1364,6 +1373,7 @@ async fn grpc_channel_message_trigger_reports_fired_reason() -> Result<()> {
         })
         .await?;
     service
+        .channel()
         .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "grpc-trigger-mail-1".to_owned(),
@@ -1406,11 +1416,12 @@ async fn grpc_task_outcome_trigger_reports_fired_reason() -> Result<()> {
     let service = RuntimeTestBuilder::sqlite()
         .with_database_url(&config.database_url)
         .with_workspace_root(config.workspace_root.clone())
-        .build_compat()
+        .build_app()
         .await?;
 
-    let session = service.start_session().await?;
+    let session = service.session().start_session().await?;
     let waiting = service
+        .session()
         .submit_prompt(
             session.session_id.clone(),
             "tool:native.fs.write {\"path\":\"grpc-task-trigger.txt\",\"content\":\"ok\"}"
@@ -1418,6 +1429,7 @@ async fn grpc_task_outcome_trigger_reports_fired_reason() -> Result<()> {
         )
         .await?;
     let goal = service
+        .stewardship()
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Task outcome".to_owned(),
             success_criteria: "follow-up is ready".to_owned(),
@@ -1425,6 +1437,7 @@ async fn grpc_task_outcome_trigger_reports_fired_reason() -> Result<()> {
         })
         .await?;
     service
+        .stewardship()
         .create_follow_up(zen_agent_app::CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id,
@@ -1432,9 +1445,10 @@ async fn grpc_task_outcome_trigger_reports_fired_reason() -> Result<()> {
         })
         .await?;
     service
+        .stewardship()
         .create_watch_trigger(zen_agent_app::CreateWatchTriggerRequest {
             goal_id: goal.goal_id.clone(),
-            follow_up_task_id: service.list_follow_ups_for_goal(&goal.goal_id, 10).await?[0]
+            follow_up_task_id: service.stewardship().list_follow_ups_for_goal(&goal.goal_id, 10).await?[0]
                 .follow_up_task_id
                 .clone(),
             kind: "TASK_OUTCOME".to_owned(),
@@ -1445,6 +1459,7 @@ async fn grpc_task_outcome_trigger_reports_fired_reason() -> Result<()> {
         })
         .await?;
     service
+        .task()
         .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),
@@ -1762,10 +1777,11 @@ async fn grpc_memory_evidence_control_lists_session_scoped_chunks() -> Result<()
     let service = RuntimeTestBuilder::sqlite()
         .with_database_url(&config.database_url)
         .with_workspace_root(config.workspace_root.clone())
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
     service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "use a tool to echo hello".to_owned(),
@@ -3290,10 +3306,12 @@ async fn grpc_session_diagnostics_maps_compression_retry_surface() -> Result<()>
     let service = RuntimeTestBuilder::sqlite()
         .with_database_url(&config.database_url)
         .with_workspace_root(config.workspace_root.clone())
-        .build_compat_with_chat_model(PromptTooLongThenSuccessModel::new(1))
-        .await?;
-    let started = service.start_session().await?;
+        .build_with_chat_model(PromptTooLongThenSuccessModel::new(1))
+        .await?
+        .app;
+    let started = service.session().start_session().await?;
     service
+        .session()
         .submit_prompt(started.session_id.clone(), "trigger retry".to_owned())
         .await?;
 
@@ -4055,10 +4073,11 @@ async fn grpc_aggregated_diagnostics_returns_goal_evidence_graph() -> Result<()>
     let service = RuntimeTestBuilder::sqlite()
         .with_database_url(&config.database_url)
         .with_workspace_root(config.workspace_root.clone())
-        .build_compat()
+        .build_app()
         .await?;
-    let session = service.start_session().await?;
+    let session = service.session().start_session().await?;
     let goal = service
+        .stewardship()
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "grpc aggregate".to_owned(),
             success_criteria: "aggregate evidence exists".to_owned(),
@@ -4066,6 +4085,7 @@ async fn grpc_aggregated_diagnostics_returns_goal_evidence_graph() -> Result<()>
         })
         .await?;
     service
+        .stewardship()
         .create_follow_up(zen_agent_app::CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id.clone(),
@@ -4073,6 +4093,7 @@ async fn grpc_aggregated_diagnostics_returns_goal_evidence_graph() -> Result<()>
         })
         .await?;
     service
+        .session()
         .submit_prompt(
             session.session_id.clone(),
             "\nLEARNING_INTENT: kind=PROFILE_FACT_UPDATE; confidence=88; risk=LOW; dedupe=profile:grpc.aggregate; content=Prefer grpc aggregate evidence."
@@ -4080,12 +4101,14 @@ async fn grpc_aggregated_diagnostics_returns_goal_evidence_graph() -> Result<()>
         )
         .await?;
     service
+        .session()
         .submit_prompt(
             session.session_id.clone(),
             "tool:native.echo {\"text\":\"grpc aggregate compaction\"}".to_owned(),
         )
         .await?;
     service
+        .stewardship()
         .create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),

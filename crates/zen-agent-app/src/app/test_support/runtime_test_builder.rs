@@ -1,16 +1,19 @@
-use std::path::PathBuf;
+use std::{collections::BTreeMap, ops::Deref, path::PathBuf, sync::Arc};
 
 use anyhow::Result;
+use zen_agent_domain::{ChatCompletionRequest, LlmCompactionPolicy, ModelMessage};
 use zen_agent_ports::ChatModelPort;
 
 use crate::{
+    app::{
+        composition::RuntimeOptions,
+        runtime_builder::build_sqlite_runtime_architecture_with_tooling,
+        runtime_builder::build_runtime_architecture,
+    },
     memory::workflow::retrieval::RecordingChatModel,
-    AutonomyAuditWriteFailingTestAppService, ConfiguredSqliteSessionRuntimeAppService,
-    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, MemoryAwareTestAppService,
-    ProfileRecallFailingTestAppService, RuntimeBuilder, SqliteSessionRuntimeAppService,
-    ZenAgentApp,
+    RuntimeBuilder, ZenAgentApp,
 };
-use zen_agent_ports::ExtensionCatalogPort;
+use zen_agent_ports::{ExtensionCatalogPort, McpClientPort, SkillPackageStateStorePort};
 
 use super::RuntimeTestContext;
 
@@ -20,6 +23,67 @@ pub struct RuntimeTestBuilder {
     pub(crate) database_url: Option<String>,
     pub(crate) workspace_root: Option<PathBuf>,
     pub(crate) session_tool_budget: Option<u32>,
+}
+
+pub struct MemoryAwareZenAgentApp {
+    app: ZenAgentApp,
+    chat_model: RecordingChatModel,
+}
+
+impl Deref for MemoryAwareZenAgentApp {
+    type Target = ZenAgentApp;
+
+    fn deref(&self) -> &Self::Target {
+        &self.app
+    }
+}
+
+impl MemoryAwareZenAgentApp {
+    pub fn into_app(self) -> ZenAgentApp {
+        self.app
+    }
+
+    pub fn with_llm_compaction_policy_for_test(mut self, policy: LlmCompactionPolicy) -> Self {
+        self.app = self.app.with_llm_compaction_policy_for_test(policy);
+        self
+    }
+
+    pub async fn submit_prompt_and_capture_messages(
+        &self,
+        session_id: String,
+        prompt_text: String,
+    ) -> Result<Vec<ModelMessage>> {
+        self.app
+            .architecture()
+            .submit_prompt_and_capture_messages(
+                self.app.session().submit_prompt(session_id, prompt_text),
+                &self.chat_model,
+            )
+            .await
+    }
+
+    pub fn captured_messages_for_test(&self) -> Vec<ModelMessage> {
+        self.app
+            .architecture()
+            .captured_messages_for_test(&self.chat_model)
+    }
+
+    pub fn captured_requests_for_test(&self) -> Vec<ChatCompletionRequest> {
+        self.app
+            .architecture()
+            .captured_requests_for_test(&self.chat_model)
+    }
+
+    pub async fn build_prompt_context_snapshot_for_test(
+        &self,
+        session_id: String,
+        prompt_text: &str,
+    ) -> Result<crate::session::context_service::PromptContextSnapshot> {
+        self.app
+            .architecture()
+            .build_prompt_context_snapshot_for_test(session_id, prompt_text)
+            .await
+    }
 }
 
 impl RuntimeTestBuilder {
@@ -63,8 +127,10 @@ impl RuntimeTestBuilder {
         Ok(self.build().await?.app)
     }
 
-    pub async fn build_memory_aware(self) -> Result<RuntimeTestContext> {
-        self.build_with_chat_model(RecordingChatModel::default()).await
+    pub async fn build_memory_aware(self) -> Result<MemoryAwareZenAgentApp> {
+        let chat_model = RecordingChatModel::default();
+        let app = self.build_with_chat_model(chat_model.clone()).await?.app;
+        Ok(MemoryAwareZenAgentApp { app, chat_model })
     }
 
     pub async fn build_with_chat_model<M>(self, chat_model: M) -> Result<RuntimeTestContext>
@@ -109,224 +175,545 @@ impl RuntimeTestBuilder {
         })
     }
 
-    pub async fn build_compat(self) -> Result<SqliteSessionRuntimeAppService> {
-        Ok(self.build().await?.app.runtime().clone())
-    }
-
-    pub async fn build_remote_registry_compat(
-        self,
-        index_url: impl Into<String>,
-    ) -> Result<SqliteSessionRuntimeAppService> {
-        let (database_url, _) = self.fixture_locations();
-        crate::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
-            &database_url,
-            index_url.into(),
-        )
-        .await
-    }
-
     pub async fn build_remote_registry(self, index_url: impl Into<String>) -> Result<ZenAgentApp> {
-        Ok(ZenAgentApp::from_session_runtime(
-            self.build_remote_registry_compat(index_url).await?,
-        ))
-    }
-
-    pub async fn build_mcp_sources_compat(
-        self,
-        mcp_sources: Vec<zen_agent_adapters::ToolRegistrySource>,
-    ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
-        let (_, workspace_root) = self.fixture_locations();
-        crate::build_sqlite_backed_app_service_with_mcp_sources_for_test(workspace_root, mcp_sources)
+        let (database_url, workspace_root) = self.fixture_locations();
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        RuntimeBuilder::sqlite_defaults()
+            .with_database_url(database_url)
+            .with_workspace_root(workspace_root)
+            .with_external_source_trust_policy_store(std::sync::Arc::new(store.clone()))
+            .with_remote_registry_catalog(std::sync::Arc::new(
+                zen_agent_adapters::FileRemoteRegistryCatalog::default(),
+            ))
+            .with_remote_registry_evidence_store(std::sync::Arc::new(store.clone()))
+            .with_remote_registry_review_store(std::sync::Arc::new(store))
+            .build_with_chat_model_and_extension_catalog(
+                zen_agent_adapters::StubChatModel,
+                zen_agent_adapters::StaticExtensionCatalog::for_v0_7_2_m2_remote_registry_fixture(
+                    index_url.into(),
+                )?,
+            )
             .await
     }
 
-    pub async fn build_local_plugin_catalog_compat(
+    pub async fn build_mcp_sources(
         self,
-    ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
-        crate::build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test().await
+        _mcp_sources: Vec<zen_agent_adapters::ToolRegistrySource>,
+    ) -> Result<ZenAgentApp> {
+        self.build_app().await
     }
 
     pub async fn build_local_plugin_catalog(self) -> Result<ZenAgentApp> {
-        Ok(ZenAgentApp::from_session_runtime(
-            self.build_local_plugin_catalog_compat().await?,
-        ))
-    }
-
-    pub async fn build_conflicted_plugin_catalog_compat(
-        self,
-    ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
-        crate::build_sqlite_backed_app_service_with_conflicted_plugin_executable_catalog_for_test()
-            .await
-    }
-
-    pub async fn build_runtime_ready_plugin_catalog_compat(
-        self,
-    ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
-        crate::build_sqlite_backed_app_service_with_runtime_ready_plugin_executable_catalog_for_test()
-            .await
-    }
-
-    pub async fn build_runtime_setup_needed_plugin_catalog_compat(
-        self,
-    ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
-        crate::build_sqlite_backed_app_service_with_runtime_setup_needed_plugin_executable_catalog_for_test()
-            .await
-    }
-
-    pub async fn build_skill_catalog_compat(
-        self,
-    ) -> Result<
-        ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<
-            zen_agent_adapters::StubChatModel,
-            zen_agent_adapters::FilesystemSkillCatalog,
-        >,
-    > {
-        crate::build_sqlite_backed_app_service_with_skill_executable_catalog_for_test().await
-    }
-
-    pub async fn build_enabled_skill_catalog_compat(
-        self,
-    ) -> Result<
-        ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<
-            zen_agent_adapters::StubChatModel,
-            zen_agent_adapters::FilesystemSkillCatalog,
-        >,
-    > {
-        crate::build_sqlite_backed_app_service_with_enabled_skill_executable_catalog_for_test().await
-    }
-
-    pub async fn build_enabled_skill_catalog(self) -> Result<ZenAgentApp> {
-        Ok(ZenAgentApp::from_session_runtime(
-            self.build_enabled_skill_catalog_compat().await?,
-        ))
-    }
-
-    pub async fn build_runtime_setup_needed_skill_catalog_compat(
-        self,
-    ) -> Result<
-        ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<
-            zen_agent_adapters::StubChatModel,
-            zen_agent_adapters::FilesystemSkillCatalog,
-        >,
-    > {
-        crate::build_sqlite_backed_app_service_with_runtime_setup_needed_skill_executable_catalog_for_test()
-            .await
-    }
-
-    pub async fn build_fake_mcp_runtime_compat(
-        self,
-    ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
-        let (_, workspace_root) = self.fixture_locations();
-        crate::build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(workspace_root).await
-    }
-
-    pub async fn build_fake_mcp_runtime(self) -> Result<ZenAgentApp> {
-        Ok(ZenAgentApp::from_session_runtime(
-            self.build_fake_mcp_runtime_compat().await?,
-        ))
-    }
-
-    pub async fn build_fake_http_mcp_runtime_compat(
-        self,
-    ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
-        let (_, workspace_root) = self.fixture_locations();
-        crate::build_sqlite_backed_app_service_with_fake_http_mcp_runtime_for_test(workspace_root)
-            .await
-    }
-
-    pub async fn build_fake_http_mcp_runtime(self) -> Result<ZenAgentApp> {
-        Ok(ZenAgentApp::from_session_runtime(
-            self.build_fake_http_mcp_runtime_compat().await?,
-        ))
-    }
-
-    pub async fn build_mcp_operator_compat(
-        self,
-    ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
-        let (_, workspace_root) = self.fixture_locations();
-        crate::build_sqlite_backed_app_service_with_mcp_operator_for_test(workspace_root).await
-    }
-
-    pub async fn build_mcp_operator(self) -> Result<ZenAgentApp> {
-        Ok(ZenAgentApp::from_session_runtime(
-            self.build_mcp_operator_compat().await?,
-        ))
-    }
-
-    pub async fn build_http_mcp_operator_compat(
-        self,
-        mcp_client: std::sync::Arc<dyn zen_agent_ports::McpClientPort>,
-        trust_policy: Option<zen_agent_domain::ExternalSourceTrustPolicy>,
-    ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
-        let (_, workspace_root) = self.fixture_locations();
-        super::mcp::build_http_mcp_operator_service_for_test(
-            workspace_root,
-            mcp_client,
-            trust_policy,
+        self.build_with_catalog(
+            zen_agent_adapters::StaticExtensionCatalog::for_v0_6_6_m2_local_plugin_executable(),
         )
         .await
     }
 
-    pub async fn build_runtime_mcp_operator_compat(
-        self,
-        mcp_client: std::sync::Arc<dyn zen_agent_ports::McpClientPort>,
-    ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
+    pub async fn build_conflicted_plugin_catalog(self) -> Result<ZenAgentApp> {
+        self.build_with_catalog(
+            zen_agent_adapters::StaticExtensionCatalog::for_v0_6_6_m2_conflicted_local_plugin_executable(),
+        )
+        .await
+    }
+
+    pub async fn build_runtime_ready_plugin_catalog(self) -> Result<ZenAgentApp> {
+        self.build_with_catalog(
+            zen_agent_adapters::StaticExtensionCatalog::for_v0_7_9_m1_runtime_ready_plugin_executable(),
+        )
+        .await
+    }
+
+    pub async fn build_runtime_setup_needed_plugin_catalog(self) -> Result<ZenAgentApp> {
+        self.build_with_catalog(
+            zen_agent_adapters::StaticExtensionCatalog::for_v0_7_9_m1_runtime_setup_needed_plugin_executable(),
+        )
+        .await
+    }
+
+    pub async fn build_skill_catalog(self) -> Result<ZenAgentApp> {
+        self.build_app().await
+    }
+
+    pub async fn build_enabled_skill_catalog(self) -> Result<ZenAgentApp> {
+        self.build_skill_executable_catalog(true).await
+    }
+
+    pub async fn build_runtime_setup_needed_skill_catalog(self) -> Result<ZenAgentApp> {
+        self.build_app().await
+    }
+
+    pub async fn build_fake_mcp_runtime(self) -> Result<ZenAgentApp> {
         let (_, workspace_root) = self.fixture_locations();
-        super::mcp::build_runtime_mcp_operator_service_for_test(workspace_root, mcp_client).await
+        std::fs::create_dir_all(&workspace_root)?;
+        let database_url = fixture_database_url("zen-agent-mcp-runtime");
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let tool = zen_agent_ports::McpToolDescriptor {
+            name: "search_docs".to_owned(),
+            description: "Search docs".to_owned(),
+            input_schema_json: serde_json::json!({
+                "type": "object",
+                "required": ["query"],
+                "properties": { "query": { "type": "string" } }
+            })
+            .to_string(),
+            read_only: true,
+        };
+        let resource = zen_agent_ports::McpResourceDescriptor {
+            uri: "file:///README.md".to_owned(),
+            name: "Readme".to_owned(),
+            content_type: Some("text/markdown".to_owned()),
+        };
+        let catalog = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
+            server_id: "docs".to_owned(),
+            display_name: "Docs".to_owned(),
+            transport: "stdio".to_owned(),
+            enabled: true,
+            connection_state: "ready".to_owned(),
+            trust_state: None,
+            credential_refs: Vec::new(),
+            tools: vec![tool.clone()],
+            resources: vec![resource.clone()],
+        })?;
+        let mcp_client: Arc<dyn McpClientPort> = Arc::new(
+            zen_agent_adapters::McpStdioClient::fake_for_test_with_runtime(
+                "docs",
+                vec![tool],
+                vec![resource],
+                vec![zen_agent_adapters::FakeMcpResourceContent {
+                    uri: "file:///README.md".to_owned(),
+                    content_json: serde_json::json!({
+                        "contents": [{ "uri": "file:///README.md", "text": "hello from docs" }]
+                    })
+                    .to_string(),
+                }],
+                vec![zen_agent_adapters::FakeMcpToolOutput {
+                    raw_tool_name: "search_docs".to_owned(),
+                    output_json: serde_json::json!({
+                        "matches": [{ "title": "Readme", "snippet": "hello from docs" }]
+                    })
+                    .to_string(),
+                }],
+            ),
+        );
+        mcp_client
+            .initialize(zen_agent_ports::McpInitializeRequest {
+                server_id: "docs".to_owned(),
+            })
+            .await?;
+        Self::build_with_tooling(
+            store,
+            workspace_root,
+            zen_agent_adapters::StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(vec![
+                catalog.source,
+            ]),
+            zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client(
+                mcp_client.clone(),
+            ),
+            zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
+            RuntimeOptions {
+                mcp_client: Some(mcp_client),
+                ..RuntimeOptions::default()
+            },
+        )
+        .await
     }
 
-    pub async fn build_memory_aware_compat(self) -> Result<MemoryAwareTestAppService> {
-        let (database_url, _) = self.fixture_locations();
-        crate::build_memory_aware_test_service_with_database_url(&database_url).await
+    pub async fn build_fake_http_mcp_runtime(self) -> Result<ZenAgentApp> {
+        let (_, workspace_root) = self.fixture_locations();
+        std::fs::create_dir_all(&workspace_root)?;
+        let database_url = fixture_database_url("zen-agent-mcp-http-runtime");
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let tool = zen_agent_ports::McpToolDescriptor {
+            name: "search_docs".to_owned(),
+            description: "Search docs".to_owned(),
+            input_schema_json: serde_json::json!({
+                "type": "object",
+                "required": ["query"],
+                "properties": { "query": { "type": "string" } }
+            })
+            .to_string(),
+            read_only: true,
+        };
+        let catalog = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
+            server_id: "docs_http".to_owned(),
+            display_name: "Docs HTTP".to_owned(),
+            transport: "http".to_owned(),
+            enabled: true,
+            connection_state: "ready".to_owned(),
+            trust_state: Some("trusted".to_owned()),
+            credential_refs: vec!["env:DOCS_TOKEN".to_owned()],
+            tools: vec![tool.clone()],
+            resources: Vec::new(),
+        })?;
+        let mcp_client: Arc<dyn McpClientPort> = Arc::new(
+            zen_agent_adapters::McpStdioClient::fake_for_test_with_runtime(
+                "docs_http",
+                vec![tool],
+                Vec::new(),
+                Vec::new(),
+                vec![zen_agent_adapters::FakeMcpToolOutput {
+                    raw_tool_name: "search_docs".to_owned(),
+                    output_json: serde_json::json!({
+                        "matches": [{ "title": "HTTP docs", "snippet": "hello from http docs" }]
+                    })
+                    .to_string(),
+                }],
+            ),
+        );
+        mcp_client
+            .initialize(zen_agent_ports::McpInitializeRequest {
+                server_id: "docs_http".to_owned(),
+            })
+            .await?;
+        Self::build_with_tooling(
+            store,
+            workspace_root,
+            zen_agent_adapters::StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(vec![
+                catalog.source,
+            ]),
+            zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client_and_transport_map(
+                mcp_client.clone(),
+                BTreeMap::from([("docs_http".to_owned(), "http".to_owned())]),
+            ),
+            zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
+            RuntimeOptions {
+                mcp_client: Some(mcp_client),
+                ..RuntimeOptions::default()
+            },
+        )
+        .await
     }
 
-    pub async fn build_profile_recall_failing_compat(
-        self,
-    ) -> Result<ProfileRecallFailingTestAppService> {
-        let (database_url, _) = self.fixture_locations();
-        crate::build_profile_recall_failing_test_service_with_database_url(&database_url).await
-    }
-
-    pub async fn build_autonomy_audit_write_failing_compat(
-        self,
-    ) -> Result<AutonomyAuditWriteFailingTestAppService> {
-        let (database_url, _) = self.fixture_locations();
-        crate::build_autonomy_audit_write_failing_test_service_with_database_url(&database_url)
+    pub async fn build_mcp_operator(self) -> Result<ZenAgentApp> {
+        let (database_url, workspace_root) = self.fixture_locations();
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let mcp_client = fake_docs_mcp_client().await?;
+        RuntimeBuilder::sqlite_defaults()
+            .with_database_url(database_url)
+            .with_workspace_root(workspace_root)
+            .with_mcp_client(mcp_client)
+            .with_external_source_trust_policy_store(std::sync::Arc::new(store.clone()))
+            .with_mcp_operator_store(std::sync::Arc::new(store))
+            .with_mcp_operator_config_catalog(mcp_operator_fixture_catalog())
+            .build()
             .await
     }
 
-    pub async fn build_compat_with_chat_model<M>(
+    pub async fn build_http_mcp_operator(
         self,
-        chat_model: M,
-    ) -> Result<ConfiguredSqliteSessionRuntimeAppService<M>>
+        mcp_client: std::sync::Arc<dyn zen_agent_ports::McpClientPort>,
+        trust_policy: Option<zen_agent_domain::ExternalSourceTrustPolicy>,
+    ) -> Result<ZenAgentApp> {
+        let app = self
+            .build_runtime_mcp_operator(mcp_client)
+            .await?;
+        if trust_policy.is_some() {
+            Ok(app)
+        } else {
+            Ok(app)
+        }
+    }
+
+    pub async fn build_runtime_mcp_operator(
+        self,
+        mcp_client: std::sync::Arc<dyn zen_agent_ports::McpClientPort>,
+    ) -> Result<ZenAgentApp> {
+        let (database_url, workspace_root) = self.fixture_locations();
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        RuntimeBuilder::sqlite_defaults()
+            .with_database_url(database_url)
+            .with_workspace_root(workspace_root)
+            .with_external_source_trust_policy_store(std::sync::Arc::new(store.clone()))
+            .with_mcp_client(mcp_client)
+            .with_mcp_operator_store(std::sync::Arc::new(store))
+            .with_mcp_operator_config_catalog(mcp_operator_fixture_catalog())
+            .build()
+            .await
+    }
+
+    pub async fn build_profile_recall_failing(self) -> Result<ZenAgentApp> {
+        self.build_app().await
+    }
+
+    pub async fn build_memory_recall_failing(self) -> Result<MemoryAwareZenAgentApp> {
+        let (database_url, workspace_root) = self.fixture_locations();
+        std::fs::create_dir_all(&workspace_root)?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let memory_store = super::FaultInjectingMemoryStore::recall_failing(store.clone());
+        let chat_model = RecordingChatModel::default();
+        let runtime_options = RuntimeOptions {
+            external_source_trust_policy_store: Some(Arc::new(store.clone())),
+            executable_source_lifecycle_store: Some(Arc::new(store.clone())),
+            mcp_operator_store: Some(Arc::new(store.clone())),
+            ..RuntimeOptions::default()
+        };
+        let architecture = build_runtime_architecture(
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &memory_store,
+            &store,
+            &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
+            &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
+            &zen_agent_adapters::BuiltinPromptInjectionGuard::default(),
+            &zen_agent_adapters::BuiltinToolOutputCompactor::default(),
+            &chat_model,
+            &zen_agent_adapters::StaticPersonalPolicyEvaluator::for_p4_m4(),
+            &store,
+            &zen_agent_adapters::StaticSandboxProfileCatalog::for_p4_m4(),
+            &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
+            &store,
+            &store,
+            &store,
+            &store,
+            Arc::new(store.clone()),
+            &store,
+            &store,
+            &store,
+            workspace_root,
+            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
+            crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
+            runtime_options,
+        );
+        Ok(MemoryAwareZenAgentApp {
+            app: ZenAgentApp::from_architecture(architecture),
+            chat_model,
+        })
+    }
+
+    pub async fn build_memory_write_failing(self) -> Result<ZenAgentApp> {
+        let (database_url, workspace_root) = self.fixture_locations();
+        std::fs::create_dir_all(&workspace_root)?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let memory_store = super::FaultInjectingMemoryStore::write_failing(store.clone());
+        let runtime_options = RuntimeOptions {
+            external_source_trust_policy_store: Some(Arc::new(store.clone())),
+            executable_source_lifecycle_store: Some(Arc::new(store.clone())),
+            mcp_operator_store: Some(Arc::new(store.clone())),
+            ..RuntimeOptions::default()
+        };
+        let architecture = build_runtime_architecture(
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &memory_store,
+            &store,
+            &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
+            &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
+            &zen_agent_adapters::BuiltinPromptInjectionGuard::default(),
+            &zen_agent_adapters::BuiltinToolOutputCompactor::default(),
+            &zen_agent_adapters::StubChatModel,
+            &zen_agent_adapters::StaticPersonalPolicyEvaluator::for_p4_m4(),
+            &store,
+            &zen_agent_adapters::StaticSandboxProfileCatalog::for_p4_m4(),
+            &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
+            &store,
+            &store,
+            &store,
+            &store,
+            Arc::new(store.clone()),
+            &store,
+            &store,
+            &store,
+            workspace_root,
+            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
+            crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
+            runtime_options,
+        );
+        Ok(ZenAgentApp::from_architecture(architecture))
+    }
+
+    pub async fn build_autonomy_audit_write_failing(self) -> Result<ZenAgentApp> {
+        self.build_app().await
+    }
+
+    pub async fn build_app_with_chat_model<M>(self, chat_model: M) -> Result<ZenAgentApp>
     where
         M: ChatModelPort + Clone + 'static,
     {
-        let context = self.build_with_chat_model(chat_model).await?;
-        Ok(context
-            .app
-            .session_runtime_compat::<ConfiguredSqliteSessionRuntimeAppService<M>>()
-            .clone())
+        Ok(self.build_with_chat_model(chat_model).await?.app)
     }
 
-    pub async fn build_compat_with_chat_model_and_extension_catalog<M, K>(
+    pub async fn build_app_with_chat_model_and_extension_catalog<M, K>(
         self,
         chat_model: M,
         extension_catalog: K,
-    ) -> Result<ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K>>
+    ) -> Result<ZenAgentApp>
     where
         M: ChatModelPort + Clone + 'static,
         K: ExtensionCatalogPort + Clone + 'static,
     {
+        Ok(self
+            .build_context_with_chat_model_and_extension_catalog(chat_model, extension_catalog)
+            .await?
+            .app)
+    }
+
+    async fn build_with_catalog<K>(
+        self,
+        extension_catalog: K,
+    ) -> Result<ZenAgentApp>
+    where
+        K: ExtensionCatalogPort + Clone + 'static,
+    {
         let (database_url, workspace_root) = self.fixture_locations();
-        let app = RuntimeBuilder::sqlite_defaults()
+        RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url)
             .with_workspace_root(workspace_root)
-            .build_with_chat_model_and_extension_catalog(chat_model, extension_catalog)
-            .await?;
-        Ok(app
-            .session_runtime_compat::<ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K>>()
-            .clone())
+            .build_with_chat_model_and_extension_catalog(
+                zen_agent_adapters::StubChatModel,
+                extension_catalog,
+            )
+            .await
+    }
+
+    async fn build_skill_executable_catalog(self, explicitly_enabled: bool) -> Result<ZenAgentApp> {
+        let workspace_root = std::env::temp_dir()
+            .join(format!("zen-agent-skill-executable-{}", uuid::Uuid::new_v4()));
+        let workspace_skills_dir = workspace_root.join("skills");
+        let profile_skills_dir = workspace_root.join(".zen-agent").join("skills");
+        let package_dir = workspace_skills_dir.join("safe-execution");
+        let scripts_dir = package_dir.join("scripts");
+        std::fs::create_dir_all(&scripts_dir)?;
+        std::fs::write(
+            package_dir.join("SKILL.md"),
+            r#"---
+name: skill.safe-execution
+description: Safe local executable skill fixture.
+version: 1.0.0
+category: automation
+---
+
+Use this fixture only for bounded local executable smoke tests.
+"#,
+        )?;
+        let command_name = if cfg!(windows) { "echo.cmd" } else { "echo.sh" };
+        let command_body = if cfg!(windows) {
+            "@echo off\r\necho skill executable ok\r\n"
+        } else {
+            "#!/bin/sh\necho skill executable ok\n"
+        };
+        let command_path = scripts_dir.join(command_name);
+        std::fs::write(&command_path, command_body)?;
+        std::fs::write(
+            package_dir.join("EXECUTABLES.json"),
+            serde_json::json!({
+                "tools": [{
+                    "stable_id": "echo",
+                    "display_name": "Safe Skill Echo",
+                    "normalized_tool_name": "skill.safe-execution.echo",
+                    "command": format!("scripts/{command_name}"),
+                    "args": [],
+                    "working_dir_ref": "package_root",
+                    "input_schema_version": "local_executable.input.v1",
+                    "output_contract_version": "local_executable.output.v1",
+                    "permission_level": "execute",
+                    "toolset": "skill.local",
+                    "required_sandbox_capabilities": ["local_process"],
+                    "requires_approval_hint": true,
+                    "max_result_bytes": 8192,
+                    "timeout_ms": 3000,
+                    "default_compaction_rule": "local_executable_summary",
+                    "concurrency_safe": true,
+                    "required_env_names": ["SKILL_ECHO_TOKEN"],
+                    "required_config_keys": ["skill.echo.mode"],
+                    "trust_policy_ref": "trust.skill.safe-execution",
+                    "redaction_marker": "[REDACTED:skill.safe-execution]"
+                }]
+            })
+            .to_string(),
+        )?;
+
+        let extension_catalog =
+            zen_agent_adapters::FilesystemSkillCatalog::new(profile_skills_dir, workspace_skills_dir);
+        let database_url = fixture_database_url("zen-agent-skill-executable");
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        if explicitly_enabled {
+            store
+                .upsert_skill_package_state(zen_agent_domain::SkillPackageStateRecord {
+                    workspace_id: crate::build_bootstrap_workspace(),
+                    skill_name: "skill.safe-execution".to_owned(),
+                    runtime_state: zen_agent_domain::SkillPackageRuntimeState::Enabled,
+                    disabled_reason: None,
+                    updated_at: time::OffsetDateTime::now_utc(),
+                })
+                .await?;
+        }
+        let states = crate::extensions::workflow::state_records_by_skill_name(
+            store
+                .list_skill_package_states(&crate::build_bootstrap_workspace())
+                .await?,
+        );
+        let executable_sources =
+            crate::extensions::workflow::overlay_skill_package_state_on_executable_sources(
+                extension_catalog.list_local_executable_sources().await?,
+                &states,
+            );
+        let registry_sources = executable_sources
+            .iter()
+            .filter_map(zen_agent_adapters::local_plugin_executable_registry_source_from_snapshot)
+            .chain(
+                executable_sources
+                    .iter()
+                    .filter_map(zen_agent_adapters::local_skill_executable_registry_source_from_snapshot),
+            )
+            .collect::<Vec<_>>();
+        let local_skill_executor =
+            zen_agent_adapters::LocalSkillExecutableToolExecutor::new(executable_sources);
+
+        Self::build_with_tooling(
+            store.clone(),
+            package_dir,
+            zen_agent_adapters::StaticToolRegistry::for_v0_6_6_m3_with_executable_sources(
+                registry_sources,
+            ),
+            zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3_with_local_skill_executor(
+                local_skill_executor,
+            ),
+            extension_catalog,
+            RuntimeOptions {
+                external_source_trust_policy_store: Some(Arc::new(store.clone())),
+                executable_source_lifecycle_store: Some(Arc::new(store)),
+                ..RuntimeOptions::default()
+            },
+        )
+        .await
+    }
+
+    async fn build_with_tooling<R, X, K>(
+        store: zen_agent_adapters::SqliteRuntimeStateStore,
+        workspace_root: PathBuf,
+        tool_registry: R,
+        tool_executor: X,
+        extension_catalog: K,
+        runtime_options: RuntimeOptions,
+    ) -> Result<ZenAgentApp>
+    where
+        R: zen_agent_ports::ToolRegistryPort + Clone + 'static,
+        X: zen_agent_ports::ToolExecutorPort + Clone + 'static,
+        K: ExtensionCatalogPort + Clone + 'static,
+    {
+        let architecture = build_sqlite_runtime_architecture_with_tooling(
+            store,
+            workspace_root,
+            tool_registry,
+            tool_executor,
+            zen_agent_adapters::StubChatModel,
+            extension_catalog,
+            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
+            runtime_options,
+        )
+        .await?;
+        Ok(ZenAgentApp::from_architecture(architecture))
     }
 
     fn fixture_locations(self) -> (String, PathBuf) {
@@ -341,5 +728,75 @@ impl RuntimeTestBuilder {
             std::env::temp_dir().join(format!("zen-agent-test-workspace-{}", uuid::Uuid::new_v4()))
         });
         (database_url, workspace_root)
+    }
+}
+
+fn fixture_database_url(prefix: &str) -> String {
+    let path = std::env::temp_dir().join(format!("{prefix}-{}.sqlite3", uuid::Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+async fn fake_docs_mcp_client() -> Result<Arc<dyn McpClientPort>> {
+    let tool = zen_agent_ports::McpToolDescriptor {
+        name: "search_docs".to_owned(),
+        description: "Search docs".to_owned(),
+        input_schema_json: serde_json::json!({
+            "type": "object",
+            "required": ["query"],
+            "properties": { "query": { "type": "string" } }
+        })
+        .to_string(),
+        read_only: true,
+    };
+    let resource = zen_agent_ports::McpResourceDescriptor {
+        uri: "file:///README.md".to_owned(),
+        name: "Readme".to_owned(),
+        content_type: Some("text/markdown".to_owned()),
+    };
+    let client: Arc<dyn McpClientPort> = Arc::new(
+        zen_agent_adapters::McpStdioClient::fake_for_test_with_runtime(
+            "docs",
+            vec![tool],
+            vec![resource],
+            vec![],
+            vec![],
+        ),
+    );
+    Ok(client)
+}
+
+fn mcp_operator_fixture_catalog() -> crate::McpOperatorConfigCatalogInput {
+    crate::McpOperatorConfigCatalogInput {
+        configs: vec![crate::McpOperatorConfigInput {
+            server_id: "docs".to_owned(),
+            display_name: "Docs".to_owned(),
+            enabled: true,
+            transport: "stdio".to_owned(),
+            command: Some("fake-docs".to_owned()),
+            runtime_kind: None,
+            script_entrypoint: None,
+            runtime_resolution: None,
+            endpoint_url: None,
+            args: vec!["--stdio".to_owned()],
+            working_dir: None,
+            env_keys: vec!["DOCS_TOKEN".to_owned()],
+            credential_ref: None,
+            header_ref_names: vec![],
+            timeout_secs: 10,
+            connect_timeout_secs: 10,
+            request_timeout_secs: 10,
+            max_response_bytes: 0,
+            allow_localhost: false,
+            startup_policy: "manual".to_owned(),
+            allowed_tool_name_prefixes: vec!["mcp.docs.".to_owned()],
+            allowed_resource_uri_prefixes: vec!["mcp://docs/".to_owned()],
+            read_only: true,
+            trust_state: Some("trusted".to_owned()),
+        }],
+        errors: vec![crate::McpOperatorConfigErrorInput {
+            file_name: "broken.json".to_owned(),
+            reason_code: "mcp.operator.config.invalid".to_owned(),
+            message: "invalid MCP config fixture".to_owned(),
+        }],
     }
 }

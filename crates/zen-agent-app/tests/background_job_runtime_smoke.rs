@@ -4,11 +4,11 @@ use time::OffsetDateTime;
 #[tokio::test]
 async fn background_prompt_registers_pending_job_without_inline_completion() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let started = service.start_session().await?;
-    let reply = service
+    let started = service.session().start_session().await?;
+    let reply = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "background:echo hello world".to_owned(),
@@ -35,11 +35,11 @@ async fn background_prompt_registers_pending_job_without_inline_completion() -> 
 #[tokio::test]
 async fn scheduler_tick_completes_due_background_job() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let started = service.start_session().await?;
-    let reply = service
+    let started = service.session().start_session().await?;
+    let reply = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "background:echo hello world".to_owned(),
@@ -55,7 +55,7 @@ async fn scheduler_tick_completes_due_background_job() -> Result<()> {
         .get_task(reply.task_id.clone())
         .await?
         .expect("task should exist");
-    let transcript = service
+    let transcript = service.session()
         .get_session_transcript(started.session_id.clone())
         .await?;
 
@@ -72,11 +72,11 @@ async fn scheduler_tick_completes_due_background_job() -> Result<()> {
 #[tokio::test]
 async fn cancel_task_cancels_pending_background_job_before_scheduler_tick() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let started = service.start_session().await?;
-    let submitted = service
+    let started = service.session().start_session().await?;
+    let submitted = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "background:echo do-not-run".to_owned(),
@@ -106,17 +106,17 @@ async fn cancel_task_cancels_pending_background_job_before_scheduler_tick() -> R
 #[tokio::test]
 async fn scheduler_tick_continues_after_failed_background_job() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
 
-    let started = service.start_session().await?;
-    let first = service
+    let started = service.session().start_session().await?;
+    let first = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "background:unsupported fail".to_owned(),
         )
         .await?;
-    let second = service
+    let second = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "background:echo still runs".to_owned(),
@@ -148,10 +148,10 @@ async fn scheduler_tick_continues_after_failed_background_job() -> Result<()> {
 #[tokio::test]
 async fn background_job_task_transitions_are_visible_on_session_runtime_cursor() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let reply = service
+    let started = service.session().start_session().await?;
+    let reply = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "background:echo hello world".to_owned(),
@@ -162,7 +162,7 @@ async fn background_job_task_transitions_are_visible_on_session_runtime_cursor()
         .task()
         .run_due_background_jobs_once(OffsetDateTime::now_utc())
         .await?;
-    let events = service
+    let events = service.session()
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
 
@@ -184,9 +184,9 @@ async fn background_job_task_transitions_are_visible_on_session_runtime_cursor()
 
 #[tokio::test]
 async fn memory_evidence_ingest_queues_summary_job_with_chunk_ids() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
-    let started = service.start_session().await?;
-    let submitted = service
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let started = service.session().start_session().await?;
+    let submitted = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "use a tool to echo hello".to_owned(),
@@ -211,9 +211,9 @@ async fn memory_evidence_ingest_queues_summary_job_with_chunk_ids() -> Result<()
 
 #[tokio::test]
 async fn background_job_rescore_payload_references_chunk_ids_not_raw_transcript() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
-    let started = service.start_session().await?;
-    let submitted = service
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let started = service.session().start_session().await?;
+    let submitted = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "use a tool to echo hello".to_owned(),

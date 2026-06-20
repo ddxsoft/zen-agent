@@ -12,20 +12,20 @@ use zen_agent_ports::StewardshipStorePort;
 async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_learning_truth(
 ) -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let session = service.start_session().await?;
-    let prompt = service
+    let session = service.session().start_session().await?;
+    let prompt = service.session()
         .submit_prompt(session.session_id.clone(), "hello goal memory".to_owned())
         .await?;
-    let goal = service
+    let goal = service.stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Remember useful work".to_owned(),
             success_criteria: "Use completed task as evidence.".to_owned(),
             stewardship_scope: "Observation only.".to_owned(),
         })
         .await?;
-    let _follow_up = service
+    let _follow_up = service.stewardship()
         .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id.clone(),
@@ -33,7 +33,7 @@ async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_le
         })
         .await?;
 
-    let link = service
+    let link = service.stewardship()
         .link_task_to_goal_memory(
             &goal.goal_id,
             &prompt.task_id,
@@ -43,12 +43,12 @@ async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_le
     assert_eq!(link.kind, "TASK");
     assert!(link.source_description.contains("completed task"));
 
-    let links = service.list_goal_memory_links(&goal.goal_id, 10).await?;
+    let links = service.stewardship().list_goal_memory_links(&goal.goal_id, 10).await?;
     assert!(links.iter().any(|item| item.kind == "TASK"));
     assert!(links.iter().any(|item| item.kind == "FOLLOW_UP_TASK"));
 
     let diagnostics = service
-        .inspect_session_diagnostics(&session.session_id)
+        .session().inspect_session_diagnostics(&session.session_id)
         .await?;
     assert!(
         diagnostics.latest_experience_id.is_some()
@@ -63,17 +63,17 @@ async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_le
 #[tokio::test]
 async fn terminal_task_auto_links_task_and_experience_to_active_goal() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let session = service.start_session().await?;
-    let goal = service
+    let session = service.session().start_session().await?;
+    let goal = service.stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Auto evidence".to_owned(),
             success_criteria: "Task and experience are linked.".to_owned(),
             stewardship_scope: "session task evidence".to_owned(),
         })
         .await?;
-    let _follow_up = service
+    let _follow_up = service.stewardship()
         .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id.clone(),
@@ -81,21 +81,21 @@ async fn terminal_task_auto_links_task_and_experience_to_active_goal() -> anyhow
         })
         .await?;
 
-    let task = service
+    let task = service.session()
         .submit_prompt(session.session_id.clone(), "hello goal memory".to_owned())
         .await?;
 
-    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    let links = service.stewardship().list_goal_memory_links(&goal.goal_id, 20).await?;
     assert!(links
         .iter()
         .any(|link| link.kind == "TASK" && link.source_id == task.task_id));
     assert!(links.iter().any(|link| link.kind == "EXPERIENCE_RECORD"));
 
     let before = links.len();
-    service
+    service.session()
         .inspect_session(session.session_id.clone(), 0, 16)
         .await?;
-    let after = service
+    let after = service.stewardship()
         .list_goal_memory_links(&goal.goal_id, 20)
         .await?
         .len();
@@ -106,17 +106,17 @@ async fn terminal_task_auto_links_task_and_experience_to_active_goal() -> anyhow
 #[tokio::test]
 async fn profile_fact_update_auto_links_to_active_goal() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let session = service.start_session().await?;
-    let goal = service
+    let session = service.session().start_session().await?;
+    let goal = service.stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Profile evidence".to_owned(),
             success_criteria: "Profile fact is linked.".to_owned(),
             stewardship_scope: "profile evidence".to_owned(),
         })
         .await?;
-    service
+    service.stewardship()
         .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id.clone(),
@@ -124,14 +124,14 @@ async fn profile_fact_update_auto_links_to_active_goal() -> Result<()> {
         })
         .await?;
 
-    service
+    service.session()
         .submit_prompt(
             session.session_id,
             "Please make concise plans for this workspace.".to_owned(),
         )
         .await?;
 
-    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    let links = service.stewardship().list_goal_memory_links(&goal.goal_id, 20).await?;
     assert!(links.iter().any(|link| {
         link.kind == "PROFILE_FACT" && link.source_description.contains("Profile fact")
     }));
@@ -141,53 +141,53 @@ async fn profile_fact_update_auto_links_to_active_goal() -> Result<()> {
 #[tokio::test]
 async fn active_skill_context_auto_links_to_active_goal() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let session = service.start_session().await?;
-    service
+    let session = service.session().start_session().await?;
+    service.session()
         .submit_prompt(
             session.session_id.clone(),
             "Create a concise implementation plan for cargo test validation".to_owned(),
         )
         .await?;
-    service
+    service.session()
         .submit_prompt(
             session.session_id.clone(),
             "Create a concise implementation plan for workspace validation".to_owned(),
         )
         .await?;
-    let mut candidates = service
+    let mut candidates = service.learning()
         .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
         .await?;
-    let accepted = service
+    let accepted = service.learning()
         .accept_skill_candidate(
             candidates.remove(0).skill_candidate_id,
             "accepted for lifecycle import".to_owned(),
         )
         .await?
         .expect("accepted");
-    let imported = service
+    let imported = service.learning()
         .import_skill_candidate(
             accepted.skill_candidate_id,
             "import accepted candidate".to_owned(),
         )
         .await?
         .expect("imported");
-    service
+    service.learning()
         .activate_skill_version(
             imported.skill_registry_entry_id.clone(),
             imported.versions[0].skill_version_id.clone(),
         )
         .await?
         .expect("activated");
-    let goal = service
+    let goal = service.stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Skill evidence".to_owned(),
             success_criteria: "Skill usage is linked.".to_owned(),
             stewardship_scope: "skill evidence".to_owned(),
         })
         .await?;
-    service
+    service.stewardship()
         .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id.clone(),
@@ -195,11 +195,11 @@ async fn active_skill_context_auto_links_to_active_goal() -> Result<()> {
         })
         .await?;
 
-    service
+    service.session()
         .submit_prompt(session.session_id, "hello lifecycle".to_owned())
         .await?;
 
-    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    let links = service.stewardship().list_goal_memory_links(&goal.goal_id, 20).await?;
     assert!(links.iter().any(|link| {
         link.kind == "SKILL_VERSION"
             && link.source_id == imported.versions[0].skill_version_id
@@ -211,37 +211,37 @@ async fn active_skill_context_auto_links_to_active_goal() -> Result<()> {
 #[tokio::test]
 async fn follow_up_lifecycle_auto_links_to_goal_memory() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service
+    service.autonomy()
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
-    let session = service.start_session().await?;
-    let goal = service
+    let session = service.session().start_session().await?;
+    let goal = service.stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Follow-up evidence".to_owned(),
             success_criteria: "Follow-up and draft are linked.".to_owned(),
             stewardship_scope: "follow-up".to_owned(),
         })
         .await?;
-    let follow_up = service
+    let follow_up = service.stewardship()
         .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id,
             action_summary: "Draft a reply".to_owned(),
         })
         .await?;
-    service
+    service.stewardship()
         .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
         .await?;
-    let draft = service
+    let draft = service.stewardship()
         .draft_resume_follow_up(DraftFollowUpResumeRequest {
             follow_up_task_id: follow_up.follow_up_task_id.clone(),
             operator_reason: "draft evidence".to_owned(),
         })
         .await?;
 
-    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    let links = service.stewardship().list_goal_memory_links(&goal.goal_id, 20).await?;
     assert!(links.iter().any(|link| link.kind == "FOLLOW_UP_TASK"));
     assert!(links
         .iter()
@@ -252,28 +252,28 @@ async fn follow_up_lifecycle_auto_links_to_goal_memory() -> Result<()> {
 #[tokio::test]
 async fn channel_prompt_evidence_auto_links_to_goal_memory() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
-    service
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service.channel()
         .enable_channel_by_adapter_id("email.default")
         .await?;
-    let session = service.start_session().await?;
-    let goal = service
+    let session = service.session().start_session().await?;
+    let goal = service.stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Channel evidence".to_owned(),
             success_criteria: "Channel prompt evidence is linked.".to_owned(),
             stewardship_scope: "channel evidence".to_owned(),
         })
         .await?;
-    service
+    service.stewardship()
         .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id.clone(),
             action_summary: "Use channel evidence".to_owned(),
         })
         .await?;
-    service
+    service.channel()
         .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "pilot@example.com".to_owned(),
@@ -285,7 +285,7 @@ async fn channel_prompt_evidence_auto_links_to_goal_memory() -> Result<()> {
         })
         .await?;
 
-    service
+    service.channel()
         .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "m4-channel-evidence-msg".to_owned(),
@@ -299,7 +299,7 @@ async fn channel_prompt_evidence_auto_links_to_goal_memory() -> Result<()> {
         })
         .await?;
 
-    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    let links = service.stewardship().list_goal_memory_links(&goal.goal_id, 20).await?;
     assert!(links.iter().any(|link| {
         link.kind == "CHANNEL_EVIDENCE"
             && link.source_description.contains("email.default")
@@ -311,36 +311,36 @@ async fn channel_prompt_evidence_auto_links_to_goal_memory() -> Result<()> {
 #[tokio::test]
 async fn learning_intent_route_auto_links_to_active_goal_memory() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let session = service.start_session().await?;
-    let goal = service
+    let session = service.session().start_session().await?;
+    let goal = service.stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Learning intent evidence".to_owned(),
             success_criteria: "Learning intent routes are linked.".to_owned(),
             stewardship_scope: "learning intent evidence".to_owned(),
         })
         .await?;
-    service
+    service.stewardship()
         .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id.clone(),
             action_summary: "Keep this goal active".to_owned(),
         })
         .await?;
-    service
+    service.session()
         .submit_prompt(
             session.session_id,
             "remember that I prefer concise implementation plans".to_owned(),
         )
         .await?;
-    let intent = service
+    let intent = service.learning()
         .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
         .await?
         .into_iter()
         .find(|intent| intent.source_goal_id.as_deref() == Some(goal.goal_id.as_str()))
         .expect("goal-sourced intent");
-    let approved = service
+    let approved = service.learning()
         .review_learning_intent(
             intent.learning_intent_id,
             "APPROVED".to_owned(),
@@ -349,7 +349,7 @@ async fn learning_intent_route_auto_links_to_active_goal_memory() -> Result<()> 
         )
         .await?
         .expect("approved");
-    service
+    service.learning()
         .route_learning_intent(
             approved.learning_intent_id.clone(),
             "operator".to_owned(),
@@ -357,7 +357,7 @@ async fn learning_intent_route_auto_links_to_active_goal_memory() -> Result<()> 
         )
         .await?;
 
-    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    let links = service.stewardship().list_goal_memory_links(&goal.goal_id, 20).await?;
     assert!(links.iter().any(|link| {
         link.kind == "LEARNING_INTENT" && link.source_id == approved.learning_intent_id
     }));
@@ -367,17 +367,17 @@ async fn learning_intent_route_auto_links_to_active_goal_memory() -> Result<()> 
 #[tokio::test]
 async fn goal_memory_link_can_reference_memory_evidence_chunk() -> Result<()> {
     let app = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = app.start_session().await?;
-    let goal = app
+    let started = app.session().start_session().await?;
+    let goal = app.stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Evidence goal".to_owned(),
             success_criteria: "Evidence chunks can be linked.".to_owned(),
             stewardship_scope: "memory evidence".to_owned(),
         })
         .await?;
-    let chunk = app
+    let chunk = app.memory()
         .ingest_memory_evidence_for_test(
             started.session_id.clone(),
             Some(goal.goal_id.clone()),
@@ -385,13 +385,13 @@ async fn goal_memory_link_can_reference_memory_evidence_chunk() -> Result<()> {
         )
         .await?;
 
-    let link = app
+    let link = app.stewardship()
         .link_memory_evidence_chunk_to_goal_memory(&goal.goal_id, &chunk.chunk_id)
         .await?;
     assert_eq!(link.kind, "MEMORY_EVIDENCE_CHUNK");
     assert_eq!(link.source_id, chunk.chunk_id);
 
-    let links = app.list_goal_memory_links(&goal.goal_id, 20).await?;
+    let links = app.stewardship().list_goal_memory_links(&goal.goal_id, 20).await?;
     assert!(links
         .iter()
         .any(|link| link.kind == "MEMORY_EVIDENCE_CHUNK"));
@@ -403,19 +403,19 @@ async fn scheduled_automation_run_creates_goal_memory_link_evidence() -> Result<
     let db_url = temp_sqlite_database_url("scheduled-automation-link");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
-        .build_compat()
+        .build_app()
         .await?;
-    service
+    service.autonomy()
         .set_workspace_autonomy_level("default", "OBSERVE_ONLY")
         .await?;
-    let goal = service
+    let goal = service.stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Scheduled automation evidence".to_owned(),
             success_criteria: "Scheduled automation runs are linked.".to_owned(),
             stewardship_scope: "scheduled automation".to_owned(),
         })
         .await?;
-    let intent = service
+    let intent = service.stewardship()
         .create_schedule_intent(CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
@@ -425,22 +425,22 @@ async fn scheduled_automation_run_creates_goal_memory_link_evidence() -> Result<
             required_autonomy_level: "OBSERVE_ONLY".to_owned(),
         })
         .await?;
-    service
+    service.stewardship()
         .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
         .await?
         .expect("approved");
-    let activated = service
+    let activated = service.stewardship()
         .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
             schedule_intent_id: intent.schedule_intent_id,
             operator_note: "activate scheduled automation".to_owned(),
         })
         .await?;
     let due = force_recurring_trigger_due(&db_url, &activated.watch_trigger_id).await?;
-    service
+    service.stewardship()
         .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
 
-    service
+    service.stewardship()
         .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),
@@ -448,7 +448,7 @@ async fn scheduled_automation_run_creates_goal_memory_link_evidence() -> Result<
         })
         .await?;
 
-    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    let links = service.stewardship().list_goal_memory_links(&goal.goal_id, 20).await?;
     assert!(links.iter().any(|link| {
         link.kind == "SCHEDULED_AUTOMATION_RUN"
             && link.source_description.contains("Scheduled automation run")

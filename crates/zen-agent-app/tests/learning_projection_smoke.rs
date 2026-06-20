@@ -3,10 +3,10 @@ use anyhow::Result;
 #[tokio::test]
 async fn terminal_success_creates_extracted_experience_record() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let submitted = service
+    let started = service.session().start_session().await?;
+    let submitted = service.session()
         .submit_prompt(started.session_id.clone(), "hello learning".to_owned())
         .await?;
 
@@ -34,10 +34,10 @@ async fn terminal_success_creates_extracted_experience_record() -> Result<()> {
 async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_runtime_failure(
 ) -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let err = service
+    let started = service.session().start_session().await?;
+    let err = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "please call a failing tool".to_owned(),
@@ -46,7 +46,7 @@ async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_r
         .expect_err("tool failure should still be returned to caller");
     assert!(err.to_string().contains("missing field"));
 
-    let session = service
+    let session = service.session()
         .get_session(started.session_id.clone())
         .await?
         .expect("session");
@@ -69,7 +69,7 @@ async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_r
         .iter()
         .any(|signal| signal == "tool_failed"));
 
-    let diagnostics = service.inspect_session(started.session_id, 0, 16).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 16).await?;
     assert_eq!(diagnostics.latest_tool_outcome.as_deref(), Some("FAILED"));
     Ok(())
 }
@@ -77,10 +77,10 @@ async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_r
 #[tokio::test]
 async fn repeated_inspection_does_not_duplicate_experience_record_for_task() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let submitted = service
+    let started = service.session().start_session().await?;
+    let submitted = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "hello idempotent learning".to_owned(),
@@ -91,7 +91,7 @@ async fn repeated_inspection_does_not_duplicate_experience_record_for_task() -> 
         .learning()
         .get_experience_record_for_task(submitted.task_id.clone())
         .await?;
-    service
+    service.session()
         .inspect_session(started.session_id.clone(), 0, 16)
         .await?;
     let second = service
@@ -111,10 +111,10 @@ async fn repeated_inspection_does_not_duplicate_experience_record_for_task() -> 
 #[tokio::test]
 async fn canceled_task_creates_abandoned_experience_record() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
-    let waiting = service
+    let started = service.session().start_session().await?;
+    let waiting = service.session()
         .submit_prompt(
             started.session_id.clone(),
             "approval:deploy prod".to_owned(),
@@ -146,11 +146,11 @@ async fn canceled_task_creates_abandoned_experience_record() -> Result<()> {
 #[tokio::test]
 async fn terminal_task_creates_learning_intent_from_self_improvement_proposal() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    service
+    service.session()
         .submit_prompt(
             started.session_id.clone(),
             "remember that I prefer concise implementation plans".to_owned(),
@@ -175,10 +175,10 @@ async fn terminal_task_creates_learning_intent_from_self_improvement_proposal() 
 #[tokio::test]
 async fn operator_can_approve_pending_learning_intent() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
-    service
+    let started = service.session().start_session().await?;
+    service.session()
         .submit_prompt(
             started.session_id,
             "remember that I prefer concise implementation plans".to_owned(),
@@ -210,10 +210,10 @@ async fn operator_can_approve_pending_learning_intent() -> Result<()> {
 #[tokio::test]
 async fn operator_can_reject_learning_intent_without_routing() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
-    service
+    let started = service.session().start_session().await?;
+    service.session()
         .submit_prompt(
             started.session_id,
             "remember that I prefer concise implementation plans".to_owned(),
@@ -246,10 +246,10 @@ async fn operator_can_reject_learning_intent_without_routing() -> Result<()> {
 #[tokio::test]
 async fn high_risk_learning_intent_cannot_route_without_review() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
-    service
+    let started = service.session().start_session().await?;
+    service.session()
         .submit_prompt(
             started.session_id,
             "propose high risk learning intent".to_owned(),
@@ -282,10 +282,10 @@ async fn high_risk_learning_intent_cannot_route_without_review() -> Result<()> {
 async fn approved_skill_candidate_learning_intent_route_redacts_secret_like_values_before_write(
 ) -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
+        .build_memory_aware()
         .await?;
-    let started = service.start_session().await?;
-    service
+    let started = service.session().start_session().await?;
+    service.session()
         .submit_prompt(
             started.session_id,
             "propose skill candidate learning intent".to_owned(),

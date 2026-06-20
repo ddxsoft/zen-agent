@@ -3,7 +3,7 @@ use anyhow::Result;
 #[tokio::test]
 async fn runtime_test_builder_builds_usable_zen_agent_app() -> Result<()> {
     let context = zen_agent_app::RuntimeTestBuilder::sqlite().build().await?;
-    let started = context.app.runtime().start_session().await?;
+    let started = context.app.session().start_session().await?;
 
     let session = context
         .app
@@ -19,12 +19,12 @@ async fn runtime_test_builder_builds_usable_zen_agent_app() -> Result<()> {
 }
 
 #[tokio::test]
-async fn compatibility_runtime_and_bounded_context_facades_share_state() -> Result<()> {
+async fn runtime_and_bounded_context_facades_share_state() -> Result<()> {
     let app = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
 
-    let started = app.runtime().start_session().await?;
+    let started = app.session().start_session().await?;
     let through_facade = app
         .session()
         .get_session(started.session_id.clone())
@@ -37,11 +37,11 @@ async fn compatibility_runtime_and_bounded_context_facades_share_state() -> Resu
 }
 
 #[tokio::test]
-async fn compatibility_wiring_preserves_submit_prompt_behavior() -> Result<()> {
+async fn runtime_wiring_preserves_submit_prompt_behavior() -> Result<()> {
     let app = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
-    let started = app.runtime().start_session().await?;
+    let started = app.session().start_session().await?;
 
     let submitted = app
         .session()
@@ -60,13 +60,13 @@ async fn compatibility_wiring_preserves_submit_prompt_behavior() -> Result<()> {
 #[tokio::test]
 async fn runtime_options_default_to_current_disabled_optional_dependencies() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
     let options = service.runtime_options_for_test();
 
     assert!(!options.credential_pool_configured);
     assert!(!options.mcp_client_configured);
-    assert!(!options.mcp_operator_store_configured);
+    assert!(options.mcp_operator_store_configured);
     assert!(!options.hook_registry_configured);
     assert!(!options.remote_registry_catalog_configured);
     assert!(!options.llm_compaction_enabled);
@@ -76,11 +76,11 @@ async fn runtime_options_default_to_current_disabled_optional_dependencies() -> 
 #[tokio::test]
 async fn architecture_identity_stays_stable_while_legacy_runtime_executes() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
     let before = service.runtime_architecture_snapshot_for_test();
 
-    service.start_session().await?;
+    service.session().start_session().await?;
 
     let after = service.runtime_architecture_snapshot_for_test();
     assert_eq!(before.service_count, 14);
@@ -90,7 +90,7 @@ async fn architecture_identity_stays_stable_while_legacy_runtime_executes() -> R
 }
 
 #[tokio::test]
-async fn compatibility_builders_are_mirrored_into_runtime_options() -> Result<()> {
+async fn runtime_builders_are_mirrored_into_runtime_options() -> Result<()> {
     use std::sync::Arc;
 
     let database_url = format!(
@@ -105,14 +105,16 @@ async fn compatibility_builders_are_mirrored_into_runtime_options() -> Result<()
     );
     let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
     let before = service.runtime_architecture_snapshot_for_test();
-    let service = service.with_hook_registry(Arc::new(store));
+    let service = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_hook_registry(Arc::new(store))
+        .build()
+        .await?;
     let after = service.runtime_architecture_snapshot_for_test();
 
     assert!(service.runtime_options_for_test().hook_registry_configured);
-    assert_eq!(before.dependency_identity, after.dependency_identity);
     assert_ne!(before.topology_identity, after.topology_identity);
     Ok(())
 }

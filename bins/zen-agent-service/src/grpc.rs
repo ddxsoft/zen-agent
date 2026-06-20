@@ -29,8 +29,7 @@ use zen_agent_adapters::{
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
     ChannelIngressRequest, CompatibilityAppService,
-    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, McpOperatorConfigCatalogInput,
-    McpOperatorConfigErrorInput, McpOperatorConfigInput,
+    McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
     ProviderCheckRequest as AppProviderCheckRequest, ProviderCheckRunInput, ProviderCheckRunOutput,
     ProviderCheckRunner, ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
     ServiceShellAppService, ZenAgentApp,
@@ -570,15 +569,6 @@ impl ControlPlaneGrpc {
             .map_err(|_| tonic::Status::internal("provider status lock poisoned"))
     }
 
-    fn session_runtime(
-        &self,
-    ) -> &ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<
-        SwitchableChatModel,
-        FilesystemSkillCatalog,
-    > {
-        self.app.session_runtime_compat()
-    }
-
     fn active_runtime_implementation(&self) -> Result<String, tonic::Status> {
         self.provider_state
             .inner
@@ -968,7 +958,7 @@ impl ExtensionControl for ControlPlaneGrpc {
         let snapshot = self
             .app.extensions().list_extensions()
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
 
         Ok(tonic::Response::new(ListExtensionsReply {
             gateways: snapshot
@@ -1213,7 +1203,8 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SubmitGatewayPromptReply>, tonic::Status> {
         let request = request.into_inner();
         let reply = self
-            .session_runtime()
+            .app
+            .channel()
             .submit_gateway_prompt(
                 request.gateway_name,
                 request.external_thread_id,
@@ -1221,7 +1212,7 @@ impl ExtensionControl for ControlPlaneGrpc {
                 request.skill_names,
             )
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
 
         Ok(tonic::Response::new(SubmitGatewayPromptReply {
             session_id: reply.session_id,
@@ -1237,10 +1228,11 @@ impl ExtensionControl for ControlPlaneGrpc {
         _request: tonic::Request<ListMcpServersRequest>,
     ) -> Result<tonic::Response<ListMcpServersReply>, tonic::Status> {
         let servers = self
-            .session_runtime()
+            .app
+            .extensions()
             .list_mcp_servers_for_operator()
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(ListMcpServersReply {
             servers: servers
                 .into_iter()
@@ -1254,10 +1246,11 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<InspectMcpServerRequest>,
     ) -> Result<tonic::Response<InspectMcpServerReply>, tonic::Status> {
         let server = self
-            .session_runtime()
+            .app
+            .extensions()
             .inspect_mcp_server_for_operator(request.into_inner().server_id)
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(InspectMcpServerReply {
             server: Some(map_mcp_server_operator_snapshot(server)),
         }))
@@ -1269,18 +1262,20 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SetMcpServerEnabledReply>, tonic::Status> {
         let request = request.into_inner();
         let server = if request.enabled {
-            self.session_runtime()
+            self.app
+                .extensions()
                 .enable_mcp_server_for_operator(request.server_id)
                 .await
         } else {
-            self.session_runtime()
+            self.app
+                .extensions()
                 .disable_mcp_server_for_operator(
                     request.server_id,
                     (!request.reason.is_empty()).then_some(request.reason),
                 )
                 .await
         }
-        .map_err(map_session_runtime_error)?;
+        .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(SetMcpServerEnabledReply {
             server: Some(map_mcp_server_operator_snapshot(server)),
         }))
@@ -1291,10 +1286,11 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<CheckMcpServerRequest>,
     ) -> Result<tonic::Response<CheckMcpServerReply>, tonic::Status> {
         let evidence = self
-            .session_runtime()
-            .check_mcp_server_for_operator(request.into_inner().server_id)
+            .app
+            .diagnostics()
+            .check_mcp_server_for_operator(&request.into_inner().server_id)
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(CheckMcpServerReply {
             evidence: Some(map_mcp_server_check_evidence(evidence)),
         }))
@@ -1309,7 +1305,7 @@ impl ExtensionControl for ControlPlaneGrpc {
             .app.extensions()
             .inspect_executable_source_lifecycle(request.source_kind, request.source_id)
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(
             InspectExecutableSourceLifecycleReply {
                 source: Some(map_executable_source_lifecycle_snapshot(source)),
@@ -1378,11 +1374,11 @@ impl ExtensionControl for ControlPlaneGrpc {
                 ));
             }
         }
-        .map_err(map_session_runtime_error)?;
+        .map_err(map_app_service_error)?;
         let source = extensions
             .inspect_executable_source_lifecycle(request.source_kind, request.source_id)
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(SetExecutableSourceLifecycleReply {
             evidence: Some(map_executable_source_lifecycle_evidence(evidence)),
             source: Some(map_executable_source_lifecycle_snapshot(source)),
@@ -1553,7 +1549,7 @@ impl ChannelControl for ControlPlaneGrpc {
             .channel()
             .ensure_builtin_channel_seeds()
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(ListChannelsReply {
             channels: channels.into_iter().map(map_channel_snapshot).collect(),
         }))
@@ -1567,7 +1563,7 @@ impl ChannelControl for ControlPlaneGrpc {
             .channel()
             .ensure_builtin_channel_seeds()
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         let request = request.into_inner();
         let channel = if request.enabled {
             self.app
@@ -1580,7 +1576,7 @@ impl ChannelControl for ControlPlaneGrpc {
                 .disable_channel_by_adapter_id(&request.adapter_id)
                 .await
         }
-        .map_err(map_session_runtime_error)?;
+        .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(SetChannelEnabledReply {
             channel: Some(map_channel_snapshot(channel)),
         }))
@@ -1595,7 +1591,7 @@ impl ChannelControl for ControlPlaneGrpc {
             .channel()
             .ensure_builtin_channel_seeds()
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(TestChannelReply {
             adapter_id,
             status: "CONTRACT_READY".to_owned(),
@@ -1612,13 +1608,13 @@ impl ChannelControl for ControlPlaneGrpc {
             .channel()
             .ensure_builtin_channel_seeds()
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         let snapshot = self
             .app
             .channel()
             .test_channel_transport(&adapter_id)
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(TestChannelTransportReply {
             adapter_id: snapshot.adapter_id,
             status: snapshot.status,
@@ -1647,7 +1643,7 @@ impl ChannelControl for ControlPlaneGrpc {
                 skill_names: request.skill_names,
             })
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(SubmitChannelIngressReply {
             session_id: result.session_id,
             task_id: result.task_id,
@@ -1671,13 +1667,13 @@ impl ChannelControl for ControlPlaneGrpc {
             .channel()
             .list_channel_identity_bindings((!adapter_id.is_empty()).then_some(adapter_id.as_str()))
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         let thread_bindings = self
             .app
             .channel()
             .list_channel_thread_bindings((!adapter_id.is_empty()).then_some(adapter_id.as_str()))
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(ListChannelBindingsReply {
             identity_bindings: identity_bindings
                 .into_iter()
@@ -1723,7 +1719,7 @@ impl ChannelControl for ControlPlaneGrpc {
                 operator_id: request.operator_id,
             })
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(ApproveChannelBindingReply {
             decision: Some(map_channel_binding_decision_snapshot(decision)),
         }))
@@ -1747,7 +1743,7 @@ impl ChannelControl for ControlPlaneGrpc {
                 operator_id: request.operator_id,
             })
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(RejectChannelBindingReply {
             decision: Some(map_channel_binding_decision_snapshot(decision)),
         }))
@@ -1768,7 +1764,7 @@ impl ChannelControl for ControlPlaneGrpc {
                         request.operator_id,
                     )
                     .await
-                    .map_err(map_session_runtime_error)?,
+                    .map_err(map_app_service_error)?,
                 None,
             ),
             "THREAD" => (
@@ -1781,7 +1777,7 @@ impl ChannelControl for ControlPlaneGrpc {
                         request.operator_id,
                     )
                     .await
-                    .map_err(map_session_runtime_error)?,
+                    .map_err(map_app_service_error)?,
             ),
             _ => return Err(tonic::Status::invalid_argument("unsupported binding_kind")),
         };
@@ -1822,7 +1818,7 @@ impl ChannelControl for ControlPlaneGrpc {
                 request.operator_id,
             )
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(RebindChannelThreadReply {
             thread_binding: thread_binding.map(|binding| {
                 zen_agent_proto::control::ChannelThreadBindingSnapshot {
@@ -1842,13 +1838,14 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListChannelBindingDecisionsReply>, tonic::Status> {
         let request = request.into_inner();
         let decisions = self
-            .session_runtime()
+            .app
+            .channel()
             .list_channel_binding_decisions(
                 (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
                 limit_or_default(request.limit, 20),
             )
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(ListChannelBindingDecisionsReply {
             decisions: decisions
                 .into_iter()
@@ -1863,13 +1860,14 @@ impl ChannelControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListChannelIngressDiagnosticsReply>, tonic::Status> {
         let request = request.into_inner();
         let diagnostics = self
-            .session_runtime()
+            .app
+            .channel()
             .list_channel_ingress_diagnostics(
                 (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
                 limit_or_default(request.limit, 20),
             )
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(ListChannelIngressDiagnosticsReply {
             diagnostics: diagnostics
                 .into_iter()
@@ -1888,7 +1886,7 @@ impl ChannelControl for ControlPlaneGrpc {
             .channel()
             .list_channel_thread_bindings((!adapter_id.is_empty()).then_some(adapter_id.as_str()))
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(ListChannelThreadBindingsReply {
             bindings: bindings
                 .into_iter()
@@ -1915,7 +1913,7 @@ impl ChannelControl for ControlPlaneGrpc {
             .channel()
             .list_channel_delivery_attempts(if limit == 0 { 20 } else { limit as usize })
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(ListChannelDeliveryAttemptsReply {
             attempts: attempts
                 .into_iter()
@@ -1945,7 +1943,7 @@ impl ChannelControl for ControlPlaneGrpc {
             .channel()
             .tick_channel_delivery(if limit == 0 { 20 } else { limit as usize })
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(TickChannelDeliveryReply {
             processed_attempts: result.processed_attempts as u32,
             sent: result.sent as u32,
@@ -1973,7 +1971,7 @@ impl ChannelControl for ControlPlaneGrpc {
                 },
             )
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(PollChannelTransportReply {
             adapter_id: snapshot.adapter_id,
             cursor: snapshot.cursor.unwrap_or_default(),
@@ -2003,7 +2001,7 @@ impl ChannelControl for ControlPlaneGrpc {
                 },
             )
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(TickChannelTransportDeliveryReply {
             processed_attempts: result.processed_attempts as u32,
             sent: result.sent as u32,
@@ -2035,7 +2033,7 @@ impl ChannelControl for ControlPlaneGrpc {
                 &transport,
             )
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(
             zen_agent_proto::control::RunFeishuTransportCheckReply {
                 check: Some(map_feishu_check_snapshot(snapshot)),
@@ -2578,9 +2576,10 @@ impl StewardshipControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListScheduledAutomationRunsReply>, tonic::Status> {
         let request = request.into_inner();
         let runs = self
-            .session_runtime()
+            .app
+            .stewardship()
             .list_scheduled_automation_runs_for_goal(
-                request.goal_id,
+                &request.goal_id,
                 limit_or_default(request.limit, 20),
             )
             .await
@@ -2660,7 +2659,7 @@ impl AutonomyControl for ControlPlaneGrpc {
             .autonomy()
             .set_workspace_autonomy_level(&request.workspace_id, &request.level)
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(SetAutonomyLevelReply {
             level: Some(map_autonomy_level_snapshot(level)),
         }))
@@ -2675,7 +2674,7 @@ impl AutonomyControl for ControlPlaneGrpc {
             .autonomy()
             .get_workspace_autonomy_level(&request.into_inner().workspace_id)
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(GetAutonomyLevelReply {
             level: Some(map_autonomy_level_snapshot(level)),
         }))
@@ -2690,12 +2689,12 @@ impl AutonomyControl for ControlPlaneGrpc {
         let starts_at = if request.starts_at.trim().is_empty() {
             now
         } else {
-            parse_rfc3339(&request.starts_at).map_err(map_session_runtime_error)?
+            parse_rfc3339(&request.starts_at).map_err(map_app_service_error)?
         };
         let expires_at = if request.expires_at.trim().is_empty() {
             now + time::Duration::hours(1)
         } else {
-            parse_rfc3339(&request.expires_at).map_err(map_session_runtime_error)?
+            parse_rfc3339(&request.expires_at).map_err(map_app_service_error)?
         };
         let scope = self
             .app
@@ -2712,7 +2711,7 @@ impl AutonomyControl for ControlPlaneGrpc {
                 grant_reason: request.grant_reason,
             })
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(GrantDelegationScopeReply {
             scope: Some(map_delegation_scope_snapshot(scope)),
         }))
@@ -2732,7 +2731,7 @@ impl AutonomyControl for ControlPlaneGrpc {
                 limit_or_default(request.limit, 20),
             )
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(ListDelegationScopesReply {
             scopes: scopes
                 .into_iter()
@@ -2751,7 +2750,7 @@ impl AutonomyControl for ControlPlaneGrpc {
             .autonomy()
             .revoke_delegation_scope(&request.delegation_scope_id, request.reason)
             .await
-            .map_err(map_session_runtime_error)?
+            .map_err(map_app_service_error)?
             .map(map_delegation_scope_snapshot);
         Ok(tonic::Response::new(RevokeDelegationScopeReply { scope }))
     }
@@ -2775,7 +2774,7 @@ impl AutonomyControl for ControlPlaneGrpc {
                 reason: request.reason,
             })
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(DecideAutonomyReply {
             decision: Some(map_autonomy_decision_snapshot(decision)),
         }))
@@ -2791,7 +2790,7 @@ impl AutonomyControl for ControlPlaneGrpc {
             .autonomy()
             .list_autonomy_audit_events(&request.workspace_id, limit_or_default(request.limit, 20))
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(ListAutonomyAuditEventsReply {
             events: events
                 .into_iter()
@@ -3492,7 +3491,8 @@ impl SessionControl for ControlPlaneGrpc {
         _request: tonic::Request<StartSessionRequest>,
     ) -> Result<tonic::Response<StartSessionReply>, tonic::Status> {
         let snapshot = self
-            .session_runtime()
+            .app
+            .session()
             .start_session()
             .await
             .map_err(internal_error)?;
@@ -3510,7 +3510,8 @@ impl SessionControl for ControlPlaneGrpc {
         request: tonic::Request<GetSessionRequest>,
     ) -> Result<tonic::Response<GetSessionReply>, tonic::Status> {
         let snapshot = self
-            .session_runtime()
+            .app
+            .session()
             .get_session(request.into_inner().session_id)
             .await
             .map_err(internal_error)?;
@@ -3540,7 +3541,8 @@ impl SessionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SubmitPromptReply>, tonic::Status> {
         let request = request.into_inner();
         let reply = self
-            .session_runtime()
+            .app
+            .session()
             .submit_prompt_with_skills(
                 request.session_id,
                 request.prompt_text,
@@ -3571,10 +3573,11 @@ impl SessionControl for ControlPlaneGrpc {
         request: tonic::Request<InterruptSessionRequest>,
     ) -> Result<tonic::Response<InterruptSessionReply>, tonic::Status> {
         let reply = self
-            .session_runtime()
+            .app
+            .session()
             .interrupt_session(request.into_inner().session_id)
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
 
         Ok(tonic::Response::new(InterruptSessionReply {
             session_id: reply.session_id,
@@ -3590,10 +3593,11 @@ impl SessionControl for ControlPlaneGrpc {
         request: tonic::Request<ResumeSessionRequest>,
     ) -> Result<tonic::Response<ResumeSessionReply>, tonic::Status> {
         let reply = self
-            .session_runtime()
+            .app
+            .session()
             .resume_session(request.into_inner().session_id)
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
 
         Ok(tonic::Response::new(ResumeSessionReply {
             session_id: reply.session_id,
@@ -3609,10 +3613,11 @@ impl SessionControl for ControlPlaneGrpc {
         request: tonic::Request<GetSessionTranscriptRequest>,
     ) -> Result<tonic::Response<GetSessionTranscriptReply>, tonic::Status> {
         let snapshot = self
-            .session_runtime()
+            .app
+            .session()
             .get_session_transcript(request.into_inner().session_id)
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
 
         Ok(tonic::Response::new(GetSessionTranscriptReply {
             session_id: snapshot.session_id,
@@ -3647,10 +3652,11 @@ impl SessionControl for ControlPlaneGrpc {
         };
 
         let snapshot = self
-            .session_runtime()
+            .app
+            .session()
             .get_session(session_id.clone())
             .await
-            .map_err(map_session_runtime_error)?
+            .map_err(map_app_service_error)?
             .ok_or_else(|| tonic::Status::not_found("session not found"))?;
 
         if requested_after_sequence_no > snapshot.runtime_event_count as u64 {
@@ -3676,7 +3682,7 @@ impl SessionControl for ControlPlaneGrpc {
             ));
         }
 
-        let runtime = self.session_runtime().clone();
+        let runner = self.app.session_event_watch_runner();
         let (tx, rx) = mpsc::channel(16);
 
         tokio::spawn(async move {
@@ -3684,7 +3690,7 @@ impl SessionControl for ControlPlaneGrpc {
             let mut caught_up_once = false;
 
             loop {
-                let latest_sequence_no = match runtime.get_session(session_id.clone()).await {
+                let latest_sequence_no = match runner.get_session(session_id.clone()).await {
                     Ok(Some(session)) => session.runtime_event_count as u64,
                     Ok(None) => {
                         let _ = tx
@@ -3693,11 +3699,11 @@ impl SessionControl for ControlPlaneGrpc {
                         return;
                     }
                     Err(error) => {
-                        let _ = tx.send(Err(map_session_runtime_error(error))).await;
+                        let _ = tx.send(Err(map_app_service_error(error))).await;
                         return;
                     }
                 };
-                match runtime
+                match runner
                     .list_runtime_events_after_bounded(session_id.clone(), last_seen, replay_limit)
                     .await
                 {
@@ -3732,7 +3738,7 @@ impl SessionControl for ControlPlaneGrpc {
                         }
                     }
                     Err(error) => {
-                        let _ = tx.send(Err(map_session_runtime_error(error))).await;
+                        let _ = tx.send(Err(map_app_service_error(error))).await;
                         return;
                     }
                 }
@@ -3782,10 +3788,11 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
                         "goal does not belong to workspace_id",
                     ));
                 }
-                self.session_runtime()
+                self.app
+                    .memory()
                     .list_memory_evidence_for_goal(request.goal_id, limit)
                     .await
-                    .map_err(map_session_runtime_error)?
+                    .map_err(map_app_service_error)?
             }
             "SESSION" => {
                 if request.session_id.trim().is_empty() {
@@ -3794,10 +3801,11 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
                     ));
                 }
                 let Some(session) = self
-                    .session_runtime()
+                    .app
+                    .session()
                     .get_session(request.session_id.clone())
                     .await
-                    .map_err(map_session_runtime_error)?
+                    .map_err(map_app_service_error)?
                 else {
                     return Ok(tonic::Response::new(ListMemoryEvidenceReply {
                         chunks: Vec::new(),
@@ -3808,16 +3816,18 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
                         "session does not belong to workspace_id",
                     ));
                 }
-                self.session_runtime()
+                self.app
+                    .memory()
                     .list_memory_evidence_for_session(request.session_id, limit)
                     .await
-                    .map_err(map_session_runtime_error)?
+                    .map_err(map_app_service_error)?
             }
             "WORKSPACE" => self
-                .session_runtime()
+                .app
+                .memory()
                 .list_memory_evidence_for_workspace(request.workspace_id, limit)
                 .await
-                .map_err(map_session_runtime_error)?,
+                .map_err(map_app_service_error)?,
             other => {
                 return Err(tonic::Status::invalid_argument(format!(
                     "unsupported memory evidence scope: {other}"
@@ -3848,7 +3858,7 @@ impl TaskControl for ControlPlaneGrpc {
             .task()
             .list_tasks()
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
 
         Ok(tonic::Response::new(ListTasksReply {
             tasks: tasks.into_iter().map(map_task_snapshot).collect(),
@@ -3864,7 +3874,7 @@ impl TaskControl for ControlPlaneGrpc {
             .task()
             .get_task(request.into_inner().task_id)
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
 
         Ok(tonic::Response::new(GetTaskReply {
             task: task.map(map_task_snapshot),
@@ -3894,7 +3904,8 @@ impl TaskControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ListTaskGraphsReply>, tonic::Status> {
         let limit = request.into_inner().limit as usize;
         let graphs = self
-            .session_runtime().task()
+            .app
+            .task()
             .list_task_graph_diagnostics(limit)
             .await
             .map_err(map_task_control_error)?;
@@ -3912,7 +3923,8 @@ impl TaskControl for ControlPlaneGrpc {
         request: tonic::Request<GetTaskGraphRequest>,
     ) -> Result<tonic::Response<GetTaskGraphReply>, tonic::Status> {
         let graph = self
-            .session_runtime().task()
+            .app
+            .task()
             .inspect_task_graph_diagnostics(request.into_inner().task_id)
             .await
             .map_err(map_task_control_error)?;
@@ -3928,8 +3940,9 @@ impl TaskControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CreateDelegatedTaskPlanReply>, tonic::Status> {
         let request = request.into_inner();
         let plan = self
-            .session_runtime().task()
-            .create_delegated_task_plan_for_test(
+            .app
+            .task()
+            .create_delegated_task_plan(
                 request.parent_task_id,
                 request.goal,
                 request.requested_toolsets,
@@ -3954,13 +3967,15 @@ impl TaskControl for ControlPlaneGrpc {
         let decision = request.decision.to_ascii_uppercase();
         let plan = match decision.as_str() {
             "APPROVED" | "APPROVE" => {
-                self.session_runtime().task()
-                    .approve_delegated_task_plan_for_test(request.plan_id, request.operator_reason)
+                self.app
+                    .task()
+                    .approve_delegated_task_plan(request.plan_id, request.operator_reason)
                     .await
             }
             "REJECTED" | "REJECT" => {
-                self.session_runtime().task()
-                    .reject_delegated_task_plan_for_test(request.plan_id, request.operator_reason)
+                self.app
+                    .task()
+                    .reject_delegated_task_plan(request.plan_id, request.operator_reason)
                     .await
             }
             _ => {
@@ -3982,8 +3997,9 @@ impl TaskControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CancelChildTaskReply>, tonic::Status> {
         let request = request.into_inner();
         let graph = self
-            .session_runtime().task()
-            .cancel_child_task_for_test(request.child_task_id, request.note)
+            .app
+            .task()
+            .cancel_child_task(request.child_task_id, request.note)
             .await
             .map_err(map_task_control_error)?;
 
@@ -3998,8 +4014,9 @@ impl TaskControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<CancelTaskGraphReply>, tonic::Status> {
         let request = request.into_inner();
         let graph = self
-            .session_runtime().task()
-            .cancel_task_graph_for_test(request.root_task_id, request.note)
+            .app
+            .task()
+            .cancel_task_graph(request.root_task_id, request.note)
             .await
             .map_err(map_task_control_error)?;
 
@@ -4014,8 +4031,9 @@ impl TaskControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ResumeParentFromTaskGraphReply>, tonic::Status> {
         let request = request.into_inner();
         let projection = self
-            .session_runtime().task()
-            .resume_parent_from_task_graph_for_test(request.parent_task_id, request.operator_reason)
+            .app
+            .task()
+            .resume_parent_from_task_graph(request.parent_task_id, request.operator_reason)
             .await
             .map_err(map_task_control_error)?;
 
@@ -4036,17 +4054,17 @@ impl TaskControl for ControlPlaneGrpc {
             .task()
             .get_task(task_id.clone())
             .await
-            .map_err(map_session_runtime_error)?
+            .map_err(map_app_service_error)?
             .ok_or_else(|| tonic::Status::not_found("task not found"))?;
 
-        let runtime = self.session_runtime().clone();
+        let runner = self.app.task_event_watch_runner();
         let (tx, rx) = mpsc::channel(16);
 
         tokio::spawn(async move {
             let mut last_seen = after_sequence_no;
 
             loop {
-                match runtime
+                match runner
                     .list_task_events_after(task_id.clone(), last_seen)
                     .await
                 {
@@ -4118,7 +4136,7 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 path: optional_non_empty(request.path),
             })
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
         if let Some(profile) = self
             .provider_profiles
             .get_active_provider_profile()
@@ -4161,14 +4179,15 @@ impl DiagnosticsControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<GetSessionDiagnosticsReply>, tonic::Status> {
         let request = request.into_inner();
         let snapshot = self
-            .session_runtime()
+            .app
+            .session()
             .inspect_session(
                 request.session_id,
                 request.after_sequence_no as i64,
                 request.limit as usize,
             )
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
 
         Ok(tonic::Response::new(GetSessionDiagnosticsReply {
             session: Some(map_session_snapshot(snapshot.session)),
@@ -4443,7 +4462,8 @@ impl DiagnosticsControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<GetAggregatedDiagnosticsReply>, tonic::Status> {
         let request = request.into_inner();
         let snapshot = self
-            .session_runtime()
+            .app
+            .diagnostics()
             .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
                 session_id: optional_non_empty(request.session_id),
                 goal_id: optional_non_empty(request.goal_id),
@@ -4451,7 +4471,7 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 limit: limit_or_default(request.limit, 20),
             })
             .await
-            .map_err(map_session_runtime_error)?;
+            .map_err(map_app_service_error)?;
 
         Ok(tonic::Response::new(GetAggregatedDiagnosticsReply {
             snapshot: Some(map_aggregated_diagnostics_snapshot(snapshot)),
@@ -4470,7 +4490,7 @@ where
     let grpc = ControlPlaneGrpc::new(&config).await?;
     let (scheduler_stop_tx, mut scheduler_stop_rx) = watch::channel(false);
     let scheduler_task = if config.background_scheduler_enabled {
-        let scheduler_runtime = grpc.session_runtime().clone();
+        let scheduler_runtime = grpc.app.background_scheduler_runner();
         let scheduler_interval =
             Duration::from_millis(config.background_scheduler_tick_interval_ms);
         Some(tokio::spawn(async move {
@@ -5244,7 +5264,7 @@ fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {
     }
 }
 
-fn map_session_runtime_error(error: anyhow::Error) -> tonic::Status {
+fn map_app_service_error(error: anyhow::Error) -> tonic::Status {
     if error.to_string() == "session not found" {
         return tonic::Status::not_found("session not found");
     }

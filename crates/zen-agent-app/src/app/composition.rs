@@ -692,6 +692,18 @@ impl RuntimeArchitecture {
         self.services.session.as_ref()
     }
 
+    pub(crate) fn session_event_watch_runner(&self) -> crate::session::service::SessionEventWatchRunner {
+        crate::session::service::SessionEventWatchRunner::new(self.services.session.clone())
+    }
+
+    pub(crate) fn task_event_watch_runner(&self) -> crate::task::service::TaskEventWatchRunner {
+        crate::task::service::TaskEventWatchRunner::new(self.services.task.clone())
+    }
+
+    pub(crate) fn background_scheduler_runner(&self) -> crate::task::service::BackgroundSchedulerRunner {
+        crate::task::service::BackgroundSchedulerRunner::new(self.services.task.clone())
+    }
+
     pub(crate) fn stewardship_service(&self) -> &StewardshipService {
         self.services.stewardship.as_ref()
     }
