@@ -1,4 +1,4 @@
-// M4 compatibility facade support for SessionRuntimeAppService constructors.
+// Legacy compatibility facade support for SessionRuntimeAppService constructors.
 // Keep business behavior in RuntimeArchitecture or bounded services.
 
 pub(crate) use anyhow::{anyhow, Result};

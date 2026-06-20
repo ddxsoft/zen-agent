@@ -1,4 +1,4 @@
-// M4 compatibility facade: thin RuntimeArchitecture delegates for SessionRuntimeAppService.
+// Legacy compatibility facade: thin RuntimeArchitecture delegates for SessionRuntimeAppService.
 use super::*;
 
 #[rustfmt::skip]
