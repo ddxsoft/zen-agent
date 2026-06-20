@@ -1,11 +1,11 @@
-use zen_agent_app::{
-    build_sqlite_backed_app_service, CreateFollowUpRequest, CreateStewardshipGoalRequest,
-};
+use zen_agent_app::{CreateFollowUpRequest, CreateStewardshipGoalRequest};
 
 #[tokio::test]
 async fn stewardship_service_creates_lists_cancels_and_explains_goal_followups(
 ) -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let goal = service

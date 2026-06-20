@@ -1,8 +1,28 @@
 use anyhow::Result;
 
 #[tokio::test]
+async fn runtime_test_builder_builds_usable_zen_agent_app() -> Result<()> {
+    let context = zen_agent_app::RuntimeTestBuilder::sqlite().build().await?;
+    let started = context.app.runtime().start_session().await?;
+
+    let session = context
+        .app
+        .session()
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("test builder session should be visible through ZenAgentApp");
+
+    assert_eq!(session.session_id, started.session_id);
+    assert!(!context.database_url.is_empty());
+    assert!(context.workspace_root.exists());
+    Ok(())
+}
+
+#[tokio::test]
 async fn compatibility_runtime_and_bounded_context_facades_share_state() -> Result<()> {
-    let app = zen_agent_app::build_sqlite_zen_agent_app().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
 
     let started = app.runtime().start_session().await?;
     let through_facade = app
@@ -18,7 +38,9 @@ async fn compatibility_runtime_and_bounded_context_facades_share_state() -> Resu
 
 #[tokio::test]
 async fn compatibility_wiring_preserves_submit_prompt_behavior() -> Result<()> {
-    let app = zen_agent_app::build_sqlite_zen_agent_app().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
     let started = app.runtime().start_session().await?;
 
     let submitted = app
@@ -37,7 +59,9 @@ async fn compatibility_wiring_preserves_submit_prompt_behavior() -> Result<()> {
 
 #[tokio::test]
 async fn runtime_options_default_to_current_disabled_optional_dependencies() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let options = service.runtime_options_for_test();
 
     assert!(!options.credential_pool_configured);
@@ -51,7 +75,9 @@ async fn runtime_options_default_to_current_disabled_optional_dependencies() -> 
 
 #[tokio::test]
 async fn architecture_identity_stays_stable_while_legacy_runtime_executes() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let before = service.runtime_architecture_snapshot_for_test();
 
     service.start_session().await?;
@@ -78,7 +104,9 @@ async fn compatibility_builders_are_mirrored_into_runtime_options() -> Result<()
             .replace('\\', "/")
     );
     let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let before = service.runtime_architecture_snapshot_for_test();
     let service = service.with_hook_registry(Arc::new(store));
     let after = service.runtime_architecture_snapshot_for_test();

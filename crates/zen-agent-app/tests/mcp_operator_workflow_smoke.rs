@@ -5,33 +5,25 @@ use std::sync::{
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
-use zen_agent_app::{
-    build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model,
-    build_sqlite_backed_app_service_with_mcp_operator_for_test,
-    ConfiguredSqliteSessionRuntimeAppService, McpOperatorConfigCatalogInput,
-    McpOperatorConfigInput,
-};
+use zen_agent_app::{http_mcp_trust_policy_for_test, RuntimeTestBuilder};
 use zen_agent_domain::{
-    CredentialScope, ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy,
-    ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState, ManagedRuntimeKind,
-    ManagedRuntimeReasonCode, RuntimeResolutionEvidence, RuntimeResolutionSource,
-    RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode,
-    SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
+    ManagedRuntimeKind, RuntimeResolutionState,
 };
 use zen_agent_ports::{
-    ExternalSourceTrustPolicyStorePort, McpClientPort, McpConnectionStatus, McpInitializeRequest,
-    McpInvokeToolRequest, McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest,
-    McpReadResourceRequest, McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
+    McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
+    McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
+    McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
 };
 
 #[tokio::test]
 async fn mcp_operator_lists_toggles_and_checks_server_without_eager_startup() -> anyhow::Result<()>
 {
-    let service = build_sqlite_backed_app_service_with_mcp_operator_for_test(
-        std::env::temp_dir().join(format!("zen-agent-mcp-operator-{}", uuid::Uuid::new_v4())),
-    )
-    .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(
+            std::env::temp_dir().join(format!("zen-agent-mcp-operator-{}", uuid::Uuid::new_v4())),
+        )
+        .build_mcp_operator_compat()
+        .await?;
 
     let servers = service.list_mcp_servers_for_operator().await?;
     let docs = servers
@@ -82,12 +74,10 @@ async fn mcp_operator_lists_toggles_and_checks_server_without_eager_startup() ->
 #[tokio::test]
 async fn mcp_operator_http_check_requires_trusted_network_policy_before_connecting() -> Result<()> {
     let mcp_client = CountingMcpClient::ready("docs_http");
-    let service = build_sqlite_backed_app_service_with_http_mcp_operator_for_test(
-        unique_workspace("mcp-http-check-missing-trust")?,
-        mcp_client.clone(),
-        None,
-    )
-    .await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-http-check-missing-trust")?)
+        .build_http_mcp_operator_compat(mcp_client.clone(), None)
+        .await?;
 
     let evidence = service.check_mcp_server_for_operator("docs_http").await?;
 
@@ -102,15 +92,16 @@ async fn mcp_operator_http_check_requires_trusted_network_policy_before_connecti
 #[tokio::test]
 async fn mcp_operator_http_check_runs_when_trust_allows_transport_and_network() -> Result<()> {
     let mcp_client = CountingMcpClient::ready("docs_http");
-    let service = build_sqlite_backed_app_service_with_http_mcp_operator_for_test(
-        unique_workspace("mcp-http-check-trusted")?,
-        mcp_client.clone(),
-        Some(http_mcp_trust_policy(
-            "00000000-0000-0000-0000-000000000721",
-            "mcp.docs_http",
-        )?),
-    )
-    .await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-http-check-trusted")?)
+        .build_http_mcp_operator_compat(
+            mcp_client.clone(),
+            Some(http_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000721",
+                "mcp.docs_http",
+            )?),
+        )
+        .await?;
 
     let evidence = service.check_mcp_server_for_operator("docs_http").await?;
 
@@ -124,15 +115,16 @@ async fn mcp_operator_http_check_runs_when_trust_allows_transport_and_network() 
 
 #[tokio::test]
 async fn mcp_operator_http_check_records_transport_evidence_without_secret_values() -> Result<()> {
-    let service = build_sqlite_backed_app_service_with_http_mcp_operator_for_test(
-        unique_workspace("mcp-http-check-evidence")?,
-        CountingMcpClient::ready_with_catalog("docs_http", 2, 1),
-        Some(http_mcp_trust_policy(
-            "00000000-0000-0000-0000-000000000722",
-            "mcp.docs_http",
-        )?),
-    )
-    .await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-http-check-evidence")?)
+        .build_http_mcp_operator_compat(
+            CountingMcpClient::ready_with_catalog("docs_http", 2, 1),
+            Some(http_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000722",
+                "mcp.docs_http",
+            )?),
+        )
+        .await?;
 
     let evidence = service.check_mcp_server_for_operator("docs_http").await?;
 
@@ -169,15 +161,16 @@ async fn mcp_operator_http_check_records_transport_evidence_without_secret_value
 
 #[tokio::test]
 async fn mcp_operator_http_check_records_transport_error_category() -> Result<()> {
-    let service = build_sqlite_backed_app_service_with_http_mcp_operator_for_test(
-        unique_workspace("mcp-http-check-unauthorized")?,
-        CountingMcpClient::initialize_error("docs_http", "MCP HTTP unauthorized"),
-        Some(http_mcp_trust_policy(
-            "00000000-0000-0000-0000-000000000723",
-            "mcp.docs_http",
-        )?),
-    )
-    .await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-http-check-unauthorized")?)
+        .build_http_mcp_operator_compat(
+            CountingMcpClient::initialize_error("docs_http", "MCP HTTP unauthorized"),
+            Some(http_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000723",
+                "mcp.docs_http",
+            )?),
+        )
+        .await?;
 
     let evidence = service.check_mcp_server_for_operator("docs_http").await?;
 
@@ -194,11 +187,10 @@ async fn mcp_operator_http_check_records_transport_error_category() -> Result<()
 async fn runtime_declared_stdio_setup_needed_records_runtime_evidence_without_startup() -> Result<()>
 {
     let mcp_client = CountingMcpClient::ready("runtime_docs");
-    let service = build_sqlite_backed_app_service_with_runtime_mcp_operator_for_test(
-        unique_workspace("mcp-runtime-setup-needed")?,
-        mcp_client.clone(),
-    )
-    .await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-runtime-setup-needed")?)
+        .build_runtime_mcp_operator_compat(mcp_client.clone())
+        .await?;
 
     let evidence = service
         .check_mcp_server_for_operator("runtime_docs")
@@ -344,145 +336,6 @@ impl McpClientPort for CountingMcpClient {
     }
 }
 
-async fn build_sqlite_backed_app_service_with_http_mcp_operator_for_test(
-    workspace_root: std::path::PathBuf,
-    mcp_client: Arc<dyn McpClientPort>,
-    trust_policy: Option<ExternalSourceTrustPolicy>,
-) -> Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
-    std::fs::create_dir_all(&workspace_root)?;
-    let database_url = temp_db_url("mcp-http-operator");
-    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
-    if let Some(policy) = trust_policy {
-        store.upsert_trust_policy(policy).await?;
-    }
-    Ok(
-        build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-            &database_url,
-            workspace_root,
-            StubChatModel,
-        )
-        .await?
-        .with_mcp_client(mcp_client)
-        .with_mcp_operator_store(Arc::new(store.clone()))
-        .with_external_source_trust_policy_store(Arc::new(store.clone()))
-        .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
-            configs: vec![McpOperatorConfigInput {
-                server_id: "docs_http".to_owned(),
-                display_name: "Docs HTTP".to_owned(),
-                enabled: true,
-                transport: "http".to_owned(),
-                command: None,
-                runtime_kind: None,
-                script_entrypoint: None,
-                runtime_resolution: None,
-                endpoint_url: Some("https://mcp.example.test/rpc".to_owned()),
-                args: vec![],
-                working_dir: None,
-                env_keys: vec![],
-                credential_ref: Some("credential.mcp.docs".to_owned()),
-                header_ref_names: vec!["Authorization".to_owned()],
-                timeout_secs: 8,
-                connect_timeout_secs: 2,
-                request_timeout_secs: 2,
-                max_response_bytes: 65536,
-                allow_localhost: false,
-                startup_policy: "manual".to_owned(),
-                allowed_tool_name_prefixes: vec!["mcp.docs_http.".to_owned()],
-                allowed_resource_uri_prefixes: vec![
-                    "https://mcp.example.test/resources/".to_owned()
-                ],
-                read_only: true,
-                trust_state: None,
-            }],
-            errors: vec![],
-        }),
-    )
-}
-
-async fn build_sqlite_backed_app_service_with_runtime_mcp_operator_for_test(
-    workspace_root: std::path::PathBuf,
-    mcp_client: Arc<dyn McpClientPort>,
-) -> Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
-    std::fs::create_dir_all(&workspace_root)?;
-    let database_url = temp_db_url("mcp-runtime-operator");
-    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
-    Ok(
-        build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-            &database_url,
-            workspace_root,
-            StubChatModel,
-        )
-        .await?
-        .with_mcp_client(mcp_client)
-        .with_mcp_operator_store(Arc::new(store.clone()))
-        .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
-            configs: vec![McpOperatorConfigInput {
-                server_id: "runtime_docs".to_owned(),
-                display_name: "Runtime Docs".to_owned(),
-                enabled: true,
-                transport: "stdio".to_owned(),
-                command: None,
-                runtime_kind: Some("node".to_owned()),
-                script_entrypoint: Some("servers/docs.js".to_owned()),
-                runtime_resolution: Some(RuntimeResolutionEvidence {
-                    runtime_kind: ManagedRuntimeKind::Node,
-                    required_version: "22.x".to_owned(),
-                    resolved_version: None,
-                    source: RuntimeResolutionSource::Unresolved,
-                    state: RuntimeResolutionState::SetupNeeded,
-                    path_label: None,
-                    cache_key: None,
-                    checksum_state: None,
-                    download_source_label: None,
-                    reason_code: ManagedRuntimeReasonCode::SetupNeeded,
-                    operator_hint: Some("Run explicit managed runtime bootstrap.".to_owned()),
-                    side_effects: RuntimeSideEffectMode::None,
-                }),
-                endpoint_url: None,
-                args: vec!["--stdio".to_owned()],
-                working_dir: None,
-                env_keys: vec![],
-                credential_ref: None,
-                header_ref_names: vec![],
-                timeout_secs: 8,
-                connect_timeout_secs: 8,
-                request_timeout_secs: 8,
-                max_response_bytes: 65536,
-                allow_localhost: false,
-                startup_policy: "manual".to_owned(),
-                allowed_tool_name_prefixes: vec!["mcp.runtime_docs.".to_owned()],
-                allowed_resource_uri_prefixes: vec!["mcp://runtime_docs/".to_owned()],
-                read_only: true,
-                trust_state: None,
-            }],
-            errors: vec![],
-        }),
-    )
-}
-
-fn http_mcp_trust_policy(policy_id: &str, source_id: &str) -> Result<ExternalSourceTrustPolicy> {
-    ExternalSourceTrustPolicy::new(
-        ExternalSourceTrustPolicyId::new_for_test(policy_id)?,
-        ExternalSourceKind::Mcp,
-        ExternalSourceId::new(source_id)?,
-        vec![CredentialScope::Mcp],
-        vec![ToolPermissionLevel::Read],
-        vec![SourceTransport::Http],
-        true,
-        false,
-        SecretInjectionMode::EnvReferenceOnly,
-        SourceDiagnosticsVisibility::RedactedSummary,
-        None,
-        Some("redact.mcp".to_owned()),
-        ExternalSourceTrustReadinessState::Trusted,
-    )
-}
-
 fn unique_workspace(prefix: &str) -> Result<std::path::PathBuf> {
     Ok(std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4())))
-}
-
-fn temp_db_url(prefix: &str) -> String {
-    let path = std::env::temp_dir().join(format!("{prefix}-{}.sqlite3", uuid::Uuid::new_v4()));
-    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }

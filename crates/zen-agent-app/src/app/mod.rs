@@ -7,4 +7,5 @@ pub mod runtime_builder;
 pub(crate) mod runtime_compat;
 pub(crate) mod services;
 pub mod test_builders;
+pub mod test_support;
 pub mod wiring;

@@ -1,0 +1,156 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Result;
+use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
+use zen_agent_domain::{
+    CredentialScope, ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy,
+    ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState, ManagedRuntimeKind,
+    ManagedRuntimeReasonCode, RuntimeResolutionEvidence, RuntimeResolutionSource,
+    RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode,
+    SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
+};
+use zen_agent_ports::{ExternalSourceTrustPolicyStorePort, McpClientPort};
+
+use crate::{
+    ConfiguredSqliteSessionRuntimeAppService, McpOperatorConfigCatalogInput,
+    McpOperatorConfigInput,
+};
+
+use super::RuntimeTestBuilder;
+
+pub fn http_mcp_trust_policy_for_test(
+    policy_id: &str,
+    source_id: &str,
+) -> Result<ExternalSourceTrustPolicy> {
+    ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test(policy_id)?,
+        ExternalSourceKind::Mcp,
+        ExternalSourceId::new(source_id)?,
+        vec![CredentialScope::Mcp],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Http],
+        true,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        None,
+        Some("redact.mcp".to_owned()),
+        ExternalSourceTrustReadinessState::Trusted,
+    )
+}
+
+pub async fn build_http_mcp_operator_service_for_test(
+    workspace_root: PathBuf,
+    mcp_client: Arc<dyn McpClientPort>,
+    trust_policy: Option<ExternalSourceTrustPolicy>,
+) -> Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+    std::fs::create_dir_all(&workspace_root)?;
+    let database_url = temp_db_url("mcp-http-operator");
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    if let Some(policy) = trust_policy {
+        store.upsert_trust_policy(policy).await?;
+    }
+    Ok(RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url)
+        .with_workspace_root(workspace_root)
+        .build_compat_with_chat_model(StubChatModel)
+        .await?
+        .with_mcp_client(mcp_client)
+        .with_mcp_operator_store(Arc::new(store.clone()))
+        .with_external_source_trust_policy_store(Arc::new(store.clone()))
+        .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
+            configs: vec![McpOperatorConfigInput {
+                server_id: "docs_http".to_owned(),
+                display_name: "Docs HTTP".to_owned(),
+                enabled: true,
+                transport: "http".to_owned(),
+                command: None,
+                runtime_kind: None,
+                script_entrypoint: None,
+                runtime_resolution: None,
+                endpoint_url: Some("https://mcp.example.test/rpc".to_owned()),
+                args: vec![],
+                working_dir: None,
+                env_keys: vec![],
+                credential_ref: Some("credential.mcp.docs".to_owned()),
+                header_ref_names: vec!["Authorization".to_owned()],
+                timeout_secs: 8,
+                connect_timeout_secs: 2,
+                request_timeout_secs: 2,
+                max_response_bytes: 65536,
+                allow_localhost: false,
+                startup_policy: "manual".to_owned(),
+                allowed_tool_name_prefixes: vec!["mcp.docs_http.".to_owned()],
+                allowed_resource_uri_prefixes: vec![
+                    "https://mcp.example.test/resources/".to_owned(),
+                ],
+                read_only: true,
+                trust_state: None,
+            }],
+            errors: vec![],
+        }))
+}
+
+pub async fn build_runtime_mcp_operator_service_for_test(
+    workspace_root: PathBuf,
+    mcp_client: Arc<dyn McpClientPort>,
+) -> Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+    std::fs::create_dir_all(&workspace_root)?;
+    let database_url = temp_db_url("mcp-runtime-operator");
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    Ok(RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url)
+        .with_workspace_root(workspace_root)
+        .build_compat_with_chat_model(StubChatModel)
+        .await?
+        .with_mcp_client(mcp_client)
+        .with_mcp_operator_store(Arc::new(store.clone()))
+        .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
+            configs: vec![McpOperatorConfigInput {
+                server_id: "runtime_docs".to_owned(),
+                display_name: "Runtime Docs".to_owned(),
+                enabled: true,
+                transport: "stdio".to_owned(),
+                command: None,
+                runtime_kind: Some("node".to_owned()),
+                script_entrypoint: Some("servers/docs.js".to_owned()),
+                runtime_resolution: Some(RuntimeResolutionEvidence {
+                    runtime_kind: ManagedRuntimeKind::Node,
+                    required_version: "22.x".to_owned(),
+                    resolved_version: None,
+                    source: RuntimeResolutionSource::Unresolved,
+                    state: RuntimeResolutionState::SetupNeeded,
+                    path_label: None,
+                    cache_key: None,
+                    checksum_state: None,
+                    download_source_label: None,
+                    reason_code: ManagedRuntimeReasonCode::SetupNeeded,
+                    operator_hint: Some("Run explicit managed runtime bootstrap.".to_owned()),
+                    side_effects: RuntimeSideEffectMode::None,
+                }),
+                endpoint_url: None,
+                args: vec!["--stdio".to_owned()],
+                working_dir: None,
+                env_keys: vec![],
+                credential_ref: None,
+                header_ref_names: vec![],
+                timeout_secs: 8,
+                connect_timeout_secs: 8,
+                request_timeout_secs: 8,
+                max_response_bytes: 65536,
+                allow_localhost: false,
+                startup_policy: "manual".to_owned(),
+                allowed_tool_name_prefixes: vec!["mcp.runtime_docs.".to_owned()],
+                allowed_resource_uri_prefixes: vec!["mcp://runtime_docs/".to_owned()],
+                read_only: true,
+                trust_state: None,
+            }],
+            errors: vec![],
+        }))
+}
+
+fn temp_db_url(prefix: &str) -> String {
+    let path = std::env::temp_dir().join(format!("{prefix}-{}.sqlite3", uuid::Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}

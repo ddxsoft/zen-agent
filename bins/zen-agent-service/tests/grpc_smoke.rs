@@ -7,11 +7,7 @@ use std::sync::{
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
-use zen_agent_adapters::StubChatModel;
-use zen_agent_app::{
-    build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model,
-    ChannelBindingReviewRequest, ChannelIngressRequest,
-};
+use zen_agent_app::{RuntimeTestBuilder, ChannelBindingReviewRequest, ChannelIngressRequest};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
 };
@@ -880,12 +876,11 @@ async fn grpc_channel_binding_review_blocks_then_approves_ingress() -> Result<()
 #[tokio::test]
 async fn grpc_channel_delivery_tick_reports_retry_and_degraded_diagnostics() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
-    let service = build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-        &config.database_url,
-        config.workspace_root.clone(),
-        StubChatModel::default(),
-    )
-    .await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -1321,12 +1316,11 @@ async fn grpc_autonomy_audit_reports_explicit_workspace() -> Result<()> {
 #[tokio::test]
 async fn grpc_channel_message_trigger_reports_fired_reason() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
-    let service = build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-        &config.database_url,
-        config.workspace_root.clone(),
-        StubChatModel::default(),
-    )
-    .await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -1409,12 +1403,11 @@ async fn grpc_channel_message_trigger_reports_fired_reason() -> Result<()> {
 #[tokio::test]
 async fn grpc_task_outcome_trigger_reports_fired_reason() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
-    let service = build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-        &config.database_url,
-        config.workspace_root.clone(),
-        StubChatModel::default(),
-    )
-    .await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_compat()
+        .await?;
 
     let session = service.start_session().await?;
     let waiting = service
@@ -1766,12 +1759,11 @@ async fn grpc_profile_control_lists_explains_disables_and_resets_profile_facts()
 #[tokio::test]
 async fn grpc_memory_evidence_control_lists_session_scoped_chunks() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
-    let service = build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-        &config.database_url,
-        config.workspace_root.clone(),
-        StubChatModel::default(),
-    )
-    .await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     service
         .submit_prompt(
@@ -3295,12 +3287,11 @@ async fn grpc_session_diagnostics_reports_m3_recovery_state() -> Result<()> {
 #[tokio::test]
 async fn grpc_session_diagnostics_maps_compression_retry_surface() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
-    let service = build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-        &config.database_url,
-        config.workspace_root.clone(),
-        PromptTooLongThenSuccessModel::new(1),
-    )
-    .await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_compat_with_chat_model(PromptTooLongThenSuccessModel::new(1))
+        .await?;
     let started = service.start_session().await?;
     service
         .submit_prompt(started.session_id.clone(), "trigger retry".to_owned())
@@ -4061,12 +4052,11 @@ async fn grpc_draft_resume_followup_returns_draft_snapshot() -> Result<()> {
 #[tokio::test]
 async fn grpc_aggregated_diagnostics_returns_goal_evidence_graph() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
-    let service = build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-        &config.database_url,
-        config.workspace_root.clone(),
-        StubChatModel::default(),
-    )
-    .await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_compat()
+        .await?;
     let session = service.start_session().await?;
     let goal = service
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {

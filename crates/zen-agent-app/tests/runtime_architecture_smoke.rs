@@ -8280,6 +8280,15 @@ const V0_8_2_6_FACADE_LINE_BASELINE: [(&str, usize); 4] = [
     ),
 ];
 
+const V0_8_2_6_M2_LEGACY_FACADE_ALLOWLIST: &str = include_str!("legacy_facade_allowlist.txt");
+const V0_8_2_6_M2_LEGACY_ENTRY_TOKENS: [&str; 5] = [
+    "build_sqlite_backed_app_service",
+    "SessionRuntimeAppService",
+    "SqliteSessionRuntimeAppService",
+    "ConfiguredSqliteSessionRuntimeAppService",
+    "TestAppService",
+];
+
 fn v0_8_2_6_facade_line_count(relative: &str) -> usize {
     let relative = relative
         .strip_prefix("crates/zen-agent-app/src/")
@@ -8318,6 +8327,105 @@ fn v0_8_2_6_session_runtime_facade_line_counts_do_not_increase() {
     assert!(
         current_total <= baseline_total,
         "facade module family grew from {baseline_total} to {current_total} lines"
+    );
+}
+
+#[test]
+fn v0_8_2_6_m2_legacy_facade_allowlist_is_explicit_and_sorted() {
+    let entries = v0_8_2_6_m2_allowlist_entries();
+    assert!(
+        !entries.is_empty(),
+        "M2 legacy facade allowlist must not be empty"
+    );
+
+    let mut sorted = entries.clone();
+    sorted.sort_unstable();
+    assert_eq!(entries, sorted, "M2 legacy facade allowlist must be sorted");
+
+    for entry in entries {
+        assert!(
+            entry.ends_with(".rs") && !entry.contains('\\') && !entry.starts_with('/'),
+            "M2 legacy facade allowlist entry must be a normalized relative Rust path: {entry}"
+        );
+    }
+}
+
+#[test]
+fn v0_8_2_6_m2_legacy_facade_test_usage_matches_allowlist() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut actual = Vec::new();
+    for relative_root in [
+        "crates/zen-agent-app/tests",
+        "bins/zen-agent-service/tests",
+        "bins/zen-agent-cli/tests",
+        "bins/zen-agent-tui/tests",
+    ] {
+        v0_8_2_6_m2_collect_legacy_entry_files(
+            &workspace_root,
+            &workspace_root.join(relative_root),
+            &mut actual,
+        );
+    }
+    actual.sort_unstable();
+    actual.dedup();
+
+    assert_eq!(
+        actual,
+        v0_8_2_6_m2_allowlist_entries(),
+        "M2 legacy facade allowlist must exactly enumerate construction consumers; migrate the file or update the initial inventory deliberately"
+    );
+}
+
+#[test]
+fn v0_8_2_6_m2_default_test_builders_route_through_runtime_test_builder() {
+    let source = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))
+        .expect("lib.rs should be readable")
+        .replace("\r\n", "\n");
+    for (builder, next_builder) in [
+        (
+            "build_sqlite_backed_app_service",
+            "build_sqlite_backed_app_service_with_database_url",
+        ),
+        (
+            "build_sqlite_backed_app_service_with_database_url",
+            "build_sqlite_backed_app_service_with_workspace_root",
+        ),
+        (
+            "build_sqlite_backed_app_service_with_workspace_root",
+            "build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model",
+        ),
+        (
+            "build_sqlite_backed_app_service_with_database_url_and_chat_model",
+            "build_sqlite_backed_app_service_with_session_tool_budget",
+        ),
+        (
+            "build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model",
+            "build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog",
+        ),
+    ] {
+        let body = source
+            .split(&format!("pub async fn {builder}"))
+            .nth(1)
+            .and_then(|tail| tail.split(&format!("pub async fn {next_builder}")).next())
+            .unwrap_or_else(|| panic!("{builder} definition should exist"));
+        assert!(
+            body.contains("RuntimeTestBuilder"),
+            "{builder} must delegate test construction through RuntimeTestBuilder"
+        );
+    }
+}
+
+#[test]
+fn v0_8_2_6_m2_runtime_test_builder_exists_and_returns_test_context() {
+    let test_support = app_source("app/test_support/mod.rs");
+    let builder = app_source("app/test_support/runtime_test_builder.rs");
+    assert!(
+        test_support.contains("RuntimeTestBuilder") && test_support.contains("RuntimeTestContext"),
+        "app/test_support must export RuntimeTestBuilder and RuntimeTestContext"
+    );
+    assert!(
+        builder.contains("pub struct RuntimeTestBuilder") && builder.contains("RuntimeTestContext"),
+        "RuntimeTestBuilder must be declared against RuntimeTestContext"
     );
 }
 
@@ -8398,7 +8506,93 @@ fn v0_8_2_6_production_code_does_not_default_to_session_runtime_facade() {
     );
 }
 
-use std::{fs, path::PathBuf};
+#[test]
+fn v0_8_2_6_m2_fault_injection_stores_live_in_test_support() {
+    let lib_source = app_source("lib.rs");
+    let fault_store_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/app/test_support/fault_stores.rs");
+    let fault_store_source = fs::read_to_string(&fault_store_path)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+
+    for fixture in [
+        "ProjectionReadSpyRuntimeEventStore",
+        "FaultInjectingMemoryStore",
+        "FaultInjectingProfileFactStore",
+        "FaultInjectingAutonomyStore",
+    ] {
+        assert!(
+            fault_store_source.contains(&format!("pub struct {fixture}")),
+            "{fixture} must be owned by app/test_support/fault_stores.rs"
+        );
+        assert!(
+            !lib_source.contains(&format!("pub struct {fixture}")),
+            "{fixture} must not retain its implementation in lib.rs"
+        );
+    }
+}
+
+#[test]
+fn v0_8_2_6_m2_memory_learning_profile_smokes_do_not_use_default_legacy_builders() {
+    for file in [
+        "learning_projection_smoke.rs",
+        "profile_projection_smoke.rs",
+        "profile_prompt_assembly_smoke.rs",
+        "stewardship_memory_link_smoke.rs",
+    ] {
+        let source = fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join(file),
+        )
+        .expect("M2 smoke source should be readable");
+        assert!(
+            !source.contains("build_sqlite_backed_app_service"),
+            "{file} must build its default runtime through RuntimeTestBuilder"
+        );
+    }
+}
+
+#[test]
+fn v0_8_2_6_m2_memory_learning_profile_smokes_use_runtime_test_builder_fixtures() {
+    let builder_source = app_source("app/test_support/runtime_test_builder.rs");
+    assert!(
+        builder_source.contains("build_memory_aware_compat"),
+        "RuntimeTestBuilder must expose the memory-aware fixture"
+    );
+    assert!(
+        builder_source.contains("build_profile_recall_failing_compat"),
+        "RuntimeTestBuilder must expose the profile-recall-failing fixture"
+    );
+
+    for file in [
+        "learning_projection_smoke.rs",
+        "profile_projection_smoke.rs",
+        "profile_prompt_assembly_smoke.rs",
+        "stewardship_memory_link_smoke.rs",
+    ] {
+        let source = fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join(file),
+        )
+        .expect("M2 smoke source should be readable");
+        for legacy_fixture in [
+            "build_memory_aware_test_service",
+            "build_profile_recall_failing_test_service",
+        ] {
+            assert!(
+                !source.contains(legacy_fixture),
+                "{file} must use RuntimeTestBuilder instead of {legacy_fixture}"
+            );
+        }
+    }
+}
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 fn app_source(relative: &str) -> String {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -8441,6 +8635,51 @@ fn runtime_body_uses_architecture(body: &str) -> bool {
     body.contains("runtime_architecture")
         || body.contains("self.arch()")
         || body.contains(".architecture()")
+}
+
+fn v0_8_2_6_m2_allowlist_entries() -> Vec<String> {
+    V0_8_2_6_M2_LEGACY_FACADE_ALLOWLIST
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn v0_8_2_6_m2_collect_legacy_entry_files(
+    workspace_root: &Path,
+    directory: &Path,
+    files: &mut Vec<String>,
+) {
+    let entries = fs::read_dir(directory)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", directory.display()));
+    for entry in entries {
+        let entry = entry.expect("test directory entry should be readable");
+        let path = entry.path();
+        if path.is_dir() {
+            v0_8_2_6_m2_collect_legacy_entry_files(workspace_root, &path, files);
+            continue;
+        }
+        if path.extension().and_then(|extension| extension.to_str()) != Some("rs") {
+            continue;
+        }
+        let relative = path
+            .strip_prefix(workspace_root)
+            .expect("test path must be inside workspace")
+            .to_string_lossy()
+            .replace('\\', "/");
+        if relative == "crates/zen-agent-app/tests/runtime_architecture_smoke.rs" {
+            continue;
+        }
+        let source = fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        if V0_8_2_6_M2_LEGACY_ENTRY_TOKENS
+            .iter()
+            .any(|token| source.contains(token))
+        {
+            files.push(relative);
+        }
+    }
 }
 
 fn runtime_model_boundary_source() -> String {

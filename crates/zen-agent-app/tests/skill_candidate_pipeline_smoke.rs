@@ -2,7 +2,7 @@ use anyhow::Result;
 
 #[tokio::test]
 async fn repeated_successful_experiences_create_needs_review_skill_candidate() -> Result<()> {
-    let app = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_compat().await?;
     let session = app.start_session().await?;
 
     app.submit_prompt(
@@ -38,7 +38,7 @@ async fn repeated_successful_experiences_create_needs_review_skill_candidate() -
 
 #[tokio::test]
 async fn approval_denied_candidate_is_high_risk_and_review_only() -> Result<()> {
-    let app = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_compat().await?;
     let session = app.start_session().await?;
     let result = app
         .submit_prompt(
@@ -65,7 +65,7 @@ async fn approval_denied_candidate_is_high_risk_and_review_only() -> Result<()> 
 
 #[tokio::test]
 async fn approved_skill_learning_intent_routes_to_review_needed_candidate() -> Result<()> {
-    let app = zen_agent_app::build_memory_aware_test_service().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
     let session = app.start_session().await?;
     app.submit_prompt(
         session.session_id,

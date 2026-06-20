@@ -80,7 +80,8 @@ async fn app_service_can_be_built_with_enabled_llm_compaction_policy_for_tests()
     policy.enabled = true;
     policy.mode = LlmCompactionMode::LlmAssisted;
 
-    let app = zen_agent_app::build_sqlite_backed_app_service()
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
         .await?
         .with_llm_compaction_policy_for_test(policy);
     let session = app.start_session().await?;
@@ -791,12 +792,10 @@ async fn enabled_llm_compaction_uses_stub_summary_for_reactive_retry() -> Result
     let mut policy = LlmCompactionPolicy::default();
     policy.enabled = true;
     policy.mode = LlmCompactionMode::LlmAssisted;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-            &db_url,
-            unique_workspace("m3-reactive-retry-llm-compaction")?,
-            model.clone(),
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .with_workspace_root(unique_workspace("m3-reactive-retry-llm-compaction")?)
+        .build_compat_with_chat_model(model.clone())
         .await?
         .with_llm_compaction_policy_for_test(policy);
     let started = service.start_session().await?;
@@ -1208,12 +1207,10 @@ async fn projection_rebuild_preserves_failed_and_partial_tool_semantics() -> Res
     let db_url = temp_sqlite_database_url("m4-tool-rebuild");
     let workspace = unique_workspace("m4-tool-rebuild-workspace")?;
     std::fs::write(workspace.join("large.txt"), "x".repeat(70_000))?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-            &db_url,
-            workspace,
-            StubChatModel,
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .with_workspace_root(workspace)
+        .build_compat_with_chat_model(StubChatModel)
         .await?;
     let started = service.start_session().await?;
 
@@ -1271,7 +1268,10 @@ async fn latest_projection_reuse_replays_tail_tool_failure_after_reopen() -> Res
     }
     drop(service);
 
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     let _ = service
         .submit_prompt(
             started.session_id.clone(),

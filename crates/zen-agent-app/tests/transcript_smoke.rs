@@ -2,7 +2,9 @@ use anyhow::Result;
 
 #[tokio::test]
 async fn get_session_transcript_projects_runtime_events_into_ordered_messages() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     service
@@ -25,7 +27,9 @@ async fn get_session_transcript_projects_runtime_events_into_ordered_messages() 
 
 #[tokio::test]
 async fn list_runtime_events_after_only_returns_unseen_events() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     service
@@ -50,7 +54,9 @@ async fn list_runtime_events_after_only_returns_unseen_events() -> Result<()> {
 
 #[tokio::test]
 async fn transcript_projection_ignores_policy_budget_and_sandbox_events() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     service
@@ -85,7 +91,9 @@ async fn transcript_projection_ignores_policy_budget_and_sandbox_events() -> Res
 
 #[tokio::test]
 async fn transcript_projection_ignores_channel_prompt_evidence_events() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")

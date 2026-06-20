@@ -2,7 +2,9 @@ use anyhow::Result;
 
 #[tokio::test]
 async fn terminal_success_creates_extracted_experience_record() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let submitted = service
         .submit_prompt(started.session_id.clone(), "hello learning".to_owned())
@@ -31,7 +33,9 @@ async fn terminal_success_creates_extracted_experience_record() -> Result<()> {
 #[tokio::test]
 async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_runtime_failure(
 ) -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let err = service
         .submit_prompt(
@@ -72,7 +76,9 @@ async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_r
 
 #[tokio::test]
 async fn repeated_inspection_does_not_duplicate_experience_record_for_task() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let submitted = service
         .submit_prompt(
@@ -104,7 +110,9 @@ async fn repeated_inspection_does_not_duplicate_experience_record_for_task() -> 
 
 #[tokio::test]
 async fn canceled_task_creates_abandoned_experience_record() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let started = service.start_session().await?;
     let waiting = service
         .submit_prompt(
@@ -137,7 +145,9 @@ async fn canceled_task_creates_abandoned_experience_record() -> Result<()> {
 
 #[tokio::test]
 async fn terminal_task_creates_learning_intent_from_self_improvement_proposal() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let started = service.start_session().await?;
 
     service
@@ -164,7 +174,9 @@ async fn terminal_task_creates_learning_intent_from_self_improvement_proposal() 
 
 #[tokio::test]
 async fn operator_can_approve_pending_learning_intent() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let started = service.start_session().await?;
     service
         .submit_prompt(
@@ -197,7 +209,9 @@ async fn operator_can_approve_pending_learning_intent() -> Result<()> {
 
 #[tokio::test]
 async fn operator_can_reject_learning_intent_without_routing() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let started = service.start_session().await?;
     service
         .submit_prompt(
@@ -231,7 +245,9 @@ async fn operator_can_reject_learning_intent_without_routing() -> Result<()> {
 
 #[tokio::test]
 async fn high_risk_learning_intent_cannot_route_without_review() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let started = service.start_session().await?;
     service
         .submit_prompt(
@@ -265,7 +281,9 @@ async fn high_risk_learning_intent_cannot_route_without_review() -> Result<()> {
 #[tokio::test]
 async fn approved_skill_candidate_learning_intent_route_redacts_secret_like_values_before_write(
 ) -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let started = service.start_session().await?;
     service
         .submit_prompt(

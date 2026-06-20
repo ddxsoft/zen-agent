@@ -3,7 +3,9 @@ use time::OffsetDateTime;
 
 #[tokio::test]
 async fn background_prompt_registers_pending_job_without_inline_completion() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let reply = service
@@ -32,7 +34,9 @@ async fn background_prompt_registers_pending_job_without_inline_completion() -> 
 
 #[tokio::test]
 async fn scheduler_tick_completes_due_background_job() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let reply = service
@@ -67,7 +71,9 @@ async fn scheduler_tick_completes_due_background_job() -> Result<()> {
 
 #[tokio::test]
 async fn cancel_task_cancels_pending_background_job_before_scheduler_tick() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let submitted = service
@@ -99,7 +105,9 @@ async fn cancel_task_cancels_pending_background_job_before_scheduler_tick() -> R
 
 #[tokio::test]
 async fn scheduler_tick_continues_after_failed_background_job() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let first = service
@@ -139,7 +147,9 @@ async fn scheduler_tick_continues_after_failed_background_job() -> Result<()> {
 
 #[tokio::test]
 async fn background_job_task_transitions_are_visible_on_session_runtime_cursor() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let reply = service
         .submit_prompt(

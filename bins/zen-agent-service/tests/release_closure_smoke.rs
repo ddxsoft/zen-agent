@@ -953,12 +953,10 @@ async fn v0_5_3_release_validation_covers_proactive_learning_schedule_automation
     zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone())).await?;
 
     let database_url = layout.database_url();
-    let direct_service =
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-            &database_url,
-            temp.path().join("v0.5.3-runtime-workspace"),
-            zen_agent_adapters::StubChatModel::default(),
-        )
+    let direct_service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&database_url)
+        .with_workspace_root(temp.path().join("v0.5.3-runtime-workspace"))
+        .build_compat()
         .await?;
 
     let started = zen_agent_cli::run_start_session_command(endpoint.clone()).await?;

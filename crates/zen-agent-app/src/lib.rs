@@ -19,12 +19,9 @@ mod shared;
 mod stewardship;
 mod task;
 
-use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use memory::workflow::retrieval::RecordingChatModel;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::{collections::BTreeMap, sync::Arc};
 use zen_agent_adapters::{
     local_plugin_executable_registry_source_from_snapshot,
@@ -38,27 +35,26 @@ use zen_agent_adapters::{
 };
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{
-    AutonomyAuditEvent, AutonomyAuditEventId, AutonomyLevel, DelegationScope, DelegationScopeId,
-    FollowUpTask, FollowUpTaskId, GoalMemoryLink, ManagedRuntimeConfig, ManagedRuntimeKind,
-    ManagedRuntimeReasonCode, MemoryEvidenceChunk, MemoryEvidenceChunkId,
-    MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
-    MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId,
-    MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
-    MemoryRecord, PersonalBudgetLimit, ProfileFact, ProfileFactId, ProfileFactState,
+    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, PersonalBudgetLimit,
     RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
-    RuntimeSideEffectMode, ScheduleIntent, ScheduleIntentId, ScheduledAutomationRun,
-    StewardshipGoal, StewardshipGoalId, WatchTrigger, WatchTriggerId, WorkspaceId,
+    RuntimeSideEffectMode, WorkspaceId,
 };
-use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::{
-    AutonomyStorePort, ChatModelPort, ExtensionCatalogPort, McpClientPort, MemoryEvidenceStorePort,
-    MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort, RuntimeResolveRequest,
-    RuntimeResolverPort, SkillPackageStateStorePort, StewardshipStorePort,
+    ChatModelPort, ExtensionCatalogPort, McpClientPort, RuntimeResolveRequest, RuntimeResolverPort,
+    SkillPackageStateStorePort,
 };
 
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::runtime::ZenAgentApp;
 pub use app::runtime_builder::{RuntimeBuilder, RuntimeDependencyConfig};
+pub use app::test_support::{
+    build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
+    build_skill_package_catalog_service_for_test, AutonomyAuditWriteFailingTestAppService,
+    FaultInjectingAutonomyStore, FaultInjectingMemoryStore, FaultInjectingProfileFactStore,
+    http_mcp_trust_policy_for_test, MemoryAwareRecordingApp, ProfileRecallFailingTestAppService,
+    ProjectionReadSpyRuntimeEventStore, ProjectionReadTestAppService, RecallFailingTestAppService,
+    RuntimeTestBuilder, RuntimeTestContext, SkillPackageCatalogService, WriteFailingTestAppService,
+};
 pub use app::wiring::{
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,
     build_sqlite_zen_agent_app_with_database_url_and_chat_model,
@@ -263,507 +259,6 @@ pub use task::snapshot::{
     ToolRegistryConflictSnapshot,
 };
 
-#[derive(Debug, Clone)]
-pub struct ProjectionReadSpyRuntimeEventStore {
-    inner: SqliteRuntimeStateStore,
-    attempted_full_history_read: Arc<AtomicBool>,
-}
-
-impl ProjectionReadSpyRuntimeEventStore {
-    fn new(inner: SqliteRuntimeStateStore) -> Self {
-        Self {
-            inner,
-            attempted_full_history_read: Arc::new(AtomicBool::new(false)),
-        }
-    }
-}
-
-#[async_trait]
-impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
-    async fn append_event(&self, event: RuntimeEventRecord) -> Result<RuntimeEventRecord> {
-        self.inner.append_event(event).await
-    }
-
-    async fn list_session_events(
-        &self,
-        _session_id: &SessionId,
-    ) -> Result<Vec<RuntimeEventRecord>> {
-        self.attempted_full_history_read
-            .store(true, Ordering::SeqCst);
-        Err(anyhow!(
-            "full history replay blocked by projection-read test spy"
-        ))
-    }
-
-    async fn list_session_events_after(
-        &self,
-        session_id: &SessionId,
-        after_sequence_no: i64,
-    ) -> Result<Vec<RuntimeEventRecord>> {
-        self.inner
-            .list_session_events_after(session_id, after_sequence_no)
-            .await
-    }
-
-    async fn list_session_events_after_bounded(
-        &self,
-        session_id: &SessionId,
-        after_sequence_no: i64,
-        limit: usize,
-    ) -> Result<Vec<RuntimeEventRecord>> {
-        self.inner
-            .list_session_events_after_bounded(session_id, after_sequence_no, limit)
-            .await
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct FaultInjectingMemoryStore {
-    inner: SqliteRuntimeStateStore,
-    fail_recall: bool,
-    fail_write: bool,
-    write_attempts: Arc<AtomicUsize>,
-}
-
-impl FaultInjectingMemoryStore {
-    fn recall_failing(inner: SqliteRuntimeStateStore) -> Self {
-        Self {
-            inner,
-            fail_recall: true,
-            fail_write: false,
-            write_attempts: Arc::new(AtomicUsize::new(0)),
-        }
-    }
-
-    fn write_failing(inner: SqliteRuntimeStateStore) -> Self {
-        Self {
-            inner,
-            fail_recall: false,
-            fail_write: true,
-            write_attempts: Arc::new(AtomicUsize::new(0)),
-        }
-    }
-}
-
-#[async_trait]
-impl MemoryStorePort for FaultInjectingMemoryStore {
-    async fn create_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord> {
-        if self.fail_write {
-            self.write_attempts.fetch_add(1, Ordering::SeqCst);
-            return Err(anyhow!("memory write fault injected"));
-        }
-        self.inner.create_memory(memory).await
-    }
-
-    async fn update_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord> {
-        self.inner.update_memory(memory).await
-    }
-
-    async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
-        self.inner.get_memory(memory_id).await
-    }
-
-    async fn recall_memories_for_context(
-        &self,
-        query: MemoryRecallQuery,
-    ) -> Result<Vec<MemoryRecallResult>> {
-        query.validate()?;
-        if self.fail_recall {
-            return Err(anyhow!("memory recall fault injected"));
-        }
-
-        let records = self
-            .inner
-            .list_memories_for_context(&query.workspace_id, query.session_id.as_ref())
-            .await?;
-
-        Ok(records
-            .into_iter()
-            .take(query.limit)
-            .map(|record| MemoryRecallResult {
-                record,
-                score: 0,
-                reason: MemoryRecallReason::LegacyFallback,
-                matched_terms: Vec::new(),
-                degraded_reason: Some(MemoryRecallDegradedReason::ScoreUnavailable),
-            })
-            .collect())
-    }
-
-    async fn list_memories_for_context(
-        &self,
-        workspace_id: &str,
-        session_id: Option<&SessionId>,
-    ) -> Result<Vec<MemoryRecord>> {
-        if self.fail_recall {
-            return Err(anyhow!("memory recall fault injected"));
-        }
-        self.inner
-            .list_memories_for_context(workspace_id, session_id)
-            .await
-    }
-}
-
-#[async_trait]
-impl MemoryEvidenceStorePort for FaultInjectingMemoryStore {
-    async fn ingest_memory_evidence(
-        &self,
-        batch: MemoryEvidenceIngestBatch,
-    ) -> Result<MemoryEvidenceIngestReceipt> {
-        self.inner.ingest_memory_evidence(batch).await
-    }
-
-    async fn get_memory_evidence_chunk(
-        &self,
-        chunk_id: &MemoryEvidenceChunkId,
-    ) -> Result<Option<MemoryEvidenceChunk>> {
-        self.inner.get_memory_evidence_chunk(chunk_id).await
-    }
-
-    async fn list_memory_evidence(
-        &self,
-        query: MemoryEvidenceQuery,
-    ) -> Result<Vec<MemoryEvidenceChunk>> {
-        self.inner.list_memory_evidence(query).await
-    }
-
-    async fn list_memory_evidence_source_links(
-        &self,
-        chunk_id: &MemoryEvidenceChunkId,
-    ) -> Result<Vec<MemoryEvidenceSourceLink>> {
-        self.inner.list_memory_evidence_source_links(chunk_id).await
-    }
-
-    async fn update_memory_evidence_lifecycle(
-        &self,
-        chunk_id: &MemoryEvidenceChunkId,
-        lifecycle: MemoryEvidenceLifecycleState,
-        review_state: MemoryEvidenceReviewState,
-        reason: Option<String>,
-    ) -> Result<Option<MemoryEvidenceChunk>> {
-        self.inner
-            .update_memory_evidence_lifecycle(chunk_id, lifecycle, review_state, reason)
-            .await
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct FaultInjectingProfileFactStore {
-    inner: SqliteRuntimeStateStore,
-}
-
-impl FaultInjectingProfileFactStore {
-    fn recall_failing(inner: SqliteRuntimeStateStore) -> Self {
-        Self { inner }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct FaultInjectingAutonomyStore {
-    inner: SqliteRuntimeStateStore,
-}
-
-impl FaultInjectingAutonomyStore {
-    fn audit_write_failing(inner: SqliteRuntimeStateStore) -> Self {
-        Self { inner }
-    }
-}
-
-#[async_trait]
-impl StewardshipStorePort for FaultInjectingAutonomyStore {
-    async fn upsert_goal(&self, goal: StewardshipGoal) -> Result<StewardshipGoal> {
-        self.inner.upsert_goal(goal).await
-    }
-
-    async fn get_goal(&self, goal_id: &StewardshipGoalId) -> Result<Option<StewardshipGoal>> {
-        self.inner.get_goal(goal_id).await
-    }
-
-    async fn list_goals(&self, state: Option<&str>, limit: usize) -> Result<Vec<StewardshipGoal>> {
-        self.inner.list_goals(state, limit).await
-    }
-
-    async fn upsert_follow_up(&self, follow_up: FollowUpTask) -> Result<FollowUpTask> {
-        self.inner.upsert_follow_up(follow_up).await
-    }
-
-    async fn get_follow_up(
-        &self,
-        follow_up_task_id: &FollowUpTaskId,
-    ) -> Result<Option<FollowUpTask>> {
-        self.inner.get_follow_up(follow_up_task_id).await
-    }
-
-    async fn list_follow_ups_for_goal(
-        &self,
-        goal_id: &StewardshipGoalId,
-        limit: usize,
-    ) -> Result<Vec<FollowUpTask>> {
-        self.inner.list_follow_ups_for_goal(goal_id, limit).await
-    }
-
-    async fn list_ready_follow_ups(&self, limit: usize) -> Result<Vec<FollowUpTask>> {
-        self.inner.list_ready_follow_ups(limit).await
-    }
-
-    async fn upsert_watch_trigger(&self, trigger: WatchTrigger) -> Result<WatchTrigger> {
-        self.inner.upsert_watch_trigger(trigger).await
-    }
-
-    async fn get_watch_trigger(
-        &self,
-        watch_trigger_id: &WatchTriggerId,
-    ) -> Result<Option<WatchTrigger>> {
-        self.inner.get_watch_trigger(watch_trigger_id).await
-    }
-
-    async fn list_active_watch_triggers_due_before(
-        &self,
-        now: time::OffsetDateTime,
-        limit: usize,
-    ) -> Result<Vec<WatchTrigger>> {
-        self.inner
-            .list_active_watch_triggers_due_before(now, limit)
-            .await
-    }
-
-    async fn list_active_channel_message_watch_triggers(
-        &self,
-        channel_adapter_id: &str,
-        external_thread_id: &str,
-        limit: usize,
-    ) -> Result<Vec<WatchTrigger>> {
-        self.inner
-            .list_active_channel_message_watch_triggers(
-                channel_adapter_id,
-                external_thread_id,
-                limit,
-            )
-            .await
-    }
-
-    async fn list_active_task_outcome_watch_triggers(
-        &self,
-        task_id: &zen_agent_domain::TaskId,
-        limit: usize,
-    ) -> Result<Vec<WatchTrigger>> {
-        self.inner
-            .list_active_task_outcome_watch_triggers(task_id, limit)
-            .await
-    }
-
-    async fn list_watch_triggers_for_goal(
-        &self,
-        goal_id: &StewardshipGoalId,
-        limit: usize,
-    ) -> Result<Vec<WatchTrigger>> {
-        self.inner
-            .list_watch_triggers_for_goal(goal_id, limit)
-            .await
-    }
-
-    async fn upsert_schedule_intent(&self, intent: ScheduleIntent) -> Result<ScheduleIntent> {
-        self.inner.upsert_schedule_intent(intent).await
-    }
-
-    async fn get_schedule_intent(
-        &self,
-        intent_id: &ScheduleIntentId,
-    ) -> Result<Option<ScheduleIntent>> {
-        self.inner.get_schedule_intent(intent_id).await
-    }
-
-    async fn list_schedule_intents(
-        &self,
-        workspace_id: &str,
-        state: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<ScheduleIntent>> {
-        self.inner
-            .list_schedule_intents(workspace_id, state, limit)
-            .await
-    }
-
-    async fn list_schedule_intents_for_goal(
-        &self,
-        goal_id: &StewardshipGoalId,
-        limit: usize,
-    ) -> Result<Vec<ScheduleIntent>> {
-        self.inner
-            .list_schedule_intents_for_goal(goal_id, limit)
-            .await
-    }
-
-    async fn upsert_scheduled_automation_run(
-        &self,
-        run: ScheduledAutomationRun,
-    ) -> Result<ScheduledAutomationRun> {
-        self.inner.upsert_scheduled_automation_run(run).await
-    }
-
-    async fn get_scheduled_automation_run_by_dedupe_key(
-        &self,
-        dedupe_key: &str,
-    ) -> Result<Option<ScheduledAutomationRun>> {
-        self.inner
-            .get_scheduled_automation_run_by_dedupe_key(dedupe_key)
-            .await
-    }
-
-    async fn list_scheduled_automation_runs_for_goal(
-        &self,
-        goal_id: &StewardshipGoalId,
-        limit: usize,
-    ) -> Result<Vec<ScheduledAutomationRun>> {
-        self.inner
-            .list_scheduled_automation_runs_for_goal(goal_id, limit)
-            .await
-    }
-
-    async fn list_scheduled_automation_candidates(
-        &self,
-        workspace_id: &str,
-        limit: usize,
-    ) -> Result<Vec<WatchTrigger>> {
-        self.inner
-            .list_scheduled_automation_candidates(workspace_id, limit)
-            .await
-    }
-
-    async fn record_goal_memory_link(&self, link: GoalMemoryLink) -> Result<GoalMemoryLink> {
-        self.inner.record_goal_memory_link(link).await
-    }
-
-    async fn list_goal_memory_links(
-        &self,
-        goal_id: &StewardshipGoalId,
-        limit: usize,
-    ) -> Result<Vec<GoalMemoryLink>> {
-        self.inner.list_goal_memory_links(goal_id, limit).await
-    }
-}
-
-#[async_trait]
-impl AutonomyStorePort for FaultInjectingAutonomyStore {
-    async fn set_workspace_autonomy_level(
-        &self,
-        workspace_id: &str,
-        level: AutonomyLevel,
-    ) -> Result<AutonomyLevel> {
-        self.inner
-            .set_workspace_autonomy_level(workspace_id, level)
-            .await
-    }
-
-    async fn get_workspace_autonomy_level(&self, workspace_id: &str) -> Result<AutonomyLevel> {
-        self.inner.get_workspace_autonomy_level(workspace_id).await
-    }
-
-    async fn upsert_delegation_scope(&self, scope: DelegationScope) -> Result<DelegationScope> {
-        self.inner.upsert_delegation_scope(scope).await
-    }
-
-    async fn get_delegation_scope(
-        &self,
-        scope_id: &DelegationScopeId,
-    ) -> Result<Option<DelegationScope>> {
-        self.inner.get_delegation_scope(scope_id).await
-    }
-
-    async fn list_delegation_scopes(
-        &self,
-        workspace_id: &str,
-        state: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<DelegationScope>> {
-        self.inner
-            .list_delegation_scopes(workspace_id, state, limit)
-            .await
-    }
-
-    async fn list_active_delegations_for_goal(
-        &self,
-        goal_id: &StewardshipGoalId,
-        now: time::OffsetDateTime,
-    ) -> Result<Vec<DelegationScope>> {
-        self.inner
-            .list_active_delegations_for_goal(goal_id, now)
-            .await
-    }
-
-    async fn record_autonomy_audit_event(
-        &self,
-        _event: AutonomyAuditEvent,
-    ) -> Result<AutonomyAuditEvent> {
-        Err(anyhow!("autonomy audit write fault injected"))
-    }
-
-    async fn get_autonomy_audit_event(
-        &self,
-        event_id: &AutonomyAuditEventId,
-    ) -> Result<Option<AutonomyAuditEvent>> {
-        self.inner.get_autonomy_audit_event(event_id).await
-    }
-
-    async fn list_autonomy_audit_events(
-        &self,
-        workspace_id: &str,
-        limit: usize,
-    ) -> Result<Vec<AutonomyAuditEvent>> {
-        self.inner
-            .list_autonomy_audit_events(workspace_id, limit)
-            .await
-    }
-}
-
-#[async_trait]
-impl ProfileFactStorePort for FaultInjectingProfileFactStore {
-    async fn upsert_profile_fact(&self, fact: ProfileFact) -> Result<ProfileFact> {
-        self.inner.upsert_profile_fact(fact).await
-    }
-
-    async fn get_profile_fact(
-        &self,
-        profile_fact_id: &ProfileFactId,
-    ) -> Result<Option<ProfileFact>> {
-        self.inner.get_profile_fact(profile_fact_id).await
-    }
-
-    async fn get_profile_fact_by_key(&self, profile_key: &str) -> Result<Option<ProfileFact>> {
-        self.inner.get_profile_fact_by_key(profile_key).await
-    }
-
-    async fn list_profile_facts(
-        &self,
-        state: Option<ProfileFactState>,
-        limit: usize,
-    ) -> Result<Vec<ProfileFact>> {
-        self.inner.list_profile_facts(state, limit).await
-    }
-
-    async fn list_active_profile_facts_for_context(
-        &self,
-        _workspace_id: &str,
-        _limit: usize,
-    ) -> Result<Vec<ProfileFact>> {
-        Err(anyhow!("profile recall fault injected"))
-    }
-
-    async fn disable_profile_fact(
-        &self,
-        profile_fact_id: &ProfileFactId,
-        reason: String,
-    ) -> Result<Option<ProfileFact>> {
-        self.inner
-            .disable_profile_fact(profile_fact_id, reason)
-            .await
-    }
-
-    async fn reset_profile_facts(&self) -> Result<u64> {
-        self.inner.reset_profile_facts().await
-    }
-}
-
 pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -860,135 +355,26 @@ pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
 >;
-pub type ProjectionReadTestAppService = SessionRuntimeAppService<
-    SqliteRuntimeStateStore,
-    ProjectionReadSpyRuntimeEventStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    StaticToolRegistry,
-    NativeAndLegacyToolExecutor,
-    RecordingChatModel,
-    StaticPersonalPolicyEvaluator,
-    SqliteRuntimeStateStore,
-    StaticSandboxProfileCatalog,
-    StaticExtensionCatalog,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
->;
-pub type RecallFailingTestAppService = SessionRuntimeAppService<
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    FaultInjectingMemoryStore,
-    SqliteRuntimeStateStore,
-    StaticToolRegistry,
-    NativeAndLegacyToolExecutor,
-    RecordingChatModel,
-    StaticPersonalPolicyEvaluator,
-    SqliteRuntimeStateStore,
-    StaticSandboxProfileCatalog,
-    StaticExtensionCatalog,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
->;
-pub type WriteFailingTestAppService = RecallFailingTestAppService;
-pub type ProfileRecallFailingTestAppService = SessionRuntimeAppService<
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    StaticToolRegistry,
-    NativeAndLegacyToolExecutor,
-    RecordingChatModel,
-    StaticPersonalPolicyEvaluator,
-    SqliteRuntimeStateStore,
-    StaticSandboxProfileCatalog,
-    StaticExtensionCatalog,
-    SqliteRuntimeStateStore,
-    FaultInjectingProfileFactStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
->;
-pub type AutonomyAuditWriteFailingTestAppService = SessionRuntimeAppService<
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    StaticToolRegistry,
-    NativeAndLegacyToolExecutor,
-    RecordingChatModel,
-    StaticPersonalPolicyEvaluator,
-    SqliteRuntimeStateStore,
-    StaticSandboxProfileCatalog,
-    StaticExtensionCatalog,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    SqliteRuntimeStateStore,
-    FaultInjectingAutonomyStore,
->;
-
 pub async fn build_sqlite_backed_app_service() -> anyhow::Result<SqliteSessionRuntimeAppService> {
-    let mut path = std::env::temp_dir();
-    path.push(format!("zen-agent-app-{}.sqlite3", uuid::Uuid::new_v4()));
-    let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
-    build_sqlite_backed_app_service_with_database_url(&database_url).await
+    RuntimeTestBuilder::sqlite().build_compat().await
 }
 
 pub async fn build_sqlite_backed_app_service_with_database_url(
     database_url: &str,
 ) -> anyhow::Result<SqliteSessionRuntimeAppService> {
-    build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-        database_url,
-        unique_temp_workspace_root("zen-agent-app-workspace"),
-        StubChatModel,
-    )
-    .await
+    RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url)
+        .build_compat()
+        .await
 }
 
 pub async fn build_sqlite_backed_app_service_with_workspace_root(
     workspace_root: PathBuf,
 ) -> anyhow::Result<SqliteSessionRuntimeAppService> {
-    std::fs::create_dir_all(&workspace_root)?;
-    let mut path = std::env::temp_dir();
-    path.push(format!("zen-agent-app-{}.sqlite3", uuid::Uuid::new_v4()));
-    let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
-    build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-        &database_url,
-        workspace_root,
-        StubChatModel,
-    )
-    .await
+    RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace_root)
+        .build_compat()
+        .await
 }
 
 pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model<M>(
@@ -999,16 +385,34 @@ pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_an
 where
     M: ChatModelPort + Clone + 'static,
 {
-    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
-        database_url,
-        workspace_root,
-        chat_model,
-        StaticExtensionCatalog::for_p5_m1(),
-    )
-    .await
+    RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url)
+        .with_workspace_root(workspace_root)
+        .build_compat_with_chat_model(chat_model)
+        .await
 }
 
 pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog<
+    M,
+    K,
+>(
+    database_url: &str,
+    workspace_root: PathBuf,
+    chat_model: M,
+    extension_catalog: K,
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K>>
+where
+    M: ChatModelPort + Clone + 'static,
+    K: ExtensionCatalogPort + Clone + 'static,
+{
+    RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url)
+        .with_workspace_root(workspace_root)
+        .build_compat_with_chat_model_and_extension_catalog(chat_model, extension_catalog)
+        .await
+}
+
+pub(crate) async fn build_sqlite_runtime_compat_with_database_url_workspace_root_chat_model_and_extension_catalog<
     M,
     K,
 >(
@@ -1873,12 +1277,10 @@ pub async fn build_sqlite_backed_app_service_with_database_url_and_chat_model<M>
 where
     M: ChatModelPort + Clone + 'static,
 {
-    build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-        database_url,
-        unique_temp_workspace_root("zen-agent-app-workspace"),
-        chat_model,
-    )
-    .await
+    RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url)
+        .build_compat_with_chat_model(chat_model)
+        .await
 }
 
 pub async fn build_sqlite_backed_app_service_with_session_tool_budget(
@@ -2118,7 +1520,13 @@ pub async fn build_profile_recall_failing_test_service(
         uuid::Uuid::new_v4()
     ));
     let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
-    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    build_profile_recall_failing_test_service_with_database_url(&database_url).await
+}
+
+pub async fn build_profile_recall_failing_test_service_with_database_url(
+    database_url: &str,
+) -> anyhow::Result<ProfileRecallFailingTestAppService> {
+    let store = SqliteRuntimeStateStore::connect(database_url).await?;
     let workspace_root = unique_temp_workspace_root("zen-agent-profile-recall-failing-workspace");
     std::fs::create_dir_all(&workspace_root)?;
     let profile_store = FaultInjectingProfileFactStore::recall_failing(store.clone());

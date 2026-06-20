@@ -58,7 +58,9 @@ fn prompt_source_sections_render_in_stable_contract_order() {
 }
 
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let reply = service
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
@@ -90,7 +92,9 @@ async fn submit_prompt_appends_turn_events_and_returns_assistant_reply() -> Resu
 
 #[tokio::test]
 async fn submit_prompt_rebuilds_history_from_runtime_events() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let first = service
@@ -193,13 +197,12 @@ async fn submit_prompt_uses_context_service_snapshot_for_final_model_context() -
 #[tokio::test]
 async fn submit_prompt_uses_provider_metadata_for_pre_call_pressure_limit() -> Result<()> {
     let db_url = temp_db_url("provider-pressure-metadata");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
-        &db_url,
-        ProviderLimitedChatModel {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat_with_chat_model(ProviderLimitedChatModel {
             max_context_units: Some(4096),
-        },
-    )
-    .await?;
+        })
+        .await?;
     let started = service.start_session().await?;
 
     service
@@ -232,7 +235,9 @@ async fn submit_prompt_uses_provider_metadata_for_pre_call_pressure_limit() -> R
 
 #[tokio::test]
 async fn submit_prompt_falls_back_to_heuristic_pressure_without_provider_limit() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     service
@@ -263,7 +268,9 @@ async fn submit_prompt_falls_back_to_heuristic_pressure_without_provider_limit()
 
 #[tokio::test]
 async fn submit_prompt_records_streaming_model_and_assistant_delta_events() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -297,11 +304,10 @@ async fn submit_prompt_records_streaming_model_and_assistant_delta_events() -> R
 #[tokio::test]
 async fn submit_prompt_consumes_real_streaming_text_thinking_and_usage_events() -> Result<()> {
     let db_url = temp_db_url("real-streaming-model");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
-        &db_url,
-        PlannedStreamingChatModel,
-    )
-    .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat_with_chat_model(PlannedStreamingChatModel)
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -433,7 +439,9 @@ impl ChatModelPort for PlannedStreamingChatModel {
 
 #[tokio::test]
 async fn submit_prompt_rejects_interrupted_session() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     service
@@ -451,7 +459,9 @@ async fn submit_prompt_rejects_interrupted_session() -> Result<()> {
 
 #[tokio::test]
 async fn blocked_prompt_guard_does_not_call_model() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let err = service
@@ -529,7 +539,9 @@ fn channel_prompt_evidence_block_renders_source_without_changing_plain_prompts()
 #[tokio::test]
 async fn draft_resume_prompt_does_not_execute_tools_even_if_action_summary_mentions_tool(
 ) -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;

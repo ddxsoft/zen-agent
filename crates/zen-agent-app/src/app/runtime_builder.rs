@@ -1,6 +1,8 @@
 use std::{marker::PhantomData, path::PathBuf, sync::Arc};
 
-use zen_agent_adapters::{BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor};
+use zen_agent_adapters::{
+    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, StaticExtensionCatalog,
+};
 use zen_agent_domain::PersonalBudgetLimit;
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -129,24 +131,48 @@ impl RuntimeBuilder {
             self.config.session_tool_budget,
         ) {
             (Some(database_url), Some(workspace_root), None) => {
-                crate::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+                crate::build_sqlite_runtime_compat_with_database_url_workspace_root_chat_model_and_extension_catalog(
                     &database_url,
                     workspace_root,
                     zen_agent_adapters::StubChatModel,
+                    StaticExtensionCatalog::for_p5_m1(),
                 )
                 .await?
             }
             (Some(database_url), None, None) => {
-                crate::build_sqlite_backed_app_service_with_database_url(&database_url).await?
+                let workspace_root = unique_workspace_root();
+                crate::build_sqlite_runtime_compat_with_database_url_workspace_root_chat_model_and_extension_catalog(
+                    &database_url,
+                    workspace_root,
+                    zen_agent_adapters::StubChatModel,
+                    StaticExtensionCatalog::for_p5_m1(),
+                )
+                .await?
             }
             (None, Some(workspace_root), None) => {
-                crate::build_sqlite_backed_app_service_with_workspace_root(workspace_root).await?
+                let database_url = unique_database_url();
+                crate::build_sqlite_runtime_compat_with_database_url_workspace_root_chat_model_and_extension_catalog(
+                    &database_url,
+                    workspace_root,
+                    zen_agent_adapters::StubChatModel,
+                    StaticExtensionCatalog::for_p5_m1(),
+                )
+                .await?
             }
             (None, None, Some(max_tool_units)) => {
                 crate::build_sqlite_backed_app_service_with_session_tool_budget(max_tool_units)
                     .await?
             }
-            (None, None, None) => crate::build_sqlite_backed_app_service().await?,
+            (None, None, None) => {
+                let database_url = unique_database_url();
+                crate::build_sqlite_runtime_compat_with_database_url_workspace_root_chat_model_and_extension_catalog(
+                    &database_url,
+                    unique_workspace_root(),
+                    zen_agent_adapters::StubChatModel,
+                    StaticExtensionCatalog::for_p5_m1(),
+                )
+                .await?
+            }
             (Some(_), Some(_), Some(_))
             | (Some(_), None, Some(_))
             | (None, Some(_), Some(_)) => {
@@ -168,13 +194,13 @@ impl RuntimeBuilder {
         let workspace_root = self.config.workspace_root.ok_or_else(|| {
             anyhow::anyhow!("RuntimeBuilder requires workspace_root for configured chat model")
         })?;
-        let app_service =
-            crate::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-                &database_url,
-                workspace_root,
-                chat_model,
-            )
-            .await?;
+        let app_service = crate::build_sqlite_runtime_compat_with_database_url_workspace_root_chat_model_and_extension_catalog(
+            &database_url,
+            workspace_root,
+            chat_model,
+            StaticExtensionCatalog::for_p5_m1(),
+        )
+        .await?;
         Ok(ZenAgentApp::from_session_runtime(app_service))
     }
 
@@ -193,7 +219,7 @@ impl RuntimeBuilder {
         let workspace_root = self.config.workspace_root.clone().ok_or_else(|| {
             anyhow::anyhow!("RuntimeBuilder requires workspace_root for configured catalog")
         })?;
-        let app_service = crate::build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
+        let app_service = crate::build_sqlite_runtime_compat_with_database_url_workspace_root_chat_model_and_extension_catalog(
             &database_url,
             workspace_root,
             chat_model,
@@ -305,6 +331,21 @@ impl RuntimeBuilder {
         }
         app_service
     }
+}
+
+fn unique_database_url() -> String {
+    let path = std::env::temp_dir().join(format!(
+        "zen-agent-runtime-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn unique_workspace_root() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "zen-agent-runtime-workspace-{}",
+        uuid::Uuid::new_v4()
+    ))
 }
 
 pub(crate) trait RuntimeArchitectureSource {

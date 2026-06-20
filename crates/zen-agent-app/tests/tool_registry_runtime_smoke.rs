@@ -7,11 +7,9 @@ use zen_agent_ports::ToolSpecQuery;
 async fn remote_catalog_entries_and_staged_proposals_are_not_model_visible_tools() -> Result<()> {
     let db_url = temp_db_url("remote-catalog-non-visible");
     let registry_index = write_remote_registry_fixture_index()?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
-            &db_url,
-            registry_index.to_string_lossy().to_string(),
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_remote_registry_compat(registry_index.to_string_lossy().to_string())
         .await?;
     service
         .extensions()
@@ -44,7 +42,9 @@ async fn remote_catalog_entries_and_staged_proposals_are_not_model_visible_tools
 
 #[tokio::test]
 async fn submit_prompt_executes_registered_native_tool_without_echo_hardcoding() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -68,7 +68,9 @@ async fn submit_prompt_executes_registered_native_tool_without_echo_hardcoding()
 
 #[tokio::test]
 async fn delegated_child_visible_tools_are_parent_subset() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let parent = service
         .submit_prompt(started.session_id, "parent task".to_owned())
@@ -120,7 +122,9 @@ fn write_remote_registry_fixture_index() -> Result<std::path::PathBuf> {
 
 #[tokio::test]
 async fn submit_prompt_routes_legacy_tool_through_policy_approval_before_execution() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let submitted = service
@@ -160,7 +164,9 @@ async fn submit_prompt_routes_legacy_tool_through_policy_approval_before_executi
 
 #[tokio::test]
 async fn submit_prompt_marks_task_failed_when_tool_is_not_registered() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let err = service
@@ -198,7 +204,9 @@ async fn submit_prompt_marks_task_failed_when_tool_is_not_registered() -> Result
 
 #[tokio::test]
 async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
     let native_echo = tools
@@ -291,7 +299,9 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
 
 #[tokio::test]
 async fn runtime_registry_uses_composite_registry_without_normal_conflicts() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let conflicts = service.list_tool_registry_conflicts().await?;
     assert!(conflicts.is_empty());
@@ -309,7 +319,9 @@ async fn runtime_registry_uses_composite_registry_without_normal_conflicts() -> 
 
 #[tokio::test]
 async fn runtime_resolves_visible_tools_from_composite_registry() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let tools = service.list_visible_tools_for_model().await?;
 
@@ -340,7 +352,9 @@ async fn runtime_resolves_visible_tools_from_composite_registry() -> Result<()> 
 
 #[tokio::test]
 async fn visible_tools_preserve_existing_high_frequency_subset() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let visible = service.list_visible_tools_for_model().await?;
     let high_frequency = visible
@@ -372,7 +386,9 @@ async fn visible_tools_preserve_existing_high_frequency_subset() -> Result<()> {
 
 #[tokio::test]
 async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let diagnostics = service.inspect_tool_diagnostics().await?;
 
@@ -436,11 +452,12 @@ async fn runtime_can_resolve_visible_mcp_tools_from_composite_registry() -> Resu
         }],
         resources: Vec::new(),
     })?;
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_sources_for_test(
-        std::env::temp_dir().join(format!("zen-agent-mcp-{}", uuid::Uuid::new_v4())),
-        vec![catalog.source],
-    )
-    .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(
+            std::env::temp_dir().join(format!("zen-agent-mcp-{}", uuid::Uuid::new_v4())),
+        )
+        .build_mcp_sources_compat(vec![catalog.source])
+        .await?;
 
     let diagnostics = service.inspect_tool_diagnostics().await?;
 
@@ -477,11 +494,12 @@ async fn mcp_transport_visibility_exposes_trusted_ready_read_only_http_tool() ->
         }],
         resources: Vec::new(),
     })?;
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_sources_for_test(
-        std::env::temp_dir().join(format!("zen-agent-mcp-http-{}", uuid::Uuid::new_v4())),
-        vec![catalog.source],
-    )
-    .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(
+            std::env::temp_dir().join(format!("zen-agent-mcp-http-{}", uuid::Uuid::new_v4())),
+        )
+        .build_mcp_sources_compat(vec![catalog.source])
+        .await?;
 
     let visible = service.list_visible_tools_for_model().await?;
 
@@ -512,14 +530,13 @@ async fn mcp_transport_visibility_hides_trust_blocked_http_tool() -> Result<()> 
         }],
         resources: Vec::new(),
     })?;
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_sources_for_test(
-        std::env::temp_dir().join(format!(
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(std::env::temp_dir().join(format!(
             "zen-agent-mcp-http-blocked-{}",
             uuid::Uuid::new_v4()
-        )),
-        vec![catalog.source],
-    )
-    .await?;
+        )))
+        .build_mcp_sources_compat(vec![catalog.source])
+        .await?;
 
     let visible = service.list_visible_tools_for_model().await?;
     let diagnostics = service.inspect_tool_diagnostics().await?;
@@ -555,14 +572,13 @@ async fn runtime_setup_needed_mcp_catalog_tool_is_not_model_visible() -> Result<
         }],
         resources: Vec::new(),
     })?;
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_sources_for_test(
-        std::env::temp_dir().join(format!(
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(std::env::temp_dir().join(format!(
             "zen-agent-mcp-runtime-setup-needed-{}",
             uuid::Uuid::new_v4()
-        )),
-        vec![catalog.source],
-    )
-    .await?;
+        )))
+        .build_mcp_sources_compat(vec![catalog.source])
+        .await?;
 
     let visible = service.list_visible_tools_for_model().await?;
     let diagnostics = service.inspect_tool_diagnostics().await?;
@@ -602,11 +618,12 @@ async fn runtime_mcp_diagnostics_reports_conflicted_tools_without_model_visibili
         source_name: "mcp:shared-shadow".to_owned(),
         tools: docs.source.tools.clone(),
     };
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_sources_for_test(
-        std::env::temp_dir().join(format!("zen-agent-mcp-conflict-{}", uuid::Uuid::new_v4())),
-        vec![docs.source, shadow],
-    )
-    .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(
+            std::env::temp_dir().join(format!("zen-agent-mcp-conflict-{}", uuid::Uuid::new_v4())),
+        )
+        .build_mcp_sources_compat(vec![docs.source, shadow])
+        .await?;
 
     let diagnostics = service.inspect_tool_diagnostics().await?;
 
@@ -627,9 +644,8 @@ async fn runtime_mcp_diagnostics_reports_conflicted_tools_without_model_visibili
 
 #[tokio::test]
 async fn runtime_registry_exposes_catalog_visible_plugin_executable_tool() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test(
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_local_plugin_catalog_compat()
         .await?;
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
@@ -646,9 +662,8 @@ async fn runtime_registry_exposes_catalog_visible_plugin_executable_tool() -> Re
 
 #[tokio::test]
 async fn runtime_resolves_catalog_visible_plugin_executable_tool_for_model() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test(
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_local_plugin_catalog_compat()
         .await?;
 
     let tools = service.list_visible_tools_for_model().await?;
@@ -663,9 +678,8 @@ async fn runtime_resolves_catalog_visible_plugin_executable_tool_for_model() -> 
 
 #[tokio::test]
 async fn runtime_registry_hides_conflicted_plugin_executable_tool() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_conflicted_plugin_executable_catalog_for_test(
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_conflicted_plugin_catalog_compat()
         .await?;
 
     let conflicts = service.list_tool_registry_conflicts().await?;
@@ -688,9 +702,8 @@ async fn runtime_registry_hides_conflicted_plugin_executable_tool() -> Result<()
 #[tokio::test]
 async fn runtime_plugin_diagnostics_explain_source_manifest_visibility_and_next_action(
 ) -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test(
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_local_plugin_catalog_compat()
         .await?;
 
     let diagnostics = service.inspect_tool_diagnostics().await?;
@@ -726,9 +739,8 @@ async fn runtime_plugin_diagnostics_explain_source_manifest_visibility_and_next_
 
 #[tokio::test]
 async fn runtime_plugin_diagnostics_explain_conflict_owners() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_conflicted_plugin_executable_catalog_for_test(
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_conflicted_plugin_catalog_compat()
         .await?;
 
     let diagnostics = service.inspect_tool_diagnostics().await?;
@@ -752,9 +764,8 @@ async fn runtime_plugin_diagnostics_explain_conflict_owners() -> Result<()> {
 
 #[tokio::test]
 async fn plugin_executable_runtime_ready_is_model_visible_with_runtime_evidence() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_runtime_ready_plugin_executable_catalog_for_test(
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_runtime_ready_plugin_catalog_compat()
         .await?;
 
     let visible = service.list_visible_tools_for_model().await?;
@@ -792,9 +803,8 @@ async fn plugin_executable_runtime_ready_is_model_visible_with_runtime_evidence(
 
 #[tokio::test]
 async fn plugin_executable_runtime_setup_needed_is_not_model_visible() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_runtime_setup_needed_plugin_executable_catalog_for_test(
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_runtime_setup_needed_plugin_catalog_compat()
         .await?;
 
     let visible = service.list_visible_tools_for_model().await?;
@@ -827,9 +837,9 @@ async fn plugin_executable_runtime_setup_needed_is_not_model_visible() -> Result
 
 #[tokio::test]
 async fn runtime_registry_hides_skill_executable_tool_until_explicit_enable() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_skill_executable_catalog_for_test()
-            .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_skill_catalog_compat()
+        .await?;
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
 
@@ -841,9 +851,8 @@ async fn runtime_registry_hides_skill_executable_tool_until_explicit_enable() ->
 
 #[tokio::test]
 async fn runtime_registry_registers_skill_executable_tool_when_explicitly_enabled() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_enabled_skill_executable_catalog_for_test(
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_enabled_skill_catalog_compat()
         .await?;
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
@@ -858,9 +867,8 @@ async fn runtime_registry_registers_skill_executable_tool_when_explicitly_enable
 
 #[tokio::test]
 async fn skill_executable_runtime_setup_needed_is_not_model_visible() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_runtime_setup_needed_skill_executable_catalog_for_test(
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_runtime_setup_needed_skill_catalog_compat()
         .await?;
 
     let visible = service.list_visible_tools_for_model().await?;

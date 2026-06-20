@@ -8,10 +8,10 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
 
 #[tokio::test]
 async fn mcp_resource_read_returns_bounded_audit_snapshot() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
-        unique_workspace("mcp-resource-read")?,
-    )
-    .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-resource-read")?)
+        .build_fake_mcp_runtime_compat()
+        .await?;
 
     let snapshot = service
         .read_mcp_resource_for_test(zen_agent_app::ReadMcpResourceRequest {
@@ -50,10 +50,10 @@ async fn mcp_resource_read_returns_bounded_audit_snapshot() -> Result<()> {
 
 #[tokio::test]
 async fn mcp_resource_read_rejects_disallowed_prefix_without_calling_client() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
-        unique_workspace("mcp-resource-prefix")?,
-    )
-    .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-resource-prefix")?)
+        .build_fake_mcp_runtime_compat()
+        .await?;
 
     let err = service
         .read_mcp_resource_for_test(zen_agent_app::ReadMcpResourceRequest {

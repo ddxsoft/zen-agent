@@ -5,7 +5,9 @@ use zen_agent_ports::ChatModelPort;
 
 #[tokio::test]
 async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -48,7 +50,9 @@ async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Re
 
 #[tokio::test]
 async fn tool_loop_rechecks_context_pressure_before_second_model_call() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     service
@@ -97,7 +101,9 @@ async fn tool_loop_rechecks_context_pressure_before_second_model_call() -> Resul
 
 #[tokio::test]
 async fn model_requested_approval_returns_waiting_approval() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -119,7 +125,9 @@ async fn model_requested_approval_returns_waiting_approval() -> Result<()> {
 
 #[tokio::test]
 async fn approved_model_requested_tool_resumes_model_and_completes_answer() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -157,7 +165,9 @@ async fn approved_model_requested_tool_resumes_model_and_completes_answer() -> R
 
 #[tokio::test]
 async fn invalid_model_tool_call_fails_task_and_records_failed_tool_call() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let err = service
@@ -196,7 +206,9 @@ async fn invalid_model_tool_call_fails_task_and_records_failed_tool_call() -> Re
 
 #[tokio::test]
 async fn failing_model_requested_tool_records_failed_completion() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let err = service
@@ -250,7 +262,9 @@ async fn failing_model_requested_tool_records_failed_completion() -> Result<()> 
 
 #[tokio::test]
 async fn model_tool_loop_exhaustion_fails_task_after_max_turns() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let err = service
@@ -288,8 +302,10 @@ async fn model_tool_loop_exhaustion_fails_task_after_max_turns() -> Result<()> {
 async fn model_requested_fs_read_tool_returns_file_content_to_final_answer() -> Result<()> {
     let workspace = unique_workspace("model-fs-read")?;
     std::fs::write(workspace.join("note.txt"), "from file")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -308,8 +324,10 @@ async fn model_requested_fs_read_tool_returns_file_content_to_final_answer() -> 
 async fn direct_native_fs_list_tool_prompt_returns_bounded_listing() -> Result<()> {
     let workspace = unique_workspace("app-fs-list")?;
     std::fs::write(workspace.join("README.md"), "readme")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -337,8 +355,10 @@ async fn direct_native_fs_list_tool_prompt_returns_bounded_listing() -> Result<(
 async fn direct_native_fs_glob_tool_prompt_returns_bounded_matches() -> Result<()> {
     let workspace = unique_workspace("app-fs-glob")?;
     std::fs::write(workspace.join("main.rs"), "fn main() {}")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -366,8 +386,10 @@ async fn direct_native_fs_glob_tool_prompt_returns_bounded_matches() -> Result<(
 async fn direct_native_fs_grep_tool_prompt_returns_bounded_matches() -> Result<()> {
     let workspace = unique_workspace("app-fs-grep")?;
     std::fs::write(workspace.join("main.rs"), "fn main() {}\n// needle\n")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -394,9 +416,10 @@ async fn direct_native_fs_grep_tool_prompt_returns_bounded_matches() -> Result<(
 async fn direct_native_fs_edit_tool_prompt_requires_approval_then_updates_file() -> Result<()> {
     let workspace = unique_workspace("app-fs-edit")?;
     std::fs::write(workspace.join("note.txt"), "before\n")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
-            .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -440,9 +463,10 @@ async fn direct_native_fs_patch_tool_prompt_requires_approval_then_updates_file(
     let file = workspace.join("src").join("lib.rs");
     std::fs::create_dir_all(file.parent().unwrap())?;
     std::fs::write(&file, "before\n")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
-            .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -482,8 +506,10 @@ async fn direct_native_git_status_tool_prompt_returns_without_approval() -> Resu
     let workspace = unique_workspace("app-git-status")?;
     init_git_workspace(&workspace)?;
     std::fs::write(workspace.join("note.txt"), "hello\n")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -512,8 +538,10 @@ async fn direct_native_git_status_tool_prompt_returns_without_approval() -> Resu
 async fn direct_native_git_diff_tool_prompt_rejects_invalid_pathspec() -> Result<()> {
     let workspace = unique_workspace("app-git-diff-invalid")?;
     init_git_workspace(&workspace)?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let err = service
@@ -531,7 +559,9 @@ async fn direct_native_git_diff_tool_prompt_rejects_invalid_pathspec() -> Result
 
 #[tokio::test]
 async fn tool_activity_events_include_task_tool_and_lifecycle_context() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let reply = service
         .submit_prompt(
@@ -576,8 +606,10 @@ async fn partial_file_read_output_remains_successful_but_visible() -> Result<()>
     let workspace = unique_workspace("partial-file-read")?;
     let large = "x".repeat(70_000);
     std::fs::write(workspace.join("large.txt"), large)?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -608,7 +640,9 @@ async fn partial_file_read_output_remains_successful_but_visible() -> Result<()>
 #[tokio::test]
 async fn tool_output_compaction_stores_original_and_compacted_projection_separately() -> Result<()>
 {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -655,7 +689,8 @@ async fn tool_output_compaction_stores_original_and_compacted_projection_separat
 
 #[tokio::test]
 async fn local_skill_executable_tool_runs_after_policy_approval() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_enabled_skill_executable_catalog_for_test()
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_enabled_skill_catalog_compat()
         .await?;
     let started = service.start_session().await?;
 
@@ -736,7 +771,8 @@ async fn local_skill_executable_tool_runs_after_policy_approval() -> Result<()> 
 
 #[tokio::test]
 async fn local_skill_executable_denied_approval_does_not_execute() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_enabled_skill_executable_catalog_for_test()
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_enabled_skill_catalog_compat()
         .await?;
     let started = service.start_session().await?;
 
@@ -871,10 +907,10 @@ async fn model_without_tool_support_preserves_provider_capability_error() -> Res
 
 #[tokio::test]
 async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
-        unique_workspace("mcp-runtime")?,
-    )
-    .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-runtime")?)
+        .build_fake_mcp_runtime_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -935,10 +971,9 @@ async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<
 
 #[tokio::test]
 async fn mcp_transport_tool_call_records_http_transport_evidence() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_fake_http_mcp_runtime_for_test(
-            unique_workspace("mcp-http-runtime")?,
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-http-runtime")?)
+        .build_fake_http_mcp_runtime_compat()
         .await?;
     let started = service.start_session().await?;
 

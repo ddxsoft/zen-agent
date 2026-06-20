@@ -5,11 +5,9 @@ async fn approved_remote_registry_staged_proposal_review_creates_staged_proposal
 {
     let db_url = temp_db_url("remote-registry-staged-proposal-approved");
     let registry_index = write_remote_registry_fixture_index()?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
-            &db_url,
-            registry_index.to_string_lossy().to_string(),
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_remote_registry_compat(registry_index.to_string_lossy().to_string())
         .await?;
     service
         .extensions()
@@ -58,11 +56,9 @@ async fn rejected_remote_registry_staged_proposal_review_creates_no_staged_propo
 {
     let db_url = temp_db_url("remote-registry-staged-proposal-rejected");
     let registry_index = write_remote_registry_fixture_index()?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
-            &db_url,
-            registry_index.to_string_lossy().to_string(),
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_remote_registry_compat(registry_index.to_string_lossy().to_string())
         .await?;
     service
         .extensions()
@@ -97,7 +93,7 @@ async fn rejected_remote_registry_staged_proposal_review_creates_no_staged_propo
 #[tokio::test]
 async fn accepted_skill_candidate_imports_into_inactive_lifecycle_entry_and_can_activate(
 ) -> Result<()> {
-    let app = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_compat().await?;
     let session = app.start_session().await?;
 
     app.submit_prompt(
@@ -168,7 +164,7 @@ async fn accepted_skill_candidate_imports_into_inactive_lifecycle_entry_and_can_
 
 #[tokio::test]
 async fn non_accepted_skill_candidate_cannot_be_imported_into_lifecycle_registry() -> Result<()> {
-    let app = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_compat().await?;
     let session = app.start_session().await?;
 
     app.submit_prompt(
@@ -197,7 +193,7 @@ async fn non_accepted_skill_candidate_cannot_be_imported_into_lifecycle_registry
 #[tokio::test]
 async fn submit_prompt_auto_attaches_active_lifecycle_skill_context_and_emits_version_evidence(
 ) -> Result<()> {
-    let app = zen_agent_app::build_memory_aware_test_service().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
     let session = app.start_session().await?;
     let imported = seed_and_activate_lifecycle_skill(&app, &session.session_id).await?;
 
@@ -228,7 +224,7 @@ async fn submit_prompt_auto_attaches_active_lifecycle_skill_context_and_emits_ve
 
 #[tokio::test]
 async fn terminal_task_updates_active_skill_effectiveness_metrics() -> Result<()> {
-    let app = zen_agent_app::build_memory_aware_test_service().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
     let session = app.start_session().await?;
     let imported = seed_and_activate_lifecycle_skill(&app, &session.session_id).await?;
 
@@ -254,7 +250,7 @@ async fn terminal_task_updates_active_skill_effectiveness_metrics() -> Result<()
 
 #[tokio::test]
 async fn skill_lifecycle_readiness_reports_active_versions_and_rollback_posture() -> Result<()> {
-    let app = zen_agent_app::build_memory_aware_test_service().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
     let session = app.start_session().await?;
     let imported = seed_and_activate_lifecycle_skill(&app, &session.session_id).await?;
 
@@ -277,7 +273,7 @@ async fn skill_lifecycle_readiness_reports_active_versions_and_rollback_posture(
 
 #[tokio::test]
 async fn skill_lifecycle_readiness_reports_rollback_capable_entries() -> Result<()> {
-    let app = zen_agent_app::build_memory_aware_test_service().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
     let session = app.start_session().await?;
     app.submit_prompt(
         session.session_id.clone(),
@@ -354,7 +350,7 @@ async fn skill_lifecycle_readiness_reports_rollback_capable_entries() -> Result<
 
 #[tokio::test]
 async fn skill_lifecycle_readiness_does_not_mutate_registry_state() -> Result<()> {
-    let app = zen_agent_app::build_memory_aware_test_service().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
     let session = app.start_session().await?;
     app.submit_prompt(
         session.session_id.clone(),
@@ -389,7 +385,7 @@ async fn skill_lifecycle_readiness_does_not_mutate_registry_state() -> Result<()
 }
 
 async fn seed_and_activate_lifecycle_skill(
-    app: &zen_agent_app::MemoryAwareTestAppService,
+    app: &zen_agent_app::MemoryAwareRecordingApp,
     session_id: &str,
 ) -> Result<zen_agent_app::SkillRegistryEntrySnapshot> {
     app.submit_prompt(

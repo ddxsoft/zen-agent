@@ -1,12 +1,14 @@
 use time::{Duration, OffsetDateTime};
 use zen_agent_app::{
-    build_sqlite_backed_app_service, AutonomyDecisionRequest, CreateFollowUpRequest,
-    CreateStewardshipGoalRequest, GrantDelegationScopeRequest,
+    AutonomyDecisionRequest, CreateFollowUpRequest, CreateStewardshipGoalRequest,
+    GrantDelegationScopeRequest,
 };
 
 #[tokio::test]
 async fn revoked_delegation_blocks_new_autonomous_follow_up_action() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let session = service.start_session().await?;
     let goal = service
         .create_stewardship_goal(CreateStewardshipGoalRequest {

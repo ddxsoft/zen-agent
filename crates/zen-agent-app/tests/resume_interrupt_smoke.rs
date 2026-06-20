@@ -5,7 +5,9 @@ use zen_agent_domain::TaskLifecycleState;
 
 #[tokio::test]
 async fn interrupt_session_persists_interrupted_state_and_emits_runtime_event() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let interrupted = service
@@ -28,7 +30,9 @@ async fn interrupt_session_persists_interrupted_state_and_emits_runtime_event() 
 
 #[tokio::test]
 async fn interrupted_session_rejects_submit_prompt_until_resumed() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     service
@@ -53,7 +57,9 @@ async fn interrupted_session_rejects_submit_prompt_until_resumed() -> Result<()>
 
 #[tokio::test]
 async fn interrupt_and_resume_do_not_clear_pending_approval() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let waiting = service
@@ -104,7 +110,9 @@ async fn interrupt_and_resume_do_not_clear_pending_approval() -> Result<()> {
 
 #[tokio::test]
 async fn resumed_session_snapshot_preserves_latest_pending_task_and_approval() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -175,7 +183,9 @@ async fn resumed_session_snapshot_preserves_latest_pending_task_and_approval() -
 #[tokio::test]
 async fn cancel_waiting_approval_task_while_interrupted_resolves_approval_and_survives_resume(
 ) -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let waiting = service
         .submit_prompt(
@@ -227,7 +237,9 @@ async fn cancel_waiting_approval_task_while_interrupted_resolves_approval_and_su
 async fn interrupt_after_background_submission_does_not_cancel_registered_job() -> Result<()> {
     use time::OffsetDateTime;
 
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let submitted = service
@@ -291,7 +303,10 @@ async fn resumed_session_can_continue_after_reopen_with_persisted_projection() -
 #[tokio::test]
 async fn resume_after_terminal_tool_failure_preserves_failed_task_and_diagnostics() -> Result<()> {
     let db_url = temp_sqlite_database_url("m4-resume-after-failure");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let _ = service
@@ -306,8 +321,10 @@ async fn resume_after_terminal_tool_failure_preserves_failed_task_and_diagnostic
         .await?;
     drop(service);
 
-    let reopened =
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let reopened = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     reopened.resume_session(started.session_id.clone()).await?;
     let session = reopened
         .get_session(started.session_id.clone())
@@ -338,7 +355,9 @@ async fn resume_after_terminal_tool_failure_preserves_failed_task_and_diagnostic
 
 #[tokio::test]
 async fn parent_resume_consumes_bounded_child_summary() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let parent_session = service.start_session().await?;
     let parent = service
         .submit_prompt(parent_session.session_id, "parent resume task".to_owned())

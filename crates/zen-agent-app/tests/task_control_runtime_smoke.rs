@@ -3,7 +3,9 @@ use time::OffsetDateTime;
 
 #[tokio::test]
 async fn list_tasks_returns_cross_session_snapshots_in_reverse_created_order() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let first = service.start_session().await?;
     let second = service.start_session().await?;
@@ -26,7 +28,9 @@ async fn list_tasks_returns_cross_session_snapshots_in_reverse_created_order() -
 
 #[tokio::test]
 async fn cancel_task_cancels_pending_background_job_before_scheduler_tick() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let submitted = service
@@ -54,7 +58,9 @@ async fn cancel_task_cancels_pending_background_job_before_scheduler_tick() -> R
 
 #[tokio::test]
 async fn list_task_events_after_returns_incremental_task_deltas() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let submitted = service
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())

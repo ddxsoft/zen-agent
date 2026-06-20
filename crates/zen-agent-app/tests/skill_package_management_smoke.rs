@@ -1,7 +1,7 @@
 use anyhow::Result;
 use std::path::PathBuf;
 use uuid::Uuid;
-use zen_agent_adapters::{FilesystemSkillCatalog, StubChatModel};
+use zen_agent_adapters::StubChatModel;
 
 #[tokio::test]
 async fn extensions_service_lists_inspects_views_and_toggles_skill_packages() -> Result<()> {
@@ -722,26 +722,18 @@ impl SkillPackageFixture {
 
     async fn build_service(
         &self,
-    ) -> Result<
-        zen_agent_app::ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<
-            StubChatModel,
-            FilesystemSkillCatalog,
-        >,
-    > {
+    ) -> Result<zen_agent_app::SkillPackageCatalogService<StubChatModel>> {
         let database_path = self.root.join("app.sqlite3");
         let database_url = format!(
             "sqlite://{}",
             database_path.to_string_lossy().replace('\\', "/")
         );
-        let catalog = FilesystemSkillCatalog::new(
-            self.profile_skills_dir.clone(),
-            self.workspace_skills_dir.clone(),
-        );
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
+        zen_agent_app::build_skill_package_catalog_service_for_test(
             &database_url,
             self.root.clone(),
+            self.profile_skills_dir.clone(),
+            self.workspace_skills_dir.clone(),
             StubChatModel,
-            catalog,
         )
         .await
     }

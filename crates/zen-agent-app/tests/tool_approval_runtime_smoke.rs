@@ -9,7 +9,9 @@ use zen_agent_ports::StewardshipStorePort;
 
 #[tokio::test]
 async fn tool_prompt_persists_policy_gated_approval_before_tool_activity() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let reply = service
@@ -37,7 +39,9 @@ async fn tool_prompt_persists_policy_gated_approval_before_tool_activity() -> Re
 
 #[tokio::test]
 async fn retired_echo_alias_returns_migration_error() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let err = service
@@ -55,7 +59,9 @@ async fn retired_echo_alias_returns_migration_error() -> Result<()> {
 
 #[tokio::test]
 async fn approval_prompt_persists_pending_request_and_waits_for_response() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let waiting = service
@@ -98,7 +104,9 @@ async fn approval_prompt_persists_pending_request_and_waits_for_response() -> Re
 
 #[tokio::test]
 async fn cancel_task_turns_waiting_approval_task_into_canceled() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let waiting = service
@@ -125,7 +133,9 @@ async fn cancel_task_turns_waiting_approval_task_into_canceled() -> Result<()> {
 
 #[tokio::test]
 async fn denied_approval_records_assistant_visible_outcome() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -157,9 +167,10 @@ async fn denied_approval_records_assistant_visible_outcome() -> Result<()> {
 #[tokio::test]
 async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome() -> Result<()> {
     let workspace = unique_workspace("deny-fs-write")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
-            .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -215,9 +226,10 @@ async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome()
 #[tokio::test]
 async fn native_shell_approval_contains_safety_context() -> Result<()> {
     let workspace = unique_workspace("approval-shell-safety")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
-            .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let waiting = service
         .submit_prompt(
@@ -246,7 +258,9 @@ async fn native_shell_approval_contains_safety_context() -> Result<()> {
 
 #[tokio::test]
 async fn policy_rejected_tool_records_non_executed_outcome_contract() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let prompt = "tool:unknown.tool {\"value\":\"hello\"}".to_owned();
 
@@ -283,8 +297,10 @@ async fn policy_rejected_tool_records_non_executed_outcome_contract() -> Result<
 #[tokio::test]
 async fn executor_failed_tool_records_failed_outcome_contract() -> Result<()> {
     let workspace = unique_workspace("executor-failed-contract")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -329,8 +345,10 @@ async fn executor_failed_tool_records_failed_outcome_contract() -> Result<()> {
 #[tokio::test]
 async fn approved_shell_timeout_records_tool_failed_contract() -> Result<()> {
     let workspace = unique_workspace("shell-timeout-contract")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let command = if cfg!(windows) {
         "Start-Sleep -Seconds 10"
@@ -378,7 +396,9 @@ async fn approved_shell_timeout_records_tool_failed_contract() -> Result<()> {
 
 #[tokio::test]
 async fn denied_model_requested_tool_does_not_continue_as_executed_result() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -416,7 +436,9 @@ async fn denied_model_requested_tool_does_not_continue_as_executed_result() -> R
 
 #[tokio::test]
 async fn model_requested_tool_approval_can_resume_to_final_answer() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -458,9 +480,10 @@ async fn model_requested_tool_approval_can_resume_to_final_answer() -> Result<()
 #[tokio::test]
 async fn native_fs_write_requires_approval_then_writes_file() -> Result<()> {
     let workspace = unique_workspace("approval-fs-write")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
-            .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -499,9 +522,10 @@ async fn native_fs_write_requires_approval_then_writes_file() -> Result<()> {
 async fn native_fs_edit_approval_contains_diff_and_rollback_safety_context() -> Result<()> {
     let workspace = unique_workspace("approval-fs-edit")?;
     std::fs::write(workspace.join("note.txt"), "alpha\n")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
-            .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -562,9 +586,10 @@ async fn native_fs_edit_approval_contains_diff_and_rollback_safety_context() -> 
 async fn native_fs_edit_denied_approval_does_not_write() -> Result<()> {
     let workspace = unique_workspace("deny-fs-edit")?;
     std::fs::write(workspace.join("note.txt"), "alpha\n")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
-            .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -598,9 +623,10 @@ async fn native_fs_patch_approval_contains_patch_digest_and_rollback_context() -
     let file = workspace.join("src").join("lib.rs");
     std::fs::create_dir_all(file.parent().unwrap())?;
     std::fs::write(&file, "alpha\n")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
-            .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -659,9 +685,10 @@ async fn native_fs_patch_denied_approval_does_not_write() -> Result<()> {
     let file = workspace.join("src").join("lib.rs");
     std::fs::create_dir_all(file.parent().unwrap())?;
     std::fs::write(&file, "alpha\n")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
-            .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -689,9 +716,10 @@ async fn native_fs_patch_denied_approval_does_not_write() -> Result<()> {
 #[tokio::test]
 async fn native_shell_run_requires_approval_then_returns_structured_output() -> Result<()> {
     let workspace = unique_workspace("approval-shell")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
-            .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let command = if cfg!(windows) {
         "Get-Location | Select-Object -ExpandProperty Path"
@@ -730,7 +758,9 @@ async fn native_shell_run_requires_approval_then_returns_structured_output() -> 
 
 #[tokio::test]
 async fn approval_events_share_runtime_cursor_with_task_and_tool_events() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -770,8 +800,10 @@ async fn approval_events_share_runtime_cursor_with_task_and_tool_events() -> Res
 #[tokio::test]
 async fn remembered_approval_reuses_exact_pattern_without_prompting() -> Result<()> {
     let workspace = unique_workspace("remembered-approval")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let prompt = "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned();
 
@@ -800,8 +832,10 @@ async fn remembered_approval_reuses_exact_pattern_without_prompting() -> Result<
 #[tokio::test]
 async fn remembered_approval_collision_falls_back_to_manual_approval() -> Result<()> {
     let workspace = unique_workspace("remembered-collision")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_compat()
+        .await?;
     let pattern_key =
         "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:echo hello|path:"
             .to_owned();
@@ -834,7 +868,9 @@ async fn remembered_approval_collision_falls_back_to_manual_approval() -> Result
 #[tokio::test]
 async fn accepted_skill_candidate_does_not_create_remembered_approval_or_bypass_policy(
 ) -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     service
         .submit_prompt(
@@ -874,7 +910,9 @@ async fn accepted_skill_candidate_does_not_create_remembered_approval_or_bypass_
 
 #[tokio::test]
 async fn active_risk_profile_fact_does_not_auto_approve_later_high_risk_request() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     for _ in 0..2 {
@@ -918,7 +956,9 @@ async fn active_risk_profile_fact_does_not_auto_approve_later_high_risk_request(
 
 #[tokio::test]
 async fn active_skill_version_does_not_create_remembered_approval_or_bypass_policy() -> Result<()> {
-    let app = zen_agent_app::build_memory_aware_test_service().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let session = app.start_session().await?;
     seed_and_activate_lifecycle_skill_for_test(&app, &session.session_id).await?;
 
@@ -985,8 +1025,13 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
 #[tokio::test]
 async fn scoped_auto_scheduled_tool_execution_requires_tool_scope_and_audit_write() -> Result<()> {
     let db_url = temp_sqlite_database_url("m6-scheduled-tool-allowed");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
-    let (goal_id, trigger_id) = create_scoped_tool_schedule(&service, "native.echo", &[]).await?;
+    let context = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build()
+        .await?;
+    let service = context.app.runtime();
+    let (goal_id, trigger_id) =
+        create_scoped_tool_schedule(&context, "native.echo", &[]).await?;
     service
         .grant_delegation_scope(GrantDelegationScopeRequest {
             workspace_id: "default".to_owned(),
@@ -1031,9 +1076,13 @@ async fn scoped_auto_scheduled_tool_execution_requires_tool_scope_and_audit_writ
 async fn scheduled_tool_execution_policy_requires_approval_creates_approval_request() -> Result<()>
 {
     let db_url = temp_sqlite_database_url("m6-scheduled-tool-approval");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let context = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build()
+        .await?;
+    let service = context.app.runtime();
     let (goal_id, trigger_id) =
-        create_scoped_tool_schedule(&service, "native.fs.write", &[]).await?;
+        create_scoped_tool_schedule(&context, "native.fs.write", &[]).await?;
     service
         .grant_delegation_scope(GrantDelegationScopeRequest {
             workspace_id: "default".to_owned(),
@@ -1077,8 +1126,13 @@ async fn scheduled_tool_execution_policy_requires_approval_creates_approval_requ
 #[tokio::test]
 async fn scheduled_tool_execution_denied_by_policy_is_blocked() -> Result<()> {
     let db_url = temp_sqlite_database_url("m6-scheduled-tool-denied");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
-    let (goal_id, trigger_id) = create_scoped_tool_schedule(&service, "unknown.tool", &[]).await?;
+    let context = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build()
+        .await?;
+    let service = context.app.runtime();
+    let (goal_id, trigger_id) =
+        create_scoped_tool_schedule(&context, "unknown.tool", &[]).await?;
     service
         .grant_delegation_scope(GrantDelegationScopeRequest {
             workspace_id: "default".to_owned(),
@@ -1120,10 +1174,11 @@ async fn scheduled_tool_execution_denied_by_policy_is_blocked() -> Result<()> {
 }
 
 async fn create_scoped_tool_schedule(
-    service: &zen_agent_app::SqliteSessionRuntimeAppService,
+    context: &zen_agent_app::RuntimeTestContext,
     tool_name: &str,
     extra_allowed_tools: &[String],
 ) -> Result<(String, String)> {
+    let service = context.app.runtime();
     service
         .set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
         .await?;

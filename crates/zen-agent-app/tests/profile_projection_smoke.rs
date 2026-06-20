@@ -2,7 +2,9 @@ use anyhow::Result;
 
 #[tokio::test]
 async fn first_matching_experience_creates_candidate_profile_fact() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let started = service.start_session().await?;
 
     service
@@ -23,7 +25,9 @@ async fn first_matching_experience_creates_candidate_profile_fact() -> Result<()
 
 #[tokio::test]
 async fn second_matching_experience_promotes_profile_fact_to_active() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let started = service.start_session().await?;
 
     service
@@ -57,7 +61,9 @@ async fn second_matching_experience_promotes_profile_fact_to_active() -> Result<
 #[tokio::test]
 async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember_approval(
 ) -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let submitted = service
         .submit_prompt(
@@ -81,7 +87,9 @@ async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember
 
 #[tokio::test]
 async fn disabled_profile_fact_stays_excluded_after_another_matching_experience() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let started = service.start_session().await?;
 
     service
@@ -123,7 +131,9 @@ async fn disabled_profile_fact_stays_excluded_after_another_matching_experience(
 
 #[tokio::test]
 async fn profile_store_recall_failure_degrades_context_but_completes_turn() -> Result<()> {
-    let service = zen_agent_app::build_profile_recall_failing_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_profile_recall_failing_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -145,7 +155,9 @@ async fn profile_store_recall_failure_degrades_context_but_completes_turn() -> R
 
 #[tokio::test]
 async fn approved_profile_learning_intent_routes_to_profile_fact() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let started = service.start_session().await?;
     service
         .submit_prompt(

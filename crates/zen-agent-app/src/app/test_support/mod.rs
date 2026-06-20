@@ -1,0 +1,23 @@
+mod context;
+mod ecosystem;
+mod fault_stores;
+mod fixtures;
+mod mcp;
+mod runtime_test_builder;
+
+pub use context::RuntimeTestContext;
+pub use fault_stores::{
+    FaultInjectingAutonomyStore, FaultInjectingMemoryStore, FaultInjectingProfileFactStore,
+    ProjectionReadSpyRuntimeEventStore,
+};
+pub use ecosystem::{build_skill_package_catalog_service_for_test, SkillPackageCatalogService};
+pub use fixtures::{
+    AutonomyAuditWriteFailingTestAppService, MemoryAwareRecordingApp,
+    ProfileRecallFailingTestAppService, ProjectionReadTestAppService, RecallFailingTestAppService,
+    WriteFailingTestAppService,
+};
+pub use mcp::{
+    build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
+    http_mcp_trust_policy_for_test,
+};
+pub use runtime_test_builder::RuntimeTestBuilder;

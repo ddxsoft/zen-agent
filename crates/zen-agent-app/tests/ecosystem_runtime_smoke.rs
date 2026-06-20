@@ -249,7 +249,7 @@ fn local_ecosystem_registry_source_can_reference_refresh_evidence_without_tools(
 
 #[tokio::test]
 async fn remote_registry_staged_proposal_not_child_tool() -> anyhow::Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_compat().await?;
     let started = service.start_session().await?;
     let parent = service
         .submit_prompt(started.session_id, "parent task".to_owned())

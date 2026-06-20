@@ -1,8 +1,10 @@
-use zen_agent_app::{build_sqlite_backed_app_service, AutonomyDecisionRequest};
+use zen_agent_app::AutonomyDecisionRequest;
 
 #[tokio::test]
 async fn channel_send_requires_approval_without_matching_delegation() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "ASK_BEFORE_ACTION")
         .await?;
@@ -26,7 +28,9 @@ async fn channel_send_requires_approval_without_matching_delegation() -> anyhow:
 
 #[tokio::test]
 async fn autonomous_tool_execution_preserves_policy_required_approval() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let goal = service
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Prepare file update".to_owned(),

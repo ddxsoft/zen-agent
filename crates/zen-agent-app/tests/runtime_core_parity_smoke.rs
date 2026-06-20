@@ -18,7 +18,9 @@ use zen_agent_ports::ChatModelPort;
 
 #[tokio::test]
 async fn core_start_session_records_session_started_event() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let events = service
@@ -36,7 +38,9 @@ async fn core_start_session_records_session_started_event() -> Result<()> {
 
 #[tokio::test]
 async fn core_plain_prompt_preserves_runtime_and_task_event_order() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -87,7 +91,9 @@ async fn core_plain_prompt_preserves_runtime_and_task_event_order() -> Result<()
 
 #[tokio::test]
 async fn core_streaming_prompt_preserves_assistant_delta_and_usage_events() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -113,7 +119,9 @@ async fn core_streaming_prompt_preserves_assistant_delta_and_usage_events() -> R
 
 #[tokio::test]
 async fn core_direct_tool_prompt_executes_tool_and_records_task_context() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -145,7 +153,9 @@ async fn core_direct_tool_prompt_executes_tool_and_records_task_context() -> Res
 
 #[tokio::test]
 async fn core_model_requested_tool_resumes_to_final_answer() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -178,7 +188,9 @@ async fn core_model_requested_tool_resumes_to_final_answer() -> Result<()> {
 
 #[tokio::test]
 async fn core_policy_approval_preserves_wait_and_resume_behavior() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -210,7 +222,9 @@ async fn core_policy_approval_preserves_wait_and_resume_behavior() -> Result<()>
 
 #[tokio::test]
 async fn core_background_prompt_preserves_registration_and_scheduler_completion() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let submitted = service
@@ -244,7 +258,9 @@ async fn core_background_prompt_preserves_registration_and_scheduler_completion(
 
 #[tokio::test]
 async fn core_interrupt_resume_preserves_pending_approval() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -277,11 +293,10 @@ async fn core_interrupt_resume_preserves_pending_approval() -> Result<()> {
 async fn core_prompt_too_long_reactive_retry_preserves_success_path() -> Result<()> {
     let model = PromptTooLongThenSuccessChatModel::default();
     let database_url = temp_sqlite_database_url("m2-reactive-retry");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
-        &database_url,
-        model.clone(),
-    )
-    .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&database_url)
+        .build_compat_with_chat_model(model.clone())
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service

@@ -11,7 +11,9 @@ use zen_agent_ports::StewardshipStorePort;
 
 #[tokio::test]
 async fn submit_prompt_creates_completed_task_and_links_it_to_session() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let reply = service
@@ -52,7 +54,9 @@ async fn submit_prompt_creates_completed_task_and_links_it_to_session() -> Resul
 
 #[tokio::test]
 async fn list_tasks_returns_cross_session_snapshots_in_reverse_created_order() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let first = service.start_session().await?;
     let second = service.start_session().await?;
@@ -75,7 +79,9 @@ async fn list_tasks_returns_cross_session_snapshots_in_reverse_created_order() -
 
 #[tokio::test]
 async fn list_task_events_after_returns_incremental_task_deltas() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let submitted = service
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
@@ -92,7 +98,9 @@ async fn list_task_events_after_returns_incremental_task_deltas() -> Result<()> 
 
 #[tokio::test]
 async fn task_graph_static_snapshot_treats_unlinked_task_as_root() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let submitted = service
         .submit_prompt(started.session_id, "root graph task".to_owned())
@@ -114,7 +122,9 @@ async fn task_graph_static_snapshot_treats_unlinked_task_as_root() -> Result<()>
 
 #[tokio::test]
 async fn task_graph_static_snapshot_lists_child_edges_from_service_store() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let parent_session = service.start_session().await?;
     let child_session = service.start_session().await?;
     let parent = service
@@ -148,7 +158,9 @@ async fn task_graph_static_snapshot_lists_child_edges_from_service_store() -> Re
 
 #[tokio::test]
 async fn task_graph_progress_aggregates_child_states() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let parent_session = service.start_session().await?;
     let parent = service
         .submit_prompt(parent_session.session_id, "parent graph task".to_owned())
@@ -269,7 +281,9 @@ async fn task_graph_progress_aggregates_child_states() -> Result<()> {
 
 #[tokio::test]
 async fn delegated_task_plan_rejects_cross_workspace_or_widened_scope() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let parent = service
         .submit_prompt(started.session_id, "parent task".to_owned())
@@ -297,7 +311,9 @@ async fn delegated_task_plan_rejects_cross_workspace_or_widened_scope() -> Resul
 
 #[tokio::test]
 async fn delegated_task_plan_rejection_does_not_create_child_edge() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let parent = service
         .submit_prompt(started.session_id, "parent task".to_owned())
@@ -332,7 +348,9 @@ async fn delegated_task_plan_rejection_does_not_create_child_edge() -> Result<()
 
 #[tokio::test]
 async fn delegated_task_plan_approval_creates_child_task_and_graph_edge() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let parent = service
         .submit_prompt(started.session_id, "parent task".to_owned())
@@ -380,7 +398,10 @@ async fn delegated_task_plan_approval_creates_child_task_and_graph_edge() -> Res
 async fn scheduled_graph_handoff_records_bounded_evidence_without_child_scope_widening(
 ) -> Result<()> {
     let db_url = temp_sqlite_database_url("m3-graph-handoff");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "OBSERVE_ONLY")
         .await?;
@@ -476,7 +497,9 @@ async fn scheduled_graph_handoff_records_bounded_evidence_without_child_scope_wi
 
 #[tokio::test]
 async fn task_graph_cancel_preserves_child_evidence() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let parent_session = service.start_session().await?;
     let parent = service
         .submit_prompt(parent_session.session_id, "cancel graph parent".to_owned())
@@ -524,7 +547,9 @@ async fn task_graph_cancel_preserves_child_evidence() -> Result<()> {
 
 #[tokio::test]
 async fn task_graph_parent_cancel_respects_no_auto_cancel_policy() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let parent_session = service.start_session().await?;
     let parent = service
         .submit_prompt(
@@ -577,7 +602,9 @@ async fn task_graph_parent_cancel_respects_no_auto_cancel_policy() -> Result<()>
 
 #[tokio::test]
 async fn delegated_plan_scope_uses_names_only_redaction_marker() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let parent = service
         .submit_prompt(started.session_id, "parent task".to_owned())
@@ -605,7 +632,9 @@ async fn delegated_plan_scope_uses_names_only_redaction_marker() -> Result<()> {
 
 #[tokio::test]
 async fn task_transitions_are_visible_on_session_runtime_event_cursor() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -631,7 +660,9 @@ async fn task_transitions_are_visible_on_session_runtime_event_cursor() -> Resul
 #[tokio::test]
 async fn task_outcome_trigger_does_not_create_new_task_or_delivery_or_autonomy_action() -> Result<()>
 {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let waiting = service
         .submit_prompt(
@@ -698,7 +729,9 @@ async fn task_outcome_trigger_does_not_create_new_task_or_delivery_or_autonomy_a
 
 #[tokio::test]
 async fn channel_task_diagnostics_include_source_channel_evidence() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -742,7 +775,9 @@ async fn channel_task_diagnostics_include_source_channel_evidence() -> Result<()
 
 #[tokio::test]
 async fn plain_prompt_task_diagnostics_have_no_channel_source_evidence() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
     let submitted = service
         .submit_prompt(started.session_id, "plain prompt".to_owned())
@@ -755,7 +790,9 @@ async fn plain_prompt_task_diagnostics_have_no_channel_source_evidence() -> Resu
 
 #[tokio::test]
 async fn draft_task_diagnostics_include_followup_resume_evidence() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;

@@ -3,7 +3,7 @@ use std::net::TcpStream;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 use zen_agent_adapters::{FeishuCallbackVerifier, StaticFeishuCallbackSecretResolver};
-use zen_agent_app::{build_sqlite_backed_app_service, ZenAgentApp};
+use zen_agent_app::RuntimeTestBuilder;
 use zen_agent_domain::{
     FeishuCallbackEventMode, FeishuChannelConfig, FeishuChannelConfigId,
     FeishuChannelReadinessState, FeishuChannelReasonCode,
@@ -82,15 +82,17 @@ async fn post_callback(body: impl AsRef<str>) -> anyhow::Result<String> {
 
 async fn spawn_callback_server(
 ) -> anyhow::Result<(std::net::SocketAddr, tokio::sync::oneshot::Sender<()>)> {
-    let service = build_sqlite_backed_app_service().await?;
-    service.ensure_builtin_channel_seeds().await?;
-    service
+    let ctx = RuntimeTestBuilder::sqlite().build().await?;
+    ctx.app.channel().ensure_builtin_channel_seeds().await?;
+    ctx.app
+        .channel()
         .enable_channel_by_adapter_id("feishu.default")
         .await?;
-    service
+    ctx.app
+        .channel()
         .upsert_feishu_channel_config(feishu_config("feishu.default"))
         .await?;
-    let app = ZenAgentApp::from_session_runtime(service);
+    let app = ctx.app;
 
     let verifier = FeishuCallbackVerifier::new(
         StaticFeishuCallbackSecretResolver::new()

@@ -1,8 +1,7 @@
 use time::{Duration, OffsetDateTime};
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_app::{
-    build_scheduled_automation_run_snapshot, build_sqlite_backed_app_service,
-    build_sqlite_backed_app_service_with_database_url, compute_next_due_after_for_test,
+    build_scheduled_automation_run_snapshot, compute_next_due_after_for_test,
     parse_schedule_intent_text_for_test, ActivateScheduleIntentRequest,
     CancelRecurringTriggerRequest, ChannelBindingReviewRequest, ChannelIngressRequest,
     CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
@@ -305,7 +304,9 @@ fn schedule_preview_builder_reports_paused_gate_without_firing_trigger() -> anyh
 
 #[tokio::test]
 async fn daily_report_natural_language_creates_schedule_intent_only() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
@@ -344,7 +345,9 @@ async fn daily_report_natural_language_creates_schedule_intent_only() -> anyhow:
 
 #[tokio::test]
 async fn schedule_preview_service_is_side_effect_free() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
@@ -399,7 +402,9 @@ async fn schedule_preview_service_is_side_effect_free() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn rejected_schedule_intent_cannot_activate_recurring_trigger() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
@@ -450,7 +455,9 @@ async fn rejected_schedule_intent_cannot_activate_recurring_trigger() -> anyhow:
 
 #[tokio::test]
 async fn list_upcoming_schedules_returns_service_owned_previews() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
@@ -525,7 +532,9 @@ async fn list_upcoming_schedules_returns_service_owned_previews() -> anyhow::Res
 
 #[tokio::test]
 async fn ambiguous_schedule_asks_for_clarification_and_creates_no_trigger() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let intent = service
         .create_schedule_intent(CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
@@ -545,7 +554,9 @@ async fn ambiguous_schedule_asks_for_clarification_and_creates_no_trigger() -> a
 
 #[tokio::test]
 async fn blocked_prompt_guard_prevents_schedule_intent_activation() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let blocked = service
         .create_schedule_intent(CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
@@ -573,7 +584,9 @@ async fn blocked_prompt_guard_prevents_schedule_intent_activation() -> anyhow::R
 
 #[tokio::test]
 async fn approved_schedule_intent_creates_recurring_watch_trigger_once() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
@@ -680,7 +693,10 @@ async fn daily_recurring_trigger_fires_once_and_reschedules_next_due() -> anyhow
 async fn observe_only_scheduled_automation_records_run_without_side_effects() -> anyhow::Result<()>
 {
     let db_url = temp_sqlite_database_url("m6-observe-only");
-    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     let (goal_id, trigger_id) =
         create_approved_recurring_trigger_for_level(&service, "OBSERVE_ONLY").await?;
     let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
@@ -718,7 +734,10 @@ async fn observe_only_scheduled_automation_records_run_without_side_effects() ->
 async fn draft_only_scheduled_automation_creates_draft_and_no_delivery_attempt(
 ) -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m6-draft-only");
-    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     let (goal_id, trigger_id) =
         create_approved_recurring_trigger_for_level(&service, "DRAFT_ONLY").await?;
     let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
@@ -756,7 +775,10 @@ async fn draft_only_scheduled_automation_creates_draft_and_no_delivery_attempt(
 #[tokio::test]
 async fn scheduled_automation_run_is_idempotent_per_trigger_run_count() -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m6-idempotent");
-    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     let (goal_id, trigger_id) =
         create_approved_recurring_trigger_for_level(&service, "OBSERVE_ONLY").await?;
     let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
@@ -829,7 +851,10 @@ async fn paused_recurring_trigger_does_not_fire_and_records_gate_evidence() -> a
 #[tokio::test]
 async fn missed_run_skip_policy_records_skipped_evidence() -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m3-missed-skip");
-    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     let (goal_id, trigger_id) =
         create_approved_recurring_trigger_for_level(&service, "OBSERVE_ONLY").await?;
     set_schedule_missed_run_policy(&db_url, &trigger_id, ScheduleMissedRunPolicy::SkipMissed)
@@ -874,7 +899,10 @@ async fn missed_run_skip_policy_records_skipped_evidence() -> anyhow::Result<()>
 #[tokio::test]
 async fn missed_run_latest_only_policy_runs_one_due_window() -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m3-missed-latest");
-    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     let (goal_id, trigger_id) =
         create_approved_recurring_trigger_for_level(&service, "OBSERVE_ONLY").await?;
     set_schedule_missed_run_policy(&db_url, &trigger_id, ScheduleMissedRunPolicy::RunLatestOnly)
@@ -914,7 +942,10 @@ async fn missed_run_latest_only_policy_runs_one_due_window() -> anyhow::Result<(
 #[tokio::test]
 async fn missed_run_review_policy_blocks_until_operator_review() -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m3-missed-review");
-    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     let (goal_id, trigger_id) =
         create_approved_recurring_trigger_for_level(&service, "OBSERVE_ONLY").await?;
     set_schedule_missed_run_policy(
@@ -1048,7 +1079,10 @@ async fn throttled_recurring_trigger_delays_without_losing_recurrence() -> anyho
 async fn recurrence_compute_failure_increments_failure_count_and_degraded_reason(
 ) -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m5-recurring-degraded");
-    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
@@ -1106,7 +1140,9 @@ async fn recurrence_compute_failure_increments_failure_count_and_degraded_reason
 #[tokio::test]
 async fn scheduler_tick_marks_due_time_followup_ready_without_running_autonomous_action(
 ) -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let session = service.start_session().await?;
     let goal = service
         .create_stewardship_goal(CreateStewardshipGoalRequest {
@@ -1155,7 +1191,9 @@ async fn scheduler_tick_marks_due_time_followup_ready_without_running_autonomous
 
 #[tokio::test]
 async fn channel_message_trigger_marks_followup_ready_without_action() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -1230,7 +1268,9 @@ async fn channel_message_trigger_marks_followup_ready_without_action() -> anyhow
 
 #[tokio::test]
 async fn task_outcome_trigger_marks_followup_ready_without_action() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let session = service.start_session().await?;
     let waiting = service
         .submit_prompt(
@@ -1297,7 +1337,9 @@ async fn task_outcome_trigger_marks_followup_ready_without_action() -> anyhow::R
 
 #[tokio::test]
 async fn channel_message_trigger_conflict_cancels_duplicate_watch() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -1445,7 +1487,9 @@ async fn draft_only_ready_followup_creates_draft_task_with_diagnostics() -> anyh
 
 #[tokio::test]
 async fn observe_only_followup_blocks_draft_resume() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let session = service.start_session().await?;
     let goal = service
         .create_stewardship_goal(CreateStewardshipGoalRequest {
@@ -1481,7 +1525,9 @@ async fn observe_only_followup_blocks_draft_resume() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn ask_before_action_followup_escalates_without_draft_task() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "ASK_BEFORE_ACTION")
         .await?;
@@ -1520,7 +1566,9 @@ async fn ask_before_action_followup_escalates_without_draft_task() -> anyhow::Re
 #[tokio::test]
 async fn prompt_guard_review_blocks_draft_resume_before_draft_task_creation() -> anyhow::Result<()>
 {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
@@ -1560,14 +1608,19 @@ async fn prompt_guard_review_blocks_draft_resume_before_draft_task_creation() ->
 
 async fn create_approved_daily_recurring_trigger(
 ) -> anyhow::Result<(SqliteSessionRuntimeAppService, String, String)> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     create_approved_daily_recurring_trigger_with_service(service).await
 }
 
 async fn create_approved_daily_recurring_trigger_with_database_url(
     db_url: &str,
 ) -> anyhow::Result<(SqliteSessionRuntimeAppService, String, String)> {
-    let service = build_sqlite_backed_app_service_with_database_url(db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url)
+        .build_compat()
+        .await?;
     create_approved_daily_recurring_trigger_with_service(service).await
 }
 

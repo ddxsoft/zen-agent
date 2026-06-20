@@ -2,8 +2,7 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_app::{
-    build_sqlite_backed_app_service, ChannelBindingReviewRequest, ChannelIngressRequest,
-    FeishuCallbackIngressRequest,
+    ChannelBindingReviewRequest, ChannelIngressRequest, FeishuCallbackIngressRequest,
 };
 use zen_agent_domain::{
     FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackHandlerDisposition,
@@ -17,7 +16,9 @@ use zen_agent_ports::{
 
 #[tokio::test]
 async fn unbound_channel_ingress_records_review_and_does_not_create_task() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("feishu.default")
@@ -53,7 +54,9 @@ async fn unbound_channel_ingress_records_review_and_does_not_create_task() -> an
 
 #[tokio::test]
 async fn approved_binding_allows_later_ingress_to_create_runtime_task() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("feishu.default")
@@ -107,7 +110,9 @@ async fn approved_binding_allows_later_ingress_to_create_runtime_task() -> anyho
 
 #[tokio::test]
 async fn duplicate_ingress_records_duplicate_reason_without_duplicate_task() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -171,7 +176,9 @@ async fn duplicate_ingress_records_duplicate_reason_without_duplicate_task() -> 
 
 #[tokio::test]
 async fn unsupported_attachment_records_skipped_reason_and_keeps_text() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -205,7 +212,9 @@ async fn unsupported_attachment_records_skipped_reason_and_keeps_text() -> anyho
 
 #[tokio::test]
 async fn email_transport_poll_uses_service_owned_binding_flow() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -232,7 +241,9 @@ async fn email_transport_poll_uses_service_owned_binding_flow() -> anyhow::Resul
 
 #[tokio::test]
 async fn email_transport_poll_accepts_after_operator_approval() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -261,7 +272,9 @@ async fn email_transport_poll_accepts_after_operator_approval() -> anyhow::Resul
 
 #[tokio::test]
 async fn accepted_channel_ingress_records_prompt_evidence_runtime_event() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -309,7 +322,9 @@ async fn accepted_channel_ingress_records_prompt_evidence_runtime_event() -> any
 
 #[tokio::test]
 async fn blocked_channel_ingress_records_guard_verdict_without_model_call() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -516,7 +531,9 @@ async fn feishu_callback_workflow_does_not_queue_or_send_delivery() -> anyhow::R
 
 async fn feishu_callback_ready_service(
 ) -> anyhow::Result<zen_agent_app::SqliteSessionRuntimeAppService> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("feishu.default")

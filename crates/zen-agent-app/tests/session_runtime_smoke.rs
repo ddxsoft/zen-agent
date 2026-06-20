@@ -2,7 +2,9 @@ use anyhow::Result;
 
 #[tokio::test]
 async fn start_session_creates_persisted_session_with_initial_event() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let snapshot = service.start_session().await?;
 
@@ -14,7 +16,9 @@ async fn start_session_creates_persisted_session_with_initial_event() -> Result<
 
 #[tokio::test]
 async fn get_session_returns_same_backend_state_created_by_start_session() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let started = service.start_session().await?;
     let fetched = service.get_session(started.session_id.clone()).await?;
@@ -28,7 +32,9 @@ async fn get_session_returns_same_backend_state_created_by_start_session() -> Re
 
 #[tokio::test]
 async fn readiness_dry_run_returns_basic_snapshot_without_session() -> anyhow::Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
 
     let snapshot = service
         .get_readiness(zen_agent_app::ReadinessRequest::default())
@@ -48,7 +54,9 @@ async fn readiness_dry_run_returns_basic_snapshot_without_session() -> anyhow::R
 #[tokio::test]
 async fn readiness_dry_run_loads_existing_session_without_changing_lifecycle() -> anyhow::Result<()>
 {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let before = service
@@ -90,7 +98,9 @@ async fn readiness_dry_run_loads_existing_session_without_changing_lifecycle() -
 
 #[tokio::test]
 async fn readiness_dry_run_marks_missing_requested_session_blocked() -> anyhow::Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let missing_session_id = uuid::Uuid::new_v4().to_string();
 
     let snapshot = service
@@ -117,7 +127,9 @@ async fn readiness_dry_run_marks_missing_requested_session_blocked() -> anyhow::
 #[tokio::test]
 async fn session_runtime_bounded_replay_clamps_limit_and_keeps_after_cursor_exclusive() -> Result<()>
 {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     service
@@ -151,7 +163,9 @@ async fn session_runtime_bounded_replay_clamps_limit_and_keeps_after_cursor_excl
 
 #[tokio::test]
 async fn session_runtime_streaming_filter_smoke_records_assistant_delta_events() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     service
@@ -176,7 +190,9 @@ async fn session_runtime_streaming_filter_smoke_records_assistant_delta_events()
 
 #[tokio::test]
 async fn compatibility_runtime_and_session_facade_observe_same_session_state() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let started = service.start_session().await?;
 
     let runtime_view = service

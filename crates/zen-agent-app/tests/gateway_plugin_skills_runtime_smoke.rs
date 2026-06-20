@@ -5,7 +5,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 use uuid::Uuid;
-use zen_agent_adapters::FilesystemSkillCatalog;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
 };
@@ -15,11 +14,9 @@ use zen_agent_ports::ChatModelPort;
 async fn remote_registry_review_snapshot_projects_governance_without_installing() -> Result<()> {
     let db_url = temp_db_url("remote-registry-review");
     let registry_index = write_remote_registry_fixture_index()?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
-            &db_url,
-            registry_index.to_string_lossy().to_string(),
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_remote_registry_compat(registry_index.to_string_lossy().to_string())
         .await?;
 
     service
@@ -51,9 +48,8 @@ async fn remote_registry_review_snapshot_projects_governance_without_installing(
 
 #[tokio::test]
 async fn gateway_runtime_boundary_keeps_setup_needed_skill_executable_tool_hidden() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_runtime_setup_needed_skill_executable_catalog_for_test(
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_runtime_setup_needed_skill_catalog_compat()
         .await?;
 
     let visible = service.list_visible_tools_for_model().await?;
@@ -66,7 +62,7 @@ async fn gateway_runtime_boundary_keeps_setup_needed_skill_executable_tool_hidde
 
 #[tokio::test]
 async fn gateway_ingress_creates_then_reuses_service_owned_session() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
 
     let first = service
         .submit_gateway_prompt(
@@ -112,7 +108,7 @@ fn write_remote_registry_fixture_index() -> Result<std::path::PathBuf> {
 
 #[tokio::test]
 async fn gateway_ingress_attaches_skill_context_before_model_call() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
 
     let _ = service
         .submit_gateway_prompt(
@@ -131,7 +127,7 @@ async fn gateway_ingress_attaches_skill_context_before_model_call() -> Result<()
 
 #[tokio::test]
 async fn direct_submit_prompt_attaches_selected_skill_context_before_model_call() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
     let started = service.start_session().await?;
 
     let _ = service
@@ -605,7 +601,7 @@ DISABLED_BODY_SHOULD_NOT_LOAD
 
 #[tokio::test]
 async fn runtime_threads_tools_and_tool_replay_into_follow_up_model_request() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -640,7 +636,7 @@ async fn runtime_threads_tools_and_tool_replay_into_follow_up_model_request() ->
 
 #[tokio::test]
 async fn prompt_execution_uses_visible_tool_resolver_for_model_request() -> Result<()> {
-    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware_compat().await?;
     let started = service.start_session().await?;
 
     service
@@ -704,26 +700,18 @@ impl SkillPackageFixture {
     async fn build_service(
         &self,
         chat_model: TestRecordingChatModel,
-    ) -> Result<
-        zen_agent_app::ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<
-            TestRecordingChatModel,
-            FilesystemSkillCatalog,
-        >,
-    > {
+    ) -> Result<zen_agent_app::SkillPackageCatalogService<TestRecordingChatModel>> {
         let database_path = self.root.join("app.sqlite3");
         let database_url = format!(
             "sqlite://{}",
             database_path.to_string_lossy().replace('\\', "/")
         );
-        let catalog = FilesystemSkillCatalog::new(
-            self.profile_skills_dir.clone(),
-            self.workspace_skills_dir.clone(),
-        );
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
+        zen_agent_app::build_skill_package_catalog_service_for_test(
             &database_url,
             self.root.clone(),
+            self.profile_skills_dir.clone(),
+            self.workspace_skills_dir.clone(),
             chat_model,
-            catalog,
         )
         .await
     }

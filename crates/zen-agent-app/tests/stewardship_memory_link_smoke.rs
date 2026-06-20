@@ -2,9 +2,8 @@ use anyhow::Result;
 use time::{Duration, OffsetDateTime};
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_app::{
-    build_memory_aware_test_service, build_sqlite_backed_app_service, ChannelBindingReviewRequest,
-    ChannelIngressRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
-    CreateStewardshipGoalRequest, DraftFollowUpResumeRequest,
+    ChannelBindingReviewRequest, ChannelIngressRequest, CreateFollowUpRequest,
+    CreateScheduleIntentRequest, CreateStewardshipGoalRequest, DraftFollowUpResumeRequest,
     ExecuteScheduledAutomationRunsRequest,
 };
 use zen_agent_ports::StewardshipStorePort;
@@ -12,7 +11,9 @@ use zen_agent_ports::StewardshipStorePort;
 #[tokio::test]
 async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_learning_truth(
 ) -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let session = service.start_session().await?;
     let prompt = service
         .submit_prompt(session.session_id.clone(), "hello goal memory".to_owned())
@@ -61,7 +62,9 @@ async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_le
 
 #[tokio::test]
 async fn terminal_task_auto_links_task_and_experience_to_active_goal() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let session = service.start_session().await?;
     let goal = service
         .create_stewardship_goal(CreateStewardshipGoalRequest {
@@ -102,7 +105,9 @@ async fn terminal_task_auto_links_task_and_experience_to_active_goal() -> anyhow
 
 #[tokio::test]
 async fn profile_fact_update_auto_links_to_active_goal() -> Result<()> {
-    let service = build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let session = service.start_session().await?;
     let goal = service
         .create_stewardship_goal(CreateStewardshipGoalRequest {
@@ -135,9 +140,46 @@ async fn profile_fact_update_auto_links_to_active_goal() -> Result<()> {
 
 #[tokio::test]
 async fn active_skill_context_auto_links_to_active_goal() -> Result<()> {
-    let service = build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let session = service.start_session().await?;
-    let imported = seed_and_activate_lifecycle_skill(&service, &session.session_id).await?;
+    service
+        .submit_prompt(
+            session.session_id.clone(),
+            "Create a concise implementation plan for cargo test validation".to_owned(),
+        )
+        .await?;
+    service
+        .submit_prompt(
+            session.session_id.clone(),
+            "Create a concise implementation plan for workspace validation".to_owned(),
+        )
+        .await?;
+    let mut candidates = service
+        .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
+        .await?;
+    let accepted = service
+        .accept_skill_candidate(
+            candidates.remove(0).skill_candidate_id,
+            "accepted for lifecycle import".to_owned(),
+        )
+        .await?
+        .expect("accepted");
+    let imported = service
+        .import_skill_candidate(
+            accepted.skill_candidate_id,
+            "import accepted candidate".to_owned(),
+        )
+        .await?
+        .expect("imported");
+    service
+        .activate_skill_version(
+            imported.skill_registry_entry_id.clone(),
+            imported.versions[0].skill_version_id.clone(),
+        )
+        .await?
+        .expect("activated");
     let goal = service
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Skill evidence".to_owned(),
@@ -168,7 +210,9 @@ async fn active_skill_context_auto_links_to_active_goal() -> Result<()> {
 
 #[tokio::test]
 async fn follow_up_lifecycle_auto_links_to_goal_memory() -> Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
@@ -207,7 +251,9 @@ async fn follow_up_lifecycle_auto_links_to_goal_memory() -> Result<()> {
 
 #[tokio::test]
 async fn channel_prompt_evidence_auto_links_to_goal_memory() -> Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -264,7 +310,9 @@ async fn channel_prompt_evidence_auto_links_to_goal_memory() -> Result<()> {
 
 #[tokio::test]
 async fn learning_intent_route_auto_links_to_active_goal_memory() -> Result<()> {
-    let service = build_memory_aware_test_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let session = service.start_session().await?;
     let goal = service
         .create_stewardship_goal(CreateStewardshipGoalRequest {
@@ -318,7 +366,9 @@ async fn learning_intent_route_auto_links_to_active_goal_memory() -> Result<()> 
 
 #[tokio::test]
 async fn goal_memory_link_can_reference_memory_evidence_chunk() -> Result<()> {
-    let app = build_memory_aware_test_service().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_compat()
+        .await?;
     let started = app.start_session().await?;
     let goal = app
         .create_stewardship_goal(CreateStewardshipGoalRequest {
@@ -351,7 +401,10 @@ async fn goal_memory_link_can_reference_memory_evidence_chunk() -> Result<()> {
 #[tokio::test]
 async fn scheduled_automation_run_creates_goal_memory_link_evidence() -> Result<()> {
     let db_url = temp_sqlite_database_url("scheduled-automation-link");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "OBSERVE_ONLY")
         .await?;
@@ -402,47 +455,6 @@ async fn scheduled_automation_run_creates_goal_memory_link_evidence() -> Result<
             && link.source_description.contains("OBSERVED")
     }));
     Ok(())
-}
-
-async fn seed_and_activate_lifecycle_skill(
-    app: &zen_agent_app::MemoryAwareTestAppService,
-    session_id: &str,
-) -> Result<zen_agent_app::SkillRegistryEntrySnapshot> {
-    app.submit_prompt(
-        session_id.to_owned(),
-        "Create a concise implementation plan for cargo test validation".to_owned(),
-    )
-    .await?;
-    app.submit_prompt(
-        session_id.to_owned(),
-        "Create a concise implementation plan for workspace validation".to_owned(),
-    )
-    .await?;
-
-    let mut candidates = app
-        .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
-        .await?;
-    let accepted = app
-        .accept_skill_candidate(
-            candidates.remove(0).skill_candidate_id,
-            "accepted for lifecycle import".to_owned(),
-        )
-        .await?
-        .expect("accepted");
-    let imported = app
-        .import_skill_candidate(
-            accepted.skill_candidate_id,
-            "import accepted candidate".to_owned(),
-        )
-        .await?
-        .expect("imported");
-    app.activate_skill_version(
-        imported.skill_registry_entry_id.clone(),
-        imported.versions[0].skill_version_id.clone(),
-    )
-    .await?
-    .expect("activated");
-    Ok(imported)
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {

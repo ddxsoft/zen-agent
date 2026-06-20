@@ -5,7 +5,6 @@ use zen_agent_adapters::{
     SqliteRuntimeStateStore, StaticFeishuOutboundSecretResolver,
 };
 use zen_agent_app::{
-    build_sqlite_backed_app_service, build_sqlite_backed_app_service_with_database_url,
     ActivateScheduleIntentRequest, ChannelBindingReviewRequest, ChannelIngressRequest,
     CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
     CreateWatchTriggerRequest, DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
@@ -50,7 +49,9 @@ fn feishu_callback_m2_does_not_mutate_scheduler_state() {
 #[tokio::test]
 async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_truth(
 ) -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -101,7 +102,9 @@ async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_tr
 #[tokio::test]
 async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() -> anyhow::Result<()>
 {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -154,7 +157,9 @@ async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() ->
 
 #[tokio::test]
 async fn delivery_degraded_does_not_rewrite_task_terminal_state() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -200,7 +205,9 @@ async fn delivery_degraded_does_not_rewrite_task_terminal_state() -> anyhow::Res
 
 #[tokio::test]
 async fn channel_message_trigger_ready_does_not_enqueue_or_tick_delivery() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -272,7 +279,9 @@ async fn channel_message_trigger_ready_does_not_enqueue_or_tick_delivery() -> an
 
 #[tokio::test]
 async fn email_transport_send_tick_uses_delivery_outbox_lifecycle() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
@@ -321,7 +330,9 @@ async fn email_transport_send_tick_uses_delivery_outbox_lifecycle() -> anyhow::R
 
 #[tokio::test]
 async fn feishu_transport_send_tick_remains_disabled_for_m1_foundation() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("feishu.default")
@@ -367,7 +378,9 @@ async fn feishu_transport_send_tick_remains_disabled_for_m1_foundation() -> anyh
 
 #[tokio::test]
 async fn feishu_transport_check_does_not_create_delivery_attempt() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .upsert_feishu_channel_config(feishu_delivery_config("feishu.production"))
@@ -400,7 +413,9 @@ async fn feishu_transport_check_does_not_create_delivery_attempt() -> anyhow::Re
 #[tokio::test]
 async fn feishu_delivery_tick_sends_queued_text_for_enabled_channel_and_approved_thread(
 ) -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let adapter = setup_feishu_queued_delivery(&service, "oc_fixture_chat").await?;
 
     let tick = service
@@ -417,7 +432,9 @@ async fn feishu_delivery_tick_sends_queued_text_for_enabled_channel_and_approved
 
 #[tokio::test]
 async fn feishu_delivery_tick_blocks_disabled_channel_without_adapter_call() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let adapter = setup_feishu_queued_delivery(&service, "oc_disabled_chat").await?;
     service
         .disable_channel_by_adapter_id("feishu.default")
@@ -440,7 +457,9 @@ async fn feishu_delivery_tick_blocks_disabled_channel_without_adapter_call() -> 
 
 #[tokio::test]
 async fn feishu_delivery_tick_blocks_missing_config() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("feishu.default")
@@ -491,7 +510,9 @@ async fn feishu_delivery_tick_blocks_missing_config() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn feishu_delivery_tick_blocks_network_egress_denied() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let mut config = feishu_delivery_config("feishu.default");
     config.network_egress_policy_ref = None;
     let adapter = setup_feishu_queued_delivery_with_config(&service, config, "oc_blocked").await?;
@@ -513,7 +534,9 @@ async fn feishu_delivery_tick_blocks_network_egress_denied() -> anyhow::Result<(
 
 #[tokio::test]
 async fn feishu_delivery_rate_limit_schedules_retry() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let adapter = setup_feishu_queued_delivery_with_http(
         &service,
         "oc_rate_limited",
@@ -546,7 +569,9 @@ async fn feishu_delivery_rate_limit_schedules_retry() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn feishu_delivery_timeout_schedules_retry() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let adapter = setup_feishu_queued_delivery_with_http(
         &service,
         "oc_timeout",
@@ -567,7 +592,9 @@ async fn feishu_delivery_timeout_schedules_retry() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn feishu_delivery_schema_mismatch_marks_degraded() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     let adapter = setup_feishu_queued_delivery_with_http(
         &service,
         "oc_schema",
@@ -596,7 +623,9 @@ async fn feishu_delivery_schema_mismatch_marks_degraded() -> anyhow::Result<()> 
 
 #[tokio::test]
 async fn draft_resume_does_not_enqueue_channel_delivery() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_compat()
+        .await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
@@ -637,7 +666,10 @@ async fn draft_resume_does_not_enqueue_channel_delivery() -> anyhow::Result<()> 
 async fn scoped_auto_scheduled_send_enters_delivery_outbox_with_matching_delegation(
 ) -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m6-scheduled-send");
-    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     let (goal_id, trigger_id) = create_scoped_channel_schedule(&service, &db_url).await?;
     service
         .grant_delegation_scope(GrantDelegationScopeRequest {
@@ -687,7 +719,10 @@ async fn scoped_auto_scheduled_send_enters_delivery_outbox_with_matching_delegat
 #[tokio::test]
 async fn scoped_auto_scheduled_send_without_delegation_is_blocked() -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m6-scheduled-send-no-delegation");
-    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     let (goal_id, trigger_id) = create_scoped_channel_schedule(&service, &db_url).await?;
     let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
     service
@@ -719,7 +754,10 @@ async fn scoped_auto_scheduled_send_without_delegation_is_blocked() -> anyhow::R
 #[tokio::test]
 async fn prompt_guard_review_blocks_scoped_auto_scheduled_send() -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m6-scheduled-send-guard");
-    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_compat()
+        .await?;
     let (goal_id, trigger_id) = create_scoped_channel_schedule(&service, &db_url).await?;
     service
         .grant_delegation_scope(GrantDelegationScopeRequest {
