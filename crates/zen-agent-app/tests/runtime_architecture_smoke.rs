@@ -8325,13 +8325,55 @@ fn v0_8_2_6_session_runtime_facade_line_counts_do_not_increase() {
     let mut baseline_total = 0usize;
     let mut current_total = 0usize;
     for (relative, baseline) in V0_8_2_6_FACADE_LINE_BASELINE {
+        let current = v0_8_2_6_facade_line_count(relative);
+        assert!(
+            current <= baseline,
+            "{relative} grew from {baseline} to {current} lines"
+        );
         baseline_total += baseline;
-        current_total += v0_8_2_6_facade_line_count(relative);
+        current_total += current;
     }
     assert!(
         current_total <= baseline_total,
         "facade module family grew from {baseline_total} to {current_total} lines"
     );
+}
+
+#[test]
+fn v0_8_2_6_m3_facade_public_surface_has_deprecation_context() {
+    let runtime = app_source("session_runtime.rs");
+    assert!(
+        runtime.contains("#[deprecated") && runtime.contains("use ZenAgentApp and RuntimeBuilder"),
+        "facade type must carry production deprecation guidance"
+    );
+    assert!(
+        runtime
+            .lines()
+            .take(8)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .contains("compatibility facade"),
+        "session_runtime.rs header must identify the module as a compatibility facade"
+    );
+}
+
+#[test]
+fn v0_8_2_6_m3_facade_modules_do_not_inline_sql_business_logic() {
+    let forbidden = ["INSERT INTO", "UPDATE ", "DELETE FROM"];
+    for relative in [
+        "session_runtime.rs",
+        "session_runtime_facade_accessors.rs",
+        "session_runtime_facade_delegates.rs",
+        "session_runtime_facade_support.rs",
+    ] {
+        let source = app_source(relative);
+        for token in forbidden {
+            assert!(
+                !source.contains(token),
+                "{relative} must not inline SQL business implementation token: {token}"
+            );
+        }
+    }
 }
 
 #[test]

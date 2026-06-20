@@ -30,35 +30,9 @@ impl Default for LlmCompactionRuntimeConfig {
     }
 }
 
-#[deprecated(
-    since = "0.8.2.6",
-    note = "use ZenAgentApp and RuntimeBuilder for production runtime construction; use RuntimeTestBuilder for tests"
-)]
+#[deprecated(since = "0.8.2.6", note = "use ZenAgentApp and RuntimeBuilder for production runtime construction; use RuntimeTestBuilder for tests")]
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<
-    S,
-    E,
-    T,
-    TE,
-    TC,
-    AR,
-    BJ,
-    N,
-    P,
-    R,
-    X,
-    M,
-    Y,
-    Z,
-    Q,
-    K,
-    H,
-    I,
-    J,
-    L,
-    G,
-    U,
-> {
+pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> {
     pub(crate) legacy_marker_a: PhantomData<(S, E, TE, TC, AR, BJ, N, P, R, X, Y)>,
     pub(crate) legacy_marker_b: PhantomData<(Q, K, H, I, J, L, G, U)>,
     pub(crate) task_store: T,

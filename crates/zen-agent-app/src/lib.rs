@@ -260,11 +260,8 @@ pub use task::snapshot::{
     ToolRegistryConflictSnapshot,
 };
 
+#[deprecated(since = "0.8.2.6", note = "use ZenAgentApp with RuntimeBuilder; this alias remains only for compatibility until v0.8.3")]
 #[allow(deprecated)]
-#[deprecated(
-    since = "0.8.2.6",
-    note = "use ZenAgentApp with RuntimeBuilder; this alias remains only for compatibility until v0.8.3"
-)]
 pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -289,11 +286,8 @@ pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
 >;
+#[deprecated(since = "0.8.2.6", note = "use ZenAgentApp with RuntimeBuilder; this alias remains only for compatibility until v0.8.3")]
 #[allow(deprecated)]
-#[deprecated(
-    since = "0.8.2.6",
-    note = "use ZenAgentApp with RuntimeBuilder; this alias remains only for compatibility until v0.8.3"
-)]
 pub type ConfiguredSqliteSessionRuntimeAppService<M> = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -318,11 +312,8 @@ pub type ConfiguredSqliteSessionRuntimeAppService<M> = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
 >;
+#[deprecated(since = "0.8.2.6", note = "use ZenAgentApp with RuntimeBuilder; this alias remains only for compatibility until v0.8.3")]
 #[allow(deprecated)]
-#[deprecated(
-    since = "0.8.2.6",
-    note = "use ZenAgentApp with RuntimeBuilder; this alias remains only for compatibility until v0.8.3"
-)]
 pub type ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K> = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,

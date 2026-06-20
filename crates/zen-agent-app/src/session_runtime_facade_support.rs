@@ -6,43 +6,8 @@ pub(crate) use std::{marker::PhantomData, path::PathBuf, sync::Arc};
 pub(crate) use time::OffsetDateTime;
 pub(crate) use uuid::Uuid;
 pub(crate) use zen_agent_adapters::{BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor};
-pub(crate) use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantTurnCompletedPayload,
-    ChatCompletionRequest, CompressionLayer, ExperienceRecord, ExperienceRecordId,
-    FeishuChannelConfig, FollowUpTask, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode,
-    HookLifecycleEvent, LearningIntent, LearningIntentId, LearningIntentKind,
-    LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
-    LearningIntentRouteTarget, LearningIntentSourceKind, LlmCompactionBreakerPolicy,
-    LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, ModelMessage, ModelToolCall,
-    PersonalBudgetLimit, ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
-    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SessionId, SessionLifecycleState, SessionRecord, SkillCandidate,
-    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
-    SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
-    SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
-    SkillVersion, SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
-    TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, ToolCallCompletedPayload,
-    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord, WatchTrigger,
-};
-pub(crate) use zen_agent_ports::{
-    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    BudgetUsageQuery, ChannelStorePort, ChatModelPort, ContextProjectionStorePort,
-    CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
-    FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
-    HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort, McpClientPort,
-    McpOperatorStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
-    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest,
-    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
-};
+pub(crate) use zen_agent_domain::{ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, AssistantTurnCompletedPayload, ChatCompletionRequest, CompressionLayer, ExperienceRecord, ExperienceRecordId, FeishuChannelConfig, FollowUpTask, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind, LlmCompactionBreakerPolicy, LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelMessage, ModelToolCall, PersonalBudgetLimit, ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId, SessionLifecycleState, SessionRecord, SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord, WatchTrigger};
+pub(crate) use zen_agent_ports::{ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery, ChannelStorePort, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort, FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery};
 
 pub use crate::app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub(crate) use crate::autonomy::service::AutonomyAppService;
