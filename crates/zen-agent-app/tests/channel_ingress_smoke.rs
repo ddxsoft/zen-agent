@@ -17,15 +17,15 @@ use zen_agent_ports::{
 #[tokio::test]
 async fn unbound_channel_ingress_records_review_and_does_not_create_task() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .enable_channel_by_adapter_id("feishu.default")
+        .channel().enable_channel_by_adapter_id("feishu.default")
         .await?;
 
     let result = service
-        .submit_channel_ingress(ChannelIngressRequest {
+        .channel().submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "feishu.default".to_owned(),
             external_message_id: "review-m1".to_owned(),
             external_thread_id: "review-thread-1".to_owned(),
@@ -44,26 +44,26 @@ async fn unbound_channel_ingress_records_review_and_does_not_create_task() -> an
     assert!(result.task_id.is_empty());
 
     let diagnostics = service
-        .list_channel_ingress_diagnostics(Some("feishu.default"), 10)
+        .channel().list_channel_ingress_diagnostics("feishu.default", 10)
         .await?;
     assert_eq!(diagnostics[0].external_message_id, "review-m1");
     assert_eq!(diagnostics[0].binding_state, "REVIEW_NEEDED");
-    assert!(service.list_ready_follow_ups(10).await?.is_empty());
+    assert!(service.stewardship().list_ready_follow_ups(10).await?.is_empty());
     Ok(())
 }
 
 #[tokio::test]
 async fn approved_binding_allows_later_ingress_to_create_runtime_task() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .enable_channel_by_adapter_id("feishu.default")
+        .channel().enable_channel_by_adapter_id("feishu.default")
         .await?;
 
     let review = service
-        .submit_channel_ingress(ChannelIngressRequest {
+        .channel().submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "feishu.default".to_owned(),
             external_message_id: "review-m2".to_owned(),
             external_thread_id: "review-thread-2".to_owned(),
@@ -78,7 +78,7 @@ async fn approved_binding_allows_later_ingress_to_create_runtime_task() -> anyho
     assert_eq!(review.binding_state, "REVIEW_NEEDED");
 
     service
-        .approve_channel_binding(ChannelBindingReviewRequest {
+        .channel().approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "feishu.default".to_owned(),
             external_user_id: "review-user-2".to_owned(),
             external_thread_id: "review-thread-2".to_owned(),
@@ -90,7 +90,7 @@ async fn approved_binding_allows_later_ingress_to_create_runtime_task() -> anyho
         .await?;
 
     let accepted = service
-        .submit_channel_ingress(ChannelIngressRequest {
+        .channel().submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "feishu.default".to_owned(),
             external_message_id: "review-m3".to_owned(),
             external_thread_id: "review-thread-2".to_owned(),
@@ -111,14 +111,14 @@ async fn approved_binding_allows_later_ingress_to_create_runtime_task() -> anyho
 #[tokio::test]
 async fn duplicate_ingress_records_duplicate_reason_without_duplicate_task() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .enable_channel_by_adapter_id("email.default")
+        .channel().enable_channel_by_adapter_id("email.default")
         .await?;
     service
-        .approve_channel_binding(ChannelBindingReviewRequest {
+        .channel().approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "sender@example.com".to_owned(),
             external_thread_id: "subject:dup".to_owned(),
@@ -128,23 +128,23 @@ async fn duplicate_ingress_records_duplicate_reason_without_duplicate_task() -> 
             operator_id: "operator:test".to_owned(),
         })
         .await?;
-    let session = service.start_session().await?;
+    let session = service.session().start_session().await?;
     let goal = service
-        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+        .stewardship().create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Duplicate guard".to_owned(),
             success_criteria: "ready once".to_owned(),
             stewardship_scope: "channel".to_owned(),
         })
         .await?;
     let follow_up = service
-        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+        .stewardship().create_follow_up(zen_agent_app::CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id,
             action_summary: "ready once when new message arrives".to_owned(),
         })
         .await?;
     service
-        .create_watch_trigger(zen_agent_app::CreateWatchTriggerRequest {
+        .stewardship().create_watch_trigger(zen_agent_app::CreateWatchTriggerRequest {
             goal_id: goal.goal_id,
             follow_up_task_id: follow_up.follow_up_task_id.clone(),
             kind: "CHANNEL_MESSAGE".to_owned(),
@@ -156,10 +156,10 @@ async fn duplicate_ingress_records_duplicate_reason_without_duplicate_task() -> 
         .await?;
 
     let first = service
-        .submit_channel_ingress(test_email_ingress("dup-msg", "first"))
+        .channel().submit_channel_ingress(test_email_ingress("dup-msg", "first"))
         .await?;
     let duplicate = service
-        .submit_channel_ingress(test_email_ingress("dup-msg", "second"))
+        .channel().submit_channel_ingress(test_email_ingress("dup-msg", "second"))
         .await?;
 
     assert_eq!(first.task_id, duplicate.task_id);
@@ -168,7 +168,7 @@ async fn duplicate_ingress_records_duplicate_reason_without_duplicate_task() -> 
         duplicate.duplicate_reason.as_deref(),
         Some("external_message_id already recorded")
     );
-    let ready = service.list_ready_follow_ups(10).await?;
+    let ready = service.stewardship().list_ready_follow_ups(10).await?;
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);
     Ok(())
@@ -177,15 +177,15 @@ async fn duplicate_ingress_records_duplicate_reason_without_duplicate_task() -> 
 #[tokio::test]
 async fn unsupported_attachment_records_skipped_reason_and_keeps_text() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .enable_channel_by_adapter_id("email.default")
+        .channel().enable_channel_by_adapter_id("email.default")
         .await?;
 
     let result = service
-        .submit_channel_ingress(ChannelIngressRequest {
+        .channel().submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "attach-msg".to_owned(),
             external_thread_id: "subject:attachment".to_owned(),
@@ -200,7 +200,7 @@ async fn unsupported_attachment_records_skipped_reason_and_keeps_text() -> anyho
 
     assert_eq!(result.binding_state, "REVIEW_NEEDED");
     let diagnostics = service
-        .list_channel_ingress_diagnostics(Some("email.default"), 10)
+        .channel().list_channel_ingress_diagnostics("email.default", 10)
         .await?;
     assert!(diagnostics[0]
         .attachment_skipped_reason
@@ -213,15 +213,15 @@ async fn unsupported_attachment_records_skipped_reason_and_keeps_text() -> anyho
 #[tokio::test]
 async fn email_transport_poll_uses_service_owned_binding_flow() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .enable_channel_by_adapter_id("email.default")
+        .channel().enable_channel_by_adapter_id("email.default")
         .await?;
 
     let poll = service
-        .poll_channel_transport("email.default", None, 10)
+        .channel().poll_channel_transport("email.default", None, 10)
         .await?;
 
     assert_eq!(poll.adapter_id, "email.default");
@@ -231,25 +231,25 @@ async fn email_transport_poll_uses_service_owned_binding_flow() -> anyhow::Resul
     assert_eq!(poll.next_cursor.as_deref(), Some("fixture-mail-2"));
 
     let diagnostics = service
-        .list_channel_ingress_diagnostics(Some("email.default"), 10)
+        .channel().list_channel_ingress_diagnostics("email.default", 10)
         .await?;
     assert_eq!(diagnostics[0].external_message_id, "fixture-mail-1");
     assert_eq!(diagnostics[0].binding_state, "REVIEW_NEEDED");
-    assert!(service.list_tasks().await?.is_empty());
+    assert!(service.task().list_tasks().await?.is_empty());
     Ok(())
 }
 
 #[tokio::test]
 async fn email_transport_poll_accepts_after_operator_approval() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .enable_channel_by_adapter_id("email.default")
+        .channel().enable_channel_by_adapter_id("email.default")
         .await?;
     service
-        .approve_channel_binding(ChannelBindingReviewRequest {
+        .channel().approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "pilot@example.com".to_owned(),
             external_thread_id: "subject:v0.5.2-pilot".to_owned(),
@@ -261,26 +261,26 @@ async fn email_transport_poll_accepts_after_operator_approval() -> anyhow::Resul
         .await?;
 
     let poll = service
-        .poll_channel_transport("email.default", None, 10)
+        .channel().poll_channel_transport("email.default", None, 10)
         .await?;
 
     assert_eq!(poll.accepted_messages, 1);
     assert_eq!(poll.review_needed, 0);
-    assert_eq!(service.list_tasks().await?.len(), 1);
+    assert_eq!(service.task().list_tasks().await?.len(), 1);
     Ok(())
 }
 
 #[tokio::test]
 async fn accepted_channel_ingress_records_prompt_evidence_runtime_event() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .enable_channel_by_adapter_id("email.default")
+        .channel().enable_channel_by_adapter_id("email.default")
         .await?;
     service
-        .approve_channel_binding(ChannelBindingReviewRequest {
+        .channel().approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "pilot@example.com".to_owned(),
             external_thread_id: "subject:v0.5.2-pilot".to_owned(),
@@ -292,7 +292,7 @@ async fn accepted_channel_ingress_records_prompt_evidence_runtime_event() -> any
         .await?;
 
     let accepted = service
-        .submit_channel_ingress(ChannelIngressRequest {
+        .channel().submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "m2-evidence-msg".to_owned(),
             external_thread_id: "subject:v0.5.2-pilot".to_owned(),
@@ -306,7 +306,7 @@ async fn accepted_channel_ingress_records_prompt_evidence_runtime_event() -> any
         .await?;
 
     let events = service
-        .list_runtime_events_after(accepted.session_id.clone(), 0)
+        .session().list_runtime_events_after(accepted.session_id.clone(), 0)
         .await?;
     let evidence = events
         .iter()
@@ -323,15 +323,15 @@ async fn accepted_channel_ingress_records_prompt_evidence_runtime_event() -> any
 #[tokio::test]
 async fn blocked_channel_ingress_records_guard_verdict_without_model_call() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .enable_channel_by_adapter_id("email.default")
+        .channel().enable_channel_by_adapter_id("email.default")
         .await?;
-    let session = service.start_session().await?;
+    let session = service.session().start_session().await?;
     service
-        .approve_channel_binding(ChannelBindingReviewRequest {
+        .channel().approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "pilot@example.com".to_owned(),
             external_thread_id: "subject:guard".to_owned(),
@@ -343,7 +343,7 @@ async fn blocked_channel_ingress_records_guard_verdict_without_model_call() -> a
         .await?;
 
     let err = service
-        .submit_channel_ingress(ChannelIngressRequest {
+        .channel().submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "guard-msg-1".to_owned(),
             external_thread_id: "subject:guard".to_owned(),
@@ -359,7 +359,7 @@ async fn blocked_channel_ingress_records_guard_verdict_without_model_call() -> a
 
     assert!(err.to_string().contains("prompt guard blocked"));
     let events = service
-        .list_runtime_events_after(session.session_id, 0)
+        .session().list_runtime_events_after(session.session_id, 0)
         .await?;
     assert!(!events
         .iter()
@@ -388,7 +388,7 @@ fn test_email_ingress(external_message_id: &str, text: &str) -> ChannelIngressRe
 async fn feishu_callback_challenge_does_not_create_ingress_or_prompt() -> anyhow::Result<()> {
     let service = feishu_callback_ready_service().await?;
     let result = service
-        .submit_feishu_callback_ingress(
+        .channel().submit_feishu_callback_ingress(
             feishu_callback_request(),
             &FixtureFeishuVerifier::challenge("challenge-fixture"),
         )
@@ -398,10 +398,10 @@ async fn feishu_callback_challenge_does_not_create_ingress_or_prompt() -> anyhow
     assert_eq!(result.response_json, r#"{"challenge":"challenge-fixture"}"#);
     assert!(!result.accepted);
     assert!(service
-        .list_channel_ingress_diagnostics(Some("feishu.default"), 10)
+        .channel().list_channel_ingress_diagnostics("feishu.default", 10)
         .await?
         .is_empty());
-    assert!(service.list_tasks().await?.is_empty());
+    assert!(service.task().list_tasks().await?.is_empty());
     Ok(())
 }
 
@@ -410,7 +410,7 @@ async fn feishu_callback_text_event_with_unknown_binding_enters_review_needed() 
 {
     let service = feishu_callback_ready_service().await?;
     let result = service
-        .submit_feishu_callback_ingress(
+        .channel().submit_feishu_callback_ingress(
             feishu_callback_request(),
             &FixtureFeishuVerifier::accepted_text("om_cb_review", "oc_cb_review", "ou_cb_review"),
         )
@@ -421,7 +421,7 @@ async fn feishu_callback_text_event_with_unknown_binding_enters_review_needed() 
     assert!(result.ingress_diagnostic_id.is_some());
     assert_eq!(
         service
-            .list_channel_ingress_diagnostics(Some("feishu.default"), 10)
+            .channel().list_channel_ingress_diagnostics("feishu.default", 10)
             .await?[0]
             .binding_state,
         "REVIEW_NEEDED"
@@ -434,7 +434,7 @@ async fn feishu_callback_text_event_with_approved_binding_hands_off_to_ingress(
 ) -> anyhow::Result<()> {
     let service = feishu_callback_ready_service().await?;
     service
-        .approve_channel_binding(ChannelBindingReviewRequest {
+        .channel().approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "feishu.default".to_owned(),
             external_user_id: "ou_cb_active".to_owned(),
             external_thread_id: "oc_cb_active".to_owned(),
@@ -446,7 +446,7 @@ async fn feishu_callback_text_event_with_approved_binding_hands_off_to_ingress(
         .await?;
 
     let result = service
-        .submit_feishu_callback_ingress(
+        .channel().submit_feishu_callback_ingress(
             feishu_callback_request(),
             &FixtureFeishuVerifier::accepted_text("om_cb_active", "oc_cb_active", "ou_cb_active"),
         )
@@ -459,7 +459,7 @@ async fn feishu_callback_text_event_with_approved_binding_hands_off_to_ingress(
         .as_deref()
         .unwrap_or("")
         .is_empty());
-    assert!(!service.list_tasks().await?.is_empty());
+    assert!(!service.task().list_tasks().await?.is_empty());
     Ok(())
 }
 
@@ -470,10 +470,10 @@ async fn feishu_callback_duplicate_event_records_diagnostic_without_second_ingre
     let verifier = FixtureFeishuVerifier::accepted_text("om_cb_dup", "oc_cb_dup", "ou_cb_dup");
 
     let first = service
-        .submit_feishu_callback_ingress(feishu_callback_request(), &verifier)
+        .channel().submit_feishu_callback_ingress(feishu_callback_request(), &verifier)
         .await?;
     let second = service
-        .submit_feishu_callback_ingress(feishu_callback_request(), &verifier)
+        .channel().submit_feishu_callback_ingress(feishu_callback_request(), &verifier)
         .await?;
 
     assert!(first.accepted);
@@ -484,7 +484,7 @@ async fn feishu_callback_duplicate_event_records_diagnostic_without_second_ingre
     );
     assert_eq!(
         service
-            .list_channel_ingress_diagnostics(Some("feishu.default"), 10)
+            .channel().list_channel_ingress_diagnostics("feishu.default", 10)
             .await?
             .len(),
         2
@@ -496,7 +496,7 @@ async fn feishu_callback_duplicate_event_records_diagnostic_without_second_ingre
 async fn feishu_callback_unsupported_message_records_skipped_diagnostic() -> anyhow::Result<()> {
     let service = feishu_callback_ready_service().await?;
     let result = service
-        .submit_feishu_callback_ingress(
+        .channel().submit_feishu_callback_ingress(
             feishu_callback_request(),
             &FixtureFeishuVerifier::skipped("unsupported message type"),
         )
@@ -515,7 +515,7 @@ async fn feishu_callback_unsupported_message_records_skipped_diagnostic() -> any
 async fn feishu_callback_workflow_does_not_queue_or_send_delivery() -> anyhow::Result<()> {
     let service = feishu_callback_ready_service().await?;
     service
-        .submit_feishu_callback_ingress(
+        .channel().submit_feishu_callback_ingress(
             feishu_callback_request(),
             &FixtureFeishuVerifier::accepted_text(
                 "om_cb_delivery",
@@ -525,21 +525,21 @@ async fn feishu_callback_workflow_does_not_queue_or_send_delivery() -> anyhow::R
         )
         .await?;
 
-    assert!(service.list_channel_delivery_attempts(10).await?.is_empty());
+    assert!(service.channel().list_channel_delivery_attempts(10).await?.is_empty());
     Ok(())
 }
 
 async fn feishu_callback_ready_service(
-) -> anyhow::Result<zen_agent_app::SqliteSessionRuntimeAppService> {
+) -> anyhow::Result<zen_agent_app::ZenAgentApp> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    service.ensure_builtin_channel_seeds().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .enable_channel_by_adapter_id("feishu.default")
+        .channel().enable_channel_by_adapter_id("feishu.default")
         .await?;
     service
-        .upsert_feishu_channel_config(feishu_config("feishu.default"))
+        .channel().upsert_feishu_channel_config(feishu_config("feishu.default"))
         .await?;
     Ok(service)
 }

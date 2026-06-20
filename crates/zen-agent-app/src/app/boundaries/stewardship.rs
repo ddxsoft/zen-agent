@@ -204,6 +204,15 @@ impl StewardshipRuntimeBoundary for RuntimeArchitecture {
         RuntimeArchitecture::execute_scheduled_automation_runs(self, handoff, request).await
     }
 
+    async fn list_scheduled_automation_runs_for_goal(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<crate::stewardship::snapshot::ScheduledAutomationRunSnapshot>> {
+        RuntimeArchitecture::list_scheduled_automation_runs_for_goal(self, goal_id.to_owned(), limit)
+            .await
+    }
+
     async fn manual_resume_follow_up(
         &self,
         follow_up_task_id: &str,

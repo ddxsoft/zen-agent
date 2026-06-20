@@ -17,6 +17,8 @@ use crate::{
 
 #[async_trait(?Send)]
 pub(crate) trait SessionAppRuntimeBoundary {
+    async fn start_session(&self) -> Result<SessionRuntimeSnapshot>;
+
     async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>>;
 
     async fn submit_prompt(
@@ -89,6 +91,10 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
             skill_attachment_policy_source,
             capture_model,
         }
+    }
+
+    pub async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
+        self.runtime.start_session().await
     }
 
     pub async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {

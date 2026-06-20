@@ -2,20 +2,23 @@ use anyhow::Result;
 
 #[tokio::test]
 async fn native_tool_executes_after_policy_budget_and_sandbox_checks() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
 
     let reply = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"hello\"}".to_owned(),
         )
         .await?;
-    let tool_calls = service.list_task_tool_calls(reply.task_id.clone()).await?;
+    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
     let events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
     let budget = service
+        .session()
         .get_session_budget_usage(started.session_id.clone())
         .await?;
 
@@ -45,10 +48,13 @@ async fn native_tool_executes_after_policy_budget_and_sandbox_checks() -> Result
 
 #[tokio::test]
 async fn delegated_child_budget_sandbox_approval_are_narrowed() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_session_tool_budget(3).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_session_tool_budget(3)
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
     let parent = service
+        .session()
         .submit_prompt(started.session_id, "parent task".to_owned())
         .await?;
 
@@ -75,17 +81,20 @@ async fn delegated_child_budget_sandbox_approval_are_narrowed() -> Result<()> {
 async fn native_fs_read_executes_without_approval_and_persists_file_content() -> Result<()> {
     let workspace = unique_workspace("runtime-fs-read")?;
     std::fs::write(workspace.join("note.txt"), "hello runtime")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
 
     let reply = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.read {\"path\":\"note.txt\"}".to_owned(),
         )
         .await?;
-    let tool_calls = service.list_task_tool_calls(reply.task_id.clone()).await?;
+    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
     assert_eq!(tool_calls.len(), 1);
@@ -107,12 +116,14 @@ async fn native_fs_read_workspace_boundary_failure_fails_task_without_successful
         .expect("temp parent")
         .join(format!("outside-{}.txt", uuid::Uuid::new_v4()));
     std::fs::write(&outside, "outside")?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
-            .await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
 
     let error = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.read {\"path\":\"../outside.txt\"}".to_owned(),
@@ -122,14 +133,16 @@ async fn native_fs_read_workspace_boundary_failure_fails_task_without_successful
 
     assert!(error.to_string().contains("workspace boundary"));
     let session = service
+        .session()
         .get_session(started.session_id.clone())
         .await?
         .expect("session");
     let task = service
+        .task()
         .get_task(session.latest_task_id.expect("task id"))
         .await?
         .expect("task");
-    let tool_calls = service.list_task_tool_calls(task.task_id.clone()).await?;
+    let tool_calls = service.task().list_task_tool_calls(task.task_id.clone()).await?;
 
     assert_eq!(task.lifecycle_state, "FAILED");
     assert!(tool_calls
@@ -140,10 +153,11 @@ async fn native_fs_read_workspace_boundary_failure_fails_task_without_successful
 
 #[tokio::test]
 async fn legacy_tool_requires_policy_approval_before_execution() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
 
     let submitted = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:legacy.echo hello".to_owned(),
@@ -154,12 +168,14 @@ async fn legacy_tool_requires_policy_approval_before_execution() -> Result<()> {
     assert_eq!(submitted.approval_request_state.as_deref(), Some("PENDING"));
     assert_eq!(
         service
+            .task()
             .list_task_tool_calls(submitted.task_id.clone())
             .await?
             .len(),
         0
     );
     let pre_approval_events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
     let pre_approval_types: Vec<_> = pre_approval_events
@@ -173,12 +189,15 @@ async fn legacy_tool_requires_policy_approval_before_execution() -> Result<()> {
 
     let approval_id = submitted.approval_request_id.expect("approval request id");
     let approved = service
+        .task()
         .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
         .await?;
     let tool_calls = service
+        .task()
         .list_task_tool_calls(approved.task_id.clone())
         .await?;
     let post_approval_events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 4)
         .await?;
 
@@ -206,10 +225,11 @@ async fn legacy_tool_requires_policy_approval_before_execution() -> Result<()> {
 
 #[tokio::test]
 async fn denied_policy_fails_before_tool_call_is_persisted() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
 
     let err = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:unknown.tool {}".to_owned(),
@@ -221,30 +241,35 @@ async fn denied_policy_fails_before_tool_call_is_persisted() -> Result<()> {
         .to_string()
         .contains("policy rejected tool: unknown.tool"));
     let session = service
+        .session()
         .get_session(started.session_id.clone())
         .await?
         .unwrap();
     let task_id = session.latest_task_id.expect("failed task id");
-    let task = service.get_task(task_id.clone()).await?.unwrap();
+    let task = service.task().get_task(task_id.clone()).await?.unwrap();
 
     assert_eq!(task.lifecycle_state, "FAILED");
-    assert_eq!(service.list_task_tool_calls(task_id).await?.len(), 0);
+    assert_eq!(service.task().list_task_tool_calls(task_id).await?.len(), 0);
     Ok(())
 }
 
 #[tokio::test]
 async fn budget_exhaustion_fails_before_tool_execution() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_session_tool_budget(1).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_session_tool_budget(1)
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
 
     service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"first\"}".to_owned(),
         )
         .await?;
     let err = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"second\"}".to_owned(),
@@ -258,8 +283,8 @@ async fn budget_exhaustion_fails_before_tool_execution() -> Result<()> {
 
 #[tokio::test]
 async fn readiness_warns_for_execute_tool_approval_without_creating_approval() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
     let before_approvals = service.task().list_remembered_approvals().await?;
 
     let snapshot = service
@@ -288,16 +313,20 @@ async fn readiness_warns_for_execute_tool_approval_without_creating_approval() -
 #[tokio::test]
 async fn readiness_blocks_when_session_tool_budget_is_exhausted_without_charging_budget(
 ) -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_session_tool_budget(1).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_session_tool_budget(1)
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
     service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"first\"}".to_owned(),
         )
         .await?;
     let before_budget = service
+        .session()
         .get_session_budget_usage(started.session_id.clone())
         .await?;
 
@@ -310,6 +339,7 @@ async fn readiness_blocks_when_session_tool_budget_is_exhausted_without_charging
         .await?;
 
     let after_budget = service
+        .session()
         .get_session_budget_usage(started.session_id.clone())
         .await?;
     let policy = snapshot

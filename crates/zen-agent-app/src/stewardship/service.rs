@@ -13,7 +13,8 @@ use crate::stewardship::{
     snapshot::{
         DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult, FollowUpTaskSnapshot,
         GoalMemoryLinkSnapshot, ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot,
-        ScheduledAutomationTickResult, StewardshipGoalSnapshot, WatchTriggerSnapshot,
+        ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult, StewardshipGoalSnapshot,
+        WatchTriggerSnapshot,
     },
     workflow::schedules::{DraftFollowUpResumeHandoff, ScheduledAutomationHandoff},
 };
@@ -126,6 +127,11 @@ pub(crate) trait StewardshipRuntimeBoundary: Send + Sync {
         handoff: &dyn ScheduledAutomationHandoff,
         request: ExecuteScheduledAutomationRunsRequest,
     ) -> Result<ScheduledAutomationTickResult>;
+    async fn list_scheduled_automation_runs_for_goal(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ScheduledAutomationRunSnapshot>>;
     async fn manual_resume_follow_up(
         &self,
         follow_up_task_id: &str,
@@ -393,6 +399,16 @@ impl<'a> StewardshipAppService<'a> {
     ) -> Result<ScheduledAutomationTickResult> {
         self.runtime
             .execute_scheduled_automation_runs(self.scheduled_automation_handoff, request)
+            .await
+    }
+
+    pub async fn list_scheduled_automation_runs_for_goal(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ScheduledAutomationRunSnapshot>> {
+        self.runtime
+            .list_scheduled_automation_runs_for_goal(goal_id, limit)
             .await
     }
 

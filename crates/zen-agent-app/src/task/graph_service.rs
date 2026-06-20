@@ -19,11 +19,11 @@ use crate::task::{
     },
 };
 
-pub(crate) struct TaskGraphService<'a, T> {
+pub(crate) struct TaskGraphService<'a, T: ?Sized> {
     store: &'a T,
 }
 
-impl<'a, T> TaskGraphService<'a, T>
+impl<'a, T: ?Sized> TaskGraphService<'a, T>
 where
     T: TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort,
 {

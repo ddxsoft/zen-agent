@@ -1,9 +1,2 @@
-# v0.8.2.6 M2 baseline. Entries must only shrink after this file lands.
-crates/zen-agent-app/tests/channel_delivery_smoke.rs
-crates/zen-agent-app/tests/channel_ingress_smoke.rs
-crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs
-crates/zen-agent-app/tests/follow_up_scheduler_smoke.rs
-crates/zen-agent-app/tests/phase3_closure_runtime_smoke.rs
-crates/zen-agent-app/tests/policy_budget_sandbox_runtime_smoke.rs
-crates/zen-agent-app/tests/tool_approval_runtime_smoke.rs
-crates/zen-agent-app/tests/tool_turn_loop_smoke.rs
+# v0.8.2.8 M2: legacy facade construction consumers migrated.
+# This file must remain empty or be deleted before final facade deletion.

@@ -32,6 +32,7 @@ use crate::{
     },
     task::{
         api::{ApprovalResponseResult, SchedulerTickResult},
+        graph_service::TaskGraphService,
         service::{ApprovedToolContinuationRunner, TaskAppRuntimePort, TaskTerminalObserver},
         snapshot::{
             ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
@@ -50,6 +51,65 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
 
     async fn list_tasks(&self) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
         RuntimeArchitecture::list_tasks(self).await
+    }
+
+    async fn create_delegated_task_plan_for_test(
+        &self,
+        parent_task_id: String,
+        goal: String,
+        requested_toolsets: Vec<String>,
+        requested_sandbox_capabilities: Vec<String>,
+        requested_budget_cap_units: u32,
+        requested_approval_posture: String,
+        operator_reason: String,
+    ) -> anyhow::Result<crate::task::snapshot::DelegatedTaskPlanSnapshot> {
+        TaskGraphService::new(self.task_graph_store())
+            .create_delegated_task_plan_for_test(
+                parent_task_id,
+                goal,
+                requested_toolsets,
+                requested_sandbox_capabilities,
+                requested_budget_cap_units,
+                requested_approval_posture,
+                operator_reason,
+            )
+            .await
+    }
+
+    async fn inspect_task_graph_diagnostics(
+        &self,
+        task_id: String,
+    ) -> anyhow::Result<crate::task::snapshot::TaskGraphDiagnosticsSnapshot> {
+        TaskGraphService::new(self.task_graph_store())
+            .inspect_task_graph_diagnostics(task_id)
+            .await
+    }
+
+    async fn record_task_graph_edge_with_policy_for_test(
+        &self,
+        parent_task_id: String,
+        child_task_id: String,
+        operator_reason: String,
+        propagation_policy: zen_agent_domain::TaskGraphPropagationPolicy,
+    ) -> anyhow::Result<()> {
+        TaskGraphService::new(self.task_graph_store())
+            .record_task_graph_edge_with_policy_for_test(
+                parent_task_id,
+                child_task_id,
+                operator_reason,
+                propagation_policy,
+            )
+            .await
+    }
+
+    async fn set_task_lifecycle_for_test(
+        &self,
+        task_id: String,
+        lifecycle_state: zen_agent_domain::TaskLifecycleState,
+    ) -> anyhow::Result<TaskRuntimeSnapshot> {
+        TaskGraphService::new(self.task_graph_store())
+            .set_task_lifecycle_for_test(task_id, lifecycle_state)
+            .await
     }
 
     async fn list_session_tasks(
@@ -85,6 +145,13 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
 
     async fn list_task_tool_calls(&self, task_id: String) -> anyhow::Result<Vec<ToolCallSnapshot>> {
         RuntimeArchitecture::list_task_tool_calls(self, task_id).await
+    }
+
+    async fn get_tool_output_projection(
+        &self,
+        tool_call_id: String,
+    ) -> anyhow::Result<Option<zen_agent_domain::ToolOutputContextProjectionRecord>> {
+        RuntimeArchitecture::get_tool_output_projection(self, &tool_call_id).await
     }
 
     async fn get_background_job(

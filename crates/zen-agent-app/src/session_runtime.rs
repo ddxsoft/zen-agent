@@ -92,7 +92,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     where
         S: SessionStorePort + Clone + 'static,
         E: RuntimeEventStorePort + Clone + 'static,
-        T: TaskStorePort + Clone + 'static,
+        T: TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort + Clone + 'static,
         TE: TaskEventStorePort + Clone + 'static,
         TC: ToolCallStorePort + Clone + 'static,
         AR: ApprovalRequestStorePort + Clone + 'static,

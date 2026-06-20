@@ -8575,7 +8575,7 @@ fn v0_8_2_6_m3_notes_record_v0_8_3_deletion_preconditions() {
         "deprecated production facade",
         "facade line-count freeze",
         "legacy allowlist",
-        "v0.8.3 deletion preconditions",
+        "v0.8.2.8 deletion preconditions",
         "RuntimeBuilder",
         "RuntimeTestBuilder",
         "ZenAgentApp",
@@ -8590,11 +8590,6 @@ fn v0_8_2_6_m3_notes_record_v0_8_3_deletion_preconditions() {
 #[test]
 fn v0_8_2_6_m2_legacy_facade_allowlist_is_explicit_and_sorted() {
     let entries = v0_8_2_6_m2_allowlist_entries();
-    assert!(
-        !entries.is_empty(),
-        "M2 legacy facade allowlist must not be empty"
-    );
-
     let mut sorted = entries.clone();
     sorted.sort_unstable();
     assert_eq!(entries, sorted, "M2 legacy facade allowlist must be sorted");

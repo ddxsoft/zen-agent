@@ -1,19 +1,23 @@
 use std::{marker::PhantomData, path::PathBuf, sync::Arc};
 
 use zen_agent_adapters::{
-    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, StaticExtensionCatalog,
+    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, NativeAndLegacyToolExecutor,
+    SqliteRuntimeStateStore, StaticExtensionCatalog, StaticPersonalPolicyEvaluator,
+    StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
 };
 use zen_agent_domain::PersonalBudgetLimit;
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
     ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
-    GatewayBindingStorePort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
+    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
+    HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
     SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
+    TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStorePort, ToolCallStorePort,
+    ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -35,6 +39,9 @@ pub struct RuntimeDependencyConfig {
     mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
     mcp_operator_config_catalog: Option<McpOperatorConfigCatalogInput>,
     executable_source_lifecycle_store: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
+    external_source_trust_policy_store: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
+    hook_registry: Option<Arc<dyn HookRegistryPort>>,
+    hook_lifecycle_observer: Option<Arc<dyn HookLifecycleObserverPort>>,
     remote_registry_catalog: Option<Arc<dyn RemoteRegistryCatalogPort>>,
     remote_registry_evidence_store: Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
     remote_registry_review_store: Option<Arc<dyn RemoteRegistryReviewStorePort>>,
@@ -100,6 +107,27 @@ impl RuntimeBuilder {
         self
     }
 
+    pub fn with_external_source_trust_policy_store(
+        mut self,
+        store: Arc<dyn ExternalSourceTrustPolicyStorePort>,
+    ) -> Self {
+        self.config.external_source_trust_policy_store = Some(store);
+        self
+    }
+
+    pub fn with_hook_registry(mut self, hook_registry: Arc<dyn HookRegistryPort>) -> Self {
+        self.config.hook_registry = Some(hook_registry);
+        self
+    }
+
+    pub fn with_hook_lifecycle_observer(
+        mut self,
+        observer: Arc<dyn HookLifecycleObserverPort>,
+    ) -> Self {
+        self.config.hook_lifecycle_observer = Some(observer);
+        self
+    }
+
     pub fn with_remote_registry_catalog(
         mut self,
         catalog: Arc<dyn RemoteRegistryCatalogPort>,
@@ -125,10 +153,11 @@ impl RuntimeBuilder {
     }
 
     pub async fn build(self) -> anyhow::Result<ZenAgentApp> {
+        let config = self.config.clone();
         let app_service = match (
-            self.config.database_url,
-            self.config.workspace_root,
-            self.config.session_tool_budget,
+            config.database_url,
+            config.workspace_root,
+            config.session_tool_budget,
         ) {
             (Some(database_url), Some(workspace_root), None) => {
                 crate::build_sqlite_runtime_compat_with_database_url_workspace_root_chat_model_and_extension_catalog(
@@ -173,15 +202,18 @@ impl RuntimeBuilder {
                 )
                 .await?
             }
-            (Some(_), Some(_), Some(_))
-            | (Some(_), None, Some(_))
-            | (None, Some(_), Some(_)) => {
-                anyhow::bail!(
-                    "session tool budget cannot be combined with explicit sqlite URL/workspace in M1 RuntimeBuilder"
-                );
+            (database_url, workspace_root, Some(max_tool_units)) => {
+                build_budgeted_sqlite_runtime(
+                    database_url.unwrap_or_else(unique_database_url),
+                    workspace_root.unwrap_or_else(unique_workspace_root),
+                    max_tool_units,
+                )
+                .await?
             }
         };
-        Ok(ZenAgentApp::from_session_runtime(app_service))
+        Ok(ZenAgentApp::from_session_runtime(
+            self.apply_runtime_options(app_service),
+        ))
     }
 
     pub async fn build_with_chat_model<M>(self, chat_model: M) -> anyhow::Result<ZenAgentApp>
@@ -320,6 +352,15 @@ impl RuntimeBuilder {
         if let Some(value) = self.config.executable_source_lifecycle_store {
             app_service = app_service.with_executable_source_lifecycle_store(value);
         }
+        if let Some(value) = self.config.external_source_trust_policy_store {
+            app_service = app_service.with_external_source_trust_policy_store(value);
+        }
+        if let Some(value) = self.config.hook_registry {
+            app_service = app_service.with_hook_registry(value);
+        }
+        if let Some(value) = self.config.hook_lifecycle_observer {
+            app_service = app_service.with_hook_lifecycle_observer(value);
+        }
         if let Some(value) = self.config.remote_registry_catalog {
             app_service = app_service.with_remote_registry_catalog(value);
         }
@@ -331,6 +372,26 @@ impl RuntimeBuilder {
         }
         app_service
     }
+}
+
+async fn build_budgeted_sqlite_runtime(
+    database_url: String,
+    workspace_root: PathBuf,
+    max_tool_units: u32,
+) -> anyhow::Result<crate::SqliteSessionRuntimeAppService> {
+    std::fs::create_dir_all(&workspace_root)?;
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    Ok(crate::SessionRuntimeAppService::new(
+        store.clone(), store.clone(), store.clone(), store.clone(), store.clone(),
+        store.clone(), store.clone(), store.clone(), store.clone(),
+        StaticToolRegistry::for_p4_m3(), NativeAndLegacyToolExecutor::for_p4_m3(),
+        BuiltinPromptInjectionGuard::default(), BuiltinToolOutputCompactor::default(),
+        StubChatModel, StaticPersonalPolicyEvaluator::for_p4_m4(), store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(), StaticExtensionCatalog::for_p5_m1(),
+        store.clone(), store.clone(), store.clone(), store.clone(), Arc::new(store.clone()),
+        store.clone(), store.clone(), store, workspace_root,
+        PersonalBudgetLimit::session_tool_units(max_tool_units),
+    ))
 }
 
 fn unique_database_url() -> String {
@@ -410,7 +471,7 @@ pub(crate) fn build_runtime_architecture<
 where
     S: SessionStorePort + Clone + 'static,
     E: RuntimeEventStorePort + Clone + 'static,
-    T: TaskStorePort + Clone + 'static,
+    T: TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort + Clone + 'static,
     TE: TaskEventStorePort + Clone + 'static,
     TC: ToolCallStorePort + Clone + 'static,
     AR: ApprovalRequestStorePort + Clone + 'static,
@@ -441,6 +502,7 @@ where
             sessions: Arc::new(session_store.clone()),
             runtime_events: Arc::new(runtime_event_store.clone()),
             tasks: Arc::new(task_store.clone()),
+            task_graphs: Arc::new(task_store.clone()),
             task_events: Arc::new(task_event_store.clone()),
             tool_calls: Arc::new(tool_call_store.clone()),
             approvals: Arc::new(approval_request_store.clone()),

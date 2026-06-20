@@ -277,17 +277,15 @@ impl RuntimeResolverPort for ManagedRuntimeStatusResolverForTest {
 
 #[tokio::test]
 async fn task_graph_diagnostics_explain_failure_propagation() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let required_parent_session = service.start_session().await?;
-    let required_parent = service
-        .submit_prompt(
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let required_parent_session = service.session().start_session().await?;
+    let required_parent = service.session().submit_prompt(
             required_parent_session.session_id,
             "required parent".to_owned(),
         )
         .await?;
-    let required_child_session = service.start_session().await?;
-    let required_child = service
-        .submit_prompt(
+    let required_child_session = service.session().start_session().await?;
+    let required_child = service.session().submit_prompt(
             required_child_session.session_id,
             "required failed child".to_owned(),
         )
@@ -322,16 +320,14 @@ async fn task_graph_diagnostics_explain_failure_propagation() -> Result<()> {
         Some(required_child.task_id.as_str())
     );
 
-    let optional_parent_session = service.start_session().await?;
-    let optional_parent = service
-        .submit_prompt(
+    let optional_parent_session = service.session().start_session().await?;
+    let optional_parent = service.session().submit_prompt(
             optional_parent_session.session_id,
             "optional parent".to_owned(),
         )
         .await?;
-    let optional_child_session = service.start_session().await?;
-    let optional_child = service
-        .submit_prompt(
+    let optional_child_session = service.session().start_session().await?;
+    let optional_child = service.session().submit_prompt(
             optional_child_session.session_id,
             "optional failed child".to_owned(),
         )
@@ -775,19 +771,17 @@ fn remote_registry_static_readiness_reports_trust_and_credential_posture() {
 async fn remote_registry_refresh_records_evidence_without_import_or_visible_tools() -> Result<()> {
     let db_url = temp_db_url("remote-registry-refresh");
     let registry_index = write_remote_registry_fixture_index()?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
-            &db_url,
-            registry_index.to_string_lossy().to_string(),
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url.clone())
+        .build_remote_registry(registry_index.to_string_lossy().to_string())
         .await?;
 
-    let before = service.inspect_tool_diagnostics().await?;
+    let before = service.diagnostics().inspect_tool_diagnostics().await?;
     let outcome = service
         .extensions()
         .refresh_remote_registry("registry.docs".to_owned())
         .await?;
-    let after = service.inspect_tool_diagnostics().await?;
+    let after = service.diagnostics().inspect_tool_diagnostics().await?;
 
     assert_eq!(outcome.registry_id, "registry.docs");
     assert!(matches!(
@@ -810,11 +804,9 @@ async fn remote_registry_readiness_projects_cached_refresh_evidence_without_fetc
 {
     let db_url = temp_db_url("remote-registry-readiness-cache");
     let registry_index = write_remote_registry_fixture_index()?;
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
-            &db_url,
-            registry_index.to_string_lossy().to_string(),
-        )
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url.clone())
+        .build_remote_registry(registry_index.to_string_lossy().to_string())
         .await?;
 
     service
@@ -1259,9 +1251,12 @@ async fn hook_lifecycle_readiness_uses_registry_without_side_effects() -> Result
             vec![CredentialReference::new("workspace.hook.ready")?],
         )?)
         .await?;
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url)
-        .await?
-        .with_hook_registry(Arc::new(store));
+    let service = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_database_url(db_url.clone())
+        .with_workspace_root(unique_workspace("hook-readiness")?)
+        .with_hook_registry(Arc::new(store))
+        .build()
+        .await?;
 
     let readiness = service
         .get_readiness(zen_agent_app::ReadinessRequest::default())
@@ -1284,11 +1279,10 @@ async fn hook_lifecycle_readiness_uses_registry_without_side_effects() -> Result
 
 #[tokio::test]
 async fn session_diagnostics_include_local_ecosystem_summary() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
 
-    let diagnostics = service
-        .inspect_session(started.session_id, 0, 32)
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 32)
         .await
         .expect("diagnostics");
 
@@ -1317,9 +1311,7 @@ async fn hook_lifecycle_readiness_blocks_external_hook_actions_from_registry() -
             vec![],
         )?)
         .await?;
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url)
-        .await?
-        .with_hook_registry(Arc::new(store));
+    let service = zen_agent_app::RuntimeBuilder::sqlite_defaults().with_database_url(db_url.clone()).with_workspace_root(unique_workspace("hook-runtime")?).with_hook_registry(Arc::new(store)).build().await?;
 
     let readiness = service
         .get_readiness(zen_agent_app::ReadinessRequest::default())
@@ -1346,15 +1338,15 @@ async fn hook_lifecycle_readiness_blocks_external_hook_actions_from_registry() -
 #[tokio::test]
 async fn session_runtime_forwards_hook_lifecycle_events_best_effort() -> Result<()> {
     let observer = RecordingHookLifecycleObserver::default();
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&temp_db_url(
-        "hook-runtime-observer",
-    ))
-    .await?
-    .with_hook_lifecycle_observer(Arc::new(observer.clone()));
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_database_url(temp_db_url("hook-runtime-observer"))
+        .with_workspace_root(unique_workspace("hook-runtime-observer")?)
+        .with_hook_lifecycle_observer(Arc::new(observer.clone()))
+        .build()
+        .await?;
+    let started = service.session().start_session().await?;
 
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"hook lifecycle\"}".to_owned(),
         )
@@ -1371,15 +1363,15 @@ async fn session_runtime_forwards_hook_lifecycle_events_best_effort() -> Result<
 #[tokio::test]
 async fn session_runtime_ignores_hook_lifecycle_observer_errors() -> Result<()> {
     let observer = RecordingHookLifecycleObserver::failing();
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&temp_db_url(
-        "hook-runtime-observer-failing",
-    ))
-    .await?
-    .with_hook_lifecycle_observer(Arc::new(observer.clone()));
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_database_url(temp_db_url("hook-runtime-observer-failing"))
+        .with_workspace_root(unique_workspace("hook-runtime-observer-failing")?)
+        .with_hook_lifecycle_observer(Arc::new(observer.clone()))
+        .build()
+        .await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(started.session_id, "hello despite hook failure".to_owned())
+    let reply = service.session().submit_prompt(started.session_id, "hello despite hook failure".to_owned())
         .await?;
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
@@ -1510,12 +1502,14 @@ async fn readiness_uses_credential_pool_metadata_without_runtime_side_effects() 
         CredentialKind::ApiKey,
         "ZEN_AGENT_TEST_M2_READY",
     )]);
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url)
-        .await?
-        .with_credential_pool(std::sync::Arc::new(pool));
-    let started = service.start_session().await?;
-    let before_events = service
-        .list_runtime_events_after(started.session_id.clone(), 0)
+    let service = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_database_url(db_url.clone())
+        .with_workspace_root(unique_workspace("credential-readiness")?)
+        .with_credential_pool(std::sync::Arc::new(pool))
+        .build()
+        .await?;
+    let started = service.session().start_session().await?;
+    let before_events = service.session().list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 
     let readiness = service
@@ -1536,8 +1530,7 @@ async fn readiness_uses_credential_pool_metadata_without_runtime_side_effects() 
     assert!(credential.evidence_json.contains("redacted"));
     assert!(!credential.evidence_json.contains("sk-m2-runtime-secret"));
     assert_eq!(readiness.side_effects, "none");
-    let after_events = service
-        .list_runtime_events_after(started.session_id.clone(), 0)
+    let after_events = service.session().list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     assert_eq!(after_events.len(), before_events.len());
     std::env::remove_var("ZEN_AGENT_TEST_M2_READY");
@@ -1556,21 +1549,17 @@ async fn credential_secret_value_is_absent_from_runtime_events_transcript_and_re
         CredentialKind::ApiKey,
         "ZEN_AGENT_TEST_M2_LEAK",
     )]);
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url)
-        .await?
-        .with_credential_pool(std::sync::Arc::new(pool));
-    let session = service.start_session().await?;
+    let service = zen_agent_app::RuntimeBuilder::sqlite_defaults().with_database_url(db_url.clone()).with_workspace_root(unique_workspace("credential-runtime")?).with_credential_pool(std::sync::Arc::new(pool)).build().await?;
+    let session = service.session().start_session().await?;
     let readiness = service
         .get_readiness(zen_agent_app::ReadinessRequest {
             session_id: Some(session.session_id.clone()),
             ..zen_agent_app::ReadinessRequest::default()
         })
         .await?;
-    let diagnostics = service
-        .inspect_session(session.session_id.clone(), 0, 50)
+    let diagnostics = service.session().inspect_session(session.session_id.clone(), 0, 50)
         .await?;
-    let transcript = service
-        .get_session_transcript(session.session_id.clone())
+    let transcript = service.session().get_session_transcript(session.session_id.clone())
         .await?;
 
     let observed = serde_json::json!({
@@ -1590,16 +1579,14 @@ async fn credential_secret_value_is_absent_from_runtime_events_transcript_and_re
 #[tokio::test]
 async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_charges(
 ) -> anyhow::Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
 
-    let before_session = service
-        .get_session(started.session_id.clone())
+    let before_session = service.session().get_session(started.session_id.clone())
         .await?
         .expect("session before readiness");
     let before_tasks = service.task().list_tasks().await?;
-    let before_budget = service
-        .get_session_budget_usage(started.session_id.clone())
+    let before_budget = service.session().get_session_budget_usage(started.session_id.clone())
         .await?;
     let before_approvals = service.task().list_remembered_approvals().await?;
 
@@ -1612,13 +1599,11 @@ async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_
         })
         .await?;
 
-    let after_session = service
-        .get_session(started.session_id.clone())
+    let after_session = service.session().get_session(started.session_id.clone())
         .await?
         .expect("session after readiness");
     let after_tasks = service.task().list_tasks().await?;
-    let after_budget = service
-        .get_session_budget_usage(started.session_id.clone())
+    let after_budget = service.session().get_session_budget_usage(started.session_id.clone())
         .await?;
     let after_approvals = service.task().list_remembered_approvals().await?;
 
@@ -1686,7 +1671,7 @@ read_only = true
 "#,
     )?;
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_workspace_root(workspace).build_app().await?;
 
     let snapshot = service
         .get_readiness(zen_agent_app::ReadinessRequest {
@@ -1743,7 +1728,7 @@ read_only = true
         )?)
         .await?;
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        build_test_app_with_database_url_workspace_root_and_chat_model(
             &database_url,
             workspace,
             StubChatModel,
@@ -1809,15 +1794,14 @@ read_only = true
         .await?;
 
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        build_test_app_with_database_url_workspace_root_and_chat_model(
             &database_url,
             workspace,
             StubChatModel,
         )
         .await?;
 
-    let before_events = service
-        .list_runtime_events_after("missing".to_owned(), 0)
+    let before_events = service.session().list_runtime_events_after("missing".to_owned(), 0)
         .await;
     let readiness = service
         .get_readiness(zen_agent_app::ReadinessRequest::default())
@@ -1876,7 +1860,7 @@ read_only = true
         .await?;
 
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        build_test_app_with_database_url_workspace_root_and_chat_model(
             &database_url,
             workspace,
             StubChatModel,
@@ -1898,10 +1882,9 @@ read_only = true
 
 #[tokio::test]
 async fn readiness_reports_external_source_trust_without_runtime_side_effects() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let session = service.start_session().await?;
-    let before_events = service
-        .list_runtime_events_after(session.session_id.clone(), 0)
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let session = service.session().start_session().await?;
+    let before_events = service.session().list_runtime_events_after(session.session_id.clone(), 0)
         .await?;
 
     let readiness = service
@@ -1919,8 +1902,7 @@ async fn readiness_reports_external_source_trust_without_runtime_side_effects() 
     assert_eq!(trust.category, "policy");
     assert!(trust.evidence_json.contains("\"side_effects\":\"none\""));
     assert!(trust.evidence_json.contains("provider.default"));
-    let after_events = service
-        .list_runtime_events_after(session.session_id.clone(), 0)
+    let after_events = service.session().list_runtime_events_after(session.session_id.clone(), 0)
         .await?;
     assert_eq!(after_events.len(), before_events.len());
     Ok(())
@@ -1928,7 +1910,7 @@ async fn readiness_reports_external_source_trust_without_runtime_side_effects() 
 
 #[tokio::test]
 async fn readiness_includes_hook_lifecycle_check_without_side_effects() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
 
     let readiness = service
         .get_readiness(zen_agent_app::ReadinessRequest::default())
@@ -1969,7 +1951,7 @@ read_only = true
 "#,
     )?;
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_workspace_root(workspace).build_app().await?;
 
     let readiness = service
         .get_readiness(zen_agent_app::ReadinessRequest::default())
@@ -1995,12 +1977,12 @@ read_only = true
 
 #[tokio::test]
 async fn diagnostics_reports_mcp_runtime_surface() -> anyhow::Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
-        unique_workspace("mcp-runtime-diagnostics")?,
-    )
-    .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-runtime-diagnostics")?)
+        .build_fake_mcp_runtime()
+        .await?;
 
-    let diagnostics = service.inspect_tool_diagnostics().await?;
+    let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
     let mcp = diagnostics.mcp_runtime.expect("mcp diagnostics");
 
     assert_eq!(mcp.configured_server_count, 1);
@@ -2018,13 +2000,13 @@ async fn diagnostics_reports_mcp_runtime_surface() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn local_ecosystem_includes_latest_mcp_check_evidence() -> anyhow::Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_operator_for_test(
-        unique_workspace("mcp-operator-ecosystem-evidence")?,
-    )
-    .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-operator-ecosystem-evidence")?)
+        .build_mcp_operator()
+        .await?;
 
-    let evidence = service.check_mcp_server_for_operator("docs").await?;
-    let diagnostics = service.inspect_tool_diagnostics().await?;
+    let evidence = service.diagnostics().check_mcp_server_for_operator("docs").await?;
+    let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
     let mcp = diagnostics.mcp_runtime.expect("mcp diagnostics");
     let docs = mcp
         .servers
@@ -2047,9 +2029,9 @@ async fn local_ecosystem_includes_latest_mcp_check_evidence() -> anyhow::Result<
 #[tokio::test]
 async fn session_diagnostics_include_latest_executable_lifecycle_transition() -> anyhow::Result<()>
 {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test()
-            .await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_local_plugin_catalog()
+        .await?;
     service
         .extensions()
         .degrade_executable_source(
@@ -2058,9 +2040,9 @@ async fn session_diagnostics_include_latest_executable_lifecycle_transition() ->
             "runtime probe failed".to_owned(),
         )
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let diagnostics = service.inspect_session(started.session_id, 0, 32).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 32).await?;
     let ecosystem = diagnostics
         .local_ecosystem
         .expect("local ecosystem diagnostics");
@@ -2087,13 +2069,11 @@ async fn readiness_prompt_context_reports_compression_checkpoint_and_retry_evide
     let db_url = temp_db_url("m3-readiness-compression-evidence");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
-        .build_memory_aware_compat()
-        .await?;
-    let started = service.start_session().await?;
+        .build_memory_aware().await?.app;
+    let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
-            .submit_prompt(
+        service.session().submit_prompt(
                 started.session_id.clone(),
                 format!("turn-{turn} repeated context"),
             )
@@ -2128,7 +2108,7 @@ async fn readiness_prompt_context_reports_compression_checkpoint_and_retry_evide
 
 #[tokio::test]
 async fn readiness_reports_shell_classifier_warning() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
 
     let snapshot = service
         .get_readiness(zen_agent_app::ReadinessRequest {
@@ -2149,7 +2129,7 @@ async fn readiness_reports_shell_classifier_warning() -> Result<()> {
 
 #[tokio::test]
 async fn readiness_blocks_sensitive_path_preview_without_side_effects() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
 
     let snapshot = service
         .get_readiness(zen_agent_app::ReadinessRequest {
@@ -2173,7 +2153,7 @@ async fn readiness_blocks_sensitive_path_preview_without_side_effects() -> Resul
 async fn readiness_reports_provider_capabilities_without_calling_model() -> Result<()> {
     let calls = Arc::new(AtomicUsize::new(0));
     let db_url = temp_db_url("readiness-provider-ready");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+    let service = build_test_app_with_database_url_and_chat_model(
         &db_url,
         MetadataTestModel {
             provider: "test-provider".to_owned(),
@@ -2216,7 +2196,7 @@ async fn readiness_reports_provider_capabilities_without_calling_model() -> Resu
 async fn readiness_blocks_tool_prompt_when_model_tool_calls_are_unsupported() -> Result<()> {
     let calls = Arc::new(AtomicUsize::new(0));
     let db_url = temp_db_url("readiness-provider-no-tools");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+    let service = build_test_app_with_database_url_and_chat_model(
         &db_url,
         MetadataTestModel {
             provider: "test-provider".to_owned(),
@@ -2260,21 +2240,18 @@ async fn readiness_blocks_tool_prompt_when_model_tool_calls_are_unsupported() ->
 #[tokio::test]
 async fn provider_cost_unknown_evidence_does_not_charge_budget_or_fail_prompt() -> Result<()> {
     let db_url = temp_db_url("provider-cost-unknown");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+    let service = build_test_app_with_database_url_and_chat_model(
         &db_url,
         ProviderUsageStreamingModel,
     )
     .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(started.session_id.clone(), "stream usage".to_owned())
+    let reply = service.session().submit_prompt(started.session_id.clone(), "stream usage".to_owned())
         .await?;
-    let events = service
-        .list_runtime_events_after(started.session_id.clone(), 0)
+    let events = service.session().list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
-    let diagnostics = service
-        .inspect_session(started.session_id.clone(), 0, 32)
+    let diagnostics = service.session().inspect_session(started.session_id.clone(), 0, 32)
         .await?;
 
     assert_eq!(reply.assistant_text, "provider-cost-ok");
@@ -2318,25 +2295,22 @@ async fn provider_cost_unknown_evidence_does_not_charge_budget_or_fail_prompt() 
 async fn context_pressure_uses_latest_provider_usage_as_post_call_calibration_evidence(
 ) -> Result<()> {
     let db_url = temp_db_url("provider-usage-calibration");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+    let service = build_test_app_with_database_url_and_chat_model(
         &db_url,
         ProviderUsageStreamingModel,
     )
     .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    service
-        .submit_prompt(started.session_id.clone(), "first usage turn".to_owned())
+    service.session().submit_prompt(started.session_id.clone(), "first usage turn".to_owned())
         .await?;
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "second calibrated turn".to_owned(),
         )
         .await?;
 
-    let events = service
-        .list_runtime_events_after(started.session_id.clone(), 0)
+    let events = service.session().list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     let second_context = events
         .iter()
@@ -2359,24 +2333,22 @@ async fn context_pressure_uses_latest_provider_usage_as_post_call_calibration_ev
 #[tokio::test]
 async fn inspect_session_surfaces_context_pressure_source_and_calibration() -> Result<()> {
     let db_url = temp_db_url("pressure-source-diagnostics");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+    let service = build_test_app_with_database_url_and_chat_model(
         &db_url,
         ProviderUsageStreamingModel,
     )
     .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    service
-        .submit_prompt(started.session_id.clone(), "first usage turn".to_owned())
+    service.session().submit_prompt(started.session_id.clone(), "first usage turn".to_owned())
         .await?;
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "second calibrated turn".to_owned(),
         )
         .await?;
 
-    let diagnostics = service.inspect_session(started.session_id, 0, 64).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 64).await?;
 
     assert_eq!(
         diagnostics.latest_context_pressure_source.as_deref(),
@@ -2397,7 +2369,7 @@ async fn inspect_session_surfaces_context_pressure_source_and_calibration() -> R
 
 #[tokio::test]
 async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
 
     let snapshot = service
         .get_readiness(zen_agent_app::ReadinessRequest::default())
@@ -2420,7 +2392,7 @@ async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
 
 #[tokio::test]
 async fn readiness_reports_skill_package_and_lifecycle_closure() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
 
     let readiness = service
         .get_readiness(zen_agent_app::ReadinessRequest::default())
@@ -2453,7 +2425,7 @@ async fn readiness_reports_empty_local_executable_source_baseline_without_side_e
 ) -> Result<()> {
     let db_url = temp_db_url("readiness-local-executable-empty");
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        build_test_app_with_database_url_workspace_root_and_chat_model(
             &db_url,
             unique_workspace("readiness-local-executable-empty")?,
             StubChatModel,
@@ -2526,7 +2498,7 @@ fn readiness_tool_check_blocks_requested_conflicted_tool() {
 #[tokio::test]
 async fn readiness_blocks_missing_requested_skill_without_returning_transport_error() -> Result<()>
 {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
 
     let snapshot = service
         .get_readiness(zen_agent_app::ReadinessRequest {
@@ -2552,7 +2524,7 @@ async fn readiness_blocks_missing_requested_skill_without_returning_transport_er
 
 #[tokio::test]
 async fn readiness_reports_prompt_context_for_no_session_prompt_without_events() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
 
     let snapshot = service
         .get_readiness(zen_agent_app::ReadinessRequest {
@@ -2576,7 +2548,7 @@ async fn readiness_reports_prompt_context_for_no_session_prompt_without_events()
 
 #[tokio::test]
 async fn readiness_warns_when_prompt_context_pressure_is_warn() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
     let long_prompt = "w".repeat(23_000);
 
     let snapshot = service
@@ -2600,7 +2572,7 @@ async fn readiness_warns_when_prompt_context_pressure_is_warn() -> Result<()> {
 #[tokio::test]
 async fn readiness_blocks_when_prompt_context_pressure_is_critical_without_recovery() -> Result<()>
 {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
     let critical_prompt = "c".repeat(30_000);
 
     let snapshot = service
@@ -2645,19 +2617,16 @@ fn readiness_policy_check_blocks_missing_required_sandbox_capability() {
 
 #[tokio::test]
 async fn aggregated_diagnostics_reports_recurring_trigger_gate_and_next_due() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    service
-        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    service.autonomy().set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
-    let goal = service
-        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+    let goal = service.stewardship().create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Recurring diagnostics".to_owned(),
             success_criteria: "show recurring trigger evidence".to_owned(),
             stewardship_scope: "schedule".to_owned(),
         })
         .await?;
-    let intent = service
-        .create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
+    let intent = service.stewardship().create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
             natural_language: "daily at 09:00 UTC draft report".to_owned(),
@@ -2666,18 +2635,15 @@ async fn aggregated_diagnostics_reports_recurring_trigger_gate_and_next_due() ->
             required_autonomy_level: "DRAFT_ONLY".to_owned(),
         })
         .await?;
-    service
-        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+    service.stewardship().approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
         .await?;
-    let activated = service
-        .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
+    let activated = service.stewardship().activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
             schedule_intent_id: intent.schedule_intent_id,
             operator_note: "activate recurring diagnostics".to_owned(),
         })
         .await?;
 
-    let diagnostics = service
-        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+    let diagnostics = service.diagnostics().inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
             session_id: None,
             goal_id: Some(goal.goal_id),
             channel_adapter_id: None,
@@ -2699,19 +2665,16 @@ async fn aggregated_diagnostics_reports_recurring_trigger_gate_and_next_due() ->
 
 #[tokio::test]
 async fn aggregated_diagnostics_reports_paused_scheduler_gate_degraded_section() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    service
-        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    service.autonomy().set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
-    let goal = service
-        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+    let goal = service.stewardship().create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Paused recurring diagnostics".to_owned(),
             success_criteria: "show paused recurring trigger".to_owned(),
             stewardship_scope: "schedule".to_owned(),
         })
         .await?;
-    let intent = service
-        .create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
+    let intent = service.stewardship().create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
             natural_language: "daily at 09:00 UTC draft report".to_owned(),
@@ -2720,24 +2683,20 @@ async fn aggregated_diagnostics_reports_paused_scheduler_gate_degraded_section()
             required_autonomy_level: "DRAFT_ONLY".to_owned(),
         })
         .await?;
-    service
-        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+    service.stewardship().approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
         .await?;
-    let activated = service
-        .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
+    let activated = service.stewardship().activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
             schedule_intent_id: intent.schedule_intent_id,
             operator_note: "activate recurring diagnostics".to_owned(),
         })
         .await?;
-    service
-        .pause_recurring_trigger(zen_agent_app::PauseRecurringTriggerRequest {
+    service.stewardship().pause_recurring_trigger(zen_agent_app::PauseRecurringTriggerRequest {
             watch_trigger_id: activated.watch_trigger_id,
             reason: "operator pause".to_owned(),
         })
         .await?;
 
-    let diagnostics = service
-        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+    let diagnostics = service.diagnostics().inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
             session_id: None,
             goal_id: Some(goal.goal_id),
             channel_adapter_id: None,
@@ -2769,7 +2728,7 @@ async fn readiness_projects_remote_registry_source_without_fetching_catalog() ->
     let workspace = unique_workspace("remote-registry-static-readiness")?;
     let database_url = temp_db_url("remote-registry-static-readiness");
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        build_test_app_with_database_url_workspace_root_and_chat_model(
             &database_url,
             workspace,
             StubChatModel,
@@ -2798,14 +2757,12 @@ async fn readiness_projects_remote_registry_source_without_fetching_catalog() ->
 #[tokio::test]
 async fn aggregated_diagnostics_reports_latest_scheduled_automation_run() -> Result<()> {
     let db_url = temp_db_url("scheduled-automation-run");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(db_url.clone()).build_app().await?;
     let (goal_id, trigger_id) = create_observe_only_scheduled_automation_goal(&service).await?;
     let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
-    service
-        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+    service.stewardship().evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
-    let tick = service
-        .execute_scheduled_automation_runs(zen_agent_app::ExecuteScheduledAutomationRunsRequest {
+    let tick = service.stewardship().execute_scheduled_automation_runs(zen_agent_app::ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),
             limit: 10,
@@ -2813,8 +2770,7 @@ async fn aggregated_diagnostics_reports_latest_scheduled_automation_run() -> Res
         .await?;
     assert_eq!(tick.observed_count, 1);
 
-    let diagnostics = service
-        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+    let diagnostics = service.diagnostics().inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
             session_id: None,
             goal_id: Some(goal_id),
             channel_adapter_id: None,
@@ -2853,43 +2809,37 @@ async fn aggregated_diagnostics_reports_latest_scheduled_automation_run() -> Res
 async fn aggregated_diagnostics_reports_guard_compaction_learning_and_proactive_runtime_evidence(
 ) -> Result<()> {
     let db_url = temp_db_url("m8-proactive-diagnostics");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
-    let session = service.start_session().await?;
-    let goal = service
-        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(db_url.clone()).build_app().await?;
+    let session = service.session().start_session().await?;
+    let goal = service.stewardship().create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "M8 proactive diagnostics".to_owned(),
             success_criteria: "Guard, compaction, learning, schedule, and automation are visible."
                 .to_owned(),
             stewardship_scope: "release closure".to_owned(),
         })
         .await?;
-    service
-        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+    service.stewardship().create_follow_up(zen_agent_app::CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id.clone(),
             action_summary: "Collect proactive diagnostics evidence".to_owned(),
         })
         .await?;
 
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             session.session_id.clone(),
             "\nLEARNING_INTENT: kind=PROFILE_FACT_UPDATE; confidence=88; risk=LOW; dedupe=profile:m8.proactive; content=Prefer proactive diagnostics release evidence."
                 .to_owned(),
         )
         .await?;
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             session.session_id.clone(),
             "tool:native.echo {\"text\":\"m8 compaction evidence\"}".to_owned(),
         )
         .await?;
 
-    service
-        .set_workspace_autonomy_level("default", "OBSERVE_ONLY")
+    service.autonomy().set_workspace_autonomy_level("default", "OBSERVE_ONLY")
         .await?;
-    let intent = service
-        .create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
+    let intent = service.stewardship().create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
             natural_language: "daily at 09:00 UTC observe scheduled automation".to_owned(),
@@ -2898,30 +2848,25 @@ async fn aggregated_diagnostics_reports_guard_compaction_learning_and_proactive_
             required_autonomy_level: "OBSERVE_ONLY".to_owned(),
         })
         .await?;
-    service
-        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+    service.stewardship().approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
         .await?
         .expect("approved schedule intent");
-    let activated = service
-        .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
+    let activated = service.stewardship().activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
             schedule_intent_id: intent.schedule_intent_id,
             operator_note: "activate m8 diagnostics".to_owned(),
         })
         .await?;
     let due = force_recurring_trigger_due(&db_url, &activated.watch_trigger_id).await?;
-    service
-        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+    service.stewardship().evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
-    service
-        .execute_scheduled_automation_runs(zen_agent_app::ExecuteScheduledAutomationRunsRequest {
+    service.stewardship().execute_scheduled_automation_runs(zen_agent_app::ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),
             limit: 10,
         })
         .await?;
 
-    let diagnostics = service
-        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+    let diagnostics = service.diagnostics().inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
             session_id: Some(session.session_id),
             goal_id: None,
             channel_adapter_id: None,
@@ -2970,30 +2915,26 @@ async fn aggregated_diagnostics_reports_guard_compaction_learning_and_proactive_
 #[tokio::test]
 async fn aggregated_diagnostics_marks_scheduled_automation_blocked_or_degraded() -> Result<()> {
     let db_url = temp_db_url("scheduled-automation-blocked");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(db_url.clone()).build_app().await?;
     let (goal_id, trigger_id) = create_observe_only_scheduled_automation_goal(&service).await?;
     let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
-    service
-        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+    service.stewardship().evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
-    service
-        .pause_recurring_trigger(zen_agent_app::PauseRecurringTriggerRequest {
+    service.stewardship().pause_recurring_trigger(zen_agent_app::PauseRecurringTriggerRequest {
             watch_trigger_id: trigger_id,
             reason: "operator paused before automation".to_owned(),
         })
         .await?
         .expect("paused trigger");
 
-    service
-        .execute_scheduled_automation_runs(zen_agent_app::ExecuteScheduledAutomationRunsRequest {
+    service.stewardship().execute_scheduled_automation_runs(zen_agent_app::ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),
             limit: 10,
         })
         .await?;
 
-    let diagnostics = service
-        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+    let diagnostics = service.diagnostics().inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
             session_id: None,
             goal_id: Some(goal_id),
             channel_adapter_id: None,
@@ -3019,16 +2960,14 @@ async fn aggregated_diagnostics_marks_scheduled_automation_blocked_or_degraded()
 
 #[tokio::test]
 async fn aggregated_diagnostics_reports_schedule_intent_counts_and_latest_due() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let goal = service
-        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let goal = service.stewardship().create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Schedule diagnostics".to_owned(),
             success_criteria: "show schedule intent evidence".to_owned(),
             stewardship_scope: "schedule".to_owned(),
         })
         .await?;
-    service
-        .create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
+    service.stewardship().create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
             natural_language: "daily at 09:00 UTC draft report".to_owned(),
@@ -3038,8 +2977,7 @@ async fn aggregated_diagnostics_reports_schedule_intent_counts_and_latest_due() 
         })
         .await?;
 
-    let diagnostics = service
-        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+    let diagnostics = service.diagnostics().inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
             session_id: None,
             goal_id: Some(goal.goal_id),
             channel_adapter_id: None,
@@ -3060,32 +2998,27 @@ async fn aggregated_diagnostics_reports_schedule_intent_counts_and_latest_due() 
 #[tokio::test]
 async fn aggregated_diagnostics_by_session_reports_goal_channel_autonomy_and_delivery() -> Result<()>
 {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    service.ensure_builtin_channel_seeds().await?;
-    service
-        .enable_channel_by_adapter_id("email.default")
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service.channel().enable_channel_by_adapter_id("email.default")
         .await?;
-    service
-        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+    service.autonomy().set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
-    let session = service.start_session().await?;
-    let goal = service
-        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+    let session = service.session().start_session().await?;
+    let goal = service.stewardship().create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Aggregated diagnostics".to_owned(),
             success_criteria: "Aggregate session, goal, channel, autonomy and draft evidence."
                 .to_owned(),
             stewardship_scope: "diagnostics".to_owned(),
         })
         .await?;
-    let follow_up = service
-        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+    let follow_up = service.stewardship().create_follow_up(zen_agent_app::CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id.clone(),
             action_summary: "Draft diagnostics reply".to_owned(),
         })
         .await?;
-    service
-        .approve_channel_binding(zen_agent_app::ChannelBindingReviewRequest {
+    service.channel().approve_channel_binding(zen_agent_app::ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "pilot@example.com".to_owned(),
             external_thread_id: "subject:v0.5.2-pilot".to_owned(),
@@ -3095,8 +3028,7 @@ async fn aggregated_diagnostics_by_session_reports_goal_channel_autonomy_and_del
             operator_id: "operator:test".to_owned(),
         })
         .await?;
-    service
-        .submit_channel_ingress(zen_agent_app::ChannelIngressRequest {
+    service.channel().submit_channel_ingress(zen_agent_app::ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "agg-session-msg".to_owned(),
             external_thread_id: "subject:v0.5.2-pilot".to_owned(),
@@ -3108,18 +3040,15 @@ async fn aggregated_diagnostics_by_session_reports_goal_channel_autonomy_and_del
             skill_names: vec![],
         })
         .await?;
-    service
-        .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
+    service.stewardship().manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
         .await?;
-    service
-        .draft_resume_follow_up(zen_agent_app::DraftFollowUpResumeRequest {
+    service.stewardship().draft_resume_follow_up(zen_agent_app::DraftFollowUpResumeRequest {
             follow_up_task_id: follow_up.follow_up_task_id,
             operator_reason: "diagnostics draft".to_owned(),
         })
         .await?;
 
-    let snapshot = service
-        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+    let snapshot = service.diagnostics().inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
             session_id: Some(session.session_id.clone()),
             goal_id: None,
             channel_adapter_id: None,
@@ -3148,28 +3077,24 @@ async fn aggregated_diagnostics_by_session_reports_goal_channel_autonomy_and_del
 
 #[tokio::test]
 async fn aggregated_diagnostics_by_goal_reports_evidence_graph() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let session = service.start_session().await?;
-    let goal = service
-        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let session = service.session().start_session().await?;
+    let goal = service.stewardship().create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Goal diagnostics".to_owned(),
             success_criteria: "Goal evidence graph is visible.".to_owned(),
             stewardship_scope: "goal diagnostics".to_owned(),
         })
         .await?;
-    service
-        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+    service.stewardship().create_follow_up(zen_agent_app::CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id.clone(),
             action_summary: "Collect goal evidence".to_owned(),
         })
         .await?;
-    service
-        .submit_prompt(session.session_id, "hello goal diagnostics".to_owned())
+    service.session().submit_prompt(session.session_id, "hello goal diagnostics".to_owned())
         .await?;
 
-    let snapshot = service
-        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+    let snapshot = service.diagnostics().inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
             session_id: None,
             goal_id: Some(goal.goal_id.clone()),
             channel_adapter_id: None,
@@ -3191,19 +3116,16 @@ async fn aggregated_diagnostics_by_goal_reports_evidence_graph() -> Result<()> {
 #[tokio::test]
 async fn diagnostics_include_memory_evidence_counts_and_latest_source_state() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
-        .await?;
-    let started = service.start_session().await?;
+        .build_memory_aware().await?.app;
+    let started = service.session().start_session().await?;
 
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "use a tool to echo hello".to_owned(),
         )
         .await?;
 
-    let session_snapshot = service
-        .inspect_session(started.session_id.clone(), 0, 16)
+    let session_snapshot = service.session().inspect_session(started.session_id.clone(), 0, 16)
         .await?;
     assert!(
         session_snapshot
@@ -3243,8 +3165,7 @@ async fn diagnostics_include_memory_evidence_counts_and_latest_source_state() ->
             >= 1
     );
 
-    let aggregated = service
-        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+    let aggregated = service.diagnostics().inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
             session_id: Some(started.session_id),
             goal_id: None,
             channel_adapter_id: None,
@@ -3273,19 +3194,16 @@ async fn diagnostics_include_memory_evidence_counts_and_latest_source_state() ->
 #[tokio::test]
 async fn inspect_session_surfaces_budget_and_recent_runtime_events() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
-        .await?;
-    let started = service.start_session().await?;
+        .build_memory_aware().await?.app;
+    let started = service.session().start_session().await?;
 
-    let submitted = service
-        .submit_prompt(
+    let submitted = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"hello diagnostics\"}".to_owned(),
         )
         .await?;
 
-    let snapshot = service
-        .inspect_session(started.session_id.clone(), 1, 8)
+    let snapshot = service.session().inspect_session(started.session_id.clone(), 1, 8)
         .await?;
 
     assert_eq!(snapshot.session.session_id, started.session_id);
@@ -3304,17 +3222,15 @@ async fn inspect_session_surfaces_budget_and_recent_runtime_events() -> Result<(
 #[tokio::test]
 async fn inspect_task_surfaces_latest_approval_and_task_events() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
-        .await?;
-    let started = service.start_session().await?;
-    let waiting = service
-        .submit_prompt(
+        .build_memory_aware().await?.app;
+    let started = service.session().start_session().await?;
+    let waiting = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:legacy.echo hello".to_owned(),
         )
         .await?;
 
-    let snapshot = service.inspect_task(waiting.task_id.clone(), 0, 8).await?;
+    let snapshot = service.task().inspect_task(waiting.task_id.clone(), 0, 8).await?;
 
     assert_eq!(snapshot.task.task_id, waiting.task_id);
     assert_eq!(
@@ -3335,18 +3251,15 @@ async fn inspect_task_surfaces_latest_approval_and_task_events() -> Result<()> {
 #[tokio::test]
 async fn inspect_task_surfaces_completed_tool_calls() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
-        .await?;
-    let started = service.start_session().await?;
-    let completed = service
-        .submit_prompt(
+        .build_memory_aware().await?.app;
+    let started = service.session().start_session().await?;
+    let completed = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"hello diagnostics\"}".to_owned(),
         )
         .await?;
 
-    let snapshot = service
-        .inspect_task(completed.task_id.clone(), 0, 8)
+    let snapshot = service.task().inspect_task(completed.task_id.clone(), 0, 8)
         .await?;
 
     assert_eq!(snapshot.task.task_id, completed.task_id);
@@ -3364,25 +3277,22 @@ async fn inspect_task_surfaces_completed_tool_calls() -> Result<()> {
 #[tokio::test]
 async fn inspect_session_surfaces_denied_approval_resolution_note() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
-        .await?;
-    let started = service.start_session().await?;
-    let waiting = service
-        .submit_prompt(
+        .build_memory_aware().await?.app;
+    let started = service.session().start_session().await?;
+    let waiting = service.session().submit_prompt(
             started.session_id.clone(),
             "approval:deploy prod".to_owned(),
         )
         .await?;
 
-    service
-        .respond_approval(
+    service.task().respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "deny".to_owned(),
             "not safe".to_owned(),
         )
         .await?;
 
-    let snapshot = service.inspect_session(started.session_id, 0, 12).await?;
+    let snapshot = service.session().inspect_session(started.session_id, 0, 12).await?;
 
     let approval = snapshot.latest_approval.expect("latest approval");
     assert_eq!(approval.approval_state, "DENIED");
@@ -3396,11 +3306,10 @@ async fn inspect_session_surfaces_denied_approval_resolution_note() -> Result<()
 
 #[tokio::test]
 async fn diagnostics_surface_failed_model_tool_loop_reason() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
 
-    let err = service
-        .submit_prompt(
+    let err = service.session().submit_prompt(
             started.session_id.clone(),
             "please call a failing tool".to_owned(),
         )
@@ -3408,12 +3317,11 @@ async fn diagnostics_surface_failed_model_tool_loop_reason() -> Result<()> {
         .expect_err("failing tool should fail");
 
     assert!(err.to_string().contains("missing field"));
-    let session = service
-        .get_session(started.session_id.clone())
+    let session = service.session().get_session(started.session_id.clone())
         .await?
         .expect("session should exist");
     let task_id = session.latest_task_id.expect("task id");
-    let snapshot = service.inspect_task(task_id, 0, 12).await?;
+    let snapshot = service.task().inspect_task(task_id, 0, 12).await?;
 
     assert_eq!(snapshot.task.lifecycle_state, "FAILED");
     assert!(snapshot
@@ -3430,17 +3338,15 @@ async fn diagnostics_surface_failed_model_tool_loop_reason() -> Result<()> {
 #[tokio::test]
 async fn task_diagnostics_explain_waiting_approval_as_stuck_reason() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
-        .await?;
-    let started = service.start_session().await?;
-    let waiting = service
-        .submit_prompt(
+        .build_memory_aware().await?.app;
+    let started = service.session().start_session().await?;
+    let waiting = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:legacy.echo hello".to_owned(),
         )
         .await?;
 
-    let snapshot = service.inspect_task(waiting.task_id, 0, 8).await?;
+    let snapshot = service.task().inspect_task(waiting.task_id, 0, 8).await?;
 
     assert_eq!(
         snapshot.latest_stuck_reason.as_deref(),
@@ -3452,13 +3358,12 @@ async fn task_diagnostics_explain_waiting_approval_as_stuck_reason() -> Result<(
 
 #[tokio::test]
 async fn inspect_session_reports_latest_streaming_cursor_and_event_type() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
-    service
-        .submit_prompt(started.session_id.clone(), "hello diagnostics".to_owned())
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
+    service.session().submit_prompt(started.session_id.clone(), "hello diagnostics".to_owned())
         .await?;
 
-    let snapshot = service.inspect_session(started.session_id, 0, 20).await?;
+    let snapshot = service.session().inspect_session(started.session_id, 0, 20).await?;
 
     assert!(snapshot.latest_runtime_sequence_no >= 1);
     assert_eq!(
@@ -3475,16 +3380,14 @@ async fn inspect_session_reports_latest_streaming_cursor_and_event_type() -> Res
 #[tokio::test]
 async fn memory_write_failure_is_visible_in_diagnostics_without_blocking_turn() -> Result<()> {
     let service = zen_agent_app::build_memory_write_failing_test_service().await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let submitted = service
-        .submit_prompt(
+    let submitted = service.session().submit_prompt(
             started.session_id.clone(),
             "remember this after final answer".to_owned(),
         )
         .await?;
-    service
-        .attempt_session_memory_write_for_test(
+    service.memory().attempt_session_memory_write_for_test(
             started.session_id.clone(),
             submitted.task_id.clone(),
             "post-turn".to_owned(),
@@ -3493,7 +3396,7 @@ async fn memory_write_failure_is_visible_in_diagnostics_without_blocking_turn() 
         .await?;
 
     assert_eq!(submitted.task_lifecycle_state, "COMPLETED");
-    let diagnostics = service.inspect_session(started.session_id, 0, 20).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 20).await?;
     assert_eq!(diagnostics.memory_write_state.as_deref(), Some("DEGRADED"));
     assert!(diagnostics.runtime_events.iter().any(|event| {
         event.event_kind == "ContextSignalEmitted"
@@ -3509,15 +3412,12 @@ async fn memory_write_failure_is_visible_in_diagnostics_without_blocking_turn() 
 #[tokio::test]
 async fn memory_write_success_is_visible_in_diagnostics() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
-        .await?;
-    let started = service.start_session().await?;
+        .build_memory_aware().await?.app;
+    let started = service.session().start_session().await?;
 
-    let submitted = service
-        .submit_prompt(started.session_id.clone(), "remember success".to_owned())
+    let submitted = service.session().submit_prompt(started.session_id.clone(), "remember success".to_owned())
         .await?;
-    service
-        .attempt_session_memory_write_for_test(
+    service.memory().attempt_session_memory_write_for_test(
             started.session_id.clone(),
             submitted.task_id,
             "post-turn".to_owned(),
@@ -3525,7 +3425,7 @@ async fn memory_write_success_is_visible_in_diagnostics() -> Result<()> {
         )
         .await?;
 
-    let diagnostics = service.inspect_session(started.session_id, 0, 24).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 24).await?;
     assert_eq!(diagnostics.memory_write_state.as_deref(), Some("OK"));
     assert!(diagnostics.runtime_events.iter().any(|event| {
         event.event_kind == "ContextSignalEmitted"
@@ -3538,25 +3438,22 @@ async fn memory_write_success_is_visible_in_diagnostics() -> Result<()> {
 #[tokio::test]
 async fn inspect_session_reports_m3_context_memory_compression_recovery_state() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
-        .await?;
-    let started = service.start_session().await?;
-    service
-        .remember_user_memory(
+        .build_memory_aware().await?.app;
+    let started = service.session().start_session().await?;
+    service.memory().remember_user_memory(
             "preference".to_owned(),
             "Prefer explicit recovery notes.".to_owned(),
         )
         .await?;
     for turn in 0..6 {
-        service
-            .submit_prompt(
+        service.session().submit_prompt(
                 started.session_id.clone(),
                 format!("turn-{turn}: use explicit recovery notes"),
             )
             .await?;
     }
 
-    let snapshot = service.inspect_session(started.session_id, 0, 32).await?;
+    let snapshot = service.session().inspect_session(started.session_id, 0, 32).await?;
 
     assert_eq!(
         snapshot.latest_context_pressure_state.as_deref(),
@@ -3713,8 +3610,8 @@ async fn llm_compaction_diagnostics_projects_default_disabled_and_latest_fallbac
 #[tokio::test]
 async fn session_diagnostics_projects_persisted_llm_compaction_evidence() -> Result<()> {
     let db_url = temp_db_url("llm-compaction-session-diagnostics");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(db_url.clone()).build_app().await?;
+    let started = service.session().start_session().await?;
     let session_id = SessionId(Uuid::parse_str(&started.session_id)?);
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let now = OffsetDateTime::now_utc();
@@ -3742,7 +3639,7 @@ async fn session_diagnostics_projects_persisted_llm_compaction_evidence() -> Res
     store.insert_llm_compaction_attempt(attempt).await?;
     store.upsert_llm_compaction_breaker(breaker).await?;
 
-    let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
+    let snapshot = service.session().inspect_session(started.session_id, 0, 16).await?;
     assert_eq!(snapshot.llm_compaction_policy_enabled, Some(false));
     assert_eq!(
         snapshot.llm_compaction_breaker_state.as_deref(),
@@ -3767,18 +3664,16 @@ async fn session_diagnostics_projects_persisted_llm_compaction_evidence() -> Res
 async fn session_diagnostics_projects_latest_tool_outcome_contract() -> Result<()> {
     let workspace = unique_workspace("diagnostics-tool-outcome")?;
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
-    let started = service.start_session().await?;
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_workspace_root(workspace).build_app().await?;
+    let started = service.session().start_session().await?;
 
-    let waiting = service
-        .submit_prompt(
+    let waiting = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.write {\"path\":\"missing/note.txt\",\"content\":\"blocked\"}"
                 .to_owned(),
         )
         .await?;
-    let _ = service
-        .respond_approval(
+    let _ = service.task().respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),
             "ok".to_owned(),
@@ -3786,7 +3681,7 @@ async fn session_diagnostics_projects_latest_tool_outcome_contract() -> Result<(
         .await
         .expect_err("post-approval execution should fail");
 
-    let diagnostics = service.inspect_session(started.session_id, 0, 64).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 64).await?;
 
     assert_eq!(
         diagnostics.latest_tool_name.as_deref(),
@@ -3815,17 +3710,16 @@ async fn session_diagnostics_projects_latest_tool_outcome_contract() -> Result<(
 
 #[tokio::test]
 async fn tool_diagnostics_preserve_latest_outcome_and_compaction_evidence() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
 
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"diagnostics\"}".to_owned(),
         )
         .await?;
 
-    let diagnostics = service.inspect_session(started.session_id, 0, 64).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 64).await?;
 
     assert_eq!(diagnostics.latest_tool_name.as_deref(), Some("native.echo"));
     assert!(diagnostics.latest_tool_outcome.is_some());
@@ -3836,11 +3730,10 @@ async fn tool_diagnostics_preserve_latest_outcome_and_compaction_evidence() -> R
 #[tokio::test]
 async fn reopened_session_preserves_failed_tool_diagnostics_and_transcript() -> Result<()> {
     let db_url = temp_db_url("m4-reopen-failed-tool");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(db_url.clone()).build_app().await?;
+    let started = service.session().start_session().await?;
 
-    let _ = service
-        .submit_prompt(
+    let _ = service.session().submit_prompt(
             started.session_id.clone(),
             "please call a failing tool".to_owned(),
         )
@@ -3849,12 +3742,10 @@ async fn reopened_session_preserves_failed_tool_diagnostics_and_transcript() -> 
     drop(service);
 
     let reopened =
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
-    let diagnostics = reopened
-        .inspect_session(started.session_id.clone(), 0, 64)
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(db_url.clone()).build_app().await?;
+    let diagnostics = reopened.session().inspect_session(started.session_id.clone(), 0, 64)
         .await?;
-    let transcript = reopened
-        .get_session_transcript(started.session_id.clone())
+    let transcript = reopened.session().get_session_transcript(started.session_id.clone())
         .await?;
 
     assert_eq!(diagnostics.latest_tool_outcome.as_deref(), Some("FAILED"));
@@ -4084,26 +3975,24 @@ async fn prompt_too_long_triggers_single_reactive_retry_without_tool_or_approval
 ) -> Result<()> {
     let db_url = temp_db_url("m3-reactive-retry");
     let model = PromptTooLongThenSuccessModel::new(7);
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+    let service = build_test_app_with_database_url_and_chat_model(
         &db_url,
         model.clone(),
     )
     .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
-            .submit_prompt(
+        service.session().submit_prompt(
                 started.session_id.clone(),
                 format!("turn-{turn} repeated context"),
             )
             .await?;
     }
 
-    let result = service
-        .submit_prompt(started.session_id.clone(), "continue".to_owned())
+    let result = service.session().submit_prompt(started.session_id.clone(), "continue".to_owned())
         .await?;
-    let diagnostics = service.inspect_session(started.session_id, 0, 128).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 128).await?;
 
     assert_eq!(result.task_lifecycle_state, "COMPLETED");
     assert_eq!(model.call_count(), 8);
@@ -4142,7 +4031,7 @@ async fn prompt_too_long_triggers_single_reactive_retry_without_tool_or_approval
 #[tokio::test]
 async fn diagnostics_surface_active_provider_and_model_from_chat_model_metadata() -> Result<()> {
     let db_url = temp_db_url("provider-metadata");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+    let service = build_test_app_with_database_url_and_chat_model(
         &db_url,
         MetadataTestModel {
             provider: "test-provider".to_owned(),
@@ -4157,12 +4046,11 @@ async fn diagnostics_surface_active_provider_and_model_from_chat_model_metadata(
         },
     )
     .await?;
-    let started = service.start_session().await?;
-    service
-        .submit_prompt(started.session_id.clone(), "hello metadata".to_owned())
+    let started = service.session().start_session().await?;
+    service.session().submit_prompt(started.session_id.clone(), "hello metadata".to_owned())
         .await?;
 
-    let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
+    let snapshot = service.session().inspect_session(started.session_id, 0, 16).await?;
 
     assert_eq!(snapshot.active_provider.as_deref(), Some("test-provider"));
     assert_eq!(snapshot.active_model.as_deref(), Some("test-model"));
@@ -4193,7 +4081,7 @@ async fn diagnostics_surface_active_provider_and_model_from_chat_model_metadata(
 async fn diagnostics_classify_unsupported_provider_capability_before_model_call() -> Result<()> {
     let calls = Arc::new(AtomicUsize::new(0));
     let db_url = temp_db_url("unsupported-capability");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+    let service = build_test_app_with_database_url_and_chat_model(
         &db_url,
         MetadataTestModel {
             provider: "test-provider".to_owned(),
@@ -4208,9 +4096,8 @@ async fn diagnostics_classify_unsupported_provider_capability_before_model_call(
         },
     )
     .await?;
-    let started = service.start_session().await?;
-    let error = service
-        .submit_prompt(started.session_id.clone(), "hello unsupported".to_owned())
+    let started = service.session().start_session().await?;
+    let error = service.session().submit_prompt(started.session_id.clone(), "hello unsupported".to_owned())
         .await
         .expect_err("tool-less model should fail before provider call");
 
@@ -4219,7 +4106,7 @@ async fn diagnostics_classify_unsupported_provider_capability_before_model_call(
         .contains("tool calls unsupported for active model test-provider/tool-less-model"));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-    let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
+    let snapshot = service.session().inspect_session(started.session_id, 0, 16).await?;
     assert_eq!(
         snapshot.latest_provider_error_category.as_deref(),
         Some("unsupported_capability")
@@ -4246,7 +4133,7 @@ async fn diagnostics_classify_unsupported_provider_capability_before_model_call(
 #[tokio::test]
 async fn diagnostics_project_normalized_provider_error_note_and_owner() -> Result<()> {
     let db_url = temp_db_url("normalized-provider-error");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+    let service = build_test_app_with_database_url_and_chat_model(
         &db_url,
         FailingMetadataTestModel {
             provider: "test-provider".to_owned(),
@@ -4255,14 +4142,13 @@ async fn diagnostics_project_normalized_provider_error_note_and_owner() -> Resul
         },
     )
     .await?;
-    let started = service.start_session().await?;
-    let error = service
-        .submit_prompt(started.session_id.clone(), "hello error".to_owned())
+    let started = service.session().start_session().await?;
+    let error = service.session().submit_prompt(started.session_id.clone(), "hello error".to_owned())
         .await
         .expect_err("timeout model should fail");
     assert!(error.to_string().contains("provider request timed out"));
 
-    let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
+    let snapshot = service.session().inspect_session(started.session_id, 0, 16).await?;
     assert_eq!(
         snapshot.latest_provider_error_category.as_deref(),
         Some("timeout")
@@ -4296,7 +4182,7 @@ async fn diagnostics_project_normalized_provider_error_note_and_owner() -> Resul
 #[tokio::test]
 async fn diagnostics_fallback_unknown_provider_error_is_still_operator_visible() -> Result<()> {
     let db_url = temp_db_url("unknown-provider-error");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+    let service = build_test_app_with_database_url_and_chat_model(
         &db_url,
         FailingMetadataTestModel {
             provider: "test-provider".to_owned(),
@@ -4305,14 +4191,13 @@ async fn diagnostics_fallback_unknown_provider_error_is_still_operator_visible()
         },
     )
     .await?;
-    let started = service.start_session().await?;
-    let error = service
-        .submit_prompt(started.session_id.clone(), "hello unknown".to_owned())
+    let started = service.session().start_session().await?;
+    let error = service.session().submit_prompt(started.session_id.clone(), "hello unknown".to_owned())
         .await
         .expect_err("unknown provider error should fail");
     assert!(error.to_string().contains("socket exploded"));
 
-    let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
+    let snapshot = service.session().inspect_session(started.session_id, 0, 16).await?;
     assert_eq!(
         snapshot.latest_provider_error_category.as_deref(),
         Some("unknown_provider_error")
@@ -4332,16 +4217,15 @@ async fn diagnostics_fallback_unknown_provider_error_is_still_operator_visible()
 
 #[tokio::test]
 async fn inspect_session_surfaces_latest_experience_extraction_status() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
-    service
-        .submit_prompt(
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
+    service.session().submit_prompt(
             started.session_id.clone(),
             "hello learning diagnostics".to_owned(),
         )
         .await?;
 
-    let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
+    let snapshot = service.session().inspect_session(started.session_id, 0, 16).await?;
 
     assert_eq!(
         snapshot.latest_experience_extraction_status.as_deref(),
@@ -4358,26 +4242,22 @@ async fn inspect_session_surfaces_latest_experience_extraction_status() -> Resul
 #[tokio::test]
 async fn inspect_session_surfaces_profile_context_evidence() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
-        .await?;
-    let started = service.start_session().await?;
-    service
-        .submit_prompt(
+        .build_memory_aware().await?.app;
+    let started = service.session().start_session().await?;
+    service.session().submit_prompt(
             started.session_id.clone(),
             "concise implementation plan".to_owned(),
         )
         .await?;
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "another concise implementation plan".to_owned(),
         )
         .await?;
-    service
-        .submit_prompt(started.session_id.clone(), "use profile".to_owned())
+    service.session().submit_prompt(started.session_id.clone(), "use profile".to_owned())
         .await?;
 
-    let diagnostics = service.inspect_session(started.session_id, 0, 32).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 32).await?;
     assert_eq!(diagnostics.profile_context_state.as_deref(), Some("OK"));
     assert_eq!(diagnostics.profile_context_count, Some(1));
     Ok(())
@@ -4385,22 +4265,20 @@ async fn inspect_session_surfaces_profile_context_evidence() -> Result<()> {
 
 #[tokio::test]
 async fn inspect_session_surfaces_latest_skill_candidate_evidence() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
-    service
-        .submit_prompt(
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
+    service.session().submit_prompt(
             started.session_id.clone(),
             "Create a concise implementation plan for cargo test validation".to_owned(),
         )
         .await?;
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "Create a concise implementation plan for workspace validation".to_owned(),
         )
         .await?;
 
-    let diagnostics = service.inspect_session(started.session_id, 0, 32).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 32).await?;
     assert_eq!(
         diagnostics.latest_skill_candidate_state.as_deref(),
         Some("NEEDS_REVIEW")
@@ -4419,17 +4297,15 @@ async fn inspect_session_surfaces_latest_skill_candidate_evidence() -> Result<()
 
 #[tokio::test]
 async fn inspect_session_surfaces_learning_intent_review_and_route_evidence() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
-    service
-        .submit_prompt(
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
+    service.session().submit_prompt(
             started.session_id.clone(),
             "\nLEARNING_INTENT: kind=PROFILE_FACT_UPDATE; confidence=88; risk=LOW; dedupe=profile:preference.output.concise_plans; content=Prefer concise implementation plans.".to_owned(),
         )
         .await?;
 
-    let pending = service
-        .inspect_session(started.session_id.clone(), 0, 32)
+    let pending = service.session().inspect_session(started.session_id.clone(), 0, 32)
         .await?;
     assert_eq!(pending.learning_intent_count, Some(1));
     assert_eq!(pending.pending_learning_intent_count, Some(1));
@@ -4442,29 +4318,26 @@ async fn inspect_session_surfaces_learning_intent_review_and_route_evidence() ->
         Some("PENDING_REVIEW")
     );
 
-    let intent = service
-        .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 10)
+    let intent = service.learning().list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 10)
         .await?
         .into_iter()
         .next()
         .expect("learning intent");
-    service
-        .review_learning_intent(
+    service.learning().review_learning_intent(
             intent.learning_intent_id.clone(),
             "APPROVED".to_owned(),
             "operator:test".to_owned(),
             "approve profile fact".to_owned(),
         )
         .await?;
-    service
-        .route_learning_intent(
+    service.learning().route_learning_intent(
             intent.learning_intent_id,
             "operator:test".to_owned(),
             "route profile fact".to_owned(),
         )
         .await?;
 
-    let routed = service.inspect_session(started.session_id, 0, 32).await?;
+    let routed = service.session().inspect_session(started.session_id, 0, 32).await?;
     assert_eq!(routed.learning_intent_count, Some(1));
     assert_eq!(routed.pending_learning_intent_count, Some(0));
     assert_eq!(
@@ -4482,17 +4355,16 @@ async fn inspect_session_surfaces_learning_intent_review_and_route_evidence() ->
 #[tokio::test]
 async fn inspect_session_surfaces_active_skill_version_evidence() -> Result<()> {
     let app = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware_compat()
-        .await?;
-    let session = app.start_session().await?;
+        .build_memory_aware().await?.app;
+    let session = app.session().start_session().await?;
     let imported = seed_and_activate_lifecycle_skill_for_test(&app, &session.session_id).await?;
 
-    app.submit_prompt(
+    app.session().submit_prompt(
         session.session_id.clone(),
         "use lifecycle diagnostics".to_owned(),
     )
     .await?;
-    let diagnostics = app.inspect_session(session.session_id, 0, 64).await?;
+    let diagnostics = app.session().inspect_session(session.session_id, 0, 64).await?;
     assert_eq!(diagnostics.active_skill_version_count, Some(1));
     assert!(diagnostics
         .latest_active_skill_version_ids
@@ -4516,7 +4388,7 @@ Prefer concise implementation plans.
 "#,
     )?;
     let app = fixture.build_service().await?;
-    let session = app.start_session().await?;
+    let session = app.session().start_session().await?;
     let imported = app
         .learning()
         .import_filesystem_skill_package(
@@ -4543,12 +4415,12 @@ Prefer concise implementation plans.
         .await?
         .expect("exported package");
 
-    app.submit_prompt(
+    app.session().submit_prompt(
         session.session_id.clone(),
         "use lifecycle filesystem diagnostics".to_owned(),
     )
     .await?;
-    let diagnostics = app.inspect_session(session.session_id, 0, 64).await?;
+    let diagnostics = app.session().inspect_session(session.session_id, 0, 64).await?;
 
     assert_eq!(diagnostics.active_skill_version_count, Some(1));
     assert!(diagnostics
@@ -4590,10 +4462,10 @@ Prefer concise implementation plans.
 
 #[tokio::test]
 async fn session_diagnostics_include_tool_catalog_visibility_metadata() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
 
-    let diagnostics = service.inspect_session(started.session_id, 0, 20).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 20).await?;
 
     let tool_diagnostics = diagnostics.tool_diagnostics.expect("tool diagnostics");
     assert_eq!(tool_diagnostics.registered_tool_count, 14);
@@ -4629,14 +4501,12 @@ async fn session_diagnostics_include_tool_catalog_visibility_metadata() -> Resul
 
 #[tokio::test]
 async fn aggregated_diagnostics_include_tool_catalog_counts() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
-    service
-        .submit_prompt(started.session_id.clone(), "hello diagnostics".to_owned())
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
+    service.session().submit_prompt(started.session_id.clone(), "hello diagnostics".to_owned())
         .await?;
 
-    let diagnostics = service
-        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+    let diagnostics = service.diagnostics().inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
             session_id: Some(started.session_id),
             goal_id: None,
             channel_adapter_id: None,
@@ -4656,19 +4526,17 @@ async fn aggregated_diagnostics_include_tool_catalog_counts() -> Result<()> {
 
 #[tokio::test]
 async fn tool_policy_sandbox_and_budget_events_include_tool_metadata() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
 
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.read {\"path\":\"missing.txt\"}".to_owned(),
         )
         .await
         .expect_err("missing file should fail after recording metadata evidence");
 
-    let events = service
-        .list_runtime_events_after(started.session_id, 0)
+    let events = service.session().list_runtime_events_after(started.session_id, 0)
         .await?;
     let policy = events
         .iter()
@@ -4707,18 +4575,16 @@ async fn list_and_glob_policy_sandbox_events_include_filesystem_metadata() -> Re
     let workspace = unique_workspace("app-fs-metadata")?;
     std::fs::write(workspace.join("a.rs"), "a")?;
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
-    let started = service.start_session().await?;
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_workspace_root(workspace).build_app().await?;
+    let started = service.session().start_session().await?;
 
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.glob {\"pattern\":\"*.rs\"}".to_owned(),
         )
         .await?;
 
-    let events = service
-        .list_runtime_events_after(started.session_id, 0)
+    let events = service.session().list_runtime_events_after(started.session_id, 0)
         .await?;
     let policy = events
         .iter()
@@ -4749,18 +4615,16 @@ async fn grep_policy_sandbox_budget_events_include_filesystem_metadata() -> Resu
     let workspace = unique_workspace("app-fs-grep-metadata")?;
     std::fs::write(workspace.join("a.rs"), "needle\n")?;
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
-    let started = service.start_session().await?;
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_workspace_root(workspace).build_app().await?;
+    let started = service.session().start_session().await?;
 
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.grep {\"query\":\"needle\",\"include\":\"*.rs\"}".to_owned(),
         )
         .await?;
 
-    let events = service
-        .list_runtime_events_after(started.session_id, 0)
+    let events = service.session().list_runtime_events_after(started.session_id, 0)
         .await?;
     let policy = events
         .iter()
@@ -4802,23 +4666,21 @@ async fn grep_large_output_evidence_reaches_session_diagnostics() -> Result<()> 
     let workspace = unique_workspace("app-fs-grep-diagnostics")?;
     std::fs::write(workspace.join("main.rs"), "needle\n".repeat(100))?;
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
-    let started = service.start_session().await?;
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_workspace_root(workspace).build_app().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(
+    let reply = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.grep {\"query\":\"needle\",\"include\":\"*.rs\",\"limit\":50}"
                 .to_owned(),
         )
         .await?;
-    let tool_calls = service.list_task_tool_calls(reply.task_id.clone()).await?;
-    let projection = service
-        .get_tool_output_projection(tool_calls[0].tool_call_id.clone())
+    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
+    let projection = service.task().get_tool_output_projection(tool_calls[0].tool_call_id.clone())
         .await?
         .expect("tool projection");
     let compacted: serde_json::Value = serde_json::from_str(&projection.compacted_output_json)?;
-    let diagnostics = service.inspect_session(started.session_id, 0, 64).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 64).await?;
 
     assert_eq!(projection.evidence.rule.as_str(), "json_field_prune");
     assert_eq!(compacted["summary_kind"], "filesystem_grep_summary");
@@ -4843,18 +4705,16 @@ async fn grep_large_output_evidence_reaches_session_diagnostics() -> Result<()> 
 
 #[tokio::test]
 async fn budget_charge_event_includes_tool_metadata_after_success() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
 
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"metadata\"}".to_owned(),
         )
         .await?;
 
-    let events = service
-        .list_runtime_events_after(started.session_id, 0)
+    let events = service.session().list_runtime_events_after(started.session_id, 0)
         .await?;
     let budget = events
         .iter()
@@ -4869,17 +4729,16 @@ async fn budget_charge_event_includes_tool_metadata_after_success() -> Result<()
 
 #[tokio::test]
 async fn session_diagnostics_project_latest_tool_metadata_evidence() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
 
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"metadata\"}".to_owned(),
         )
         .await?;
 
-    let diagnostics = service.inspect_session(started.session_id, 0, 64).await?;
+    let diagnostics = service.session().inspect_session(started.session_id, 0, 64).await?;
 
     assert_eq!(
         diagnostics.latest_policy_tool_category.as_deref(),
@@ -4909,38 +4768,35 @@ async fn session_diagnostics_project_latest_tool_metadata_evidence() -> Result<(
 }
 
 async fn seed_and_activate_lifecycle_skill_for_test(
-    app: &zen_agent_app::MemoryAwareTestAppService,
+    app: &zen_agent_app::ZenAgentApp,
     session_id: &str,
 ) -> Result<zen_agent_app::SkillRegistryEntrySnapshot> {
-    app.submit_prompt(
+    app.session().submit_prompt(
         session_id.to_owned(),
         "Create a concise implementation plan for cargo test validation".to_owned(),
     )
     .await?;
-    app.submit_prompt(
+    app.session().submit_prompt(
         session_id.to_owned(),
         "Create a concise implementation plan for workspace validation".to_owned(),
     )
     .await?;
 
-    let mut candidates = app
-        .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
+    let mut candidates = app.learning().list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
         .await?;
-    let accepted = app
-        .accept_skill_candidate(
+    let accepted = app.learning().accept_skill_candidate(
             candidates.remove(0).skill_candidate_id,
             "accepted for lifecycle import".to_owned(),
         )
         .await?
         .expect("accepted");
-    let imported = app
-        .import_skill_candidate(
+    let imported = app.learning().import_skill_candidate(
             accepted.skill_candidate_id,
             "import accepted candidate".to_owned(),
         )
         .await?
         .expect("imported");
-    app.activate_skill_version(
+    app.learning().activate_skill_version(
         imported.skill_registry_entry_id.clone(),
         imported.versions[0].skill_version_id.clone(),
     )
@@ -4962,17 +4818,14 @@ fn temp_db_url(name: &str) -> String {
 async fn feishu_callback_invalid_signature_records_redacted_callback_evidence() -> Result<()> {
     let database_url = temp_db_url("feishu-callback-invalid-signature");
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url(&database_url).await?;
-    service.ensure_builtin_channel_seeds().await?;
-    service
-        .enable_channel_by_adapter_id("feishu.default")
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(database_url.clone()).build_app().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service.channel().enable_channel_by_adapter_id("feishu.default")
         .await?;
-    service
-        .upsert_feishu_channel_config(feishu_readiness_config("feishu.default"))
+    service.channel().upsert_feishu_channel_config(feishu_readiness_config("feishu.default"))
         .await?;
 
-    let result = service
-        .submit_feishu_callback_ingress(
+    let result = service.channel().submit_feishu_callback_ingress(
             zen_agent_app::FeishuCallbackIngressRequest {
                 adapter_id: "feishu.default".to_owned(),
                 raw_body: br#"{"encrypt":"redacted"}"#.to_vec(),
@@ -5216,20 +5069,17 @@ impl HookLifecycleObserverPort for RecordingHookLifecycleObserver {
 }
 
 async fn create_observe_only_scheduled_automation_goal(
-    service: &zen_agent_app::SqliteSessionRuntimeAppService,
+    service: &zen_agent_app::ZenAgentApp,
 ) -> Result<(String, String)> {
-    service
-        .set_workspace_autonomy_level("default", "OBSERVE_ONLY")
+    service.autonomy().set_workspace_autonomy_level("default", "OBSERVE_ONLY")
         .await?;
-    let goal = service
-        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+    let goal = service.stewardship().create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Scheduled automation diagnostics".to_owned(),
             success_criteria: "Scheduled automation runs are diagnosed.".to_owned(),
             stewardship_scope: "scheduled automation".to_owned(),
         })
         .await?;
-    let intent = service
-        .create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
+    let intent = service.stewardship().create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
             natural_language: "daily at 09:00 UTC observe scheduled automation".to_owned(),
@@ -5238,12 +5088,10 @@ async fn create_observe_only_scheduled_automation_goal(
             required_autonomy_level: "OBSERVE_ONLY".to_owned(),
         })
         .await?;
-    service
-        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+    service.stewardship().approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
         .await?
         .expect("approved");
-    let activated = service
-        .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
+    let activated = service.stewardship().activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
             schedule_intent_id: intent.schedule_intent_id,
             operator_note: "activate scheduled automation".to_owned(),
         })
@@ -5556,10 +5404,9 @@ fn feishu_readiness_evidence_is_redacted() {
 #[tokio::test]
 async fn feishu_transport_check_readiness_does_not_run_transport_check() -> Result<()> {
     let db_url = temp_db_url("feishu-transport-check-readiness-no-side-effect");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
-    service.ensure_builtin_channel_seeds().await?;
-    service
-        .upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(db_url.clone()).build_app().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service.channel().upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
         .await?;
     let http = ScriptedFeishuHttpClient::new().push_response(FeishuHttpResponse::json(
         200,
@@ -5583,10 +5430,9 @@ async fn feishu_transport_check_readiness_does_not_run_transport_check() -> Resu
 #[tokio::test]
 async fn feishu_transport_check_records_redacted_ready_evidence() -> Result<()> {
     let db_url = temp_db_url("feishu-transport-check-ready");
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
-    service.ensure_builtin_channel_seeds().await?;
-    service
-        .upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(db_url.clone()).build_app().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service.channel().upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
         .await?;
     let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new().push_response(
         FeishuHttpResponse::json(200, r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#),
@@ -5614,8 +5460,8 @@ async fn feishu_transport_check_records_redacted_ready_evidence() -> Result<()> 
 
 #[tokio::test]
 async fn feishu_transport_check_missing_config_records_config_missing() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    service.ensure_builtin_channel_seeds().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new());
 
     let snapshot = service
@@ -5639,10 +5485,9 @@ async fn feishu_transport_check_missing_config_records_config_missing() -> Resul
 
 #[tokio::test]
 async fn feishu_transport_check_missing_credentials_records_credential_missing() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    service.ensure_builtin_channel_seeds().await?;
-    service
-        .upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service.channel().upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
         .await?;
     let adapter = FeishuOutboundTransport::new(
         StaticFeishuOutboundSecretResolver::new(),
@@ -5667,11 +5512,11 @@ async fn feishu_transport_check_missing_credentials_records_credential_missing()
 
 #[tokio::test]
 async fn feishu_transport_check_network_blocked_does_not_call_adapter() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    service.ensure_builtin_channel_seeds().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
     let mut config = feishu_readiness_config("feishu.production");
     config.network_egress_policy_ref = None;
-    service.upsert_feishu_channel_config(config).await?;
+    service.channel().upsert_feishu_channel_config(config).await?;
     let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new());
 
     let snapshot = service
@@ -5695,10 +5540,9 @@ async fn feishu_transport_check_network_blocked_does_not_call_adapter() -> Resul
 
 #[tokio::test]
 async fn feishu_transport_check_does_not_create_ingress_or_delivery_attempt() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
-    service.ensure_builtin_channel_seeds().await?;
-    service
-        .upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service.channel().upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
         .await?;
     let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new().push_response(
         FeishuHttpResponse::json(200, r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#),
@@ -5715,9 +5559,8 @@ async fn feishu_transport_check_does_not_create_ingress_or_delivery_attempt() ->
         )
         .await?;
 
-    assert!(service.list_channel_delivery_attempts(10).await?.is_empty());
-    assert!(service
-        .list_channel_ingress_diagnostics(Some("feishu.production"), 10)
+    assert!(service.channel().list_channel_delivery_attempts(10).await?.is_empty());
+    assert!(service.channel().list_channel_ingress_diagnostics("feishu.production", 10)
         .await?
         .is_empty());
     Ok(())
@@ -5835,10 +5678,7 @@ impl DiagnosticsSkillPackageFixture {
     async fn build_service(
         &self,
     ) -> Result<
-        zen_agent_app::ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<
-            StubChatModel,
-            FilesystemSkillCatalog,
-        >,
+        zen_agent_app::ZenAgentApp,
     > {
         let database_path = self.root.join("app.sqlite3");
         let database_url = format!(
@@ -5849,12 +5689,41 @@ impl DiagnosticsSkillPackageFixture {
             self.profile_skills_dir.clone(),
             self.workspace_skills_dir.clone(),
         );
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
-            &database_url,
-            self.root.clone(),
-            StubChatModel,
-            catalog,
-        )
-        .await
+        Ok(zen_agent_app::RuntimeTestBuilder::sqlite()
+            .with_database_url(database_url)
+            .with_workspace_root(self.root.clone())
+            .build_context_with_chat_model_and_extension_catalog(StubChatModel, catalog)
+            .await?
+            .app)
     }
+}
+
+async fn build_test_app_with_database_url_and_chat_model<M>(
+    database_url: &str,
+    chat_model: M,
+) -> Result<zen_agent_app::ZenAgentApp>
+where
+    M: ChatModelPort + Clone + 'static,
+{
+    Ok(zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url.to_owned())
+        .build_with_chat_model(chat_model)
+        .await?
+        .app)
+}
+
+async fn build_test_app_with_database_url_workspace_root_and_chat_model<M>(
+    database_url: &str,
+    workspace_root: std::path::PathBuf,
+    chat_model: M,
+) -> Result<zen_agent_app::ZenAgentApp>
+where
+    M: ChatModelPort + Clone + 'static,
+{
+    Ok(zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url.to_owned())
+        .with_workspace_root(workspace_root)
+        .build_with_chat_model(chat_model)
+        .await?
+        .app)
 }

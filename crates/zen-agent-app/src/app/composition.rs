@@ -30,7 +30,7 @@ use zen_agent_ports::{
     RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
     SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
     SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest,
+    TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest,
     ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
 };
 
@@ -182,11 +182,22 @@ impl RuntimeOptions {
     }
 }
 
+pub trait TaskGraphRuntimeStore:
+    TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort
+{
+}
+
+impl<T> TaskGraphRuntimeStore for T where
+    T: TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort
+{
+}
+
 #[derive(Clone)]
 pub(crate) struct RuntimeDependencyHandles {
     pub sessions: Arc<dyn SessionStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
     pub tasks: Arc<dyn TaskStorePort>,
+    pub task_graphs: Arc<dyn TaskGraphRuntimeStore>,
     pub task_events: Arc<dyn TaskEventStorePort>,
     pub tool_calls: Arc<dyn ToolCallStorePort>,
     pub approvals: Arc<dyn ApprovalRequestStorePort>,
@@ -651,6 +662,10 @@ impl RuntimeArchitecture {
 
     pub(crate) fn task_store(&self) -> &dyn TaskStorePort {
         self.handles.tasks.as_ref()
+    }
+
+    pub(crate) fn task_graph_store(&self) -> &dyn TaskGraphRuntimeStore {
+        self.handles.task_graphs.as_ref()
     }
 
     pub(crate) fn chat_model(&self) -> &dyn ChatModelPort {

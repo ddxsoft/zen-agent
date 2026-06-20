@@ -2,7 +2,9 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_domain::{TaskGraphPropagationPolicy, TaskId, TaskLifecycleState};
+use zen_agent_domain::{
+    TaskGraphPropagationPolicy, TaskId, TaskLifecycleState, ToolOutputContextProjectionRecord,
+};
 use zen_agent_ports::{TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStorePort};
 
 use crate::{
@@ -41,6 +43,37 @@ pub(crate) trait TaskAppRuntimePort: Sync {
 
     async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>>;
 
+    #[allow(clippy::too_many_arguments)]
+    async fn create_delegated_task_plan_for_test(
+        &self,
+        parent_task_id: String,
+        goal: String,
+        requested_toolsets: Vec<String>,
+        requested_sandbox_capabilities: Vec<String>,
+        requested_budget_cap_units: u32,
+        requested_approval_posture: String,
+        operator_reason: String,
+    ) -> Result<DelegatedTaskPlanSnapshot>;
+
+    async fn inspect_task_graph_diagnostics(
+        &self,
+        task_id: String,
+    ) -> Result<TaskGraphDiagnosticsSnapshot>;
+
+    async fn record_task_graph_edge_with_policy_for_test(
+        &self,
+        parent_task_id: String,
+        child_task_id: String,
+        operator_reason: String,
+        propagation_policy: TaskGraphPropagationPolicy,
+    ) -> Result<()>;
+
+    async fn set_task_lifecycle_for_test(
+        &self,
+        task_id: String,
+        lifecycle_state: TaskLifecycleState,
+    ) -> Result<TaskRuntimeSnapshot>;
+
     async fn list_session_tasks(&self, session_id: String) -> Result<Vec<TaskRuntimeSnapshot>>;
 
     async fn list_task_events(&self, task_id: String) -> Result<Vec<TaskEventDeltaSnapshot>>;
@@ -59,6 +92,11 @@ pub(crate) trait TaskAppRuntimePort: Sync {
     ) -> Result<TaskDiagnosticsSnapshot>;
 
     async fn list_task_tool_calls(&self, task_id: String) -> Result<Vec<ToolCallSnapshot>>;
+
+    async fn get_tool_output_projection(
+        &self,
+        tool_call_id: String,
+    ) -> Result<Option<ToolOutputContextProjectionRecord>>;
 
     async fn get_background_job(
         &self,
@@ -137,6 +175,64 @@ where
         self.runtime.list_tasks().await
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_delegated_task_plan_for_test(
+        &self,
+        parent_task_id: String,
+        goal: String,
+        requested_toolsets: Vec<String>,
+        requested_sandbox_capabilities: Vec<String>,
+        requested_budget_cap_units: u32,
+        requested_approval_posture: String,
+        operator_reason: String,
+    ) -> Result<DelegatedTaskPlanSnapshot> {
+        self.runtime
+            .create_delegated_task_plan_for_test(
+                parent_task_id,
+                goal,
+                requested_toolsets,
+                requested_sandbox_capabilities,
+                requested_budget_cap_units,
+                requested_approval_posture,
+                operator_reason,
+            )
+            .await
+    }
+
+    pub async fn inspect_task_graph_diagnostics(
+        &self,
+        task_id: String,
+    ) -> Result<TaskGraphDiagnosticsSnapshot> {
+        self.runtime.inspect_task_graph_diagnostics(task_id).await
+    }
+
+    pub async fn record_task_graph_edge_with_policy_for_test(
+        &self,
+        parent_task_id: String,
+        child_task_id: String,
+        operator_reason: String,
+        propagation_policy: TaskGraphPropagationPolicy,
+    ) -> Result<()> {
+        self.runtime
+            .record_task_graph_edge_with_policy_for_test(
+                parent_task_id,
+                child_task_id,
+                operator_reason,
+                propagation_policy,
+            )
+            .await
+    }
+
+    pub async fn set_task_lifecycle_for_test(
+        &self,
+        task_id: String,
+        lifecycle_state: TaskLifecycleState,
+    ) -> Result<TaskRuntimeSnapshot> {
+        self.runtime
+            .set_task_lifecycle_for_test(task_id, lifecycle_state)
+            .await
+    }
+
     pub async fn list_session_tasks(&self, session_id: String) -> Result<Vec<TaskRuntimeSnapshot>> {
         self.runtime.list_session_tasks(session_id).await
     }
@@ -168,6 +264,13 @@ where
 
     pub async fn list_task_tool_calls(&self, task_id: String) -> Result<Vec<ToolCallSnapshot>> {
         self.runtime.list_task_tool_calls(task_id).await
+    }
+
+    pub async fn get_tool_output_projection(
+        &self,
+        tool_call_id: String,
+    ) -> Result<Option<ToolOutputContextProjectionRecord>> {
+        self.runtime.get_tool_output_projection(tool_call_id).await
     }
 
     pub async fn get_background_job(
@@ -296,7 +399,7 @@ pub(crate) fn is_terminal_task_state(state: &TaskLifecycleState) -> bool {
     )
 }
 
-impl<'a, T> TaskAppService<'a, T>
+impl<'a, T: ?Sized> TaskAppService<'a, T>
 where
     T: TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort,
 {
@@ -309,14 +412,6 @@ where
             .await
     }
 
-    pub async fn inspect_task_graph_diagnostics(
-        &self,
-        task_id: String,
-    ) -> Result<TaskGraphDiagnosticsSnapshot> {
-        TaskGraphService::new(self.task_store)
-            .inspect_task_graph_diagnostics(task_id)
-            .await
-    }
 
     pub async fn list_task_graph_diagnostics(
         &self,
@@ -357,22 +452,6 @@ where
             .await
     }
 
-    pub async fn record_task_graph_edge_with_policy_for_test(
-        &self,
-        parent_task_id: String,
-        child_task_id: String,
-        operator_reason: String,
-        propagation_policy: TaskGraphPropagationPolicy,
-    ) -> Result<()> {
-        TaskGraphService::new(self.task_store)
-            .record_task_graph_edge_with_policy_for_test(
-                parent_task_id,
-                child_task_id,
-                operator_reason,
-                propagation_policy,
-            )
-            .await
-    }
 
     pub async fn cancel_child_task_for_test(
         &self,
@@ -423,39 +502,6 @@ where
             .await
     }
 
-    pub async fn set_task_lifecycle_for_test(
-        &self,
-        task_id: String,
-        lifecycle_state: TaskLifecycleState,
-    ) -> Result<TaskRuntimeSnapshot> {
-        TaskGraphService::new(self.task_store)
-            .set_task_lifecycle_for_test(task_id, lifecycle_state)
-            .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_delegated_task_plan_for_test(
-        &self,
-        parent_task_id: String,
-        goal: String,
-        requested_toolsets: Vec<String>,
-        requested_sandbox_capabilities: Vec<String>,
-        requested_budget_cap_units: u32,
-        requested_approval_posture: String,
-        operator_reason: String,
-    ) -> Result<DelegatedTaskPlanSnapshot> {
-        TaskGraphService::new(self.task_store)
-            .create_delegated_task_plan_for_test(
-                parent_task_id,
-                goal,
-                requested_toolsets,
-                requested_sandbox_capabilities,
-                requested_budget_cap_units,
-                requested_approval_posture,
-                operator_reason,
-            )
-            .await
-    }
 
     pub async fn reject_delegated_task_plan_for_test(
         &self,

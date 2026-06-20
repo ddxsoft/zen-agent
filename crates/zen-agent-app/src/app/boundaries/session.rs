@@ -13,6 +13,10 @@ use super::RuntimeArchitecture;
 
 #[async_trait(?Send)]
 impl SessionAppRuntimeBoundary for RuntimeArchitecture {
+    async fn start_session(&self) -> anyhow::Result<SessionRuntimeSnapshot> {
+        RuntimeArchitecture::start_session(self).await
+    }
+
     async fn get_session(
         &self,
         session_id: String,

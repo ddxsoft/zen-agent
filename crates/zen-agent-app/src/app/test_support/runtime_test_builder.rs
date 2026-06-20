@@ -4,6 +4,7 @@ use anyhow::Result;
 use zen_agent_ports::ChatModelPort;
 
 use crate::{
+    memory::workflow::retrieval::RecordingChatModel,
     AutonomyAuditWriteFailingTestAppService, ConfiguredSqliteSessionRuntimeAppService,
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, MemoryAwareTestAppService,
     ProfileRecallFailingTestAppService, RuntimeBuilder, SqliteSessionRuntimeAppService,
@@ -18,6 +19,7 @@ use super::RuntimeTestContext;
 pub struct RuntimeTestBuilder {
     pub(crate) database_url: Option<String>,
     pub(crate) workspace_root: Option<PathBuf>,
+    pub(crate) session_tool_budget: Option<u32>,
 }
 
 impl RuntimeTestBuilder {
@@ -35,13 +37,21 @@ impl RuntimeTestBuilder {
         self
     }
 
+    pub fn with_session_tool_budget(mut self, max_tool_units: u32) -> Self {
+        self.session_tool_budget = Some(max_tool_units);
+        self
+    }
+
     pub async fn build(self) -> Result<RuntimeTestContext> {
+        let session_tool_budget = self.session_tool_budget;
         let (database_url, workspace_root) = self.fixture_locations();
-        let app = RuntimeBuilder::sqlite_defaults()
+        let mut builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url.clone())
-            .with_workspace_root(workspace_root.clone())
-            .build()
-            .await?;
+            .with_workspace_root(workspace_root.clone());
+        if let Some(max_tool_units) = session_tool_budget {
+            builder = builder.with_session_tool_budget(max_tool_units);
+        }
+        let app = builder.build().await?;
         Ok(RuntimeTestContext {
             app,
             database_url,
@@ -53,15 +63,44 @@ impl RuntimeTestBuilder {
         Ok(self.build().await?.app)
     }
 
+    pub async fn build_memory_aware(self) -> Result<RuntimeTestContext> {
+        self.build_with_chat_model(RecordingChatModel::default()).await
+    }
+
     pub async fn build_with_chat_model<M>(self, chat_model: M) -> Result<RuntimeTestContext>
     where
         M: ChatModelPort + Clone + 'static,
+    {
+        let session_tool_budget = self.session_tool_budget;
+        let (database_url, workspace_root) = self.fixture_locations();
+        let mut builder = RuntimeBuilder::sqlite_defaults()
+            .with_database_url(database_url.clone())
+            .with_workspace_root(workspace_root.clone());
+        if let Some(max_tool_units) = session_tool_budget {
+            builder = builder.with_session_tool_budget(max_tool_units);
+        }
+        let app = builder.build_with_chat_model(chat_model).await?;
+        Ok(RuntimeTestContext {
+            app,
+            database_url,
+            workspace_root,
+        })
+    }
+
+    pub async fn build_context_with_chat_model_and_extension_catalog<M, K>(
+        self,
+        chat_model: M,
+        extension_catalog: K,
+    ) -> Result<RuntimeTestContext>
+    where
+        M: ChatModelPort + Clone + 'static,
+        K: ExtensionCatalogPort + Clone + 'static,
     {
         let (database_url, workspace_root) = self.fixture_locations();
         let app = RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url.clone())
             .with_workspace_root(workspace_root.clone())
-            .build_with_chat_model(chat_model)
+            .build_with_chat_model_and_extension_catalog(chat_model, extension_catalog)
             .await?;
         Ok(RuntimeTestContext {
             app,
@@ -86,6 +125,12 @@ impl RuntimeTestBuilder {
         .await
     }
 
+    pub async fn build_remote_registry(self, index_url: impl Into<String>) -> Result<ZenAgentApp> {
+        Ok(ZenAgentApp::from_session_runtime(
+            self.build_remote_registry_compat(index_url).await?,
+        ))
+    }
+
     pub async fn build_mcp_sources_compat(
         self,
         mcp_sources: Vec<zen_agent_adapters::ToolRegistrySource>,
@@ -99,6 +144,12 @@ impl RuntimeTestBuilder {
         self,
     ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
         crate::build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test().await
+    }
+
+    pub async fn build_local_plugin_catalog(self) -> Result<ZenAgentApp> {
+        Ok(ZenAgentApp::from_session_runtime(
+            self.build_local_plugin_catalog_compat().await?,
+        ))
     }
 
     pub async fn build_conflicted_plugin_catalog_compat(
@@ -144,6 +195,12 @@ impl RuntimeTestBuilder {
         crate::build_sqlite_backed_app_service_with_enabled_skill_executable_catalog_for_test().await
     }
 
+    pub async fn build_enabled_skill_catalog(self) -> Result<ZenAgentApp> {
+        Ok(ZenAgentApp::from_session_runtime(
+            self.build_enabled_skill_catalog_compat().await?,
+        ))
+    }
+
     pub async fn build_runtime_setup_needed_skill_catalog_compat(
         self,
     ) -> Result<
@@ -163,6 +220,12 @@ impl RuntimeTestBuilder {
         crate::build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(workspace_root).await
     }
 
+    pub async fn build_fake_mcp_runtime(self) -> Result<ZenAgentApp> {
+        Ok(ZenAgentApp::from_session_runtime(
+            self.build_fake_mcp_runtime_compat().await?,
+        ))
+    }
+
     pub async fn build_fake_http_mcp_runtime_compat(
         self,
     ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
@@ -171,11 +234,23 @@ impl RuntimeTestBuilder {
             .await
     }
 
+    pub async fn build_fake_http_mcp_runtime(self) -> Result<ZenAgentApp> {
+        Ok(ZenAgentApp::from_session_runtime(
+            self.build_fake_http_mcp_runtime_compat().await?,
+        ))
+    }
+
     pub async fn build_mcp_operator_compat(
         self,
     ) -> Result<ConfiguredSqliteSessionRuntimeAppService<zen_agent_adapters::StubChatModel>> {
         let (_, workspace_root) = self.fixture_locations();
         crate::build_sqlite_backed_app_service_with_mcp_operator_for_test(workspace_root).await
+    }
+
+    pub async fn build_mcp_operator(self) -> Result<ZenAgentApp> {
+        Ok(ZenAgentApp::from_session_runtime(
+            self.build_mcp_operator_compat().await?,
+        ))
     }
 
     pub async fn build_http_mcp_operator_compat(

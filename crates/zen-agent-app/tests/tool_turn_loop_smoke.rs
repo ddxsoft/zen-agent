@@ -6,12 +6,11 @@ use zen_agent_ports::ChatModelPort;
 #[tokio::test]
 async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(
+    let reply = service.session().submit_prompt(
             started.session_id.clone(),
             "please use a tool to echo hello".to_owned(),
         )
@@ -20,8 +19,7 @@ async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Re
         .task()
         .list_task_tool_calls(reply.task_id.clone())
         .await?;
-    let events = service
-        .list_runtime_events_after(started.session_id.clone(), 1)
+    let events = service.session().list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
 
     assert_eq!(reply.assistant_text, "tool-finished: hello");
@@ -51,18 +49,16 @@ async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Re
 #[tokio::test]
 async fn tool_loop_rechecks_context_pressure_before_second_model_call() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    service
-        .submit_prompt(
+    service.session().submit_prompt(
             started.session_id.clone(),
             "please use a tool to echo hello".to_owned(),
         )
         .await?;
-    let events = service
-        .list_runtime_events_after(started.session_id.clone(), 1)
+    let events = service.session().list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
     let event_types = events
         .iter()
@@ -102,12 +98,11 @@ async fn tool_loop_rechecks_context_pressure_before_second_model_call() -> Resul
 #[tokio::test]
 async fn model_requested_approval_returns_waiting_approval() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(
+    let reply = service.session().submit_prompt(
             started.session_id.clone(),
             "please request approval to echo hello".to_owned(),
         )
@@ -126,12 +121,11 @@ async fn model_requested_approval_returns_waiting_approval() -> Result<()> {
 #[tokio::test]
 async fn approved_model_requested_tool_resumes_model_and_completes_answer() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let waiting = service
-        .submit_prompt(
+    let waiting = service.session().submit_prompt(
             started.session_id.clone(),
             "please request approval to echo hello".to_owned(),
         )
@@ -150,8 +144,7 @@ async fn approved_model_requested_tool_resumes_model_and_completes_answer() -> R
         .get_task(approved.task_id.clone())
         .await?
         .expect("task should exist");
-    let transcript = service
-        .get_session_transcript(started.session_id.clone())
+    let transcript = service.session().get_session_transcript(started.session_id.clone())
         .await?;
 
     assert_eq!(approved.task_lifecycle_state, "COMPLETED");
@@ -166,12 +159,11 @@ async fn approved_model_requested_tool_resumes_model_and_completes_answer() -> R
 #[tokio::test]
 async fn invalid_model_tool_call_fails_task_and_records_failed_tool_call() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let err = service
-        .submit_prompt(
+    let err = service.session().submit_prompt(
             started.session_id.clone(),
             "please request invalid tool call".to_owned(),
         )
@@ -179,8 +171,7 @@ async fn invalid_model_tool_call_fails_task_and_records_failed_tool_call() -> Re
         .expect_err("invalid model tool call should fail");
 
     assert!(err.to_string().contains("missing tool name"));
-    let session = service
-        .get_session(started.session_id.clone())
+    let session = service.session().get_session(started.session_id.clone())
         .await?
         .expect("session should exist");
     let task = service
@@ -207,12 +198,11 @@ async fn invalid_model_tool_call_fails_task_and_records_failed_tool_call() -> Re
 #[tokio::test]
 async fn failing_model_requested_tool_records_failed_completion() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let err = service
-        .submit_prompt(
+    let err = service.session().submit_prompt(
             started.session_id.clone(),
             "please call a failing tool".to_owned(),
         )
@@ -220,8 +210,7 @@ async fn failing_model_requested_tool_records_failed_completion() -> Result<()> 
         .expect_err("failing model tool should fail");
 
     assert!(err.to_string().contains("missing field"));
-    let session = service
-        .get_session(started.session_id.clone())
+    let session = service.session().get_session(started.session_id.clone())
         .await?
         .expect("session should exist");
     let task = service
@@ -233,8 +222,7 @@ async fn failing_model_requested_tool_records_failed_completion() -> Result<()> 
         .task()
         .list_task_tool_calls(task.task_id.clone())
         .await?;
-    let events = service
-        .list_runtime_events_after(started.session_id.clone(), 0)
+    let events = service.session().list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 
     assert_eq!(task.lifecycle_state, "FAILED");
@@ -263,12 +251,11 @@ async fn failing_model_requested_tool_records_failed_completion() -> Result<()> 
 #[tokio::test]
 async fn model_tool_loop_exhaustion_fails_task_after_max_turns() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let err = service
-        .submit_prompt(
+    let err = service.session().submit_prompt(
             started.session_id.clone(),
             "please loop on tools forever".to_owned(),
         )
@@ -276,8 +263,7 @@ async fn model_tool_loop_exhaustion_fails_task_after_max_turns() -> Result<()> {
         .expect_err("loop exhaustion should fail");
 
     assert!(err.to_string().contains("loop exhausted"));
-    let session = service
-        .get_session(started.session_id.clone())
+    let session = service.session().get_session(started.session_id.clone())
         .await?
         .expect("session should exist");
     let task = service
@@ -304,12 +290,11 @@ async fn model_requested_fs_read_tool_returns_file_content_to_final_answer() -> 
     std::fs::write(workspace.join("note.txt"), "from file")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(
+    let reply = service.session().submit_prompt(
             started.session_id.clone(),
             "please read workspace note".to_owned(),
         )
@@ -326,12 +311,11 @@ async fn direct_native_fs_list_tool_prompt_returns_bounded_listing() -> Result<(
     std::fs::write(workspace.join("README.md"), "readme")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(
+    let reply = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.list {\"path\":\".\",\"limit\":10}".to_owned(),
         )
@@ -357,12 +341,11 @@ async fn direct_native_fs_glob_tool_prompt_returns_bounded_matches() -> Result<(
     std::fs::write(workspace.join("main.rs"), "fn main() {}")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(
+    let reply = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.glob {\"pattern\":\"*.rs\"}".to_owned(),
         )
@@ -388,12 +371,11 @@ async fn direct_native_fs_grep_tool_prompt_returns_bounded_matches() -> Result<(
     std::fs::write(workspace.join("main.rs"), "fn main() {}\n// needle\n")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(
+    let reply = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.grep {\"query\":\"needle\",\"include\":\"*.rs\"}".to_owned(),
         )
@@ -418,12 +400,11 @@ async fn direct_native_fs_edit_tool_prompt_requires_approval_then_updates_file()
     std::fs::write(workspace.join("note.txt"), "before\n")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace.clone())
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let waiting = service
-        .submit_prompt(
+    let waiting = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.edit {\"path\":\"note.txt\",\"old_text\":\"before\\n\",\"new_text\":\"after\\n\"}"
                 .to_owned(),
@@ -431,8 +412,7 @@ async fn direct_native_fs_edit_tool_prompt_requires_approval_then_updates_file()
         .await?;
 
     assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
-    let approved = service
-        .respond_approval(
+    let approved = service.task().respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),
             "ok".to_owned(),
@@ -465,12 +445,11 @@ async fn direct_native_fs_patch_tool_prompt_requires_approval_then_updates_file(
     std::fs::write(&file, "before\n")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace.clone())
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let waiting = service
-        .submit_prompt(
+    let waiting = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.patch {\"patch\":\"--- a/src/lib.rs\\n+++ b/src/lib.rs\\n@@ -1 +1 @@\\n-before\\n+after\\n\",\"expected_files\":[\"src/lib.rs\"],\"apply_mode\":\"strict\"}"
                 .to_owned(),
@@ -478,8 +457,7 @@ async fn direct_native_fs_patch_tool_prompt_requires_approval_then_updates_file(
         .await?;
 
     assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
-    let approved = service
-        .respond_approval(
+    let approved = service.task().respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),
             "ok".to_owned(),
@@ -508,12 +486,11 @@ async fn direct_native_git_status_tool_prompt_returns_without_approval() -> Resu
     std::fs::write(workspace.join("note.txt"), "hello\n")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(
+    let reply = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.git.status {}".to_owned(),
         )
@@ -540,12 +517,11 @@ async fn direct_native_git_diff_tool_prompt_rejects_invalid_pathspec() -> Result
     init_git_workspace(&workspace)?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let err = service
-        .submit_prompt(
+    let err = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.git.diff {\"scope\":\"working_tree\",\"pathspecs\":[\"../escape.txt\"]}"
                 .to_owned(),
@@ -560,17 +536,15 @@ async fn direct_native_git_diff_tool_prompt_rejects_invalid_pathspec() -> Result
 #[tokio::test]
 async fn tool_activity_events_include_task_tool_and_lifecycle_context() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
-    let reply = service
-        .submit_prompt(
+    let started = service.session().start_session().await?;
+    let reply = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"hello\"}".to_owned(),
         )
         .await?;
-    let events = service
-        .list_runtime_events_after(started.session_id.clone(), 1)
+    let events = service.session().list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
 
     let requested = events
@@ -608,18 +582,16 @@ async fn partial_file_read_output_remains_successful_but_visible() -> Result<()>
     std::fs::write(workspace.join("large.txt"), large)?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(
+    let reply = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.read {\"path\":\"large.txt\"}".to_owned(),
         )
         .await?;
-    let events = service
-        .list_runtime_events_after(started.session_id.clone(), 0)
+    let events = service.session().list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     let completed = events
         .iter()
@@ -641,12 +613,11 @@ async fn partial_file_read_output_remains_successful_but_visible() -> Result<()>
 async fn tool_output_compaction_stores_original_and_compacted_projection_separately() -> Result<()>
 {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_compat()
+        .build_app()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let waiting = service
-        .submit_prompt(
+    let waiting = service.session().submit_prompt(
             started.session_id.clone(),
             "please request approval to run verbose shell output".to_owned(),
         )
@@ -656,25 +627,22 @@ async fn tool_output_compaction_stores_original_and_compacted_projection_separat
         .clone()
         .expect("approval id should exist");
 
-    let approved = service
-        .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
+    let approved = service.task().respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
         .await?;
-    let tool_calls = service
-        .list_task_tool_calls(approved.task_id.clone())
+    let tool_calls = service.task().list_task_tool_calls(approved.task_id.clone())
         .await?;
     assert_eq!(tool_calls.len(), 1);
 
     let original_output = tool_calls[0].output_json.clone().unwrap_or_default();
     assert!(original_output.contains("full output marker"));
     let projection = service
-        .get_tool_output_projection(tool_calls[0].tool_call_id.clone())
+        .task().get_tool_output_projection(tool_calls[0].tool_call_id.clone())
         .await?
         .expect("tool projection");
     assert!(projection.compacted_output_json.len() < projection.original_output_json.len());
     assert_eq!(projection.evidence.rule.as_str(), "shell_output_head_tail");
 
-    let transcript = service
-        .get_session_transcript(started.session_id.clone())
+    let transcript = service.session().get_session_transcript(started.session_id.clone())
         .await?;
     assert!(transcript
         .items
@@ -690,12 +658,11 @@ async fn tool_output_compaction_stores_original_and_compacted_projection_separat
 #[tokio::test]
 async fn local_skill_executable_tool_runs_after_policy_approval() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_enabled_skill_catalog_compat()
+        .build_enabled_skill_catalog()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let waiting = service
-        .submit_prompt(
+    let waiting = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:skill.safe-execution.echo {\"input_json\":\"{}\"}".to_owned(),
         )
@@ -706,15 +673,12 @@ async fn local_skill_executable_tool_runs_after_policy_approval() -> Result<()> 
         .clone()
         .expect("approval id should exist");
 
-    let approved = service
-        .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
+    let approved = service.task().respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
         .await?;
     assert_eq!(approved.task_lifecycle_state, "COMPLETED");
-    let tool_calls = service
-        .list_task_tool_calls(approved.task_id.clone())
+    let tool_calls = service.task().list_task_tool_calls(approved.task_id.clone())
         .await?;
-    let events = service
-        .list_runtime_events_after(started.session_id.clone(), 0)
+    let events = service.session().list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     assert_eq!(tool_calls.len(), 1);
     assert_eq!(tool_calls[0].tool_name, "skill.safe-execution.echo");
@@ -750,16 +714,14 @@ async fn local_skill_executable_tool_runs_after_policy_approval() -> Result<()> 
                 .payload_json
                 .contains("\"tool_source\":\"skill_package\"")
     }));
-    let projection = service
-        .get_tool_output_projection(tool_calls[0].tool_call_id.clone())
+    let projection = service.task().get_tool_output_projection(tool_calls[0].tool_call_id.clone())
         .await?
         .expect("tool output projection");
     assert_eq!(projection.evidence.rule.as_str(), "json_field_prune");
     assert!(projection
         .original_output_json
         .contains("local_executable_tool_output"));
-    let diagnostics = service
-        .inspect_session_diagnostics(&started.session_id)
+    let diagnostics = service.session().inspect_session_diagnostics(&started.session_id)
         .await?;
     assert!(diagnostics
         .latest_tool_message
@@ -772,12 +734,11 @@ async fn local_skill_executable_tool_runs_after_policy_approval() -> Result<()> 
 #[tokio::test]
 async fn local_skill_executable_denied_approval_does_not_execute() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_enabled_skill_catalog_compat()
+        .build_enabled_skill_catalog()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let waiting = service
-        .submit_prompt(
+    let waiting = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:skill.safe-execution.echo {\"input_json\":\"{}\"}".to_owned(),
         )
@@ -786,15 +747,13 @@ async fn local_skill_executable_denied_approval_does_not_execute() -> Result<()>
         .approval_request_id
         .clone()
         .expect("approval id should exist");
-    let denied = service
-        .respond_approval(approval_id, "deny".to_owned(), "no".to_owned())
+    let denied = service.task().respond_approval(approval_id, "deny".to_owned(), "no".to_owned())
         .await?;
 
     assert_eq!(denied.task_lifecycle_state, "CANCELED");
-    let tool_calls = service.list_task_tool_calls(denied.task_id.clone()).await?;
+    let tool_calls = service.task().list_task_tool_calls(denied.task_id.clone()).await?;
     assert!(tool_calls.is_empty());
-    let events = service
-        .list_runtime_events_after(started.session_id, 0)
+    let events = service.session().list_runtime_events_after(started.session_id, 0)
         .await?;
     assert!(!events
         .iter()
@@ -857,23 +816,20 @@ async fn model_without_tool_support_preserves_provider_capability_error() -> Res
         uuid::Uuid::new_v4()
     ));
     let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-            &database_url,
-            workspace,
-            NoToolSupportChatModel,
-        )
-        .await?;
-    let started = service.start_session().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url)
+        .with_workspace_root(workspace)
+        .build_with_chat_model(NoToolSupportChatModel)
+        .await?
+        .app;
+    let started = service.session().start_session().await?;
 
-    let err = service
-        .submit_prompt(started.session_id.clone(), "hello".to_owned())
+    let err = service.session().submit_prompt(started.session_id.clone(), "hello".to_owned())
         .await
         .expect_err("unsupported tool-call model should fail before provider call");
 
     assert!(err.to_string().contains("tool calls unsupported"));
-    let events = service
-        .list_runtime_events_after(started.session_id.clone(), 0)
+    let events = service.session().list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     let provider_error = events
         .iter()
@@ -882,8 +838,7 @@ async fn model_without_tool_support_preserves_provider_capability_error() -> Res
     assert!(provider_error
         .payload_json
         .contains("\"category\":\"unsupported_capability\""));
-    let session = service
-        .get_session(started.session_id.clone())
+    let session = service.session().get_session(started.session_id.clone())
         .await?
         .expect("session");
     let task_id = session.latest_task_id.expect("failed task id");
@@ -909,12 +864,11 @@ async fn model_without_tool_support_preserves_provider_capability_error() -> Res
 async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(unique_workspace("mcp-runtime")?)
-        .build_fake_mcp_runtime_compat()
+        .build_fake_mcp_runtime()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(
+    let reply = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:mcp.docs.search_docs {\"query\":\"hello\"}".to_owned(),
         )
@@ -923,8 +877,7 @@ async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<
         .task()
         .list_task_tool_calls(reply.task_id.clone())
         .await?;
-    let events = service
-        .list_runtime_events_after(started.session_id.clone(), 0)
+    let events = service.session().list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
@@ -936,8 +889,7 @@ async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<
         .as_deref()
         .unwrap_or_default()
         .contains("\"contract_kind\":\"mcp_tool_output\""));
-    let session = service
-        .inspect_session(started.session_id.clone(), 0, 50)
+    let session = service.session().inspect_session(started.session_id.clone(), 0, 50)
         .await?;
     let mcp = session
         .tool_diagnostics
@@ -973,12 +925,11 @@ async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<
 async fn mcp_transport_tool_call_records_http_transport_evidence() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(unique_workspace("mcp-http-runtime")?)
-        .build_fake_http_mcp_runtime_compat()
+        .build_fake_http_mcp_runtime()
         .await?;
-    let started = service.start_session().await?;
+    let started = service.session().start_session().await?;
 
-    let reply = service
-        .submit_prompt(
+    let reply = service.session().submit_prompt(
             started.session_id.clone(),
             "tool:mcp.docs_http.search_docs {\"query\":\"hello\"}".to_owned(),
         )
@@ -997,8 +948,7 @@ async fn mcp_transport_tool_call_records_http_transport_evidence() -> Result<()>
     assert_eq!(output["backend"], "mcp");
     assert_eq!(output["transport"], "http");
 
-    let session = service
-        .inspect_session(started.session_id.clone(), 0, 50)
+    let session = service.session().inspect_session(started.session_id.clone(), 0, 50)
         .await?;
     let invoke = session
         .tool_diagnostics

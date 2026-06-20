@@ -1,7 +1,8 @@
 use zen_agent_ports::{ChatModelPort, TaskStorePort};
 
 use crate::{
-    app::composition::RuntimeArchitecture, app::runtime_compat::CompatFacadeHolder,
+    app::composition::RuntimeArchitecture,
+    app::runtime_compat::CompatFacadeHolder,
     autonomy::service::AutonomyAppService, channel::service::ChannelAppService,
     extensions::service::ExtensionsAppService, learning::service::LearningAppService,
     memory::service::MemoryAppService, session::service::SessionAppService,
@@ -181,10 +182,44 @@ impl ZenAgentApp {
         ExtensionsAppService::new(self.architecture())
     }
 
+    pub fn diagnostics(&self) -> DiagnosticsAppService<'_> {
+        DiagnosticsAppService {
+            runtime: self.architecture(),
+        }
+    }
+
     pub async fn get_readiness(
         &self,
         request: crate::ReadinessRequest,
     ) -> anyhow::Result<crate::ReadinessSnapshot> {
         self.architecture().get_readiness(request).await
+    }
+}
+
+pub struct DiagnosticsAppService<'a> {
+    runtime: &'a RuntimeArchitecture,
+}
+
+impl DiagnosticsAppService<'_> {
+    pub async fn inspect_tool_diagnostics(
+        &self,
+    ) -> anyhow::Result<crate::task::snapshot::ToolDiagnosticsSnapshot> {
+        self.runtime.inspect_tool_diagnostics().await
+    }
+
+    pub async fn check_mcp_server_for_operator(
+        &self,
+        server_id: &str,
+    ) -> anyhow::Result<zen_agent_domain::McpServerCheckEvidence> {
+        self.runtime.check_mcp_server_for_operator(server_id).await
+    }
+
+    pub async fn inspect_aggregated_diagnostics(
+        &self,
+        request: crate::AggregatedDiagnosticsRequest,
+    ) -> anyhow::Result<crate::AggregatedDiagnosticsSnapshot> {
+        self.runtime
+            .inspect_aggregated_diagnostics(self.runtime, request)
+            .await
     }
 }
