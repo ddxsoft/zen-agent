@@ -4,6 +4,8 @@
 //! `RuntimeArchitecture` or the bounded application services, with this module
 //! limited to constructor/builders/accessors and thin compatibility forwards.
 
+#![allow(deprecated)]
+
 #[path = "session_runtime_facade_support.rs"]
 mod session_runtime_facade_support;
 pub use self::session_runtime_facade_support::*;
@@ -28,6 +30,10 @@ impl Default for LlmCompactionRuntimeConfig {
     }
 }
 
+#[deprecated(
+    since = "0.8.2.6",
+    note = "use ZenAgentApp and RuntimeBuilder for production runtime construction; use RuntimeTestBuilder for tests"
+)]
 #[derive(Debug, Clone)]
 pub struct SessionRuntimeAppService<
     S,

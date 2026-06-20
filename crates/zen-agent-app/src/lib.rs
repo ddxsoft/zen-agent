@@ -227,6 +227,7 @@ pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, Sess
 pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test, CompressionPromptContext,
 };
+#[allow(deprecated)]
 pub use session_runtime::{
     ProviderCostEstimate, ProviderCostEstimateRequest, SessionRuntimeAppService,
 };
@@ -259,6 +260,11 @@ pub use task::snapshot::{
     ToolRegistryConflictSnapshot,
 };
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.8.2.6",
+    note = "use ZenAgentApp with RuntimeBuilder; this alias remains only for compatibility until v0.8.3"
+)]
 pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -283,6 +289,11 @@ pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
 >;
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.8.2.6",
+    note = "use ZenAgentApp with RuntimeBuilder; this alias remains only for compatibility until v0.8.3"
+)]
 pub type ConfiguredSqliteSessionRuntimeAppService<M> = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -307,6 +318,11 @@ pub type ConfiguredSqliteSessionRuntimeAppService<M> = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
 >;
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.8.2.6",
+    note = "use ZenAgentApp with RuntimeBuilder; this alias remains only for compatibility until v0.8.3"
+)]
 pub type ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K> = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -331,6 +347,8 @@ pub type ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K> = SessionRunt
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
 >;
+#[allow(deprecated)]
+#[doc(hidden)]
 pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -355,10 +373,14 @@ pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
 >;
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service() -> anyhow::Result<SqliteSessionRuntimeAppService> {
     RuntimeTestBuilder::sqlite().build_compat().await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_database_url(
     database_url: &str,
 ) -> anyhow::Result<SqliteSessionRuntimeAppService> {
@@ -368,6 +390,8 @@ pub async fn build_sqlite_backed_app_service_with_database_url(
         .await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_workspace_root(
     workspace_root: PathBuf,
 ) -> anyhow::Result<SqliteSessionRuntimeAppService> {
@@ -377,6 +401,8 @@ pub async fn build_sqlite_backed_app_service_with_workspace_root(
         .await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model<M>(
     database_url: &str,
     workspace_root: PathBuf,
@@ -392,6 +418,8 @@ where
         .await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog<
     M,
     K,
@@ -412,6 +440,7 @@ where
         .await
 }
 
+#[allow(deprecated)]
 pub(crate) async fn build_sqlite_runtime_compat_with_database_url_workspace_root_chat_model_and_extension_catalog<
     M,
     K,
@@ -460,6 +489,8 @@ where
     .with_external_source_trust_policy_store(Arc::new(store.clone())))
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
     database_url: &str,
     index_url: String,
@@ -503,6 +534,8 @@ pub async fn build_sqlite_backed_app_service_with_remote_registry_fixture_for_te
     .with_remote_registry_review_store(Arc::new(store.clone())))
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_mcp_sources_for_test(
     workspace_root: PathBuf,
     mcp_sources: Vec<zen_agent_adapters::ToolRegistrySource>,
@@ -547,6 +580,8 @@ pub async fn build_sqlite_backed_app_service_with_mcp_sources_for_test(
     .with_external_source_trust_policy_store(Arc::new(store.clone())))
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test(
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
     build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(
@@ -556,6 +591,8 @@ pub async fn build_sqlite_backed_app_service_with_local_plugin_executable_catalo
     .await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_conflicted_plugin_executable_catalog_for_test(
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
     build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(
@@ -565,6 +602,8 @@ pub async fn build_sqlite_backed_app_service_with_conflicted_plugin_executable_c
     .await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_runtime_ready_plugin_executable_catalog_for_test(
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
     build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(
@@ -574,6 +613,8 @@ pub async fn build_sqlite_backed_app_service_with_runtime_ready_plugin_executabl
     .await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_runtime_setup_needed_plugin_executable_catalog_for_test(
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
     build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(
@@ -583,6 +624,8 @@ pub async fn build_sqlite_backed_app_service_with_runtime_setup_needed_plugin_ex
     .await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_skill_executable_catalog_for_test(
 ) -> anyhow::Result<
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<StubChatModel, FilesystemSkillCatalog>,
@@ -590,6 +633,8 @@ pub async fn build_sqlite_backed_app_service_with_skill_executable_catalog_for_t
     build_sqlite_backed_app_service_with_skill_executable_catalog_for_test_inner(false).await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_enabled_skill_executable_catalog_for_test(
 ) -> anyhow::Result<
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<StubChatModel, FilesystemSkillCatalog>,
@@ -597,6 +642,8 @@ pub async fn build_sqlite_backed_app_service_with_enabled_skill_executable_catal
     build_sqlite_backed_app_service_with_skill_executable_catalog_for_test_inner(true).await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_runtime_setup_needed_skill_executable_catalog_for_test(
 ) -> anyhow::Result<
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<StubChatModel, FilesystemSkillCatalog>,
@@ -752,6 +799,7 @@ impl RuntimeResolverPort for StaticRuntimeResolverForTest {
     }
 }
 
+#[allow(deprecated)]
 async fn build_sqlite_backed_app_service_with_skill_executable_catalog_for_test_inner(
     explicitly_enabled: bool,
 ) -> anyhow::Result<
@@ -892,6 +940,7 @@ Use this fixture only for bounded local executable smoke tests.
     .with_executable_source_lifecycle_store(Arc::new(store.clone())))
 }
 
+#[allow(deprecated)]
 async fn build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(
     mut extension_catalog: StaticExtensionCatalog,
     db_prefix: &str,
@@ -989,6 +1038,8 @@ fn write_runtime_command_for_test(path: &std::path::Path, body: &str) -> anyhow:
     Ok(())
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
     workspace_root: PathBuf,
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
@@ -1083,6 +1134,8 @@ pub async fn build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
     .with_mcp_client(mcp_client))
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_fake_http_mcp_runtime_for_test(
     workspace_root: PathBuf,
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
@@ -1169,6 +1222,8 @@ pub async fn build_sqlite_backed_app_service_with_fake_http_mcp_runtime_for_test
     .with_mcp_client(mcp_client))
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_mcp_operator_for_test(
     workspace_root: PathBuf,
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
@@ -1270,6 +1325,8 @@ pub async fn build_sqlite_backed_app_service_with_mcp_operator_for_test(
     }))
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_database_url_and_chat_model<M>(
     database_url: &str,
     chat_model: M,
@@ -1283,6 +1340,8 @@ where
         .await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_sqlite_backed_app_service_with_session_tool_budget(
     max_tool_units: u32,
 ) -> anyhow::Result<SqliteSessionRuntimeAppService> {
@@ -1327,6 +1386,8 @@ pub async fn build_sqlite_backed_app_service_with_session_tool_budget(
     ))
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_memory_aware_test_service() -> anyhow::Result<MemoryAwareTestAppService> {
     let mut path = std::env::temp_dir();
     path.push(format!(
@@ -1337,6 +1398,8 @@ pub async fn build_memory_aware_test_service() -> anyhow::Result<MemoryAwareTest
     build_memory_aware_test_service_with_database_url(&database_url).await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_memory_aware_test_service_with_database_url(
     database_url: &str,
 ) -> anyhow::Result<MemoryAwareTestAppService> {
@@ -1376,6 +1439,8 @@ pub async fn build_memory_aware_test_service_with_database_url(
     ))
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_projection_read_test_service_with_database_url(
     database_url: &str,
 ) -> anyhow::Result<ProjectionReadTestAppService> {
@@ -1416,6 +1481,8 @@ pub async fn build_projection_read_test_service_with_database_url(
     ))
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_memory_recall_failing_test_service(
 ) -> anyhow::Result<RecallFailingTestAppService> {
     let mut path = std::env::temp_dir();
@@ -1427,6 +1494,8 @@ pub async fn build_memory_recall_failing_test_service(
     build_memory_recall_failing_test_service_with_database_url(&database_url).await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_memory_recall_failing_test_service_with_database_url(
     database_url: &str,
 ) -> anyhow::Result<RecallFailingTestAppService> {
@@ -1467,6 +1536,8 @@ pub async fn build_memory_recall_failing_test_service_with_database_url(
     ))
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_memory_write_failing_test_service() -> anyhow::Result<WriteFailingTestAppService>
 {
     let mut path = std::env::temp_dir();
@@ -1512,6 +1583,8 @@ pub async fn build_memory_write_failing_test_service() -> anyhow::Result<WriteFa
     ))
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_profile_recall_failing_test_service(
 ) -> anyhow::Result<ProfileRecallFailingTestAppService> {
     let mut path = std::env::temp_dir();
@@ -1523,6 +1596,8 @@ pub async fn build_profile_recall_failing_test_service(
     build_profile_recall_failing_test_service_with_database_url(&database_url).await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_profile_recall_failing_test_service_with_database_url(
     database_url: &str,
 ) -> anyhow::Result<ProfileRecallFailingTestAppService> {
@@ -1563,6 +1638,8 @@ pub async fn build_profile_recall_failing_test_service_with_database_url(
     ))
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_autonomy_audit_write_failing_test_service(
 ) -> anyhow::Result<AutonomyAuditWriteFailingTestAppService> {
     let mut path = std::env::temp_dir();
@@ -1574,6 +1651,8 @@ pub async fn build_autonomy_audit_write_failing_test_service(
     build_autonomy_audit_write_failing_test_service_with_database_url(&database_url).await
 }
 
+#[allow(deprecated)]
+#[doc(hidden)]
 pub async fn build_autonomy_audit_write_failing_test_service_with_database_url(
     database_url: &str,
 ) -> anyhow::Result<AutonomyAuditWriteFailingTestAppService> {
