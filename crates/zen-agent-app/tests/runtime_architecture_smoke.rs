@@ -8264,6 +8264,10 @@ const V0_8_2_6_BASELINE_DOC: &str = include_str!(
     "../../../docs/operations/2026-06-19-zen-agent-v0.8.2.6-entry-convergence-baseline.md"
 );
 
+const V0_8_2_6_M3_NOTES: &str = include_str!(
+    "../../../docs/operations/2026-06-20-zen-agent-v0.8.2.6-m3-compatibility-facade-freeze-notes.md"
+);
+
 const V0_8_2_6_FACADE_LINE_BASELINE: [(&str, usize); 4] = [
     ("crates/zen-agent-app/src/session_runtime.rs", 425),
     (
@@ -8328,6 +8332,86 @@ fn v0_8_2_6_session_runtime_facade_line_counts_do_not_increase() {
         current_total <= baseline_total,
         "facade module family grew from {baseline_total} to {current_total} lines"
     );
+}
+
+#[test]
+fn v0_8_2_6_m3_session_runtime_production_surface_is_deprecated() {
+    let runtime = app_source("session_runtime.rs");
+    let struct_prefix = runtime
+        .split("pub struct SessionRuntimeAppService")
+        .next()
+        .expect("runtime source prefix");
+    assert!(
+        struct_prefix.contains("#[deprecated")
+            && struct_prefix.contains("use ZenAgentApp and RuntimeBuilder"),
+        "SessionRuntimeAppService must be deprecated with migration guidance"
+    );
+
+    let lib_source = app_source("lib.rs");
+    for alias in [
+        "SqliteSessionRuntimeAppService",
+        "ConfiguredSqliteSessionRuntimeAppService",
+        "ConfiguredSqliteSessionRuntimeAppServiceWithCatalog",
+    ] {
+        let prefix = lib_source
+            .split(&format!("pub type {alias}"))
+            .next()
+            .unwrap_or_else(|| panic!("{alias} alias should exist"));
+        assert!(
+            prefix
+                .rsplit('\n')
+                .take(4)
+                .collect::<Vec<_>>()
+                .join("\n")
+                .contains("#[deprecated"),
+            "{alias} must be deprecated with migration guidance"
+        );
+    }
+}
+
+#[test]
+fn v0_8_2_6_m3_test_only_compat_helpers_are_doc_hidden() {
+    let lib_source = app_source("lib.rs");
+    for helper in [
+        "build_sqlite_backed_app_service",
+        "build_sqlite_backed_app_service_with_database_url",
+        "build_sqlite_backed_app_service_with_workspace_root",
+        "build_sqlite_backed_app_service_with_database_url_and_chat_model",
+        "build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model",
+        "build_sqlite_backed_app_service_with_session_tool_budget",
+    ] {
+        let prefix = lib_source
+            .split(&format!("pub async fn {helper}"))
+            .next()
+            .unwrap_or_else(|| panic!("{helper} should exist"));
+        assert!(
+            prefix
+                .rsplit('\n')
+                .take(6)
+                .collect::<Vec<_>>()
+                .join("\n")
+                .contains("#[doc(hidden)]"),
+            "{helper} must be hidden from public docs after M3"
+        );
+    }
+}
+
+#[test]
+fn v0_8_2_6_m3_notes_record_v0_8_3_deletion_preconditions() {
+    for required in [
+        "deprecated production facade",
+        "facade line-count freeze",
+        "legacy allowlist",
+        "v0.8.3 deletion preconditions",
+        "RuntimeBuilder",
+        "RuntimeTestBuilder",
+        "ZenAgentApp",
+    ] {
+        assert!(
+            V0_8_2_6_M3_NOTES.contains(required),
+            "M3 notes must mention `{required}`"
+        );
+    }
 }
 
 #[test]
