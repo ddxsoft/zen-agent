@@ -8268,6 +8268,10 @@ const V0_8_2_6_M3_NOTES: &str = include_str!(
     "../../../docs/operations/2026-06-20-zen-agent-v0.8.2.6-m3-compatibility-facade-freeze-notes.md"
 );
 
+const V0_8_2_8_DELETION_INVENTORY: &str = include_str!(
+    "../../../docs/operations/2026-06-20-zen-agent-v0.8.2.8-facade-deletion-inventory.md"
+);
+
 const V0_8_2_6_FACADE_LINE_BASELINE: [(&str, usize); 4] = [
     ("crates/zen-agent-app/src/session_runtime.rs", 425),
     (
@@ -8298,6 +8302,133 @@ fn v0_8_2_6_facade_line_count(relative: &str) -> usize {
         .strip_prefix("crates/zen-agent-app/src/")
         .unwrap_or(relative);
     app_source(relative).lines().count()
+}
+
+#[test]
+fn v0_8_2_8_inventory_records_deletion_targets() {
+    for required in [
+        "Legacy allowlist entries",
+        "gRPC `.session_runtime()` call sites",
+        "`lib.rs` old helper/type points",
+        "Facade module files present",
+        "M1 locks deletion targets",
+    ] {
+        assert!(
+            V0_8_2_8_DELETION_INVENTORY.contains(required),
+            "v0.8.2.8 deletion inventory must mention `{required}`"
+        );
+    }
+}
+
+#[test]
+fn v0_8_2_8_legacy_facade_allowlist_is_empty_or_absent() {
+    let entries = v0_8_2_8_legacy_allowlist_entries();
+    assert!(
+        entries.is_empty(),
+        "v0.8.2.8 requires legacy_facade_allowlist.txt to be empty or absent; remaining entries: {entries:?}"
+    );
+}
+
+#[test]
+fn v0_8_2_8_service_grpc_has_no_session_runtime_compat_calls() {
+    let grpc = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bins/zen-agent-service/src/grpc.rs"),
+    )
+    .expect("grpc source should be readable");
+    assert!(
+        !grpc.contains(".session_runtime("),
+        "v0.8.2.8 requires grpc.rs to remove all `.session_runtime()` compatibility calls"
+    );
+}
+
+#[test]
+fn v0_8_2_8_app_public_api_has_no_session_runtime_facade_exports() {
+    let lib_source = app_source("lib.rs");
+    for forbidden in [
+        "pub type SqliteSessionRuntimeAppService",
+        "pub type ConfiguredSqliteSessionRuntimeAppService",
+        "pub type ConfiguredSqliteSessionRuntimeAppServiceWithCatalog",
+        "pub type MemoryAwareTestAppService",
+        "pub async fn build_sqlite_backed_app_service",
+        "pub use session_runtime::",
+        "SessionRuntimeAppService",
+    ] {
+        assert!(
+            !lib_source.contains(forbidden),
+            "v0.8.2.8 requires lib.rs to remove legacy facade export token `{forbidden}`"
+        );
+    }
+}
+
+#[test]
+fn v0_8_2_8_session_runtime_facade_modules_are_deleted() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    for file in [
+        "session_runtime.rs",
+        "session_runtime_facade_accessors.rs",
+        "session_runtime_facade_delegates.rs",
+        "session_runtime_facade_support.rs",
+    ] {
+        assert!(
+            !root.join(file).exists(),
+            "v0.8.2.8 requires deleting legacy facade module `{file}`"
+        );
+    }
+}
+
+#[test]
+fn v0_8_2_8_zen_agent_app_has_no_legacy_facade_downcast() {
+    let runtime = app_source("app/runtime.rs");
+    for forbidden in ["session_runtime_compat", "pub fn runtime(&self)"] {
+        assert!(
+            !runtime.contains(forbidden),
+            "v0.8.2.8 requires ZenAgentApp to remove legacy facade accessor `{forbidden}`"
+        );
+    }
+}
+
+#[test]
+fn v0_8_2_8_tests_do_not_construct_legacy_facade() {
+    let test_roots = [
+        "tests",
+        "../../bins/zen-agent-service/tests",
+        "../../bins/zen-agent-cli/tests",
+        "../../bins/zen-agent-tui/tests",
+    ];
+    let forbidden = [
+        "build_sqlite_backed_app_service",
+        "SessionRuntimeAppService",
+        "SqliteSessionRuntimeAppService",
+        "ConfiguredSqliteSessionRuntimeAppService",
+        "TestAppService",
+    ];
+    let mut offenders = Vec::new();
+    for root in test_roots {
+        let root_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(root);
+        for entry in fs::read_dir(&root_path).expect("test root should be readable") {
+            let path = entry.expect("test root entry should be readable").path();
+            if path.extension().and_then(|extension| extension.to_str()) != Some("rs") {
+                continue;
+            }
+            let relative = path
+                .strip_prefix(PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+                .unwrap_or(&path)
+                .display()
+                .to_string()
+                .replace('\\', "/");
+            if relative.ends_with("tests/runtime_architecture_smoke.rs") {
+                continue;
+            }
+            let source = fs::read_to_string(&path).expect("test source should be readable");
+            if forbidden.iter().any(|token| source.contains(token)) {
+                offenders.push(relative);
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "v0.8.2.8 requires tests to stop constructing the legacy facade: {offenders:?}"
+    );
 }
 
 #[test]
@@ -8765,6 +8896,20 @@ fn runtime_body_uses_architecture(body: &str) -> bool {
 
 fn v0_8_2_6_m2_allowlist_entries() -> Vec<String> {
     V0_8_2_6_M2_LEGACY_FACADE_ALLOWLIST
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn v0_8_2_8_legacy_allowlist_entries() -> Vec<String> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/legacy_facade_allowlist.txt");
+    if !path.exists() {
+        return Vec::new();
+    }
+    fs::read_to_string(path)
+        .expect("legacy allowlist should be readable")
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
