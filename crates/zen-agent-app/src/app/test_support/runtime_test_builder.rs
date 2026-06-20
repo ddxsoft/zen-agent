@@ -1,7 +1,12 @@
 use std::{collections::BTreeMap, ops::Deref, path::PathBuf, sync::Arc};
 
 use anyhow::Result;
-use zen_agent_domain::{ChatCompletionRequest, LlmCompactionPolicy, ModelMessage};
+use async_trait::async_trait;
+use zen_agent_domain::{
+    ChatCompletionRequest, LlmCompactionPolicy, ManagedRuntimeConfig, ManagedRuntimeKind,
+    ManagedRuntimeReasonCode, ModelMessage, RuntimeResolutionEvidence, RuntimeResolutionSource,
+    RuntimeResolutionState, RuntimeSideEffectMode,
+};
 use zen_agent_ports::ChatModelPort;
 
 use crate::{
@@ -13,7 +18,10 @@ use crate::{
     memory::workflow::retrieval::RecordingChatModel,
     RuntimeBuilder, ZenAgentApp,
 };
-use zen_agent_ports::{ExtensionCatalogPort, McpClientPort, SkillPackageStateStorePort};
+use zen_agent_ports::{
+    ExtensionCatalogPort, McpClientPort, RuntimeResolveRequest, RuntimeResolverPort,
+    SkillPackageStateStorePort,
+};
 
 use super::RuntimeTestContext;
 
@@ -198,41 +206,60 @@ impl RuntimeTestBuilder {
 
     pub async fn build_mcp_sources(
         self,
-        _mcp_sources: Vec<zen_agent_adapters::ToolRegistrySource>,
+        mcp_sources: Vec<zen_agent_adapters::ToolRegistrySource>,
     ) -> Result<ZenAgentApp> {
-        self.build_app().await
+        let (_, workspace_root) = self.fixture_locations();
+        std::fs::create_dir_all(&workspace_root)?;
+        let database_url = fixture_database_url("zen-agent-mcp-registry");
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        Self::build_with_tooling(
+            store.clone(),
+            workspace_root,
+            zen_agent_adapters::StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(mcp_sources),
+            zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
+            zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
+            RuntimeOptions {
+                external_source_trust_policy_store: Some(Arc::new(store)),
+                ..RuntimeOptions::default()
+            },
+        )
+        .await
     }
 
     pub async fn build_local_plugin_catalog(self) -> Result<ZenAgentApp> {
-        self.build_with_catalog(
+        self.build_with_plugin_executable_catalog(
             zen_agent_adapters::StaticExtensionCatalog::for_v0_6_6_m2_local_plugin_executable(),
+            "zen-agent-plugin-registry",
         )
         .await
     }
 
     pub async fn build_conflicted_plugin_catalog(self) -> Result<ZenAgentApp> {
-        self.build_with_catalog(
+        self.build_with_plugin_executable_catalog(
             zen_agent_adapters::StaticExtensionCatalog::for_v0_6_6_m2_conflicted_local_plugin_executable(),
+            "zen-agent-plugin-conflict-registry",
         )
         .await
     }
 
     pub async fn build_runtime_ready_plugin_catalog(self) -> Result<ZenAgentApp> {
-        self.build_with_catalog(
+        self.build_with_plugin_executable_catalog(
             zen_agent_adapters::StaticExtensionCatalog::for_v0_7_9_m1_runtime_ready_plugin_executable(),
+            "zen-agent-plugin-runtime-ready-registry",
         )
         .await
     }
 
     pub async fn build_runtime_setup_needed_plugin_catalog(self) -> Result<ZenAgentApp> {
-        self.build_with_catalog(
+        self.build_with_plugin_executable_catalog(
             zen_agent_adapters::StaticExtensionCatalog::for_v0_7_9_m1_runtime_setup_needed_plugin_executable(),
+            "zen-agent-plugin-runtime-setup-needed-registry",
         )
         .await
     }
 
     pub async fn build_skill_catalog(self) -> Result<ZenAgentApp> {
-        self.build_app().await
+        self.build_skill_executable_catalog(false).await
     }
 
     pub async fn build_enabled_skill_catalog(self) -> Result<ZenAgentApp> {
@@ -240,7 +267,124 @@ impl RuntimeTestBuilder {
     }
 
     pub async fn build_runtime_setup_needed_skill_catalog(self) -> Result<ZenAgentApp> {
-        self.build_app().await
+        let workspace_root = unique_temp_workspace_root("zen-agent-runtime-skill-executable");
+        let workspace_skills_dir = workspace_root.join("skills");
+        let profile_skills_dir = workspace_root.join(".zen-agent").join("skills");
+        let package_dir = workspace_skills_dir.join("runtime-missing");
+        std::fs::create_dir_all(package_dir.join("bin"))?;
+        std::fs::write(
+            package_dir.join("SKILL.md"),
+            r#"---
+name: skill.runtime-missing
+description: Runtime missing local executable skill fixture.
+version: 1.0.0
+category: automation
+---
+
+Use this fixture only for runtime setup-needed smoke tests.
+"#,
+        )?;
+        std::fs::write(package_dir.join("bin").join("echo.js"), "console.log('ok')")?;
+        std::fs::write(
+            package_dir.join("EXECUTABLES.json"),
+            serde_json::json!({
+                "tools": [{
+                    "stable_id": "node-echo",
+                    "display_name": "Node Echo",
+                    "normalized_tool_name": "skill.runtime-missing.node_echo",
+                    "runtime_kind": "node",
+                    "script_entrypoint": "bin/echo.js",
+                    "args": ["--json"],
+                    "input_schema_version": "local_executable.input.v1",
+                    "output_contract_version": "local_executable.output.v1",
+                    "permission_level": "execute",
+                    "toolset": "skill.local",
+                    "required_sandbox_capabilities": ["local_process"],
+                    "requires_approval_hint": true,
+                    "max_result_bytes": 8192,
+                    "timeout_ms": 3000,
+                    "default_compaction_rule": "local_executable_summary",
+                    "concurrency_safe": true,
+                    "trust_policy_ref": "trust.skill.runtime-missing",
+                    "redaction_marker": "[REDACTED:skill.runtime-missing]"
+                }]
+            })
+            .to_string(),
+        )?;
+
+        let extension_catalog =
+            zen_agent_adapters::FilesystemSkillCatalog::new(profile_skills_dir, workspace_skills_dir)
+                .with_runtime_resolver(
+                    Arc::new(StaticRuntimeResolverForTest {
+                        evidence: RuntimeResolutionEvidence {
+                            runtime_kind: ManagedRuntimeKind::Node,
+                            required_version: "22.x".to_owned(),
+                            resolved_version: None,
+                            source: RuntimeResolutionSource::Unresolved,
+                            state: RuntimeResolutionState::SetupNeeded,
+                            path_label: None,
+                            cache_key: None,
+                            checksum_state: None,
+                            download_source_label: None,
+                            reason_code: ManagedRuntimeReasonCode::SetupNeeded,
+                            operator_hint: Some(
+                                "Run explicit managed runtime bootstrap.".to_owned(),
+                            ),
+                            side_effects: RuntimeSideEffectMode::None,
+                        },
+                    }),
+                    ManagedRuntimeConfig::default(),
+                );
+        let database_url = fixture_database_url("zen-agent-runtime-skill-executable");
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        store
+            .upsert_skill_package_state(zen_agent_domain::SkillPackageStateRecord {
+                workspace_id: crate::build_bootstrap_workspace(),
+                skill_name: "skill.runtime-missing".to_owned(),
+                runtime_state: zen_agent_domain::SkillPackageRuntimeState::Enabled,
+                disabled_reason: None,
+                updated_at: time::OffsetDateTime::now_utc(),
+            })
+            .await?;
+        let states = crate::extensions::workflow::state_records_by_skill_name(
+            store
+                .list_skill_package_states(&crate::build_bootstrap_workspace())
+                .await?,
+        );
+        let executable_sources =
+            crate::extensions::workflow::overlay_skill_package_state_on_executable_sources(
+                extension_catalog.list_local_executable_sources().await?,
+                &states,
+            );
+        let registry_sources = executable_sources
+            .iter()
+            .filter_map(zen_agent_adapters::local_plugin_executable_registry_source_from_snapshot)
+            .chain(
+                executable_sources
+                    .iter()
+                    .filter_map(zen_agent_adapters::local_skill_executable_registry_source_from_snapshot),
+            )
+            .collect::<Vec<_>>();
+        let local_skill_executor =
+            zen_agent_adapters::LocalSkillExecutableToolExecutor::new(executable_sources);
+
+        Self::build_with_tooling(
+            store.clone(),
+            package_dir,
+            zen_agent_adapters::StaticToolRegistry::for_v0_6_6_m3_with_executable_sources(
+                registry_sources,
+            ),
+            zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3_with_local_skill_executor(
+                local_skill_executor,
+            ),
+            extension_catalog,
+            RuntimeOptions {
+                external_source_trust_policy_store: Some(Arc::new(store.clone())),
+                executable_source_lifecycle_store: Some(Arc::new(store)),
+                ..RuntimeOptions::default()
+            },
+        )
+        .await
     }
 
     pub async fn build_fake_mcp_runtime(self) -> Result<ZenAgentApp> {
@@ -405,35 +549,63 @@ impl RuntimeTestBuilder {
         mcp_client: std::sync::Arc<dyn zen_agent_ports::McpClientPort>,
         trust_policy: Option<zen_agent_domain::ExternalSourceTrustPolicy>,
     ) -> Result<ZenAgentApp> {
-        let app = self
-            .build_runtime_mcp_operator(mcp_client)
-            .await?;
-        if trust_policy.is_some() {
-            Ok(app)
-        } else {
-            Ok(app)
-        }
+        let (_, workspace_root) = self.fixture_locations();
+        super::build_http_mcp_operator_service_for_test(workspace_root, mcp_client, trust_policy)
+            .await
     }
 
     pub async fn build_runtime_mcp_operator(
         self,
         mcp_client: std::sync::Arc<dyn zen_agent_ports::McpClientPort>,
     ) -> Result<ZenAgentApp> {
-        let (database_url, workspace_root) = self.fixture_locations();
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
-        RuntimeBuilder::sqlite_defaults()
-            .with_database_url(database_url)
-            .with_workspace_root(workspace_root)
-            .with_external_source_trust_policy_store(std::sync::Arc::new(store.clone()))
-            .with_mcp_client(mcp_client)
-            .with_mcp_operator_store(std::sync::Arc::new(store))
-            .with_mcp_operator_config_catalog(mcp_operator_fixture_catalog())
-            .build()
-            .await
+        let (_, workspace_root) = self.fixture_locations();
+        super::build_runtime_mcp_operator_service_for_test(workspace_root, mcp_client).await
     }
 
     pub async fn build_profile_recall_failing(self) -> Result<ZenAgentApp> {
-        self.build_app().await
+        let (database_url, workspace_root) = self.fixture_locations();
+        std::fs::create_dir_all(&workspace_root)?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let profile_store = super::FaultInjectingProfileFactStore::recall_failing(store.clone());
+        let runtime_options = RuntimeOptions {
+            external_source_trust_policy_store: Some(Arc::new(store.clone())),
+            executable_source_lifecycle_store: Some(Arc::new(store.clone())),
+            mcp_operator_store: Some(Arc::new(store.clone())),
+            ..RuntimeOptions::default()
+        };
+        let architecture = build_runtime_architecture(
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
+            &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
+            &zen_agent_adapters::BuiltinPromptInjectionGuard::default(),
+            &zen_agent_adapters::BuiltinToolOutputCompactor::default(),
+            &zen_agent_adapters::StubChatModel,
+            &zen_agent_adapters::StaticPersonalPolicyEvaluator::for_p4_m4(),
+            &store,
+            &zen_agent_adapters::StaticSandboxProfileCatalog::for_p4_m4(),
+            &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
+            &store,
+            &profile_store,
+            &store,
+            &store,
+            Arc::new(store.clone()),
+            &store,
+            &store,
+            &store,
+            workspace_root,
+            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
+            crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
+            runtime_options,
+        );
+        Ok(ZenAgentApp::from_architecture(architecture))
     }
 
     pub async fn build_memory_recall_failing(self) -> Result<MemoryAwareZenAgentApp> {
@@ -533,7 +705,49 @@ impl RuntimeTestBuilder {
     }
 
     pub async fn build_autonomy_audit_write_failing(self) -> Result<ZenAgentApp> {
-        self.build_app().await
+        let (database_url, workspace_root) = self.fixture_locations();
+        std::fs::create_dir_all(&workspace_root)?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let autonomy_store = super::FaultInjectingAutonomyStore::audit_write_failing(store.clone());
+        let runtime_options = RuntimeOptions {
+            external_source_trust_policy_store: Some(Arc::new(store.clone())),
+            executable_source_lifecycle_store: Some(Arc::new(store.clone())),
+            mcp_operator_store: Some(Arc::new(store.clone())),
+            ..RuntimeOptions::default()
+        };
+        let architecture = build_runtime_architecture(
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
+            &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
+            &zen_agent_adapters::BuiltinPromptInjectionGuard::default(),
+            &zen_agent_adapters::BuiltinToolOutputCompactor::default(),
+            &zen_agent_adapters::StubChatModel,
+            &zen_agent_adapters::StaticPersonalPolicyEvaluator::for_p4_m4(),
+            &store,
+            &zen_agent_adapters::StaticSandboxProfileCatalog::for_p4_m4(),
+            &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
+            &store,
+            &store,
+            &store,
+            &store,
+            Arc::new(store.clone()),
+            &store,
+            &autonomy_store,
+            &autonomy_store,
+            workspace_root,
+            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
+            crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
+            runtime_options,
+        );
+        Ok(ZenAgentApp::from_architecture(architecture))
     }
 
     pub async fn build_app_with_chat_model<M>(self, chat_model: M) -> Result<ZenAgentApp>
@@ -574,6 +788,58 @@ impl RuntimeTestBuilder {
                 extension_catalog,
             )
             .await
+    }
+
+    async fn build_with_plugin_executable_catalog(
+        self,
+        mut extension_catalog: zen_agent_adapters::StaticExtensionCatalog,
+        db_prefix: &str,
+    ) -> Result<ZenAgentApp> {
+        let workspace_root = unique_temp_workspace_root(db_prefix);
+        std::fs::create_dir_all(&workspace_root)?;
+        let runtime_path = prepare_plugin_runtime_fixture_files(&workspace_root)?;
+        let mut executable_sources = extension_catalog.list_local_executable_sources().await?;
+        for source in &mut executable_sources {
+            for tool in &mut source.tools {
+                if tool.entrypoint.runtime_kind.is_some()
+                    && tool
+                        .runtime_resolution
+                        .as_ref()
+                        .is_some_and(|evidence| evidence.state == RuntimeResolutionState::Ready)
+                {
+                    tool.entrypoint.resolved_runtime_executable_path =
+                        Some(runtime_path.to_string_lossy().to_string());
+                }
+            }
+        }
+        extension_catalog =
+            extension_catalog.with_local_executable_sources(executable_sources.clone());
+        let database_url = fixture_database_url(db_prefix);
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let plugin_sources = executable_sources
+            .iter()
+            .filter_map(zen_agent_adapters::local_plugin_executable_registry_source_from_snapshot)
+            .collect::<Vec<_>>();
+        let local_plugin_executor =
+            zen_agent_adapters::LocalPluginExecutableToolExecutor::new(executable_sources);
+
+        Self::build_with_tooling(
+            store.clone(),
+            workspace_root,
+            zen_agent_adapters::StaticToolRegistry::for_v0_6_6_m2_with_plugin_sources(
+                plugin_sources,
+            ),
+            zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3_with_local_plugin_executor(
+                local_plugin_executor,
+            ),
+            extension_catalog,
+            RuntimeOptions {
+                external_source_trust_policy_store: Some(Arc::new(store.clone())),
+                executable_source_lifecycle_store: Some(Arc::new(store)),
+                ..RuntimeOptions::default()
+            },
+        )
+        .await
     }
 
     async fn build_skill_executable_catalog(self, explicitly_enabled: bool) -> Result<ZenAgentApp> {
@@ -734,6 +1000,59 @@ Use this fixture only for bounded local executable smoke tests.
 fn fixture_database_url(prefix: &str) -> String {
     let path = std::env::temp_dir().join(format!("{prefix}-{}.sqlite3", uuid::Uuid::new_v4()));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn unique_temp_workspace_root(prefix: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()))
+}
+
+fn prepare_plugin_runtime_fixture_files(workspace_root: &std::path::Path) -> Result<PathBuf> {
+    let script_path = workspace_root.join("bin").join("echo.js");
+    std::fs::create_dir_all(
+        script_path
+            .parent()
+            .expect("plugin script parent directory"),
+    )?;
+    std::fs::write(&script_path, "console.log('plugin script fixture');")?;
+    let runtime_path = workspace_root.join(if cfg!(windows) {
+        "plugin-runtime.cmd"
+    } else {
+        "plugin-runtime.sh"
+    });
+    write_runtime_command_for_test(&runtime_path, "echo plugin runtime app ok")?;
+    Ok(runtime_path)
+}
+
+#[cfg(windows)]
+fn write_runtime_command_for_test(path: &std::path::Path, body: &str) -> Result<()> {
+    std::fs::write(path, format!("@echo off\r\n{body}\r\n"))?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn write_runtime_command_for_test(path: &std::path::Path, body: &str) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n"))?;
+    let mut permissions = std::fs::metadata(path)?.permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(path, permissions)?;
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+struct StaticRuntimeResolverForTest {
+    evidence: RuntimeResolutionEvidence,
+}
+
+#[async_trait]
+impl RuntimeResolverPort for StaticRuntimeResolverForTest {
+    async fn resolve_runtime(
+        &self,
+        request: RuntimeResolveRequest,
+    ) -> Result<RuntimeResolutionEvidence> {
+        debug_assert_eq!(request.kind, ManagedRuntimeKind::Node);
+        Ok(self.evidence.clone())
+    }
 }
 
 async fn fake_docs_mcp_client() -> Result<Arc<dyn McpClientPort>> {

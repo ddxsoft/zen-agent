@@ -658,6 +658,12 @@ async fn prompt_execution_uses_visible_tool_resolver_for_model_request() -> Resu
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.fs.edit",
+            "native.fs.patch",
+            "native.git.status",
+            "native.git.log",
+            "native.git.diff",
+            "native.git.show",
             "legacy.echo",
         ]
     );
