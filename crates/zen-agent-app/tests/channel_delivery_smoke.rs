@@ -54,10 +54,12 @@ async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_tr
         .await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .channel().enable_channel_by_adapter_id("email.default")
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
         .await?;
     service
-        .channel().approve_channel_binding(ChannelBindingReviewRequest {
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "user@example.com".to_owned(),
             external_thread_id: "subject:demo".to_owned(),
@@ -69,7 +71,8 @@ async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_tr
         .await?;
 
     let result = service
-        .channel().submit_channel_ingress(ChannelIngressRequest {
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "mail-1".to_owned(),
             external_thread_id: "subject:demo".to_owned(),
@@ -83,7 +86,8 @@ async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_tr
         .await?;
 
     let queued = service
-        .channel().queue_channel_assistant_response(&result.session_id, "draft response body".to_owned())
+        .channel()
+        .queue_channel_assistant_response(&result.session_id, "draft response body".to_owned())
         .await?;
     assert_eq!(queued.delivery_state, "QUEUED");
 
@@ -92,7 +96,8 @@ async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_tr
     assert_eq!(attempts[0].state, "QUEUED");
 
     let task = service
-        .task().get_task(result.task_id.clone())
+        .task()
+        .get_task(result.task_id.clone())
         .await?
         .expect("task should still exist");
     assert_eq!(task.lifecycle_state, result.task_lifecycle_state);
@@ -107,10 +112,12 @@ async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() ->
         .await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .channel().enable_channel_by_adapter_id("email.default")
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
         .await?;
     service
-        .channel().approve_channel_binding(ChannelBindingReviewRequest {
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "user@example.com".to_owned(),
             external_thread_id: "subject:retry".to_owned(),
@@ -122,7 +129,8 @@ async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() ->
         .await?;
 
     let result = service
-        .channel().submit_channel_ingress(ChannelIngressRequest {
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "mail-retry-1".to_owned(),
             external_thread_id: "subject:retry".to_owned(),
@@ -135,7 +143,8 @@ async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() ->
         })
         .await?;
     service
-        .channel().queue_channel_assistant_response(&result.session_id, "simulate:render-failure".to_owned())
+        .channel()
+        .queue_channel_assistant_response(&result.session_id, "simulate:render-failure".to_owned())
         .await?;
 
     let first = service.channel().tick_channel_delivery(10).await?;
@@ -162,10 +171,12 @@ async fn delivery_degraded_does_not_rewrite_task_terminal_state() -> anyhow::Res
         .await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .channel().enable_channel_by_adapter_id("email.default")
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
         .await?;
     service
-        .channel().approve_channel_binding(ChannelBindingReviewRequest {
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "user@example.com".to_owned(),
             external_thread_id: "subject:truth".to_owned(),
@@ -177,7 +188,8 @@ async fn delivery_degraded_does_not_rewrite_task_terminal_state() -> anyhow::Res
         .await?;
 
     let result = service
-        .channel().submit_channel_ingress(ChannelIngressRequest {
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "mail-truth-1".to_owned(),
             external_thread_id: "subject:truth".to_owned(),
@@ -189,10 +201,15 @@ async fn delivery_degraded_does_not_rewrite_task_terminal_state() -> anyhow::Res
             skill_names: vec![],
         })
         .await?;
-    let before = service.task().get_task(result.task_id.clone()).await?.unwrap();
+    let before = service
+        .task()
+        .get_task(result.task_id.clone())
+        .await?
+        .unwrap();
 
     service
-        .channel().queue_channel_assistant_response(&result.session_id, "simulate:render-failure".to_owned())
+        .channel()
+        .queue_channel_assistant_response(&result.session_id, "simulate:render-failure".to_owned())
         .await?;
     service.channel().tick_channel_delivery(10).await?;
     service.channel().tick_channel_delivery(10).await?;
@@ -210,10 +227,12 @@ async fn channel_message_trigger_ready_does_not_enqueue_or_tick_delivery() -> an
         .await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .channel().enable_channel_by_adapter_id("email.default")
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
         .await?;
     service
-        .channel().approve_channel_binding(ChannelBindingReviewRequest {
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "ready@example.com".to_owned(),
             external_thread_id: "subject:ready-only".to_owned(),
@@ -226,21 +245,24 @@ async fn channel_message_trigger_ready_does_not_enqueue_or_tick_delivery() -> an
 
     let session = service.session().start_session().await?;
     let goal = service
-        .stewardship().create_stewardship_goal(CreateStewardshipGoalRequest {
+        .stewardship()
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "No delivery side effect".to_owned(),
             success_criteria: "follow-up becomes ready only".to_owned(),
             stewardship_scope: "channel".to_owned(),
         })
         .await?;
     let follow_up = service
-        .stewardship().create_follow_up(CreateFollowUpRequest {
+        .stewardship()
+        .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id,
             action_summary: "draft later".to_owned(),
         })
         .await?;
     service
-        .stewardship().create_watch_trigger(CreateWatchTriggerRequest {
+        .stewardship()
+        .create_watch_trigger(CreateWatchTriggerRequest {
             goal_id: goal.goal_id,
             follow_up_task_id: follow_up.follow_up_task_id.clone(),
             kind: "CHANNEL_MESSAGE".to_owned(),
@@ -252,7 +274,8 @@ async fn channel_message_trigger_ready_does_not_enqueue_or_tick_delivery() -> an
         .await?;
 
     service
-        .channel().submit_channel_ingress(ChannelIngressRequest {
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "mail-ready-1".to_owned(),
             external_thread_id: "subject:ready-only".to_owned(),
@@ -265,7 +288,11 @@ async fn channel_message_trigger_ready_does_not_enqueue_or_tick_delivery() -> an
         })
         .await?;
 
-    assert!(service.channel().list_channel_delivery_attempts(10).await?.is_empty());
+    assert!(service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?
+        .is_empty());
     let tick = service.channel().tick_channel_delivery(10).await?;
     assert_eq!(tick.processed_attempts, 0);
     assert_eq!(tick.retry_scheduled, 0);
@@ -284,10 +311,12 @@ async fn email_transport_send_tick_uses_delivery_outbox_lifecycle() -> anyhow::R
         .await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .channel().enable_channel_by_adapter_id("email.default")
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
         .await?;
     service
-        .channel().approve_channel_binding(ChannelBindingReviewRequest {
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "pilot@example.com".to_owned(),
             external_thread_id: "subject:v0.5.2-pilot".to_owned(),
@@ -298,7 +327,8 @@ async fn email_transport_send_tick_uses_delivery_outbox_lifecycle() -> anyhow::R
         })
         .await?;
     let accepted = service
-        .channel().submit_channel_ingress(ChannelIngressRequest {
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "send-pilot-msg".to_owned(),
             external_thread_id: "subject:v0.5.2-pilot".to_owned(),
@@ -312,12 +342,14 @@ async fn email_transport_send_tick_uses_delivery_outbox_lifecycle() -> anyhow::R
         .await?;
 
     let queued = service
-        .channel().queue_channel_assistant_response(&accepted.session_id, "pilot reply".to_owned())
+        .channel()
+        .queue_channel_assistant_response(&accepted.session_id, "pilot reply".to_owned())
         .await?;
     assert_eq!(queued.delivery_state, "QUEUED");
 
     let tick = service
-        .channel().tick_channel_transport_delivery("email.default", 10)
+        .channel()
+        .tick_channel_transport_delivery("email.default", 10)
         .await?;
     assert_eq!(tick.sent, 1);
     assert_eq!(tick.degraded, 0);
@@ -335,10 +367,12 @@ async fn feishu_transport_send_tick_remains_disabled_for_m1_foundation() -> anyh
         .await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .channel().enable_channel_by_adapter_id("feishu.default")
+        .channel()
+        .enable_channel_by_adapter_id("feishu.default")
         .await?;
     service
-        .channel().approve_channel_binding(ChannelBindingReviewRequest {
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "feishu.default".to_owned(),
             external_user_id: "feishu-user-1".to_owned(),
             external_thread_id: "thread-m1-boundary".to_owned(),
@@ -349,7 +383,8 @@ async fn feishu_transport_send_tick_remains_disabled_for_m1_foundation() -> anyh
         })
         .await?;
     let accepted = service
-        .channel().submit_channel_ingress(ChannelIngressRequest {
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "feishu.default".to_owned(),
             external_message_id: "feishu-m1-boundary-msg".to_owned(),
             external_thread_id: "thread-m1-boundary".to_owned(),
@@ -362,11 +397,13 @@ async fn feishu_transport_send_tick_remains_disabled_for_m1_foundation() -> anyh
         })
         .await?;
     service
-        .channel().queue_channel_assistant_response(&accepted.session_id, "fixture reply".to_owned())
+        .channel()
+        .queue_channel_assistant_response(&accepted.session_id, "fixture reply".to_owned())
         .await?;
 
     let err = service
-        .channel().tick_channel_transport_delivery("feishu.default", 10)
+        .channel()
+        .tick_channel_transport_delivery("feishu.default", 10)
         .await
         .expect_err("Feishu production transport must stay disabled in M1");
 
@@ -383,7 +420,8 @@ async fn feishu_transport_check_does_not_create_delivery_attempt() -> anyhow::Re
         .await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .channel().upsert_feishu_channel_config(feishu_delivery_config("feishu.production"))
+        .channel()
+        .upsert_feishu_channel_config(feishu_delivery_config("feishu.production"))
         .await?;
     let adapter = FeishuOutboundTransport::new(
         StaticFeishuOutboundSecretResolver::new()
@@ -406,7 +444,11 @@ async fn feishu_transport_check_does_not_create_delivery_attempt() -> anyhow::Re
         .await?;
 
     assert_eq!(snapshot.reason_code, "channel.feishu.delivery.ready");
-    assert!(service.channel().list_channel_delivery_attempts(10).await?.is_empty());
+    assert!(service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?
+        .is_empty());
     Ok(())
 }
 
@@ -437,7 +479,8 @@ async fn feishu_delivery_tick_blocks_disabled_channel_without_adapter_call() -> 
         .await?;
     let adapter = setup_feishu_queued_delivery(&service, "oc_disabled_chat").await?;
     service
-        .channel().disable_channel_by_adapter_id("feishu.default")
+        .channel()
+        .disable_channel_by_adapter_id("feishu.default")
         .await?;
 
     let tick = service
@@ -462,10 +505,12 @@ async fn feishu_delivery_tick_blocks_missing_config() -> anyhow::Result<()> {
         .await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .channel().enable_channel_by_adapter_id("feishu.default")
+        .channel()
+        .enable_channel_by_adapter_id("feishu.default")
         .await?;
     service
-        .channel().approve_channel_binding(ChannelBindingReviewRequest {
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "feishu.default".to_owned(),
             external_user_id: "ou_missing_config".to_owned(),
             external_thread_id: "oc_missing_config".to_owned(),
@@ -476,7 +521,8 @@ async fn feishu_delivery_tick_blocks_missing_config() -> anyhow::Result<()> {
         })
         .await?;
     let accepted = service
-        .channel().submit_channel_ingress(ChannelIngressRequest {
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "feishu.default".to_owned(),
             external_message_id: "feishu-missing-config-msg".to_owned(),
             external_thread_id: "oc_missing_config".to_owned(),
@@ -489,7 +535,8 @@ async fn feishu_delivery_tick_blocks_missing_config() -> anyhow::Result<()> {
         })
         .await?;
     service
-        .channel().queue_channel_assistant_response(&accepted.session_id, "fixture reply".to_owned())
+        .channel()
+        .queue_channel_assistant_response(&accepted.session_id, "fixture reply".to_owned())
         .await?;
     let adapter = feishu_send_adapter(ScriptedFeishuHttpClient::new());
 
@@ -627,35 +674,48 @@ async fn draft_resume_does_not_enqueue_channel_delivery() -> anyhow::Result<()> 
         .build_app()
         .await?;
     service
-        .autonomy().set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .autonomy()
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
     let session = service.session().start_session().await?;
     let goal = service
-        .stewardship().create_stewardship_goal(CreateStewardshipGoalRequest {
+        .stewardship()
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "No delivery side effect".to_owned(),
             success_criteria: "draft exists only".to_owned(),
             stewardship_scope: "draft".to_owned(),
         })
         .await?;
     let follow_up = service
-        .stewardship().create_follow_up(CreateFollowUpRequest {
+        .stewardship()
+        .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id,
             session_id: session.session_id,
             action_summary: "create draft only".to_owned(),
         })
         .await?;
     service
-        .stewardship().manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
+        .stewardship()
+        .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
         .await?;
 
-    let before = service.channel().list_channel_delivery_attempts(10).await?.len();
+    let before = service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?
+        .len();
     let draft = service
-        .stewardship().draft_resume_follow_up(DraftFollowUpResumeRequest {
+        .stewardship()
+        .draft_resume_follow_up(DraftFollowUpResumeRequest {
             follow_up_task_id: follow_up.follow_up_task_id,
             operator_reason: "no delivery".to_owned(),
         })
         .await?;
-    let after = service.channel().list_channel_delivery_attempts(10).await?.len();
+    let after = service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?
+        .len();
 
     assert_eq!(draft.status, "DRAFT_CREATED");
     assert_eq!(before, after);
@@ -672,7 +732,8 @@ async fn scoped_auto_scheduled_send_enters_delivery_outbox_with_matching_delegat
         .await?;
     let (goal_id, trigger_id) = create_scoped_channel_schedule(&service, &db_url).await?;
     service
-        .autonomy().grant_delegation_scope(GrantDelegationScopeRequest {
+        .autonomy()
+        .grant_delegation_scope(GrantDelegationScopeRequest {
             workspace_id: "default".to_owned(),
             goal_id: goal_id.clone(),
             autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
@@ -686,11 +747,13 @@ async fn scoped_auto_scheduled_send_enters_delivery_outbox_with_matching_delegat
         .await?;
     let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
     service
-        .stewardship().evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .stewardship()
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
 
     let tick = service
-        .stewardship().execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+        .stewardship()
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),
             limit: 10,
@@ -726,11 +789,13 @@ async fn scoped_auto_scheduled_send_without_delegation_is_blocked() -> anyhow::R
     let (goal_id, trigger_id) = create_scoped_channel_schedule(&service, &db_url).await?;
     let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
     service
-        .stewardship().evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .stewardship()
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
 
     let tick = service
-        .stewardship().execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+        .stewardship()
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),
             limit: 10,
@@ -738,7 +803,11 @@ async fn scoped_auto_scheduled_send_without_delegation_is_blocked() -> anyhow::R
         .await?;
 
     assert_eq!(tick.blocked_count, 1);
-    assert!(service.channel().list_channel_delivery_attempts(10).await?.is_empty());
+    assert!(service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?
+        .is_empty());
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let runs = store
         .list_scheduled_automation_runs_for_goal(
@@ -760,7 +829,8 @@ async fn prompt_guard_review_blocks_scoped_auto_scheduled_send() -> anyhow::Resu
         .await?;
     let (goal_id, trigger_id) = create_scoped_channel_schedule(&service, &db_url).await?;
     service
-        .autonomy().grant_delegation_scope(GrantDelegationScopeRequest {
+        .autonomy()
+        .grant_delegation_scope(GrantDelegationScopeRequest {
             workspace_id: "default".to_owned(),
             goal_id: goal_id.clone(),
             autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
@@ -787,11 +857,13 @@ async fn prompt_guard_review_blocks_scoped_auto_scheduled_send() -> anyhow::Resu
     store.upsert_schedule_intent(intent).await?;
     let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
     service
-        .stewardship().evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .stewardship()
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
 
     let tick = service
-        .stewardship().execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+        .stewardship()
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),
             limit: 10,
@@ -799,7 +871,11 @@ async fn prompt_guard_review_blocks_scoped_auto_scheduled_send() -> anyhow::Resu
         .await?;
 
     assert_eq!(tick.blocked_count, 1);
-    assert!(service.channel().list_channel_delivery_attempts(10).await?.is_empty());
+    assert!(service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?
+        .is_empty());
     let runs = store
         .list_scheduled_automation_runs_for_goal(
             &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
@@ -816,20 +892,24 @@ async fn create_scoped_channel_schedule(
 ) -> anyhow::Result<(String, String)> {
     service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .channel().enable_channel_by_adapter_id("email.default")
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
         .await?;
     service
-        .autonomy().set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
+        .autonomy()
+        .set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
         .await?;
     let goal = service
-        .stewardship().create_stewardship_goal(CreateStewardshipGoalRequest {
+        .stewardship()
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Scheduled channel send".to_owned(),
             success_criteria: "send is queued only".to_owned(),
             stewardship_scope: "scheduled channel".to_owned(),
         })
         .await?;
     let intent = service
-        .stewardship().create_schedule_intent(CreateScheduleIntentRequest {
+        .stewardship()
+        .create_schedule_intent(CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
             natural_language: "daily at 09:00 UTC scheduled channel update".to_owned(),
@@ -839,21 +919,25 @@ async fn create_scoped_channel_schedule(
         })
         .await?;
     service
-        .stewardship().approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .stewardship()
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
         .await?
         .expect("approved");
     let activated = service
-        .stewardship().activate_schedule_intent(ActivateScheduleIntentRequest {
+        .stewardship()
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
             schedule_intent_id: intent.schedule_intent_id,
             operator_note: "activate recurring trigger".to_owned(),
         })
         .await?;
     let follow_up = service
-        .stewardship().get_follow_up(&activated.follow_up_task_id)
+        .stewardship()
+        .get_follow_up(&activated.follow_up_task_id)
         .await?
         .expect("follow-up");
     service
-        .channel().approve_channel_binding(ChannelBindingReviewRequest {
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "scheduled@example.com".to_owned(),
             external_thread_id: "subject:scheduled".to_owned(),
@@ -974,11 +1058,16 @@ async fn setup_feishu_queued_delivery_with_config(
 > {
     service.channel().ensure_builtin_channel_seeds().await?;
     service
-        .channel().enable_channel_by_adapter_id("feishu.default")
+        .channel()
+        .enable_channel_by_adapter_id("feishu.default")
         .await?;
-    service.channel().upsert_feishu_channel_config(config).await?;
     service
-        .channel().approve_channel_binding(ChannelBindingReviewRequest {
+        .channel()
+        .upsert_feishu_channel_config(config)
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "feishu.default".to_owned(),
             external_user_id: "ou_fixture_sender".to_owned(),
             external_thread_id: external_thread_id.to_owned(),
@@ -989,7 +1078,8 @@ async fn setup_feishu_queued_delivery_with_config(
         })
         .await?;
     let accepted = service
-        .channel().submit_channel_ingress(ChannelIngressRequest {
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "feishu.default".to_owned(),
             external_message_id: format!("msg-{external_thread_id}"),
             external_thread_id: external_thread_id.to_owned(),
@@ -1002,7 +1092,8 @@ async fn setup_feishu_queued_delivery_with_config(
         })
         .await?;
     service
-        .channel().queue_channel_assistant_response(&accepted.session_id, "fixture reply".to_owned())
+        .channel()
+        .queue_channel_assistant_response(&accepted.session_id, "fixture reply".to_owned())
         .await?;
     Ok(feishu_send_adapter(ScriptedFeishuHttpClient::new()))
 }

@@ -1,8 +1,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
-    McpServerOperatorSnapshot,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, McpServerOperatorSnapshot,
 };
 
 use crate::{
@@ -153,7 +152,9 @@ impl<'a> ExtensionsAppService<'a> {
         &self,
         server_id: String,
     ) -> Result<McpServerOperatorSnapshot> {
-        self.runtime.inspect_mcp_server_for_operator(server_id).await
+        self.runtime
+            .inspect_mcp_server_for_operator(server_id)
+            .await
     }
 
     pub async fn enable_mcp_server_for_operator(

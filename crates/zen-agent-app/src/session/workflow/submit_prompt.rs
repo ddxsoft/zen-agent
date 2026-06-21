@@ -43,6 +43,14 @@ pub struct PromptAssemblyTrace {
     pub recovery_note: String,
     pub memory_recall_summary: Option<String>,
     pub memory_recall_citations: Vec<MemoryRecallCitationPayload>,
+    pub memory_recall_adapter_path: Option<String>,
+    pub memory_recall_candidate_count: Option<u32>,
+    pub memory_recall_scored_count: Option<u32>,
+    pub memory_recall_post_min_score_count: Option<u32>,
+    pub memory_recall_selected_count: Option<u32>,
+    pub memory_recall_zero_match_bucket: Option<String>,
+    pub memory_recall_degraded_reason: Option<String>,
+    pub memory_recall_top_result_breakdown: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -230,6 +238,14 @@ pub fn build_prompt_pressure_trace_for_messages(
         recovery_note: "tool_loop_recheck".to_owned(),
         memory_recall_summary: None,
         memory_recall_citations: Vec::new(),
+        memory_recall_adapter_path: None,
+        memory_recall_candidate_count: None,
+        memory_recall_scored_count: None,
+        memory_recall_post_min_score_count: None,
+        memory_recall_selected_count: None,
+        memory_recall_zero_match_bucket: None,
+        memory_recall_degraded_reason: None,
+        memory_recall_top_result_breakdown: None,
     };
     apply_prompt_pressure_input(&mut trace, pressure_input);
     trace
@@ -483,6 +499,14 @@ fn assemble_replay_messages_with_trace_and_sections(
             recovery_note,
             memory_recall_summary: None,
             memory_recall_citations: Vec::new(),
+            memory_recall_adapter_path: None,
+            memory_recall_candidate_count: None,
+            memory_recall_scored_count: None,
+            memory_recall_post_min_score_count: None,
+            memory_recall_selected_count: None,
+            memory_recall_zero_match_bucket: None,
+            memory_recall_degraded_reason: None,
+            memory_recall_top_result_breakdown: None,
         },
         composed.snapshots,
     ))

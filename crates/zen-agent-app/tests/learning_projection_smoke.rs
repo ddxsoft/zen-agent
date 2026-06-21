@@ -6,7 +6,8 @@ async fn terminal_success_creates_extracted_experience_record() -> Result<()> {
         .build_app()
         .await?;
     let started = service.session().start_session().await?;
-    let submitted = service.session()
+    let submitted = service
+        .session()
         .submit_prompt(started.session_id.clone(), "hello learning".to_owned())
         .await?;
 
@@ -37,7 +38,8 @@ async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_r
         .build_app()
         .await?;
     let started = service.session().start_session().await?;
-    let err = service.session()
+    let err = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "please call a failing tool".to_owned(),
@@ -46,7 +48,8 @@ async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_r
         .expect_err("tool failure should still be returned to caller");
     assert!(err.to_string().contains("missing field"));
 
-    let session = service.session()
+    let session = service
+        .session()
         .get_session(started.session_id.clone())
         .await?
         .expect("session");
@@ -69,7 +72,10 @@ async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_r
         .iter()
         .any(|signal| signal == "tool_failed"));
 
-    let diagnostics = service.session().inspect_session(started.session_id, 0, 16).await?;
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 16)
+        .await?;
     assert_eq!(diagnostics.latest_tool_outcome.as_deref(), Some("FAILED"));
     Ok(())
 }
@@ -80,7 +86,8 @@ async fn repeated_inspection_does_not_duplicate_experience_record_for_task() -> 
         .build_app()
         .await?;
     let started = service.session().start_session().await?;
-    let submitted = service.session()
+    let submitted = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "hello idempotent learning".to_owned(),
@@ -91,7 +98,8 @@ async fn repeated_inspection_does_not_duplicate_experience_record_for_task() -> 
         .learning()
         .get_experience_record_for_task(submitted.task_id.clone())
         .await?;
-    service.session()
+    service
+        .session()
         .inspect_session(started.session_id.clone(), 0, 16)
         .await?;
     let second = service
@@ -114,7 +122,8 @@ async fn canceled_task_creates_abandoned_experience_record() -> Result<()> {
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    let waiting = service.session()
+    let waiting = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "approval:deploy prod".to_owned(),
@@ -150,7 +159,8 @@ async fn terminal_task_creates_learning_intent_from_self_improvement_proposal() 
         .await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "remember that I prefer concise implementation plans".to_owned(),
@@ -178,7 +188,8 @@ async fn operator_can_approve_pending_learning_intent() -> Result<()> {
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id,
             "remember that I prefer concise implementation plans".to_owned(),
@@ -213,7 +224,8 @@ async fn operator_can_reject_learning_intent_without_routing() -> Result<()> {
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id,
             "remember that I prefer concise implementation plans".to_owned(),
@@ -249,7 +261,8 @@ async fn high_risk_learning_intent_cannot_route_without_review() -> Result<()> {
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id,
             "propose high risk learning intent".to_owned(),
@@ -285,7 +298,8 @@ async fn approved_skill_candidate_learning_intent_route_redacts_secret_like_valu
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id,
             "propose skill candidate learning intent".to_owned(),

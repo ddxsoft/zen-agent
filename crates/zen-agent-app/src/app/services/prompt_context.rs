@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryFailureCategory, MemoryRecallQuery,
-    MemoryRecallResult, MemoryRuntimeState, MemoryScope, SessionId,
+    MemoryRecallOutcome, MemoryRecallZeroMatchBucket, MemoryRuntimeState, MemoryScope, SessionId,
 };
 use zen_agent_ports::{
     MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
@@ -18,7 +18,7 @@ use crate::app::{
 };
 use crate::memory::diagnostics::{
     build_memory_recall_citations, memory_records_rendered_chars, render_memory_recall_summary,
-    select_memory_recall_results_for_prompt,
+    render_memory_recall_score_breakdown, select_memory_recall_results_for_prompt,
 };
 
 const MEMORY_RECALL_LIMIT: usize = 12;
@@ -64,7 +64,7 @@ impl PromptContextSources for PromptContextService {
         let memory_recall = match self
             .deps
             .memories
-            .recall_memories_for_context(MemoryRecallQuery {
+            .recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
                 workspace_id: input.workspace_id.clone(),
                 session_id: Some(session_id.clone()),
                 scopes: vec![
@@ -80,7 +80,7 @@ impl PromptContextSources for PromptContextService {
             })
             .await
         {
-            Ok(results) => build_memory_recall_source_data(results),
+            Ok(outcome) => build_memory_recall_source_data(outcome),
             Err(error) => MemoryRecallSourceData {
                 memories: Vec::new(),
                 memory_recall_state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
@@ -88,6 +88,14 @@ impl PromptContextSources for PromptContextService {
                 memory_recall_note: "fallback_without_memory".to_owned(),
                 memory_recall_summary: None,
                 memory_recall_citations: Vec::new(),
+                memory_recall_adapter_path: None,
+                memory_recall_candidate_count: None,
+                memory_recall_scored_count: None,
+                memory_recall_post_min_score_count: None,
+                memory_recall_selected_count: None,
+                memory_recall_zero_match_bucket: None,
+                memory_recall_degraded_reason: Some("store_error".to_owned()),
+                memory_recall_top_result_breakdown: None,
             },
         };
         let memory_evidence = self
@@ -121,6 +129,14 @@ impl PromptContextSources for PromptContextService {
             memory_recall_note: memory_recall.memory_recall_note,
             memory_recall_summary: memory_recall.memory_recall_summary,
             memory_recall_citations: memory_recall.memory_recall_citations,
+            memory_recall_adapter_path: memory_recall.memory_recall_adapter_path,
+            memory_recall_candidate_count: memory_recall.memory_recall_candidate_count,
+            memory_recall_scored_count: memory_recall.memory_recall_scored_count,
+            memory_recall_post_min_score_count: memory_recall.memory_recall_post_min_score_count,
+            memory_recall_selected_count: memory_recall.memory_recall_selected_count,
+            memory_recall_zero_match_bucket: memory_recall.memory_recall_zero_match_bucket,
+            memory_recall_degraded_reason: memory_recall.memory_recall_degraded_reason,
+            memory_recall_top_result_breakdown: memory_recall.memory_recall_top_result_breakdown,
             ..PromptContextSourceData::default()
         })
     }
@@ -133,9 +149,18 @@ struct MemoryRecallSourceData {
     memory_recall_note: String,
     memory_recall_summary: Option<String>,
     memory_recall_citations: Vec<zen_agent_domain::MemoryRecallCitationPayload>,
+    memory_recall_adapter_path: Option<String>,
+    memory_recall_candidate_count: Option<u32>,
+    memory_recall_scored_count: Option<u32>,
+    memory_recall_post_min_score_count: Option<u32>,
+    memory_recall_selected_count: Option<u32>,
+    memory_recall_zero_match_bucket: Option<String>,
+    memory_recall_degraded_reason: Option<String>,
+    memory_recall_top_result_breakdown: Option<String>,
 }
 
-fn build_memory_recall_source_data(results: Vec<MemoryRecallResult>) -> MemoryRecallSourceData {
+fn build_memory_recall_source_data(mut outcome: MemoryRecallOutcome) -> MemoryRecallSourceData {
+    let results = std::mem::take(&mut outcome.results);
     if results.is_empty() {
         return MemoryRecallSourceData {
             memories: Vec::new(),
@@ -144,11 +169,22 @@ fn build_memory_recall_source_data(results: Vec<MemoryRecallResult>) -> MemoryRe
             memory_recall_note: "no_recall_matches".to_owned(),
             memory_recall_summary: None,
             memory_recall_citations: Vec::new(),
+            memory_recall_adapter_path: Some(outcome.diagnostics.adapter_path.as_str().to_owned()),
+            memory_recall_candidate_count: Some(outcome.diagnostics.candidate_count),
+            memory_recall_scored_count: Some(outcome.diagnostics.scored_count),
+            memory_recall_post_min_score_count: Some(outcome.diagnostics.post_min_score_count),
+            memory_recall_selected_count: Some(outcome.diagnostics.selected_count),
+            memory_recall_zero_match_bucket: outcome.diagnostics.zero_match_bucket.map(|value| value.as_str().to_owned()),
+            memory_recall_degraded_reason: outcome.diagnostics.degraded_reason.map(|value| value.as_str().to_owned()),
+            memory_recall_top_result_breakdown: None,
         };
     }
 
     let selected_results =
         select_memory_recall_results_for_prompt(results, MEMORY_RECALL_CHAR_BUDGET);
+    outcome.diagnostics.selected_count = selected_results.len() as u32;
+    let memory_recall_top_result_breakdown =
+        render_memory_recall_score_breakdown(selected_results.first());
     let rendered_chars = memory_records_rendered_chars(&selected_results);
     let memory_recall_citations = build_memory_recall_citations(&selected_results);
     let memory_recall_summary = render_memory_recall_summary(
@@ -163,6 +199,8 @@ fn build_memory_recall_source_data(results: Vec<MemoryRecallResult>) -> MemoryRe
         .collect::<Vec<_>>();
 
     if memories.is_empty() {
+        outcome.diagnostics.zero_match_bucket =
+            Some(MemoryRecallZeroMatchBucket::BudgetExhausted);
         MemoryRecallSourceData {
             memories,
             memory_recall_state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
@@ -170,6 +208,14 @@ fn build_memory_recall_source_data(results: Vec<MemoryRecallResult>) -> MemoryRe
             memory_recall_note: "no_recall_matches".to_owned(),
             memory_recall_summary: None,
             memory_recall_citations: Vec::new(),
+            memory_recall_adapter_path: Some(outcome.diagnostics.adapter_path.as_str().to_owned()),
+            memory_recall_candidate_count: Some(outcome.diagnostics.candidate_count),
+            memory_recall_scored_count: Some(outcome.diagnostics.scored_count),
+            memory_recall_post_min_score_count: Some(outcome.diagnostics.post_min_score_count),
+            memory_recall_selected_count: Some(outcome.diagnostics.selected_count),
+            memory_recall_zero_match_bucket: outcome.diagnostics.zero_match_bucket.map(|value| value.as_str().to_owned()),
+            memory_recall_degraded_reason: outcome.diagnostics.degraded_reason.map(|value| value.as_str().to_owned()),
+            memory_recall_top_result_breakdown,
         }
     } else {
         MemoryRecallSourceData {
@@ -179,6 +225,14 @@ fn build_memory_recall_source_data(results: Vec<MemoryRecallResult>) -> MemoryRe
             memory_recall_note: "used_selective".to_owned(),
             memory_recall_summary,
             memory_recall_citations,
+            memory_recall_adapter_path: Some(outcome.diagnostics.adapter_path.as_str().to_owned()),
+            memory_recall_candidate_count: Some(outcome.diagnostics.candidate_count),
+            memory_recall_scored_count: Some(outcome.diagnostics.scored_count),
+            memory_recall_post_min_score_count: Some(outcome.diagnostics.post_min_score_count),
+            memory_recall_selected_count: Some(outcome.diagnostics.selected_count),
+            memory_recall_zero_match_bucket: outcome.diagnostics.zero_match_bucket.map(|value| value.as_str().to_owned()),
+            memory_recall_degraded_reason: outcome.diagnostics.degraded_reason.map(|value| value.as_str().to_owned()),
+            memory_recall_top_result_breakdown,
         }
     }
 }
@@ -297,8 +351,8 @@ mod tests {
         ExperienceRecordId, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
         MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
         MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState,
-        MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryRecallQuery,
-        MemoryRecallResult, MemoryRecord, ProfileFact, ProfileFactId, ProfileFactKind,
+        MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
+        MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecord, ProfileFact, ProfileFactId, ProfileFactKind,
         ProfileFactScope, ProfileFactState, SessionId, SkillContextBlock, SkillRegistryEntry,
         SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness,
         SkillVersionId, SkillVersionRolloutState,
@@ -328,6 +382,17 @@ mod tests {
                 reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
                 matched_terms: vec!["runbook".to_string()],
                 degraded_reason: None,
+                score_breakdown: Some(MemoryRecallScoreBreakdown {
+                    scoring_version: 1,
+                    title_exact: 0,
+                    title_partial: 20,
+                    content_term: 8,
+                    scope_boost: 30,
+                    importance_boost: 0,
+                    recency_boost: 0,
+                    fts_rank_component: None,
+                    adapter_path: MemoryRecallAdapterPath::KeywordFallback,
+                }),
             },
         ]));
         let service = prompt_context_service(memories.clone(), None, None, None);
@@ -374,6 +439,7 @@ mod tests {
                 reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
                 matched_terms: vec!["runbook".to_string()],
                 degraded_reason: None,
+                score_breakdown: None,
             },
         ]));
         let service = prompt_context_service(memories.clone(), None, None, None);
@@ -423,6 +489,17 @@ mod tests {
                 reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
                 matched_terms: vec!["runbook".to_string()],
                 degraded_reason: None,
+                score_breakdown: Some(MemoryRecallScoreBreakdown {
+                    scoring_version: 1,
+                    title_exact: 0,
+                    title_partial: 20,
+                    content_term: 8,
+                    scope_boost: 30,
+                    importance_boost: 0,
+                    recency_boost: 0,
+                    fts_rank_component: None,
+                    adapter_path: MemoryRecallAdapterPath::KeywordFallback,
+                }),
             },
         ]));
         let service = prompt_context_service(memories, None, None, None);
@@ -448,6 +525,11 @@ mod tests {
             .is_some_and(|summary| summary.contains("results=1")));
         assert_eq!(loaded.memory_recall_citations.len(), 1);
         assert_eq!(loaded.memory_recall_citations[0].score, 42);
+        assert!(loaded
+            .memory_recall_top_result_breakdown
+            .as_deref()
+            .is_some_and(|value| value.contains("title_partial=20")
+                && value.contains("path=keyword_fallback")));
         assert_eq!(
             loaded.memory_recall_citations[0].matched_terms,
             vec!["runbook".to_string()]
@@ -730,6 +812,11 @@ mod tests {
                 anyhow::bail!(error.clone());
             }
             Ok(self.recall_results.clone())
+        }
+
+        async fn recall_memories_for_context_with_diagnostics(&self, query: MemoryRecallQuery) -> Result<MemoryRecallOutcome> {
+            let results = self.recall_memories_for_context(query).await?;
+            Ok(MemoryRecallOutcome { diagnostics: MemoryRecallDiagnostics { adapter_path: MemoryRecallAdapterPath::KeywordFallback, candidate_count: results.len() as u32, scored_count: results.len() as u32, post_min_score_count: results.len() as u32, selected_count: 0, zero_match_bucket: None, degraded_reason: None }, results })
         }
 
         async fn list_memories_for_context(

@@ -28,6 +28,14 @@ pub struct PromptContextSnapshot {
     pub memory_recall_note: String,
     pub memory_recall_summary: Option<String>,
     pub memory_recall_citations: Vec<zen_agent_domain::MemoryRecallCitationPayload>,
+    pub memory_recall_adapter_path: Option<String>,
+    pub memory_recall_candidate_count: Option<u32>,
+    pub memory_recall_scored_count: Option<u32>,
+    pub memory_recall_post_min_score_count: Option<u32>,
+    pub memory_recall_selected_count: Option<u32>,
+    pub memory_recall_zero_match_bucket: Option<String>,
+    pub memory_recall_degraded_reason: Option<String>,
+    pub memory_recall_top_result_breakdown: Option<String>,
     pub(crate) profile_facts: Vec<ProfileFact>,
     pub profile_context_state: String,
     pub profile_context_note: String,
@@ -51,6 +59,14 @@ pub(crate) struct PromptContextBuildInput<'a> {
     pub memory_recall_note: String,
     pub memory_recall_summary: Option<String>,
     pub memory_recall_citations: Vec<zen_agent_domain::MemoryRecallCitationPayload>,
+    pub memory_recall_adapter_path: Option<String>,
+    pub memory_recall_candidate_count: Option<u32>,
+    pub memory_recall_scored_count: Option<u32>,
+    pub memory_recall_post_min_score_count: Option<u32>,
+    pub memory_recall_selected_count: Option<u32>,
+    pub memory_recall_zero_match_bucket: Option<String>,
+    pub memory_recall_degraded_reason: Option<String>,
+    pub memory_recall_top_result_breakdown: Option<String>,
     pub profile_facts: Vec<ProfileFact>,
     pub profile_context_state: String,
     pub profile_context_note: String,
@@ -99,6 +115,15 @@ pub(crate) fn build_prompt_context_snapshot(
     prompt_trace.profile_context_state = input.profile_context_state.to_ascii_uppercase();
     prompt_trace.memory_recall_summary = input.memory_recall_summary.clone();
     prompt_trace.memory_recall_citations = input.memory_recall_citations.clone();
+    prompt_trace.memory_recall_adapter_path = input.memory_recall_adapter_path.clone();
+    prompt_trace.memory_recall_candidate_count = input.memory_recall_candidate_count;
+    prompt_trace.memory_recall_scored_count = input.memory_recall_scored_count;
+    prompt_trace.memory_recall_post_min_score_count = input.memory_recall_post_min_score_count;
+    prompt_trace.memory_recall_selected_count = input.memory_recall_selected_count;
+    prompt_trace.memory_recall_zero_match_bucket = input.memory_recall_zero_match_bucket.clone();
+    prompt_trace.memory_recall_degraded_reason = input.memory_recall_degraded_reason.clone();
+    prompt_trace.memory_recall_top_result_breakdown =
+        input.memory_recall_top_result_breakdown.clone();
 
     Ok(PromptContextSnapshot {
         workspace_id: input.workspace_id.to_owned(),
@@ -109,6 +134,14 @@ pub(crate) fn build_prompt_context_snapshot(
         memory_recall_note: input.memory_recall_note,
         memory_recall_summary: input.memory_recall_summary,
         memory_recall_citations: input.memory_recall_citations,
+        memory_recall_adapter_path: input.memory_recall_adapter_path,
+        memory_recall_candidate_count: input.memory_recall_candidate_count,
+        memory_recall_scored_count: input.memory_recall_scored_count,
+        memory_recall_post_min_score_count: input.memory_recall_post_min_score_count,
+        memory_recall_selected_count: input.memory_recall_selected_count,
+        memory_recall_zero_match_bucket: input.memory_recall_zero_match_bucket,
+        memory_recall_degraded_reason: input.memory_recall_degraded_reason,
+        memory_recall_top_result_breakdown: input.memory_recall_top_result_breakdown,
         profile_facts: input.profile_facts,
         profile_context_state: input.profile_context_state,
         profile_context_note: input.profile_context_note,

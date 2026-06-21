@@ -6,9 +6,7 @@ use std::sync::{
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use zen_agent_app::{http_mcp_trust_policy_for_test, RuntimeTestBuilder};
-use zen_agent_domain::{
-    ManagedRuntimeKind, RuntimeResolutionState,
-};
+use zen_agent_domain::{ManagedRuntimeKind, RuntimeResolutionState};
 use zen_agent_ports::{
     McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
     McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
@@ -47,11 +45,17 @@ async fn mcp_operator_lists_toggles_and_checks_server_without_eager_startup() ->
     assert_eq!(disabled.runtime_state, "disabled");
     assert_eq!(disabled.next_action.as_deref(), Some("enable"));
 
-    let enabled = service.extensions().enable_mcp_server_for_operator("docs".to_owned()).await?;
+    let enabled = service
+        .extensions()
+        .enable_mcp_server_for_operator("docs".to_owned())
+        .await?;
     assert!(enabled.enabled);
     assert_eq!(enabled.next_action.as_deref(), Some("check"));
 
-    let evidence = service.diagnostics().check_mcp_server_for_operator("docs").await?;
+    let evidence = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs")
+        .await?;
     assert_eq!(evidence.runtime_state, "ready");
     assert_eq!(evidence.reason_code, "mcp.operator.check.succeeded");
     assert_eq!(evidence.tool_count, 1);
@@ -59,7 +63,10 @@ async fn mcp_operator_lists_toggles_and_checks_server_without_eager_startup() ->
     assert_eq!(evidence.redaction_marker, "credential_refs_only");
     assert!(evidence.config_digest.starts_with("sha256:"));
 
-    let inspected = service.extensions().inspect_mcp_server_for_operator("docs".to_owned()).await?;
+    let inspected = service
+        .extensions()
+        .inspect_mcp_server_for_operator("docs".to_owned())
+        .await?;
     assert_eq!(
         inspected
             .latest_check
@@ -80,7 +87,10 @@ async fn mcp_operator_http_check_requires_trusted_network_policy_before_connecti
         .build_http_mcp_operator(mcp_client.clone(), None)
         .await?;
 
-    let evidence = service.diagnostics().check_mcp_server_for_operator("docs_http").await?;
+    let evidence = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await?;
 
     assert_eq!(evidence.runtime_state, "blocked");
     assert_eq!(evidence.reason_code, "mcp.trust.missing_policy");
@@ -104,7 +114,10 @@ async fn mcp_operator_http_check_runs_when_trust_allows_transport_and_network() 
         )
         .await?;
 
-    let evidence = service.diagnostics().check_mcp_server_for_operator("docs_http").await?;
+    let evidence = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await?;
 
     assert_eq!(evidence.runtime_state, "ready");
     assert_eq!(evidence.reason_code, "mcp.operator.check.succeeded");
@@ -127,7 +140,10 @@ async fn mcp_operator_http_check_records_transport_evidence_without_secret_value
         )
         .await?;
 
-    let evidence = service.diagnostics().check_mcp_server_for_operator("docs_http").await?;
+    let evidence = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await?;
 
     assert_eq!(evidence.runtime_state, "ready");
     assert_eq!(evidence.transport, "http");
@@ -149,7 +165,10 @@ async fn mcp_operator_http_check_records_transport_evidence_without_secret_value
     assert!(!serialized.contains("sk-live-secret"));
     assert!(!serialized.contains("Bearer"));
 
-    let inspected = service.extensions().inspect_mcp_server_for_operator("docs_http".to_owned()).await?;
+    let inspected = service
+        .extensions()
+        .inspect_mcp_server_for_operator("docs_http".to_owned())
+        .await?;
     assert_eq!(
         inspected
             .latest_check
@@ -173,7 +192,10 @@ async fn mcp_operator_http_check_records_transport_error_category() -> Result<()
         )
         .await?;
 
-    let evidence = service.diagnostics().check_mcp_server_for_operator("docs_http").await?;
+    let evidence = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await?;
 
     assert_eq!(evidence.runtime_state, "degraded");
     assert_eq!(evidence.reason_code, "mcp.operator.transport.unauthorized");
@@ -193,7 +215,8 @@ async fn runtime_declared_stdio_setup_needed_records_runtime_evidence_without_st
         .build_runtime_mcp_operator(mcp_client.clone())
         .await?;
 
-    let evidence = service.diagnostics()
+    let evidence = service
+        .diagnostics()
         .check_mcp_server_for_operator("runtime_docs")
         .await?;
 

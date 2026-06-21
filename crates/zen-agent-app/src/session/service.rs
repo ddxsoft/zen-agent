@@ -117,10 +117,7 @@ impl SessionEventWatchRunner {
         Self { reader }
     }
 
-    pub async fn get_session(
-        &self,
-        session_id: String,
-    ) -> Result<Option<SessionRuntimeSnapshot>> {
+    pub async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {
         self.reader.get_session(session_id).await
     }
 

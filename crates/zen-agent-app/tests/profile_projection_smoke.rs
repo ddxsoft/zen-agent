@@ -7,7 +7,8 @@ async fn first_matching_experience_creates_candidate_profile_fact() -> Result<()
         .await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "please produce a concise implementation plan".to_owned(),
@@ -30,20 +31,23 @@ async fn second_matching_experience_promotes_profile_fact_to_active() -> Result<
         .await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "please produce a concise implementation plan".to_owned(),
         )
         .await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "another concise implementation plan please".to_owned(),
         )
         .await?;
 
-    let facts = service.learning()
+    let facts = service
+        .learning()
         .list_profile_facts(Some("ACTIVE".to_owned()), 16)
         .await?;
     let fact = facts
@@ -65,7 +69,8 @@ async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember
         .build_app()
         .await?;
     let started = service.session().start_session().await?;
-    let submitted = service.session()
+    let submitted = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "approval:deploy prod".to_owned(),
@@ -73,7 +78,8 @@ async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember
         .await?;
     let approval_id = submitted.approval_request_id.expect("approval id");
 
-    service.task()
+    service
+        .task()
         .respond_approval(approval_id, "deny".to_owned(), "too risky".to_owned())
         .await?;
 
@@ -92,30 +98,35 @@ async fn disabled_profile_fact_stays_excluded_after_another_matching_experience(
         .await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "please produce a concise implementation plan".to_owned(),
         )
         .await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "another concise implementation plan please".to_owned(),
         )
         .await?;
 
-    let fact = service.learning()
+    let fact = service
+        .learning()
         .list_profile_facts(Some("ACTIVE".to_owned()), 16)
         .await?
         .into_iter()
         .find(|fact| fact.profile_key == "preference.output.concise_plans")
         .expect("active fact");
     service
-        .learning().disable_profile_fact(fact.profile_fact_id, "operator disabled".to_owned())
+        .learning()
+        .disable_profile_fact(fact.profile_fact_id, "operator disabled".to_owned())
         .await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "yet another concise implementation plan please".to_owned(),
@@ -136,13 +147,17 @@ async fn profile_store_recall_failure_degrades_context_but_completes_turn() -> R
         .await?;
     let started = service.session().start_session().await?;
 
-    let reply = service.session()
+    let reply = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "hello degraded profile".to_owned(),
         )
         .await?;
-    let diagnostics = service.session().inspect_session(started.session_id, 0, 16).await?;
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 16)
+        .await?;
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
     assert_eq!(
@@ -159,19 +174,22 @@ async fn approved_profile_learning_intent_routes_to_profile_fact() -> Result<()>
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id,
             "remember that I prefer concise implementation plans".to_owned(),
         )
         .await?;
-    let intent = service.learning()
+    let intent = service
+        .learning()
         .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
         .await?
         .into_iter()
         .find(|intent| intent.kind == "PROFILE_FACT_UPDATE")
         .expect("profile intent");
-    let approved = service.learning()
+    let approved = service
+        .learning()
         .review_learning_intent(
             intent.learning_intent_id,
             "APPROVED".to_owned(),
@@ -181,7 +199,8 @@ async fn approved_profile_learning_intent_routes_to_profile_fact() -> Result<()>
         .await?
         .expect("approved");
 
-    let routed = service.learning()
+    let routed = service
+        .learning()
         .route_learning_intent(
             approved.learning_intent_id,
             "operator".to_owned(),

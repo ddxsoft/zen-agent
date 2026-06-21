@@ -197,8 +197,10 @@ impl TaskEventWatchRunner {
 
 #[async_trait]
 pub(crate) trait BackgroundSchedulerPort: Send + Sync {
-    async fn run_due_background_jobs_once(&self, now: OffsetDateTime)
-        -> Result<SchedulerTickResult>;
+    async fn run_due_background_jobs_once(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<SchedulerTickResult>;
 }
 
 #[async_trait]
@@ -533,7 +535,6 @@ where
             .await
     }
 
-
     pub async fn list_task_graph_diagnostics(
         &self,
         limit: usize,
@@ -581,7 +582,6 @@ where
             .record_static_task_graph_edge_for_test(parent_task_id, child_task_id, operator_reason)
             .await
     }
-
 
     pub async fn cancel_child_task_for_test(
         &self,
@@ -647,7 +647,6 @@ where
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
         self.cancel_task_graph_for_test(root_task_id, note).await
     }
-
 
     pub async fn reject_delegated_task_plan_for_test(
         &self,

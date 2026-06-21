@@ -165,12 +165,7 @@ impl<'a> ChannelAppService<'a> {
         skill_names: Vec<String>,
     ) -> Result<GatewaySubmitPromptResult> {
         self.runtime
-            .submit_gateway_prompt(
-                gateway_name,
-                external_thread_id,
-                prompt_text,
-                skill_names,
-            )
+            .submit_gateway_prompt(gateway_name, external_thread_id, prompt_text, skill_names)
             .await
     }
 

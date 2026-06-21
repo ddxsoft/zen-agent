@@ -6,11 +6,11 @@ mod mcp;
 mod runtime_test_builder;
 
 pub use context::RuntimeTestContext;
+pub use ecosystem::{build_skill_package_catalog_service_for_test, SkillPackageCatalogService};
 pub use fault_stores::{
     FaultInjectingAutonomyStore, FaultInjectingMemoryStore, FaultInjectingProfileFactStore,
     ProjectionReadSpyRuntimeEventStore,
 };
-pub use ecosystem::{build_skill_package_catalog_service_for_test, SkillPackageCatalogService};
 pub use fixtures::{
     AutonomyAuditWriteFailingTestAppService, MemoryAwareRecordingApp,
     ProfileRecallFailingTestAppService, ProjectionReadTestAppService, RecallFailingTestAppService,

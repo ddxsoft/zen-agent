@@ -14,7 +14,9 @@ async fn tool_prompt_persists_policy_gated_approval_before_tool_activity() -> Re
         .await?;
 
     let started = service.session().start_session().await?;
-    let reply = service.session().submit_prompt(
+    let reply = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "tool:legacy.echo hello world".to_owned(),
         )
@@ -43,7 +45,9 @@ async fn retired_echo_alias_returns_migration_error() -> Result<()> {
         .await?;
     let started = service.session().start_session().await?;
 
-    let err = service.session().submit_prompt(
+    let err = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "tool:echo hello world".to_owned(),
         )
@@ -62,12 +66,16 @@ async fn approval_prompt_persists_pending_request_and_waits_for_response() -> Re
         .await?;
 
     let started = service.session().start_session().await?;
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "approval:deploy prod".to_owned(),
         )
         .await?;
-    let session = service.session().get_session(started.session_id.clone())
+    let session = service
+        .session()
+        .get_session(started.session_id.clone())
         .await?
         .expect("session should exist");
     let task = service
@@ -105,7 +113,9 @@ async fn cancel_task_turns_waiting_approval_task_into_canceled() -> Result<()> {
         .await?;
 
     let started = service.session().start_session().await?;
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "approval:deploy prod".to_owned(),
         )
@@ -133,7 +143,9 @@ async fn denied_approval_records_assistant_visible_outcome() -> Result<()> {
         .await?;
     let started = service.session().start_session().await?;
 
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "approval:deploy prod".to_owned(),
         )
@@ -147,7 +159,10 @@ async fn denied_approval_records_assistant_visible_outcome() -> Result<()> {
             "not safe".to_owned(),
         )
         .await?;
-    let transcript = service.session().get_session_transcript(started.session_id).await?;
+    let transcript = service
+        .session()
+        .get_session_transcript(started.session_id)
+        .await?;
 
     assert_eq!(denied.approval_state, "DENIED");
     assert_eq!(denied.task_lifecycle_state, "CANCELED");
@@ -167,7 +182,9 @@ async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome()
         .await?;
     let started = service.session().start_session().await?;
 
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.write {\"path\":\"note.txt\",\"content\":\"blocked\"}".to_owned(),
         )
@@ -181,9 +198,14 @@ async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome()
             "not safe".to_owned(),
         )
         .await?;
-    let events = service.session().list_runtime_events_after(started.session_id.clone(), 0)
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
-    let transcript = service.session().get_session_transcript(started.session_id).await?;
+    let transcript = service
+        .session()
+        .get_session_transcript(started.session_id)
+        .await?;
 
     assert_eq!(denied.approval_state, "DENIED");
     assert_eq!(denied.task_lifecycle_state, "CANCELED");
@@ -223,7 +245,9 @@ async fn native_shell_approval_contains_safety_context() -> Result<()> {
         .build_app()
         .await?;
     let started = service.session().start_session().await?;
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "tool:native.shell.run {\"command\":\"cargo test -q\"}".to_owned(),
         )
@@ -255,14 +279,18 @@ async fn policy_rejected_tool_records_non_executed_outcome_contract() -> Result<
     let started = service.session().start_session().await?;
     let prompt = "tool:unknown.tool {\"value\":\"hello\"}".to_owned();
 
-    let err = service.session().submit_prompt(started.session_id.clone(), prompt)
+    let err = service
+        .session()
+        .submit_prompt(started.session_id.clone(), prompt)
         .await
         .expect_err("unknown tool should be policy rejected");
     assert!(err
         .to_string()
         .contains("policy rejected tool: unknown.tool"));
 
-    let events = service.session().list_runtime_events_after(started.session_id, 0)
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
         .await?;
     let rejected = events
         .iter()
@@ -292,7 +320,9 @@ async fn executor_failed_tool_records_failed_outcome_contract() -> Result<()> {
         .await?;
     let started = service.session().start_session().await?;
 
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.write {\"path\":\"missing/note.txt\",\"content\":\"blocked\"}"
                 .to_owned(),
@@ -309,7 +339,9 @@ async fn executor_failed_tool_records_failed_outcome_contract() -> Result<()> {
         .expect_err("write without create_dirs should fail");
     assert!(err.to_string().contains("parent directory does not exist"));
 
-    let events = service.session().list_runtime_events_after(started.session_id, 0)
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
         .await?;
     let failed = events
         .iter()
@@ -343,12 +375,16 @@ async fn approved_shell_timeout_records_tool_failed_contract() -> Result<()> {
         "sleep 10"
     };
 
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             format!("tool:native.shell.run {{\"command\":\"{command}\"}}"),
         )
         .await?;
-    let err = service.task().respond_approval(
+    let err = service
+        .task()
+        .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),
             "ok".to_owned(),
@@ -357,7 +393,9 @@ async fn approved_shell_timeout_records_tool_failed_contract() -> Result<()> {
         .expect_err("shell timeout should fail");
     assert!(err.to_string().contains("timed out") || err.to_string().contains("elapsed"));
 
-    let events = service.session().list_runtime_events_after(started.session_id, 0)
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
         .await?;
     let completed = events
         .iter()
@@ -385,18 +423,25 @@ async fn denied_model_requested_tool_does_not_continue_as_executed_result() -> R
         .await?;
     let started = service.session().start_session().await?;
 
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "please request approval to echo hello".to_owned(),
         )
         .await?;
-    let denied = service.task().respond_approval(
+    let denied = service
+        .task()
+        .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "deny".to_owned(),
             "operator denied".to_owned(),
         )
         .await?;
-    let transcript = service.session().get_session_transcript(started.session_id).await?;
+    let transcript = service
+        .session()
+        .get_session_transcript(started.session_id)
+        .await?;
 
     assert_eq!(denied.task_lifecycle_state, "CANCELED");
     assert!(transcript.items.iter().any(|item| {
@@ -423,21 +468,29 @@ async fn model_requested_tool_approval_can_resume_to_final_answer() -> Result<()
         .await?;
     let started = service.session().start_session().await?;
 
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "please request approval to echo hello".to_owned(),
         )
         .await?;
 
-    let approved = service.task().respond_approval(
+    let approved = service
+        .task()
+        .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),
             "ok".to_owned(),
         )
         .await?;
-    let events = service.session().list_runtime_events_after(started.session_id.clone(), 0)
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
-    let transcript = service.session().get_session_transcript(started.session_id.clone())
+    let transcript = service
+        .session()
+        .get_session_transcript(started.session_id.clone())
         .await?;
 
     assert_eq!(approved.task_lifecycle_state, "COMPLETED");
@@ -464,20 +517,26 @@ async fn native_fs_write_requires_approval_then_writes_file() -> Result<()> {
         .await?;
     let started = service.session().start_session().await?;
 
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.write {\"path\":\"note.txt\",\"content\":\"updated\"}".to_owned(),
         )
         .await?;
 
     assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
-    let approved = service.task().respond_approval(
+    let approved = service
+        .task()
+        .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),
             "ok".to_owned(),
         )
         .await?;
-    let tool_calls = service.task().list_task_tool_calls(approved.task_id.clone())
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(approved.task_id.clone())
         .await?;
 
     assert_eq!(approved.task_lifecycle_state, "COMPLETED");
@@ -527,13 +586,17 @@ async fn native_fs_edit_approval_contains_diff_and_rollback_safety_context() -> 
     assert!(!safety.pattern_key.contains("alpha"));
     assert!(!safety.pattern_key.contains("beta"));
 
-    let approved = service.task().respond_approval(
+    let approved = service
+        .task()
+        .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),
             "ok".to_owned(),
         )
         .await?;
-    let tool_calls = service.task().list_task_tool_calls(approved.task_id.clone())
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(approved.task_id.clone())
         .await?;
     let output: serde_json::Value =
         serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap())?;
@@ -626,13 +689,17 @@ async fn native_fs_patch_approval_contains_patch_digest_and_rollback_context() -
     assert!(!safety.pattern_key.contains("alpha"));
     assert!(!safety.pattern_key.contains("beta"));
 
-    let approved = service.task().respond_approval(
+    let approved = service
+        .task()
+        .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),
             "ok".to_owned(),
         )
         .await?;
-    let tool_calls = service.task().list_task_tool_calls(approved.task_id.clone())
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(approved.task_id.clone())
         .await?;
     let output: serde_json::Value =
         serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap())?;
@@ -694,20 +761,26 @@ async fn native_shell_run_requires_approval_then_returns_structured_output() -> 
         "pwd"
     };
 
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             format!("tool:native.shell.run {{\"command\":\"{command}\"}}"),
         )
         .await?;
 
     assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
-    let approved = service.task().respond_approval(
+    let approved = service
+        .task()
+        .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),
             "ok".to_owned(),
         )
         .await?;
-    let tool_calls = service.task().list_task_tool_calls(approved.task_id.clone())
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(approved.task_id.clone())
         .await?;
     let output: serde_json::Value =
         serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap())?;
@@ -727,20 +800,26 @@ async fn approval_events_share_runtime_cursor_with_task_and_tool_events() -> Res
         .await?;
     let started = service.session().start_session().await?;
 
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "approval:deploy prod".to_owned(),
         )
         .await?;
 
-    service.task().respond_approval(
+    service
+        .task()
+        .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),
             "ok".to_owned(),
         )
         .await?;
 
-    let events = service.session().list_runtime_events_after(started.session_id, 1)
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 1)
         .await?;
     let event_types: Vec<_> = events
         .iter()
@@ -768,10 +847,14 @@ async fn remembered_approval_reuses_exact_pattern_without_prompting() -> Result<
     let started = service.session().start_session().await?;
     let prompt = "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned();
 
-    let waiting = service.session().submit_prompt(started.session_id.clone(), prompt.clone())
+    let waiting = service
+        .session()
+        .submit_prompt(started.session_id.clone(), prompt.clone())
         .await?;
     let approval_id = waiting.approval_request_id.expect("approval id");
-    let approved = service.task().respond_approval_with_options(
+    let approved = service
+        .task()
+        .respond_approval_with_options(
             approval_id,
             "approve".to_owned(),
             "remember this exact shell command".to_owned(),
@@ -782,7 +865,10 @@ async fn remembered_approval_reuses_exact_pattern_without_prompting() -> Result<
         .await?;
     assert_eq!(approved.approval_state, "APPROVED");
 
-    let reused = service.session().submit_prompt(started.session_id, prompt).await?;
+    let reused = service
+        .session()
+        .submit_prompt(started.session_id, prompt)
+        .await?;
     assert_eq!(reused.approval_request_state.as_deref(), None);
     assert_eq!(reused.task_lifecycle_state, "COMPLETED");
     Ok(())
@@ -798,20 +884,28 @@ async fn remembered_approval_collision_falls_back_to_manual_approval() -> Result
     let pattern_key =
         "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:echo hello|path:"
             .to_owned();
-    service.task().remember_approval_decision_for_test(pattern_key.clone(), "approved-1".to_owned())
+    service
+        .task()
+        .remember_approval_decision_for_test(pattern_key.clone(), "approved-1".to_owned())
         .await?;
-    service.task().remember_approval_decision_for_test(pattern_key, "approved-2".to_owned())
+    service
+        .task()
+        .remember_approval_decision_for_test(pattern_key, "approved-2".to_owned())
         .await?;
 
     let started = service.session().start_session().await?;
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id,
             "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned(),
         )
         .await?;
 
     assert_eq!(waiting.approval_request_state.as_deref(), Some("PENDING"));
-    let events = service.session().list_runtime_events_after(waiting.session_id, 0)
+    let events = service
+        .session()
+        .list_runtime_events_after(waiting.session_id, 0)
         .await?;
     assert!(events.iter().any(|event| {
         event.event_kind == "ApprovalRememberedDecisionRejected"
@@ -827,24 +921,34 @@ async fn accepted_skill_candidate_does_not_create_remembered_approval_or_bypass_
         .build_app()
         .await?;
     let started = service.session().start_session().await?;
-    service.session().submit_prompt(
+    service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "Create a concise implementation plan for cargo test validation".to_owned(),
         )
         .await?;
-    service.session().submit_prompt(
+    service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "Create a concise implementation plan for workspace validation".to_owned(),
         )
         .await?;
 
-    let mut candidates = service.learning().list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
+    let mut candidates = service
+        .learning()
+        .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
         .await?;
     let candidate = candidates.remove(0);
-    service.learning().accept_skill_candidate(candidate.skill_candidate_id, "candidate only".to_owned())
+    service
+        .learning()
+        .accept_skill_candidate(candidate.skill_candidate_id, "candidate only".to_owned())
         .await?;
 
-    let write_result = service.session().submit_prompt(
+    let write_result = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "tool:native.fs.write {\"path\":\"m3-candidate-safety.txt\",\"content\":\"blocked\"}"
                 .to_owned(),
@@ -866,12 +970,16 @@ async fn active_risk_profile_fact_does_not_auto_approve_later_high_risk_request(
     let started = service.session().start_session().await?;
 
     for _ in 0..2 {
-        let waiting = service.session().submit_prompt(
+        let waiting = service
+            .session()
+            .submit_prompt(
                 started.session_id.clone(),
                 "approval:deploy prod".to_owned(),
             )
             .await?;
-        service.task().respond_approval(
+        service
+            .task()
+            .respond_approval(
                 waiting.approval_request_id.expect("approval id"),
                 "deny".to_owned(),
                 "too risky".to_owned(),
@@ -879,20 +987,27 @@ async fn active_risk_profile_fact_does_not_auto_approve_later_high_risk_request(
             .await?;
     }
 
-    let facts = service.learning().list_profile_facts(Some("ACTIVE".to_owned()), 16)
+    let facts = service
+        .learning()
+        .list_profile_facts(Some("ACTIVE".to_owned()), 16)
         .await?;
     assert!(facts
         .iter()
         .any(|fact| { fact.kind == "RISK" && fact.profile_key == "risk.approval.denied_actions" }));
 
-    let waiting = service.session().submit_prompt(
+    let waiting = service
+        .session()
+        .submit_prompt(
             started.session_id.clone(),
             "approval:deploy prod".to_owned(),
         )
         .await?;
 
     assert_eq!(waiting.approval_request_state.as_deref(), Some("PENDING"));
-    let transcript = service.session().get_session_transcript(started.session_id).await?;
+    let transcript = service
+        .session()
+        .get_session_transcript(started.session_id)
+        .await?;
     assert!(!transcript
         .items
         .iter()
@@ -910,7 +1025,8 @@ async fn active_skill_version_does_not_create_remembered_approval_or_bypass_poli
     seed_and_activate_lifecycle_skill_for_test(&app, &session.session_id).await?;
 
     let result = app
-        .session().submit_prompt(
+        .session()
+        .submit_prompt(
             session.session_id.clone(),
             "tool:native.fs.write {\"path\":\"m4-lifecycle-safety.txt\",\"content\":\"blocked\"}"
                 .to_owned(),
@@ -926,40 +1042,46 @@ async fn seed_and_activate_lifecycle_skill_for_test(
     app: &zen_agent_app::ZenAgentApp,
     session_id: &str,
 ) -> Result<zen_agent_app::SkillRegistryEntrySnapshot> {
-    app.session().submit_prompt(
-        session_id.to_owned(),
-        "Create a concise implementation plan for cargo test validation".to_owned(),
-    )
-    .await?;
-    app.session().submit_prompt(
-        session_id.to_owned(),
-        "Create a concise implementation plan for workspace validation".to_owned(),
-    )
-    .await?;
+    app.session()
+        .submit_prompt(
+            session_id.to_owned(),
+            "Create a concise implementation plan for cargo test validation".to_owned(),
+        )
+        .await?;
+    app.session()
+        .submit_prompt(
+            session_id.to_owned(),
+            "Create a concise implementation plan for workspace validation".to_owned(),
+        )
+        .await?;
 
     let mut candidates = app
-        .learning().list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
+        .learning()
+        .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
         .await?;
     let accepted = app
-        .learning().accept_skill_candidate(
+        .learning()
+        .accept_skill_candidate(
             candidates.remove(0).skill_candidate_id,
             "accepted for lifecycle import".to_owned(),
         )
         .await?
         .expect("accepted");
     let imported = app
-        .learning().import_skill_candidate(
+        .learning()
+        .import_skill_candidate(
             accepted.skill_candidate_id,
             "import accepted candidate".to_owned(),
         )
         .await?
         .expect("imported");
-    app.learning().activate_skill_version(
-        imported.skill_registry_entry_id.clone(),
-        imported.versions[0].skill_version_id.clone(),
-    )
-    .await?
-    .expect("activated");
+    app.learning()
+        .activate_skill_version(
+            imported.skill_registry_entry_id.clone(),
+            imported.versions[0].skill_version_id.clone(),
+        )
+        .await?
+        .expect("activated");
     Ok(imported)
 }
 
@@ -977,9 +1099,10 @@ async fn scoped_auto_scheduled_tool_execution_requires_tool_scope_and_audit_writ
         .build()
         .await?;
     let service = &context.app;
-    let (goal_id, trigger_id) =
-        create_scoped_tool_schedule(&context, "native.echo", &[]).await?;
-    service.autonomy().grant_delegation_scope(GrantDelegationScopeRequest {
+    let (goal_id, trigger_id) = create_scoped_tool_schedule(&context, "native.echo", &[]).await?;
+    service
+        .autonomy()
+        .grant_delegation_scope(GrantDelegationScopeRequest {
             workspace_id: "default".to_owned(),
             goal_id: goal_id.clone(),
             autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
@@ -992,10 +1115,14 @@ async fn scoped_auto_scheduled_tool_execution_requires_tool_scope_and_audit_writ
         })
         .await?;
     let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
-    service.stewardship().evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+    service
+        .stewardship()
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
 
-    let tick = service.stewardship().execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+    let tick = service
+        .stewardship()
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),
             limit: 10,
@@ -1027,7 +1154,9 @@ async fn scheduled_tool_execution_policy_requires_approval_creates_approval_requ
     let service = &context.app;
     let (goal_id, trigger_id) =
         create_scoped_tool_schedule(&context, "native.fs.write", &[]).await?;
-    service.autonomy().grant_delegation_scope(GrantDelegationScopeRequest {
+    service
+        .autonomy()
+        .grant_delegation_scope(GrantDelegationScopeRequest {
             workspace_id: "default".to_owned(),
             goal_id: goal_id.clone(),
             autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
@@ -1040,10 +1169,14 @@ async fn scheduled_tool_execution_policy_requires_approval_creates_approval_requ
         })
         .await?;
     let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
-    service.stewardship().evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+    service
+        .stewardship()
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
 
-    let tick = service.stewardship().execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+    let tick = service
+        .stewardship()
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),
             limit: 10,
@@ -1072,9 +1205,10 @@ async fn scheduled_tool_execution_denied_by_policy_is_blocked() -> Result<()> {
         .build()
         .await?;
     let service = &context.app;
-    let (goal_id, trigger_id) =
-        create_scoped_tool_schedule(&context, "unknown.tool", &[]).await?;
-    service.autonomy().grant_delegation_scope(GrantDelegationScopeRequest {
+    let (goal_id, trigger_id) = create_scoped_tool_schedule(&context, "unknown.tool", &[]).await?;
+    service
+        .autonomy()
+        .grant_delegation_scope(GrantDelegationScopeRequest {
             workspace_id: "default".to_owned(),
             goal_id: goal_id.clone(),
             autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
@@ -1087,10 +1221,14 @@ async fn scheduled_tool_execution_denied_by_policy_is_blocked() -> Result<()> {
         })
         .await?;
     let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
-    service.stewardship().evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+    service
+        .stewardship()
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
 
-    let tick = service.stewardship().execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+    let tick = service
+        .stewardship()
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),
             limit: 10,
@@ -1117,9 +1255,13 @@ async fn create_scoped_tool_schedule(
     extra_allowed_tools: &[String],
 ) -> Result<(String, String)> {
     let service = &context.app;
-    service.autonomy().set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
+    service
+        .autonomy()
+        .set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
         .await?;
-    let goal = service.stewardship().create_stewardship_goal(CreateStewardshipGoalRequest {
+    let goal = service
+        .stewardship()
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Scheduled tool audit".to_owned(),
             success_criteria: "tool execution is bounded".to_owned(),
             stewardship_scope: "scheduled tool".to_owned(),
@@ -1127,7 +1269,9 @@ async fn create_scoped_tool_schedule(
         .await?;
     let mut allowed_tools = vec![tool_name.to_owned()];
     allowed_tools.extend(extra_allowed_tools.iter().cloned());
-    let intent = service.stewardship().create_schedule_intent(CreateScheduleIntentRequest {
+    let intent = service
+        .stewardship()
+        .create_schedule_intent(CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
             natural_language: "daily at 09:00 UTC scheduled tool audit".to_owned(),
@@ -1136,10 +1280,14 @@ async fn create_scoped_tool_schedule(
             required_autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
         })
         .await?;
-    service.stewardship().approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+    service
+        .stewardship()
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
         .await?
         .expect("approved");
-    let activated = service.stewardship().activate_schedule_intent(ActivateScheduleIntentRequest {
+    let activated = service
+        .stewardship()
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
             schedule_intent_id: intent.schedule_intent_id,
             operator_note: "activate recurring trigger".to_owned(),
         })

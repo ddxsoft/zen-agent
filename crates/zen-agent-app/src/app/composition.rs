@@ -3880,6 +3880,15 @@ impl RuntimeArchitecture {
         let memory_recall_note = prompt_context_sources.memory_recall_note;
         let memory_recall_summary = prompt_context_sources.memory_recall_summary;
         let memory_recall_citations = prompt_context_sources.memory_recall_citations;
+        let memory_recall_adapter_path = prompt_context_sources.memory_recall_adapter_path;
+        let memory_recall_candidate_count = prompt_context_sources.memory_recall_candidate_count;
+        let memory_recall_scored_count = prompt_context_sources.memory_recall_scored_count;
+        let memory_recall_post_min_score_count = prompt_context_sources.memory_recall_post_min_score_count;
+        let memory_recall_selected_count = prompt_context_sources.memory_recall_selected_count;
+        let memory_recall_zero_match_bucket = prompt_context_sources.memory_recall_zero_match_bucket;
+        let memory_recall_degraded_reason = prompt_context_sources.memory_recall_degraded_reason;
+        let memory_recall_top_result_breakdown =
+            prompt_context_sources.memory_recall_top_result_breakdown;
         let profile_facts = prompt_context_sources.profile_facts;
         let skill_blocks = if skill_blocks.is_empty() {
             prompt_context_sources.skill_blocks
@@ -3922,6 +3931,14 @@ impl RuntimeArchitecture {
                 memory_recall_note,
                 memory_recall_summary,
                 memory_recall_citations,
+                memory_recall_adapter_path,
+                memory_recall_candidate_count,
+                memory_recall_scored_count,
+                memory_recall_post_min_score_count,
+                memory_recall_selected_count,
+                memory_recall_zero_match_bucket,
+                memory_recall_degraded_reason,
+                memory_recall_top_result_breakdown,
                 profile_facts,
                 profile_context_state,
                 profile_context_note,

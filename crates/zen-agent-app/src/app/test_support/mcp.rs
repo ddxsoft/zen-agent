@@ -76,7 +76,7 @@ pub async fn build_http_mcp_operator_service_for_test(
                 startup_policy: "manual".to_owned(),
                 allowed_tool_name_prefixes: vec!["mcp.docs_http.".to_owned()],
                 allowed_resource_uri_prefixes: vec![
-                    "https://mcp.example.test/resources/".to_owned(),
+                    "https://mcp.example.test/resources/".to_owned()
                 ],
                 read_only: true,
                 trust_state: None,

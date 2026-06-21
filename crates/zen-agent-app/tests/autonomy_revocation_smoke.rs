@@ -10,14 +10,16 @@ async fn revoked_delegation_blocks_new_autonomous_follow_up_action() -> anyhow::
         .build_app()
         .await?;
     let session = service.session().start_session().await?;
-    let goal = service.stewardship()
+    let goal = service
+        .stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Track reply".to_owned(),
             success_criteria: "Prepare a draft.".to_owned(),
             stewardship_scope: "Draft only.".to_owned(),
         })
         .await?;
-    let follow_up = service.stewardship()
+    let follow_up = service
+        .stewardship()
         .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id.clone(),
@@ -25,10 +27,12 @@ async fn revoked_delegation_blocks_new_autonomous_follow_up_action() -> anyhow::
         })
         .await?;
 
-    service.autonomy()
+    service
+        .autonomy()
         .set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
         .await?;
-    let scope = service.autonomy()
+    let scope = service
+        .autonomy()
         .grant_delegation_scope(GrantDelegationScopeRequest {
             workspace_id: "default".to_owned(),
             goal_id: goal.goal_id.clone(),
@@ -42,10 +46,12 @@ async fn revoked_delegation_blocks_new_autonomous_follow_up_action() -> anyhow::
         })
         .await?;
 
-    service.autonomy()
+    service
+        .autonomy()
         .revoke_delegation_scope(&scope.delegation_scope_id, "operator revoked".to_owned())
         .await?;
-    let decision = service.autonomy()
+    let decision = service
+        .autonomy()
         .decide_autonomy(AutonomyDecisionRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),

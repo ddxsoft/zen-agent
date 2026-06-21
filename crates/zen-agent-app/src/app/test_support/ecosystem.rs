@@ -1,5 +1,5 @@
-use std::path::PathBuf;
 use std::marker::PhantomData;
+use std::path::PathBuf;
 
 use anyhow::Result;
 use zen_agent_adapters::FilesystemSkillCatalog;

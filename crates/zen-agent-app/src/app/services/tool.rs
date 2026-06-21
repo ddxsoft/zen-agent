@@ -1095,6 +1095,14 @@ fn degraded_memory_recall_projection(reason: &str) -> MemoryOnDemandRecallProjec
         summary: None,
         citations: Vec::new(),
         rendered_chars: 0,
+        adapter_path: "unknown".to_owned(),
+        candidate_count: 0,
+        scored_count: 0,
+        post_min_score_count: 0,
+        selected_count: 0,
+        zero_match_bucket: None,
+        degraded_reason: Some(reason.to_owned()),
+        top_result_breakdown: None,
     }
 }
 

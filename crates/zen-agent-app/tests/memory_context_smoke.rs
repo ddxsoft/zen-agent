@@ -642,7 +642,7 @@ async fn memory_recall_diagnostics_explain_selected_memory_without_raw_content()
     assert!(summary.contains("scope=USER"));
     assert!(summary.contains("reason="));
     assert!(summary.contains("score="));
-    assert!(summary.contains("terms=concise"));
+    assert!(summary.contains("terms=concise"), "summary={summary}");
     assert!(!summary.contains("Prefer concise implementation plans"));
     assert!(!summary.contains("raw-token"));
     Ok(())

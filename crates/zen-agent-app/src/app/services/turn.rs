@@ -792,6 +792,16 @@ impl PromptContextDiagnosticsReader for TurnService {
             memory_recall_count,
             latest_memory_recall_summary,
             memory_recall_citations,
+            memory_recall_adapter_path: latest_context.as_ref().and_then(|payload| payload.memory_recall_adapter_path.clone()),
+            memory_recall_candidate_count: latest_context.as_ref().and_then(|payload| payload.memory_recall_candidate_count),
+            memory_recall_scored_count: latest_context.as_ref().and_then(|payload| payload.memory_recall_scored_count),
+            memory_recall_post_min_score_count: latest_context.as_ref().and_then(|payload| payload.memory_recall_post_min_score_count),
+            memory_recall_selected_count: latest_context.as_ref().and_then(|payload| payload.memory_recall_selected_count),
+            memory_recall_zero_match_bucket: latest_context.as_ref().and_then(|payload| payload.memory_recall_zero_match_bucket.clone()),
+            memory_recall_degraded_reason: latest_context.as_ref().and_then(|payload| payload.memory_recall_degraded_reason.clone()),
+            memory_recall_top_result_breakdown: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_top_result_breakdown.clone()),
             profile_context_state,
             profile_context_count,
             memory_write_state,

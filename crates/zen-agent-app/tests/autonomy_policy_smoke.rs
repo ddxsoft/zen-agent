@@ -13,7 +13,8 @@ async fn autonomy_policy_requires_scope_and_records_audit_for_actions() -> anyho
         .build_app()
         .await?;
     let session = service.session().start_session().await?;
-    let goal = service.stewardship()
+    let goal = service
+        .stewardship()
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Prepare reply".to_owned(),
             success_criteria: "Draft only before send.".to_owned(),
@@ -21,7 +22,8 @@ async fn autonomy_policy_requires_scope_and_records_audit_for_actions() -> anyho
         })
         .await?;
 
-    let blocked = service.autonomy()
+    let blocked = service
+        .autonomy()
         .decide_autonomy(AutonomyDecisionRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
@@ -34,10 +36,12 @@ async fn autonomy_policy_requires_scope_and_records_audit_for_actions() -> anyho
         .await?;
     assert_eq!(blocked.decision_kind, "BLOCKED");
 
-    service.autonomy()
+    service
+        .autonomy()
         .set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
         .await?;
-    let scope = service.autonomy()
+    let scope = service
+        .autonomy()
         .grant_delegation_scope(GrantDelegationScopeRequest {
             workspace_id: "default".to_owned(),
             goal_id: goal.goal_id.clone(),
@@ -52,7 +56,8 @@ async fn autonomy_policy_requires_scope_and_records_audit_for_actions() -> anyho
         .await?;
     assert_eq!(scope.state, "ACTIVE");
 
-    let allowed = service.autonomy()
+    let allowed = service
+        .autonomy()
         .decide_autonomy(AutonomyDecisionRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
@@ -65,7 +70,10 @@ async fn autonomy_policy_requires_scope_and_records_audit_for_actions() -> anyho
         .await?;
     assert_eq!(allowed.decision_kind, "ALLOWED");
 
-    let audit = service.autonomy().list_autonomy_audit_events("default", 20).await?;
+    let audit = service
+        .autonomy()
+        .list_autonomy_audit_events("default", 20)
+        .await?;
     assert!(audit
         .iter()
         .any(|event| event.event_kind == "DECISION_RECORDED"));
@@ -78,17 +86,20 @@ async fn schedule_intent_required_autonomy_above_workspace_level_needs_review() 
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
-    service.autonomy()
+    service
+        .autonomy()
         .set_workspace_autonomy_level("default", "OBSERVE_ONLY")
         .await?;
-    let goal = service.stewardship()
+    let goal = service
+        .stewardship()
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Autonomy schedule".to_owned(),
             success_criteria: "schedule needs review".to_owned(),
             stewardship_scope: "schedule".to_owned(),
         })
         .await?;
-    let intent = service.stewardship()
+    let intent = service
+        .stewardship()
         .create_schedule_intent(CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id),
@@ -110,7 +121,8 @@ async fn autonomy_audit_snapshots_preserve_workspace_evidence() -> anyhow::Resul
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
-    let goal = service.stewardship()
+    let goal = service
+        .stewardship()
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Audit ownership".to_owned(),
             success_criteria: "audit workspace is explicit".to_owned(),
@@ -118,7 +130,8 @@ async fn autonomy_audit_snapshots_preserve_workspace_evidence() -> anyhow::Resul
         })
         .await?;
 
-    service.autonomy()
+    service
+        .autonomy()
         .decide_autonomy(AutonomyDecisionRequest {
             workspace_id: "workspace-a".to_owned(),
             goal_id: Some(goal.goal_id),
@@ -130,7 +143,8 @@ async fn autonomy_audit_snapshots_preserve_workspace_evidence() -> anyhow::Resul
         })
         .await?;
 
-    let audit = service.autonomy()
+    let audit = service
+        .autonomy()
         .list_autonomy_audit_events("workspace-a", 20)
         .await?;
     assert!(audit.iter().any(|event| {
@@ -138,7 +152,8 @@ async fn autonomy_audit_snapshots_preserve_workspace_evidence() -> anyhow::Resul
             && event.evidence.contains("workspace=workspace-a")
             && event.evidence.contains("channel=email.default")
     }));
-    assert!(service.autonomy()
+    assert!(service
+        .autonomy()
         .list_autonomy_audit_events("default", 20)
         .await?
         .is_empty());
@@ -150,7 +165,8 @@ async fn autonomy_audit_write_failure_blocks_decision() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_autonomy_audit_write_failing()
         .await?;
-    let decision = service.autonomy()
+    let decision = service
+        .autonomy()
         .decide_autonomy(AutonomyDecisionRequest {
             workspace_id: "workspace-a".to_owned(),
             goal_id: None,
@@ -171,29 +187,34 @@ async fn scoped_auto_action_requires_draft_response_delegation() -> anyhow::Resu
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
-    service.autonomy()
+    service
+        .autonomy()
         .set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
         .await?;
     let session = service.session().start_session().await?;
-    let goal = service.stewardship()
+    let goal = service
+        .stewardship()
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Scoped draft".to_owned(),
             success_criteria: "delegation required".to_owned(),
             stewardship_scope: "draft".to_owned(),
         })
         .await?;
-    let follow_up = service.stewardship()
+    let follow_up = service
+        .stewardship()
         .create_follow_up(zen_agent_app::CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: session.session_id,
             action_summary: "draft only when delegated".to_owned(),
         })
         .await?;
-    service.stewardship()
+    service
+        .stewardship()
         .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
         .await?;
 
-    let blocked = service.stewardship()
+    let blocked = service
+        .stewardship()
         .draft_resume_follow_up(DraftFollowUpResumeRequest {
             follow_up_task_id: follow_up.follow_up_task_id.clone(),
             operator_reason: "needs delegation".to_owned(),
@@ -201,7 +222,8 @@ async fn scoped_auto_action_requires_draft_response_delegation() -> anyhow::Resu
         .await?;
     assert_eq!(blocked.status, "BLOCKED");
 
-    service.autonomy()
+    service
+        .autonomy()
         .grant_delegation_scope(GrantDelegationScopeRequest {
             workspace_id: "default".to_owned(),
             goal_id: goal.goal_id,
@@ -215,7 +237,8 @@ async fn scoped_auto_action_requires_draft_response_delegation() -> anyhow::Resu
         })
         .await?;
 
-    let allowed = service.stewardship()
+    let allowed = service
+        .stewardship()
         .draft_resume_follow_up(DraftFollowUpResumeRequest {
             follow_up_task_id: follow_up.follow_up_task_id,
             operator_reason: "delegated".to_owned(),
@@ -233,17 +256,20 @@ async fn ask_before_action_scheduled_automation_creates_approval_request() -> an
         .with_database_url(&db_url)
         .build_app()
         .await?;
-    service.autonomy()
+    service
+        .autonomy()
         .set_workspace_autonomy_level("default", "ASK_BEFORE_ACTION")
         .await?;
-    let goal = service.stewardship()
+    let goal = service
+        .stewardship()
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Scheduled approval".to_owned(),
             success_criteria: "operator approval is required".to_owned(),
             stewardship_scope: "ask before action".to_owned(),
         })
         .await?;
-    let intent = service.stewardship()
+    let intent = service
+        .stewardship()
         .create_schedule_intent(CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
@@ -253,22 +279,26 @@ async fn ask_before_action_scheduled_automation_creates_approval_request() -> an
             required_autonomy_level: "ASK_BEFORE_ACTION".to_owned(),
         })
         .await?;
-    service.stewardship()
+    service
+        .stewardship()
         .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
         .await?
         .expect("approved");
-    let activated = service.stewardship()
+    let activated = service
+        .stewardship()
         .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
             schedule_intent_id: intent.schedule_intent_id,
             operator_note: "activate recurring trigger".to_owned(),
         })
         .await?;
     let due = force_recurring_trigger_due(&db_url, &activated.watch_trigger_id).await?;
-    service.stewardship()
+    service
+        .stewardship()
         .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
 
-    let tick = service.stewardship()
+    let tick = service
+        .stewardship()
         .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),
@@ -292,7 +322,8 @@ async fn ask_before_action_scheduled_automation_creates_approval_request() -> an
         .approval_request_id
         .clone()
         .expect("approval request id");
-    let approval = service.task()
+    let approval = service
+        .task()
         .get_approval_request(approval_id)
         .await?
         .expect("approval");
@@ -318,14 +349,16 @@ async fn audit_write_failure_blocks_scheduled_autonomous_action() -> anyhow::Res
     setup_store
         .set_workspace_autonomy_level("default", AutonomyLevel::ScopedAutoAction)
         .await?;
-    let goal = service.stewardship()
+    let goal = service
+        .stewardship()
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Audit failure scheduled tool".to_owned(),
             success_criteria: "audit failure blocks autonomous action".to_owned(),
             stewardship_scope: "scheduled tool".to_owned(),
         })
         .await?;
-    let intent = service.stewardship()
+    let intent = service
+        .stewardship()
         .create_schedule_intent(CreateScheduleIntentRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id.clone()),
@@ -335,11 +368,13 @@ async fn audit_write_failure_blocks_scheduled_autonomous_action() -> anyhow::Res
             required_autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
         })
         .await?;
-    service.stewardship()
+    service
+        .stewardship()
         .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
         .await?
         .expect("approved");
-    let activated = service.stewardship()
+    let activated = service
+        .stewardship()
         .activate_schedule_intent(ActivateScheduleIntentRequest {
             schedule_intent_id: intent.schedule_intent_id,
             operator_note: "activate recurring trigger".to_owned(),
@@ -361,11 +396,13 @@ async fn audit_write_failure_blocks_scheduled_autonomous_action() -> anyhow::Res
         ))
         .await?;
     let due = force_recurring_trigger_due(&db_url, &activated.watch_trigger_id).await?;
-    service.stewardship()
+    service
+        .stewardship()
         .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
         .await?;
 
-    let tick = service.stewardship()
+    let tick = service
+        .stewardship()
         .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
             workspace_id: "default".to_owned(),
             now: due + Duration::minutes(2),

@@ -2,7 +2,9 @@ use anyhow::Result;
 
 #[tokio::test]
 async fn native_tool_executes_after_policy_budget_and_sandbox_checks() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
     let started = service.session().start_session().await?;
 
     let reply = service
@@ -12,7 +14,10 @@ async fn native_tool_executes_after_policy_budget_and_sandbox_checks() -> Result
             "tool:native.echo {\"text\":\"hello\"}".to_owned(),
         )
         .await?;
-    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
     let events = service
         .session()
         .list_runtime_events_after(started.session_id.clone(), 1)
@@ -94,7 +99,10 @@ async fn native_fs_read_executes_without_approval_and_persists_file_content() ->
             "tool:native.fs.read {\"path\":\"note.txt\"}".to_owned(),
         )
         .await?;
-    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
     assert_eq!(tool_calls.len(), 1);
@@ -142,7 +150,10 @@ async fn native_fs_read_workspace_boundary_failure_fails_task_without_successful
         .get_task(session.latest_task_id.expect("task id"))
         .await?
         .expect("task");
-    let tool_calls = service.task().list_task_tool_calls(task.task_id.clone()).await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(task.task_id.clone())
+        .await?;
 
     assert_eq!(task.lifecycle_state, "FAILED");
     assert!(tool_calls
@@ -153,7 +164,9 @@ async fn native_fs_read_workspace_boundary_failure_fails_task_without_successful
 
 #[tokio::test]
 async fn legacy_tool_requires_policy_approval_before_execution() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
     let started = service.session().start_session().await?;
 
     let submitted = service
@@ -225,7 +238,9 @@ async fn legacy_tool_requires_policy_approval_before_execution() -> Result<()> {
 
 #[tokio::test]
 async fn denied_policy_fails_before_tool_call_is_persisted() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
     let started = service.session().start_session().await?;
 
     let err = service
@@ -283,7 +298,9 @@ async fn budget_exhaustion_fails_before_tool_execution() -> Result<()> {
 
 #[tokio::test]
 async fn readiness_warns_for_execute_tool_approval_without_creating_approval() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
     let started = service.session().start_session().await?;
     let before_approvals = service.task().list_remembered_approvals().await?;
 

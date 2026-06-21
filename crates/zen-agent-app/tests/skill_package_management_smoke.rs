@@ -118,7 +118,8 @@ DISABLED_BODY_SHOULD_NOT_LOAD
             Some("operator test".to_owned()),
         )
         .await?;
-    let submitted = service.channel()
+    let submitted = service
+        .channel()
         .submit_gateway_prompt(
             "gateway.loopback".to_owned(),
             "thread-disabled".to_owned(),
@@ -131,7 +132,8 @@ DISABLED_BODY_SHOULD_NOT_LOAD
         .applied_skills
         .iter()
         .any(|skill| skill == "skill.disabled"));
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(submitted.session_id, 0)
         .await?;
     let skipped = events

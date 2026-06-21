@@ -23,7 +23,8 @@ async fn core_start_session_records_session_started_event() -> Result<()> {
         .await?;
 
     let started = service.session().start_session().await?;
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 
@@ -43,10 +44,12 @@ async fn core_plain_prompt_preserves_runtime_and_task_event_order() -> Result<()
         .await?;
     let started = service.session().start_session().await?;
 
-    let reply = service.session()
+    let reply = service
+        .session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
-    let runtime_events = service.session()
+    let runtime_events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     let task_events = service
@@ -96,10 +99,12 @@ async fn core_streaming_prompt_preserves_assistant_delta_and_usage_events() -> R
         .await?;
     let started = service.session().start_session().await?;
 
-    let reply = service.session()
+    let reply = service
+        .session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 
@@ -124,7 +129,8 @@ async fn core_direct_tool_prompt_executes_tool_and_records_task_context() -> Res
         .await?;
     let started = service.session().start_session().await?;
 
-    let reply = service.session()
+    let reply = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"hello\"}".to_owned(),
@@ -134,7 +140,8 @@ async fn core_direct_tool_prompt_executes_tool_and_records_task_context() -> Res
         .task()
         .list_task_tool_calls(reply.task_id.clone())
         .await?;
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 
@@ -158,13 +165,15 @@ async fn core_model_requested_tool_resumes_to_final_answer() -> Result<()> {
         .await?;
     let started = service.session().start_session().await?;
 
-    let reply = service.session()
+    let reply = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "please use a tool to echo hello".to_owned(),
         )
         .await?;
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     let event_types = events
@@ -193,7 +202,8 @@ async fn core_policy_approval_preserves_wait_and_resume_behavior() -> Result<()>
         .await?;
     let started = service.session().start_session().await?;
 
-    let waiting = service.session()
+    let waiting = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "please request approval to echo hello".to_owned(),
@@ -227,7 +237,8 @@ async fn core_background_prompt_preserves_registration_and_scheduler_completion(
         .await?;
     let started = service.session().start_session().await?;
 
-    let submitted = service.session()
+    let submitted = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "background:echo hello world".to_owned(),
@@ -263,16 +274,21 @@ async fn core_interrupt_resume_preserves_pending_approval() -> Result<()> {
         .await?;
     let started = service.session().start_session().await?;
 
-    let waiting = service.session()
+    let waiting = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "please request approval to echo hello".to_owned(),
         )
         .await?;
-    service.session()
+    service
+        .session()
         .interrupt_session(started.session_id.clone())
         .await?;
-    let resumed = service.session().resume_session(started.session_id.clone()).await?;
+    let resumed = service
+        .session()
+        .resume_session(started.session_id.clone())
+        .await?;
     let approval = service
         .task()
         .get_approval_request(
@@ -299,10 +315,12 @@ async fn core_prompt_too_long_reactive_retry_preserves_success_path() -> Result<
         .await?;
     let started = service.session().start_session().await?;
 
-    let reply = service.session()
+    let reply = service
+        .session()
         .submit_prompt(started.session_id.clone(), "hello retry".to_owned())
         .await?;
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 

@@ -2,8 +2,9 @@ use zen_agent_app::ExecutableSourceRollbackEvidenceRequest;
 
 #[tokio::test]
 async fn executable_source_lifecycle_inspects_plugin_source() -> anyhow::Result<()> {
-    let service =
-        zen_agent_app::RuntimeTestBuilder::sqlite().build_local_plugin_catalog().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_local_plugin_catalog()
+        .await?;
 
     let snapshot = service
         .extensions()
@@ -25,8 +26,9 @@ async fn executable_source_lifecycle_inspects_plugin_source() -> anyhow::Result<
 
 #[tokio::test]
 async fn executable_source_lifecycle_enable_disable_records_evidence() -> anyhow::Result<()> {
-    let service =
-        zen_agent_app::RuntimeTestBuilder::sqlite().build_local_plugin_catalog().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_local_plugin_catalog()
+        .await?;
 
     let disabled = service
         .extensions()
@@ -61,8 +63,9 @@ async fn executable_source_lifecycle_enable_disable_records_evidence() -> anyhow
 #[tokio::test]
 async fn executable_source_lifecycle_degrade_recover_and_rollback_are_evidenced(
 ) -> anyhow::Result<()> {
-    let service =
-        zen_agent_app::RuntimeTestBuilder::sqlite().build_local_plugin_catalog().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_local_plugin_catalog()
+        .await?;
 
     let degraded = service
         .extensions()

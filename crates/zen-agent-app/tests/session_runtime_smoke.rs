@@ -21,7 +21,10 @@ async fn get_session_returns_same_backend_state_created_by_start_session() -> Re
         .await?;
 
     let started = service.session().start_session().await?;
-    let fetched = service.session().get_session(started.session_id.clone()).await?;
+    let fetched = service
+        .session()
+        .get_session(started.session_id.clone())
+        .await?;
 
     assert_eq!(
         Some(started.session_id),
@@ -59,7 +62,8 @@ async fn readiness_dry_run_loads_existing_session_without_changing_lifecycle() -
         .await?;
     let started = service.session().start_session().await?;
 
-    let before = service.session()
+    let before = service
+        .session()
         .get_session(started.session_id.clone())
         .await?
         .expect("session before readiness");
@@ -71,7 +75,8 @@ async fn readiness_dry_run_loads_existing_session_without_changing_lifecycle() -
         })
         .await?;
 
-    let after = service.session()
+    let after = service
+        .session()
         .get_session(started.session_id.clone())
         .await?
         .expect("session after readiness");
@@ -132,24 +137,28 @@ async fn session_runtime_bounded_replay_clamps_limit_and_keeps_after_cursor_excl
         .await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "hello bounded replay".to_owned(),
         )
         .await?;
 
-    let first = service.session()
+    let first = service
+        .session()
         .list_runtime_events_after_bounded(started.session_id.clone(), 1, 1)
         .await?;
     assert_eq!(first.len(), 1);
     assert!(first[0].sequence_no > 1);
 
-    let latest = service.session()
+    let latest = service
+        .session()
         .get_session(started.session_id.clone())
         .await?
         .unwrap();
-    let empty = service.session()
+    let empty = service
+        .session()
         .list_runtime_events_after_bounded(
             started.session_id.clone(),
             latest.runtime_event_count as i64,
@@ -168,14 +177,16 @@ async fn session_runtime_streaming_filter_smoke_records_assistant_delta_events()
         .await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "hello streaming smoke".to_owned(),
         )
         .await?;
 
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
 
@@ -195,7 +206,8 @@ async fn compatibility_runtime_and_session_facade_observe_same_session_state() -
         .await?;
     let started = service.session().start_session().await?;
 
-    let runtime_view = service.session()
+    let runtime_view = service
+        .session()
         .get_session(started.session_id.clone())
         .await?
         .expect("runtime view");

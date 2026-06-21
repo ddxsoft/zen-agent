@@ -9,10 +9,12 @@ async fn list_tasks_returns_cross_session_snapshots_in_reverse_created_order() -
 
     let first = service.session().start_session().await?;
     let second = service.session().start_session().await?;
-    let older = service.session()
+    let older = service
+        .session()
         .submit_prompt(first.session_id.clone(), "hello from first".to_owned())
         .await?;
-    let newer = service.session()
+    let newer = service
+        .session()
         .submit_prompt(second.session_id.clone(), "approval:deploy prod".to_owned())
         .await?;
 
@@ -33,20 +35,24 @@ async fn cancel_task_cancels_pending_background_job_before_scheduler_tick() -> R
         .await?;
 
     let started = service.session().start_session().await?;
-    let submitted = service.session()
+    let submitted = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "background:echo do-not-run".to_owned(),
         )
         .await?;
 
-    let canceled = service.task()
+    let canceled = service
+        .task()
         .cancel_task(submitted.task_id.clone(), "operator canceled".to_owned())
         .await?;
-    let jobs = service.task()
+    let jobs = service
+        .task()
         .list_task_background_jobs(submitted.task_id.clone())
         .await?;
-    let ran = service.task()
+    let ran = service
+        .task()
         .run_due_background_jobs_once(OffsetDateTime::now_utc())
         .await?;
 
@@ -62,11 +68,13 @@ async fn list_task_events_after_returns_incremental_task_deltas() -> Result<()> 
         .build_app()
         .await?;
     let started = service.session().start_session().await?;
-    let submitted = service.session()
+    let submitted = service
+        .session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
 
-    let deltas = service.task()
+    let deltas = service
+        .task()
         .list_task_events_after(submitted.task_id.clone(), 1)
         .await?;
 

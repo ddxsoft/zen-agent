@@ -49,6 +49,14 @@ pub struct MemoryRecallToolDiagnosticsSnapshot {
     pub summary: Option<String>,
     pub rendered_chars: usize,
     pub diagnostics_degraded_reason: Option<String>,
+    pub adapter_path: String,
+    pub candidate_count: u32,
+    pub scored_count: u32,
+    pub post_min_score_count: u32,
+    pub selected_count: u32,
+    pub zero_match_bucket: Option<String>,
+    pub degraded_reason: Option<String>,
+    pub top_result_breakdown: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -131,6 +139,24 @@ pub(crate) fn render_memory_recall_summary(
     Some(sanitize_diagnostic_note(&summary))
 }
 
+pub(crate) fn render_memory_recall_score_breakdown(
+    result: Option<&MemoryRecallResult>,
+) -> Option<String> {
+    let breakdown = result?.score_breakdown.as_ref()?;
+    Some(format!(
+        "version={} title_exact={} title_partial={} content_term={} scope_boost={} importance_boost={} recency_boost={} fts_rank_component={} path={}",
+        breakdown.scoring_version,
+        breakdown.title_exact,
+        breakdown.title_partial,
+        breakdown.content_term,
+        breakdown.scope_boost,
+        breakdown.importance_boost,
+        breakdown.recency_boost,
+        breakdown.fts_rank_component.unwrap_or_default(),
+        breakdown.adapter_path.as_str(),
+    ))
+}
+
 pub(crate) fn memory_records_rendered_chars(results: &[MemoryRecallResult]) -> usize {
     results
         .iter()
@@ -164,6 +190,7 @@ mod tests {
             reason: MemoryRecallReason::ContentTermMatch,
             matched_terms: vec!["concise".to_owned()],
             degraded_reason: Some(MemoryRecallDegradedReason::KeywordFallback),
+            score_breakdown: None,
         }
     }
 

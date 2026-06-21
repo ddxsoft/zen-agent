@@ -7,11 +7,13 @@ async fn get_session_transcript_projects_runtime_events_into_ordered_messages() 
         .await?;
 
     let started = service.session().start_session().await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
 
-    let transcript = service.session()
+    let transcript = service
+        .session()
         .get_session_transcript(started.session_id.clone())
         .await?;
 
@@ -32,11 +34,13 @@ async fn list_runtime_events_after_only_returns_unseen_events() -> Result<()> {
         .await?;
 
     let started = service.session().start_session().await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
 
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
 
@@ -59,17 +63,20 @@ async fn transcript_projection_ignores_policy_budget_and_sandbox_events() -> Res
         .await?;
 
     let started = service.session().start_session().await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"hello\"}".to_owned(),
         )
         .await?;
 
-    let transcript = service.session()
+    let transcript = service
+        .session()
         .get_session_transcript(started.session_id.clone())
         .await?;
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
 
@@ -95,10 +102,12 @@ async fn transcript_projection_ignores_channel_prompt_evidence_events() -> Resul
         .build_app()
         .await?;
     service.channel().ensure_builtin_channel_seeds().await?;
-    service.channel()
+    service
+        .channel()
         .enable_channel_by_adapter_id("email.default")
         .await?;
-    service.channel()
+    service
+        .channel()
         .approve_channel_binding(zen_agent_app::ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "pilot@example.com".to_owned(),
@@ -110,7 +119,8 @@ async fn transcript_projection_ignores_channel_prompt_evidence_events() -> Resul
         })
         .await?;
 
-    let accepted = service.channel()
+    let accepted = service
+        .channel()
         .submit_channel_ingress(zen_agent_app::ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "transcript-m2-msg".to_owned(),
@@ -124,7 +134,10 @@ async fn transcript_projection_ignores_channel_prompt_evidence_events() -> Resul
         })
         .await?;
 
-    let transcript = service.session().get_session_transcript(accepted.session_id).await?;
+    let transcript = service
+        .session()
+        .get_session_transcript(accepted.session_id)
+        .await?;
     assert_eq!(transcript.items[0].role, "user");
     assert_eq!(transcript.items[0].text, "hello transcript");
     assert!(!transcript

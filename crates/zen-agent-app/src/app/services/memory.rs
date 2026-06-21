@@ -869,11 +869,19 @@ impl MemoryRecallToolRuntime for MemoryService {
                     summary: None,
                     citations: Vec::new(),
                     rendered_chars: 0,
+                    adapter_path: "unknown".to_owned(),
+                    candidate_count: 0,
+                    scored_count: 0,
+                    post_min_score_count: 0,
+                    selected_count: 0,
+                    zero_match_bucket: None,
+                    degraded_reason: Some("validation_failed".to_owned()),
+                    top_result_breakdown: None,
                 });
             }
         };
-        let results = match self.deps.memories.recall_memories_for_context(query).await {
-            Ok(results) => results,
+        let outcome = match self.deps.memories.recall_memories_for_context_with_diagnostics(query).await {
+            Ok(outcome) => outcome,
             Err(_) => {
                 return Ok(MemoryOnDemandRecallProjection {
                     state: "degraded".to_owned(),
@@ -881,11 +889,19 @@ impl MemoryRecallToolRuntime for MemoryService {
                     summary: None,
                     citations: Vec::new(),
                     rendered_chars: 0,
+                    adapter_path: "unknown".to_owned(),
+                    candidate_count: 0,
+                    scored_count: 0,
+                    post_min_score_count: 0,
+                    selected_count: 0,
+                    zero_match_bucket: None,
+                    degraded_reason: Some("store_unavailable".to_owned()),
+                    top_result_breakdown: None,
                 });
             }
         };
         Ok(project_on_demand_recall_results(
-            results,
+            outcome,
             input.limit,
             input.char_budget,
         ))
@@ -995,6 +1011,14 @@ impl MemoryDiagnosticsReader for MemoryService {
                     summary: projection.summary,
                     rendered_chars: projection.rendered_chars,
                     diagnostics_degraded_reason: None,
+                    adapter_path: projection.adapter_path,
+                    candidate_count: projection.candidate_count,
+                    scored_count: projection.scored_count,
+                    post_min_score_count: projection.post_min_score_count,
+                    selected_count: projection.selected_count,
+                    zero_match_bucket: projection.zero_match_bucket,
+                    degraded_reason: projection.degraded_reason,
+                    top_result_breakdown: projection.top_result_breakdown,
                 })
             });
 

@@ -18,10 +18,14 @@ async fn phase3_runtime_chain_recovers_task_visibility_after_reopen() -> Result<
             "approval:deploy prod".to_owned(),
         )
         .await?;
-    service.session()
+    service
+        .session()
         .interrupt_session(started.session_id.clone())
         .await?;
-    service.session().resume_session(started.session_id.clone()).await?;
+    service
+        .session()
+        .resume_session(started.session_id.clone())
+        .await?;
     service
         .task()
         .respond_approval(

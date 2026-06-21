@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
-    McpServerOperatorSnapshot,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, McpServerOperatorSnapshot,
 };
 
 use crate::{

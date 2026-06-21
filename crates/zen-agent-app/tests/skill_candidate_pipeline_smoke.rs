@@ -2,19 +2,23 @@ use anyhow::Result;
 
 #[tokio::test]
 async fn repeated_successful_experiences_create_needs_review_skill_candidate() -> Result<()> {
-    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
     let session = app.session().start_session().await?;
 
-    app.session().submit_prompt(
-        session.session_id.clone(),
-        "Create a concise implementation plan for cargo test validation".to_owned(),
-    )
-    .await?;
-    app.session().submit_prompt(
-        session.session_id.clone(),
-        "Create a concise implementation plan for workspace validation".to_owned(),
-    )
-    .await?;
+    app.session()
+        .submit_prompt(
+            session.session_id.clone(),
+            "Create a concise implementation plan for cargo test validation".to_owned(),
+        )
+        .await?;
+    app.session()
+        .submit_prompt(
+            session.session_id.clone(),
+            "Create a concise implementation plan for workspace validation".to_owned(),
+        )
+        .await?;
 
     let candidates = app
         .learning()
@@ -38,9 +42,12 @@ async fn repeated_successful_experiences_create_needs_review_skill_candidate() -
 
 #[tokio::test]
 async fn approval_denied_candidate_is_high_risk_and_review_only() -> Result<()> {
-    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_app().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
     let session = app.session().start_session().await?;
-    let result = app.session()
+    let result = app
+        .session()
         .submit_prompt(
             session.session_id.clone(),
             "approval:deploy prod".to_owned(),
@@ -65,13 +72,16 @@ async fn approval_denied_candidate_is_high_risk_and_review_only() -> Result<()> 
 
 #[tokio::test]
 async fn approved_skill_learning_intent_routes_to_review_needed_candidate() -> Result<()> {
-    let app = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let session = app.session().start_session().await?;
-    app.session().submit_prompt(
-        session.session_id,
-        "propose skill candidate learning intent".to_owned(),
-    )
-    .await?;
+    app.session()
+        .submit_prompt(
+            session.session_id,
+            "propose skill candidate learning intent".to_owned(),
+        )
+        .await?;
     let intent = app
         .learning()
         .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)

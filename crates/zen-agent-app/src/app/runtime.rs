@@ -3,8 +3,10 @@ use zen_agent_ports::ChatModelPort;
 
 use crate::{
     app::composition::{RuntimeArchitecture, TaskGraphRuntimeStore},
-    autonomy::service::AutonomyAppService, channel::service::ChannelAppService,
-    extensions::service::ExtensionsAppService, learning::service::LearningAppService,
+    autonomy::service::AutonomyAppService,
+    channel::service::ChannelAppService,
+    extensions::service::ExtensionsAppService,
+    learning::service::LearningAppService,
     memory::service::MemoryAppService,
     session::service::{SessionAppService, SessionEventWatchRunner},
     stewardship::service::StewardshipAppService,
@@ -122,7 +124,9 @@ impl ZenAgentApp {
         &self,
         request: crate::ReadMcpResourceRequest,
     ) -> anyhow::Result<crate::McpResourceReadSnapshot> {
-        self.architecture().read_mcp_resource_for_test(request).await
+        self.architecture()
+            .read_mcp_resource_for_test(request)
+            .await
     }
 
     pub async fn list_registered_tools(

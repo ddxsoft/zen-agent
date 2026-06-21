@@ -5,11 +5,13 @@ async fn channel_send_requires_approval_without_matching_delegation() -> anyhow:
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
-    service.autonomy()
+    service
+        .autonomy()
         .set_workspace_autonomy_level("default", "ASK_BEFORE_ACTION")
         .await?;
 
-    let decision = service.autonomy()
+    let decision = service
+        .autonomy()
         .decide_autonomy(AutonomyDecisionRequest {
             workspace_id: "default".to_owned(),
             goal_id: None,
@@ -31,17 +33,20 @@ async fn autonomous_tool_execution_preserves_policy_required_approval() -> anyho
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
-    let goal = service.stewardship()
+    let goal = service
+        .stewardship()
         .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
             title: "Prepare file update".to_owned(),
             success_criteria: "Do not write without approval.".to_owned(),
             stewardship_scope: "Safe local preparation.".to_owned(),
         })
         .await?;
-    service.autonomy()
+    service
+        .autonomy()
         .set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
         .await?;
-    service.autonomy()
+    service
+        .autonomy()
         .grant_delegation_scope(zen_agent_app::GrantDelegationScopeRequest {
             workspace_id: "default".to_owned(),
             goal_id: goal.goal_id.clone(),
@@ -55,7 +60,8 @@ async fn autonomous_tool_execution_preserves_policy_required_approval() -> anyho
         })
         .await?;
 
-    let decision = service.autonomy()
+    let decision = service
+        .autonomy()
         .decide_autonomy(AutonomyDecisionRequest {
             workspace_id: "default".to_owned(),
             goal_id: Some(goal.goal_id),

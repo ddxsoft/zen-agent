@@ -11,7 +11,8 @@ use zen_agent_domain::{
     MemoryDepositionRunSummary, MemoryEvidenceChunk, MemoryEvidenceChunkId,
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId,
-    MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
+    MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome,
+    MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecallZeroMatchBucket,
     MemoryRecord, ProfileFact, ProfileFactId, ProfileFactState, RuntimeEventRecord, ScheduleIntent,
     ScheduleIntentId, ScheduledAutomationRun, SessionId, StewardshipGoal, StewardshipGoalId,
     WatchTrigger, WatchTriggerId,
@@ -143,8 +144,29 @@ impl MemoryStorePort for FaultInjectingMemoryStore {
                 reason: MemoryRecallReason::LegacyFallback,
                 matched_terms: Vec::new(),
                 degraded_reason: Some(MemoryRecallDegradedReason::ScoreUnavailable),
+                score_breakdown: None,
             })
             .collect())
+    }
+
+    async fn recall_memories_for_context_with_diagnostics(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<MemoryRecallOutcome> {
+        let results = self.recall_memories_for_context(query).await?;
+        let count = results.len() as u32;
+        Ok(MemoryRecallOutcome {
+            diagnostics: MemoryRecallDiagnostics {
+                adapter_path: MemoryRecallAdapterPath::KeywordFallback,
+                candidate_count: count,
+                scored_count: count,
+                post_min_score_count: count,
+                selected_count: 0,
+                zero_match_bucket: results.is_empty().then_some(MemoryRecallZeroMatchBucket::StoreEmpty),
+                degraded_reason: Some(MemoryRecallDegradedReason::ScoreUnavailable),
+            },
+            results,
+        })
     }
 
     async fn list_memories_for_context(

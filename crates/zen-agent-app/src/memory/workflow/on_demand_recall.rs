@@ -3,12 +3,13 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    MemoryRecallCitationPayload, MemoryRecallQuery, MemoryRecallResult, MemoryScope, SessionId,
+    MemoryRecallCitationPayload, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallZeroMatchBucket,
+    MemoryScope, SessionId,
 };
 
 use crate::memory::diagnostics::{
     build_memory_recall_citations, memory_records_rendered_chars, render_memory_recall_summary,
-    select_memory_recall_results_for_prompt,
+    render_memory_recall_score_breakdown, select_memory_recall_results_for_prompt,
 };
 
 pub const MAX_ON_DEMAND_QUERY_CHARS: usize = 512;
@@ -33,6 +34,14 @@ pub struct MemoryOnDemandRecallProjection {
     pub summary: Option<String>,
     pub citations: Vec<MemoryRecallCitationPayload>,
     pub rendered_chars: usize,
+    pub adapter_path: String,
+    pub candidate_count: u32,
+    pub scored_count: u32,
+    pub post_min_score_count: u32,
+    pub selected_count: u32,
+    pub zero_match_bucket: Option<String>,
+    pub degraded_reason: Option<String>,
+    pub top_result_breakdown: Option<String>,
 }
 
 pub fn build_on_demand_recall_query(
@@ -96,13 +105,19 @@ pub fn build_on_demand_recall_query(
 }
 
 pub fn project_on_demand_recall_results(
-    results: Vec<MemoryRecallResult>,
+    mut outcome: MemoryRecallOutcome,
     limit: usize,
     char_budget: usize,
 ) -> MemoryOnDemandRecallProjection {
-    let mut selected = select_memory_recall_results_for_prompt(results, char_budget);
+    let mut selected = select_memory_recall_results_for_prompt(std::mem::take(&mut outcome.results), char_budget);
     selected.truncate(limit);
+    outcome.diagnostics.selected_count = selected.len() as u32;
+    if selected.is_empty() && outcome.diagnostics.post_min_score_count > 0 {
+        outcome.diagnostics.zero_match_bucket =
+            Some(MemoryRecallZeroMatchBucket::BudgetExhausted);
+    }
     let rendered_chars = memory_records_rendered_chars(&selected);
+    let top_result_breakdown = render_memory_recall_score_breakdown(selected.first());
     let mut citations = build_memory_recall_citations(&selected);
     for citation in &mut citations {
         citation.title.clear();
@@ -115,6 +130,20 @@ pub fn project_on_demand_recall_results(
             summary: None,
             citations,
             rendered_chars,
+            adapter_path: outcome.diagnostics.adapter_path.as_str().to_owned(),
+            candidate_count: outcome.diagnostics.candidate_count,
+            scored_count: outcome.diagnostics.scored_count,
+            post_min_score_count: outcome.diagnostics.post_min_score_count,
+            selected_count: outcome.diagnostics.selected_count,
+            zero_match_bucket: outcome
+                .diagnostics
+                .zero_match_bucket
+                .map(|value| value.as_str().to_owned()),
+            degraded_reason: outcome
+                .diagnostics
+                .degraded_reason
+                .map(|value| value.as_str().to_owned()),
+            top_result_breakdown,
         };
     }
 
@@ -124,6 +153,20 @@ pub fn project_on_demand_recall_results(
         summary: render_memory_recall_summary(&citations, limit, char_budget, rendered_chars),
         citations,
         rendered_chars,
+        adapter_path: outcome.diagnostics.adapter_path.as_str().to_owned(),
+        candidate_count: outcome.diagnostics.candidate_count,
+        scored_count: outcome.diagnostics.scored_count,
+        post_min_score_count: outcome.diagnostics.post_min_score_count,
+        selected_count: outcome.diagnostics.selected_count,
+        zero_match_bucket: outcome
+            .diagnostics
+            .zero_match_bucket
+            .map(|value| value.as_str().to_owned()),
+        degraded_reason: outcome
+            .diagnostics
+            .degraded_reason
+            .map(|value| value.as_str().to_owned()),
+        top_result_breakdown,
     }
 }
 
@@ -139,7 +182,10 @@ fn parse_on_demand_recall_scope(scope: &str) -> Result<MemoryScope> {
 #[cfg(test)]
 mod tests {
     use time::OffsetDateTime;
-    use zen_agent_domain::{MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope};
+    use zen_agent_domain::{
+        MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallReason, MemoryRecallResult,
+        MemoryRecord, MemoryScope,
+    };
 
     use super::*;
 
@@ -213,12 +259,26 @@ mod tests {
             reason: MemoryRecallReason::ContentTermMatch,
             matched_terms: vec!["concise".to_owned()],
             degraded_reason: None,
+            score_breakdown: None,
         };
         let mut second = result.clone();
         second.record.memory_id = zen_agent_domain::MemoryId(uuid::Uuid::new_v4());
         let results = vec![result, second];
+        let result_count = results.len() as u32;
+        let outcome = MemoryRecallOutcome {
+            results,
+            diagnostics: MemoryRecallDiagnostics {
+                adapter_path: MemoryRecallAdapterPath::Fts,
+                candidate_count: result_count,
+                scored_count: result_count,
+                post_min_score_count: result_count,
+                selected_count: 0,
+                zero_match_bucket: None,
+                degraded_reason: None,
+            },
+        };
 
-        let projection = project_on_demand_recall_results(results, 1, 2048);
+        let projection = project_on_demand_recall_results(outcome, 1, 2048);
         let serialized = serde_json::to_string(&projection).expect("projection serializes");
 
         assert_eq!(projection.state, "ok");
@@ -229,6 +289,8 @@ mod tests {
         assert_eq!(projection.citations[0].score, 7);
         assert_eq!(projection.citations[0].reason, "content_term_match");
         assert_eq!(projection.citations[0].matched_terms, vec!["concise"]);
+        assert_eq!(projection.adapter_path, "fts");
+        assert_eq!(projection.selected_count, 1);
         assert!(!serialized.contains("raw-title"));
         assert!(!serialized.contains("raw-secret"));
     }
