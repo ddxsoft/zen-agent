@@ -62,9 +62,12 @@ async fn gateway_runtime_boundary_keeps_setup_needed_skill_executable_tool_hidde
 
 #[tokio::test]
 async fn gateway_ingress_creates_then_reuses_service_owned_session() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
 
-    let first = service.channel()
+    let first = service
+        .channel()
         .submit_gateway_prompt(
             "gateway.loopback".to_owned(),
             "thread-1".to_owned(),
@@ -72,7 +75,8 @@ async fn gateway_ingress_creates_then_reuses_service_owned_session() -> Result<(
             vec![],
         )
         .await?;
-    let second = service.channel()
+    let second = service
+        .channel()
         .submit_gateway_prompt(
             "gateway.loopback".to_owned(),
             "thread-1".to_owned(),
@@ -108,9 +112,12 @@ fn write_remote_registry_fixture_index() -> Result<std::path::PathBuf> {
 
 #[tokio::test]
 async fn gateway_ingress_attaches_skill_context_before_model_call() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
 
-    let _ = service.channel()
+    let _ = service
+        .channel()
         .submit_gateway_prompt(
             "gateway.loopback".to_owned(),
             "thread-2".to_owned(),
@@ -127,10 +134,13 @@ async fn gateway_ingress_attaches_skill_context_before_model_call() -> Result<()
 
 #[tokio::test]
 async fn direct_submit_prompt_attaches_selected_skill_context_before_model_call() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
-    let _ = service.session()
+    let _ = service
+        .session()
         .submit_prompt_with_skills(
             started.session_id.clone(),
             "summarize this".to_owned(),
@@ -173,7 +183,8 @@ UNSELECTED_BODY_SHOULD_NOT_LOAD
     let service = fixture.build_service(model.clone()).await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt_with_skills(
             started.session_id,
             "summarize this".to_owned(),
@@ -217,7 +228,8 @@ Use the browser before answering.
     let service = fixture.build_service(model.clone()).await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt_with_skills(
             started.session_id.clone(),
             "summarize this".to_owned(),
@@ -229,7 +241,8 @@ Use the browser before answering.
     assert!(!captured[0][0]
         .content
         .contains("Use the browser before answering."));
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     let skipped = events
@@ -241,7 +254,8 @@ Use the browser before answering.
         .contains("\"reason_code\":\"missing_required_toolset\""));
     assert!(skipped.payload_json.contains("browser"));
     let diagnostics = service
-        .session().inspect_session_diagnostics(&started.session_id)
+        .session()
+        .inspect_session_diagnostics(&started.session_id)
         .await?;
     assert_eq!(diagnostics.skill_context_state.as_deref(), Some("SKIPPED"));
     Ok(())
@@ -267,7 +281,8 @@ Use fallback behavior.
     let service = fixture.build_service(model.clone()).await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt_with_skills(
             started.session_id.clone(),
             "summarize this".to_owned(),
@@ -277,7 +292,8 @@ Use fallback behavior.
 
     let captured = model.captured_messages();
     assert!(!captured[0][0].content.contains("Use fallback behavior."));
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id, 0)
         .await?;
     let skipped = events
@@ -310,7 +326,8 @@ Use filesystem tools when needed.
     let service = fixture.build_service(model.clone()).await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt_with_skills(
             started.session_id,
             "summarize this".to_owned(),
@@ -345,7 +362,8 @@ This should not attach.
     let service = fixture.build_service(model.clone()).await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt_with_skills(
             started.session_id.clone(),
             "summarize this".to_owned(),
@@ -355,7 +373,8 @@ This should not attach.
 
     let captured = model.captured_messages();
     assert!(!captured[0][0].content.contains("This should not attach."));
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id, 0)
         .await?;
     let skipped = events
@@ -391,7 +410,8 @@ This body should not load.
     let service = fixture.build_service(model.clone()).await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt_with_skills(
             started.session_id.clone(),
             "summarize this".to_owned(),
@@ -403,7 +423,8 @@ This body should not load.
     assert!(!captured[0][0]
         .content
         .contains("This body should not load."));
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id, 0)
         .await?;
     let skipped = events
@@ -436,7 +457,8 @@ SECRET_VALUE_MUST_NOT_LEAK body should not load.
     let service = fixture.build_service(model.clone()).await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt_with_skills(
             started.session_id.clone(),
             "summarize this".to_owned(),
@@ -448,7 +470,8 @@ SECRET_VALUE_MUST_NOT_LEAK body should not load.
     assert!(!captured[0][0]
         .content
         .contains("SECRET_VALUE_MUST_NOT_LEAK"));
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id, 0)
         .await?;
     let skipped = events
@@ -574,7 +597,8 @@ DISABLED_BODY_SHOULD_NOT_LOAD
         .any(|skill| skill.name == "skill.disabled"));
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt_with_skills(
             started.session_id.clone(),
             "summarize this".to_owned(),
@@ -586,7 +610,8 @@ DISABLED_BODY_SHOULD_NOT_LOAD
     assert!(!captured[0][0]
         .content
         .contains("DISABLED_BODY_SHOULD_NOT_LOAD"));
-    let events = service.session()
+    let events = service
+        .session()
         .list_runtime_events_after(started.session_id, 0)
         .await?;
     let skipped = events
@@ -601,10 +626,13 @@ DISABLED_BODY_SHOULD_NOT_LOAD
 
 #[tokio::test]
 async fn runtime_threads_tools_and_tool_replay_into_follow_up_model_request() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
-    let reply = service.session()
+    let reply = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "please use a tool to echo hello".to_owned(),
@@ -636,10 +664,13 @@ async fn runtime_threads_tools_and_tool_replay_into_follow_up_model_request() ->
 
 #[tokio::test]
 async fn prompt_execution_uses_visible_tool_resolver_for_model_request() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(started.session_id, "hello".to_owned())
         .await?;
     let requests = service.captured_requests_for_test();
@@ -664,6 +695,7 @@ async fn prompt_execution_uses_visible_tool_resolver_for_model_request() -> Resu
             "native.git.log",
             "native.git.diff",
             "native.git.show",
+            "memory.recall_on_demand",
             "legacy.echo",
         ]
     );

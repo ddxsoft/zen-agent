@@ -39,13 +39,15 @@ async fn active_profile_facts_are_injected_into_system_context() -> Result<()> {
         .await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "concise implementation plan".to_owned(),
         )
         .await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "another concise implementation plan".to_owned(),
@@ -72,27 +74,31 @@ async fn disabled_profile_facts_are_not_injected() -> Result<()> {
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "concise implementation plan".to_owned(),
         )
         .await?;
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "another concise implementation plan".to_owned(),
         )
         .await?;
 
-    let fact = service.learning()
+    let fact = service
+        .learning()
         .list_profile_facts(Some("ACTIVE".to_owned()), 16)
         .await?
         .into_iter()
         .find(|fact| fact.profile_key == "preference.output.concise_plans")
         .expect("active fact");
     service
-        .learning().disable_profile_fact(fact.profile_fact_id, "operator disabled".to_owned())
+        .learning()
+        .disable_profile_fact(fact.profile_fact_id, "operator disabled".to_owned())
         .await?;
 
     let captured = service
@@ -133,7 +139,8 @@ async fn prompt_assembly_injects_bounded_memory_evidence_summary() -> Result<()>
         .await?;
     let started = service.session().start_session().await?;
 
-    service.memory()
+    service
+        .memory()
         .ingest_memory_evidence_for_test(
             started.session_id.clone(),
             None,
@@ -161,7 +168,8 @@ async fn dropped_buffered_and_sealed_evidence_are_not_injected_until_policy_allo
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    service.memory()
+    service
+        .memory()
         .ingest_memory_evidence_for_test(started.session_id.clone(), None, "   \n".to_owned())
         .await?;
 
@@ -197,28 +205,32 @@ async fn goal_view_retrieval_prefers_goal_scoped_evidence_over_workspace_fallbac
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    let goal = service.stewardship()
+    let goal = service
+        .stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Evidence order".to_owned(),
             success_criteria: "Goal evidence is first.".to_owned(),
             stewardship_scope: "memory evidence".to_owned(),
         })
         .await?;
-    service.stewardship()
+    service
+        .stewardship()
         .create_follow_up(CreateFollowUpRequest {
             goal_id: goal.goal_id.clone(),
             session_id: started.session_id.clone(),
             action_summary: "Keep goal active".to_owned(),
         })
         .await?;
-    service.memory()
+    service
+        .memory()
         .ingest_memory_evidence_for_test(
             started.session_id.clone(),
             None,
             "workspace fallback fact".to_owned(),
         )
         .await?;
-    service.memory()
+    service
+        .memory()
         .ingest_memory_evidence_for_test(
             started.session_id.clone(),
             Some(goal.goal_id),
@@ -244,14 +256,16 @@ async fn session_view_retrieval_does_not_leak_unrelated_workspace_evidence_when_
         .await?;
     let first = service.session().start_session().await?;
     let second = service.session().start_session().await?;
-    service.memory()
+    service
+        .memory()
         .ingest_memory_evidence_for_test(
             first.session_id.clone(),
             None,
             "first session fact".to_owned(),
         )
         .await?;
-    service.memory()
+    service
+        .memory()
         .ingest_memory_evidence_for_test(
             second.session_id.clone(),
             None,
@@ -286,7 +300,7 @@ async fn visible_tool_resolution_does_not_remove_profile_context() -> Result<()>
             .expect("model request")
             .tools
             .len(),
-        14
+        15
     );
     assert!(service
         .captured_requests_for_test()

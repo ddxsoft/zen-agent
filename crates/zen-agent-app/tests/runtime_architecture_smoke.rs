@@ -418,7 +418,10 @@ fn stewardship_app_service_uses_runtime_architecture_boundary() {
         .and_then(|tail| tail.split("pub fn extensions(&self)").next())
         .expect("runtime stewardship accessor body");
     assert!(
-        stewardship_accessor.matches(compat_runtime_ref_token()).count() >= 3
+        stewardship_accessor
+            .matches(compat_runtime_ref_token())
+            .count()
+            >= 3
             && !stewardship_accessor.contains(", self,")
             && !stewardship_accessor.contains(", self)"),
         "runtime stewardship accessor must route runtime and handoffs through RuntimeArchitecture"
@@ -631,7 +634,9 @@ fn task_app_service_carries_only_task_store_boundary() {
 
     if legacy_facade_deleted() {
         assert!(
-            app_runtime.contains("pub fn task(&self) -> TaskAppService<'_, dyn TaskGraphRuntimeStore + '_>"),
+            app_runtime.contains(
+                "pub fn task(&self) -> TaskAppService<'_, dyn TaskGraphRuntimeStore + '_>"
+            ),
             "ZenAgentApp::task must expose only the task-store bounded app service"
         );
     } else {
@@ -640,7 +645,8 @@ fn task_app_service_carries_only_task_store_boundary() {
             "SessionRuntimeAppService::task must expose only the task-store bounded app service"
         );
         assert!(
-            app_runtime.contains("pub fn task(&self) -> TaskAppService<'_, dyn TaskStorePort + '_>"),
+            app_runtime
+                .contains("pub fn task(&self) -> TaskAppService<'_, dyn TaskStorePort + '_>"),
             "ZenAgentApp::task must expose only the task-store bounded app service"
         );
     }
@@ -711,8 +717,9 @@ fn diagnostics_reader_glue_does_not_live_on_session_facade() {
         );
     } else {
         assert!(
-            delegates
-                .contains(".inspect_aggregated_diagnostics(self.runtime_architecture_ref(), request)"),
+            delegates.contains(
+                ".inspect_aggregated_diagnostics(self.runtime_architecture_ref(), request)"
+            ),
             "public aggregated diagnostics must pass RuntimeArchitecture as the diagnostics reader"
         );
     }
@@ -5757,10 +5764,10 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
         vec![
             ("session".to_owned(), 6),
             ("turn".to_owned(), 14),
-            ("task".to_owned(), 7),
-            ("tool".to_owned(), 15),
+            ("task".to_owned(), 11),
+            ("tool".to_owned(), 16),
             ("prompt_execution".to_owned(), 0),
-            ("memory".to_owned(), 7),
+            ("memory".to_owned(), 10),
             ("prompt_context".to_owned(), 4),
             ("learning".to_owned(), 11),
             ("channel".to_owned(), 5),
@@ -7521,11 +7528,13 @@ fn m3_operator_services_use_reader_contracts() {
         })
         .expect("RuntimeArchitecture::inspect_tool_diagnostics body");
     assert!(
-        runtime_tool_diagnostics.contains("self.services.diagnostics.diagnostics().inspect_tool_diagnostics()"),
+        runtime_tool_diagnostics
+            .contains("self.services.diagnostics.diagnostics().inspect_tool_diagnostics()"),
         "RuntimeArchitecture::inspect_tool_diagnostics must delegate through DiagnosticsService"
     );
     assert!(
-        !runtime_tool_diagnostics.contains("self.services.tool.diagnostics().inspect_tool_diagnostics()"),
+        !runtime_tool_diagnostics
+            .contains("self.services.tool.diagnostics().inspect_tool_diagnostics()"),
         "RuntimeArchitecture::inspect_tool_diagnostics must not bypass DiagnosticsService"
     );
     let runtime_tool_diagnostics_with_evidence = composition
@@ -9037,12 +9046,12 @@ fn v0_8_2_6_m2_legacy_facade_test_usage_matches_allowlist() {
 #[test]
 fn v0_8_2_6_m2_default_test_builders_route_through_runtime_test_builder() {
     if legacy_facade_deleted() {
-        let source = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))
-            .expect("lib.rs should be readable")
-            .replace("\r\n", "\n");
+        let source =
+            fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))
+                .expect("lib.rs should be readable")
+                .replace("\r\n", "\n");
         assert!(
-            source.contains("build_sqlite_zen_agent_app")
-                && source.contains("RuntimeTestBuilder"),
+            source.contains("build_sqlite_zen_agent_app") && source.contains("RuntimeTestBuilder"),
             "v0.8.2.8 requires sqlite zen-agent builders to route through RuntimeTestBuilder"
         );
         return;
