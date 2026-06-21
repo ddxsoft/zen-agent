@@ -18,6 +18,7 @@ mod feishu_delivery;
 mod gateway_binding_store;
 mod hook_registry;
 mod learning_store;
+mod maintenance_job_store;
 mod mcp_client;
 mod mcp_operator_store;
 mod memory_store;
@@ -91,13 +92,14 @@ pub use hook_registry::{
     HOOK_AUDIT_QUERY_LIMIT_MAX,
 };
 pub use learning_store::{ExperienceRecordStorePort, LearningIntentStorePort};
+pub use maintenance_job_store::MaintenanceJobStorePort;
 pub use mcp_client::{
     McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
     McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
     McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
 };
 pub use mcp_operator_store::McpOperatorStorePort;
-pub use memory_store::{MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort};
+pub use memory_store::{MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryFtsMaintenancePort, MemoryStorePort};
 pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;
 pub use provider_check_store::ProviderCheckStorePort;

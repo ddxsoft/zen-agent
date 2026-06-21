@@ -9,6 +9,7 @@ mod external_source_trust_store;
 mod gateway_binding_store;
 mod hook_registry;
 mod learning_store;
+mod maintenance_job_store;
 mod mcp_operator_store;
 mod memory_store;
 mod profile_store;
@@ -30,17 +31,29 @@ mod task_store;
 mod tool_call_store;
 
 use anyhow::Result;
+use sqlx::Row;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use std::str::FromStr;
 use std::time::Duration;
+use time::OffsetDateTime;
+use zen_agent_domain::{MaintenanceJobLifecycleState, MaintenanceJobRecord};
+use zen_agent_ports::{MaintenanceJobStorePort, MemoryFtsMaintenancePort};
 
 #[derive(Debug, Clone)]
 pub struct SqliteRuntimeStateStore {
     pub(crate) pool: sqlx::SqlitePool,
+    pub(crate) fts_recall_enabled: bool,
 }
 
 impl SqliteRuntimeStateStore {
     pub async fn connect(database_url: &str) -> Result<Self> {
+        Self::connect_with_fts_recall_enabled(database_url, true).await
+    }
+
+    pub async fn connect_with_fts_recall_enabled(
+        database_url: &str,
+        fts_recall_enabled: bool,
+    ) -> Result<Self> {
         let options = SqliteConnectOptions::from_str(database_url)?
             .create_if_missing(true)
             .foreign_keys(true)
@@ -49,6 +62,110 @@ impl SqliteRuntimeStateStore {
             .busy_timeout(Duration::from_secs(5));
         let pool = SqlitePoolOptions::new().connect_with(options).await?;
         schema::apply_schema(&pool).await?;
-        Ok(Self { pool })
+        let store = Self {
+            pool,
+            fts_recall_enabled,
+        };
+        store.ensure_memory_fts_backfill_scheduled().await?;
+        Ok(store)
+    }
+
+    pub fn is_fts_recall_enabled_for_test(&self) -> bool {
+        self.fts_recall_enabled
+    }
+
+    pub async fn run_due_maintenance_jobs_once(&self, now: OffsetDateTime) -> Result<usize> {
+        let jobs = self.list_runnable_maintenance_jobs(now, 10).await?;
+        let mut completed_count = 0;
+        for mut job in jobs {
+            job.lifecycle_state = MaintenanceJobLifecycleState::Running;
+            job.started_at = Some(now);
+            job.updated_at = now;
+            self.update_maintenance_job(job.clone()).await?;
+
+            let mut requeue_payload = None;
+            let outcome = if job.job_type == "memory_fts.backfill" {
+                let payload: serde_json::Value = serde_json::from_str(&job.payload_json)?;
+                let limit = payload["batch_size"].as_u64().unwrap_or(100) as usize;
+                let status = self.backfill_memory_fts(limit).await?;
+                if !status.ready {
+                    requeue_payload = Some(job.payload_json.clone());
+                }
+                Ok(serde_json::json!({
+                    "inserted_count": status.inserted_count,
+                    "ready": status.ready,
+                }).to_string())
+            } else {
+                Err(anyhow::anyhow!("unsupported maintenance job type: {}", job.job_type))
+            };
+            let mut finished = job;
+            finished.updated_at = now;
+            finished.finished_at = Some(now);
+            match outcome {
+                Ok(output_json) => {
+                    finished.lifecycle_state = MaintenanceJobLifecycleState::Succeeded;
+                    finished.output_json = Some(output_json);
+                    finished.last_error = None;
+                }
+                Err(error) => {
+                    finished.lifecycle_state = MaintenanceJobLifecycleState::Failed;
+                    finished.last_error = Some(error.to_string());
+                }
+            }
+            self.update_maintenance_job(finished).await?;
+            if let Some(payload_json) = requeue_payload {
+                self.create_maintenance_job(zen_agent_domain::MaintenanceJobRecord::pending(
+                    "memory_fts.backfill".to_owned(),
+                    payload_json,
+                    now,
+                ))
+                .await?;
+            }
+            completed_count += 1;
+        }
+        Ok(completed_count)
+    }
+
+    async fn ensure_memory_fts_backfill_scheduled(&self) -> Result<()> {
+        if !self.fts_recall_enabled || self.memory_fts_is_ready().await? {
+            return Ok(());
+        }
+        let pending_count = sqlx::query(
+            "SELECT COUNT(*) AS count FROM maintenance_jobs WHERE job_type = 'memory_fts.backfill' AND lifecycle_state = 'PENDING'",
+        )
+        .fetch_one(&self.pool)
+        .await?
+        .get::<i64, _>("count");
+        if pending_count == 0 {
+            self.create_maintenance_job(MaintenanceJobRecord::pending(
+                "memory_fts.backfill".to_owned(),
+                r#"{"batch_size":100}"#.to_owned(),
+                OffsetDateTime::now_utc(),
+            ))
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn memory_fts_is_ready(&self) -> Result<bool> {
+        let metadata = sqlx::query(
+            "SELECT schema_version, covered_memory_count FROM memory_fts_metadata WHERE singleton = 1",
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(metadata) = metadata else {
+            return Ok(false);
+        };
+        let total = sqlx::query("SELECT COUNT(*) AS count FROM memories")
+            .fetch_one(&self.pool)
+            .await?
+            .get::<i64, _>("count");
+        let indexed = sqlx::query("SELECT COUNT(*) AS count FROM memory_fts")
+            .fetch_one(&self.pool)
+            .await?
+            .get::<i64, _>("count");
+        Ok(metadata.get::<i64, _>("schema_version") == 1
+            && metadata.get::<i64, _>("covered_memory_count") == total
+            && indexed == total)
     }
 }

@@ -15,6 +15,7 @@ mod hook;
 mod learning;
 mod llm;
 mod managed_runtime;
+mod maintenance_job;
 mod mcp;
 mod memory;
 mod policy;
@@ -149,9 +150,12 @@ pub use memory::{
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceProvenance, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink,
-    MemoryFailureCategory, MemoryId, MemoryImportanceSignal, MemoryRecallDegradedReason,
+    MemoryFailureCategory, MemoryFtsBackfillStatus, MemoryId, MemoryImportanceSignal, MemoryRecallDegradedReason,
     MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryRuntimeState,
     MemoryScope,
+};
+pub use maintenance_job::{
+    MaintenanceJobId, MaintenanceJobLifecycleState, MaintenanceJobRecord,
 };
 pub use policy::{
     PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,

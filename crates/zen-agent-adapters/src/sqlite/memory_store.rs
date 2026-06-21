@@ -6,14 +6,14 @@ use uuid::Uuid;
 use zen_agent_domain::{
     MemoryDepositionCandidate, MemoryDepositionCandidateId, MemoryDepositionDegradedReason,
     MemoryDepositionKind, MemoryDepositionRunId, MemoryDepositionRunSummary,
-    MemoryDepositionSkipReason, MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk,
+    MemoryDepositionSkipReason, MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk, MemoryFtsBackfillStatus,
     MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
     MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
     MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId,
     MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope,
     SessionId, TaskId,
 };
-use zen_agent_ports::{MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort};
+use zen_agent_ports::{MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryFtsMaintenancePort, MemoryStorePort};
 
 use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
@@ -23,6 +23,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
     async fn create_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord> {
         memory.validate()?;
 
+        let mut tx = self.pool.begin().await?;
         sqlx::query(
             r#"
             INSERT INTO memories (
@@ -48,8 +49,11 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         .bind(memory.content.clone())
         .bind(format_timestamp(memory.created_at)?)
         .bind(format_timestamp(memory.updated_at)?)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+
+        sync_memory_fts_row(&mut tx, &memory).await?;
+        tx.commit().await?;
 
         Ok(memory)
     }
@@ -57,6 +61,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
     async fn update_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord> {
         memory.validate()?;
 
+        let mut tx = self.pool.begin().await?;
         sqlx::query(
             r#"
             UPDATE memories
@@ -78,8 +83,11 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         .bind(memory.title.clone())
         .bind(memory.content.clone())
         .bind(format_timestamp(memory.updated_at)?)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+
+        sync_memory_fts_row(&mut tx, &memory).await?;
+        tx.commit().await?;
 
         Ok(memory)
     }
@@ -106,6 +114,17 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         query.validate()?;
         let terms = tokenize_recall_prompt(&query.prompt);
         let min_score = query.min_score.unwrap_or(1);
+        let mut fallback_reason = None;
+        if self.fts_recall_enabled && !terms.is_empty() {
+            match self.memory_fts_is_ready().await {
+                Ok(true) => match self.recall_fts_memories(&query, &terms, min_score).await {
+                    Ok(results) => return Ok(results),
+                    Err(_) => fallback_reason = Some(zen_agent_domain::MemoryRecallDegradedReason::KeywordFallback),
+                },
+                Ok(false) => fallback_reason = Some(zen_agent_domain::MemoryRecallDegradedReason::FtsUnavailable),
+                Err(_) => fallback_reason = Some(zen_agent_domain::MemoryRecallDegradedReason::KeywordFallback),
+            }
+        }
         let records = self
             .list_memories_for_context(&query.workspace_id, query.session_id.as_ref())
             .await?;
@@ -115,6 +134,12 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             .filter(|record| query.scopes.contains(&record.scope))
             .filter_map(|record| score_memory_recall_candidate(record, &query, &terms, min_score))
             .collect::<Vec<_>>();
+
+        if let Some(reason) = fallback_reason {
+            for result in &mut results {
+                result.degraded_reason = Some(reason);
+            }
+        }
 
         results.sort_by(|left, right| {
             right
@@ -163,6 +188,84 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
 
         rows.into_iter().map(map_memory_row).collect()
     }
+}
+
+impl SqliteRuntimeStateStore {
+    async fn recall_fts_memories(&self, query: &MemoryRecallQuery, terms: &[String], min_score: u32) -> Result<Vec<MemoryRecallResult>> {
+        let match_query = terms.iter().map(|term| format!("\"{}\"", term.replace('"', "\"\""))).collect::<Vec<_>>().join(" OR ");
+        let rows = sqlx::query(
+            "SELECT memories.memory_id, memories.workspace_id, memories.scope, memories.session_id, memories.source_task_id, memories.title, memories.content, memories.created_at, memories.updated_at, bm25(memory_fts, 4.0, 1.0) AS rank FROM memory_fts JOIN memories ON memory_fts.memory_id = memories.memory_id WHERE memory_fts MATCH ?1 AND (memories.scope = 'USER' OR (memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2) OR (memories.scope = 'SESSION' AND memories.workspace_id = ?2 AND memories.session_id = ?3))",
+        ).bind(match_query).bind(&query.workspace_id).bind(query.session_id.as_ref().map(|id| id.0.to_string())).fetch_all(&self.pool).await?;
+        let mut results = rows.into_iter().filter_map(|row| {
+            let rank = row.get::<f64, _>("rank");
+            let record = map_memory_row(row).ok()?;
+            (query.scopes.contains(&record.scope) && memory_matches_query_scope(&record, query))
+                .then(|| score_fts_memory_recall_candidate(record, min_score, rank))?
+        }).collect::<Vec<_>>();
+        let existing_ids = results.iter().map(|result| result.record.memory_id.clone()).collect::<HashSet<_>>();
+        let continuity = self.list_memories_for_context(&query.workspace_id, query.session_id.as_ref()).await?;
+        results.extend(continuity.into_iter().filter(|record| {
+            matches!(record.scope, MemoryScope::Session)
+                && query.scopes.contains(&MemoryScope::Session)
+                && !existing_ids.contains(&record.memory_id)
+        }).filter_map(|record| score_fts_memory_recall_candidate(record, min_score, 0.0)));
+        results.sort_by(recall_result_order);
+        results.truncate(query.limit);
+        Ok(results)
+    }
+}
+
+#[async_trait]
+impl MemoryFtsMaintenancePort for SqliteRuntimeStateStore {
+    async fn backfill_memory_fts(&self, limit: usize) -> Result<MemoryFtsBackfillStatus> {
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(
+            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE NOT EXISTS (SELECT 1 FROM memory_fts WHERE memory_fts.memory_id = memories.memory_id) ORDER BY memory_id ASC LIMIT ?1",
+        )
+        .bind(limit as i64)
+        .fetch_all(&mut *tx)
+        .await?;
+        let records = rows.into_iter().map(map_memory_row).collect::<Result<Vec<_>>>()?;
+        for record in &records {
+            sync_memory_fts_row(&mut tx, record).await?;
+        }
+        let covered = sqlx::query("SELECT COUNT(*) AS count FROM memory_fts").fetch_one(&mut *tx).await?.get::<i64, _>("count") as u32;
+        let total = sqlx::query("SELECT COUNT(*) AS count FROM memories").fetch_one(&mut *tx).await?.get::<i64, _>("count") as u32;
+        sqlx::query("UPDATE memory_fts_metadata SET covered_memory_count = ?1 WHERE singleton = 1")
+            .bind(covered as i64).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(MemoryFtsBackfillStatus { inserted_count: records.len() as u32, covered_memory_count: covered, total_memory_count: total, ready: covered == total })
+    }
+}
+
+async fn sync_memory_fts_row(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    memory: &MemoryRecord,
+) -> Result<()> {
+    sqlx::query("DELETE FROM memory_fts WHERE memory_id = ?1")
+        .bind(memory.memory_id.0.to_string())
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO memory_fts (memory_id, title, content)
+        VALUES (?1, ?2, ?3)
+        "#,
+    )
+    .bind(memory.memory_id.0.to_string())
+    .bind(memory.title.clone())
+    .bind(memory.content.clone())
+    .execute(&mut **tx)
+    .await?;
+    let covered = sqlx::query("SELECT COUNT(*) AS count FROM memory_fts")
+        .fetch_one(&mut **tx)
+        .await?
+        .get::<i64, _>("count");
+    sqlx::query("UPDATE memory_fts_metadata SET covered_memory_count = ?1 WHERE singleton = 1")
+        .bind(covered)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 fn tokenize_recall_prompt(prompt: &str) -> Vec<String> {
@@ -257,6 +360,19 @@ fn score_memory_recall_candidate(
         matched_terms,
         degraded_reason: None,
     })
+}
+
+fn score_fts_memory_recall_candidate(record: MemoryRecord, min_score: u32, rank: f64) -> Option<MemoryRecallResult> {
+    let relevance = (-rank * 1_000_000.0).max(0.0);
+    let mut score = (900.0 * relevance / (1.0 + relevance)).round() as u32;
+    score = score.clamp(1, 900);
+    match record.scope { MemoryScope::Session => score = score.saturating_add(30), MemoryScope::Workspace => score = score.saturating_add(6), MemoryScope::User => score = score.saturating_add(4) }
+    if !matches!(record.scope, MemoryScope::Session) && score < min_score { return None; }
+    Some(MemoryRecallResult { record, score, reason: MemoryRecallReason::ContentTermMatch, matched_terms: Vec::new(), degraded_reason: None })
+}
+
+fn recall_result_order(left: &MemoryRecallResult, right: &MemoryRecallResult) -> std::cmp::Ordering {
+    right.score.cmp(&left.score).then_with(|| memory_scope_rank(&right.record.scope).cmp(&memory_scope_rank(&left.record.scope))).then_with(|| right.record.updated_at.cmp(&left.record.updated_at)).then_with(|| left.record.memory_id.0.cmp(&right.record.memory_id.0))
 }
 
 fn memory_matches_query_scope(record: &MemoryRecord, query: &MemoryRecallQuery) -> bool {

@@ -4,7 +4,7 @@ use zen_agent_domain::{
     MemoryDepositionCandidate, MemoryDepositionRunSummary, MemoryEvidenceChunk,
     MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
     MemoryEvidenceLifecycleState, MemoryEvidenceQuery, MemoryEvidenceReviewState,
-    MemoryEvidenceSourceLink, MemoryId, MemoryRecallQuery, MemoryRecallResult, MemoryRecord,
+    MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryId, MemoryRecallQuery, MemoryRecallResult, MemoryRecord,
     SessionId,
 };
 
@@ -53,6 +53,11 @@ pub trait MemoryEvidenceStorePort: Send + Sync {
         review_state: MemoryEvidenceReviewState,
         reason: Option<String>,
     ) -> Result<Option<MemoryEvidenceChunk>>;
+}
+
+#[async_trait]
+pub trait MemoryFtsMaintenancePort: Send + Sync {
+    async fn backfill_memory_fts(&self, limit: usize) -> Result<MemoryFtsBackfillStatus>;
 }
 
 #[async_trait]

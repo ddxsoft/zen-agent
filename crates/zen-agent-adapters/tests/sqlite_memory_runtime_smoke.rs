@@ -1,4 +1,5 @@
 use anyhow::Result;
+use sqlx::Row;
 use std::path::PathBuf;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -8,12 +9,282 @@ use zen_agent_domain::{
     MemoryDepositionSource, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
     MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MemoryEvidenceSourceLink, MemoryRecallQuery, MemoryRecallReason, MemoryRecord, MemoryScope,
+    MaintenanceJobRecord, MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryRecallQuery, MemoryRecallReason,
+    MemoryRecord, MemoryScope,
     SessionId, SessionLifecycleState, SessionRecord, TaskId,
 };
 use zen_agent_ports::{
-    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, SessionStorePort,
+    MaintenanceJobStorePort, MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryFtsMaintenancePort, MemoryStorePort,
+    SessionStorePort,
 };
+
+#[tokio::test]
+async fn sqlite_memory_fts_schema_is_created() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-fts-schema");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    drop(store);
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let fts_sql = sqlx::query("SELECT sql FROM sqlite_master WHERE name = 'memory_fts'")
+        .fetch_one(&pool)
+        .await?
+        .get::<String, _>("sql");
+    let metadata_count = sqlx::query("SELECT COUNT(*) AS count FROM memory_fts_metadata")
+        .fetch_one(&pool)
+        .await?
+        .get::<i64, _>("count");
+
+    assert!(fts_sql.contains("VIRTUAL TABLE memory_fts"));
+    assert!(fts_sql.contains("fts5"));
+    assert_eq!(metadata_count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_fts_can_be_disabled_for_recall() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-fts-disabled");
+    let store = SqliteRuntimeStateStore::connect_with_fts_recall_enabled(&db_url, false).await?;
+
+    assert!(!store.is_fts_recall_enabled_for_test());
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_store_persists_maintenance_jobs_without_task_or_session() -> Result<()> {
+    let db_url = temp_sqlite_database_url("maintenance-jobs");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let job = MaintenanceJobRecord::pending(
+        "memory_fts.backfill".to_owned(),
+        r#"{"batch_size":100}"#.to_owned(),
+        OffsetDateTime::UNIX_EPOCH,
+    );
+
+    let created = store.create_maintenance_job(job).await?;
+    let runnable = store
+        .list_runnable_maintenance_jobs(OffsetDateTime::UNIX_EPOCH, 10)
+        .await?;
+
+    assert_eq!(runnable, vec![created]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_fts_backfill_requires_full_coverage() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-fts-backfill");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store
+        .create_memory(make_workspace_memory("default", "first", "first content"))
+        .await?;
+    store
+        .create_memory(make_workspace_memory("default", "second", "second content"))
+        .await?;
+    sqlx::query("DELETE FROM memory_fts")
+        .execute(&sqlx::SqlitePool::connect(&db_url).await?)
+        .await?;
+
+    let first: MemoryFtsBackfillStatus = store.backfill_memory_fts(1).await?;
+    assert_eq!(first.inserted_count, 1);
+    assert!(!first.ready);
+
+    let second = store.backfill_memory_fts(1).await?;
+    assert_eq!(second.inserted_count, 1);
+    assert!(second.ready);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_maintenance_scheduler_runs_fts_backfill_without_task_state() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-fts-maintenance-scheduler");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store
+        .create_memory(make_workspace_memory("default", "title", "content"))
+        .await?;
+    sqlx::query("DELETE FROM memory_fts")
+        .execute(&sqlx::SqlitePool::connect(&db_url).await?)
+        .await?;
+    let job = store
+        .create_maintenance_job(MaintenanceJobRecord::pending(
+            "memory_fts.backfill".to_owned(),
+            r#"{"batch_size":100}"#.to_owned(),
+            OffsetDateTime::UNIX_EPOCH,
+        ))
+        .await?;
+
+    assert_eq!(store.run_due_maintenance_jobs_once(OffsetDateTime::UNIX_EPOCH).await?, 1);
+    let completed = store
+        .get_maintenance_job(&job.maintenance_job_id)
+        .await?
+        .expect("maintenance job");
+    assert_eq!(completed.lifecycle_state.as_str(), "SUCCEEDED");
+    assert_eq!(store.backfill_memory_fts(1).await?.inserted_count, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_maintenance_scheduler_requeues_incomplete_fts_backfill() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-fts-maintenance-requeue");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store.create_memory(make_workspace_memory("default", "first", "content")).await?;
+    store.create_memory(make_workspace_memory("default", "second", "content")).await?;
+    sqlx::query("DELETE FROM memory_fts").execute(&sqlx::SqlitePool::connect(&db_url).await?).await?;
+    store.create_maintenance_job(MaintenanceJobRecord::pending("memory_fts.backfill".to_owned(), r#"{"batch_size":1}"#.to_owned(), OffsetDateTime::UNIX_EPOCH)).await?;
+
+    store.run_due_maintenance_jobs_once(OffsetDateTime::UNIX_EPOCH).await?;
+
+    let runnable = store.list_runnable_maintenance_jobs(OffsetDateTime::UNIX_EPOCH, 10).await?;
+    assert_eq!(runnable.len(), 1);
+    assert_eq!(runnable[0].job_type, "memory_fts.backfill");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_connect_queues_fts_backfill_when_coverage_is_incomplete() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-fts-connect-queue");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store.create_memory(make_workspace_memory("default", "title", "content")).await?;
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    sqlx::query("DELETE FROM memory_fts").execute(&pool).await?;
+    sqlx::query("UPDATE memory_fts_metadata SET covered_memory_count = 0 WHERE singleton = 1")
+        .execute(&pool)
+        .await?;
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let runnable = reopened
+        .list_runnable_maintenance_jobs(OffsetDateTime::now_utc(), 10)
+        .await?;
+    assert_eq!(runnable.len(), 1);
+    assert_eq!(runnable[0].job_type, "memory_fts.backfill");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_fts_recall_scores_ready_scope_filtered_matches() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-fts-recall");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+    let matched = make_workspace_memory(&session.workspace_id, "Release plan", "FTS candidate");
+    store.create_memory(matched.clone()).await?;
+    store.create_memory(make_workspace_memory("other", "Release plan", "wrong workspace")).await?;
+
+    let results = store.recall_memories_for_context(MemoryRecallQuery {
+        workspace_id: session.workspace_id.clone(), session_id: Some(session.session_id),
+        scopes: vec![MemoryScope::Workspace], prompt: "release".to_owned(), limit: 4,
+        char_budget: 1024, min_score: Some(1), now: OffsetDateTime::UNIX_EPOCH,
+    }).await?;
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].record.memory_id, matched.memory_id);
+    assert!(results[0].score > 0);
+    assert!(results[0].matched_terms.is_empty(), "FTS path does not use keyword matched-term projection");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_recall_falls_back_when_fts_query_fails() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-fts-query-fallback");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+    let memory = make_workspace_memory(&session.workspace_id, "Release plan", "fallback content");
+    store.create_memory(memory.clone()).await?;
+    sqlx::query("DROP TABLE memory_fts").execute(&sqlx::SqlitePool::connect(&db_url).await?).await?;
+
+    let results = store.recall_memories_for_context(MemoryRecallQuery {
+        workspace_id: session.workspace_id, session_id: Some(session.session_id), scopes: vec![MemoryScope::Workspace],
+        prompt: "release".to_owned(), limit: 4, char_budget: 1024, min_score: Some(1), now: OffsetDateTime::UNIX_EPOCH,
+    }).await?;
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].record.memory_id, memory.memory_id);
+    assert_eq!(results[0].degraded_reason.as_ref().map(|value| value.as_str()), Some("keyword_fallback"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_fts_recall_preserves_unmatched_current_session_memory() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-fts-session-continuity");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+    let workspace = make_workspace_memory(&session.workspace_id, "Release plan", "matched");
+    let current = make_session_memory(&session.workspace_id, session.session_id.clone(), "Current focus", "unrelated continuity");
+    store.create_memory(workspace.clone()).await?;
+    store.create_memory(current.clone()).await?;
+
+    let results = store.recall_memories_for_context(MemoryRecallQuery {
+        workspace_id: session.workspace_id, session_id: Some(session.session_id),
+        scopes: vec![MemoryScope::Workspace, MemoryScope::Session], prompt: "release".to_owned(),
+        limit: 8, char_budget: 1024, min_score: Some(1), now: OffsetDateTime::UNIX_EPOCH,
+    }).await?;
+
+    let ids = results.iter().map(|result| result.record.memory_id.clone()).collect::<Vec<_>>();
+    assert!(ids.contains(&workspace.memory_id));
+    assert!(ids.contains(&current.memory_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_write_syncs_fts_transactionally() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-fts-write-sync");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let memory = make_workspace_memory("default", "FTS title", "FTS content");
+
+    store.create_memory(memory.clone()).await?;
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let row = sqlx::query("SELECT title, content FROM memory_fts WHERE memory_id = ?1")
+        .bind(memory.memory_id.0.to_string())
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(row.get::<String, _>("title"), "FTS title");
+    assert_eq!(row.get::<String, _>("content"), "FTS content");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_update_replaces_fts_row() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-fts-update-sync");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let mut memory = make_workspace_memory("default", "Old title", "Old content");
+    store.create_memory(memory.clone()).await?;
+
+    memory.title = "New title".to_owned();
+    memory.content = "New content".to_owned();
+    memory.updated_at = OffsetDateTime::now_utc();
+    store.update_memory(memory.clone()).await?;
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let rows = sqlx::query("SELECT title, content FROM memory_fts WHERE memory_id = ?1")
+        .bind(memory.memory_id.0.to_string())
+        .fetch_all(&pool)
+        .await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get::<String, _>("title"), "New title");
+    assert_eq!(rows[0].get::<String, _>("content"), "New content");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_fts_failure_rolls_back_base_write() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-fts-write-rollback");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    sqlx::query("DROP TABLE memory_fts")
+        .execute(&pool)
+        .await?;
+    let memory = make_workspace_memory("default", "FTS title", "FTS content");
+
+    let error = store
+        .create_memory(memory.clone())
+        .await
+        .expect_err("missing FTS table should fail the memory write");
+
+    assert!(error.to_string().contains("memory_fts"));
+    assert!(store.get_memory(&memory.memory_id).await?.is_none());
+    Ok(())
+}
 
 #[tokio::test]
 async fn sqlite_store_persists_and_filters_memory_by_context() -> Result<()> {

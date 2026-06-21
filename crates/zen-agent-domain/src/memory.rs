@@ -254,6 +254,14 @@ pub struct MemoryRecallResult {
     pub degraded_reason: Option<MemoryRecallDegradedReason>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryFtsBackfillStatus {
+    pub inserted_count: u32,
+    pub covered_memory_count: u32,
+    pub total_memory_count: u32,
+    pub ready: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MemoryDepositionKind {
     Preference,

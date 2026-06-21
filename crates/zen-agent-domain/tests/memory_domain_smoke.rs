@@ -6,7 +6,8 @@ use zen_agent_domain::{
     MemoryDepositionPolicy, MemoryDepositionSkipReason, MemoryDepositionSource,
     MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId,
     MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceReviewState,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryImportanceSignal,
+    MaintenanceJobLifecycleState, MaintenanceJobRecord, MemoryEvidenceSourceKind,
+    MemoryFailureCategory, MemoryImportanceSignal,
     MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
     MemoryRecord, MemoryRuntimeState, MemoryScope, SessionId, TaskId,
 };
@@ -260,6 +261,22 @@ fn memory_recall_result_carries_record_score_reason_terms_and_degraded_reason() 
         result.degraded_reason.expect("degraded reason").as_str(),
         "keyword_fallback"
     );
+}
+
+#[test]
+fn maintenance_jobs_are_not_bound_to_task_or_session() {
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let job = MaintenanceJobRecord::pending(
+        "memory_fts.backfill".to_owned(),
+        r#"{"batch_size":100}"#.to_owned(),
+        now,
+    );
+
+    assert_eq!(job.job_type, "memory_fts.backfill");
+    assert_eq!(job.lifecycle_state, MaintenanceJobLifecycleState::Pending);
+    assert!(job.payload_json.contains("batch_size"));
+    assert!(MaintenanceJobLifecycleState::Pending
+        .can_transition_to(MaintenanceJobLifecycleState::Running));
 }
 
 #[test]

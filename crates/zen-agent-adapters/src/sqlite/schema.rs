@@ -1263,6 +1263,62 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS maintenance_jobs (
+            maintenance_job_id TEXT PRIMARY KEY,
+            job_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            due_at TEXT NOT NULL,
+            lifecycle_state TEXT NOT NULL,
+            output_json TEXT,
+            last_error TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            started_at TEXT,
+            finished_at TEXT
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts
+        USING fts5(memory_id UNINDEXED, title, content, tokenize='unicode61');
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS memory_fts_metadata (
+            singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+            schema_version INTEGER NOT NULL,
+            covered_memory_count INTEGER NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT OR IGNORE INTO memory_fts_metadata (
+            singleton,
+            schema_version,
+            covered_memory_count,
+            updated_at
+        )
+        VALUES (1, 1, 0, '1970-01-01T00:00:00Z')
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS memory_deposition_candidates (
             candidate_id TEXT PRIMARY KEY,
             workspace_id TEXT NOT NULL,
