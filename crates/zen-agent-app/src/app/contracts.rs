@@ -25,6 +25,10 @@ use super::core_types::{
 };
 use crate::mcp::diagnostics::McpRuntimeDiagnosticsInput;
 use crate::mcp::snapshot::McpToolInvokeOutcomeSnapshot;
+use crate::memory::diagnostics::MemoryOperatorDiagnosticsProjection;
+use crate::memory::workflow::on_demand_recall::{
+    MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
+};
 use crate::readiness::{
     snapshot::ReadinessCheckSnapshot,
     workflow::{PromptContextReadinessInput, ProviderReadinessInput},
@@ -84,6 +88,14 @@ pub(crate) trait MemoryGoalLinkRecorder: Send + Sync {
         dedupe_key: String,
         confidence: u8,
     ) -> Result<GoalMemoryLinkSnapshot>;
+}
+
+#[async_trait]
+pub(crate) trait MemoryRecallToolRuntime: Send + Sync {
+    async fn recall_memory_on_demand(
+        &self,
+        input: MemoryOnDemandRecallInput,
+    ) -> Result<MemoryOnDemandRecallProjection>;
 }
 
 #[async_trait]
@@ -515,6 +527,12 @@ pub(crate) struct SessionMemoryPromptDiagnosticsInput {
 
 #[async_trait]
 pub(crate) trait MemoryDiagnosticsReader: Send + Sync {
+    async fn inspect_memory_operator_diagnostics(
+        &self,
+        workspace_id: &str,
+        session_id: &SessionId,
+    ) -> Result<MemoryOperatorDiagnosticsProjection>;
+
     async fn inspect_memory_evidence_diagnostics(
         &self,
         workspace_id: String,

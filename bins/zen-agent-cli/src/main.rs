@@ -116,6 +116,10 @@ pub(crate) enum Command {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    Memory {
+        #[command(subcommand)]
+        command: OperatorMemoryCommand,
+    },
     Autonomy {
         #[command(subcommand)]
         command: AutonomyCommand,
@@ -978,16 +982,85 @@ pub(crate) enum MemoryCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub(crate) enum OperatorMemoryCommand {
+    Recall {
+        #[arg(long)]
+        workspace_id: String,
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long)]
+        query: String,
+        #[arg(long = "scope")]
+        scopes: Vec<String>,
+        #[arg(long, default_value_t = 5)]
+        limit: usize,
+        #[arg(long)]
+        min_score: Option<u32>,
+        #[arg(long)]
+        char_budget: Option<usize>,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         AutonomyCommand, AutonomyLevelCommand, ChannelCommand, ChannelResetCommand, Cli, Command,
         DelegationCommand, ExecutableSourceCommand, LearningIntentCommand, McpCommand,
-        ProfileCommand, RegistryCommand, ScheduleCommand, ScheduledAutomationCommand,
-        SkillCandidateCommand, SkillLifecycleCommand, SkillPackageCommand, StewardshipCommand,
-        StewardshipGoalCommand, TaskGraphCommand, TaskGraphPlanCommand,
+        OperatorMemoryCommand, ProfileCommand, RegistryCommand, ScheduleCommand,
+        ScheduledAutomationCommand, SkillCandidateCommand, SkillLifecycleCommand,
+        SkillPackageCommand, StewardshipCommand, StewardshipGoalCommand, TaskGraphCommand,
+        TaskGraphPlanCommand,
     };
     use clap::Parser;
+
+    #[test]
+    fn cli_parser_accepts_memory_recall_command() {
+        let cli = Cli::parse_from([
+            "zen",
+            "memory",
+            "recall",
+            "--workspace-id",
+            "default",
+            "--session-id",
+            "session-1",
+            "--query",
+            "concise plans",
+            "--scope",
+            "USER",
+            "--scope",
+            "WORKSPACE",
+            "--limit",
+            "5",
+            "--min-score",
+            "1",
+            "--char-budget",
+            "2048",
+        ]);
+        match cli.command {
+            Command::Memory {
+                command:
+                    OperatorMemoryCommand::Recall {
+                        workspace_id,
+                        session_id,
+                        query,
+                        scopes,
+                        limit,
+                        min_score,
+                        char_budget,
+                    },
+            } => {
+                assert_eq!(workspace_id, "default");
+                assert_eq!(session_id.as_deref(), Some("session-1"));
+                assert_eq!(query, "concise plans");
+                assert_eq!(scopes, vec!["USER", "WORKSPACE"]);
+                assert_eq!(limit, 5);
+                assert_eq!(min_score, Some(1));
+                assert_eq!(char_budget, Some(2048));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 
     #[test]
     fn cli_parser_accepts_chat_workflow_commands() {
@@ -2945,6 +3018,32 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 .await?
             );
         }
+        Command::Memory { command } => match command {
+            OperatorMemoryCommand::Recall {
+                workspace_id,
+                session_id,
+                query,
+                scopes,
+                limit,
+                min_score,
+                char_budget,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_memory_recall_command(
+                        endpoint,
+                        workspace_id,
+                        session_id,
+                        query,
+                        scopes,
+                        limit,
+                        min_score,
+                        char_budget,
+                    )
+                    .await?
+                );
+            }
+        },
         Command::Autonomy { command } => match command {
             AutonomyCommand::Level { command } => match command {
                 AutonomyLevelCommand::Set {

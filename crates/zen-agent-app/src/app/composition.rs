@@ -467,6 +467,7 @@ impl RuntimeServices {
         let tool = Arc::new(ToolService::new(ToolServiceDeps {
             registry: handles.tool_registry.clone(),
             executor: handles.tool_executor.clone(),
+            memory_recall: memory.clone(),
             tool_calls: handles.tool_calls.clone(),
             policy: handles.policy.clone(),
             sandbox_profiles: handles.sandbox_profiles.clone(),

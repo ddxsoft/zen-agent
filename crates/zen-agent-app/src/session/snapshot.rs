@@ -1,4 +1,7 @@
-use crate::memory::diagnostics::MemoryRecallCitationSnapshot;
+use crate::memory::diagnostics::{
+    MemoryDepositionDiagnosticsSnapshot, MemoryRecallCitationSnapshot,
+    MemoryRecallToolDiagnosticsSnapshot,
+};
 use crate::task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, TaskRuntimeSnapshot, ToolDiagnosticsSnapshot,
 };
@@ -109,6 +112,8 @@ pub struct SessionDiagnosticsSnapshot {
     pub memory_recall_count: Option<u32>,
     pub latest_memory_recall_summary: Option<String>,
     pub memory_recall_citations: Vec<MemoryRecallCitationSnapshot>,
+    pub memory_deposition: Option<MemoryDepositionDiagnosticsSnapshot>,
+    pub memory_recall_tool: Option<MemoryRecallToolDiagnosticsSnapshot>,
     pub profile_context_state: Option<String>,
     pub profile_context_count: Option<u32>,
     pub active_skill_version_count: Option<u32>,

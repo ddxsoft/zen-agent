@@ -1,8 +1,61 @@
+use serde::{Deserialize, Serialize};
 use zen_agent_domain::{MemoryRecallCitationPayload, MemoryRecallResult};
 
 use crate::session::workflow::prompt_sanitization::sanitize_diagnostic_note;
 
 pub type MemoryRecallCitationSnapshot = MemoryRecallCitationPayload;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryDepositionDiagnosticsSnapshot {
+    pub policy_enabled: bool,
+    pub archivist_mode: String,
+    pub archivist_trigger: String,
+    pub latest_run_trigger: Option<String>,
+    pub latest_run_source_sequence_start: Option<i64>,
+    pub latest_run_source_sequence_end: Option<i64>,
+    pub proposed_count: u32,
+    pub skipped_count: u32,
+    pub accepted_count: u32,
+    pub degraded_count: u32,
+    pub duplicate_count: u32,
+    pub latest_candidate_kind: Option<String>,
+    pub latest_candidate_state: Option<String>,
+    pub latest_skip_reason: Option<String>,
+    pub latest_degraded_reason: Option<String>,
+    pub latest_confidence_label: Option<String>,
+    pub accepted_write_count: u32,
+    pub accepted_write_sanitization_posture: String,
+    pub confidence_vs_recall_score_note: String,
+    pub diagnostics_degraded_reason: Option<String>,
+}
+
+impl MemoryDepositionDiagnosticsSnapshot {
+    pub(crate) fn diagnostics_unavailable() -> Self {
+        Self {
+            accepted_write_sanitization_posture: "unknown".to_owned(),
+            confidence_vs_recall_score_note:
+                "deposition confidence and recall score are separate signals".to_owned(),
+            diagnostics_degraded_reason: Some("diagnostics_unavailable".to_owned()),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryRecallToolDiagnosticsSnapshot {
+    pub state: String,
+    pub reason: String,
+    pub citation_count: u32,
+    pub summary: Option<String>,
+    pub rendered_chars: usize,
+    pub diagnostics_degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct MemoryOperatorDiagnosticsProjection {
+    pub deposition: MemoryDepositionDiagnosticsSnapshot,
+    pub recall_tool: Option<MemoryRecallToolDiagnosticsSnapshot>,
+}
 
 pub(crate) fn select_memory_recall_results_for_prompt(
     results: Vec<MemoryRecallResult>,

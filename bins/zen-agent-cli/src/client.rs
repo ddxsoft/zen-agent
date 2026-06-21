@@ -75,9 +75,11 @@ use zen_agent_proto::control::{
     McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
     McpServerOperatorSnapshot as ProtoMcpServerOperatorSnapshot,
     McpToolInvokeOutcomeSnapshot as ProtoMcpToolInvokeOutcomeSnapshot,
+    MemoryDepositionDiagnosticsSnapshot as ProtoMemoryDepositionDiagnosticsSnapshot,
     MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
     MemoryRecallCitationSnapshot as ProtoMemoryRecallCitationSnapshot,
+    MemoryRecallToolDiagnosticsSnapshot as ProtoMemoryRecallToolDiagnosticsSnapshot,
     ModelDescriptor as ProtoModelDescriptor, PauseRecurringTriggerRequest,
     PollChannelTransportReply, PollChannelTransportRequest, PreviewScheduleRequest,
     ProfileFactSnapshot as ProtoProfileFactSnapshot,
@@ -87,8 +89,8 @@ use zen_agent_proto::control::{
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadRequest,
-    RefreshRemoteRegistryRequest, RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest,
-    RejectScheduleIntentRequest,
+    RecallMemoryOnDemandRequest, RefreshRemoteRegistryRequest, RejectChannelBindingRequest,
+    RejectRemoteRegistryReviewRequest, RejectScheduleIntentRequest,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
     RemoteCatalogEntryOperatorSnapshot as ProtoRemoteCatalogEntryOperatorSnapshot,
     RemoteRegistryInstallReviewSnapshot as ProtoRemoteRegistryInstallReviewSnapshot,
@@ -503,6 +505,8 @@ pub struct SessionDiagnosticsSnapshot {
     pub memory_recall_count: Option<u32>,
     pub latest_memory_recall_summary: Option<String>,
     pub memory_recall_citations: Vec<MemoryRecallCitationSnapshot>,
+    pub memory_deposition: Option<MemoryDepositionDiagnosticsSnapshot>,
+    pub memory_recall_tool: Option<MemoryRecallToolDiagnosticsSnapshot>,
     pub memory_write_state: Option<String>,
     pub recovery_projection_state: Option<String>,
     pub latest_compression_summary: Option<String>,
@@ -606,6 +610,49 @@ pub struct MemoryRecallCitationSnapshot {
     pub degraded_reason: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryDepositionDiagnosticsSnapshot {
+    pub policy_enabled: bool,
+    pub archivist_mode: String,
+    pub archivist_trigger: String,
+    pub latest_run_trigger: Option<String>,
+    pub latest_run_source_sequence_start: Option<i64>,
+    pub latest_run_source_sequence_end: Option<i64>,
+    pub proposed_count: u32,
+    pub skipped_count: u32,
+    pub accepted_count: u32,
+    pub degraded_count: u32,
+    pub duplicate_count: u32,
+    pub latest_candidate_kind: Option<String>,
+    pub latest_candidate_state: Option<String>,
+    pub latest_skip_reason: Option<String>,
+    pub latest_degraded_reason: Option<String>,
+    pub latest_confidence_label: Option<String>,
+    pub accepted_write_count: u32,
+    pub accepted_write_sanitization_posture: String,
+    pub confidence_vs_recall_score_note: String,
+    pub diagnostics_degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryRecallToolDiagnosticsSnapshot {
+    pub state: String,
+    pub reason: String,
+    pub citation_count: u32,
+    pub summary: Option<String>,
+    pub rendered_chars: u64,
+    pub diagnostics_degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryRecallOnDemandSnapshot {
+    pub state: String,
+    pub reason: String,
+    pub summary: Option<String>,
+    pub citations: Vec<MemoryRecallCitationSnapshot>,
+    pub rendered_chars: u64,
+}
+
 impl SessionDiagnosticsSnapshot {
     pub fn empty_for_test() -> Self {
         Self {
@@ -638,6 +685,8 @@ impl SessionDiagnosticsSnapshot {
             memory_recall_count: None,
             latest_memory_recall_summary: None,
             memory_recall_citations: Vec::new(),
+            memory_deposition: None,
+            memory_recall_tool: None,
             memory_write_state: None,
             recovery_projection_state: None,
             latest_compression_summary: None,
@@ -3835,6 +3884,42 @@ pub async fn list_memory_evidence(
         .collect())
 }
 
+pub async fn recall_memory_on_demand(
+    endpoint: String,
+    workspace_id: String,
+    session_id: Option<String>,
+    query_text: String,
+    scopes: Vec<String>,
+    limit: usize,
+    min_score: Option<u32>,
+    char_budget: Option<usize>,
+) -> Result<MemoryRecallOnDemandSnapshot> {
+    let mut memory = MemoryEvidenceControlClient::connect(endpoint).await?;
+    let reply = memory
+        .recall_memory_on_demand(RecallMemoryOnDemandRequest {
+            workspace_id,
+            session_id,
+            query_text,
+            scopes,
+            limit: limit as u32,
+            min_score,
+            char_budget: char_budget.map(|value| value as u32),
+        })
+        .await?
+        .into_inner();
+    Ok(MemoryRecallOnDemandSnapshot {
+        state: reply.state,
+        reason: reply.reason,
+        summary: reply.summary,
+        citations: reply
+            .citations
+            .into_iter()
+            .map(map_memory_recall_citation_snapshot)
+            .collect(),
+        rendered_chars: reply.rendered_chars,
+    })
+}
+
 pub async fn fetch_aggregated_diagnostics(
     endpoint: String,
     session_id: Option<String>,
@@ -4162,6 +4247,12 @@ pub async fn get_session_diagnostics(
             .into_iter()
             .map(map_memory_recall_citation_snapshot)
             .collect(),
+        memory_deposition: reply
+            .memory_deposition
+            .map(map_memory_deposition_diagnostics_snapshot),
+        memory_recall_tool: reply
+            .memory_recall_tool
+            .map(map_memory_recall_tool_diagnostics_snapshot),
         memory_write_state: non_empty(reply.memory_write_state),
         recovery_projection_state: non_empty(reply.recovery_projection_state),
         latest_compression_summary: non_empty(reply.latest_compression_summary),
@@ -6258,6 +6349,46 @@ fn map_memory_recall_citation_snapshot(
         title: citation.title,
         updated_at: citation.updated_at,
         degraded_reason: citation.degraded_reason,
+    }
+}
+
+fn map_memory_deposition_diagnostics_snapshot(
+    snapshot: ProtoMemoryDepositionDiagnosticsSnapshot,
+) -> MemoryDepositionDiagnosticsSnapshot {
+    MemoryDepositionDiagnosticsSnapshot {
+        policy_enabled: snapshot.policy_enabled,
+        archivist_mode: snapshot.archivist_mode,
+        archivist_trigger: snapshot.archivist_trigger,
+        latest_run_trigger: snapshot.latest_run_trigger,
+        latest_run_source_sequence_start: snapshot.latest_run_source_sequence_start,
+        latest_run_source_sequence_end: snapshot.latest_run_source_sequence_end,
+        proposed_count: snapshot.proposed_count,
+        skipped_count: snapshot.skipped_count,
+        accepted_count: snapshot.accepted_count,
+        degraded_count: snapshot.degraded_count,
+        duplicate_count: snapshot.duplicate_count,
+        latest_candidate_kind: snapshot.latest_candidate_kind,
+        latest_candidate_state: snapshot.latest_candidate_state,
+        latest_skip_reason: snapshot.latest_skip_reason,
+        latest_degraded_reason: snapshot.latest_degraded_reason,
+        latest_confidence_label: snapshot.latest_confidence_label,
+        accepted_write_count: snapshot.accepted_write_count,
+        accepted_write_sanitization_posture: snapshot.accepted_write_sanitization_posture,
+        confidence_vs_recall_score_note: snapshot.confidence_vs_recall_score_note,
+        diagnostics_degraded_reason: snapshot.diagnostics_degraded_reason,
+    }
+}
+
+fn map_memory_recall_tool_diagnostics_snapshot(
+    snapshot: ProtoMemoryRecallToolDiagnosticsSnapshot,
+) -> MemoryRecallToolDiagnosticsSnapshot {
+    MemoryRecallToolDiagnosticsSnapshot {
+        state: snapshot.state,
+        reason: snapshot.reason,
+        citation_count: snapshot.citation_count,
+        summary: snapshot.summary,
+        rendered_chars: snapshot.rendered_chars,
+        diagnostics_degraded_reason: snapshot.diagnostics_degraded_reason,
     }
 }
 

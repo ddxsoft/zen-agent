@@ -95,8 +95,14 @@ pub use mcp::snapshot::{
     McpResourceReadOutcomeSnapshot, McpResourceReadSnapshot, McpRuntimeDiagnosticsSnapshot,
     McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot,
 };
+pub use memory::diagnostics::{
+    MemoryDepositionDiagnosticsSnapshot, MemoryRecallToolDiagnosticsSnapshot,
+};
 pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use memory::workflow::deposition::MemoryDepositionProposalInput;
+pub use memory::workflow::on_demand_recall::{
+    MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
+};
 pub use provider_check::{
     run_provider_check, snapshot_from_evidence, ProviderCheckRequest, ProviderCheckRunInput,
     ProviderCheckRunOutput, ProviderCheckRunner, ProviderCheckSnapshot,

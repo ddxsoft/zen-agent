@@ -333,6 +333,25 @@ impl StaticNativeToolRegistry {
             ToolAvailability::Available,
             ToolAvailability::Available,
         ));
+        let mut memory_recall = ToolSpec::native(
+            "memory.recall_on_demand",
+            "Recall bounded sanitized memory metadata for the current task.",
+            ToolInputSchema::object(vec![
+                ("query_text".to_owned(), "string".to_owned()),
+                ("scopes".to_owned(), "array".to_owned()),
+                ("limit".to_owned(), "integer".to_owned()),
+                ("min_score".to_owned(), "integer".to_owned()),
+                ("char_budget".to_owned(), "integer".to_owned()),
+            ]),
+        )
+        .with_category(ToolCategory::Memory)
+        .with_permission_level(ToolPermissionLevel::Read)
+        .with_toolset("memory")
+        .with_requires_approval_hint(true)
+        .with_max_result_bytes(Some(16 * 1024))
+        .with_default_compaction_rule("memory_recall_metadata_summary");
+        memory_recall.is_high_frequency = false;
+        tools.push(memory_recall);
         Self { tools }
     }
 

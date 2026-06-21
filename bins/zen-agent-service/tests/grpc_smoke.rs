@@ -7,9 +7,10 @@ use std::sync::{
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
-use zen_agent_app::{RuntimeTestBuilder, ChannelBindingReviewRequest, ChannelIngressRequest};
+use zen_agent_app::{ChannelBindingReviewRequest, ChannelIngressRequest, RuntimeTestBuilder};
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, MemoryArchivistMode,
+    MemoryArchivistTrigger, MemoryDepositionKind, MemoryDepositionPolicy, ModelMessage,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
 use zen_agent_proto::control::{
@@ -39,10 +40,11 @@ use zen_agent_proto::control::{
     ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
     ListSkillCandidatesRequest, ListSkillPackagesRequest, ListSkillRegistryEntriesRequest,
     ListTaskGraphsRequest, ListTasksRequest, PollChannelTransportRequest,
-    RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
-    ResumeParentFromTaskGraphRequest, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
-    ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest,
-    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    RecallMemoryOnDemandRequest, RefreshRemoteRegistryRequest, ResetProfileFactsRequest,
+    RespondApprovalRequest, ResumeParentFromTaskGraphRequest, ResumeSessionRequest,
+    ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest,
+    ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
     StartSessionRequest, SubmitChannelIngressRequest, SubmitGatewayPromptRequest,
     SubmitPromptRequest, TestChannelTransportRequest, TickChannelDeliveryRequest,
@@ -1448,7 +1450,10 @@ async fn grpc_task_outcome_trigger_reports_fired_reason() -> Result<()> {
         .stewardship()
         .create_watch_trigger(zen_agent_app::CreateWatchTriggerRequest {
             goal_id: goal.goal_id.clone(),
-            follow_up_task_id: service.stewardship().list_follow_ups_for_goal(&goal.goal_id, 10).await?[0]
+            follow_up_task_id: service
+                .stewardship()
+                .list_follow_ups_for_goal(&goal.goal_id, 10)
+                .await?[0]
                 .follow_up_task_id
                 .clone(),
             kind: "TASK_OUTCOME".to_owned(),
@@ -1829,6 +1834,94 @@ async fn grpc_memory_evidence_control_lists_session_scoped_chunks() -> Result<()
         started.session_id
     );
     assert!(chunk.normalized_content.contains("hello"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_recall_and_deposition_diagnostics_round_trip() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        archivist_trigger: MemoryArchivistTrigger::ExplicitOnly,
+        auto_accept_kinds: vec![MemoryDepositionKind::Decision],
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .memory()
+        .run_memory_archivist_with_source_for_test(
+            started.workspace_id.clone(),
+            "Decision: use concise plans secret=raw-grpc-secret".to_owned(),
+        )
+        .await?;
+    let waiting = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            r#"tool:memory.recall_on_demand {"query_text":"concise plans","scopes":["WORKSPACE"],"limit":5,"min_score":1,"char_budget":2048}"#
+                .to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "gRPC diagnostics".to_owned(),
+        )
+        .await?;
+
+    let mut memory_client = MemoryEvidenceControlClient::connect(endpoint.clone()).await?;
+    let recall = memory_client
+        .recall_memory_on_demand(RecallMemoryOnDemandRequest {
+            workspace_id: started.workspace_id.clone(),
+            session_id: Some(started.session_id.clone()),
+            query_text: "concise plans".to_owned(),
+            scopes: vec!["WORKSPACE".to_owned()],
+            limit: 5,
+            min_score: Some(1),
+            char_budget: Some(2048),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(recall.state, "ok");
+    assert_eq!(recall.reason, "matched");
+    assert_eq!(recall.citations.len(), 1);
+    let recall_debug = format!("{recall:?}");
+    assert!(!recall_debug.contains("Decision: use concise plans"));
+    assert!(!recall_debug.contains("raw-grpc-secret"));
+
+    let mut diagnostics_client = DiagnosticsControlClient::connect(endpoint).await?;
+    let diagnostics = diagnostics_client
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 100,
+        })
+        .await?
+        .into_inner();
+    let deposition = diagnostics
+        .memory_deposition
+        .expect("deposition diagnostics");
+    assert_eq!(deposition.accepted_count, 1);
+    assert_eq!(
+        deposition.accepted_write_sanitization_posture,
+        "sanitized_metadata_only"
+    );
+    let recall_tool = diagnostics.memory_recall_tool.expect("recall diagnostics");
+    assert_eq!(recall_tool.state, "ok");
+    assert_eq!(recall_tool.reason, "matched");
+    assert_eq!(recall_tool.citation_count, 1);
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -4463,8 +4556,15 @@ async fn grpc_session_diagnostics_returns_tool_catalog_metadata() -> Result<()> 
         .into_inner();
 
     let tools = reply.tool_diagnostics.expect("tool diagnostics");
-    assert_eq!(tools.registered_tool_count, 14);
-    assert_eq!(tools.visible_tool_count, 14);
+    assert_eq!(tools.registered_tool_count, 15);
+    assert_eq!(tools.visible_tool_count, 15);
+    assert!(tools.tools.iter().any(|tool| {
+        tool.name == "memory.recall_on_demand"
+            && tool.toolset == "memory"
+            && tool.permission_level == "read"
+            && tool.requires_approval_hint
+            && !tool.is_high_frequency
+    }));
     assert!(tools.tools.iter().any(|tool| {
         tool.name == "native.fs.read"
             && tool.toolset == "filesystem"

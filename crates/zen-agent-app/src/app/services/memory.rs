@@ -22,9 +22,14 @@ use crate::{
     app::contracts::{
         LearningMemoryEvidenceRecorder, MemoryDiagnosticsReader,
         MemoryEvidenceDiagnosticsProjection, MemoryGoalLinkRecorder, MemoryGoalReader,
-        MemorySessionReader, RuntimeEventJournal, SessionMemoryPromptDiagnosticsInput,
+        MemoryRecallToolRuntime, MemorySessionReader, RuntimeEventJournal,
+        SessionMemoryPromptDiagnosticsInput,
     },
     memory::{
+        diagnostics::{
+            MemoryDepositionDiagnosticsSnapshot, MemoryOperatorDiagnosticsProjection,
+            MemoryRecallToolDiagnosticsSnapshot,
+        },
         snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
         workflow::{
             archivist::{
@@ -33,6 +38,10 @@ use crate::{
             },
             deposition::{build_memory_deposition_candidate, MemoryDepositionProposalInput},
             evidence_ingestion::build_memory_evidence_ingest_batch,
+            on_demand_recall::{
+                build_on_demand_recall_query, project_on_demand_recall_results,
+                MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
+            },
             write::{admit_memory_record_write, sanitize_memory_write_text},
         },
     },
@@ -86,6 +95,13 @@ impl MemoryService {
             &self.deps.deposition_policy,
         );
         10
+    }
+
+    pub(crate) async fn recall_memory_on_demand(
+        &self,
+        input: MemoryOnDemandRecallInput,
+    ) -> Result<MemoryOnDemandRecallProjection> {
+        <Self as MemoryRecallToolRuntime>::recall_memory_on_demand(self, input).await
     }
 
     pub(crate) async fn remember_user_memory(
@@ -838,10 +854,156 @@ impl MemoryService {
     }
 }
 
+#[async_trait::async_trait]
+impl MemoryRecallToolRuntime for MemoryService {
+    async fn recall_memory_on_demand(
+        &self,
+        input: MemoryOnDemandRecallInput,
+    ) -> Result<MemoryOnDemandRecallProjection> {
+        let query = match build_on_demand_recall_query(&input, OffsetDateTime::now_utc()) {
+            Ok(query) => query,
+            Err(_) => {
+                return Ok(MemoryOnDemandRecallProjection {
+                    state: "degraded".to_owned(),
+                    reason: "validation_failed".to_owned(),
+                    summary: None,
+                    citations: Vec::new(),
+                    rendered_chars: 0,
+                });
+            }
+        };
+        let results = match self.deps.memories.recall_memories_for_context(query).await {
+            Ok(results) => results,
+            Err(_) => {
+                return Ok(MemoryOnDemandRecallProjection {
+                    state: "degraded".to_owned(),
+                    reason: "store_unavailable".to_owned(),
+                    summary: None,
+                    citations: Vec::new(),
+                    rendered_chars: 0,
+                });
+            }
+        };
+        Ok(project_on_demand_recall_results(
+            results,
+            input.limit,
+            input.char_budget,
+        ))
+    }
+}
+
 const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = "v0.5.3-m3-job-v1";
 
 #[async_trait::async_trait]
 impl MemoryDiagnosticsReader for MemoryService {
+    async fn inspect_memory_operator_diagnostics(
+        &self,
+        workspace_id: &str,
+        session_id: &SessionId,
+    ) -> Result<MemoryOperatorDiagnosticsProjection> {
+        const CANDIDATE_WINDOW: u32 = 100;
+
+        let latest_run = self
+            .deps
+            .deposition
+            .list_latest_memory_deposition_runs(workspace_id, 1)
+            .await?
+            .into_iter()
+            .next();
+        let candidates = self
+            .deps
+            .deposition
+            .list_latest_memory_deposition_candidates(workspace_id, CANDIDATE_WINDOW)
+            .await?;
+        let latest_candidate = candidates.first();
+        let accepted_count = candidates
+            .iter()
+            .filter(|candidate| candidate.state == MemoryDepositionState::Accepted)
+            .count() as u32;
+        let deposition = MemoryDepositionDiagnosticsSnapshot {
+            policy_enabled: self.deps.deposition_policy.enabled,
+            archivist_mode: self
+                .deps
+                .deposition_policy
+                .archivist_mode
+                .as_str()
+                .to_owned(),
+            archivist_trigger: self
+                .deps
+                .deposition_policy
+                .archivist_trigger
+                .as_str()
+                .to_owned(),
+            latest_run_trigger: latest_run.as_ref().map(|run| run.trigger.clone()),
+            latest_run_source_sequence_start: latest_run
+                .as_ref()
+                .and_then(|run| run.source_sequence_start),
+            latest_run_source_sequence_end: latest_run
+                .as_ref()
+                .and_then(|run| run.source_sequence_end),
+            proposed_count: latest_run.as_ref().map_or(0, |run| run.proposed_count),
+            skipped_count: latest_run.as_ref().map_or(0, |run| run.skipped_count),
+            accepted_count,
+            degraded_count: latest_run.as_ref().map_or(0, |run| run.degraded_count),
+            duplicate_count: latest_run.as_ref().map_or(0, |run| run.duplicate_count),
+            latest_candidate_kind: latest_candidate
+                .map(|candidate| candidate.kind.as_str().to_owned()),
+            latest_candidate_state: latest_candidate
+                .map(|candidate| candidate.state.as_str().to_owned()),
+            latest_skip_reason: latest_candidate
+                .and_then(|candidate| candidate.skip_reason.as_ref())
+                .map(|reason| reason.as_str().to_owned()),
+            latest_degraded_reason: latest_candidate
+                .and_then(|candidate| candidate.degraded_reason.as_ref())
+                .map(|reason| reason.as_str().to_owned()),
+            latest_confidence_label: latest_candidate
+                .map(|candidate| candidate.confidence_label.clone()),
+            accepted_write_count: accepted_count,
+            accepted_write_sanitization_posture: if accepted_count == 0 {
+                "none".to_owned()
+            } else {
+                "sanitized_metadata_only".to_owned()
+            },
+            confidence_vs_recall_score_note:
+                "deposition confidence and recall score are separate signals".to_owned(),
+            diagnostics_degraded_reason: None,
+        };
+
+        let recall_tool = self
+            .deps
+            .journal
+            .list(session_id)
+            .await?
+            .into_iter()
+            .rev()
+            .filter(|event| event.event_kind == RuntimeEventKind::ToolCallCompleted)
+            .find_map(|event| {
+                let payload = serde_json::from_str::<zen_agent_domain::ToolCallCompletedPayload>(
+                    &event.payload_json,
+                )
+                .ok()?;
+                if payload.tool_name != "memory.recall_on_demand" {
+                    return None;
+                }
+                let projection =
+                    serde_json::from_str::<MemoryOnDemandRecallProjection>(&payload.output_json)
+                        .ok()?;
+                Some(MemoryRecallToolDiagnosticsSnapshot {
+                    state: projection.state,
+                    reason: projection.reason,
+                    citation_count: projection.citations.len() as u32,
+                    summary: projection.summary,
+                    rendered_chars: projection.rendered_chars,
+                    diagnostics_degraded_reason: None,
+                })
+            });
+
+        Ok(MemoryOperatorDiagnosticsProjection {
+            deposition,
+            recall_tool,
+        })
+    }
+
     async fn inspect_memory_evidence_diagnostics(
         &self,
         workspace_id: String,

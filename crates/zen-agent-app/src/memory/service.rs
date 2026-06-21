@@ -7,7 +7,10 @@ use crate::{
     app::services::memory::MemoryService,
     memory::{
         snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
-        workflow::deposition::MemoryDepositionProposalInput,
+        workflow::{
+            deposition::MemoryDepositionProposalInput,
+            on_demand_recall::{MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection},
+        },
     },
 };
 
@@ -103,6 +106,20 @@ impl<'a> MemoryAppService<'a> {
         self.service
             .attempt_session_memory_write_for_test(session_id, task_id, title, content)
             .await
+    }
+
+    pub async fn recall_memory_on_demand(
+        &self,
+        input: MemoryOnDemandRecallInput,
+    ) -> Result<MemoryOnDemandRecallProjection> {
+        self.service.recall_memory_on_demand(input).await
+    }
+
+    pub async fn recall_memory_on_demand_for_test(
+        &self,
+        input: MemoryOnDemandRecallInput,
+    ) -> Result<MemoryOnDemandRecallProjection> {
+        self.recall_memory_on_demand(input).await
     }
 
     pub fn memory_deposition_policy_for_test(&self) -> MemoryDepositionPolicy {

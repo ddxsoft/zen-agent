@@ -1430,6 +1430,7 @@ pub fn draw_session_diagnostics_dashboard(
                 .runtime_events
                 .iter()
                 .map(|event| format!("{} {}", event.sequence_no, event.event_type))
+                .chain(format_memory_operator_diagnostics(snapshot).into_iter())
                 .collect::<Vec<_>>()
                 .join("\n"),
         )
@@ -3095,6 +3096,64 @@ fn format_latest_tool_outcome(snapshot: &SessionDiagnosticsSnapshot) -> String {
         snapshot.latest_tool_not_executed,
         snapshot.latest_tool_message
     )
+}
+
+fn format_memory_operator_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(deposition) = &snapshot.memory_deposition {
+        let run = match (
+            deposition.latest_run_trigger.as_deref(),
+            deposition.latest_run_source_sequence_start,
+            deposition.latest_run_source_sequence_end,
+        ) {
+            (Some(trigger), Some(start), Some(end)) => {
+                format!(" run={trigger} source={start}..{end}")
+            }
+            (Some(trigger), _, _) => format!(" run={trigger}"),
+            _ => String::new(),
+        };
+        lines.push(format!(
+            "memory_deposition: enabled={} archivist={} trigger={}{}",
+            deposition.policy_enabled, deposition.archivist_mode, deposition.archivist_trigger, run
+        ));
+        lines.push(format!(
+            "deposition_counts: proposed={} skipped={} accepted={} degraded={} duplicate={}",
+            deposition.proposed_count,
+            deposition.skipped_count,
+            deposition.accepted_count,
+            deposition.degraded_count,
+            deposition.duplicate_count
+        ));
+        if let (Some(kind), Some(state)) = (
+            deposition.latest_candidate_kind.as_deref(),
+            deposition.latest_candidate_state.as_deref(),
+        ) {
+            let reason = deposition
+                .latest_skip_reason
+                .as_deref()
+                .or(deposition.latest_degraded_reason.as_deref())
+                .unwrap_or("");
+            let confidence = deposition.latest_confidence_label.as_deref().unwrap_or("");
+            lines.push(format!(
+                "deposition_candidate: candidate={kind}/{state} reason={reason} confidence={confidence}"
+            ));
+        }
+        lines.push(format!(
+            "deposition_writes: accepted_writes={} sanitization={}",
+            deposition.accepted_write_count, deposition.accepted_write_sanitization_posture
+        ));
+        lines.push(format!(
+            "deposition_note: {}",
+            deposition.confidence_vs_recall_score_note
+        ));
+    }
+    if let Some(recall) = &snapshot.memory_recall_tool {
+        lines.push(format!(
+            "memory_recall_tool: recall_tool={}/{} citations={} chars={}",
+            recall.state, recall.reason, recall.citation_count, recall.rendered_chars
+        ));
+    }
+    lines
 }
 
 fn format_compression_retry_surface(snapshot: &SessionDiagnosticsSnapshot) -> String {

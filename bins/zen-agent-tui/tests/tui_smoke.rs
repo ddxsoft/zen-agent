@@ -878,6 +878,55 @@ fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
 }
 
 #[test]
+fn memory_deposition_and_recall_diagnostics_render_without_memory_previews() {
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        memory_deposition: Some(zen_agent_tui::client::MemoryDepositionDiagnosticsSnapshot {
+            policy_enabled: true,
+            archivist_mode: "operatorized".to_owned(),
+            archivist_trigger: "turn_completed".to_owned(),
+            latest_run_trigger: Some("turn_completed".to_owned()),
+            latest_run_source_sequence_start: Some(17),
+            latest_run_source_sequence_end: Some(23),
+            proposed_count: 4,
+            skipped_count: 1,
+            accepted_count: 2,
+            degraded_count: 0,
+            duplicate_count: 1,
+            latest_candidate_kind: Some("fact".to_owned()),
+            latest_candidate_state: Some("skipped".to_owned()),
+            latest_skip_reason: Some("duplicate".to_owned()),
+            latest_degraded_reason: None,
+            latest_confidence_label: Some("high".to_owned()),
+            accepted_write_count: 2,
+            accepted_write_sanitization_posture: "sanitized".to_owned(),
+            confidence_vs_recall_score_note: "deposition confidence is distinct from recall score"
+                .to_owned(),
+            diagnostics_degraded_reason: None,
+        }),
+        memory_recall_tool: Some(zen_agent_tui::client::MemoryRecallToolDiagnosticsSnapshot {
+            state: "matched".to_owned(),
+            reason: "results_found".to_owned(),
+            citation_count: 2,
+            summary: Some("2 bounded citations".to_owned()),
+            rendered_chars: 180,
+            diagnostics_degraded_reason: None,
+        }),
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 260, 80);
+
+    assert!(rendered.contains("archivist=operatorized"));
+    assert!(rendered.contains("source=17..23"));
+    assert!(rendered.contains("proposed=4 skipped=1 accepted=2 degraded=0 duplicate=1"));
+    assert!(rendered.contains("candidate=fact/skipped reason=duplicate confidence=high"));
+    assert!(rendered.contains("accepted_writes=2 sanitization=sanitized"));
+    assert!(rendered.contains("confidence is distinct from recall score"));
+    assert!(rendered.contains("recall_tool=matched/results_found citations=2 chars=180"));
+    assert!(!rendered.contains("memory preview"));
+}
+
+#[test]
 fn tui_session_diagnostics_renders_compression_retry_surface() {
     let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
         latest_checkpoint_layer: Some("microcompact".to_owned()),

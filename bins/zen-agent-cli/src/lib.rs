@@ -210,6 +210,49 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         "memory recall citations: {}",
         format_memory_recall_citations(&snapshot.memory_recall_citations)
     ));
+    if let Some(deposition) = snapshot.memory_deposition.as_ref() {
+        lines.push(format!(
+            "memory deposition: enabled={} mode={} trigger={} run={} source={}..{} proposed={} skipped={} accepted={} degraded={} duplicate={} latest={}/{} skip={} confidence={} degraded_reason={} accepted_writes={} sanitization={}",
+            deposition.policy_enabled,
+            deposition.archivist_mode,
+            deposition.archivist_trigger,
+            deposition.latest_run_trigger.as_deref().unwrap_or(""),
+            deposition
+                .latest_run_source_sequence_start
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            deposition
+                .latest_run_source_sequence_end
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            deposition.proposed_count,
+            deposition.skipped_count,
+            deposition.accepted_count,
+            deposition.degraded_count,
+            deposition.duplicate_count,
+            deposition.latest_candidate_kind.as_deref().unwrap_or(""),
+            deposition.latest_candidate_state.as_deref().unwrap_or(""),
+            deposition.latest_skip_reason.as_deref().unwrap_or(""),
+            deposition.latest_confidence_label.as_deref().unwrap_or(""),
+            deposition.latest_degraded_reason.as_deref().unwrap_or(""),
+            deposition.accepted_write_count,
+            deposition.accepted_write_sanitization_posture,
+        ));
+        lines.push(format!(
+            "memory deposition note: {}",
+            deposition.confidence_vs_recall_score_note
+        ));
+    }
+    if let Some(recall) = snapshot.memory_recall_tool.as_ref() {
+        lines.push(format!(
+            "memory recall tool: state={} reason={} citations={} rendered_chars={} summary={}",
+            recall.state,
+            recall.reason,
+            recall.citation_count,
+            recall.rendered_chars,
+            recall.summary.as_deref().unwrap_or("")
+        ));
+    }
     lines.push(format!("memory write: {memory_write}"));
     lines.push(format!("recovery: {recovery}"));
     lines.push(format!("compression: {compression}"));
@@ -3749,6 +3792,46 @@ pub async fn run_memory_evidence_list_command(
         client::list_memory_evidence(endpoint, workspace_id, goal_id, session_id, scope, limit)
             .await?;
     Ok(format_memory_evidence(&chunks))
+}
+
+pub async fn run_memory_recall_command(
+    endpoint: String,
+    workspace_id: String,
+    session_id: Option<String>,
+    query_text: String,
+    scopes: Vec<String>,
+    limit: usize,
+    min_score: Option<u32>,
+    char_budget: Option<usize>,
+) -> Result<String> {
+    let snapshot = client::recall_memory_on_demand(
+        endpoint,
+        workspace_id,
+        session_id,
+        query_text,
+        scopes,
+        limit,
+        min_score,
+        char_budget,
+    )
+    .await?;
+    Ok(format_memory_recall_on_demand(&snapshot))
+}
+
+pub fn format_memory_recall_on_demand(snapshot: &client::MemoryRecallOnDemandSnapshot) -> String {
+    let citations = if snapshot.citations.is_empty() {
+        "none".to_owned()
+    } else {
+        format_memory_recall_citations(&snapshot.citations)
+    };
+    format!(
+        "state: {}\nreason: {}\nsummary: {}\nrendered_chars: {}\ncitations: {}\n",
+        snapshot.state,
+        snapshot.reason,
+        snapshot.summary.as_deref().unwrap_or(""),
+        snapshot.rendered_chars,
+        citations,
+    )
 }
 
 pub async fn run_aggregated_diagnostics_command(

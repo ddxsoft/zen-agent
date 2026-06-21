@@ -2346,6 +2346,80 @@ fn proto_exposes_m2_profile_control_contract() {
 }
 
 #[test]
+fn memory_recall_on_demand_contract_is_additive() {
+    let _client = std::any::type_name::<
+        zen_agent_proto::control::memory_evidence_control_client::MemoryEvidenceControlClient<
+            tonic::transport::Channel,
+        >,
+    >();
+    let request = zen_agent_proto::control::RecallMemoryOnDemandRequest {
+        workspace_id: "default".to_owned(),
+        session_id: Some("session-1".to_owned()),
+        query_text: "concise plans".to_owned(),
+        scopes: vec!["USER".to_owned(), "WORKSPACE".to_owned()],
+        limit: 5,
+        min_score: Some(1),
+        char_budget: Some(2048),
+    };
+    let reply = zen_agent_proto::control::RecallMemoryOnDemandReply {
+        state: "ok".to_owned(),
+        reason: "matched".to_owned(),
+        summary: Some("results=1,score=7".to_owned()),
+        citations: vec![MemoryRecallCitationSnapshot {
+            memory_id: "memory-1".to_owned(),
+            scope: "USER".to_owned(),
+            score: 7,
+            reason: "content_term_match".to_owned(),
+            matched_terms: vec!["concise".to_owned()],
+            title: String::new(),
+            updated_at: "2026-06-21T00:00:00Z".to_owned(),
+            degraded_reason: None,
+        }],
+        rendered_chars: 42,
+    };
+    let diagnostics = GetSessionDiagnosticsReply {
+        memory_deposition: Some(
+            zen_agent_proto::control::MemoryDepositionDiagnosticsSnapshot {
+                policy_enabled: true,
+                archivist_mode: "deterministic".to_owned(),
+                archivist_trigger: "explicit_only".to_owned(),
+                accepted_count: 1,
+                confidence_vs_recall_score_note:
+                    "deposition confidence and recall score are separate signals".to_owned(),
+                ..Default::default()
+            },
+        ),
+        memory_recall_tool: Some(
+            zen_agent_proto::control::MemoryRecallToolDiagnosticsSnapshot {
+                state: "ok".to_owned(),
+                reason: "matched".to_owned(),
+                citation_count: 1,
+                ..Default::default()
+            },
+        ),
+        ..Default::default()
+    };
+
+    assert_eq!(request.limit, 5);
+    assert_eq!(reply.citations.len(), 1);
+    assert_eq!(reply.citations[0].title, "");
+    assert_eq!(
+        diagnostics
+            .memory_deposition
+            .expect("deposition diagnostics")
+            .accepted_count,
+        1
+    );
+    assert_eq!(
+        diagnostics
+            .memory_recall_tool
+            .expect("recall diagnostics")
+            .citation_count,
+        1
+    );
+}
+
+#[test]
 fn proto_exposes_skill_candidate_review_messages() {
     let list = ListSkillCandidatesRequest {
         state: "NEEDS_REVIEW".to_owned(),

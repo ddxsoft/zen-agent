@@ -1981,6 +1981,8 @@ message GetSessionDiagnosticsReply {
   string latest_llm_compaction_validation_failure = 116;
   uint64 latest_llm_compaction_cost_micros = 117;
   bool llm_compaction_deterministic_fallback_available = 118;
+  optional MemoryDepositionDiagnosticsSnapshot memory_deposition = 119;
+  optional MemoryRecallToolDiagnosticsSnapshot memory_recall_tool = 120;
 }
 
 message MemoryRecallCitationSnapshot {
@@ -1992,6 +1994,56 @@ message MemoryRecallCitationSnapshot {
   string title = 6;
   string updated_at = 7;
   optional string degraded_reason = 8;
+}
+
+message MemoryDepositionDiagnosticsSnapshot {
+  bool policy_enabled = 1;
+  string archivist_mode = 2;
+  string archivist_trigger = 3;
+  optional string latest_run_trigger = 4;
+  optional int64 latest_run_source_sequence_start = 5;
+  optional int64 latest_run_source_sequence_end = 6;
+  uint32 proposed_count = 7;
+  uint32 skipped_count = 8;
+  uint32 accepted_count = 9;
+  uint32 degraded_count = 10;
+  uint32 duplicate_count = 11;
+  optional string latest_candidate_kind = 12;
+  optional string latest_candidate_state = 13;
+  optional string latest_skip_reason = 14;
+  optional string latest_degraded_reason = 15;
+  optional string latest_confidence_label = 16;
+  uint32 accepted_write_count = 17;
+  string accepted_write_sanitization_posture = 18;
+  string confidence_vs_recall_score_note = 19;
+  optional string diagnostics_degraded_reason = 20;
+}
+
+message MemoryRecallToolDiagnosticsSnapshot {
+  string state = 1;
+  string reason = 2;
+  uint32 citation_count = 3;
+  optional string summary = 4;
+  uint64 rendered_chars = 5;
+  optional string diagnostics_degraded_reason = 6;
+}
+
+message RecallMemoryOnDemandRequest {
+  string workspace_id = 1;
+  optional string session_id = 2;
+  string query_text = 3;
+  repeated string scopes = 4;
+  uint32 limit = 5;
+  optional uint32 min_score = 6;
+  optional uint32 char_budget = 7;
+}
+
+message RecallMemoryOnDemandReply {
+  string state = 1;
+  string reason = 2;
+  optional string summary = 3;
+  repeated MemoryRecallCitationSnapshot citations = 4;
+  uint64 rendered_chars = 5;
 }
 
 message GetTaskDiagnosticsRequest {
@@ -3089,6 +3141,7 @@ service SkillLifecycleControl {
 
 service MemoryEvidenceControl {
   rpc ListMemoryEvidence(ListMemoryEvidenceRequest) returns (ListMemoryEvidenceReply);
+  rpc RecallMemoryOnDemand(RecallMemoryOnDemandRequest) returns (RecallMemoryOnDemandReply);
 }
 
 service TaskControl {

@@ -1,10 +1,23 @@
 use anyhow::Result;
 use uuid::Uuid;
 use zen_agent_app::CreateStewardshipGoalRequest;
+use zen_agent_app::MemoryOnDemandRecallInput;
 use zen_agent_domain::{
     MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
     MemoryDepositionPolicy, MemoryDepositionSource, MemoryImportanceSignal, MemoryScope,
 };
+
+fn on_demand_recall_input(query_text: &str) -> MemoryOnDemandRecallInput {
+    MemoryOnDemandRecallInput {
+        workspace_id: "default".to_owned(),
+        session_id: None,
+        query_text: query_text.to_owned(),
+        scopes: vec!["USER".to_owned(), "WORKSPACE".to_owned()],
+        limit: 1,
+        min_score: Some(1),
+        char_budget: 64,
+    }
+}
 
 #[tokio::test]
 async fn prompt_sections_redact_raw_secret_like_values() -> Result<()> {
@@ -632,6 +645,79 @@ async fn memory_recall_diagnostics_explain_selected_memory_without_raw_content()
     assert!(summary.contains("terms=concise"));
     assert!(!summary.contains("Prefer concise implementation plans"));
     assert!(!summary.contains("raw-token"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn on_demand_recall_uses_existing_store_and_returns_bounded_citations() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    service
+        .memory()
+        .remember_user_memory(
+            "raw-secret-title".to_owned(),
+            "Prefer concise plans secret=raw-secret".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .remember_user_memory(
+            "second match".to_owned(),
+            "Concise plans should include verification.".to_owned(),
+        )
+        .await?;
+
+    let projection = service
+        .memory()
+        .recall_memory_on_demand_for_test(on_demand_recall_input("concise plans"))
+        .await?;
+    let serialized = serde_json::to_string(&projection)?;
+
+    assert_eq!(projection.state, "ok");
+    assert_eq!(projection.reason, "matched");
+    assert!(projection.citations.len() <= 1);
+    assert!(projection.rendered_chars <= 64);
+    assert!(!serialized.contains("raw-secret-title"));
+    assert!(!serialized.contains("raw-secret"));
+    assert!(!serialized.contains("Prefer concise plans"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn on_demand_recall_zero_match_is_skipped_not_error() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+
+    let projection = service
+        .memory()
+        .recall_memory_on_demand_for_test(on_demand_recall_input("missing recall value"))
+        .await?;
+
+    assert_eq!(projection.state, "skipped");
+    assert_eq!(projection.reason, "no_matches");
+    assert!(projection.citations.is_empty());
+    assert_eq!(projection.rendered_chars, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn on_demand_recall_store_failure_is_degraded_not_raw_error() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_recall_failing()
+        .await?;
+
+    let projection = service
+        .memory()
+        .recall_memory_on_demand_for_test(on_demand_recall_input("concise plans"))
+        .await?;
+    let serialized = serde_json::to_string(&projection)?;
+
+    assert_eq!(projection.state, "degraded");
+    assert_eq!(projection.reason, "store_unavailable");
+    assert!(projection.citations.is_empty());
+    assert!(!serialized.contains("fault injected"));
     Ok(())
 }
 

@@ -39,6 +39,10 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                 "workspace shell command",
                 "WORKSPACE_SHELL",
             ),
+            "memory.recall_on_demand" => PolicyDecision::require_approval(
+                &request.tool_name,
+                "explicit bounded memory recall",
+            ),
             "legacy.echo" => {
                 PolicyDecision::require_approval(&request.tool_name, "legacy compatibility tool")
             }

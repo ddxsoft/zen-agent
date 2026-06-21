@@ -1444,6 +1444,81 @@ async fn cli_lists_memory_evidence_for_session_scope() -> Result<()> {
 }
 
 #[tokio::test]
+async fn cli_memory_recall_returns_bounded_zero_match_projection() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let rendered = zen_agent_cli::run_memory_recall_command(
+        endpoint,
+        "default".to_owned(),
+        None,
+        "missing memory value".to_owned(),
+        vec!["USER".to_owned(), "WORKSPACE".to_owned()],
+        5,
+        Some(1),
+        Some(2048),
+    )
+    .await?;
+
+    assert!(rendered.contains("state: skipped"));
+    assert!(rendered.contains("reason: no_matches"));
+    assert!(rendered.contains("citations: none"));
+    assert!(!rendered.contains("raw content"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[test]
+fn deposition_diagnostics_render_service_owned_counts_and_recall_state() {
+    let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
+        memory_deposition: Some(zen_agent_cli::client::MemoryDepositionDiagnosticsSnapshot {
+            policy_enabled: true,
+            archivist_mode: "deterministic".to_owned(),
+            archivist_trigger: "explicit_only".to_owned(),
+            latest_run_trigger: Some("explicit".to_owned()),
+            latest_run_source_sequence_start: Some(10),
+            latest_run_source_sequence_end: Some(20),
+            proposed_count: 3,
+            skipped_count: 1,
+            accepted_count: 1,
+            degraded_count: 1,
+            duplicate_count: 1,
+            latest_candidate_kind: Some("decision".to_owned()),
+            latest_candidate_state: Some("accepted".to_owned()),
+            latest_skip_reason: Some("duplicate".to_owned()),
+            latest_degraded_reason: None,
+            latest_confidence_label: Some("high".to_owned()),
+            accepted_write_count: 1,
+            accepted_write_sanitization_posture: "sanitized_metadata_only".to_owned(),
+            confidence_vs_recall_score_note:
+                "deposition confidence and recall score are separate signals".to_owned(),
+            diagnostics_degraded_reason: None,
+        }),
+        memory_recall_tool: Some(zen_agent_cli::client::MemoryRecallToolDiagnosticsSnapshot {
+            state: "ok".to_owned(),
+            reason: "matched".to_owned(),
+            citation_count: 1,
+            summary: Some("results=1,score=7".to_owned()),
+            rendered_chars: 42,
+            diagnostics_degraded_reason: None,
+        }),
+        ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_cli::format_diagnostics(&snapshot);
+
+    assert!(rendered
+        .contains("memory deposition: enabled=true mode=deterministic trigger=explicit_only"));
+    assert!(rendered.contains("source=10..20"));
+    assert!(rendered.contains("proposed=3 skipped=1 accepted=1 degraded=1 duplicate=1"));
+    assert!(rendered.contains("latest=decision/accepted skip=duplicate confidence=high"));
+    assert!(rendered.contains("accepted_writes=1 sanitization=sanitized_metadata_only"));
+    assert!(rendered.contains("memory recall tool: state=ok reason=matched citations=1"));
+    assert!(rendered.contains("confidence and recall score are separate"));
+    assert!(!rendered.contains("raw-diagnostic-secret"));
+}
+
+#[tokio::test]
 async fn transcript_command_prints_backend_owned_transcript() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = seed_single_turn(endpoint.clone()).await?;

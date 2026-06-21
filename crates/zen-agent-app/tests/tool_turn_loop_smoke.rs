@@ -87,6 +87,56 @@ async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Re
 }
 
 #[tokio::test]
+async fn memory_recall_tool_runs_after_approval_and_returns_no_raw_content() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .memory()
+        .remember_user_memory(
+            "raw-secret-title".to_owned(),
+            "Prefer concise plans secret=raw-secret".to_owned(),
+        )
+        .await?;
+
+    let waiting = service
+        .session()
+        .submit_prompt(
+            started.session_id,
+            r#"tool:memory.recall_on_demand {"query_text":"concise plans","scopes":["USER"],"limit":5,"min_score":1,"char_budget":2048}"#
+                .to_owned(),
+        )
+        .await?;
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+
+    let approved = service
+        .task()
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "bounded recall approved".to_owned(),
+        )
+        .await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(approved.task_id)
+        .await?;
+    let output = tool_calls[0].output_json.as_deref().expect("tool output");
+
+    assert_eq!(tool_calls.len(), 1);
+    assert_eq!(tool_calls[0].tool_name, "memory.recall_on_demand");
+    assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
+    assert!(output.contains(r#""state":"ok""#));
+    assert!(output.contains(r#""reason":"matched""#));
+    assert!(output.contains("memory_id"));
+    assert!(!output.contains("raw-secret-title"));
+    assert!(!output.contains("raw-secret"));
+    assert!(!output.contains("Prefer concise plans"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn tool_loop_rechecks_context_pressure_before_second_model_call() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()

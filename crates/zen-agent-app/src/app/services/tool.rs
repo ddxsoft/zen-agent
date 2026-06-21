@@ -2,6 +2,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Result;
 use async_trait::async_trait;
+use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
@@ -13,15 +14,17 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     BudgetLedgerPort, BudgetUsageQuery, PolicyEvaluatorPort, SandboxProfileCatalogPort,
-    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
-    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
+    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult,
+    ToolExecutorPort, ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort,
+    ToolSpecQuery,
 };
 
 use crate::{
     app::{
         contracts::{
-            ApprovalCommands, ReadinessToolReader, RuntimeEventJournal, RuntimeSideEffects,
-            SessionToolEcosystemDiagnosticsInput, ToolDiagnosticsEvidenceReader, ToolRuntime,
+            ApprovalCommands, MemoryRecallToolRuntime, ReadinessToolReader, RuntimeEventJournal,
+            RuntimeSideEffects, SessionToolEcosystemDiagnosticsInput,
+            ToolDiagnosticsEvidenceReader, ToolRuntime,
         },
         core_types::{
             ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
@@ -38,6 +41,9 @@ use crate::{
         workflow::build_local_ecosystem_snapshot,
     },
     mcp::diagnostics::McpRuntimeDiagnosticsInput,
+    memory::workflow::on_demand_recall::{
+        MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
+    },
     readiness::{
         snapshot::ReadinessCheckSnapshot,
         workflow::{
@@ -68,6 +74,7 @@ use crate::{
 pub(crate) struct ToolServiceDeps {
     pub registry: Arc<dyn ToolRegistryPort>,
     pub executor: Arc<dyn ToolExecutorPort>,
+    pub memory_recall: Arc<dyn MemoryRecallToolRuntime>,
     pub tool_calls: Arc<dyn ToolCallStorePort>,
     pub policy: Arc<dyn PolicyEvaluatorPort>,
     pub sandbox_profiles: Arc<dyn SandboxProfileCatalogPort>,
@@ -101,6 +108,7 @@ impl ToolService {
         let _ = (
             &self.deps.registry,
             &self.deps.executor,
+            &self.deps.memory_recall,
             &self.deps.tool_calls,
             &self.deps.policy,
             &self.deps.sandbox_profiles,
@@ -115,7 +123,7 @@ impl ToolService {
             &self.deps.diagnostics_evidence,
             &self.deps.side_effects,
         );
-        15
+        16
     }
 
     pub(crate) async fn list_registered_tools(
@@ -634,23 +642,32 @@ impl ToolService {
             )
             .await?;
 
-        let execution = match self
-            .deps
-            .executor
-            .execute_tool(ToolExecutionRequest {
-                tool_name: tool_call.tool_name.clone(),
-                input_json: tool_call.input_json.clone(),
-                context: ToolExecutionContext {
-                    workspace_id: session.workspace_id.clone(),
-                    session_id: session.session_id.0.to_string(),
-                    task_id: waiting_task.task_id.0.to_string(),
-                    workspace_root: self.deps.workspace_root.clone(),
-                    sandbox_profile,
-                },
-                backend: Some(tool_spec.backend.clone()),
-            })
-            .await
-        {
+        let execution_result = if tool_call.tool_name == "memory.recall_on_demand" {
+            Ok(self
+                .execute_memory_recall_tool(
+                    &session.workspace_id,
+                    &session.session_id.0.to_string(),
+                    &tool_call.input_json,
+                )
+                .await)
+        } else {
+            self.deps
+                .executor
+                .execute_tool(ToolExecutionRequest {
+                    tool_name: tool_call.tool_name.clone(),
+                    input_json: tool_call.input_json.clone(),
+                    context: ToolExecutionContext {
+                        workspace_id: session.workspace_id.clone(),
+                        session_id: session.session_id.0.to_string(),
+                        task_id: waiting_task.task_id.0.to_string(),
+                        workspace_root: self.deps.workspace_root.clone(),
+                        sandbox_profile,
+                    },
+                    backend: Some(tool_spec.backend.clone()),
+                })
+                .await
+        };
+        let execution = match execution_result {
             Ok(execution) => execution,
             Err(error) => {
                 self.complete_failed_tool_call(
@@ -767,6 +784,36 @@ impl ToolService {
                 ),
             },
         ))
+    }
+
+    async fn execute_memory_recall_tool(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+        input_json: &str,
+    ) -> ToolExecutionResult {
+        let projection = match serde_json::from_str::<MemoryRecallToolArguments>(input_json) {
+            Ok(arguments) => self
+                .deps
+                .memory_recall
+                .recall_memory_on_demand(MemoryOnDemandRecallInput {
+                    workspace_id: workspace_id.to_owned(),
+                    session_id: Some(session_id.to_owned()),
+                    query_text: arguments.query_text,
+                    scopes: arguments.scopes,
+                    limit: arguments.limit,
+                    min_score: arguments.min_score,
+                    char_budget: arguments.char_budget,
+                })
+                .await
+                .unwrap_or_else(|_| degraded_memory_recall_projection("service_unavailable")),
+            Err(_) => degraded_memory_recall_projection("validation_failed"),
+        };
+        ToolExecutionResult::succeeded(
+            serde_json::to_string(&projection).unwrap_or_else(|_| {
+                r#"{"state":"degraded","reason":"serialization_failed","summary":null,"citations":[],"rendered_chars":0}"#.to_owned()
+            }),
+        )
     }
 
     async fn persist_invalid_model_tool_call(
@@ -1023,6 +1070,31 @@ impl ToolService {
                 })
                 .collect(),
         })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct MemoryRecallToolArguments {
+    query_text: String,
+    scopes: Vec<String>,
+    limit: usize,
+    #[serde(default)]
+    min_score: Option<u32>,
+    #[serde(default = "default_memory_recall_char_budget")]
+    char_budget: usize,
+}
+
+fn default_memory_recall_char_budget() -> usize {
+    4096
+}
+
+fn degraded_memory_recall_projection(reason: &str) -> MemoryOnDemandRecallProjection {
+    MemoryOnDemandRecallProjection {
+        state: "degraded".to_owned(),
+        reason: reason.to_owned(),
+        summary: None,
+        citations: Vec::new(),
+        rendered_chars: 0,
     }
 }
 

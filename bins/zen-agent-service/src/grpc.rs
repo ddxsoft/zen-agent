@@ -28,8 +28,8 @@ use zen_agent_adapters::{
 };
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
-    ChannelIngressRequest, CompatibilityAppService,
-    McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
+    ChannelIngressRequest, CompatibilityAppService, McpOperatorConfigCatalogInput,
+    McpOperatorConfigErrorInput, McpOperatorConfigInput,
     ProviderCheckRequest as AppProviderCheckRequest, ProviderCheckRunInput, ProviderCheckRunOutput,
     ProviderCheckRunner, ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
     ServiceShellAppService, ZenAgentApp,
@@ -162,18 +162,22 @@ use zen_agent_proto::control::{
     ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpReply,
     ManualResumeFollowUpRequest, McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
     McpServerCheckEvidence, McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot,
-    McpToolInvokeOutcomeSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
-    MemoryRecallCitationSnapshot, ModelDescriptor, PauseRecurringTriggerReply,
-    PauseRecurringTriggerRequest, PollChannelTransportReply, PollChannelTransportRequest,
-    PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    McpToolInvokeOutcomeSnapshot,
+    MemoryDepositionDiagnosticsSnapshot as ProtoMemoryDepositionDiagnosticsSnapshot,
+    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, MemoryRecallCitationSnapshot,
+    MemoryRecallToolDiagnosticsSnapshot as ProtoMemoryRecallToolDiagnosticsSnapshot,
+    ModelDescriptor, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
+    PollChannelTransportReply, PollChannelTransportRequest, PreviewScheduleReply,
+    PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
     ProviderRouteSummary, ProviderStatusSnapshot,
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
-    RebindChannelThreadRequest, RefreshRemoteRegistryReply, RefreshRemoteRegistryRequest,
-    RejectChannelBindingReply, RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest,
-    RejectScheduleIntentReply, RejectScheduleIntentRequest, RememberedApprovalDecisionSnapshot,
+    RebindChannelThreadRequest, RecallMemoryOnDemandReply, RecallMemoryOnDemandRequest,
+    RefreshRemoteRegistryReply, RefreshRemoteRegistryRequest, RejectChannelBindingReply,
+    RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest, RejectScheduleIntentReply,
+    RejectScheduleIntentRequest, RememberedApprovalDecisionSnapshot,
     RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
     RemoteRegistryRefreshSnapshot, RemoteRegistryReviewReply, RemoteRegistrySourceOperatorSnapshot,
     RemoteRegistryStagedProposalSnapshot, ResetChannelBindingReply, ResetChannelBindingRequest,
@@ -956,7 +960,9 @@ impl ExtensionControl for ControlPlaneGrpc {
         _request: tonic::Request<ListExtensionsRequest>,
     ) -> Result<tonic::Response<ListExtensionsReply>, tonic::Status> {
         let snapshot = self
-            .app.extensions().list_extensions()
+            .app
+            .extensions()
+            .list_extensions()
             .await
             .map_err(map_app_service_error)?;
 
@@ -1002,7 +1008,8 @@ impl ExtensionControl for ControlPlaneGrpc {
         _request: tonic::Request<ListSkillPackagesRequest>,
     ) -> Result<tonic::Response<ListSkillPackagesReply>, tonic::Status> {
         let packages = self
-            .app.extensions()
+            .app
+            .extensions()
             .list_skill_packages()
             .await
             .map_err(map_skill_package_error)?;
@@ -1048,7 +1055,8 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<InspectSkillPackageRequest>,
     ) -> Result<tonic::Response<InspectSkillPackageReply>, tonic::Status> {
         let package = self
-            .app.extensions()
+            .app
+            .extensions()
             .inspect_skill_package(request.into_inner().skill_name)
             .await
             .map_err(map_skill_package_error)?;
@@ -1124,7 +1132,8 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ViewSkillPackageFileReply>, tonic::Status> {
         let request = request.into_inner();
         let view = self
-            .app.extensions()
+            .app
+            .extensions()
             .view_skill_package_file(request.skill_name, request.relative_path)
             .await
             .map_err(map_skill_package_error)?;
@@ -1144,12 +1153,14 @@ impl ExtensionControl for ControlPlaneGrpc {
         let request = request.into_inner();
         let state = match request.runtime_state.as_str() {
             "enabled" | "ENABLED" => {
-                self.app.extensions()
+                self.app
+                    .extensions()
                     .enable_skill_package(request.skill_name)
                     .await
             }
             "disabled" | "DISABLED" => {
-                self.app.extensions()
+                self.app
+                    .extensions()
                     .disable_skill_package(
                         request.skill_name,
                         (!request.disabled_reason.is_empty()).then_some(request.disabled_reason),
@@ -1177,7 +1188,8 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<ExplainSkillPackageRequest>,
     ) -> Result<tonic::Response<ExplainSkillPackageReply>, tonic::Status> {
         let explanation = self
-            .app.extensions()
+            .app
+            .extensions()
             .explain_skill_package(request.into_inner().skill_name)
             .await
             .map_err(map_skill_package_error)?;
@@ -1302,7 +1314,8 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<InspectExecutableSourceLifecycleReply>, tonic::Status> {
         let request = request.into_inner();
         let source = self
-            .app.extensions()
+            .app
+            .extensions()
             .inspect_executable_source_lifecycle(request.source_kind, request.source_id)
             .await
             .map_err(map_app_service_error)?;
@@ -1390,7 +1403,8 @@ impl ExtensionControl for ControlPlaneGrpc {
         _request: tonic::Request<ListRemoteRegistriesRequest>,
     ) -> Result<tonic::Response<ListRemoteRegistriesReply>, tonic::Status> {
         let registries = self
-            .app.extensions()
+            .app
+            .extensions()
             .list_remote_registries()
             .await
             .map_err(map_remote_registry_error)?;
@@ -1408,7 +1422,8 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<InspectRemoteRegistryReply>, tonic::Status> {
         let request = request.into_inner();
         let registry = self
-            .app.extensions()
+            .app
+            .extensions()
             .inspect_remote_registry(request.registry_id)
             .await
             .map_err(map_remote_registry_error)?
@@ -1423,7 +1438,8 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<RefreshRemoteRegistryRequest>,
     ) -> Result<tonic::Response<RefreshRemoteRegistryReply>, tonic::Status> {
         let refresh = self
-            .app.extensions()
+            .app
+            .extensions()
             .refresh_remote_registry(request.into_inner().registry_id)
             .await
             .map_err(map_remote_registry_error)?;
@@ -1437,7 +1453,8 @@ impl ExtensionControl for ControlPlaneGrpc {
         request: tonic::Request<ListRemoteCatalogEntriesRequest>,
     ) -> Result<tonic::Response<ListRemoteCatalogEntriesReply>, tonic::Status> {
         let entries = self
-            .app.extensions()
+            .app
+            .extensions()
             .list_remote_catalog_entries(request.into_inner().registry_id)
             .await
             .map_err(map_remote_registry_error)?;
@@ -1455,7 +1472,8 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<InspectRemoteCatalogEntryReply>, tonic::Status> {
         let request = request.into_inner();
         let entry = self
-            .app.extensions()
+            .app
+            .extensions()
             .inspect_remote_catalog_entry(request.registry_id, request.entry_id)
             .await
             .map_err(map_remote_registry_error)?
@@ -1471,7 +1489,8 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ReviewRemoteCatalogEntryReply>, tonic::Status> {
         let request = request.into_inner();
         let review = self
-            .app.extensions()
+            .app
+            .extensions()
             .open_remote_registry_install_review(request.registry_id, request.entry_id)
             .await
             .map_err(map_remote_registry_error)?;
@@ -1486,7 +1505,8 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<RemoteRegistryReviewReply>, tonic::Status> {
         let request = request.into_inner();
         let review = self
-            .app.extensions()
+            .app
+            .extensions()
             .approve_remote_registry_install_review(
                 request.review_id,
                 request.reviewed_by,
@@ -1505,7 +1525,8 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<RemoteRegistryReviewReply>, tonic::Status> {
         let request = request.into_inner();
         let review = self
-            .app.extensions()
+            .app
+            .extensions()
             .reject_remote_registry_install_review(
                 request.review_id,
                 request.reviewed_by,
@@ -1523,7 +1544,8 @@ impl ExtensionControl for ControlPlaneGrpc {
         _request: tonic::Request<ListRemoteRegistryStagedProposalsRequest>,
     ) -> Result<tonic::Response<ListRemoteRegistryStagedProposalsReply>, tonic::Status> {
         let proposals = self
-            .app.extensions()
+            .app
+            .extensions()
             .list_remote_registry_staged_proposals()
             .await
             .map_err(map_remote_registry_error)?;
@@ -2024,7 +2046,8 @@ impl ChannelControl for ControlPlaneGrpc {
             ScriptedFeishuHttpClient::new(),
         );
         let snapshot = self
-            .app.channel()
+            .app
+            .channel()
             .run_feishu_transport_check(
                 zen_agent_app::FeishuTransportCheckRequest {
                     adapter_id: request.adapter_id,
@@ -3193,7 +3216,8 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ImportSkillPackageReply>, tonic::Status> {
         let request = request.into_inner();
         let entry = self
-            .app.learning()
+            .app
+            .learning()
             .import_filesystem_skill_package(request.skill_name, request.operator_note)
             .await
             .map_err(map_skill_lifecycle_error)?;
@@ -3213,7 +3237,8 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
             Some(request.target_package_dir)
         };
         let export = self
-            .app.learning()
+            .app
+            .learning()
             .export_active_skill_version(
                 request.skill_registry_entry_id,
                 target_package_dir,
@@ -3842,6 +3867,39 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
                 .collect(),
         }))
     }
+
+    async fn recall_memory_on_demand(
+        &self,
+        request: tonic::Request<RecallMemoryOnDemandRequest>,
+    ) -> Result<tonic::Response<RecallMemoryOnDemandReply>, tonic::Status> {
+        let request = request.into_inner();
+        let projection = self
+            .app
+            .memory()
+            .recall_memory_on_demand(zen_agent_app::MemoryOnDemandRecallInput {
+                workspace_id: request.workspace_id,
+                session_id: request.session_id,
+                query_text: request.query_text,
+                scopes: request.scopes,
+                limit: request.limit as usize,
+                min_score: request.min_score,
+                char_budget: request.char_budget.unwrap_or(4096) as usize,
+            })
+            .await
+            .map_err(map_app_service_error)?;
+
+        Ok(tonic::Response::new(RecallMemoryOnDemandReply {
+            state: projection.state,
+            reason: projection.reason,
+            summary: projection.summary,
+            citations: projection
+                .citations
+                .into_iter()
+                .map(map_memory_recall_citation_snapshot)
+                .collect(),
+            rendered_chars: projection.rendered_chars as u64,
+        }))
+    }
 }
 
 #[tonic::async_trait]
@@ -4128,7 +4186,8 @@ impl DiagnosticsControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<GetReadinessReply>, tonic::Status> {
         let request = request.into_inner();
         let mut snapshot = self
-            .app.get_readiness(zen_agent_app::ReadinessRequest {
+            .app
+            .get_readiness(zen_agent_app::ReadinessRequest {
                 session_id: request.session_id,
                 prompt_text: optional_non_empty(request.prompt_text),
                 skill_names: request.skill_names,
@@ -4406,6 +4465,12 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             llm_compaction_deterministic_fallback_available: snapshot
                 .llm_compaction_deterministic_fallback_available
                 .unwrap_or_default(),
+            memory_deposition: snapshot
+                .memory_deposition
+                .map(map_memory_deposition_diagnostics_snapshot),
+            memory_recall_tool: snapshot
+                .memory_recall_tool
+                .map(map_memory_recall_tool_diagnostics_snapshot),
         }))
     }
 
@@ -6320,6 +6385,46 @@ fn map_memory_recall_citation_snapshot(
         title: citation.title,
         updated_at: citation.updated_at,
         degraded_reason: citation.degraded_reason,
+    }
+}
+
+fn map_memory_deposition_diagnostics_snapshot(
+    snapshot: zen_agent_app::MemoryDepositionDiagnosticsSnapshot,
+) -> ProtoMemoryDepositionDiagnosticsSnapshot {
+    ProtoMemoryDepositionDiagnosticsSnapshot {
+        policy_enabled: snapshot.policy_enabled,
+        archivist_mode: snapshot.archivist_mode,
+        archivist_trigger: snapshot.archivist_trigger,
+        latest_run_trigger: snapshot.latest_run_trigger,
+        latest_run_source_sequence_start: snapshot.latest_run_source_sequence_start,
+        latest_run_source_sequence_end: snapshot.latest_run_source_sequence_end,
+        proposed_count: snapshot.proposed_count,
+        skipped_count: snapshot.skipped_count,
+        accepted_count: snapshot.accepted_count,
+        degraded_count: snapshot.degraded_count,
+        duplicate_count: snapshot.duplicate_count,
+        latest_candidate_kind: snapshot.latest_candidate_kind,
+        latest_candidate_state: snapshot.latest_candidate_state,
+        latest_skip_reason: snapshot.latest_skip_reason,
+        latest_degraded_reason: snapshot.latest_degraded_reason,
+        latest_confidence_label: snapshot.latest_confidence_label,
+        accepted_write_count: snapshot.accepted_write_count,
+        accepted_write_sanitization_posture: snapshot.accepted_write_sanitization_posture,
+        confidence_vs_recall_score_note: snapshot.confidence_vs_recall_score_note,
+        diagnostics_degraded_reason: snapshot.diagnostics_degraded_reason,
+    }
+}
+
+fn map_memory_recall_tool_diagnostics_snapshot(
+    snapshot: zen_agent_app::MemoryRecallToolDiagnosticsSnapshot,
+) -> ProtoMemoryRecallToolDiagnosticsSnapshot {
+    ProtoMemoryRecallToolDiagnosticsSnapshot {
+        state: snapshot.state,
+        reason: snapshot.reason,
+        citation_count: snapshot.citation_count,
+        summary: snapshot.summary,
+        rendered_chars: snapshot.rendered_chars as u64,
+        diagnostics_degraded_reason: snapshot.diagnostics_degraded_reason,
     }
 }
 

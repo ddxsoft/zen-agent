@@ -15,6 +15,9 @@ use crate::app::contracts::{
     ToolDiagnosticsReader,
 };
 use crate::mcp::diagnostics::McpRuntimeDiagnosticsInput;
+use crate::memory::diagnostics::{
+    MemoryDepositionDiagnosticsSnapshot, MemoryOperatorDiagnosticsProjection,
+};
 use crate::session::snapshot::{BudgetUsageAppSnapshot, SessionDiagnosticsSnapshot};
 use crate::stewardship::{
     api::AggregatedDiagnosticsRequest, snapshot::AggregatedDiagnosticsSnapshot,
@@ -155,6 +158,15 @@ impl DiagnosticsService {
                 8,
             )
             .await?;
+        let memory_operator_diagnostics = self
+            .deps
+            .memory_reader
+            .inspect_memory_operator_diagnostics(&session.workspace_id, &session_id_value)
+            .await
+            .unwrap_or_else(|_| MemoryOperatorDiagnosticsProjection {
+                deposition: MemoryDepositionDiagnosticsSnapshot::diagnostics_unavailable(),
+                recall_tool: None,
+            });
         let projection_diagnostics = self
             .inspect_session_projection_diagnostics(
                 &session_id_value,
@@ -215,6 +227,8 @@ impl DiagnosticsService {
             memory_recall_count: runtime_event_diagnostics.memory_recall_count,
             latest_memory_recall_summary: runtime_event_diagnostics.latest_memory_recall_summary,
             memory_recall_citations: runtime_event_diagnostics.memory_recall_citations,
+            memory_deposition: Some(memory_operator_diagnostics.deposition),
+            memory_recall_tool: memory_operator_diagnostics.recall_tool,
             profile_context_state: runtime_event_diagnostics.profile_context_state,
             profile_context_count: runtime_event_diagnostics.profile_context_count,
             active_skill_version_count: Some(active_skill_diagnostics.active_skill_version_count),

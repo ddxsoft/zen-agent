@@ -4,15 +4,47 @@ use zen_agent_ports::McpToolDescriptor;
 use zen_agent_ports::ToolSpecQuery;
 
 #[tokio::test]
-async fn m1_deposition_does_not_register_recall_on_demand_tool() -> Result<()> {
+async fn memory_recall_on_demand_is_registered_visible_and_requires_approval() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
 
-    let tools = service.list_visible_tools_for_model().await?;
-    assert!(!tools
+    let registered = service.list_registered_tools(ToolSpecQuery::all()).await?;
+    let recall_tools = registered
         .iter()
-        .any(|tool| tool.name == "memory.recall_on_demand"));
+        .filter(|tool| tool.name == "memory.recall_on_demand")
+        .collect::<Vec<_>>();
+    assert_eq!(recall_tools.len(), 1);
+    let recall = recall_tools[0];
+    assert_eq!(recall.category, ToolCategory::Memory);
+    assert_eq!(recall.permission_level, ToolPermissionLevel::Read);
+    assert_eq!(recall.toolset, "memory");
+    assert!(recall.requires_approval_hint);
+    assert!(recall.required_sandbox_capabilities.is_empty());
+    for field in ["query_text", "scopes", "limit", "min_score", "char_budget"] {
+        assert!(recall.input_schema.requires_field(field), "missing {field}");
+    }
+
+    let visible = service.list_visible_tools_for_model().await?;
+    assert_eq!(
+        visible
+            .iter()
+            .filter(|tool| tool.name == "memory.recall_on_demand")
+            .count(),
+        1
+    );
+
+    let started = service.session().start_session().await?;
+    let submitted = service
+        .session()
+        .submit_prompt(
+            started.session_id,
+            r#"tool:memory.recall_on_demand {"workspace_id":"default","query_text":"concise plans","scopes":["USER","WORKSPACE"],"limit":5,"min_score":1,"char_budget":2048}"#
+                .to_owned(),
+        )
+        .await?;
+    assert_eq!(submitted.task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(submitted.approval_request_state.as_deref(), Some("PENDING"));
     Ok(())
 }
 
@@ -265,6 +297,7 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "native.git.log",
             "native.git.diff",
             "native.git.show",
+            "memory.recall_on_demand",
             "legacy.echo",
         ]
     );
@@ -333,7 +366,7 @@ async fn runtime_registry_uses_composite_registry_without_normal_conflicts() -> 
     assert!(conflicts.is_empty());
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 15);
     assert!(tools
         .iter()
         .any(|tool| tool.source.as_str() == "static_builtin"));
@@ -370,6 +403,7 @@ async fn runtime_resolves_visible_tools_from_composite_registry() -> Result<()> 
             "native.git.log",
             "native.git.diff",
             "native.git.show",
+            "memory.recall_on_demand",
             "legacy.echo",
         ]
     );
@@ -418,12 +452,12 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
 
     let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
 
-    assert_eq!(diagnostics.registered_tool_count, 14);
-    assert_eq!(diagnostics.visible_tool_count, 14);
+    assert_eq!(diagnostics.registered_tool_count, 15);
+    assert_eq!(diagnostics.visible_tool_count, 15);
     assert_eq!(diagnostics.conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,
-        vec!["core", "filesystem", "git", "legacy", "shell"]
+        vec!["core", "filesystem", "git", "legacy", "memory", "shell"]
     );
     let fs_read = diagnostics
         .tools

@@ -23,11 +23,11 @@ use zen_agent_domain::{
     LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerReason,
     LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionPolicy,
     ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryArchivistMode,
-    MemoryArchivistTrigger, MemoryDepositionPolicy, ModelMessage, RuntimeBootstrapEvidence,
-    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
-    RuntimeSideEffectMode, SecretInjectionMode, SessionId, SessionLifecycleState, SessionRecord,
-    SourceDiagnosticsVisibility, SourceTransport, TaskGraphPropagationPolicy, TaskLifecycleState,
-    ToolPermissionLevel, TrustApprovalRequirement,
+    MemoryArchivistTrigger, MemoryDepositionKind, MemoryDepositionPolicy, ModelMessage,
+    RuntimeBootstrapEvidence, RuntimeResolutionEvidence, RuntimeResolutionSource,
+    RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode, SessionId,
+    SessionLifecycleState, SessionRecord, SourceDiagnosticsVisibility, SourceTransport,
+    TaskGraphPropagationPolicy, TaskLifecycleState, ToolPermissionLevel, TrustApprovalRequirement,
 };
 use zen_agent_ports::{
     ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream,
@@ -81,6 +81,103 @@ fn readiness_snapshot_builder_aggregates_basic_ready_state() -> anyhow::Result<(
     assert_eq!(first_check.category, "diagnostics");
     assert_eq!(first_check.state, "ready");
     assert_eq!(first_check.reason_code, "readiness.foundation.ready");
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_deposition_and_recall_tool_diagnostics_are_service_owned() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        archivist_trigger: MemoryArchivistTrigger::ExplicitOnly,
+        auto_accept_kinds: vec![MemoryDepositionKind::Decision],
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .memory()
+        .run_memory_archivist_with_source_for_test(
+            started.workspace_id.clone(),
+            "Decision: use concise plans secret=raw-diagnostic-secret".to_owned(),
+        )
+        .await?;
+
+    let waiting = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            r#"tool:memory.recall_on_demand {"query_text":"concise plans","scopes":["WORKSPACE"],"limit":5,"min_score":1,"char_budget":2048}"#
+                .to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "diagnostics test".to_owned(),
+        )
+        .await?;
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 100)
+        .await?;
+    let deposition = diagnostics
+        .memory_deposition
+        .as_ref()
+        .expect("memory deposition diagnostics");
+    assert!(deposition.policy_enabled);
+    assert_eq!(deposition.archivist_mode, "deterministic");
+    assert_eq!(deposition.archivist_trigger, "explicit_only");
+    assert_eq!(deposition.latest_run_trigger.as_deref(), Some("explicit"));
+    assert_eq!(deposition.latest_run_source_sequence_start, Some(1));
+    assert_eq!(deposition.latest_run_source_sequence_end, Some(1));
+    assert_eq!(deposition.proposed_count, 1);
+    assert_eq!(deposition.skipped_count, 0);
+    assert_eq!(deposition.accepted_count, 1);
+    assert_eq!(deposition.degraded_count, 0);
+    assert_eq!(deposition.duplicate_count, 0);
+    assert_eq!(
+        deposition.latest_candidate_kind.as_deref(),
+        Some("decision")
+    );
+    assert_eq!(
+        deposition.latest_candidate_state.as_deref(),
+        Some("accepted")
+    );
+    assert_eq!(deposition.latest_skip_reason, None);
+    assert_eq!(deposition.latest_degraded_reason, None);
+    assert_eq!(deposition.latest_confidence_label.as_deref(), Some("high"));
+    assert_eq!(deposition.accepted_write_count, 1);
+    assert_eq!(
+        deposition.accepted_write_sanitization_posture,
+        "sanitized_metadata_only"
+    );
+    assert!(deposition
+        .confidence_vs_recall_score_note
+        .contains("separate"));
+
+    let recall = diagnostics
+        .memory_recall_tool
+        .as_ref()
+        .expect("memory recall tool diagnostics");
+    assert_eq!(recall.state, "ok");
+    assert_eq!(recall.reason, "matched");
+    assert_eq!(recall.citation_count, 1);
+    assert!(recall
+        .summary
+        .as_deref()
+        .is_some_and(|value| value.contains("score=")));
+
+    let rendered = format!("{diagnostics:?}");
+    assert!(!rendered.contains("Decision: use concise plans"));
+    assert!(!rendered.contains("raw-diagnostic-secret"));
+    assert!(!rendered.contains("provider response"));
     Ok(())
 }
 
@@ -2518,8 +2615,8 @@ async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
     assert_eq!(tools.category, "tools");
     assert_eq!(tools.state, "ready");
     assert_eq!(tools.reason_code, "readiness.tools.ready");
-    assert!(tools.evidence_json.contains("\"registered_tool_count\":14"));
-    assert!(tools.evidence_json.contains("\"visible_tool_count\":14"));
+    assert!(tools.evidence_json.contains("\"registered_tool_count\":15"));
+    assert!(tools.evidence_json.contains("\"visible_tool_count\":15"));
     assert!(tools.evidence_json.contains("\"conflict_count\":0"));
     assert!(tools.evidence_json.contains("\"filesystem\""));
     Ok(())
@@ -4903,8 +5000,16 @@ async fn session_diagnostics_include_tool_catalog_visibility_metadata() -> Resul
         .await?;
 
     let tool_diagnostics = diagnostics.tool_diagnostics.expect("tool diagnostics");
-    assert_eq!(tool_diagnostics.registered_tool_count, 14);
-    assert_eq!(tool_diagnostics.visible_tool_count, 14);
+    assert_eq!(tool_diagnostics.registered_tool_count, 15);
+    assert_eq!(tool_diagnostics.visible_tool_count, 15);
+    assert!(tool_diagnostics.tools.iter().any(|tool| {
+        tool.name == "memory.recall_on_demand"
+            && tool.category == "memory"
+            && tool.permission_level == "read"
+            && tool.toolset == "memory"
+            && tool.requires_approval_hint
+            && !tool.is_high_frequency
+    }));
     assert!(tool_diagnostics.tools.iter().any(|tool| {
         tool.name == "native.shell.run"
             && tool.permission_level == "execute"
@@ -4955,12 +5060,12 @@ async fn aggregated_diagnostics_include_tool_catalog_counts() -> Result<()> {
         })
         .await?;
 
-    assert_eq!(diagnostics.tool_registered_count, 14);
-    assert_eq!(diagnostics.tool_visible_count, 14);
+    assert_eq!(diagnostics.tool_registered_count, 15);
+    assert_eq!(diagnostics.tool_visible_count, 15);
     assert_eq!(diagnostics.tool_conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,
-        vec!["core", "filesystem", "git", "legacy", "shell"]
+        vec!["core", "filesystem", "git", "legacy", "memory", "shell"]
     );
     Ok(())
 }
