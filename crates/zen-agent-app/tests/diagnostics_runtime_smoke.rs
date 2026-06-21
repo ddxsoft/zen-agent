@@ -22,11 +22,12 @@ use zen_agent_domain::{
     HookLifecycleEvent, HookName, HookSourceKind, HookState, HookTrustState,
     LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerReason,
     LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionPolicy,
-    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, ModelMessage,
-    RuntimeBootstrapEvidence, RuntimeResolutionEvidence, RuntimeResolutionSource,
-    RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode, SessionId,
-    SessionLifecycleState, SessionRecord, SourceDiagnosticsVisibility, SourceTransport,
-    TaskGraphPropagationPolicy, TaskLifecycleState, ToolPermissionLevel, TrustApprovalRequirement,
+    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryArchivistMode,
+    MemoryArchivistTrigger, MemoryDepositionPolicy, ModelMessage, RuntimeBootstrapEvidence,
+    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
+    RuntimeSideEffectMode, SecretInjectionMode, SessionId, SessionLifecycleState, SessionRecord,
+    SourceDiagnosticsVisibility, SourceTransport, TaskGraphPropagationPolicy, TaskLifecycleState,
+    ToolPermissionLevel, TrustApprovalRequirement,
 };
 use zen_agent_ports::{
     ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream,
@@ -185,6 +186,33 @@ async fn readiness_reports_side_effect_free_memory_deposition_disabled() -> Resu
     assert_eq!(check.reason_code, "readiness.memory_deposition.disabled");
     assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
     assert!(check.evidence_json.contains("\"policy_enabled\":false"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_reports_deterministic_archivist_policy_when_enabled() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        archivist_trigger: MemoryArchivistTrigger::ExplicitOnly,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+
+    let readiness = service.get_readiness(Default::default()).await?;
+    let check = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "memory.deposition")
+        .expect("memory deposition readiness check");
+    let evidence: serde_json::Value = serde_json::from_str(&check.evidence_json)?;
+    assert_eq!(check.state, "ready");
+    assert_eq!(evidence["archivist_mode"], "deterministic");
+    assert_eq!(evidence["archivist_trigger"], "explicit_only");
+    assert_eq!(evidence["side_effects"], "none");
     Ok(())
 }
 
