@@ -198,6 +198,53 @@ async fn archivist_reentry_guard_degrades_concurrent_run() -> Result<()> {
 }
 
 #[tokio::test]
+async fn accepted_archivist_candidate_writes_sanitized_memory_truth() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        archivist_trigger: MemoryArchivistTrigger::ExplicitOnly,
+        auto_accept_kinds: vec![MemoryDepositionKind::Decision],
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .memory()
+        .run_memory_archivist_with_source_for_test(
+            started.workspace_id.clone(),
+            "Decision: use deterministic archivist; secret=raw-secret sk-live-m2-secret".to_owned(),
+        )
+        .await?;
+
+    let candidates = service
+        .memory()
+        .list_latest_memory_deposition_candidates_for_test(&started.workspace_id, 10)
+        .await?;
+    let accepted = candidates
+        .iter()
+        .find(|candidate| candidate.state.as_str() == "accepted")
+        .expect("accepted candidate");
+    assert!(accepted.accepted_memory_id.is_some());
+    assert!(!accepted.content_preview.contains("raw-secret"));
+    assert!(!accepted.content_preview.contains("sk-live-m2-secret"));
+
+    let captured = service
+        .submit_prompt_and_capture_messages(
+            started.session_id,
+            "deterministic archivist decision".to_owned(),
+        )
+        .await?;
+    assert!(captured[0].content.contains("[REDACTED]"));
+    assert!(!captured[0].content.contains("raw-secret"));
+    assert!(!captured[0].content.contains("sk-live-m2-secret"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn enabled_deposition_proposes_user_preference_for_explicit_user_edict() -> Result<()> {
     let policy = MemoryDepositionPolicy {
         enabled: true,

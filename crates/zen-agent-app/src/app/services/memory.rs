@@ -9,8 +9,9 @@ use zen_agent_domain::{
     LearningIntentReviewState, MemoryArchivistMode, MemoryDepositionCandidate,
     MemoryDepositionPolicy, MemoryDepositionRunSummary, MemoryDepositionSkipReason,
     MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
-    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoalId, TaskId,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryImportanceSignal, MemoryRecord,
+    MemoryRuntimeState, MemoryScope, RuntimeEventKind, RuntimeEventRecord, SessionId,
+    SessionRecord, StewardshipGoalId, TaskId,
 };
 use zen_agent_ports::{
     BackgroundJobStorePort, LearningIntentStorePort, MemoryDepositionStorePort,
@@ -379,6 +380,43 @@ impl MemoryService {
             candidate.updated_at = now;
         }
 
+        if candidate.state == MemoryDepositionState::Proposed
+            && self
+                .deps
+                .deposition_policy
+                .auto_accept_kinds
+                .contains(&candidate.kind)
+        {
+            let record = match candidate.scope {
+                MemoryScope::User => MemoryRecord::new_user(
+                    candidate.title_preview.clone(),
+                    candidate.content_preview.clone(),
+                    now,
+                ),
+                MemoryScope::Workspace => MemoryRecord::new_workspace(
+                    candidate.workspace_id.clone(),
+                    candidate.title_preview.clone(),
+                    candidate.content_preview.clone(),
+                    now,
+                ),
+                MemoryScope::Session => {
+                    candidate.state = MemoryDepositionState::Skipped;
+                    candidate.skip_reason = Some(MemoryDepositionSkipReason::BudgetExceeded);
+                    candidate.updated_at = now;
+                    return self
+                        .deps
+                        .deposition
+                        .persist_memory_deposition_candidate(candidate)
+                        .await;
+                }
+            };
+            let admission = admit_memory_record_write(record);
+            let stored = self.deps.memories.create_memory(admission.record).await?;
+            candidate.state = MemoryDepositionState::Accepted;
+            candidate.accepted_memory_id = Some(stored.memory_id);
+            candidate.updated_at = now;
+        }
+
         self.deps
             .deposition
             .persist_memory_deposition_candidate(candidate)
@@ -424,6 +462,49 @@ impl MemoryService {
         session_id: Option<String>,
     ) -> Result<MemoryDepositionRunSummary> {
         self.run_memory_archivist("explicit", workspace_id, session_id)
+            .await
+    }
+
+    pub(crate) async fn run_memory_archivist_with_source_for_test(
+        &self,
+        workspace_id: String,
+        source_text: String,
+    ) -> Result<MemoryDepositionRunSummary> {
+        let now = OffsetDateTime::now_utc();
+        let proposal = MemoryDepositionProposalInput {
+            workspace_id: workspace_id.clone(),
+            scope: MemoryScope::Workspace,
+            signal: MemoryImportanceSignal::StableWorkspaceDecision,
+            rule_sub_key: None,
+            title: "Archivist extracted workspace decision".to_owned(),
+            content: source_text,
+            confidence_label: "high".to_owned(),
+            source_event_ids: vec!["manual:test".to_owned()],
+            source_sequence_start: Some(1),
+            source_sequence_end: Some(1),
+        };
+        let candidate = self.propose_memory_deposition_candidate(proposal).await?;
+        let run = MemoryDepositionRunSummary::new(
+            workspace_id,
+            "explicit".to_owned(),
+            1,
+            1,
+            u32::from(
+                candidate.state == MemoryDepositionState::Proposed
+                    || candidate.state == MemoryDepositionState::Accepted,
+            ),
+            u32::from(candidate.state == MemoryDepositionState::Skipped),
+            u32::from(
+                candidate
+                    .skip_reason
+                    .as_ref()
+                    .is_some_and(|reason| reason.as_str() == "duplicate"),
+            ),
+            now,
+        )?;
+        self.deps
+            .deposition
+            .persist_memory_deposition_run(run)
             .await
     }
 

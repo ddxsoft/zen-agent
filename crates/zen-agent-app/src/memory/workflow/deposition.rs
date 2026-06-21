@@ -64,9 +64,12 @@ pub(crate) fn build_memory_deposition_candidate(
         }
     };
 
-    let title = bounded_preview(&sanitize_memory_write_text(&input.title), max_preview_chars);
+    let title = bounded_preview(
+        &sanitize_deposition_preview(&input.title),
+        max_preview_chars,
+    );
     let content = bounded_preview(
-        &sanitize_memory_write_text(&input.content),
+        &sanitize_deposition_preview(&input.content),
         max_preview_chars,
     );
     let confidence_label = input.confidence_label.trim().to_ascii_lowercase();
@@ -99,4 +102,23 @@ fn bounded_preview(value: &str, max_chars: usize) -> String {
         return String::new();
     }
     trimmed.chars().take(max_chars).collect()
+}
+
+fn sanitize_deposition_preview(value: &str) -> String {
+    sanitize_memory_write_text(value)
+        .split_whitespace()
+        .map(|token| {
+            let lower = token.to_ascii_lowercase();
+            if lower.contains("api_key=")
+                || lower.contains("api-key=")
+                || lower.contains("secret=")
+                || lower.contains("token=")
+            {
+                "[REDACTED]"
+            } else {
+                token
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

@@ -145,6 +145,16 @@ impl<'a> MemoryAppService<'a> {
             .await
     }
 
+    pub async fn run_memory_archivist_with_source_for_test(
+        &self,
+        workspace_id: String,
+        source_text: String,
+    ) -> Result<MemoryDepositionRunSummary> {
+        self.service
+            .run_memory_archivist_with_source_for_test(workspace_id, source_text)
+            .await
+    }
+
     pub async fn mark_memory_archivist_running_for_test(&self, workspace_id: String) -> Result<()> {
         self.service
             .mark_memory_archivist_running_for_test(workspace_id)
