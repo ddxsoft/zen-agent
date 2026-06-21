@@ -2,8 +2,9 @@ use anyhow::Result;
 use uuid::Uuid;
 use zen_agent_app::CreateStewardshipGoalRequest;
 use zen_agent_domain::{
-    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
-    MemoryDepositionSource, MemoryImportanceSignal, MemoryScope,
+    MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionCandidate,
+    MemoryDepositionKind, MemoryDepositionPolicy, MemoryDepositionSource,
+    MemoryImportanceSignal, MemoryScope,
 };
 
 #[tokio::test]
@@ -78,6 +79,61 @@ async fn memory_deposition_policy_can_be_enabled_through_runtime_test_builder() 
         .await?;
 
     assert!(service.memory().memory_deposition_policy_for_test().enabled);
+    Ok(())
+}
+
+#[tokio::test]
+async fn deterministic_archivist_explicit_run_proposes_bounded_candidates() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        archivist_trigger: MemoryArchivistTrigger::ExplicitOnly,
+        max_source_events: 8,
+        max_candidates: 3,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "remember that I prefer concise implementation plans".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .ingest_memory_evidence_for_test(
+            started.session_id.clone(),
+            None,
+            "Decision: use SQLite deposition evidence tables before committed memory writes."
+                .to_owned(),
+        )
+        .await?;
+
+    let run = service
+        .memory()
+        .run_memory_archivist_for_test(started.workspace_id.clone(), Some(started.session_id))
+        .await?;
+    assert_eq!(run.trigger, "explicit");
+    assert!(run.proposed_count + run.skipped_count + run.duplicate_count > 0);
+
+    let candidates = service
+        .memory()
+        .list_latest_memory_deposition_candidates_for_test(&started.workspace_id, 10)
+        .await?;
+    assert!(!candidates.is_empty());
+    assert!(candidates.len() <= 3);
+    assert!(candidates
+        .iter()
+        .all(|candidate| candidate.source_sequence_start.is_some()));
+    assert!(candidates
+        .iter()
+        .all(|candidate| !candidate.content_preview.contains("sk-")));
     Ok(())
 }
 
