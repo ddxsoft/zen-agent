@@ -4,6 +4,19 @@ use zen_agent_ports::McpToolDescriptor;
 use zen_agent_ports::ToolSpecQuery;
 
 #[tokio::test]
+async fn m1_deposition_does_not_register_recall_on_demand_tool() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+
+    let tools = service.list_visible_tools_for_model().await?;
+    assert!(!tools
+        .iter()
+        .any(|tool| tool.name == "memory.recall_on_demand"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn remote_catalog_entries_and_staged_proposals_are_not_model_visible_tools() -> Result<()> {
     let db_url = temp_db_url("remote-catalog-non-visible");
     let registry_index = write_remote_registry_fixture_index()?;
@@ -47,13 +60,17 @@ async fn submit_prompt_executes_registered_native_tool_without_echo_hardcoding()
         .await?;
     let started = service.session().start_session().await?;
 
-    let reply = service.session()
+    let reply = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:native.echo {\"text\":\"hello\"}".to_owned(),
         )
         .await?;
-    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
     assert_eq!(tool_calls.len(), 1);
@@ -72,7 +89,8 @@ async fn delegated_child_visible_tools_are_parent_subset() -> Result<()> {
         .build_app()
         .await?;
     let started = service.session().start_session().await?;
-    let parent = service.session()
+    let parent = service
+        .session()
         .submit_prompt(started.session_id, "parent task".to_owned())
         .await?;
 
@@ -127,7 +145,8 @@ async fn submit_prompt_routes_legacy_tool_through_policy_approval_before_executi
         .await?;
     let started = service.session().start_session().await?;
 
-    let submitted = service.session()
+    let submitted = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:legacy.echo {\"text\":\"hello\"}".to_owned(),
@@ -135,21 +154,24 @@ async fn submit_prompt_routes_legacy_tool_through_policy_approval_before_executi
         .await?;
     assert_eq!(submitted.task_lifecycle_state, "WAITING_APPROVAL");
     assert_eq!(
-        service.task()
+        service
+            .task()
             .list_task_tool_calls(submitted.task_id.clone())
             .await?
             .len(),
         0
     );
 
-    let approved = service.task()
+    let approved = service
+        .task()
         .respond_approval(
             submitted.approval_request_id.expect("approval id"),
             "approve".to_owned(),
             "ok".to_owned(),
         )
         .await?;
-    let tool_calls = service.task()
+    let tool_calls = service
+        .task()
         .list_task_tool_calls(approved.task_id.clone())
         .await?;
 
@@ -169,7 +191,8 @@ async fn submit_prompt_marks_task_failed_when_tool_is_not_registered() -> Result
         .await?;
     let started = service.session().start_session().await?;
 
-    let err = service.session()
+    let err = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:unknown.tool {\"text\":\"hello\"}".to_owned(),
@@ -181,19 +204,22 @@ async fn submit_prompt_marks_task_failed_when_tool_is_not_registered() -> Result
         .to_string()
         .contains("policy rejected tool: unknown.tool"));
 
-    let session = service.session()
+    let session = service
+        .session()
         .get_session(started.session_id.clone())
         .await?
         .expect("session should exist");
     let task_id = session.latest_task_id.expect("failed task id");
-    let task = service.task()
+    let task = service
+        .task()
         .get_task(task_id)
         .await?
         .expect("failed task should persist");
 
     assert_eq!(task.lifecycle_state, "FAILED");
     assert_eq!(
-        service.task()
+        service
+            .task()
             .list_task_tool_calls(task.task_id.clone())
             .await?
             .len(),

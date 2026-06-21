@@ -1,10 +1,14 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceLifecycleState,
-    MemoryEvidenceProvenance, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MemoryFailureCategory, MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason,
-    MemoryRecallResult, MemoryRecord, MemoryRuntimeState, MemoryScope, SessionId, TaskId,
+    MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionCandidate,
+    MemoryDepositionDecision, MemoryDepositionDegradedReason, MemoryDepositionKind,
+    MemoryDepositionPolicy, MemoryDepositionSkipReason, MemoryDepositionSource,
+    MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceReviewState,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryImportanceSignal,
+    MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
+    MemoryRecord, MemoryRuntimeState, MemoryScope, SessionId, TaskId,
 };
 
 #[test]
@@ -256,6 +260,126 @@ fn memory_recall_result_carries_record_score_reason_terms_and_degraded_reason() 
         result.degraded_reason.expect("degraded reason").as_str(),
         "keyword_fallback"
     );
+}
+
+#[test]
+fn memory_deposition_contract_exposes_stable_names_and_default_policy() {
+    assert_eq!(MemoryDepositionKind::Preference.as_str(), "preference");
+    assert_eq!(MemoryDepositionKind::Decision.as_str(), "decision");
+    assert_eq!(MemoryDepositionKind::Commitment.as_str(), "commitment");
+    assert_eq!(MemoryDepositionKind::ToolRule.as_str(), "tool_rule");
+    assert_eq!(MemoryDepositionKind::ProjectFact.as_str(), "project_fact");
+
+    assert_eq!(MemoryDepositionState::Proposed.as_str(), "proposed");
+    assert_eq!(MemoryDepositionState::Accepted.as_str(), "accepted");
+    assert_eq!(MemoryDepositionState::Rejected.as_str(), "rejected");
+    assert_eq!(MemoryDepositionState::Skipped.as_str(), "skipped");
+    assert_eq!(MemoryDepositionState::Degraded.as_str(), "degraded");
+
+    assert_eq!(MemoryDepositionDecision::Propose.as_str(), "propose");
+    assert_eq!(MemoryDepositionDecision::Accept.as_str(), "accept");
+    assert_eq!(MemoryDepositionDecision::Reject.as_str(), "reject");
+    assert_eq!(MemoryDepositionDecision::Skip.as_str(), "skip");
+    assert_eq!(MemoryDepositionDecision::Degrade.as_str(), "degrade");
+
+    assert_eq!(
+        MemoryDepositionSource::RuntimeEventRange.as_str(),
+        "runtime_event_range"
+    );
+    assert_eq!(MemoryDepositionSource::ToolOutcome.as_str(), "tool_outcome");
+    assert_eq!(
+        MemoryDepositionSource::LearningPromotion.as_str(),
+        "learning_promotion"
+    );
+    assert_eq!(
+        MemoryDepositionSource::OperatorRequest.as_str(),
+        "operator_request"
+    );
+
+    assert_eq!(
+        MemoryImportanceSignal::ExplicitUserEdict.as_str(),
+        "explicit_user_edict"
+    );
+    assert_eq!(
+        MemoryImportanceSignal::RepeatedToolFailure.as_str(),
+        "repeated_tool_failure"
+    );
+    assert_eq!(
+        MemoryImportanceSignal::StableWorkspaceDecision.as_str(),
+        "stable_workspace_decision"
+    );
+
+    assert_eq!(
+        MemoryDepositionSkipReason::PolicyDisabled.as_str(),
+        "policy_disabled"
+    );
+    assert_eq!(
+        MemoryDepositionSkipReason::LowConfidence.as_str(),
+        "low_confidence"
+    );
+    assert_eq!(MemoryDepositionSkipReason::Duplicate.as_str(), "duplicate");
+    assert_eq!(
+        MemoryDepositionSkipReason::PendingLearningIntent.as_str(),
+        "pending_learning_intent"
+    );
+    assert_eq!(
+        MemoryDepositionDegradedReason::StoreUnavailable.as_str(),
+        "store_unavailable"
+    );
+
+    let policy = MemoryDepositionPolicy::default();
+    assert!(!policy.enabled);
+    assert_eq!(policy.archivist_mode, MemoryArchivistMode::Off);
+    assert_eq!(
+        policy.archivist_trigger,
+        MemoryArchivistTrigger::ExplicitOnly
+    );
+    assert!(policy.auto_accept_kinds.is_empty());
+}
+
+#[test]
+fn memory_deposition_candidate_validates_scope_preview_and_duplicate_key() {
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let candidate = MemoryDepositionCandidate::new(
+        "workspace-1".to_owned(),
+        MemoryScope::Workspace,
+        MemoryDepositionKind::ToolRule,
+        MemoryDepositionSource::ToolOutcome,
+        "tool:native.fs.grep".to_owned(),
+        "Use rg for repository searches.".to_owned(),
+        "Repeated grep failures indicate rg is the stable search tool.".to_owned(),
+        "high".to_owned(),
+        now,
+    )
+    .expect("valid candidate");
+
+    assert_eq!(candidate.scope, MemoryScope::Workspace);
+    assert_eq!(candidate.kind.as_str(), "tool_rule");
+    assert_eq!(
+        candidate.rule_sub_key.as_deref(),
+        Some("tool:native.fs.grep")
+    );
+    assert!(candidate
+        .duplicate_key
+        .starts_with("WORKSPACE:tool_rule:tool:native.fs.grep:"));
+    assert!(!candidate.title_preview.contains("sk-"));
+    assert!(!candidate.content_preview.contains("sk-"));
+
+    let mut invalid = candidate.clone();
+    invalid.workspace_id.clear();
+    assert!(invalid
+        .validate()
+        .expect_err("missing workspace should fail")
+        .to_string()
+        .contains("workspace_id"));
+
+    let mut invalid = candidate;
+    invalid.content_preview.clear();
+    assert!(invalid
+        .validate()
+        .expect_err("missing preview should fail")
+        .to_string()
+        .contains("content"));
 }
 
 #[test]

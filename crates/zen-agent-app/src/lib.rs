@@ -24,16 +24,17 @@ use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::WorkspaceId;
 
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
+pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use app::runtime::ZenAgentApp;
 pub use app::runtime_builder::{RuntimeBuilder, RuntimeDependencyConfig};
 pub use app::test_support::{
     build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
-    build_skill_package_catalog_service_for_test, AutonomyAuditWriteFailingTestAppService,
-    FaultInjectingAutonomyStore, FaultInjectingMemoryStore, FaultInjectingProfileFactStore,
-    http_mcp_trust_policy_for_test, MemoryAwareRecordingApp, ProfileRecallFailingTestAppService,
-    ProjectionReadSpyRuntimeEventStore, ProjectionReadTestAppService, RecallFailingTestAppService,
-    MemoryAwareZenAgentApp, RuntimeTestBuilder, RuntimeTestContext, SkillPackageCatalogService,
-    WriteFailingTestAppService,
+    build_skill_package_catalog_service_for_test, http_mcp_trust_policy_for_test,
+    AutonomyAuditWriteFailingTestAppService, FaultInjectingAutonomyStore,
+    FaultInjectingMemoryStore, FaultInjectingProfileFactStore, MemoryAwareRecordingApp,
+    MemoryAwareZenAgentApp, ProfileRecallFailingTestAppService, ProjectionReadSpyRuntimeEventStore,
+    ProjectionReadTestAppService, RecallFailingTestAppService, RuntimeTestBuilder,
+    RuntimeTestContext, SkillPackageCatalogService, WriteFailingTestAppService,
 };
 pub use app::wiring::{
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,
@@ -95,6 +96,7 @@ pub use mcp::snapshot::{
     McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot,
 };
 pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
+pub use memory::workflow::deposition::MemoryDepositionProposalInput;
 pub use provider_check::{
     run_provider_check, snapshot_from_evidence, ProviderCheckRequest, ProviderCheckRunInput,
     ProviderCheckRunOutput, ProviderCheckRunner, ProviderCheckSnapshot,
@@ -207,7 +209,6 @@ pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, Sess
 pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test, CompressionPromptContext,
 };
-pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use stewardship::api::{
     ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
     CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,

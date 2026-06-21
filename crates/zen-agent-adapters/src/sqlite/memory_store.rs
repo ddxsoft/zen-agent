@@ -4,13 +4,16 @@ use sqlx::Row;
 use std::collections::HashSet;
 use uuid::Uuid;
 use zen_agent_domain::{
-    MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
-    MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
-    MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MemoryEvidenceSourceLink, MemoryId, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
-    MemoryRecord, MemoryScope, SessionId, TaskId,
+    MemoryDepositionCandidate, MemoryDepositionCandidateId, MemoryDepositionDegradedReason,
+    MemoryDepositionKind, MemoryDepositionRunId, MemoryDepositionRunSummary,
+    MemoryDepositionSkipReason, MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk,
+    MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
+    MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
+    MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId,
+    MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope,
+    SessionId, TaskId,
 };
-use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort};
+use zen_agent_ports::{MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort};
 
 use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
@@ -494,6 +497,183 @@ impl MemoryEvidenceStorePort for SqliteRuntimeStateStore {
     }
 }
 
+#[async_trait]
+impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
+    async fn persist_memory_deposition_candidate(
+        &self,
+        candidate: MemoryDepositionCandidate,
+    ) -> Result<MemoryDepositionCandidate> {
+        candidate.validate()?;
+        let source_event_ids_json = serde_json::to_string(&candidate.source_event_ids)?;
+
+        sqlx::query(
+            r#"
+            INSERT OR REPLACE INTO memory_deposition_candidates (
+                candidate_id,
+                workspace_id,
+                scope,
+                kind,
+                state,
+                source,
+                rule_sub_key,
+                duplicate_key,
+                title_preview,
+                content_preview,
+                confidence_label,
+                reason,
+                source_event_ids_json,
+                source_sequence_start,
+                source_sequence_end,
+                skip_reason,
+                degraded_reason,
+                accepted_memory_id,
+                created_at,
+                updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+            "#,
+        )
+        .bind(candidate.candidate_id.0.to_string())
+        .bind(candidate.workspace_id.clone())
+        .bind(candidate.scope.as_str())
+        .bind(candidate.kind.as_str())
+        .bind(candidate.state.as_str())
+        .bind(candidate.source.as_str())
+        .bind(candidate.rule_sub_key.clone())
+        .bind(candidate.duplicate_key.clone())
+        .bind(candidate.title_preview.clone())
+        .bind(candidate.content_preview.clone())
+        .bind(candidate.confidence_label.clone())
+        .bind(candidate.reason.clone())
+        .bind(source_event_ids_json)
+        .bind(candidate.source_sequence_start)
+        .bind(candidate.source_sequence_end)
+        .bind(candidate.skip_reason.map(|reason| reason.as_str().to_owned()))
+        .bind(candidate.degraded_reason.map(|reason| reason.as_str().to_owned()))
+        .bind(candidate.accepted_memory_id.as_ref().map(|id| id.0.to_string()))
+        .bind(format_timestamp(candidate.created_at)?)
+        .bind(format_timestamp(candidate.updated_at)?)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(candidate)
+    }
+
+    async fn get_memory_deposition_candidate_by_duplicate_key(
+        &self,
+        duplicate_key: &str,
+    ) -> Result<Option<MemoryDepositionCandidate>> {
+        let row = sqlx::query(
+            r#"
+            SELECT
+                candidate_id, workspace_id, scope, kind, state, source, rule_sub_key,
+                duplicate_key, title_preview, content_preview, confidence_label, reason,
+                source_event_ids_json, source_sequence_start, source_sequence_end,
+                skip_reason, degraded_reason, accepted_memory_id, created_at, updated_at
+            FROM memory_deposition_candidates
+            WHERE duplicate_key = ?1
+            "#,
+        )
+        .bind(duplicate_key)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(map_memory_deposition_candidate_row).transpose()
+    }
+
+    async fn list_latest_memory_deposition_candidates(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryDepositionCandidate>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                candidate_id, workspace_id, scope, kind, state, source, rule_sub_key,
+                duplicate_key, title_preview, content_preview, confidence_label, reason,
+                source_event_ids_json, source_sequence_start, source_sequence_end,
+                skip_reason, degraded_reason, accepted_memory_id, created_at, updated_at
+            FROM memory_deposition_candidates
+            WHERE workspace_id = ?1
+            ORDER BY created_at DESC, candidate_id DESC
+            LIMIT ?2
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(map_memory_deposition_candidate_row)
+            .collect()
+    }
+
+    async fn persist_memory_deposition_run(
+        &self,
+        run: MemoryDepositionRunSummary,
+    ) -> Result<MemoryDepositionRunSummary> {
+        run.validate()?;
+        sqlx::query(
+            r#"
+            INSERT OR REPLACE INTO memory_deposition_runs (
+                run_id,
+                workspace_id,
+                trigger,
+                source_sequence_start,
+                source_sequence_end,
+                proposed_count,
+                skipped_count,
+                degraded_count,
+                duplicate_count,
+                created_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            "#,
+        )
+        .bind(run.run_id.0.to_string())
+        .bind(run.workspace_id.clone())
+        .bind(run.trigger.clone())
+        .bind(run.source_sequence_start)
+        .bind(run.source_sequence_end)
+        .bind(i64::from(run.proposed_count))
+        .bind(i64::from(run.skipped_count))
+        .bind(i64::from(run.degraded_count))
+        .bind(i64::from(run.duplicate_count))
+        .bind(format_timestamp(run.created_at)?)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(run)
+    }
+
+    async fn list_latest_memory_deposition_runs(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryDepositionRunSummary>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                run_id, workspace_id, trigger, source_sequence_start, source_sequence_end,
+                proposed_count, skipped_count, degraded_count, duplicate_count, created_at
+            FROM memory_deposition_runs
+            WHERE workspace_id = ?1
+            ORDER BY created_at DESC, run_id DESC
+            LIMIT ?2
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(map_memory_deposition_run_row)
+            .collect()
+    }
+}
+
 fn map_memory_row(row: sqlx::sqlite::SqliteRow) -> Result<MemoryRecord> {
     Ok(MemoryRecord {
         memory_id: MemoryId(Uuid::parse_str(row.get::<&str, _>("memory_id"))?),
@@ -516,12 +696,129 @@ fn map_memory_row(row: sqlx::sqlite::SqliteRow) -> Result<MemoryRecord> {
     })
 }
 
+fn map_memory_deposition_candidate_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<MemoryDepositionCandidate> {
+    let source_event_ids = serde_json::from_str(row.get::<&str, _>("source_event_ids_json"))?;
+    let candidate = MemoryDepositionCandidate {
+        candidate_id: MemoryDepositionCandidateId(Uuid::parse_str(
+            row.get::<&str, _>("candidate_id"),
+        )?),
+        workspace_id: row.get("workspace_id"),
+        scope: parse_memory_scope(row.get::<&str, _>("scope"))?,
+        kind: parse_memory_deposition_kind(row.get::<&str, _>("kind"))?,
+        state: parse_memory_deposition_state(row.get::<&str, _>("state"))?,
+        source: parse_memory_deposition_source(row.get::<&str, _>("source"))?,
+        rule_sub_key: row.get("rule_sub_key"),
+        duplicate_key: row.get("duplicate_key"),
+        title_preview: row.get("title_preview"),
+        content_preview: row.get("content_preview"),
+        confidence_label: row.get("confidence_label"),
+        reason: row.get("reason"),
+        source_event_ids,
+        source_sequence_start: row.get("source_sequence_start"),
+        source_sequence_end: row.get("source_sequence_end"),
+        skip_reason: row
+            .get::<Option<String>, _>("skip_reason")
+            .as_deref()
+            .map(parse_memory_deposition_skip_reason)
+            .transpose()?,
+        degraded_reason: row
+            .get::<Option<String>, _>("degraded_reason")
+            .as_deref()
+            .map(parse_memory_deposition_degraded_reason)
+            .transpose()?,
+        accepted_memory_id: row
+            .get::<Option<String>, _>("accepted_memory_id")
+            .map(|value| Uuid::parse_str(&value))
+            .transpose()?
+            .map(MemoryId),
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+        updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+    };
+    candidate.validate()?;
+    Ok(candidate)
+}
+
+fn map_memory_deposition_run_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<MemoryDepositionRunSummary> {
+    let summary = MemoryDepositionRunSummary {
+        run_id: MemoryDepositionRunId(Uuid::parse_str(row.get::<&str, _>("run_id"))?),
+        workspace_id: row.get("workspace_id"),
+        trigger: row.get("trigger"),
+        source_sequence_start: row.get("source_sequence_start"),
+        source_sequence_end: row.get("source_sequence_end"),
+        proposed_count: row.get::<i64, _>("proposed_count") as u32,
+        skipped_count: row.get::<i64, _>("skipped_count") as u32,
+        degraded_count: row.get::<i64, _>("degraded_count") as u32,
+        duplicate_count: row.get::<i64, _>("duplicate_count") as u32,
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+    };
+    summary.validate()?;
+    Ok(summary)
+}
+
 fn parse_memory_scope(value: &str) -> Result<MemoryScope> {
     match value {
         "USER" => Ok(MemoryScope::User),
         "WORKSPACE" => Ok(MemoryScope::Workspace),
         "SESSION" => Ok(MemoryScope::Session),
         _ => Err(anyhow!("unknown memory scope: {value}")),
+    }
+}
+
+fn parse_memory_deposition_kind(value: &str) -> Result<MemoryDepositionKind> {
+    match value {
+        "preference" => Ok(MemoryDepositionKind::Preference),
+        "decision" => Ok(MemoryDepositionKind::Decision),
+        "commitment" => Ok(MemoryDepositionKind::Commitment),
+        "tool_rule" => Ok(MemoryDepositionKind::ToolRule),
+        "project_fact" => Ok(MemoryDepositionKind::ProjectFact),
+        _ => Err(anyhow!("unknown memory deposition kind: {value}")),
+    }
+}
+
+fn parse_memory_deposition_state(value: &str) -> Result<MemoryDepositionState> {
+    match value {
+        "proposed" => Ok(MemoryDepositionState::Proposed),
+        "accepted" => Ok(MemoryDepositionState::Accepted),
+        "rejected" => Ok(MemoryDepositionState::Rejected),
+        "skipped" => Ok(MemoryDepositionState::Skipped),
+        "degraded" => Ok(MemoryDepositionState::Degraded),
+        _ => Err(anyhow!("unknown memory deposition state: {value}")),
+    }
+}
+
+fn parse_memory_deposition_source(value: &str) -> Result<MemoryDepositionSource> {
+    match value {
+        "runtime_event_range" => Ok(MemoryDepositionSource::RuntimeEventRange),
+        "tool_outcome" => Ok(MemoryDepositionSource::ToolOutcome),
+        "learning_promotion" => Ok(MemoryDepositionSource::LearningPromotion),
+        "operator_request" => Ok(MemoryDepositionSource::OperatorRequest),
+        _ => Err(anyhow!("unknown memory deposition source: {value}")),
+    }
+}
+
+fn parse_memory_deposition_skip_reason(value: &str) -> Result<MemoryDepositionSkipReason> {
+    match value {
+        "policy_disabled" => Ok(MemoryDepositionSkipReason::PolicyDisabled),
+        "low_confidence" => Ok(MemoryDepositionSkipReason::LowConfidence),
+        "duplicate" => Ok(MemoryDepositionSkipReason::Duplicate),
+        "pending_learning_intent" => Ok(MemoryDepositionSkipReason::PendingLearningIntent),
+        "budget_exceeded" => Ok(MemoryDepositionSkipReason::BudgetExceeded),
+        _ => Err(anyhow!("unknown memory deposition skip reason: {value}")),
+    }
+}
+
+fn parse_memory_deposition_degraded_reason(value: &str) -> Result<MemoryDepositionDegradedReason> {
+    match value {
+        "store_unavailable" => Ok(MemoryDepositionDegradedReason::StoreUnavailable),
+        "extraction_failed" => Ok(MemoryDepositionDegradedReason::ExtractionFailed),
+        "validation_failed" => Ok(MemoryDepositionDegradedReason::ValidationFailed),
+        _ => Err(anyhow!(
+            "unknown memory deposition degraded reason: {value}"
+        )),
     }
 }
 

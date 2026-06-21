@@ -141,12 +141,17 @@ pub use mcp::{
     McpServerId, McpServerOperatorSnapshot, McpServerReadinessState, McpTransport,
 };
 pub use memory::{
-    MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
-    MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
-    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState,
-    MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryFailureCategory, MemoryId,
-    MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
-    MemoryRecord, MemoryRuntimeState, MemoryScope,
+    derive_memory_deposition_duplicate_key, MemoryArchivistMode, MemoryArchivistTrigger,
+    MemoryDepositionCandidate, MemoryDepositionCandidateId, MemoryDepositionDecision,
+    MemoryDepositionDegradedReason, MemoryDepositionKind, MemoryDepositionPolicy,
+    MemoryDepositionRunId, MemoryDepositionRunSummary, MemoryDepositionSkipReason,
+    MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
+    MemoryEvidenceProvenance, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
+    MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink,
+    MemoryFailureCategory, MemoryId, MemoryImportanceSignal, MemoryRecallDegradedReason,
+    MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryRuntimeState,
+    MemoryScope,
 };
 pub use policy::{
     PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,

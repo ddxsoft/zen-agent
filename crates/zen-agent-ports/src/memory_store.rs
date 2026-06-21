@@ -1,10 +1,11 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
-    MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceQuery,
-    MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId, MemoryRecallQuery,
-    MemoryRecallResult, MemoryRecord, SessionId,
+    MemoryDepositionCandidate, MemoryDepositionRunSummary, MemoryEvidenceChunk,
+    MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
+    MemoryEvidenceLifecycleState, MemoryEvidenceQuery, MemoryEvidenceReviewState,
+    MemoryEvidenceSourceLink, MemoryId, MemoryRecallQuery, MemoryRecallResult, MemoryRecord,
+    SessionId,
 };
 
 #[async_trait]
@@ -52,4 +53,34 @@ pub trait MemoryEvidenceStorePort: Send + Sync {
         review_state: MemoryEvidenceReviewState,
         reason: Option<String>,
     ) -> Result<Option<MemoryEvidenceChunk>>;
+}
+
+#[async_trait]
+pub trait MemoryDepositionStorePort: Send + Sync {
+    async fn persist_memory_deposition_candidate(
+        &self,
+        candidate: MemoryDepositionCandidate,
+    ) -> Result<MemoryDepositionCandidate>;
+
+    async fn get_memory_deposition_candidate_by_duplicate_key(
+        &self,
+        duplicate_key: &str,
+    ) -> Result<Option<MemoryDepositionCandidate>>;
+
+    async fn list_latest_memory_deposition_candidates(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryDepositionCandidate>>;
+
+    async fn persist_memory_deposition_run(
+        &self,
+        run: MemoryDepositionRunSummary,
+    ) -> Result<MemoryDepositionRunSummary>;
+
+    async fn list_latest_memory_deposition_runs(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryDepositionRunSummary>>;
 }

@@ -5,19 +5,19 @@ use zen_agent_adapters::{
     SqliteRuntimeStateStore, StaticExtensionCatalog, StaticPersonalPolicyEvaluator,
     StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
 };
-use zen_agent_domain::PersonalBudgetLimit;
+use zen_agent_domain::{MemoryDepositionPolicy, PersonalBudgetLimit};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
     ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
     ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
     HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
-    TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutorPort, ToolRegistryPort,
+    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
+    ProfileFactStorePort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
+    RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
+    SessionStorePort, SkillCandidateStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -45,6 +45,7 @@ pub struct RuntimeDependencyConfig {
     remote_registry_catalog: Option<Arc<dyn RemoteRegistryCatalogPort>>,
     remote_registry_evidence_store: Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
     remote_registry_review_store: Option<Arc<dyn RemoteRegistryReviewStorePort>>,
+    memory_deposition_policy: Option<MemoryDepositionPolicy>,
 }
 
 #[derive(Clone, Default)]
@@ -149,6 +150,11 @@ impl RuntimeBuilder {
         store: Arc<dyn RemoteRegistryReviewStorePort>,
     ) -> Self {
         self.config.remote_registry_review_store = Some(store);
+        self
+    }
+
+    pub fn with_memory_deposition_policy(mut self, policy: MemoryDepositionPolicy) -> Self {
+        self.config.memory_deposition_policy = Some(policy);
         self
     }
 
@@ -296,6 +302,7 @@ impl RuntimeBuilder {
             remote_registry_catalog: self.config.remote_registry_catalog,
             remote_registry_evidence_store: self.config.remote_registry_evidence_store,
             remote_registry_review_store: self.config.remote_registry_review_store,
+            memory_deposition_policy: self.config.memory_deposition_policy.unwrap_or_default(),
             ..RuntimeOptions::default()
         }
     }
@@ -491,7 +498,7 @@ where
     TC: ToolCallStorePort + Clone + 'static,
     AR: ApprovalRequestStorePort + Clone + 'static,
     BJ: BackgroundJobStorePort + Clone + 'static,
-    N: MemoryStorePort + MemoryEvidenceStorePort + Clone + 'static,
+    N: MemoryStorePort + MemoryEvidenceStorePort + MemoryDepositionStorePort + Clone + 'static,
     P: ContextProjectionStorePort + Clone + 'static,
     R: ToolRegistryPort + Clone + 'static,
     X: ToolExecutorPort + Clone + 'static,
@@ -523,7 +530,8 @@ where
             approvals: Arc::new(approval_request_store.clone()),
             background_jobs: Arc::new(background_job_store.clone()),
             memories: memory_handle.clone(),
-            memory_evidence: memory_handle,
+            memory_evidence: memory_handle.clone(),
+            memory_deposition: memory_handle,
             context_projections: Arc::new(context_projection_store.clone()),
             tool_registry: Arc::new(tool_registry.clone()),
             tool_executor: Arc::new(tool_executor.clone()),

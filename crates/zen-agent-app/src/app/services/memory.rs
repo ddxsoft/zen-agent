@@ -6,11 +6,16 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, ContextSignalEmittedPayload,
-    MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
-    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoalId, TaskId,
+    LearningIntentReviewState, MemoryDepositionCandidate, MemoryDepositionPolicy,
+    MemoryDepositionSkipReason, MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceQuery,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord,
+    MemoryRuntimeState, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord,
+    StewardshipGoalId, TaskId,
 };
-use zen_agent_ports::{BackgroundJobStorePort, MemoryEvidenceStorePort, MemoryStorePort};
+use zen_agent_ports::{
+    BackgroundJobStorePort, LearningIntentStorePort, MemoryDepositionStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort,
+};
 
 use crate::{
     app::contracts::{
@@ -21,6 +26,7 @@ use crate::{
     memory::{
         snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
         workflow::{
+            deposition::{build_memory_deposition_candidate, MemoryDepositionProposalInput},
             evidence_ingestion::build_memory_evidence_ingest_batch,
             write::{admit_memory_record_write, sanitize_memory_write_text},
         },
@@ -33,11 +39,14 @@ use crate::{
 pub(crate) struct MemoryServiceDeps {
     pub memories: Arc<dyn MemoryStorePort>,
     pub evidence: Arc<dyn MemoryEvidenceStorePort>,
+    pub deposition: Arc<dyn MemoryDepositionStorePort>,
     pub sessions: Arc<dyn MemorySessionReader>,
     pub goals: Arc<dyn MemoryGoalReader>,
     pub goal_links: Arc<dyn MemoryGoalLinkRecorder>,
     pub journal: Arc<dyn RuntimeEventJournal>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
+    pub learning_intents: Arc<dyn LearningIntentStorePort + Send + Sync>,
+    pub deposition_policy: MemoryDepositionPolicy,
 }
 
 #[derive(Clone)]
@@ -58,13 +67,16 @@ impl MemoryService {
         let _ = (
             &self.deps.memories,
             &self.deps.evidence,
+            &self.deps.deposition,
             &self.deps.sessions,
             &self.deps.goals,
             &self.deps.goal_links,
             &self.deps.journal,
             &self.deps.background_jobs,
+            &self.deps.learning_intents,
+            &self.deps.deposition_policy,
         );
-        7
+        10
     }
 
     pub(crate) async fn remember_user_memory(
@@ -288,6 +300,114 @@ impl MemoryService {
             .into_iter()
             .map(build_memory_evidence_snapshot)
             .collect())
+    }
+
+    pub(crate) fn memory_deposition_policy_for_test(&self) -> MemoryDepositionPolicy {
+        self.deps.deposition_policy.clone()
+    }
+
+    pub(crate) async fn propose_memory_deposition_candidate_for_test(
+        &self,
+        candidate: MemoryDepositionCandidate,
+    ) -> Result<MemoryDepositionCandidate> {
+        if !self.deps.deposition_policy.enabled {
+            let mut skipped = candidate;
+            skipped.state = MemoryDepositionState::Skipped;
+            skipped.skip_reason = Some(MemoryDepositionSkipReason::PolicyDisabled);
+            skipped.updated_at = OffsetDateTime::now_utc();
+            return Ok(skipped);
+        }
+        self.deps
+            .deposition
+            .persist_memory_deposition_candidate(candidate)
+            .await
+    }
+
+    pub(crate) async fn propose_memory_deposition_for_test(
+        &self,
+        input: MemoryDepositionProposalInput,
+    ) -> Result<MemoryDepositionCandidate> {
+        self.propose_memory_deposition_candidate(input).await
+    }
+
+    pub(crate) async fn propose_memory_deposition_candidate(
+        &self,
+        input: MemoryDepositionProposalInput,
+    ) -> Result<MemoryDepositionCandidate> {
+        let now = OffsetDateTime::now_utc();
+        let mut candidate = build_memory_deposition_candidate(
+            input,
+            self.deps.deposition_policy.max_preview_chars as usize,
+            now,
+        )?;
+
+        if !self.deps.deposition_policy.enabled {
+            candidate.state = MemoryDepositionState::Skipped;
+            candidate.skip_reason = Some(MemoryDepositionSkipReason::PolicyDisabled);
+            candidate.updated_at = now;
+            return Ok(candidate);
+        }
+
+        if candidate.state == MemoryDepositionState::Proposed
+            && self
+                .has_pending_learning_intent_for_deposition(&candidate)
+                .await?
+        {
+            candidate.state = MemoryDepositionState::Skipped;
+            candidate.skip_reason = Some(MemoryDepositionSkipReason::PendingLearningIntent);
+            candidate.updated_at = now;
+        }
+
+        if candidate.state == MemoryDepositionState::Proposed
+            && self
+                .deps
+                .deposition
+                .get_memory_deposition_candidate_by_duplicate_key(&candidate.duplicate_key)
+                .await?
+                .is_some()
+        {
+            candidate.state = MemoryDepositionState::Skipped;
+            candidate.skip_reason = Some(MemoryDepositionSkipReason::Duplicate);
+            candidate.updated_at = now;
+        }
+
+        self.deps
+            .deposition
+            .persist_memory_deposition_candidate(candidate)
+            .await
+    }
+
+    async fn has_pending_learning_intent_for_deposition(
+        &self,
+        candidate: &MemoryDepositionCandidate,
+    ) -> Result<bool> {
+        let pending = self
+            .deps
+            .learning_intents
+            .list_learning_intents(
+                &candidate.workspace_id,
+                Some(LearningIntentReviewState::PendingReview),
+                50,
+            )
+            .await?;
+        let candidate_content = normalize_deposition_match_text(&candidate.content_preview);
+        Ok(pending.iter().any(|intent| {
+            let intent_content = normalize_deposition_match_text(&intent.proposed_content);
+            !candidate_content.is_empty()
+                && (intent_content.contains(&candidate_content)
+                    || candidate_content.contains(&intent_content))
+        }))
+    }
+
+    pub(crate) async fn list_latest_memory_deposition_candidates_for_test(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryDepositionCandidate>> {
+        self.deps
+            .deposition
+            .list_latest_memory_deposition_candidates(workspace_id, limit)
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -666,6 +786,17 @@ fn latest_context_payload(events: &[RuntimeEventRecord]) -> Option<ContextSignal
         .and_then(|event| {
             serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok()
         })
+}
+
+fn normalize_deposition_match_text(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || ch.is_ascii_whitespace())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
 }
 
 #[async_trait::async_trait]

@@ -1263,6 +1263,55 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS memory_deposition_candidates (
+            candidate_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            state TEXT NOT NULL,
+            source TEXT NOT NULL,
+            rule_sub_key TEXT,
+            duplicate_key TEXT NOT NULL UNIQUE,
+            title_preview TEXT NOT NULL,
+            content_preview TEXT NOT NULL,
+            confidence_label TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            source_event_ids_json TEXT NOT NULL,
+            source_sequence_start INTEGER,
+            source_sequence_end INTEGER,
+            skip_reason TEXT,
+            degraded_reason TEXT,
+            accepted_memory_id TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (scope IN ('USER', 'WORKSPACE', 'SESSION'))
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS memory_deposition_runs (
+            run_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            trigger TEXT NOT NULL,
+            source_sequence_start INTEGER,
+            source_sequence_end INTEGER,
+            proposed_count INTEGER NOT NULL,
+            skipped_count INTEGER NOT NULL,
+            degraded_count INTEGER NOT NULL,
+            duplicate_count INTEGER NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS stewardship_goals (
             goal_id TEXT PRIMARY KEY,
             workspace_id TEXT NOT NULL,
@@ -2132,6 +2181,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_memory_evidence_source_identity
         ON memory_evidence_chunks(source_kind, source_identity);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_memory_deposition_candidates_workspace_created
+        ON memory_deposition_candidates(workspace_id, created_at DESC, candidate_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_memory_deposition_runs_workspace_created
+        ON memory_deposition_runs(workspace_id, created_at DESC, run_id DESC);
         "#,
     )
     .execute(pool)

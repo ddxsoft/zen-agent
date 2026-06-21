@@ -7,7 +7,8 @@ use std::sync::{
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     AutonomyAuditEvent, AutonomyAuditEventId, AutonomyLevel, DelegationScope, DelegationScopeId,
-    FollowUpTask, FollowUpTaskId, GoalMemoryLink, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    FollowUpTask, FollowUpTaskId, GoalMemoryLink, MemoryDepositionCandidate,
+    MemoryDepositionRunSummary, MemoryEvidenceChunk, MemoryEvidenceChunkId,
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId,
     MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
@@ -16,8 +17,8 @@ use zen_agent_domain::{
     WatchTrigger, WatchTriggerId,
 };
 use zen_agent_ports::{
-    AutonomyStorePort, MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort,
-    RuntimeEventStorePort, StewardshipStorePort,
+    AutonomyStorePort, MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort,
+    ProfileFactStorePort, RuntimeEventStorePort, StewardshipStorePort,
 };
 #[derive(Debug, Clone)]
 pub struct ProjectionReadSpyRuntimeEventStore {
@@ -199,6 +200,54 @@ impl MemoryEvidenceStorePort for FaultInjectingMemoryStore {
     ) -> Result<Option<MemoryEvidenceChunk>> {
         self.inner
             .update_memory_evidence_lifecycle(chunk_id, lifecycle, review_state, reason)
+            .await
+    }
+}
+
+#[async_trait]
+impl MemoryDepositionStorePort for FaultInjectingMemoryStore {
+    async fn persist_memory_deposition_candidate(
+        &self,
+        candidate: MemoryDepositionCandidate,
+    ) -> Result<MemoryDepositionCandidate> {
+        self.inner
+            .persist_memory_deposition_candidate(candidate)
+            .await
+    }
+
+    async fn get_memory_deposition_candidate_by_duplicate_key(
+        &self,
+        duplicate_key: &str,
+    ) -> Result<Option<MemoryDepositionCandidate>> {
+        self.inner
+            .get_memory_deposition_candidate_by_duplicate_key(duplicate_key)
+            .await
+    }
+
+    async fn list_latest_memory_deposition_candidates(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryDepositionCandidate>> {
+        self.inner
+            .list_latest_memory_deposition_candidates(workspace_id, limit)
+            .await
+    }
+
+    async fn persist_memory_deposition_run(
+        &self,
+        run: MemoryDepositionRunSummary,
+    ) -> Result<MemoryDepositionRunSummary> {
+        self.inner.persist_memory_deposition_run(run).await
+    }
+
+    async fn list_latest_memory_deposition_runs(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryDepositionRunSummary>> {
+        self.inner
+            .list_latest_memory_deposition_runs(workspace_id, limit)
             .await
     }
 }

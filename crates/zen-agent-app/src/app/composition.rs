@@ -8,7 +8,7 @@ use zen_agent_domain::{
     AssistantTurnCompletedPayload, CompressionLayer, ExecutableSourceLifecycleEvidence,
     ExecutableSourceLifecycleSnapshot, ExperienceRecord, FeishuChannelConfig, FollowUpTask,
     GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
-    LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot,
+    LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
     MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
     PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
@@ -25,13 +25,14 @@ use zen_agent_ports::{
     ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
     FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
     HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort, McpClientPort,
-    McpOperatorStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
-    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
-    TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest,
-    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
+    McpOperatorStorePort, MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort,
+    PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
+    RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
+    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
+    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
@@ -148,6 +149,7 @@ pub(crate) struct RuntimeOptions {
     pub provider_cost_estimator: Option<ProviderCostEstimator>,
     pub llm_compaction_policy: LlmCompactionPolicy,
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
+    pub memory_deposition_policy: MemoryDepositionPolicy,
 }
 
 impl std::fmt::Debug for RuntimeOptions {
@@ -167,6 +169,7 @@ pub struct RuntimeOptionsSnapshot {
     pub hook_registry_configured: bool,
     pub remote_registry_catalog_configured: bool,
     pub llm_compaction_enabled: bool,
+    pub memory_deposition_enabled: bool,
 }
 
 impl RuntimeOptions {
@@ -178,6 +181,7 @@ impl RuntimeOptions {
             hook_registry_configured: self.hook_registry.is_some(),
             remote_registry_catalog_configured: self.remote_registry_catalog.is_some(),
             llm_compaction_enabled: self.llm_compaction_policy.enabled,
+            memory_deposition_enabled: self.memory_deposition_policy.enabled,
         }
     }
 }
@@ -204,6 +208,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
     pub memories: Arc<dyn MemoryStorePort>,
     pub memory_evidence: Arc<dyn MemoryEvidenceStorePort>,
+    pub memory_deposition: Arc<dyn MemoryDepositionStorePort>,
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
     pub tool_registry: Arc<dyn ToolRegistryPort>,
     pub tool_executor: Arc<dyn ToolExecutorPort>,
@@ -415,11 +420,14 @@ impl RuntimeServices {
         let memory = Arc::new(MemoryService::new(MemoryServiceDeps {
             memories: handles.memories.clone(),
             evidence: handles.memory_evidence.clone(),
+            deposition: handles.memory_deposition.clone(),
             sessions: session.clone(),
             goals: stewardship.clone(),
             goal_links: stewardship.clone(),
             journal: session.clone(),
             background_jobs: handles.background_jobs.clone(),
+            learning_intents: handles.learning_intents.clone(),
+            deposition_policy: options.memory_deposition_policy.clone(),
         }));
         let extensions = Arc::new(ExtensionService::new(ExtensionServiceDeps {
             catalog: handles.extensions.clone(),
@@ -692,7 +700,9 @@ impl RuntimeArchitecture {
         self.services.session.as_ref()
     }
 
-    pub(crate) fn session_event_watch_runner(&self) -> crate::session::service::SessionEventWatchRunner {
+    pub(crate) fn session_event_watch_runner(
+        &self,
+    ) -> crate::session::service::SessionEventWatchRunner {
         crate::session::service::SessionEventWatchRunner::new(self.services.session.clone())
     }
 
@@ -700,7 +710,9 @@ impl RuntimeArchitecture {
         crate::task::service::TaskEventWatchRunner::new(self.services.task.clone())
     }
 
-    pub(crate) fn background_scheduler_runner(&self) -> crate::task::service::BackgroundSchedulerRunner {
+    pub(crate) fn background_scheduler_runner(
+        &self,
+    ) -> crate::task::service::BackgroundSchedulerRunner {
         crate::task::service::BackgroundSchedulerRunner::new(self.services.task.clone())
     }
 

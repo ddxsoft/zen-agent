@@ -97,7 +97,7 @@ pub use mcp_client::{
     McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
 };
 pub use mcp_operator_store::McpOperatorStorePort;
-pub use memory_store::{MemoryEvidenceStorePort, MemoryStorePort};
+pub use memory_store::{MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort};
 pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;
 pub use provider_check_store::ProviderCheckStorePort;

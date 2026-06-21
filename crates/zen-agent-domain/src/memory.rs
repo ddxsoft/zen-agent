@@ -254,6 +254,410 @@ pub struct MemoryRecallResult {
     pub degraded_reason: Option<MemoryRecallDegradedReason>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryDepositionKind {
+    Preference,
+    Decision,
+    Commitment,
+    ToolRule,
+    ProjectFact,
+}
+
+impl MemoryDepositionKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Preference => "preference",
+            Self::Decision => "decision",
+            Self::Commitment => "commitment",
+            Self::ToolRule => "tool_rule",
+            Self::ProjectFact => "project_fact",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryDepositionSource {
+    RuntimeEventRange,
+    ToolOutcome,
+    LearningPromotion,
+    OperatorRequest,
+}
+
+impl MemoryDepositionSource {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::RuntimeEventRange => "runtime_event_range",
+            Self::ToolOutcome => "tool_outcome",
+            Self::LearningPromotion => "learning_promotion",
+            Self::OperatorRequest => "operator_request",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryImportanceSignal {
+    ExplicitUserEdict,
+    RepeatedToolFailure,
+    StableWorkspaceDecision,
+}
+
+impl MemoryImportanceSignal {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::ExplicitUserEdict => "explicit_user_edict",
+            Self::RepeatedToolFailure => "repeated_tool_failure",
+            Self::StableWorkspaceDecision => "stable_workspace_decision",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryDepositionDecision {
+    Propose,
+    Accept,
+    Reject,
+    Skip,
+    Degrade,
+}
+
+impl MemoryDepositionDecision {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Propose => "propose",
+            Self::Accept => "accept",
+            Self::Reject => "reject",
+            Self::Skip => "skip",
+            Self::Degrade => "degrade",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryDepositionState {
+    Proposed,
+    Accepted,
+    Rejected,
+    Skipped,
+    Degraded,
+}
+
+impl MemoryDepositionState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Proposed => "proposed",
+            Self::Accepted => "accepted",
+            Self::Rejected => "rejected",
+            Self::Skipped => "skipped",
+            Self::Degraded => "degraded",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryDepositionSkipReason {
+    PolicyDisabled,
+    LowConfidence,
+    Duplicate,
+    PendingLearningIntent,
+    BudgetExceeded,
+}
+
+impl MemoryDepositionSkipReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::PolicyDisabled => "policy_disabled",
+            Self::LowConfidence => "low_confidence",
+            Self::Duplicate => "duplicate",
+            Self::PendingLearningIntent => "pending_learning_intent",
+            Self::BudgetExceeded => "budget_exceeded",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryDepositionDegradedReason {
+    StoreUnavailable,
+    ExtractionFailed,
+    ValidationFailed,
+}
+
+impl MemoryDepositionDegradedReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::StoreUnavailable => "store_unavailable",
+            Self::ExtractionFailed => "extraction_failed",
+            Self::ValidationFailed => "validation_failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryArchivistMode {
+    Off,
+    Deterministic,
+    LlmAssisted,
+}
+
+impl MemoryArchivistMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Deterministic => "deterministic",
+            Self::LlmAssisted => "llm_assisted",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryArchivistTrigger {
+    ExplicitOnly,
+    Threshold,
+}
+
+impl MemoryArchivistTrigger {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::ExplicitOnly => "explicit_only",
+            Self::Threshold => "threshold",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryDepositionPolicy {
+    pub enabled: bool,
+    pub archivist_mode: MemoryArchivistMode,
+    pub archivist_trigger: MemoryArchivistTrigger,
+    pub max_source_events: u32,
+    pub max_candidates: u32,
+    pub max_preview_chars: u32,
+    pub duplicate_window: u32,
+    pub auto_accept_kinds: Vec<MemoryDepositionKind>,
+    pub timeout_ms: u64,
+}
+
+impl Default for MemoryDepositionPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            archivist_mode: MemoryArchivistMode::Off,
+            archivist_trigger: MemoryArchivistTrigger::ExplicitOnly,
+            max_source_events: 64,
+            max_candidates: 8,
+            max_preview_chars: 512,
+            duplicate_window: 100,
+            auto_accept_kinds: Vec::new(),
+            timeout_ms: 2_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MemoryDepositionCandidateId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MemoryDepositionRunId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryDepositionCandidate {
+    pub candidate_id: MemoryDepositionCandidateId,
+    pub workspace_id: String,
+    pub scope: MemoryScope,
+    pub kind: MemoryDepositionKind,
+    pub state: MemoryDepositionState,
+    pub source: MemoryDepositionSource,
+    pub rule_sub_key: Option<String>,
+    pub duplicate_key: String,
+    pub title_preview: String,
+    pub content_preview: String,
+    pub confidence_label: String,
+    pub reason: String,
+    pub source_event_ids: Vec<String>,
+    pub source_sequence_start: Option<i64>,
+    pub source_sequence_end: Option<i64>,
+    pub skip_reason: Option<MemoryDepositionSkipReason>,
+    pub degraded_reason: Option<MemoryDepositionDegradedReason>,
+    pub accepted_memory_id: Option<MemoryId>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl MemoryDepositionCandidate {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        workspace_id: String,
+        scope: MemoryScope,
+        kind: MemoryDepositionKind,
+        source: MemoryDepositionSource,
+        rule_sub_key: String,
+        title_preview: String,
+        content_preview: String,
+        confidence_label: String,
+        now: OffsetDateTime,
+    ) -> Result<Self> {
+        let rule_sub_key = (!rule_sub_key.trim().is_empty()).then_some(rule_sub_key);
+        let duplicate_key = derive_memory_deposition_duplicate_key(
+            &scope,
+            kind,
+            rule_sub_key.as_deref().unwrap_or("none"),
+            &content_preview,
+        );
+        let candidate = Self {
+            candidate_id: MemoryDepositionCandidateId(Uuid::new_v4()),
+            workspace_id,
+            scope,
+            kind,
+            state: MemoryDepositionState::Proposed,
+            source,
+            rule_sub_key,
+            duplicate_key,
+            title_preview,
+            content_preview,
+            confidence_label,
+            reason: "deterministic deposition candidate".to_owned(),
+            source_event_ids: Vec::new(),
+            source_sequence_start: None,
+            source_sequence_end: None,
+            skip_reason: None,
+            degraded_reason: None,
+            accepted_memory_id: None,
+            created_at: now,
+            updated_at: now,
+        };
+        candidate.validate()?;
+        Ok(candidate)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.workspace_id.trim().is_empty(),
+            "memory deposition workspace_id is required"
+        );
+        ensure!(
+            !self.title_preview.trim().is_empty(),
+            "memory deposition title_preview is required"
+        );
+        ensure!(
+            !self.content_preview.trim().is_empty(),
+            "memory deposition content_preview is required"
+        );
+        ensure!(
+            !self.confidence_label.trim().is_empty(),
+            "memory deposition confidence_label is required"
+        );
+        ensure!(
+            !self.duplicate_key.trim().is_empty(),
+            "memory deposition duplicate_key is required"
+        );
+        if matches!(self.kind, MemoryDepositionKind::ToolRule) {
+            ensure!(
+                self.rule_sub_key
+                    .as_deref()
+                    .is_some_and(|value| !value.trim().is_empty()),
+                "memory deposition tool_rule requires rule_sub_key"
+            );
+        }
+        ensure!(
+            !contains_obvious_secret_marker(&self.title_preview)
+                && !contains_obvious_secret_marker(&self.content_preview),
+            "memory deposition preview must not contain raw secret markers"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryDepositionRunSummary {
+    pub run_id: MemoryDepositionRunId,
+    pub workspace_id: String,
+    pub trigger: String,
+    pub source_sequence_start: Option<i64>,
+    pub source_sequence_end: Option<i64>,
+    pub proposed_count: u32,
+    pub skipped_count: u32,
+    pub degraded_count: u32,
+    pub duplicate_count: u32,
+    pub created_at: OffsetDateTime,
+}
+
+impl MemoryDepositionRunSummary {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        workspace_id: String,
+        trigger: String,
+        source_sequence_start: i64,
+        source_sequence_end: i64,
+        proposed_count: u32,
+        skipped_count: u32,
+        duplicate_count: u32,
+        now: OffsetDateTime,
+    ) -> Result<Self> {
+        let summary = Self {
+            run_id: MemoryDepositionRunId(Uuid::new_v4()),
+            workspace_id,
+            trigger,
+            source_sequence_start: Some(source_sequence_start),
+            source_sequence_end: Some(source_sequence_end),
+            proposed_count,
+            skipped_count,
+            degraded_count: 0,
+            duplicate_count,
+            created_at: now,
+        };
+        summary.validate()?;
+        Ok(summary)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.workspace_id.trim().is_empty(),
+            "memory deposition run workspace_id is required"
+        );
+        ensure!(
+            !self.trigger.trim().is_empty(),
+            "memory deposition run trigger is required"
+        );
+        if let (Some(start), Some(end)) = (self.source_sequence_start, self.source_sequence_end) {
+            ensure!(
+                start >= 0,
+                "memory deposition run source_sequence_start must be >= 0"
+            );
+            ensure!(
+                end >= start,
+                "memory deposition run source_sequence_end must be >= source_sequence_start"
+            );
+        }
+        Ok(())
+    }
+}
+
+pub fn derive_memory_deposition_duplicate_key(
+    scope: &MemoryScope,
+    kind: MemoryDepositionKind,
+    rule_sub_key: &str,
+    content_preview: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(content_preview.trim().to_ascii_lowercase().as_bytes());
+    let digest = hex_lower(hasher.finalize().as_slice());
+    format!(
+        "{}:{}:{}:{}",
+        scope.as_str(),
+        kind.as_str(),
+        rule_sub_key.trim(),
+        &digest[..16]
+    )
+}
+
+fn contains_obvious_secret_marker(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.contains("sk-")
+        || lower.contains("api_key")
+        || lower.contains("api-key")
+        || lower.contains("secret=")
+        || lower.contains("token=")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MemoryEvidenceChunkId(pub String);
 

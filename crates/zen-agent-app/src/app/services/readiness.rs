@@ -14,10 +14,11 @@ use crate::app::{
 use crate::readiness::snapshot::{ReadinessRequest, ReadinessSnapshot};
 use crate::readiness::workflow::{
     build_basic_readiness_snapshot, build_credential_readiness_check,
-    build_hook_lifecycle_readiness_check, build_path_readiness_check,
-    build_provider_readiness_check, build_readiness_snapshot, build_shell_readiness_check,
-    BasicReadinessInput, CredentialReadinessInput, CredentialReadinessReferenceInput,
-    HookReadinessInput, PathReadinessInput, ReadinessBuildInput, ShellReadinessInput,
+    build_hook_lifecycle_readiness_check, build_memory_deposition_readiness_check,
+    build_path_readiness_check, build_provider_readiness_check, build_readiness_snapshot,
+    build_shell_readiness_check, BasicReadinessInput, CredentialReadinessInput,
+    CredentialReadinessReferenceInput, HookReadinessInput, MemoryDepositionReadinessInput,
+    PathReadinessInput, ReadinessBuildInput, ShellReadinessInput,
 };
 
 #[derive(Clone)]
@@ -158,6 +159,20 @@ impl ReadinessService {
                 )
                 .await?,
         );
+        let memory_deposition_policy = &self.deps.options.memory_deposition_policy;
+        checks.push(build_memory_deposition_readiness_check(
+            MemoryDepositionReadinessInput {
+                policy_enabled: memory_deposition_policy.enabled,
+                archivist_mode: memory_deposition_policy.archivist_mode.as_str().to_owned(),
+                archivist_trigger: memory_deposition_policy
+                    .archivist_trigger
+                    .as_str()
+                    .to_owned(),
+                store_available: true,
+                latest_candidate_count: None,
+                latest_run_count: None,
+            },
+        ));
         checks.push(
             self.deps
                 .tool_reader

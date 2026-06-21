@@ -4,6 +4,7 @@ pub mod service;
 pub mod snapshot;
 
 pub mod workflow {
+    pub mod deposition;
     pub mod evidence_ingestion;
     pub mod retrieval;
     pub mod write;

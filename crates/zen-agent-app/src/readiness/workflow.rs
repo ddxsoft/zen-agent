@@ -392,6 +392,16 @@ pub struct LlmCompactionReadinessInput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryDepositionReadinessInput {
+    pub policy_enabled: bool,
+    pub archivist_mode: String,
+    pub archivist_trigger: String,
+    pub store_available: bool,
+    pub latest_candidate_count: Option<u32>,
+    pub latest_run_count: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicySandboxBudgetReadinessInput {
     pub session_id: Option<String>,
     pub requested_tool_name: Option<String>,
@@ -1913,6 +1923,51 @@ pub fn build_llm_compaction_readiness_check(
             "latest_attempt_state": input.latest_attempt_state,
             "latest_fallback_reason": input.latest_fallback_reason,
             "deterministic_fallback_available": input.deterministic_fallback_available,
+            "side_effects": ReadinessSideEffectMode::None.as_str(),
+        }),
+        next_action,
+    )
+}
+
+pub fn build_memory_deposition_readiness_check(
+    input: MemoryDepositionReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = if !input.policy_enabled {
+        (
+            ReadinessState::Ready,
+            "readiness.memory_deposition.disabled",
+            "memory deposition policy is disabled",
+            None,
+        )
+    } else if !input.store_available {
+        (
+            ReadinessState::Warning,
+            "readiness.memory_deposition.store_unavailable",
+            "memory deposition policy is enabled but candidate store is unavailable",
+            Some("Disable memory deposition or restore the candidate store.".to_owned()),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.memory_deposition.ready",
+            "memory deposition policy and candidate store are ready",
+            None,
+        )
+    };
+
+    readiness_check(
+        "memory.deposition",
+        ReadinessCheckCategory::Diagnostics,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "policy_enabled": input.policy_enabled,
+            "archivist_mode": input.archivist_mode,
+            "archivist_trigger": input.archivist_trigger,
+            "store_available": input.store_available,
+            "latest_candidate_count": input.latest_candidate_count,
+            "latest_run_count": input.latest_run_count,
             "side_effects": ReadinessSideEffectMode::None.as_str(),
         }),
         next_action,

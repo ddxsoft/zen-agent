@@ -2,15 +2,22 @@ use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
+    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionRunSummary,
+    MemoryDepositionSource, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
     MemoryEvidenceSourceLink, MemoryId, MemoryRecallDegradedReason, MemoryRecallQuery,
     MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope, SessionId, TaskId,
 };
-use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort};
+use zen_agent_ports::{MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort};
 
 struct InMemoryFakeStore;
+
+#[derive(Default)]
+struct InMemoryDepositionStore {
+    candidates: tokio::sync::Mutex<Vec<MemoryDepositionCandidate>>,
+    runs: tokio::sync::Mutex<Vec<MemoryDepositionRunSummary>>,
+}
 
 #[async_trait]
 impl MemoryStorePort for InMemoryFakeStore {
@@ -104,6 +111,72 @@ impl MemoryEvidenceStorePort for InMemoryFakeStore {
     }
 }
 
+#[async_trait]
+impl MemoryDepositionStorePort for InMemoryDepositionStore {
+    async fn persist_memory_deposition_candidate(
+        &self,
+        candidate: MemoryDepositionCandidate,
+    ) -> Result<MemoryDepositionCandidate> {
+        candidate.validate()?;
+        self.candidates.lock().await.push(candidate.clone());
+        Ok(candidate)
+    }
+
+    async fn get_memory_deposition_candidate_by_duplicate_key(
+        &self,
+        duplicate_key: &str,
+    ) -> Result<Option<MemoryDepositionCandidate>> {
+        Ok(self
+            .candidates
+            .lock()
+            .await
+            .iter()
+            .find(|candidate| candidate.duplicate_key == duplicate_key)
+            .cloned())
+    }
+
+    async fn list_latest_memory_deposition_candidates(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryDepositionCandidate>> {
+        Ok(self
+            .candidates
+            .lock()
+            .await
+            .iter()
+            .filter(|candidate| candidate.workspace_id == workspace_id)
+            .take(limit as usize)
+            .cloned()
+            .collect())
+    }
+
+    async fn persist_memory_deposition_run(
+        &self,
+        run: MemoryDepositionRunSummary,
+    ) -> Result<MemoryDepositionRunSummary> {
+        run.validate()?;
+        self.runs.lock().await.push(run.clone());
+        Ok(run)
+    }
+
+    async fn list_latest_memory_deposition_runs(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryDepositionRunSummary>> {
+        Ok(self
+            .runs
+            .lock()
+            .await
+            .iter()
+            .filter(|run| run.workspace_id == workspace_id)
+            .take(limit as usize)
+            .cloned()
+            .collect())
+    }
+}
+
 #[tokio::test]
 async fn memory_store_port_exposes_context_query_contract() -> Result<()> {
     let store = InMemoryFakeStore;
@@ -182,4 +255,67 @@ async fn memory_evidence_store_port_exposes_ingest_and_query_contract() -> Resul
     assert_eq!(receipt.duplicate_count, 0);
     assert_eq!(receipt.chunk_ids.len(), 1);
     Ok(())
+}
+
+#[tokio::test]
+async fn memory_deposition_store_port_persists_candidates_and_detects_duplicates() -> Result<()> {
+    let store = InMemoryDepositionStore::default();
+    let candidate = make_memory_deposition_candidate_for_test();
+    let duplicate_key = candidate.duplicate_key.clone();
+
+    store
+        .persist_memory_deposition_candidate(candidate.clone())
+        .await?;
+    let duplicate = store
+        .get_memory_deposition_candidate_by_duplicate_key(&duplicate_key)
+        .await?;
+    assert_eq!(
+        duplicate.expect("duplicate candidate").duplicate_key,
+        duplicate_key
+    );
+
+    let latest = store
+        .list_latest_memory_deposition_candidates("workspace-1", 10)
+        .await?;
+    assert_eq!(latest.len(), 1);
+    assert_eq!(latest[0].candidate_id, candidate.candidate_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_deposition_store_port_lists_run_summaries() -> Result<()> {
+    let store = InMemoryDepositionStore::default();
+    let run = MemoryDepositionRunSummary::new(
+        "workspace-1".to_owned(),
+        "manual".to_owned(),
+        1,
+        3,
+        1,
+        1,
+        0,
+        OffsetDateTime::UNIX_EPOCH,
+    )?;
+
+    store.persist_memory_deposition_run(run.clone()).await?;
+    let runs = store
+        .list_latest_memory_deposition_runs("workspace-1", 10)
+        .await?;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].run_id, run.run_id);
+    Ok(())
+}
+
+fn make_memory_deposition_candidate_for_test() -> MemoryDepositionCandidate {
+    MemoryDepositionCandidate::new(
+        "workspace-1".to_owned(),
+        MemoryScope::Workspace,
+        MemoryDepositionKind::ToolRule,
+        MemoryDepositionSource::ToolOutcome,
+        "tool:native.fs.grep".to_owned(),
+        "Use rg for repository searches.".to_owned(),
+        "Repeated grep failures indicate rg is the stable search tool.".to_owned(),
+        "high".to_owned(),
+        OffsetDateTime::UNIX_EPOCH,
+    )
+    .expect("valid deposition candidate")
 }

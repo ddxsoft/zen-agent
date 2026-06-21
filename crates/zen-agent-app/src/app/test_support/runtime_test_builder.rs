@@ -4,16 +4,15 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ChatCompletionRequest, LlmCompactionPolicy, ManagedRuntimeConfig, ManagedRuntimeKind,
-    ManagedRuntimeReasonCode, ModelMessage, RuntimeResolutionEvidence, RuntimeResolutionSource,
-    RuntimeResolutionState, RuntimeSideEffectMode,
+    ManagedRuntimeReasonCode, MemoryDepositionPolicy, ModelMessage, RuntimeResolutionEvidence,
+    RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode,
 };
 use zen_agent_ports::ChatModelPort;
 
 use crate::{
     app::{
-        composition::RuntimeOptions,
+        composition::RuntimeOptions, runtime_builder::build_runtime_architecture,
         runtime_builder::build_sqlite_runtime_architecture_with_tooling,
-        runtime_builder::build_runtime_architecture,
     },
     memory::workflow::retrieval::RecordingChatModel,
     RuntimeBuilder, ZenAgentApp,
@@ -31,6 +30,7 @@ pub struct RuntimeTestBuilder {
     pub(crate) database_url: Option<String>,
     pub(crate) workspace_root: Option<PathBuf>,
     pub(crate) session_tool_budget: Option<u32>,
+    pub(crate) memory_deposition_policy: Option<MemoryDepositionPolicy>,
 }
 
 pub struct MemoryAwareZenAgentApp {
@@ -114,14 +114,23 @@ impl RuntimeTestBuilder {
         self
     }
 
+    pub fn with_memory_deposition_policy(mut self, policy: MemoryDepositionPolicy) -> Self {
+        self.memory_deposition_policy = Some(policy);
+        self
+    }
+
     pub async fn build(self) -> Result<RuntimeTestContext> {
         let session_tool_budget = self.session_tool_budget;
+        let memory_deposition_policy = self.memory_deposition_policy.clone();
         let (database_url, workspace_root) = self.fixture_locations();
         let mut builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url.clone())
             .with_workspace_root(workspace_root.clone());
         if let Some(max_tool_units) = session_tool_budget {
             builder = builder.with_session_tool_budget(max_tool_units);
+        }
+        if let Some(policy) = memory_deposition_policy {
+            builder = builder.with_memory_deposition_policy(policy);
         }
         let app = builder.build().await?;
         Ok(RuntimeTestContext {
@@ -146,12 +155,16 @@ impl RuntimeTestBuilder {
         M: ChatModelPort + Clone + 'static,
     {
         let session_tool_budget = self.session_tool_budget;
+        let memory_deposition_policy = self.memory_deposition_policy.clone();
         let (database_url, workspace_root) = self.fixture_locations();
         let mut builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url.clone())
             .with_workspace_root(workspace_root.clone());
         if let Some(max_tool_units) = session_tool_budget {
             builder = builder.with_session_tool_budget(max_tool_units);
+        }
+        if let Some(policy) = memory_deposition_policy {
+            builder = builder.with_memory_deposition_policy(policy);
         }
         let app = builder.build_with_chat_model(chat_model).await?;
         Ok(RuntimeTestContext {
@@ -312,29 +325,29 @@ Use this fixture only for runtime setup-needed smoke tests.
             .to_string(),
         )?;
 
-        let extension_catalog =
-            zen_agent_adapters::FilesystemSkillCatalog::new(profile_skills_dir, workspace_skills_dir)
-                .with_runtime_resolver(
-                    Arc::new(StaticRuntimeResolverForTest {
-                        evidence: RuntimeResolutionEvidence {
-                            runtime_kind: ManagedRuntimeKind::Node,
-                            required_version: "22.x".to_owned(),
-                            resolved_version: None,
-                            source: RuntimeResolutionSource::Unresolved,
-                            state: RuntimeResolutionState::SetupNeeded,
-                            path_label: None,
-                            cache_key: None,
-                            checksum_state: None,
-                            download_source_label: None,
-                            reason_code: ManagedRuntimeReasonCode::SetupNeeded,
-                            operator_hint: Some(
-                                "Run explicit managed runtime bootstrap.".to_owned(),
-                            ),
-                            side_effects: RuntimeSideEffectMode::None,
-                        },
-                    }),
-                    ManagedRuntimeConfig::default(),
-                );
+        let extension_catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+            profile_skills_dir,
+            workspace_skills_dir,
+        )
+        .with_runtime_resolver(
+            Arc::new(StaticRuntimeResolverForTest {
+                evidence: RuntimeResolutionEvidence {
+                    runtime_kind: ManagedRuntimeKind::Node,
+                    required_version: "22.x".to_owned(),
+                    resolved_version: None,
+                    source: RuntimeResolutionSource::Unresolved,
+                    state: RuntimeResolutionState::SetupNeeded,
+                    path_label: None,
+                    cache_key: None,
+                    checksum_state: None,
+                    download_source_label: None,
+                    reason_code: ManagedRuntimeReasonCode::SetupNeeded,
+                    operator_hint: Some("Run explicit managed runtime bootstrap.".to_owned()),
+                    side_effects: RuntimeSideEffectMode::None,
+                },
+            }),
+            ManagedRuntimeConfig::default(),
+        );
         let database_url = fixture_database_url("zen-agent-runtime-skill-executable");
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
         store
@@ -359,11 +372,9 @@ Use this fixture only for runtime setup-needed smoke tests.
         let registry_sources = executable_sources
             .iter()
             .filter_map(zen_agent_adapters::local_plugin_executable_registry_source_from_snapshot)
-            .chain(
-                executable_sources
-                    .iter()
-                    .filter_map(zen_agent_adapters::local_skill_executable_registry_source_from_snapshot),
-            )
+            .chain(executable_sources.iter().filter_map(
+                zen_agent_adapters::local_skill_executable_registry_source_from_snapshot,
+            ))
             .collect::<Vec<_>>();
         let local_skill_executor =
             zen_agent_adapters::LocalSkillExecutableToolExecutor::new(executable_sources);
@@ -408,17 +419,18 @@ Use this fixture only for runtime setup-needed smoke tests.
             name: "Readme".to_owned(),
             content_type: Some("text/markdown".to_owned()),
         };
-        let catalog = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
-            server_id: "docs".to_owned(),
-            display_name: "Docs".to_owned(),
-            transport: "stdio".to_owned(),
-            enabled: true,
-            connection_state: "ready".to_owned(),
-            trust_state: None,
-            credential_refs: Vec::new(),
-            tools: vec![tool.clone()],
-            resources: vec![resource.clone()],
-        })?;
+        let catalog =
+            zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
+                server_id: "docs".to_owned(),
+                display_name: "Docs".to_owned(),
+                transport: "stdio".to_owned(),
+                enabled: true,
+                connection_state: "ready".to_owned(),
+                trust_state: None,
+                credential_refs: Vec::new(),
+                tools: vec![tool.clone()],
+                resources: vec![resource.clone()],
+            })?;
         let mcp_client: Arc<dyn McpClientPort> = Arc::new(
             zen_agent_adapters::McpStdioClient::fake_for_test_with_runtime(
                 "docs",
@@ -479,17 +491,18 @@ Use this fixture only for runtime setup-needed smoke tests.
             .to_string(),
             read_only: true,
         };
-        let catalog = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
-            server_id: "docs_http".to_owned(),
-            display_name: "Docs HTTP".to_owned(),
-            transport: "http".to_owned(),
-            enabled: true,
-            connection_state: "ready".to_owned(),
-            trust_state: Some("trusted".to_owned()),
-            credential_refs: vec!["env:DOCS_TOKEN".to_owned()],
-            tools: vec![tool.clone()],
-            resources: Vec::new(),
-        })?;
+        let catalog =
+            zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
+                server_id: "docs_http".to_owned(),
+                display_name: "Docs HTTP".to_owned(),
+                transport: "http".to_owned(),
+                enabled: true,
+                connection_state: "ready".to_owned(),
+                trust_state: Some("trusted".to_owned()),
+                credential_refs: vec!["env:DOCS_TOKEN".to_owned()],
+                tools: vec![tool.clone()],
+                resources: Vec::new(),
+            })?;
         let mcp_client: Arc<dyn McpClientPort> = Arc::new(
             zen_agent_adapters::McpStdioClient::fake_for_test_with_runtime(
                 "docs_http",
@@ -772,10 +785,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             .app)
     }
 
-    async fn build_with_catalog<K>(
-        self,
-        extension_catalog: K,
-    ) -> Result<ZenAgentApp>
+    async fn build_with_catalog<K>(self, extension_catalog: K) -> Result<ZenAgentApp>
     where
         K: ExtensionCatalogPort + Clone + 'static,
     {
@@ -843,8 +853,10 @@ Use this fixture only for runtime setup-needed smoke tests.
     }
 
     async fn build_skill_executable_catalog(self, explicitly_enabled: bool) -> Result<ZenAgentApp> {
-        let workspace_root = std::env::temp_dir()
-            .join(format!("zen-agent-skill-executable-{}", uuid::Uuid::new_v4()));
+        let workspace_root = std::env::temp_dir().join(format!(
+            "zen-agent-skill-executable-{}",
+            uuid::Uuid::new_v4()
+        ));
         let workspace_skills_dir = workspace_root.join("skills");
         let profile_skills_dir = workspace_root.join(".zen-agent").join("skills");
         let package_dir = workspace_skills_dir.join("safe-execution");
@@ -899,8 +911,10 @@ Use this fixture only for bounded local executable smoke tests.
             .to_string(),
         )?;
 
-        let extension_catalog =
-            zen_agent_adapters::FilesystemSkillCatalog::new(profile_skills_dir, workspace_skills_dir);
+        let extension_catalog = zen_agent_adapters::FilesystemSkillCatalog::new(
+            profile_skills_dir,
+            workspace_skills_dir,
+        );
         let database_url = fixture_database_url("zen-agent-skill-executable");
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
         if explicitly_enabled {
@@ -927,11 +941,9 @@ Use this fixture only for bounded local executable smoke tests.
         let registry_sources = executable_sources
             .iter()
             .filter_map(zen_agent_adapters::local_plugin_executable_registry_source_from_snapshot)
-            .chain(
-                executable_sources
-                    .iter()
-                    .filter_map(zen_agent_adapters::local_skill_executable_registry_source_from_snapshot),
-            )
+            .chain(executable_sources.iter().filter_map(
+                zen_agent_adapters::local_skill_executable_registry_source_from_snapshot,
+            ))
             .collect::<Vec<_>>();
         let local_skill_executor =
             zen_agent_adapters::LocalSkillExecutableToolExecutor::new(executable_sources);

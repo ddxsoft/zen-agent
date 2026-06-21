@@ -1,8 +1,12 @@
 use anyhow::Result;
+use zen_agent_domain::{MemoryDepositionCandidate, MemoryDepositionPolicy};
 
 use crate::{
     app::services::memory::MemoryService,
-    memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
+    memory::{
+        snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
+        workflow::deposition::MemoryDepositionProposalInput,
+    },
 };
 
 #[derive(Clone, Copy)]
@@ -96,6 +100,36 @@ impl<'a> MemoryAppService<'a> {
     ) -> Result<()> {
         self.service
             .attempt_session_memory_write_for_test(session_id, task_id, title, content)
+            .await
+    }
+
+    pub fn memory_deposition_policy_for_test(&self) -> MemoryDepositionPolicy {
+        self.service.memory_deposition_policy_for_test()
+    }
+
+    pub async fn propose_memory_deposition_candidate_for_test(
+        &self,
+        candidate: MemoryDepositionCandidate,
+    ) -> Result<MemoryDepositionCandidate> {
+        self.service
+            .propose_memory_deposition_candidate_for_test(candidate)
+            .await
+    }
+
+    pub async fn propose_memory_deposition_for_test(
+        &self,
+        input: MemoryDepositionProposalInput,
+    ) -> Result<MemoryDepositionCandidate> {
+        self.service.propose_memory_deposition_for_test(input).await
+    }
+
+    pub async fn list_latest_memory_deposition_candidates_for_test(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryDepositionCandidate>> {
+        self.service
+            .list_latest_memory_deposition_candidates_for_test(workspace_id, limit)
             .await
     }
 }

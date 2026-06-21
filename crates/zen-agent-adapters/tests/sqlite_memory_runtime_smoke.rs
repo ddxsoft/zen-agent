@@ -4,13 +4,16 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
+    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionRunSummary,
+    MemoryDepositionSource, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
     MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
     MemoryEvidenceSourceLink, MemoryRecallQuery, MemoryRecallReason, MemoryRecord, MemoryScope,
     SessionId, SessionLifecycleState, SessionRecord, TaskId,
 };
-use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort, SessionStorePort};
+use zen_agent_ports::{
+    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, SessionStorePort,
+};
 
 #[tokio::test]
 async fn sqlite_store_persists_and_filters_memory_by_context() -> Result<()> {
@@ -442,6 +445,49 @@ async fn sqlite_memory_evidence_goal_session_workspace_views_are_scoped() -> Res
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_persists_memory_deposition_candidates_and_runs_additively() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-deposition-candidates");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    let candidate = make_memory_deposition_candidate_for_test("workspace-1");
+    let duplicate_key = candidate.duplicate_key.clone();
+    store
+        .persist_memory_deposition_candidate(candidate.clone())
+        .await?;
+
+    let found = store
+        .get_memory_deposition_candidate_by_duplicate_key(&duplicate_key)
+        .await?
+        .expect("candidate by duplicate key");
+    assert_eq!(found.candidate_id, candidate.candidate_id);
+    assert_eq!(found.rule_sub_key, candidate.rule_sub_key);
+    assert!(!found.content_preview.contains("sk-"));
+
+    let run = MemoryDepositionRunSummary::new(
+        "workspace-1".to_owned(),
+        "manual".to_owned(),
+        1,
+        4,
+        1,
+        0,
+        0,
+        OffsetDateTime::UNIX_EPOCH,
+    )?;
+    store.persist_memory_deposition_run(run.clone()).await?;
+
+    let candidates = store
+        .list_latest_memory_deposition_candidates("workspace-1", 10)
+        .await?;
+    let runs = store
+        .list_latest_memory_deposition_runs("workspace-1", 10)
+        .await?;
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].run_id, run.run_id);
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
@@ -495,6 +541,21 @@ fn make_workspace_memory(workspace_id: &str, title: &str, content: &str) -> Memo
         content.to_owned(),
         OffsetDateTime::now_utc(),
     )
+}
+
+fn make_memory_deposition_candidate_for_test(workspace_id: &str) -> MemoryDepositionCandidate {
+    MemoryDepositionCandidate::new(
+        workspace_id.to_owned(),
+        MemoryScope::Workspace,
+        MemoryDepositionKind::ToolRule,
+        MemoryDepositionSource::ToolOutcome,
+        "tool:native.fs.grep".to_owned(),
+        "Use rg for repository searches.".to_owned(),
+        "Repeated grep failures indicate rg is the stable search tool.".to_owned(),
+        "high".to_owned(),
+        OffsetDateTime::UNIX_EPOCH,
+    )
+    .expect("valid deposition candidate")
 }
 
 fn make_memory_evidence_batch(

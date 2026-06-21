@@ -1,10 +1,16 @@
 use anyhow::Result;
 use uuid::Uuid;
 use zen_agent_app::CreateStewardshipGoalRequest;
+use zen_agent_domain::{
+    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
+    MemoryDepositionSource, MemoryImportanceSignal, MemoryScope,
+};
 
 #[tokio::test]
 async fn prompt_sections_redact_raw_secret_like_values() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
     let raw_values = [
         "sk-live-m3-secret",
@@ -12,7 +18,8 @@ async fn prompt_sections_redact_raw_secret_like_values() -> Result<()> {
         "token=m3-secret-value",
         "secret=m3-secret-value",
     ];
-    service.memory()
+    service
+        .memory()
         .remember_workspace_memory(
             started.workspace_id.clone(),
             "redaction".to_owned(),
@@ -31,22 +38,163 @@ async fn prompt_sections_redact_raw_secret_like_values() -> Result<()> {
 }
 
 #[tokio::test]
+async fn memory_deposition_policy_defaults_disabled_and_writes_no_candidates() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+
+    let policy = service.memory().memory_deposition_policy_for_test();
+    assert!(!policy.enabled);
+
+    let skipped = service
+        .memory()
+        .propose_memory_deposition_candidate_for_test(make_memory_deposition_candidate_for_test(
+            "default",
+        ))
+        .await?;
+    assert_eq!(skipped.state.as_str(), "skipped");
+    assert_eq!(
+        skipped.skip_reason.expect("skip reason").as_str(),
+        "policy_disabled"
+    );
+
+    let candidates = service
+        .memory()
+        .list_latest_memory_deposition_candidates_for_test("default", 10)
+        .await?;
+    assert!(candidates.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_deposition_policy_can_be_enabled_through_runtime_test_builder() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+
+    assert!(service.memory().memory_deposition_policy_for_test().enabled);
+    Ok(())
+}
+
+#[tokio::test]
+async fn enabled_deposition_proposes_user_preference_for_explicit_user_edict() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+
+    let candidate = service
+        .memory()
+        .propose_memory_deposition_for_test(make_explicit_user_edict_for_test(
+            "Always use concise implementation plans.",
+        ))
+        .await?;
+
+    assert_eq!(candidate.state.as_str(), "proposed");
+    assert_eq!(candidate.scope, MemoryScope::User);
+    assert_eq!(candidate.kind.as_str(), "preference");
+    assert_eq!(candidate.confidence_label, "high");
+    assert!(!candidate.content_preview.contains("sk-"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn enabled_deposition_proposes_workspace_decision_for_stable_decision() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+
+    let candidate = service
+        .memory()
+        .propose_memory_deposition_for_test(make_stable_workspace_decision_for_test("default"))
+        .await?;
+
+    assert_eq!(candidate.state.as_str(), "proposed");
+    assert_eq!(candidate.scope, MemoryScope::Workspace);
+    assert_eq!(candidate.kind.as_str(), "decision");
+    assert_eq!(candidate.confidence_label, "high");
+    Ok(())
+}
+
+#[tokio::test]
+async fn deposition_low_confidence_and_pending_learning_intent_are_skipped() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+
+    let low = service
+        .memory()
+        .propose_memory_deposition_for_test(make_low_confidence_decision_for_test("default"))
+        .await?;
+    assert_eq!(low.state.as_str(), "skipped");
+    assert_eq!(
+        low.skip_reason.expect("skip reason").as_str(),
+        "low_confidence"
+    );
+
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(
+            started.session_id,
+            "remember that I prefer concise implementation plans".to_owned(),
+        )
+        .await?;
+    let duplicate = service
+        .memory()
+        .propose_memory_deposition_for_test(make_explicit_user_edict_for_test(
+            "Prefer concise implementation plans.",
+        ))
+        .await?;
+    assert_eq!(duplicate.state.as_str(), "skipped");
+    assert_eq!(
+        duplicate.skip_reason.expect("skip reason").as_str(),
+        "pending_learning_intent"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn submit_prompt_injects_user_workspace_and_session_memory_into_system_context() -> Result<()>
 {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
-    service.memory()
+    service
+        .memory()
         .remember_user_memory("user-name".to_owned(), "The user is ddxso.".to_owned())
         .await?;
-    service.memory()
+    service
+        .memory()
         .remember_workspace_memory(
             started.workspace_id.clone(),
             "workspace".to_owned(),
             "This repository is zen-agent.".to_owned(),
         )
         .await?;
-    service.memory()
+    service
+        .memory()
         .remember_session_memory(
             started.session_id.clone(),
             None,
@@ -71,23 +219,28 @@ async fn submit_prompt_injects_user_workspace_and_session_memory_into_system_con
 #[tokio::test]
 async fn submit_prompt_selectively_recalls_user_workspace_memory_and_preserves_session_memory(
 ) -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
-    service.memory()
+    service
+        .memory()
         .remember_user_memory(
             "output-preference".to_owned(),
             "Prefer concise implementation plans with verification commands.".to_owned(),
         )
         .await?;
-    service.memory()
+    service
+        .memory()
         .remember_workspace_memory(
             started.workspace_id.clone(),
             "unrelated-travel".to_owned(),
             "Favorite city is Paris.".to_owned(),
         )
         .await?;
-    service.memory()
+    service
+        .memory()
         .remember_session_memory(
             started.session_id.clone(),
             None,
@@ -116,20 +269,25 @@ async fn submit_prompt_selectively_recalls_user_workspace_memory_and_preserves_s
 
 #[tokio::test]
 async fn context_service_gathers_existing_prompt_inputs_without_regression() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
-    service.memory()
+    service
+        .memory()
         .remember_user_memory("pref".to_owned(), "Prefer concise plans.".to_owned())
         .await?;
-    service.memory()
+    service
+        .memory()
         .remember_workspace_memory(
             started.workspace_id.clone(),
             "repo".to_owned(),
             "This repository is zen-agent.".to_owned(),
         )
         .await?;
-    service.memory()
+    service
+        .memory()
         .remember_session_memory(
             started.session_id.clone(),
             None,
@@ -156,13 +314,17 @@ async fn context_service_gathers_existing_prompt_inputs_without_regression() -> 
 
 #[tokio::test]
 async fn submit_prompt_emits_memory_recall_and_context_pressure_trace() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
-    service.memory()
+    service
+        .memory()
         .remember_user_memory("preference".to_owned(), "Prefer concise plans.".to_owned())
         .await?;
-    service.memory()
+    service
+        .memory()
         .remember_workspace_memory(
             started.workspace_id.clone(),
             "repo".to_owned(),
@@ -170,13 +332,17 @@ async fn submit_prompt_emits_memory_recall_and_context_pressure_trace() -> Resul
         )
         .await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "Use concise zen-agent memory context.".to_owned(),
         )
         .await?;
-    let diagnostics = service.session().inspect_session(started.session_id, 0, 16).await?;
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 16)
+        .await?;
 
     let context_event = diagnostics
         .runtime_events
@@ -201,17 +367,23 @@ async fn submit_prompt_emits_memory_recall_and_context_pressure_trace() -> Resul
 
 #[tokio::test]
 async fn memory_recall_empty_context_is_explained_as_skipped() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "hello without memory".to_owned(),
         )
         .await?;
 
-    let diagnostics = service.session().inspect_session(started.session_id, 0, 16).await?;
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 16)
+        .await?;
     assert_eq!(diagnostics.memory_recall_state.as_deref(), Some("SKIPPED"));
     assert_eq!(diagnostics.memory_recall_count, Some(0));
     assert!(diagnostics.runtime_events.iter().any(|event| {
@@ -227,10 +399,13 @@ async fn memory_recall_empty_context_is_explained_as_skipped() -> Result<()> {
 #[tokio::test]
 async fn submit_prompt_with_unmatched_cross_scope_memory_skips_memory_without_blocking(
 ) -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
-    service.memory()
+    service
+        .memory()
         .remember_user_memory(
             "unrelated-preference".to_owned(),
             "Always discuss archive naming conventions.".to_owned(),
@@ -248,7 +423,10 @@ async fn submit_prompt_with_unmatched_cross_scope_memory_skips_memory_without_bl
         .content
         .contains("Always discuss archive naming conventions"));
 
-    let diagnostics = service.session().inspect_session(started.session_id, 0, 16).await?;
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 16)
+        .await?;
     assert_eq!(diagnostics.memory_recall_state.as_deref(), Some("SKIPPED"));
     assert_eq!(diagnostics.memory_recall_count, Some(0));
 
@@ -257,22 +435,29 @@ async fn submit_prompt_with_unmatched_cross_scope_memory_skips_memory_without_bl
 
 #[tokio::test]
 async fn memory_recall_diagnostics_explain_selected_memory_without_raw_content() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
-    service.memory()
+    service
+        .memory()
         .remember_user_memory(
             "Output preference".to_owned(),
             "Prefer concise implementation plans token=raw-token".to_owned(),
         )
         .await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "Please use concise implementation plans.".to_owned(),
         )
         .await?;
-    let diagnostics = service.session().inspect_session(started.session_id, 0, 32).await?;
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 32)
+        .await?;
 
     let summary = diagnostics
         .latest_memory_recall_summary
@@ -289,10 +474,13 @@ async fn memory_recall_diagnostics_explain_selected_memory_without_raw_content()
 
 #[tokio::test]
 async fn memory_recall_failure_does_not_block_current_turn() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_recall_failing().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_recall_failing()
+        .await?;
     let started = service.session().start_session().await?;
 
-    let submitted = service.session()
+    let submitted = service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "hello despite memory failure".to_owned(),
@@ -300,7 +488,10 @@ async fn memory_recall_failure_does_not_block_current_turn() -> Result<()> {
         .await?;
 
     assert_eq!(submitted.task_lifecycle_state, "COMPLETED");
-    let diagnostics = service.session().inspect_session(started.session_id, 0, 16).await?;
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 16)
+        .await?;
     assert!(diagnostics
         .runtime_events
         .iter()
@@ -312,18 +503,24 @@ async fn memory_recall_failure_does_not_block_current_turn() -> Result<()> {
 #[tokio::test]
 async fn long_session_uses_projection_and_continues_when_memory_recall_degrades() -> Result<()> {
     let db_url = temp_sqlite_database_url("v031-m2-long-session-memory-degraded");
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service.session()
+        service
+            .session()
             .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
             .await?;
     }
     drop(service);
 
-    let degraded =
-        zen_agent_app::RuntimeTestBuilder::sqlite().with_database_url(&db_url).build_memory_recall_failing().await?;
+    let degraded = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_memory_recall_failing()
+        .await?;
     let captured = degraded
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
@@ -331,7 +528,10 @@ async fn long_session_uses_projection_and_continues_when_memory_recall_degrades(
     assert!(captured[0].content.contains("COMPRESSED CONTEXT"));
     assert!(captured[0].content.contains("projection=persisted"));
 
-    let diagnostics = degraded.session().inspect_session(started.session_id, 0, 64).await?;
+    let diagnostics = degraded
+        .session()
+        .inspect_session(started.session_id, 0, 64)
+        .await?;
     assert_eq!(diagnostics.memory_recall_state.as_deref(), Some("DEGRADED"));
     assert_eq!(
         diagnostics.recovery_projection_state.as_deref(),
@@ -348,13 +548,17 @@ async fn long_session_uses_projection_and_continues_when_memory_recall_degrades(
 
 #[tokio::test]
 async fn memory_write_session_lookup_failure_remains_terminal() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
-    let submitted = service.session()
+    let submitted = service
+        .session()
         .submit_prompt(started.session_id, "hello".to_owned())
         .await?;
 
-    let error = service.memory()
+    let error = service
+        .memory()
         .attempt_session_memory_write_for_test(
             Uuid::new_v4().to_string(),
             submitted.task_id,
@@ -370,7 +574,9 @@ async fn memory_write_session_lookup_failure_remains_terminal() -> Result<()> {
 
 #[tokio::test]
 async fn memory_create_redacts_secret_like_values_before_persistence() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
 
     let stored = service
         .memory()
@@ -390,7 +596,9 @@ async fn memory_create_redacts_secret_like_values_before_persistence() -> Result
 
 #[tokio::test]
 async fn memory_evidence_ingest_redacts_secret_like_values_before_persistence() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
     let evidence = service
@@ -412,17 +620,21 @@ async fn memory_evidence_ingest_redacts_secret_like_values_before_persistence() 
 
 #[tokio::test]
 async fn tool_output_projection_ingests_admitted_bounded_memory_evidence() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "use a tool to echo hello".to_owned(),
         )
         .await?;
 
-    let chunks = service.memory()
+    let chunks = service
+        .memory()
         .list_memory_evidence_for_session(started.session_id.clone(), 10)
         .await?;
     assert!(chunks.iter().any(|chunk| {
@@ -437,16 +649,20 @@ async fn tool_output_projection_ingests_admitted_bounded_memory_evidence() -> Re
 
 #[tokio::test]
 async fn learning_intent_route_result_ingests_memory_evidence_source() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
 
-    service.session()
+    service
+        .session()
         .submit_prompt(
             started.session_id.clone(),
             "remember that I prefer concise implementation plans".to_owned(),
         )
         .await?;
-    let intent = service.learning()
+    let intent = service
+        .learning()
         .list_learning_intents(
             started.workspace_id.clone(),
             Some("PENDING_REVIEW".to_owned()),
@@ -456,7 +672,8 @@ async fn learning_intent_route_result_ingests_memory_evidence_source() -> Result
         .into_iter()
         .next()
         .expect("learning intent");
-    let approved = service.learning()
+    let approved = service
+        .learning()
         .review_learning_intent(
             intent.learning_intent_id,
             "APPROVED".to_owned(),
@@ -465,7 +682,8 @@ async fn learning_intent_route_result_ingests_memory_evidence_source() -> Result
         )
         .await?
         .expect("approved");
-    service.learning()
+    service
+        .learning()
         .route_learning_intent(
             approved.learning_intent_id,
             "operator".to_owned(),
@@ -473,7 +691,8 @@ async fn learning_intent_route_result_ingests_memory_evidence_source() -> Result
         )
         .await?;
 
-    let chunks = service.memory()
+    let chunks = service
+        .memory()
         .list_memory_evidence_for_session(started.session_id, 10)
         .await?;
     assert!(chunks.iter().any(|chunk| {
@@ -485,9 +704,12 @@ async fn learning_intent_route_result_ingests_memory_evidence_source() -> Result
 
 #[tokio::test]
 async fn malformed_or_empty_source_is_dropped_not_injected() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite().build_memory_aware().await?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
     let started = service.session().start_session().await?;
-    let goal = service.stewardship()
+    let goal = service
+        .stewardship()
         .create_stewardship_goal(CreateStewardshipGoalRequest {
             title: "Dropped evidence".to_owned(),
             success_criteria: "Dropped evidence stays out of prompt.".to_owned(),
@@ -495,7 +717,8 @@ async fn malformed_or_empty_source_is_dropped_not_injected() -> Result<()> {
         })
         .await?;
 
-    let dropped = service.memory()
+    let dropped = service
+        .memory()
         .ingest_memory_evidence_for_test(
             started.session_id.clone(),
             Some(goal.goal_id.clone()),
@@ -504,7 +727,8 @@ async fn malformed_or_empty_source_is_dropped_not_injected() -> Result<()> {
         .await?;
     assert_eq!(dropped.lifecycle_state, "DROPPED");
 
-    let chunks = service.memory()
+    let chunks = service
+        .memory()
         .list_memory_evidence_for_session(started.session_id.clone(), 10)
         .await?;
     assert!(chunks
@@ -522,4 +746,70 @@ fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn make_memory_deposition_candidate_for_test(workspace_id: &str) -> MemoryDepositionCandidate {
+    MemoryDepositionCandidate::new(
+        workspace_id.to_owned(),
+        MemoryScope::Workspace,
+        MemoryDepositionKind::ToolRule,
+        MemoryDepositionSource::ToolOutcome,
+        "tool:native.fs.grep".to_owned(),
+        "Use rg for repository searches.".to_owned(),
+        "Repeated grep failures indicate rg is the stable search tool.".to_owned(),
+        "high".to_owned(),
+        time::OffsetDateTime::UNIX_EPOCH,
+    )
+    .expect("valid deposition candidate")
+}
+
+fn make_explicit_user_edict_for_test(
+    content: &str,
+) -> zen_agent_app::MemoryDepositionProposalInput {
+    zen_agent_app::MemoryDepositionProposalInput {
+        workspace_id: "default".to_owned(),
+        scope: MemoryScope::User,
+        signal: MemoryImportanceSignal::ExplicitUserEdict,
+        rule_sub_key: None,
+        title: "Explicit user preference".to_owned(),
+        content: content.to_owned(),
+        confidence_label: "high".to_owned(),
+        source_event_ids: Vec::new(),
+        source_sequence_start: None,
+        source_sequence_end: None,
+    }
+}
+
+fn make_low_confidence_decision_for_test(
+    workspace_id: &str,
+) -> zen_agent_app::MemoryDepositionProposalInput {
+    zen_agent_app::MemoryDepositionProposalInput {
+        workspace_id: workspace_id.to_owned(),
+        scope: MemoryScope::Workspace,
+        signal: MemoryImportanceSignal::StableWorkspaceDecision,
+        rule_sub_key: None,
+        title: "Low confidence decision".to_owned(),
+        content: "Maybe prefer this workspace decision.".to_owned(),
+        confidence_label: "low".to_owned(),
+        source_event_ids: Vec::new(),
+        source_sequence_start: None,
+        source_sequence_end: None,
+    }
+}
+
+fn make_stable_workspace_decision_for_test(
+    workspace_id: &str,
+) -> zen_agent_app::MemoryDepositionProposalInput {
+    zen_agent_app::MemoryDepositionProposalInput {
+        workspace_id: workspace_id.to_owned(),
+        scope: MemoryScope::Workspace,
+        signal: MemoryImportanceSignal::StableWorkspaceDecision,
+        rule_sub_key: None,
+        title: "Stable workspace decision".to_owned(),
+        content: "Use SQLite deposition evidence tables before committed memory writes.".to_owned(),
+        confidence_label: "high".to_owned(),
+        source_event_ids: Vec::new(),
+        source_sequence_start: None,
+        source_sequence_end: None,
+    }
 }
