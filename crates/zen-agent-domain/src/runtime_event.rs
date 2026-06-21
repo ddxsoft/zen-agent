@@ -262,6 +262,22 @@ pub struct ContextSignalEmittedPayload {
     pub memory_recall_summary: Option<String>,
     #[serde(default)]
     pub memory_recall_citations: Vec<MemoryRecallCitationPayload>,
+    #[serde(default)]
+    pub memory_recall_adapter_path: Option<String>,
+    #[serde(default)]
+    pub memory_recall_candidate_count: Option<u32>,
+    #[serde(default)]
+    pub memory_recall_scored_count: Option<u32>,
+    #[serde(default)]
+    pub memory_recall_post_min_score_count: Option<u32>,
+    #[serde(default)]
+    pub memory_recall_selected_count: Option<u32>,
+    #[serde(default)]
+    pub memory_recall_zero_match_bucket: Option<String>,
+    #[serde(default)]
+    pub memory_recall_degraded_reason: Option<String>,
+    #[serde(default)]
+    pub memory_recall_top_result_breakdown: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

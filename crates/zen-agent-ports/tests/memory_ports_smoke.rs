@@ -6,7 +6,7 @@ use zen_agent_domain::{
     MemoryDepositionSource, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MemoryEvidenceSourceLink, MemoryId, MemoryRecallDegradedReason, MemoryRecallQuery,
+    MemoryEvidenceSourceLink, MemoryId, MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
     MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope, SessionId, TaskId,
 };
 use zen_agent_ports::{MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort};
@@ -48,7 +48,13 @@ impl MemoryStorePort for InMemoryFakeStore {
             reason: MemoryRecallReason::LegacyFallback,
             matched_terms: vec!["concise".to_owned()],
             degraded_reason: Some(MemoryRecallDegradedReason::KeywordFallback),
+            score_breakdown: None,
         }])
+    }
+
+    async fn recall_memories_for_context_with_diagnostics(&self, query: MemoryRecallQuery) -> Result<MemoryRecallOutcome> {
+        let results = self.recall_memories_for_context(query).await?;
+        Ok(MemoryRecallOutcome { diagnostics: MemoryRecallDiagnostics { adapter_path: MemoryRecallAdapterPath::KeywordFallback, candidate_count: results.len() as u32, scored_count: results.len() as u32, post_min_score_count: results.len() as u32, selected_count: 0, zero_match_bucket: None, degraded_reason: Some(MemoryRecallDegradedReason::KeywordFallback) }, results })
     }
 
     async fn list_memories_for_context(

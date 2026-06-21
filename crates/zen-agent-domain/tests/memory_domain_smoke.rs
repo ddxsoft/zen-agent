@@ -8,7 +8,9 @@ use zen_agent_domain::{
     MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceReviewState,
     MaintenanceJobLifecycleState, MaintenanceJobRecord, MemoryEvidenceSourceKind,
     MemoryFailureCategory, MemoryImportanceSignal,
-    MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
+    MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome,
+    MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown,
+    MemoryRecallZeroMatchBucket,
     MemoryRecord, MemoryRuntimeState, MemoryScope, SessionId, TaskId,
 };
 
@@ -251,6 +253,7 @@ fn memory_recall_result_carries_record_score_reason_terms_and_degraded_reason() 
         reason: MemoryRecallReason::ContentTermMatch,
         matched_terms: vec!["concise".to_owned(), "plans".to_owned()],
         degraded_reason: Some(MemoryRecallDegradedReason::KeywordFallback),
+        score_breakdown: None,
     };
 
     assert_eq!(result.record.memory_id, record.memory_id);
@@ -261,6 +264,27 @@ fn memory_recall_result_carries_record_score_reason_terms_and_degraded_reason() 
         result.degraded_reason.expect("degraded reason").as_str(),
         "keyword_fallback"
     );
+}
+
+#[test]
+fn memory_recall_outcome_is_empty_safe() {
+    let outcome = MemoryRecallOutcome {
+        results: Vec::new(),
+        diagnostics: MemoryRecallDiagnostics {
+            adapter_path: MemoryRecallAdapterPath::KeywordFallback,
+            candidate_count: 0,
+            scored_count: 0,
+            post_min_score_count: 0,
+            selected_count: 0,
+            zero_match_bucket: Some(MemoryRecallZeroMatchBucket::StoreEmpty),
+            degraded_reason: Some(MemoryRecallDegradedReason::FtsUnavailable),
+        },
+    };
+    assert!(outcome.results.is_empty());
+    assert_eq!(outcome.diagnostics.zero_match_bucket.unwrap().as_str(), "store_empty");
+    assert_eq!(MemoryRecallAdapterPath::Fts.as_str(), "fts");
+    let breakdown = MemoryRecallScoreBreakdown::keyword_v1();
+    assert_eq!(breakdown.scoring_version, 1);
 }
 
 #[test]

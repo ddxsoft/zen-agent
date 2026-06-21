@@ -150,7 +150,7 @@ pub use memory::{
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceProvenance, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink,
-    MemoryFailureCategory, MemoryFtsBackfillStatus, MemoryId, MemoryImportanceSignal, MemoryRecallDegradedReason,
+    MemoryFailureCategory, MemoryFtsBackfillStatus, MemoryId, MemoryImportanceSignal, MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallScoreBreakdown, MemoryRecallZeroMatchBucket,
     MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryRuntimeState,
     MemoryScope,
 };

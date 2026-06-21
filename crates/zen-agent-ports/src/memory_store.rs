@@ -4,7 +4,7 @@ use zen_agent_domain::{
     MemoryDepositionCandidate, MemoryDepositionRunSummary, MemoryEvidenceChunk,
     MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
     MemoryEvidenceLifecycleState, MemoryEvidenceQuery, MemoryEvidenceReviewState,
-    MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryId, MemoryRecallQuery, MemoryRecallResult, MemoryRecord,
+    MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryId, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult, MemoryRecord,
     SessionId,
 };
 
@@ -17,6 +17,10 @@ pub trait MemoryStorePort: Send + Sync {
         &self,
         query: MemoryRecallQuery,
     ) -> Result<Vec<MemoryRecallResult>>;
+    async fn recall_memories_for_context_with_diagnostics(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<MemoryRecallOutcome>;
     async fn list_memories_for_context(
         &self,
         workspace_id: &str,

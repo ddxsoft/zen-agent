@@ -252,7 +252,22 @@ pub struct MemoryRecallResult {
     pub reason: MemoryRecallReason,
     pub matched_terms: Vec<String>,
     pub degraded_reason: Option<MemoryRecallDegradedReason>,
+    pub score_breakdown: Option<MemoryRecallScoreBreakdown>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryRecallAdapterPath { Fts, KeywordFallback }
+impl MemoryRecallAdapterPath { pub fn as_str(&self) -> &'static str { match self { Self::Fts => "fts", Self::KeywordFallback => "keyword_fallback" } } }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryRecallZeroMatchBucket { StoreEmpty, NoTerms, BelowMinScore, BudgetExhausted }
+impl MemoryRecallZeroMatchBucket { pub fn as_str(&self) -> &'static str { match self { Self::StoreEmpty => "store_empty", Self::NoTerms => "no_terms", Self::BelowMinScore => "below_min_score", Self::BudgetExhausted => "budget_exhausted" } } }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryRecallScoreBreakdown { pub scoring_version: u16, pub title_exact: u32, pub title_partial: u32, pub content_term: u32, pub scope_boost: u32, pub importance_boost: u32, pub recency_boost: u32, pub fts_rank_component: Option<u32>, pub adapter_path: MemoryRecallAdapterPath }
+impl MemoryRecallScoreBreakdown { pub fn keyword_v1() -> Self { Self { scoring_version: 1, title_exact: 0, title_partial: 0, content_term: 0, scope_boost: 0, importance_boost: 0, recency_boost: 0, fts_rank_component: None, adapter_path: MemoryRecallAdapterPath::KeywordFallback } } }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryRecallDiagnostics { pub adapter_path: MemoryRecallAdapterPath, pub candidate_count: u32, pub scored_count: u32, pub post_min_score_count: u32, pub selected_count: u32, pub zero_match_bucket: Option<MemoryRecallZeroMatchBucket>, pub degraded_reason: Option<MemoryRecallDegradedReason> }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryRecallOutcome { pub results: Vec<MemoryRecallResult>, pub diagnostics: MemoryRecallDiagnostics }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryFtsBackfillStatus {
