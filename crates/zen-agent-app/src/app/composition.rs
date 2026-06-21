@@ -392,6 +392,10 @@ impl RuntimeServices {
             approvals: handles.approvals.clone(),
             background_jobs: handles.background_jobs.clone(),
             journal: session.clone(),
+            memories: handles.memories.clone(),
+            memory_deposition: handles.memory_deposition.clone(),
+            learning_intents: handles.learning_intents.clone(),
+            memory_deposition_policy: options.memory_deposition_policy.clone(),
             workspace_root: workspace_root.clone(),
             local_approval_profile_id: "local".to_owned(),
         }));
@@ -2910,6 +2914,17 @@ impl RuntimeArchitecture {
         now: time::OffsetDateTime,
     ) -> anyhow::Result<SchedulerTickResult> {
         self.services.task.run_due_background_jobs_once(now).await
+    }
+
+    pub(crate) async fn enqueue_memory_archivist_for_test(
+        &self,
+        session_id: String,
+        workspace_id: String,
+    ) -> anyhow::Result<BackgroundJobSnapshot> {
+        self.services
+            .task
+            .enqueue_memory_archivist_for_test(session_id, workspace_id)
+            .await
     }
 
     pub(crate) async fn cancel_task(

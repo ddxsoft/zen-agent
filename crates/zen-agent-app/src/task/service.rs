@@ -115,6 +115,12 @@ pub(crate) trait TaskAppRuntimePort: Sync {
         now: OffsetDateTime,
     ) -> Result<SchedulerTickResult>;
 
+    async fn enqueue_memory_archivist_for_test(
+        &self,
+        session_id: String,
+        workspace_id: String,
+    ) -> Result<BackgroundJobSnapshot>;
+
     async fn get_approval_request(
         &self,
         approval_request_id: String,
@@ -397,6 +403,16 @@ where
         now: OffsetDateTime,
     ) -> Result<SchedulerTickResult> {
         self.runtime.run_due_background_jobs_once(now).await
+    }
+
+    pub async fn enqueue_memory_archivist_for_test(
+        &self,
+        session_id: String,
+        workspace_id: String,
+    ) -> Result<BackgroundJobSnapshot> {
+        self.runtime
+            .enqueue_memory_archivist_for_test(session_id, workspace_id)
+            .await
     }
 
     pub async fn get_approval_request(

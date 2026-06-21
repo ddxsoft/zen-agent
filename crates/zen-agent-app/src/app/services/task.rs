@@ -10,13 +10,17 @@ use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
     ApprovalResolvedPayload, AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
     BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
-    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, RememberedApprovalDecision,
-    RuntimeEventKind, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
-    ToolCallCompletedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
+    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, LearningIntentReviewState,
+    MemoryArchivistMode, MemoryDepositionPolicy, MemoryDepositionRunSummary,
+    MemoryDepositionSkipReason, MemoryDepositionState, MemoryRecord, MemoryScope,
+    RememberedApprovalDecision, RuntimeEventKind, RuntimeEventRecord, TaskCreatedPayload,
+    TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
+    ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, BackgroundJobStorePort, TaskEventStorePort, TaskStorePort,
+    ApprovalRequestStorePort, BackgroundJobStorePort, LearningIntentStorePort,
+    MemoryDepositionStorePort, MemoryStorePort, TaskEventStorePort, TaskStorePort,
 };
 
 use crate::{
@@ -31,6 +35,14 @@ use crate::{
             PolicyToolApprovalRequest, RuntimeTaskTransitionOutcome, TaskExecutionState,
             TaskTransitionInput,
         },
+    },
+    memory::workflow::{
+        archivist::{
+            build_deterministic_archivist_proposals, MemoryArchivistSourceSummary,
+            MemoryArchivistWorkflowInput,
+        },
+        deposition::build_memory_deposition_candidate,
+        write::admit_memory_record_write,
     },
     session::api::SubmitPromptResult,
     shared::time::format_rfc3339,
@@ -60,6 +72,10 @@ pub(crate) struct TaskServiceDeps {
     pub approvals: Arc<dyn ApprovalRequestStorePort>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
     pub journal: Arc<dyn RuntimeEventJournal>,
+    pub memories: Arc<dyn MemoryStorePort>,
+    pub memory_deposition: Arc<dyn MemoryDepositionStorePort>,
+    pub learning_intents: Arc<dyn LearningIntentStorePort + Send + Sync>,
+    pub memory_deposition_policy: MemoryDepositionPolicy,
     pub workspace_root: std::path::PathBuf,
     pub local_approval_profile_id: String,
 }
@@ -85,10 +101,14 @@ impl TaskService {
             &self.deps.approvals,
             &self.deps.background_jobs,
             &self.deps.journal,
+            &self.deps.memories,
+            &self.deps.memory_deposition,
+            &self.deps.learning_intents,
+            &self.deps.memory_deposition_policy,
             &self.deps.workspace_root,
             &self.deps.local_approval_profile_id,
         );
-        7
+        11
     }
 
     pub(crate) async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
@@ -519,6 +539,54 @@ impl TaskService {
         })
     }
 
+    pub(crate) async fn enqueue_memory_archivist_for_test(
+        &self,
+        session_id: String,
+        workspace_id: String,
+    ) -> Result<BackgroundJobSnapshot> {
+        let session_id = zen_agent_domain::SessionId(Uuid::parse_str(&session_id)?);
+        let now = OffsetDateTime::now_utc();
+        let task = self
+            .deps
+            .tasks
+            .create_task(TaskRecord {
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                workspace_id: workspace_id.clone(),
+                input_text: "memory archivist background extraction".to_owned(),
+                lifecycle_state: TaskLifecycleState::Planned,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let payload_json = json!({
+            "schema_version": "v0.8.3-m2-archivist-job-v1",
+            "workspace_id": workspace_id,
+            "session_id": session_id.0.to_string(),
+        })
+        .to_string();
+        let job = self
+            .deps
+            .background_jobs
+            .create_background_job(BackgroundJobRecord {
+                background_job_id: BackgroundJobId(Uuid::new_v4()),
+                task_id: task.task_id,
+                session_id,
+                job_type: "memory_deposition.archivist".to_owned(),
+                payload_json,
+                due_at: now,
+                lifecycle_state: BackgroundJobLifecycleState::Pending,
+                output_json: None,
+                last_error: None,
+                created_at: now,
+                updated_at: now,
+                started_at: None,
+                finished_at: None,
+            })
+            .await?;
+        build_background_job_snapshot(&job)
+    }
+
     pub(crate) async fn cancel_task(
         &self,
         task_id: String,
@@ -720,7 +788,13 @@ impl TaskService {
             )
             .await?;
 
-        match execute_deterministic_background_job(&running_job) {
+        let execution = if running_job.job_type == "memory_deposition.archivist" {
+            self.execute_memory_archivist_job(&running_job).await
+        } else {
+            execute_deterministic_background_job(&running_job)
+        };
+
+        match execution {
             Ok((assistant_text, output_json)) => {
                 self.deps
                     .journal
@@ -802,6 +876,221 @@ impl TaskService {
                 Ok(true)
             }
         }
+    }
+
+    async fn execute_memory_archivist_job(
+        &self,
+        job: &BackgroundJobRecord,
+    ) -> Result<(String, String)> {
+        let payload: serde_json::Value = serde_json::from_str(&job.payload_json)?;
+        let workspace_id = payload["workspace_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("archivist job missing workspace_id"))?
+            .to_owned();
+        let session_id = payload["session_id"].as_str().map(str::to_owned);
+        let run = self
+            .run_memory_archivist_background_job(workspace_id, session_id)
+            .await?;
+        let output_json = json!({
+            "status": "memory_archivist_completed",
+            "run_id": run.run_id.0.to_string(),
+            "proposed_count": run.proposed_count,
+            "skipped_count": run.skipped_count,
+            "degraded_count": run.degraded_count,
+            "duplicate_count": run.duplicate_count,
+        })
+        .to_string();
+        Ok((String::new(), output_json))
+    }
+
+    async fn run_memory_archivist_background_job(
+        &self,
+        workspace_id: String,
+        session_id: Option<String>,
+    ) -> Result<MemoryDepositionRunSummary> {
+        let now = OffsetDateTime::now_utc();
+        if !self.deps.memory_deposition_policy.enabled
+            || self.deps.memory_deposition_policy.archivist_mode
+                != MemoryArchivistMode::Deterministic
+        {
+            return MemoryDepositionRunSummary::new(
+                workspace_id,
+                "background".to_owned(),
+                0,
+                0,
+                0,
+                1,
+                0,
+                now,
+            );
+        }
+
+        let sources = self
+            .collect_memory_archivist_sources(&workspace_id, session_id.as_deref())
+            .await?;
+        let start = sources
+            .first()
+            .map(|source| source.sequence_no)
+            .unwrap_or(0);
+        let end = sources
+            .last()
+            .map(|source| source.sequence_no)
+            .unwrap_or(start);
+        let proposals = build_deterministic_archivist_proposals(MemoryArchivistWorkflowInput {
+            workspace_id: workspace_id.clone(),
+            session_id,
+            sources,
+            max_candidates: self.deps.memory_deposition_policy.max_candidates as usize,
+            now,
+        })?;
+
+        let mut proposed_count = 0;
+        let mut skipped_count = 0;
+        let mut duplicate_count = 0;
+        for proposal in proposals {
+            let mut candidate = build_memory_deposition_candidate(
+                proposal,
+                self.deps.memory_deposition_policy.max_preview_chars as usize,
+                now,
+            )?;
+
+            if candidate.state == MemoryDepositionState::Proposed
+                && self
+                    .has_pending_learning_intent_for_archivist(&candidate)
+                    .await?
+            {
+                candidate.state = MemoryDepositionState::Skipped;
+                candidate.skip_reason = Some(MemoryDepositionSkipReason::PendingLearningIntent);
+                candidate.updated_at = now;
+            }
+            if candidate.state == MemoryDepositionState::Proposed
+                && self
+                    .deps
+                    .memory_deposition
+                    .get_memory_deposition_candidate_by_duplicate_key(&candidate.duplicate_key)
+                    .await?
+                    .is_some()
+            {
+                candidate.state = MemoryDepositionState::Skipped;
+                candidate.skip_reason = Some(MemoryDepositionSkipReason::Duplicate);
+                candidate.updated_at = now;
+            }
+            if candidate.state == MemoryDepositionState::Proposed
+                && self
+                    .deps
+                    .memory_deposition_policy
+                    .auto_accept_kinds
+                    .contains(&candidate.kind)
+            {
+                let record = match candidate.scope {
+                    MemoryScope::User => MemoryRecord::new_user(
+                        candidate.title_preview.clone(),
+                        candidate.content_preview.clone(),
+                        now,
+                    ),
+                    MemoryScope::Workspace => MemoryRecord::new_workspace(
+                        candidate.workspace_id.clone(),
+                        candidate.title_preview.clone(),
+                        candidate.content_preview.clone(),
+                        now,
+                    ),
+                    MemoryScope::Session => {
+                        candidate.state = MemoryDepositionState::Skipped;
+                        candidate.skip_reason = Some(MemoryDepositionSkipReason::BudgetExceeded);
+                        candidate.updated_at = now;
+                        self.deps
+                            .memory_deposition
+                            .persist_memory_deposition_candidate(candidate)
+                            .await?;
+                        skipped_count += 1;
+                        continue;
+                    }
+                };
+                let admission = admit_memory_record_write(record);
+                let stored = self.deps.memories.create_memory(admission.record).await?;
+                candidate.state = MemoryDepositionState::Accepted;
+                candidate.accepted_memory_id = Some(stored.memory_id);
+                candidate.updated_at = now;
+            }
+
+            match candidate.state {
+                MemoryDepositionState::Proposed | MemoryDepositionState::Accepted => {
+                    proposed_count += 1;
+                }
+                MemoryDepositionState::Skipped => {
+                    skipped_count += 1;
+                    if candidate.skip_reason == Some(MemoryDepositionSkipReason::Duplicate) {
+                        duplicate_count += 1;
+                    }
+                }
+                MemoryDepositionState::Rejected | MemoryDepositionState::Degraded => {}
+            }
+            self.deps
+                .memory_deposition
+                .persist_memory_deposition_candidate(candidate)
+                .await?;
+        }
+
+        let run = MemoryDepositionRunSummary::new(
+            workspace_id,
+            "background".to_owned(),
+            start,
+            end,
+            proposed_count,
+            skipped_count,
+            duplicate_count,
+            now,
+        )?;
+        self.deps
+            .memory_deposition
+            .persist_memory_deposition_run(run)
+            .await
+    }
+
+    async fn collect_memory_archivist_sources(
+        &self,
+        workspace_id: &str,
+        session_id: Option<&str>,
+    ) -> Result<Vec<MemoryArchivistSourceSummary>> {
+        let limit = self.deps.memory_deposition_policy.max_source_events as usize;
+        let mut sources = Vec::new();
+        if let Some(session_id) = session_id {
+            let session_id = zen_agent_domain::SessionId(Uuid::parse_str(session_id)?);
+            let events = self.deps.journal.list(&session_id).await?;
+            sources.extend(events.into_iter().filter_map(|event| {
+                build_task_archivist_source_summary(
+                    workspace_id,
+                    Some(session_id.0.to_string()),
+                    event,
+                )
+            }));
+        }
+        if sources.len() > limit {
+            sources = sources.split_off(sources.len().saturating_sub(limit));
+        }
+        Ok(sources)
+    }
+
+    async fn has_pending_learning_intent_for_archivist(
+        &self,
+        candidate: &zen_agent_domain::MemoryDepositionCandidate,
+    ) -> Result<bool> {
+        let pending = self
+            .deps
+            .learning_intents
+            .list_learning_intents(
+                &candidate.workspace_id,
+                Some(LearningIntentReviewState::PendingReview),
+                50,
+            )
+            .await?;
+        let candidate_content = normalize_task_deposition_match_text(&candidate.content_preview);
+        Ok(pending.iter().any(|intent| {
+            let intent_content = normalize_task_deposition_match_text(&intent.proposed_content);
+            !candidate_content.is_empty()
+                && (intent_content.contains(&candidate_content)
+                    || candidate_content.contains(&intent_content))
+        }))
     }
 
     pub(crate) async fn transition_record(
@@ -1255,6 +1544,36 @@ impl ApprovalCommands for TaskService {
             build_approval_request_snapshot(&approval),
         ))
     }
+}
+
+fn build_task_archivist_source_summary(
+    workspace_id: &str,
+    session_id: Option<String>,
+    event: RuntimeEventRecord,
+) -> Option<MemoryArchivistSourceSummary> {
+    let payload = event.payload_json;
+    let lower_payload = payload.to_ascii_lowercase();
+    if !lower_payload.contains("prefer")
+        && !lower_payload.contains("decision:")
+        && !lower_payload.contains("we chose")
+    {
+        return None;
+    }
+    Some(MemoryArchivistSourceSummary {
+        workspace_id: workspace_id.to_owned(),
+        session_id,
+        source_event_id: event.event_id.0.to_string(),
+        sequence_no: event.sequence_no,
+        summary: payload.chars().take(512).collect(),
+    })
+}
+
+fn normalize_task_deposition_match_text(value: &str) -> String {
+    value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
 }
 
 #[async_trait]

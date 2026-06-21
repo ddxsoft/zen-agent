@@ -175,6 +175,14 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         RuntimeArchitecture::run_due_background_jobs_once(self, now).await
     }
 
+    async fn enqueue_memory_archivist_for_test(
+        &self,
+        session_id: String,
+        workspace_id: String,
+    ) -> anyhow::Result<BackgroundJobSnapshot> {
+        RuntimeArchitecture::enqueue_memory_archivist_for_test(self, session_id, workspace_id).await
+    }
+
     async fn get_approval_request(
         &self,
         approval_request_id: String,

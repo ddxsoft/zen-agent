@@ -1,5 +1,75 @@
 use anyhow::Result;
 use time::OffsetDateTime;
+use zen_agent_domain::{MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionPolicy};
+
+#[tokio::test]
+async fn memory_archivist_background_job_is_queued_not_inline() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        archivist_trigger: MemoryArchivistTrigger::ExplicitOnly,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let job = service
+        .task()
+        .enqueue_memory_archivist_for_test(started.session_id.clone(), started.workspace_id.clone())
+        .await?;
+    assert_eq!(job.job_type, "memory_deposition.archivist");
+    assert_eq!(job.lifecycle_state, "PENDING");
+
+    let candidates = service
+        .memory()
+        .list_latest_memory_deposition_candidates_for_test(&started.workspace_id, 10)
+        .await?;
+    assert!(candidates.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn scheduler_tick_runs_memory_archivist_background_job() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        archivist_trigger: MemoryArchivistTrigger::ExplicitOnly,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "remember that I prefer concise implementation plans".to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .enqueue_memory_archivist_for_test(started.session_id.clone(), started.workspace_id.clone())
+        .await?;
+
+    let ran = service
+        .task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+    assert_eq!(ran.executed_job_count, 1);
+    assert_eq!(ran.failed_job_count, 0);
+
+    let candidates = service
+        .memory()
+        .list_latest_memory_deposition_candidates_for_test(&started.workspace_id, 10)
+        .await?;
+    assert!(!candidates.is_empty());
+    Ok(())
+}
 
 #[tokio::test]
 async fn background_prompt_registers_pending_job_without_inline_completion() -> Result<()> {
