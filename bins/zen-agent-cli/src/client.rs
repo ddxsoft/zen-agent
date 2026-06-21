@@ -505,6 +505,14 @@ pub struct SessionDiagnosticsSnapshot {
     pub memory_recall_count: Option<u32>,
     pub latest_memory_recall_summary: Option<String>,
     pub memory_recall_citations: Vec<MemoryRecallCitationSnapshot>,
+    pub memory_recall_adapter_path: Option<String>,
+    pub memory_recall_candidate_count: Option<u32>,
+    pub memory_recall_scored_count: Option<u32>,
+    pub memory_recall_post_min_score_count: Option<u32>,
+    pub memory_recall_selected_count: Option<u32>,
+    pub memory_recall_zero_match_bucket: Option<String>,
+    pub memory_recall_degraded_reason: Option<String>,
+    pub memory_recall_top_result_breakdown: Option<String>,
     pub memory_deposition: Option<MemoryDepositionDiagnosticsSnapshot>,
     pub memory_recall_tool: Option<MemoryRecallToolDiagnosticsSnapshot>,
     pub memory_write_state: Option<String>,
@@ -642,6 +650,14 @@ pub struct MemoryRecallToolDiagnosticsSnapshot {
     pub summary: Option<String>,
     pub rendered_chars: u64,
     pub diagnostics_degraded_reason: Option<String>,
+    pub adapter_path: String,
+    pub candidate_count: u32,
+    pub scored_count: u32,
+    pub post_min_score_count: u32,
+    pub selected_count: u32,
+    pub zero_match_bucket: Option<String>,
+    pub degraded_reason: Option<String>,
+    pub top_result_breakdown: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -651,6 +667,14 @@ pub struct MemoryRecallOnDemandSnapshot {
     pub summary: Option<String>,
     pub citations: Vec<MemoryRecallCitationSnapshot>,
     pub rendered_chars: u64,
+    pub adapter_path: String,
+    pub candidate_count: u32,
+    pub scored_count: u32,
+    pub post_min_score_count: u32,
+    pub selected_count: u32,
+    pub zero_match_bucket: Option<String>,
+    pub degraded_reason: Option<String>,
+    pub top_result_breakdown: Option<String>,
 }
 
 impl SessionDiagnosticsSnapshot {
@@ -685,6 +709,14 @@ impl SessionDiagnosticsSnapshot {
             memory_recall_count: None,
             latest_memory_recall_summary: None,
             memory_recall_citations: Vec::new(),
+            memory_recall_adapter_path: None,
+            memory_recall_candidate_count: None,
+            memory_recall_scored_count: None,
+            memory_recall_post_min_score_count: None,
+            memory_recall_selected_count: None,
+            memory_recall_zero_match_bucket: None,
+            memory_recall_degraded_reason: None,
+            memory_recall_top_result_breakdown: None,
             memory_deposition: None,
             memory_recall_tool: None,
             memory_write_state: None,
@@ -3917,6 +3949,14 @@ pub async fn recall_memory_on_demand(
             .map(map_memory_recall_citation_snapshot)
             .collect(),
         rendered_chars: reply.rendered_chars,
+        adapter_path: reply.adapter_path,
+        candidate_count: reply.candidate_count,
+        scored_count: reply.scored_count,
+        post_min_score_count: reply.post_min_score_count,
+        selected_count: reply.selected_count,
+        zero_match_bucket: reply.zero_match_bucket,
+        degraded_reason: reply.degraded_reason,
+        top_result_breakdown: reply.top_result_breakdown,
     })
 }
 
@@ -4247,6 +4287,16 @@ pub async fn get_session_diagnostics(
             .into_iter()
             .map(map_memory_recall_citation_snapshot)
             .collect(),
+        memory_recall_adapter_path: non_empty(reply.memory_recall_adapter_path),
+        memory_recall_candidate_count: non_zero(reply.memory_recall_candidate_count),
+        memory_recall_scored_count: non_zero(reply.memory_recall_scored_count),
+        memory_recall_post_min_score_count: non_zero(reply.memory_recall_post_min_score_count),
+        memory_recall_selected_count: non_zero(reply.memory_recall_selected_count),
+        memory_recall_zero_match_bucket: non_empty(reply.memory_recall_zero_match_bucket),
+        memory_recall_degraded_reason: non_empty(reply.memory_recall_degraded_reason),
+        memory_recall_top_result_breakdown: non_empty(
+            reply.memory_recall_top_result_breakdown,
+        ),
         memory_deposition: reply
             .memory_deposition
             .map(map_memory_deposition_diagnostics_snapshot),
@@ -6389,6 +6439,14 @@ fn map_memory_recall_tool_diagnostics_snapshot(
         summary: snapshot.summary,
         rendered_chars: snapshot.rendered_chars,
         diagnostics_degraded_reason: snapshot.diagnostics_degraded_reason,
+        adapter_path: snapshot.adapter_path,
+        candidate_count: snapshot.candidate_count,
+        scored_count: snapshot.scored_count,
+        post_min_score_count: snapshot.post_min_score_count,
+        selected_count: snapshot.selected_count,
+        zero_match_bucket: snapshot.zero_match_bucket,
+        degraded_reason: snapshot.degraded_reason,
+        top_result_breakdown: snapshot.top_result_breakdown,
     }
 }
 

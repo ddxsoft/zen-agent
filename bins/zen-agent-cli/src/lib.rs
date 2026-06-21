@@ -210,6 +210,23 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         "memory recall citations: {}",
         format_memory_recall_citations(&snapshot.memory_recall_citations)
     ));
+    lines.push(format!(
+        "memory recall diagnostics: path={} candidates={} scored={} post_min_score={} selected={} zero_match={} degraded_reason={}",
+        snapshot.memory_recall_adapter_path.as_deref().unwrap_or(""),
+        snapshot.memory_recall_candidate_count.unwrap_or_default(),
+        snapshot.memory_recall_scored_count.unwrap_or_default(),
+        snapshot.memory_recall_post_min_score_count.unwrap_or_default(),
+        snapshot.memory_recall_selected_count.unwrap_or_default(),
+        snapshot.memory_recall_zero_match_bucket.as_deref().unwrap_or(""),
+        snapshot.memory_recall_degraded_reason.as_deref().unwrap_or("")
+    ));
+    lines.push(format!(
+        "memory recall breakdown: {}",
+        snapshot
+            .memory_recall_top_result_breakdown
+            .as_deref()
+            .unwrap_or("")
+    ));
     if let Some(deposition) = snapshot.memory_deposition.as_ref() {
         lines.push(format!(
             "memory deposition: enabled={} mode={} trigger={} run={} source={}..{} proposed={} skipped={} accepted={} degraded={} duplicate={} latest={}/{} skip={} confidence={} degraded_reason={} accepted_writes={} sanitization={}",
@@ -245,12 +262,20 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
     }
     if let Some(recall) = snapshot.memory_recall_tool.as_ref() {
         lines.push(format!(
-            "memory recall tool: state={} reason={} citations={} rendered_chars={} summary={}",
+            "memory recall tool: state={} reason={} citations={} rendered_chars={} summary={} path={} candidates={} scored={} post_min_score={} selected={} zero_match={} degraded_reason={} breakdown={}",
             recall.state,
             recall.reason,
             recall.citation_count,
             recall.rendered_chars,
             recall.summary.as_deref().unwrap_or("")
+            ,recall.adapter_path
+            ,recall.candidate_count
+            ,recall.scored_count
+            ,recall.post_min_score_count
+            ,recall.selected_count
+            ,recall.zero_match_bucket.as_deref().unwrap_or("")
+            ,recall.degraded_reason.as_deref().unwrap_or("")
+            ,recall.top_result_breakdown.as_deref().unwrap_or("")
         ));
     }
     lines.push(format!("memory write: {memory_write}"));
@@ -3804,6 +3829,31 @@ pub async fn run_memory_recall_command(
     min_score: Option<u32>,
     char_budget: Option<usize>,
 ) -> Result<String> {
+    run_memory_recall_command_with_options(
+        endpoint,
+        workspace_id,
+        session_id,
+        query_text,
+        scopes,
+        limit,
+        min_score,
+        char_budget,
+        false,
+    )
+    .await
+}
+
+pub async fn run_memory_recall_command_with_options(
+    endpoint: String,
+    workspace_id: String,
+    session_id: Option<String>,
+    query_text: String,
+    scopes: Vec<String>,
+    limit: usize,
+    min_score: Option<u32>,
+    char_budget: Option<usize>,
+    verbose_breakdown: bool,
+) -> Result<String> {
     let snapshot = client::recall_memory_on_demand(
         endpoint,
         workspace_id,
@@ -3815,23 +3865,47 @@ pub async fn run_memory_recall_command(
         char_budget,
     )
     .await?;
-    Ok(format_memory_recall_on_demand(&snapshot))
+    Ok(format_memory_recall_on_demand_with_options(
+        &snapshot,
+        verbose_breakdown,
+    ))
 }
 
 pub fn format_memory_recall_on_demand(snapshot: &client::MemoryRecallOnDemandSnapshot) -> String {
+    format_memory_recall_on_demand_with_options(snapshot, false)
+}
+
+pub fn format_memory_recall_on_demand_with_options(
+    snapshot: &client::MemoryRecallOnDemandSnapshot,
+    verbose_breakdown: bool,
+) -> String {
     let citations = if snapshot.citations.is_empty() {
         "none".to_owned()
     } else {
         format_memory_recall_citations(&snapshot.citations)
     };
-    format!(
+    let mut rendered = format!(
         "state: {}\nreason: {}\nsummary: {}\nrendered_chars: {}\ncitations: {}\n",
         snapshot.state,
         snapshot.reason,
         snapshot.summary.as_deref().unwrap_or(""),
         snapshot.rendered_chars,
         citations,
-    )
+    );
+    if verbose_breakdown {
+        rendered.push_str(&format!(
+            "path: {}\ncandidates: {}\nscored: {}\npost_min_score: {}\nselected: {}\nzero_match: {}\ndegraded_reason: {}\ntop_result_breakdown: {}\n",
+            snapshot.adapter_path,
+            snapshot.candidate_count,
+            snapshot.scored_count,
+            snapshot.post_min_score_count,
+            snapshot.selected_count,
+            snapshot.zero_match_bucket.as_deref().unwrap_or(""),
+            snapshot.degraded_reason.as_deref().unwrap_or(""),
+            snapshot.top_result_breakdown.as_deref().unwrap_or(""),
+        ));
+    }
+    rendered
 }
 
 pub async fn run_aggregated_diagnostics_command(

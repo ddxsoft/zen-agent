@@ -1135,6 +1135,11 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
             updated_at: "2026-06-07T00:00:00Z".to_owned(),
             degraded_reason: None,
         }],
+        memory_recall_adapter_path: "fts".to_owned(),
+        memory_recall_candidate_count: 4,
+        memory_recall_scored_count: 3,
+        memory_recall_post_min_score_count: 2,
+        memory_recall_selected_count: 1,
         memory_write_state: "OK".to_owned(),
         recovery_projection_state: "REBUILT".to_owned(),
         latest_compression_summary: "threshold_exceeded through=17".to_owned(),
@@ -1166,6 +1171,9 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
     assert_eq!(reply.active_model, "qwen2.5-coder");
     assert!(reply.latest_memory_recall_summary.contains("scope=USER"));
     assert_eq!(reply.memory_recall_citations[0].matched_terms, ["concise"]);
+    assert_eq!(reply.memory_recall_adapter_path, "fts");
+    assert_eq!(reply.memory_recall_candidate_count, 4);
+    assert_eq!(reply.memory_recall_selected_count, 1);
     assert_eq!(reply.latest_provider_error_model, "qwen2.5-coder");
     assert!(reply
         .latest_failure_chain
@@ -1192,7 +1200,6 @@ fn proto_exposes_m3_compression_retry_diagnostics_contract() {
         latest_retry_input_units_after: 4200,
         ..Default::default()
     };
-
     assert_eq!(diagnostics.latest_checkpoint_layer, "microcompact");
     assert!(diagnostics.reactive_retry_available);
     assert_eq!(diagnostics.latest_retry_state, "succeeded");
@@ -2376,6 +2383,14 @@ fn memory_recall_on_demand_contract_is_additive() {
             degraded_reason: None,
         }],
         rendered_chars: 42,
+        adapter_path: "fts".to_owned(),
+        candidate_count: 4,
+        scored_count: 3,
+        post_min_score_count: 2,
+        selected_count: 1,
+        zero_match_bucket: None,
+        degraded_reason: None,
+        top_result_breakdown: Some("version=1 title_exact=3 path=fts".to_owned()),
     };
     let diagnostics = GetSessionDiagnosticsReply {
         memory_deposition: Some(
@@ -2394,6 +2409,12 @@ fn memory_recall_on_demand_contract_is_additive() {
                 state: "ok".to_owned(),
                 reason: "matched".to_owned(),
                 citation_count: 1,
+                adapter_path: "fts".to_owned(),
+                candidate_count: 4,
+                scored_count: 3,
+                post_min_score_count: 2,
+                selected_count: 1,
+                top_result_breakdown: Some("version=1 title_exact=3 path=fts".to_owned()),
                 ..Default::default()
             },
         ),
@@ -2403,6 +2424,10 @@ fn memory_recall_on_demand_contract_is_additive() {
     assert_eq!(request.limit, 5);
     assert_eq!(reply.citations.len(), 1);
     assert_eq!(reply.citations[0].title, "");
+    assert!(reply
+        .top_result_breakdown
+        .as_deref()
+        .is_some_and(|value| value.contains("title_exact=")));
     assert_eq!(
         diagnostics
             .memory_deposition
@@ -2410,13 +2435,14 @@ fn memory_recall_on_demand_contract_is_additive() {
             .accepted_count,
         1
     );
-    assert_eq!(
-        diagnostics
-            .memory_recall_tool
-            .expect("recall diagnostics")
-            .citation_count,
-        1
-    );
+    let recall_tool = diagnostics.memory_recall_tool.expect("recall diagnostics");
+    assert_eq!(recall_tool.citation_count, 1);
+    assert_eq!(recall_tool.adapter_path, "fts");
+    assert_eq!(recall_tool.selected_count, 1);
+    assert!(recall_tool
+        .top_result_breakdown
+        .as_deref()
+        .is_some_and(|value| value.contains("title_exact=")));
 }
 
 #[test]

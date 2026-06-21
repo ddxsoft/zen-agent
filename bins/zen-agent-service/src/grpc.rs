@@ -3898,6 +3898,14 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
                 .map(map_memory_recall_citation_snapshot)
                 .collect(),
             rendered_chars: projection.rendered_chars as u64,
+            adapter_path: projection.adapter_path,
+            candidate_count: projection.candidate_count,
+            scored_count: projection.scored_count,
+            post_min_score_count: projection.post_min_score_count,
+            selected_count: projection.selected_count,
+            zero_match_bucket: projection.zero_match_bucket,
+            degraded_reason: projection.degraded_reason,
+            top_result_breakdown: projection.top_result_breakdown,
         }))
     }
 }
@@ -4276,6 +4284,16 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .into_iter()
                 .map(map_memory_recall_citation_snapshot)
                 .collect(),
+            memory_recall_adapter_path: snapshot.memory_recall_adapter_path.unwrap_or_default(),
+            memory_recall_candidate_count: snapshot.memory_recall_candidate_count.unwrap_or_default(),
+            memory_recall_scored_count: snapshot.memory_recall_scored_count.unwrap_or_default(),
+            memory_recall_post_min_score_count: snapshot.memory_recall_post_min_score_count.unwrap_or_default(),
+            memory_recall_selected_count: snapshot.memory_recall_selected_count.unwrap_or_default(),
+            memory_recall_zero_match_bucket: snapshot.memory_recall_zero_match_bucket.unwrap_or_default(),
+            memory_recall_degraded_reason: snapshot.memory_recall_degraded_reason.unwrap_or_default(),
+            memory_recall_top_result_breakdown: snapshot
+                .memory_recall_top_result_breakdown
+                .unwrap_or_default(),
             memory_write_state: snapshot.memory_write_state.unwrap_or_default(),
             recovery_projection_state: snapshot.recovery_projection_state.unwrap_or_default(),
             latest_compression_summary: snapshot.latest_compression_summary.unwrap_or_default(),
@@ -6425,6 +6443,14 @@ fn map_memory_recall_tool_diagnostics_snapshot(
         summary: snapshot.summary,
         rendered_chars: snapshot.rendered_chars as u64,
         diagnostics_degraded_reason: snapshot.diagnostics_degraded_reason,
+        adapter_path: snapshot.adapter_path,
+        candidate_count: snapshot.candidate_count,
+        scored_count: snapshot.scored_count,
+        post_min_score_count: snapshot.post_min_score_count,
+        selected_count: snapshot.selected_count,
+        zero_match_bucket: snapshot.zero_match_bucket,
+        degraded_reason: snapshot.degraded_reason,
+        top_result_breakdown: snapshot.top_result_breakdown,
     }
 }
 

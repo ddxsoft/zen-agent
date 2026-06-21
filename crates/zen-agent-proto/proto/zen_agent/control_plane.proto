@@ -1983,6 +1983,14 @@ message GetSessionDiagnosticsReply {
   bool llm_compaction_deterministic_fallback_available = 118;
   optional MemoryDepositionDiagnosticsSnapshot memory_deposition = 119;
   optional MemoryRecallToolDiagnosticsSnapshot memory_recall_tool = 120;
+  string memory_recall_adapter_path = 121;
+  uint32 memory_recall_candidate_count = 122;
+  uint32 memory_recall_scored_count = 123;
+  uint32 memory_recall_post_min_score_count = 124;
+  uint32 memory_recall_selected_count = 125;
+  string memory_recall_zero_match_bucket = 126;
+  string memory_recall_degraded_reason = 127;
+  string memory_recall_top_result_breakdown = 128;
 }
 
 message MemoryRecallCitationSnapshot {
@@ -2026,6 +2034,14 @@ message MemoryRecallToolDiagnosticsSnapshot {
   optional string summary = 4;
   uint64 rendered_chars = 5;
   optional string diagnostics_degraded_reason = 6;
+  string adapter_path = 7;
+  uint32 candidate_count = 8;
+  uint32 scored_count = 9;
+  uint32 post_min_score_count = 10;
+  uint32 selected_count = 11;
+  optional string zero_match_bucket = 12;
+  optional string degraded_reason = 13;
+  optional string top_result_breakdown = 14;
 }
 
 message RecallMemoryOnDemandRequest {
@@ -2044,6 +2060,14 @@ message RecallMemoryOnDemandReply {
   optional string summary = 3;
   repeated MemoryRecallCitationSnapshot citations = 4;
   uint64 rendered_chars = 5;
+  string adapter_path = 6;
+  uint32 candidate_count = 7;
+  uint32 scored_count = 8;
+  uint32 post_min_score_count = 9;
+  uint32 selected_count = 10;
+  optional string zero_match_bucket = 11;
+  optional string degraded_reason = 12;
+  optional string top_result_breakdown = 13;
 }
 
 message GetTaskDiagnosticsRequest {

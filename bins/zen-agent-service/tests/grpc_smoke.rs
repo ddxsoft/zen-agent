@@ -1897,6 +1897,13 @@ async fn memory_recall_and_deposition_diagnostics_round_trip() -> Result<()> {
     assert_eq!(recall.state, "ok");
     assert_eq!(recall.reason, "matched");
     assert_eq!(recall.citations.len(), 1);
+    assert_eq!(recall.adapter_path, "fts");
+    assert!(recall.candidate_count >= recall.selected_count);
+    assert_eq!(recall.selected_count, 1);
+    assert!(recall
+        .top_result_breakdown
+        .as_deref()
+        .is_some_and(|value| value.contains("title_exact=") && value.contains("path=fts")));
     let recall_debug = format!("{recall:?}");
     assert!(!recall_debug.contains("Decision: use concise plans"));
     assert!(!recall_debug.contains("raw-grpc-secret"));
@@ -1922,6 +1929,12 @@ async fn memory_recall_and_deposition_diagnostics_round_trip() -> Result<()> {
     assert_eq!(recall_tool.state, "ok");
     assert_eq!(recall_tool.reason, "matched");
     assert_eq!(recall_tool.citation_count, 1);
+    assert_eq!(recall_tool.adapter_path, "fts");
+    assert_eq!(recall_tool.selected_count, 1);
+    assert!(recall_tool
+        .top_result_breakdown
+        .as_deref()
+        .is_some_and(|value| value.contains("path=fts")));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

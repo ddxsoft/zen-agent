@@ -1447,7 +1447,7 @@ async fn cli_lists_memory_evidence_for_session_scope() -> Result<()> {
 async fn cli_memory_recall_returns_bounded_zero_match_projection() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let rendered = zen_agent_cli::run_memory_recall_command(
-        endpoint,
+        endpoint.clone(),
         "default".to_owned(),
         None,
         "missing memory value".to_owned(),
@@ -1460,8 +1460,25 @@ async fn cli_memory_recall_returns_bounded_zero_match_projection() -> Result<()>
 
     assert!(rendered.contains("state: skipped"));
     assert!(rendered.contains("reason: no_matches"));
+    assert!(!rendered.contains("path:"));
     assert!(rendered.contains("citations: none"));
     assert!(!rendered.contains("raw content"));
+
+    let verbose = zen_agent_cli::run_memory_recall_command_with_options(
+        endpoint,
+        "default".to_owned(),
+        None,
+        "missing memory value".to_owned(),
+        vec!["USER".to_owned(), "WORKSPACE".to_owned()],
+        5,
+        Some(1),
+        Some(2048),
+        true,
+    )
+    .await?;
+    assert!(verbose.contains("path: fts"));
+    assert!(verbose.contains("zero_match: store_empty"));
+    assert!(!verbose.contains("raw content"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -1501,6 +1518,16 @@ fn deposition_diagnostics_render_service_owned_counts_and_recall_state() {
             summary: Some("results=1,score=7".to_owned()),
             rendered_chars: 42,
             diagnostics_degraded_reason: None,
+            adapter_path: "fts".to_owned(),
+            candidate_count: 3,
+            scored_count: 2,
+            post_min_score_count: 1,
+            selected_count: 1,
+            zero_match_bucket: None,
+            degraded_reason: None,
+            top_result_breakdown: Some(
+                "version=1 title_exact=60 content_term=8 path=fts".to_owned(),
+            ),
         }),
         ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
     };
@@ -1514,6 +1541,8 @@ fn deposition_diagnostics_render_service_owned_counts_and_recall_state() {
     assert!(rendered.contains("latest=decision/accepted skip=duplicate confidence=high"));
     assert!(rendered.contains("accepted_writes=1 sanitization=sanitized_metadata_only"));
     assert!(rendered.contains("memory recall tool: state=ok reason=matched citations=1"));
+    assert!(rendered.contains("path=fts candidates=3 scored=2 post_min_score=1 selected=1"));
+    assert!(rendered.contains("breakdown=version=1 title_exact=60"));
     assert!(rendered.contains("confidence and recall score are separate"));
     assert!(!rendered.contains("raw-diagnostic-secret"));
 }
@@ -1756,6 +1785,13 @@ fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
             updated_at: "2026-06-07T00:00:00Z".to_owned(),
             degraded_reason: None,
         }],
+        memory_recall_adapter_path: Some("fts".to_owned()),
+        memory_recall_candidate_count: Some(4),
+        memory_recall_scored_count: Some(3),
+        memory_recall_post_min_score_count: Some(2),
+        memory_recall_selected_count: Some(1),
+        memory_recall_zero_match_bucket: None,
+        memory_recall_degraded_reason: None,
         memory_write_state: Some("DEGRADED".to_owned()),
         recovery_projection_state: Some("PERSISTED".to_owned()),
         latest_compression_summary: Some("threshold_exceeded through=17".to_owned()),
@@ -1775,6 +1811,9 @@ fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
     assert!(rendered.contains("memory recall summary: limit=12"));
     assert!(rendered.contains(
         "memory recall citations: memory-1 scope=USER score=5 reason=content_term_match terms=concise title=Output preference"
+    ));
+    assert!(rendered.contains(
+        "memory recall diagnostics: path=fts candidates=4 scored=3 post_min_score=2 selected=1"
     ));
     assert!(rendered.contains("memory write: DEGRADED"));
     assert!(rendered.contains("recovery: PERSISTED"));

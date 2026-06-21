@@ -999,6 +999,8 @@ pub(crate) enum OperatorMemoryCommand {
         min_score: Option<u32>,
         #[arg(long)]
         char_budget: Option<usize>,
+        #[arg(long)]
+        verbose_breakdown: bool,
     },
 }
 
@@ -1036,6 +1038,7 @@ mod tests {
             "1",
             "--char-budget",
             "2048",
+            "--verbose-breakdown",
         ]);
         match cli.command {
             Command::Memory {
@@ -1048,6 +1051,7 @@ mod tests {
                         limit,
                         min_score,
                         char_budget,
+                        verbose_breakdown,
                     },
             } => {
                 assert_eq!(workspace_id, "default");
@@ -1057,6 +1061,7 @@ mod tests {
                 assert_eq!(limit, 5);
                 assert_eq!(min_score, Some(1));
                 assert_eq!(char_budget, Some(2048));
+                assert!(verbose_breakdown);
             }
             other => panic!("unexpected command: {other:?}"),
         }
@@ -3027,10 +3032,11 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 limit,
                 min_score,
                 char_budget,
+                verbose_breakdown,
             } => {
                 print!(
                     "{}",
-                    zen_agent_cli::run_memory_recall_command(
+                    zen_agent_cli::run_memory_recall_command_with_options(
                         endpoint,
                         workspace_id,
                         session_id,
@@ -3039,6 +3045,7 @@ async fn run_cli(cli: Cli) -> Result<()> {
                         limit,
                         min_score,
                         char_budget,
+                        verbose_breakdown,
                     )
                     .await?
                 );
