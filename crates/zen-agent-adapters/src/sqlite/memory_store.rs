@@ -10,7 +10,8 @@ use zen_agent_domain::{
     MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
     MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
     MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId,
-    MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope,
+    MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
+    MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecallZeroMatchBucket, MemoryRecord, MemoryScope,
     SessionId, TaskId,
 };
 use zen_agent_ports::{MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryFtsMaintenancePort, MemoryStorePort};
@@ -157,6 +158,61 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         Ok(results)
     }
 
+    async fn recall_memories_for_context_with_diagnostics(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<MemoryRecallOutcome> {
+        query.validate()?;
+        let terms = tokenize_recall_prompt(&query.prompt);
+        let candidates = self
+            .list_memories_for_context(&query.workspace_id, query.session_id.as_ref())
+            .await?
+            .into_iter()
+            .filter(|record| query.scopes.contains(&record.scope))
+            .filter(|record| memory_matches_query_scope(record, &query))
+            .collect::<Vec<_>>();
+        let fts_ready = self.fts_recall_enabled
+            && self.memory_fts_is_ready().await.unwrap_or(false)
+            && !terms.is_empty();
+        let mut scored_query = query.clone();
+        scored_query.min_score = Some(0);
+        scored_query.limit = usize::MAX;
+        let scored_results = self.recall_memories_for_context(scored_query).await?;
+        let scored_count = scored_results.len() as u32;
+        let fallback = scored_results
+            .iter()
+            .find_map(|result| result.degraded_reason);
+        let adapter_path = if fts_ready && fallback.is_none() {
+            MemoryRecallAdapterPath::Fts
+        } else {
+            MemoryRecallAdapterPath::KeywordFallback
+        };
+        let mut unbounded_query = query.clone();
+        unbounded_query.limit = usize::MAX;
+        let mut post_min_score_results = self.recall_memories_for_context(unbounded_query).await?;
+        let post_min_score_count = post_min_score_results.len() as u32;
+        post_min_score_results.truncate(query.limit);
+        let results = post_min_score_results;
+        Ok(MemoryRecallOutcome {
+            diagnostics: MemoryRecallDiagnostics {
+                adapter_path,
+                candidate_count: candidates.len() as u32,
+                scored_count,
+                post_min_score_count,
+                selected_count: 0,
+                zero_match_bucket: results.is_empty().then_some(if candidates.is_empty() {
+                    MemoryRecallZeroMatchBucket::StoreEmpty
+                } else if terms.is_empty() {
+                    MemoryRecallZeroMatchBucket::NoTerms
+                } else {
+                    MemoryRecallZeroMatchBucket::BelowMinScore
+                }),
+                degraded_reason: fallback,
+            },
+            results,
+        })
+    }
+
     async fn list_memories_for_context(
         &self,
         workspace_id: &str,
@@ -200,7 +256,7 @@ impl SqliteRuntimeStateStore {
             let rank = row.get::<f64, _>("rank");
             let record = map_memory_row(row).ok()?;
             (query.scopes.contains(&record.scope) && memory_matches_query_scope(&record, query))
-                .then(|| score_fts_memory_recall_candidate(record, min_score, rank))?
+                .then(|| score_fts_memory_recall_candidate(record, min_score, rank, terms))?
         }).collect::<Vec<_>>();
         let existing_ids = results.iter().map(|result| result.record.memory_id.clone()).collect::<HashSet<_>>();
         let continuity = self.list_memories_for_context(&query.workspace_id, query.session_id.as_ref()).await?;
@@ -208,7 +264,7 @@ impl SqliteRuntimeStateStore {
             matches!(record.scope, MemoryScope::Session)
                 && query.scopes.contains(&MemoryScope::Session)
                 && !existing_ids.contains(&record.memory_id)
-        }).filter_map(|record| score_fts_memory_recall_candidate(record, min_score, 0.0)));
+        }).filter_map(|record| score_fts_memory_recall_candidate(record, min_score, 0.0, &[])));
         results.sort_by(recall_result_order);
         results.truncate(query.limit);
         Ok(results)
@@ -305,11 +361,16 @@ fn score_memory_recall_candidate(
     let content = record.content.to_ascii_lowercase();
     let prompt = query.prompt.trim().to_ascii_lowercase();
     let mut score = 0u32;
+    let mut title_exact = 0u32;
+    let mut title_partial = 0u32;
+    let mut content_term = 0u32;
+    let mut scope_boost = 0u32;
     let mut reason = MemoryRecallReason::ScopePriority;
     let mut matched_terms = Vec::new();
 
     if !prompt.is_empty() && title.contains(&prompt) {
-        score = score.saturating_add(60);
+        title_exact = 60;
+        score = score.saturating_add(title_exact);
         reason = MemoryRecallReason::TitleExact;
     }
 
@@ -317,12 +378,14 @@ fn score_memory_recall_candidate(
         let title_match = title.contains(term);
         let content_match = content.contains(term);
         if title_match {
+            title_partial = title_partial.saturating_add(20);
             score = score.saturating_add(20);
             if !matches!(reason, MemoryRecallReason::TitleExact) {
                 reason = MemoryRecallReason::TitlePartial;
             }
         }
         if content_match {
+            content_term = content_term.saturating_add(8);
             score = score.saturating_add(8);
             if matches!(reason, MemoryRecallReason::ScopePriority) {
                 reason = MemoryRecallReason::ContentTermMatch;
@@ -335,16 +398,19 @@ fn score_memory_recall_candidate(
 
     match record.scope {
         MemoryScope::Session => {
-            score = score.saturating_add(30);
+            scope_boost = 30;
+            score = score.saturating_add(scope_boost);
             if matched_terms.is_empty() {
                 reason = MemoryRecallReason::ScopePriority;
             }
         }
         MemoryScope::Workspace if !matched_terms.is_empty() => {
-            score = score.saturating_add(6);
+            scope_boost = 6;
+            score = score.saturating_add(scope_boost);
         }
         MemoryScope::User if !matched_terms.is_empty() => {
-            score = score.saturating_add(4);
+            scope_boost = 4;
+            score = score.saturating_add(scope_boost);
         }
         _ => {}
     }
@@ -359,16 +425,30 @@ fn score_memory_recall_candidate(
         reason,
         matched_terms,
         degraded_reason: None,
+        score_breakdown: Some(MemoryRecallScoreBreakdown {
+            scoring_version: 1,
+            title_exact,
+            title_partial,
+            content_term,
+            scope_boost,
+            importance_boost: 0,
+            recency_boost: 0,
+            fts_rank_component: None,
+            adapter_path: MemoryRecallAdapterPath::KeywordFallback,
+        }),
     })
 }
 
-fn score_fts_memory_recall_candidate(record: MemoryRecord, min_score: u32, rank: f64) -> Option<MemoryRecallResult> {
+fn score_fts_memory_recall_candidate(record: MemoryRecord, min_score: u32, rank: f64, matched_terms: &[String]) -> Option<MemoryRecallResult> {
     let relevance = (-rank * 1_000_000.0).max(0.0);
-    let mut score = (900.0 * relevance / (1.0 + relevance)).round() as u32;
-    score = score.clamp(1, 900);
-    match record.scope { MemoryScope::Session => score = score.saturating_add(30), MemoryScope::Workspace => score = score.saturating_add(6), MemoryScope::User => score = score.saturating_add(4) }
+    let fts_rank_component = ((900.0 * relevance / (1.0 + relevance)).round() as u32).clamp(1, 900);
+    let scope_boost = match record.scope { MemoryScope::Session => 30, MemoryScope::Workspace => 6, MemoryScope::User => 4 };
+    let score = fts_rank_component.saturating_add(scope_boost);
     if !matches!(record.scope, MemoryScope::Session) && score < min_score { return None; }
-    Some(MemoryRecallResult { record, score, reason: MemoryRecallReason::ContentTermMatch, matched_terms: Vec::new(), degraded_reason: None })
+    let title = record.title.to_ascii_lowercase();
+    let content = record.content.to_ascii_lowercase();
+    let matched_terms = matched_terms.iter().filter(|term| title.contains(term.as_str()) || content.contains(term.as_str())).cloned().collect();
+    Some(MemoryRecallResult { record, score, reason: MemoryRecallReason::ContentTermMatch, matched_terms, degraded_reason: None, score_breakdown: Some(MemoryRecallScoreBreakdown { scoring_version: 1, title_exact: 0, title_partial: 0, content_term: 0, scope_boost, importance_boost: 0, recency_boost: 0, fts_rank_component: Some(fts_rank_component), adapter_path: MemoryRecallAdapterPath::Fts }) })
 }
 
 fn recall_result_order(left: &MemoryRecallResult, right: &MemoryRecallResult) -> std::cmp::Ordering {

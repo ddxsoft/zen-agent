@@ -177,7 +177,77 @@ async fn sqlite_memory_fts_recall_scores_ready_scope_filtered_matches() -> Resul
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].record.memory_id, matched.memory_id);
     assert!(results[0].score > 0);
-    assert!(results[0].matched_terms.is_empty(), "FTS path does not use keyword matched-term projection");
+    assert_eq!(results[0].matched_terms, vec!["release"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_recall_outcome_reports_fts_path_and_breakdown() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-recall-outcome-fts");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+    store.create_memory(make_workspace_memory(&session.workspace_id, "Release plan", "candidate")).await?;
+    let outcome = store.recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
+        workspace_id: session.workspace_id, session_id: Some(session.session_id), scopes: vec![MemoryScope::Workspace],
+        prompt: "release".to_owned(), limit: 4, char_budget: 1024, min_score: Some(1), now: OffsetDateTime::UNIX_EPOCH,
+    }).await?;
+    assert_eq!(outcome.diagnostics.adapter_path.as_str(), "fts");
+    assert_eq!(outcome.diagnostics.candidate_count, 1);
+    assert_eq!(outcome.diagnostics.scored_count, 1);
+    assert_eq!(outcome.diagnostics.post_min_score_count, 1);
+    let breakdown = outcome.results[0].score_breakdown.as_ref().unwrap();
+    assert_eq!(breakdown.scoring_version, 1);
+    assert!(breakdown.fts_rank_component.unwrap_or_default() > 0);
+    assert_eq!(breakdown.scope_boost, 6);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_recall_outcome_reports_store_empty_without_results() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-recall-outcome-empty");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let outcome = store.recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
+        workspace_id: "default".to_owned(), session_id: None, scopes: vec![MemoryScope::User],
+        prompt: "release".to_owned(), limit: 4, char_budget: 1024, min_score: Some(1), now: OffsetDateTime::UNIX_EPOCH,
+    }).await?;
+    assert!(outcome.results.is_empty());
+    assert_eq!(outcome.diagnostics.candidate_count, 0);
+    assert_eq!(outcome.diagnostics.zero_match_bucket.unwrap().as_str(), "store_empty");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_recall_outcome_reports_no_terms() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-recall-outcome-no-terms");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store.create_memory(make_workspace_memory("default", "Release plan", "candidate")).await?;
+    let outcome = store.recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
+        workspace_id: "default".to_owned(), session_id: None, scopes: vec![MemoryScope::Workspace],
+        prompt: "!!!".to_owned(), limit: 4, char_budget: 1024, min_score: Some(1), now: OffsetDateTime::UNIX_EPOCH,
+    }).await?;
+    assert!(outcome.results.is_empty());
+    assert_eq!(outcome.diagnostics.candidate_count, 1);
+    assert_eq!(outcome.diagnostics.scored_count, 1);
+    assert_eq!(outcome.diagnostics.post_min_score_count, 0);
+    assert_eq!(outcome.diagnostics.zero_match_bucket.unwrap().as_str(), "no_terms");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_recall_outcome_reports_below_min_score() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-recall-outcome-min-score");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store.create_memory(make_workspace_memory("default", "Release plan", "candidate")).await?;
+    let outcome = store.recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
+        workspace_id: "default".to_owned(), session_id: None, scopes: vec![MemoryScope::Workspace],
+        prompt: "release".to_owned(), limit: 4, char_budget: 1024, min_score: Some(10_000), now: OffsetDateTime::UNIX_EPOCH,
+    }).await?;
+    assert!(outcome.results.is_empty());
+    assert_eq!(outcome.diagnostics.candidate_count, 1);
+    assert_eq!(outcome.diagnostics.scored_count, 1);
+    assert_eq!(outcome.diagnostics.post_min_score_count, 0);
+    assert_eq!(outcome.diagnostics.zero_match_bucket.unwrap().as_str(), "below_min_score");
     Ok(())
 }
 
