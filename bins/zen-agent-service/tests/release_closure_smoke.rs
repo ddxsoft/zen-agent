@@ -2471,6 +2471,83 @@ fn v0_8_2_release_closure_links_llm_compaction_limits_and_rollback() {
     assert!(m3_notes.contains("Prompt checkpoint context"));
 }
 
+#[test]
+fn v0_8_3_release_closure_links_memory_deposition_recall_limits_and_rollback() {
+    let design =
+        read_workspace_file("docs/architecture/v0.8/v0.8.3/2026-06-21-zen-agent-v0.8.3-design.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.3/2026-06-21-zen-agent-v0.8.3-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.3/2026-06-21-zen-agent-v0.8.3-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-21-zen-agent-v0.8.3-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-21-zen-agent-v0.8.3-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-21-zen-agent-v0.8.3-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-21-zen-agent-v0.8.3-m4-release-validation-notes.md",
+    );
+    let m1_notes = read_workspace_file(
+        "docs/operations/2026-06-21-zen-agent-v0.8.3-m1-memory-deposition-contract-notes.md",
+    );
+    let m2_notes = read_workspace_file(
+        "docs/operations/2026-06-21-zen-agent-v0.8.3-m2-archivist-pilot-workflow-notes.md",
+    );
+    let m3_notes = read_workspace_file(
+        "docs/operations/2026-06-21-zen-agent-v0.8.3-m3-operatorized-recall-and-deposition-surfaces-notes.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+
+    for milestone in ["V0.8.3-M1", "V0.8.3-M2", "V0.8.3-M3", "V0.8.3-M4"] {
+        assert!(closure.contains(milestone));
+    }
+    assert!(closure.contains("memory.recall_on_demand"));
+    assert!(closure.contains("default disabled"));
+    assert!(closure.contains("non-hot-path"));
+    assert!(closure.contains("write sanitization"));
+    assert!(closure.contains("does not claim vector/tree/backend readiness"));
+
+    assert!(operator.contains("## Inspect Deposition Policy And Archivist Runs"));
+    assert!(operator.contains("## Interpret Candidate State And Sanitization"));
+    assert!(operator.contains("## Run Bounded Recall"));
+    assert!(operator.contains("## Interpret Recall Outcome And Confidence"));
+    assert!(operator.contains("## Confirm Thin Client Posture"));
+    assert!(operator.contains("## Roll Back Safely"));
+    assert!(operator.contains("confidence label is not recall score"));
+    assert!(operator.contains("memory.recall_on_demand"));
+    assert!(operator.contains("accepted_write_sanitization_posture"));
+
+    assert!(limitations.contains("MemoryDepositionPolicy defaults disabled"));
+    assert!(limitations.contains("deterministic"));
+    assert!(limitations.contains("ExplicitOnly"));
+    assert!(limitations.contains("no vector"));
+    assert!(limitations.contains("no memory tree"));
+    assert!(limitations.contains("no external memory backend"));
+    assert!(limitations.contains("no LLM-assisted archivist"));
+    assert!(limitations.contains("candidate/run evidence is not committed memory truth"));
+
+    assert!(rollback.contains("memory_deposition_candidates"));
+    assert!(rollback.contains("memory_deposition_runs"));
+    assert!(rollback.contains("Disable MemoryDepositionPolicy"));
+    assert!(rollback.contains("ignore additive"));
+    assert!(rollback.contains("must not delete"));
+    assert!(rollback.contains("must not require vector or LLM infrastructure"));
+
+    assert!(validation.contains("Boundary Audit"));
+    assert!(validation.contains("No-New-Leak Evidence"));
+    assert!(validation.contains("Full Serialized Workspace Regression"));
+    assert!(matrix.contains("v0.8.3-M4-release-closure"));
+    assert!(design.contains("Memory Deposition And Operatorized Recall"));
+    assert!(milestones.contains("M4"));
+    assert!(milestones.contains("M4 Landing Status"));
+    assert!(m1_notes.contains("MemoryDepositionPolicy"));
+    assert!(m2_notes.contains("hot path"));
+    assert!(m3_notes.contains("memory.recall_on_demand"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
