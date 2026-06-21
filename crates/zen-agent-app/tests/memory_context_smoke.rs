@@ -2,9 +2,8 @@ use anyhow::Result;
 use uuid::Uuid;
 use zen_agent_app::CreateStewardshipGoalRequest;
 use zen_agent_domain::{
-    MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionCandidate,
-    MemoryDepositionKind, MemoryDepositionPolicy, MemoryDepositionSource,
-    MemoryImportanceSignal, MemoryScope,
+    MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
+    MemoryDepositionPolicy, MemoryDepositionSource, MemoryImportanceSignal, MemoryScope,
 };
 
 #[tokio::test]
@@ -162,6 +161,39 @@ async fn archivist_policy_disabled_records_no_run_or_candidate() -> Result<()> {
         .await?;
     assert!(candidates.is_empty());
     assert!(runs.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn archivist_reentry_guard_degrades_concurrent_run() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        archivist_trigger: MemoryArchivistTrigger::ExplicitOnly,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .memory()
+        .mark_memory_archivist_running_for_test(started.workspace_id.clone())
+        .await?;
+    let run = service
+        .memory()
+        .run_memory_archivist_for_test(started.workspace_id.clone(), Some(started.session_id))
+        .await?;
+
+    assert_eq!(run.proposed_count, 0);
+    assert_eq!(run.degraded_count, 1);
+    let runs = service
+        .memory()
+        .list_latest_memory_deposition_runs_for_test(&started.workspace_id, 10)
+        .await?;
+    assert_eq!(runs[0].degraded_count, 1);
     Ok(())
 }
 

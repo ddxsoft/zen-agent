@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Result};
 use serde_json::json;
@@ -56,11 +56,15 @@ pub(crate) struct MemoryServiceDeps {
 #[derive(Clone)]
 pub(crate) struct MemoryService {
     deps: MemoryServiceDeps,
+    archivist_running: Arc<Mutex<std::collections::BTreeSet<String>>>,
 }
 
 impl MemoryService {
     pub(crate) fn new(deps: MemoryServiceDeps) -> Self {
-        Self { deps }
+        Self {
+            deps,
+            archivist_running: Arc::new(Mutex::new(Default::default())),
+        }
     }
 
     pub(crate) const fn service_name(&self) -> &'static str {
@@ -423,6 +427,17 @@ impl MemoryService {
             .await
     }
 
+    pub(crate) async fn mark_memory_archivist_running_for_test(
+        &self,
+        workspace_id: String,
+    ) -> Result<()> {
+        self.archivist_running
+            .lock()
+            .expect("memory archivist guard poisoned")
+            .insert(workspace_id);
+        Ok(())
+    }
+
     pub(crate) async fn run_memory_archivist(
         &self,
         trigger: &str,
@@ -445,10 +460,47 @@ impl MemoryService {
             );
         }
 
+        if !self.acquire_memory_archivist_run(&workspace_id).await {
+            let mut run = MemoryDepositionRunSummary::new(
+                workspace_id,
+                trigger.to_owned(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                now,
+            )?;
+            run.degraded_count = 1;
+            return self
+                .deps
+                .deposition
+                .persist_memory_deposition_run(run)
+                .await;
+        }
+
+        let result = self
+            .run_memory_archivist_inner(trigger, workspace_id.clone(), session_id)
+            .await;
+        self.release_memory_archivist_run(&workspace_id).await;
+        result
+    }
+
+    async fn run_memory_archivist_inner(
+        &self,
+        trigger: &str,
+        workspace_id: String,
+        session_id: Option<String>,
+    ) -> Result<MemoryDepositionRunSummary> {
+        let now = OffsetDateTime::now_utc();
+
         let sources = self
             .collect_archivist_source_summaries(&workspace_id, session_id.as_deref())
             .await?;
-        let start = sources.first().map(|source| source.sequence_no).unwrap_or(0);
+        let start = sources
+            .first()
+            .map(|source| source.sequence_no)
+            .unwrap_or(0);
         let end = sources
             .last()
             .map(|source| source.sequence_no)
@@ -498,6 +550,20 @@ impl MemoryService {
             .await
     }
 
+    async fn acquire_memory_archivist_run(&self, workspace_id: &str) -> bool {
+        self.archivist_running
+            .lock()
+            .expect("memory archivist guard poisoned")
+            .insert(workspace_id.to_owned())
+    }
+
+    async fn release_memory_archivist_run(&self, workspace_id: &str) {
+        self.archivist_running
+            .lock()
+            .expect("memory archivist guard poisoned")
+            .remove(workspace_id);
+    }
+
     pub(crate) async fn list_latest_memory_deposition_runs_for_test(
         &self,
         workspace_id: &str,
@@ -521,11 +587,7 @@ impl MemoryService {
             let session_id = SessionId(Uuid::parse_str(session_id)?);
             let events = self.deps.journal.list(&session_id).await?;
             sources.extend(events.into_iter().filter_map(|event| {
-                build_archivist_source_summary(
-                    workspace_id,
-                    Some(session_id.0.to_string()),
-                    event,
-                )
+                build_archivist_source_summary(workspace_id, Some(session_id.0.to_string()), event)
             }));
         }
 

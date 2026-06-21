@@ -145,6 +145,12 @@ impl<'a> MemoryAppService<'a> {
             .await
     }
 
+    pub async fn mark_memory_archivist_running_for_test(&self, workspace_id: String) -> Result<()> {
+        self.service
+            .mark_memory_archivist_running_for_test(workspace_id)
+            .await
+    }
+
     pub async fn list_latest_memory_deposition_runs_for_test(
         &self,
         workspace_id: &str,
