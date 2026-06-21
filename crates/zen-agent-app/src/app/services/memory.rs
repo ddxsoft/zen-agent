@@ -6,11 +6,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, ContextSignalEmittedPayload,
-    LearningIntentReviewState, MemoryDepositionCandidate, MemoryDepositionPolicy,
-    MemoryDepositionSkipReason, MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceQuery,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord,
-    MemoryRuntimeState, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord,
-    StewardshipGoalId, TaskId,
+    LearningIntentReviewState, MemoryArchivistMode, MemoryDepositionCandidate,
+    MemoryDepositionPolicy, MemoryDepositionRunSummary, MemoryDepositionSkipReason,
+    MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
+    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoalId, TaskId,
 };
 use zen_agent_ports::{
     BackgroundJobStorePort, LearningIntentStorePort, MemoryDepositionStorePort,
@@ -26,6 +26,10 @@ use crate::{
     memory::{
         snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
         workflow::{
+            archivist::{
+                build_deterministic_archivist_proposals, MemoryArchivistSourceSummary,
+                MemoryArchivistWorkflowInput,
+            },
             deposition::{build_memory_deposition_candidate, MemoryDepositionProposalInput},
             evidence_ingestion::build_memory_evidence_ingest_batch,
             write::{admit_memory_record_write, sanitize_memory_write_text},
@@ -408,6 +412,128 @@ impl MemoryService {
             .deposition
             .list_latest_memory_deposition_candidates(workspace_id, limit)
             .await
+    }
+
+    pub(crate) async fn run_memory_archivist_for_test(
+        &self,
+        workspace_id: String,
+        session_id: Option<String>,
+    ) -> Result<MemoryDepositionRunSummary> {
+        self.run_memory_archivist("explicit", workspace_id, session_id)
+            .await
+    }
+
+    pub(crate) async fn run_memory_archivist(
+        &self,
+        trigger: &str,
+        workspace_id: String,
+        session_id: Option<String>,
+    ) -> Result<MemoryDepositionRunSummary> {
+        let now = OffsetDateTime::now_utc();
+        if !self.deps.deposition_policy.enabled
+            || self.deps.deposition_policy.archivist_mode != MemoryArchivistMode::Deterministic
+        {
+            return MemoryDepositionRunSummary::new(
+                workspace_id,
+                trigger.to_owned(),
+                0,
+                0,
+                0,
+                1,
+                0,
+                now,
+            );
+        }
+
+        let sources = self
+            .collect_archivist_source_summaries(&workspace_id, session_id.as_deref())
+            .await?;
+        let start = sources.first().map(|source| source.sequence_no).unwrap_or(0);
+        let end = sources
+            .last()
+            .map(|source| source.sequence_no)
+            .unwrap_or(start);
+        let proposals = build_deterministic_archivist_proposals(MemoryArchivistWorkflowInput {
+            workspace_id: workspace_id.clone(),
+            session_id,
+            sources,
+            max_candidates: self.deps.deposition_policy.max_candidates as usize,
+            now,
+        })?;
+
+        let mut proposed_count = 0;
+        let mut skipped_count = 0;
+        let mut duplicate_count = 0;
+        for proposal in proposals {
+            let candidate = self.propose_memory_deposition_candidate(proposal).await?;
+            match candidate.state.as_str() {
+                "proposed" => proposed_count += 1,
+                "skipped" => {
+                    skipped_count += 1;
+                    if candidate
+                        .skip_reason
+                        .as_ref()
+                        .is_some_and(|reason| reason.as_str() == "duplicate")
+                    {
+                        duplicate_count += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let run = MemoryDepositionRunSummary::new(
+            workspace_id,
+            trigger.to_owned(),
+            start,
+            end,
+            proposed_count,
+            skipped_count,
+            duplicate_count,
+            now,
+        )?;
+        self.deps
+            .deposition
+            .persist_memory_deposition_run(run)
+            .await
+    }
+
+    pub(crate) async fn list_latest_memory_deposition_runs_for_test(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryDepositionRunSummary>> {
+        self.deps
+            .deposition
+            .list_latest_memory_deposition_runs(workspace_id, limit)
+            .await
+    }
+
+    async fn collect_archivist_source_summaries(
+        &self,
+        workspace_id: &str,
+        session_id: Option<&str>,
+    ) -> Result<Vec<MemoryArchivistSourceSummary>> {
+        let limit = self.deps.deposition_policy.max_source_events as usize;
+        let mut sources = Vec::new();
+
+        if let Some(session_id) = session_id {
+            let session_id = SessionId(Uuid::parse_str(session_id)?);
+            let events = self.deps.journal.list(&session_id).await?;
+            sources.extend(events.into_iter().filter_map(|event| {
+                build_archivist_source_summary(
+                    workspace_id,
+                    Some(session_id.0.to_string()),
+                    event,
+                )
+            }));
+        }
+
+        if sources.len() > limit {
+            let keep_from = sources.len().saturating_sub(limit);
+            sources = sources.split_off(keep_from);
+        }
+        Ok(sources)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -797,6 +923,30 @@ fn normalize_deposition_match_text(value: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_ascii_lowercase()
+}
+
+fn build_archivist_source_summary(
+    workspace_id: &str,
+    session_id: Option<String>,
+    event: RuntimeEventRecord,
+) -> Option<MemoryArchivistSourceSummary> {
+    let payload = event.payload_json;
+    let lower_payload = payload.to_ascii_lowercase();
+    let summary = if lower_payload.contains("prefer")
+        || lower_payload.contains("decision:")
+        || lower_payload.contains("we chose")
+    {
+        payload.chars().take(512).collect::<String>()
+    } else {
+        return None;
+    };
+    Some(MemoryArchivistSourceSummary {
+        workspace_id: workspace_id.to_owned(),
+        session_id,
+        source_event_id: event.event_id.0.to_string(),
+        sequence_no: event.sequence_no,
+        summary,
+    })
 }
 
 #[async_trait::async_trait]

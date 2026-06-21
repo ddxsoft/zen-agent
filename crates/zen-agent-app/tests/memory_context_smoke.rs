@@ -138,6 +138,34 @@ async fn deterministic_archivist_explicit_run_proposes_bounded_candidates() -> R
 }
 
 #[tokio::test]
+async fn archivist_policy_disabled_records_no_run_or_candidate() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let run = service
+        .memory()
+        .run_memory_archivist_for_test(started.workspace_id.clone(), Some(started.session_id))
+        .await?;
+    assert_eq!(run.trigger, "explicit");
+    assert_eq!(run.proposed_count, 0);
+    assert_eq!(run.skipped_count, 1);
+
+    let candidates = service
+        .memory()
+        .list_latest_memory_deposition_candidates_for_test(&started.workspace_id, 10)
+        .await?;
+    let runs = service
+        .memory()
+        .list_latest_memory_deposition_runs_for_test(&started.workspace_id, 10)
+        .await?;
+    assert!(candidates.is_empty());
+    assert!(runs.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn enabled_deposition_proposes_user_preference_for_explicit_user_edict() -> Result<()> {
     let policy = MemoryDepositionPolicy {
         enabled: true,

@@ -1,5 +1,7 @@
 use anyhow::Result;
-use zen_agent_domain::{MemoryDepositionCandidate, MemoryDepositionPolicy};
+use zen_agent_domain::{
+    MemoryDepositionCandidate, MemoryDepositionPolicy, MemoryDepositionRunSummary,
+};
 
 use crate::{
     app::services::memory::MemoryService,
@@ -130,6 +132,26 @@ impl<'a> MemoryAppService<'a> {
     ) -> Result<Vec<MemoryDepositionCandidate>> {
         self.service
             .list_latest_memory_deposition_candidates_for_test(workspace_id, limit)
+            .await
+    }
+
+    pub async fn run_memory_archivist_for_test(
+        &self,
+        workspace_id: String,
+        session_id: Option<String>,
+    ) -> Result<MemoryDepositionRunSummary> {
+        self.service
+            .run_memory_archivist_for_test(workspace_id, session_id)
+            .await
+    }
+
+    pub async fn list_latest_memory_deposition_runs_for_test(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryDepositionRunSummary>> {
+        self.service
+            .list_latest_memory_deposition_runs_for_test(workspace_id, limit)
             .await
     }
 }
