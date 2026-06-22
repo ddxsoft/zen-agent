@@ -2,7 +2,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    ModelMessage, ModelMessageRole,
+    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionSource, MemoryDepositionState,
+    MemoryId, MemoryScope, ModelMessage, ModelMessageRole,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
 
@@ -206,6 +207,70 @@ async fn submit_prompt_uses_context_service_snapshot_for_final_model_context() -
     assert!(context_event.payload_json.contains("memory=1"));
     assert!(context_event.payload_json.contains("memory_recall=ok"));
     assert!(context_event.payload_json.contains("profile_context="));
+    Ok(())
+}
+
+#[tokio::test]
+async fn tool_rule_projection_does_not_displace_session_continuity() -> Result<()> {
+    let policy = zen_agent_domain::MemoryDepositionPolicy {
+        enabled: true,
+        ..zen_agent_domain::MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .memory()
+        .remember_session_memory(
+            started.session_id.clone(),
+            None,
+            "session continuity".to_owned(),
+            "session-continuity-marker must remain in the prompt".to_owned(),
+        )
+        .await?;
+    let rule = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "tool rule".to_owned(),
+            "tool-rule-marker prefer native diagnostics before fallback".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .propose_memory_deposition_candidate_for_test(accepted_tool_rule_candidate(
+            &started.workspace_id,
+            &rule.memory_id,
+        ))
+        .await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(
+            started.session_id.clone(),
+            "session-continuity-marker tool-rule-marker".to_owned(),
+        )
+        .await?;
+    let system = &captured[0].content;
+    assert!(system.contains("WORKSPACE TOOL RULES"));
+    assert!(system.contains("tool-rule-marker"));
+    assert!(system.contains("session-continuity-marker"));
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 32)
+        .await?;
+    let context = diagnostics
+        .runtime_events
+        .iter()
+        .find(|event| event.event_kind == "ContextSignalEmitted")
+        .expect("context signal");
+    assert!(context.payload_json.contains("tool_rule_projection=ok"));
+    assert!(context
+        .payload_json
+        .contains("\"tool_rule_projection_count\":1"));
+    assert!(!context.payload_json.contains("tool-rule-marker"));
     Ok(())
 }
 
@@ -621,4 +686,24 @@ fn temp_db_url(name: &str) -> String {
         uuid::Uuid::new_v4()
     ));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn accepted_tool_rule_candidate(workspace_id: &str, memory_id: &str) -> MemoryDepositionCandidate {
+    let mut candidate = MemoryDepositionCandidate::new(
+        workspace_id.to_owned(),
+        MemoryScope::Workspace,
+        MemoryDepositionKind::ToolRule,
+        MemoryDepositionSource::ToolOutcome,
+        "tool:native.diagnostics".to_owned(),
+        "Prefer native diagnostics.".to_owned(),
+        "Repeated tool outcomes established this workspace rule.".to_owned(),
+        "high".to_owned(),
+        time::OffsetDateTime::UNIX_EPOCH,
+    )
+    .expect("valid tool rule candidate");
+    candidate.state = MemoryDepositionState::Accepted;
+    candidate.accepted_memory_id = Some(MemoryId(
+        uuid::Uuid::parse_str(memory_id).expect("memory id should be a uuid"),
+    ));
+    candidate
 }

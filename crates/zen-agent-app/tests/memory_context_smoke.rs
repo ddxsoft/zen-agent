@@ -805,6 +805,121 @@ async fn importance_boost_reranks_only_admitted_recall_results() -> Result<()> {
 }
 
 #[tokio::test]
+async fn accepted_workspace_tool_rules_use_dedicated_prompt_cap() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    for index in 0..17 {
+        let memory = service
+            .memory()
+            .remember_workspace_memory(
+                started.workspace_id.clone(),
+                format!("tool rule {index:02}"),
+                format!(
+                    "tool rule {index:02}: prefer native tool routing with bounded diagnostics {}",
+                    "x".repeat(80)
+                ),
+            )
+            .await?;
+        service
+            .memory()
+            .propose_memory_deposition_candidate_for_test(accepted_tool_rule_candidate(
+                &started.workspace_id,
+                &memory.memory_id,
+            ))
+            .await?;
+    }
+
+    let excluded_user_rule = service
+        .memory()
+        .remember_user_memory(
+            "user tool rule".to_owned(),
+            "user-scoped tool rule must not be projected".to_owned(),
+        )
+        .await?;
+    let mut user_candidate =
+        accepted_tool_rule_candidate(&started.workspace_id, &excluded_user_rule.memory_id);
+    user_candidate.scope = MemoryScope::User;
+    service
+        .memory()
+        .propose_memory_deposition_candidate_for_test(user_candidate)
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "plain unmatched prompt")
+        .await?;
+    let system = &snapshot.messages[0].content;
+
+    assert_eq!(snapshot.tool_rule_projection_state, "ok");
+    assert_eq!(snapshot.tool_rule_projection_count, 16);
+    assert!(snapshot.tool_rule_projection_rendered_chars <= 768);
+    assert!(snapshot.tool_rule_projection_truncated);
+    assert_eq!(snapshot.tool_rule_projection_note, "used_tool_rules");
+    assert!(system.contains("WORKSPACE TOOL RULES"));
+    assert!(!system.contains("user-scoped tool rule must not be projected"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn tool_rule_projection_excludes_ids_from_selective_memory_section() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let rule_text = "tool-rule-alpha: use native.fs.search before fallback scans";
+    let rule = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "tool-rule-alpha".to_owned(),
+            rule_text.to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .propose_memory_deposition_candidate_for_test(accepted_tool_rule_candidate(
+            &started.workspace_id,
+            &rule.memory_id,
+        ))
+        .await?;
+    service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "ordinary fallback scans".to_owned(),
+            "ordinary-memory-beta: fallback scans require bounded diagnostics".to_owned(),
+        )
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(
+            started.session_id,
+            "tool-rule-alpha fallback scans",
+        )
+        .await?;
+    let system = &snapshot.messages[0].content;
+
+    assert_eq!(snapshot.tool_rule_projection_count, 1);
+    assert_eq!(system.matches(rule_text).count(), 1);
+    let tool_rules = system.find("WORKSPACE TOOL RULES").expect("tool rules");
+    let memory = system.find("Known memory blocks:").expect("memory");
+    assert!(tool_rules < memory);
+    Ok(())
+}
+
+#[tokio::test]
 async fn on_demand_recall_zero_match_is_skipped_not_error() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_memory_aware()
@@ -1130,6 +1245,26 @@ fn make_memory_deposition_candidate_for_test(workspace_id: &str) -> MemoryDeposi
         time::OffsetDateTime::UNIX_EPOCH,
     )
     .expect("valid deposition candidate")
+}
+
+fn accepted_tool_rule_candidate(workspace_id: &str, memory_id: &str) -> MemoryDepositionCandidate {
+    let mut candidate = MemoryDepositionCandidate::new(
+        workspace_id.to_owned(),
+        MemoryScope::Workspace,
+        MemoryDepositionKind::ToolRule,
+        MemoryDepositionSource::ToolOutcome,
+        format!("tool:native.fs.search:{memory_id}"),
+        format!("Use native.fs.search first for {memory_id}."),
+        format!("Repeated tool usage established this workspace rule for {memory_id}."),
+        "high".to_owned(),
+        time::OffsetDateTime::UNIX_EPOCH,
+    )
+    .expect("valid tool rule candidate");
+    candidate.state = MemoryDepositionState::Accepted;
+    candidate.accepted_memory_id = Some(MemoryId(
+        Uuid::parse_str(memory_id).expect("memory id should be a uuid"),
+    ));
+    candidate
 }
 
 fn make_explicit_user_edict_for_test(

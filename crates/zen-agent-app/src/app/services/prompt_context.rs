@@ -6,7 +6,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryFailureCategory, MemoryRecallOutcome,
-    MemoryRecallQuery, MemoryRecallZeroMatchBucket, MemoryRuntimeState, MemoryScope, SessionId,
+    MemoryRecallQuery, MemoryRecallZeroMatchBucket, MemoryRecord, MemoryRuntimeState, MemoryScope,
+    SessionId,
 };
 use zen_agent_ports::{
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort,
@@ -28,6 +29,8 @@ use crate::memory::workflow::importance::{
 
 const MEMORY_RECALL_LIMIT: usize = 12;
 const MEMORY_RECALL_CHAR_BUDGET: usize = 4096;
+const MAX_TOOL_RULE_PROJECTION_CANDIDATES: usize = 16;
+const TOOL_RULE_PROMPT_CHAR_CAP: usize = 768;
 
 #[derive(Clone)]
 pub(crate) struct PromptContextServiceDeps {
@@ -67,7 +70,7 @@ impl PromptContextService {
 impl PromptContextSources for PromptContextService {
     async fn load(&self, input: PromptContextSourceRequest) -> Result<PromptContextSourceData> {
         let session_id = SessionId(Uuid::parse_str(&input.session_id)?);
-        let memory_recall = match self
+        let mut memory_recall = match self
             .deps
             .memories
             .recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
@@ -113,6 +116,17 @@ impl PromptContextSources for PromptContextService {
                 memory_recall_top_result_breakdown: None,
             },
         };
+        let tool_rule_projection = self.load_tool_rule_projection(&input.workspace_id).await;
+        let projected_ids = tool_rule_projection
+            .memories
+            .iter()
+            .map(|memory| memory.memory_id.clone())
+            .collect::<HashSet<_>>();
+        if !projected_ids.is_empty() {
+            memory_recall
+                .memories
+                .retain(|memory| !projected_ids.contains(&memory.memory_id));
+        }
         let memory_evidence = self
             .load_memory_evidence(
                 &input.workspace_id,
@@ -136,6 +150,12 @@ impl PromptContextSources for PromptContextService {
 
         Ok(PromptContextSourceData {
             memories: memory_recall.memories,
+            tool_rule_memories: tool_rule_projection.memories,
+            tool_rule_projection_state: tool_rule_projection.state,
+            tool_rule_projection_count: tool_rule_projection.count,
+            tool_rule_projection_rendered_chars: tool_rule_projection.rendered_chars,
+            tool_rule_projection_truncated: tool_rule_projection.truncated,
+            tool_rule_projection_note: tool_rule_projection.note,
             memory_evidence,
             profile_facts,
             skill_blocks,
@@ -172,6 +192,15 @@ struct MemoryRecallSourceData {
     memory_recall_zero_match_bucket: Option<String>,
     memory_recall_degraded_reason: Option<String>,
     memory_recall_top_result_breakdown: Option<String>,
+}
+
+struct ToolRuleProjectionSourceData {
+    memories: Vec<MemoryRecord>,
+    state: String,
+    count: u32,
+    rendered_chars: u32,
+    truncated: bool,
+    note: String,
 }
 
 fn build_memory_recall_source_data(
@@ -286,6 +315,88 @@ fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
 }
 
 impl PromptContextService {
+    async fn load_tool_rule_projection(&self, workspace_id: &str) -> ToolRuleProjectionSourceData {
+        let ids = match self
+            .deps
+            .memory_deposition
+            .list_accepted_workspace_tool_rule_memory_ids(
+                workspace_id,
+                MAX_TOOL_RULE_PROJECTION_CANDIDATES,
+            )
+            .await
+        {
+            Ok(ids) => ids,
+            Err(_) => {
+                return ToolRuleProjectionSourceData {
+                    memories: Vec::new(),
+                    state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
+                    count: 0,
+                    rendered_chars: 0,
+                    truncated: false,
+                    note: "tool_rule_lookup_failed".to_owned(),
+                };
+            }
+        };
+
+        if ids.is_empty() {
+            return ToolRuleProjectionSourceData {
+                memories: Vec::new(),
+                state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+                count: 0,
+                rendered_chars: 0,
+                truncated: false,
+                note: "no_tool_rules".to_owned(),
+            };
+        }
+
+        let mut seen = HashSet::new();
+        let mut memories = Vec::new();
+        for id in ids {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            match self.deps.memories.get_memory(&id).await {
+                Ok(Some(memory)) if memory.workspace_id.as_deref() == Some(workspace_id) => {
+                    memories.push(memory)
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    return ToolRuleProjectionSourceData {
+                        memories: Vec::new(),
+                        state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
+                        count: 0,
+                        rendered_chars: 0,
+                        truncated: false,
+                        note: "tool_rule_memory_lookup_failed".to_owned(),
+                    };
+                }
+            }
+        }
+
+        if memories.is_empty() {
+            return ToolRuleProjectionSourceData {
+                memories: Vec::new(),
+                state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+                count: 0,
+                rendered_chars: 0,
+                truncated: false,
+                note: "no_committed_tool_rules".to_owned(),
+            };
+        }
+
+        let candidate_count = memories.len() as u32;
+        let (bounded_memories, rendered_chars, truncated) =
+            bound_tool_rule_memories_for_prompt(memories);
+        ToolRuleProjectionSourceData {
+            count: candidate_count,
+            memories: bounded_memories,
+            state: MemoryRuntimeState::Ok.as_note_str().to_owned(),
+            rendered_chars,
+            truncated,
+            note: "used_tool_rules".to_owned(),
+        }
+    }
+
     async fn apply_importance_to_prompt_recall(
         &self,
         workspace_id: &str,
@@ -397,6 +508,38 @@ impl PromptContextService {
         }
         Ok(())
     }
+}
+
+fn bound_tool_rule_memories_for_prompt(
+    memories: Vec<MemoryRecord>,
+) -> (Vec<MemoryRecord>, u32, bool) {
+    let header_chars = "\n\nWORKSPACE TOOL RULES\n".chars().count();
+    let mut used = header_chars;
+    let mut selected = Vec::new();
+    let mut truncated = false;
+
+    for mut memory in memories {
+        let prefix = format!("- {} MEMORY | {}: ", memory.scope.as_str(), memory.title);
+        let suffix_chars = 1usize;
+        let full_cost = prefix.chars().count() + memory.content.chars().count() + suffix_chars;
+        if used.saturating_add(full_cost) <= TOOL_RULE_PROMPT_CHAR_CAP {
+            used += full_cost;
+            selected.push(memory);
+            continue;
+        }
+
+        let remaining = TOOL_RULE_PROMPT_CHAR_CAP.saturating_sub(used);
+        if remaining > prefix.chars().count() + suffix_chars {
+            let content_budget = remaining - prefix.chars().count() - suffix_chars;
+            memory.content = memory.content.chars().take(content_budget).collect();
+            used = TOOL_RULE_PROMPT_CHAR_CAP;
+            selected.push(memory);
+        }
+        truncated = true;
+        break;
+    }
+
+    (selected, used as u32, truncated)
 }
 
 #[cfg(test)]
@@ -925,8 +1068,12 @@ mod tests {
             Ok(memory)
         }
 
-        async fn get_memory(&self, _memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
-            Ok(None)
+        async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
+            Ok(self
+                .memories
+                .iter()
+                .find(|memory| &memory.memory_id == memory_id)
+                .cloned())
         }
 
         async fn recall_memories_for_context(

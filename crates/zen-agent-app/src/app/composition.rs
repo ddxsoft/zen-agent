@@ -3875,7 +3875,21 @@ impl RuntimeArchitecture {
                     "fallback_without_profile".to_owned(),
                 ),
             };
-        let memories = prompt_context_sources.memories;
+        let mut memories = prompt_context_sources.memories;
+        let tool_rule_memories = prompt_context_sources.tool_rule_memories;
+        let tool_rule_projection_state = prompt_context_sources.tool_rule_projection_state;
+        let tool_rule_projection_count = prompt_context_sources.tool_rule_projection_count;
+        let tool_rule_projection_rendered_chars =
+            prompt_context_sources.tool_rule_projection_rendered_chars;
+        let tool_rule_projection_truncated = prompt_context_sources.tool_rule_projection_truncated;
+        let tool_rule_projection_note = prompt_context_sources.tool_rule_projection_note;
+        if !tool_rule_memories.is_empty() {
+            let projected_ids = tool_rule_memories
+                .iter()
+                .map(|memory| memory.memory_id.clone())
+                .collect::<std::collections::HashSet<_>>();
+            memories.retain(|memory| !projected_ids.contains(&memory.memory_id));
+        }
         let memory_recall_state = prompt_context_sources.memory_recall_state;
         let memory_recall_error = prompt_context_sources.memory_recall_error;
         let memory_recall_note = prompt_context_sources.memory_recall_note;
@@ -3919,6 +3933,12 @@ impl RuntimeArchitecture {
         recovery_note.push_str(&profile_facts.len().to_string());
         recovery_note.push_str(" profile_context_note=");
         recovery_note.push_str(&profile_context_note);
+        recovery_note.push_str(" tool_rule_projection=");
+        recovery_note.push_str(&tool_rule_projection_state);
+        recovery_note.push_str(" tool_rule_projection_count=");
+        recovery_note.push_str(&tool_rule_projection_count.to_string());
+        recovery_note.push_str(" tool_rule_projection_note=");
+        recovery_note.push_str(&tool_rule_projection_note);
         let replay_events = self
             .build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
             .await?;
@@ -3928,6 +3948,12 @@ impl RuntimeArchitecture {
                 workspace_id: &session.workspace_id,
                 prompt_context,
                 memories,
+                tool_rule_memories,
+                tool_rule_projection_state,
+                tool_rule_projection_count,
+                tool_rule_projection_rendered_chars,
+                tool_rule_projection_truncated,
+                tool_rule_projection_note,
                 memory_evidence_chunks,
                 memory_recall_state,
                 memory_recall_error,

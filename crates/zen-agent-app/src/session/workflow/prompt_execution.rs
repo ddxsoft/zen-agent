@@ -322,6 +322,14 @@ impl PromptExecutionWorkflow {
             note.push_str(" recovery=");
             note.push_str(&trace.recovery_note);
         }
+        if !trace.tool_rule_projection_state.is_empty() {
+            note.push_str(" tool_rule_projection=");
+            note.push_str(&trace.tool_rule_projection_state);
+            note.push_str(" tool_rule_projection_count=");
+            note.push_str(&trace.tool_rule_projection_count.to_string());
+            note.push_str(" tool_rule_projection_note=");
+            note.push_str(&trace.tool_rule_projection_note);
+        }
         note.push_str(" pressure_source=");
         note.push_str(&trace.pressure_source);
         note.push_str(" calibration_source=");
@@ -353,9 +361,12 @@ impl PromptExecutionWorkflow {
             memory_recall_selected_count: trace.memory_recall_selected_count,
             memory_recall_zero_match_bucket: trace.memory_recall_zero_match_bucket.clone(),
             memory_recall_degraded_reason: trace.memory_recall_degraded_reason.clone(),
-            memory_recall_top_result_breakdown: trace
-                .memory_recall_top_result_breakdown
-                .clone(),
+            memory_recall_top_result_breakdown: trace.memory_recall_top_result_breakdown.clone(),
+            tool_rule_projection_state: trace.tool_rule_projection_state.clone(),
+            tool_rule_projection_count: trace.tool_rule_projection_count,
+            tool_rule_projection_rendered_chars: trace.tool_rule_projection_rendered_chars,
+            tool_rule_projection_truncated: trace.tool_rule_projection_truncated,
+            tool_rule_projection_note: trace.tool_rule_projection_note.clone(),
         }
     }
 
@@ -388,15 +399,37 @@ impl PromptExecutionWorkflow {
             memory_recall_citations: latest_context
                 .map(|payload| payload.memory_recall_citations.clone())
                 .unwrap_or_default(),
-            memory_recall_adapter_path: latest_context.and_then(|payload| payload.memory_recall_adapter_path.clone()),
-            memory_recall_candidate_count: latest_context.and_then(|payload| payload.memory_recall_candidate_count),
-            memory_recall_scored_count: latest_context.and_then(|payload| payload.memory_recall_scored_count),
-            memory_recall_post_min_score_count: latest_context.and_then(|payload| payload.memory_recall_post_min_score_count),
-            memory_recall_selected_count: latest_context.and_then(|payload| payload.memory_recall_selected_count),
-            memory_recall_zero_match_bucket: latest_context.and_then(|payload| payload.memory_recall_zero_match_bucket.clone()),
-            memory_recall_degraded_reason: latest_context.and_then(|payload| payload.memory_recall_degraded_reason.clone()),
+            memory_recall_adapter_path: latest_context
+                .and_then(|payload| payload.memory_recall_adapter_path.clone()),
+            memory_recall_candidate_count: latest_context
+                .and_then(|payload| payload.memory_recall_candidate_count),
+            memory_recall_scored_count: latest_context
+                .and_then(|payload| payload.memory_recall_scored_count),
+            memory_recall_post_min_score_count: latest_context
+                .and_then(|payload| payload.memory_recall_post_min_score_count),
+            memory_recall_selected_count: latest_context
+                .and_then(|payload| payload.memory_recall_selected_count),
+            memory_recall_zero_match_bucket: latest_context
+                .and_then(|payload| payload.memory_recall_zero_match_bucket.clone()),
+            memory_recall_degraded_reason: latest_context
+                .and_then(|payload| payload.memory_recall_degraded_reason.clone()),
             memory_recall_top_result_breakdown: latest_context
                 .and_then(|payload| payload.memory_recall_top_result_breakdown.clone()),
+            tool_rule_projection_state: latest_context
+                .map(|payload| payload.tool_rule_projection_state.clone())
+                .unwrap_or_default(),
+            tool_rule_projection_count: latest_context
+                .map(|payload| payload.tool_rule_projection_count)
+                .unwrap_or_default(),
+            tool_rule_projection_rendered_chars: latest_context
+                .map(|payload| payload.tool_rule_projection_rendered_chars)
+                .unwrap_or_default(),
+            tool_rule_projection_truncated: latest_context
+                .map(|payload| payload.tool_rule_projection_truncated)
+                .unwrap_or_default(),
+            tool_rule_projection_note: latest_context
+                .map(|payload| payload.tool_rule_projection_note.clone())
+                .unwrap_or_default(),
         }
     }
 

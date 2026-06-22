@@ -12,6 +12,7 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum PromptSectionKind {
     Workspace,
+    ToolRules,
     Memory,
     Profile,
     Skill,
@@ -54,6 +55,7 @@ pub(crate) struct ComposedPromptSections {
 
 pub(crate) struct PromptSourceSectionBuildInput<'a> {
     pub workspace_id: &'a str,
+    pub tool_rule_memories: &'a [MemoryRecord],
     pub memories: &'a [MemoryRecord],
     pub memory_evidence_chunks: &'a [MemoryEvidenceChunk],
     pub profile_facts: &'a [ProfileFact],
@@ -134,6 +136,7 @@ impl PromptSectionKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::Workspace => "workspace",
+            Self::ToolRules => "tool_rules",
             Self::Memory => "memory",
             Self::Profile => "profile",
             Self::Skill => "skill",
@@ -171,6 +174,10 @@ pub(crate) fn build_prompt_source_sections(
                 input.workspace_id
             ),
         },
+        source_record_section(
+            PromptSectionKind::ToolRules,
+            render_tool_rule_context(input.tool_rule_memories),
+        ),
         source_record_section(
             PromptSectionKind::Memory,
             render_memory_context(input.memories),
@@ -289,6 +296,23 @@ fn render_profile_context(profile_facts: &[ProfileFact]) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     format!("\n\nACTIVE PROFILE FACTS\n{lines}")
+}
+
+fn render_tool_rule_context(memories: &[MemoryRecord]) -> String {
+    if memories.is_empty() {
+        return String::new();
+    }
+
+    let mut rendered = String::from("\n\nWORKSPACE TOOL RULES\n");
+    for memory in memories {
+        rendered.push_str(&format!(
+            "- {} MEMORY | {}: {}\n",
+            memory.scope.as_str(),
+            memory.title,
+            memory.content
+        ));
+    }
+    rendered
 }
 
 pub(crate) fn render_self_improvement_policy() -> String {
@@ -470,6 +494,7 @@ pub fn compose_prompt_section_metadata_for_test() -> Vec<PromptSectionSnapshot> 
 fn prompt_section_kind_for_test(kind: &str) -> PromptSectionKind {
     match kind {
         "workspace" => PromptSectionKind::Workspace,
+        "tool_rules" => PromptSectionKind::ToolRules,
         "memory" => PromptSectionKind::Memory,
         "profile" => PromptSectionKind::Profile,
         "skill" => PromptSectionKind::Skill,

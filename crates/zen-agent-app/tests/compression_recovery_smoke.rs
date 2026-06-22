@@ -12,7 +12,9 @@ use zen_agent_domain::{
     ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer, LlmCompactionAttemptRecord,
     LlmCompactionAttemptState, LlmCompactionBreakerPolicy, LlmCompactionBreakerReason,
     LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionPolicy,
-    ModelMessage, NormalizedProviderError, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
+    MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope, ModelMessage,
+    NormalizedProviderError, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     SessionContextProjectionRecord, SessionId, SessionLifecycleState, SessionRecord,
     ToolCallCompletedPayload, ToolOutputContextProjectionRecord, UserPromptSubmittedPayload,
 };
@@ -1122,6 +1124,78 @@ async fn reopened_submit_prefers_persisted_projection_and_replays_only_tail_turn
 }
 
 #[tokio::test]
+async fn tool_rule_truncation_remains_diagnostic() -> Result<()> {
+    let db_url = temp_sqlite_database_url("tool-rule-truncation-diagnostic");
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    for index in 0..17 {
+        let rule = service
+            .memory()
+            .remember_workspace_memory(
+                started.workspace_id.clone(),
+                format!("tool rule {index:02}"),
+                format!(
+                    "tool-rule-truncation-{index:02}: keep diagnostics bounded {}",
+                    "x".repeat(96)
+                ),
+            )
+            .await?;
+        service
+            .memory()
+            .propose_memory_deposition_candidate_for_test(accepted_tool_rule_candidate(
+                &started.workspace_id,
+                &rule.memory_id,
+            ))
+            .await?;
+    }
+    for turn in 0..6 {
+        service
+            .session()
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .await?;
+    }
+    drop(service);
+
+    let reopened = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_memory_aware()
+        .await?;
+    reopened
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "follow-up after truncation".to_owned(),
+        )
+        .await?;
+    let diagnostics = reopened
+        .session()
+        .inspect_session(started.session_id, 0, 96)
+        .await?;
+    let context = diagnostics
+        .runtime_events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == "ContextSignalEmitted")
+        .expect("context signal");
+
+    assert!(context
+        .payload_json
+        .contains("\"tool_rule_projection_truncated\":true"));
+    assert!(context.payload_json.contains("tool_rule_projection=ok"));
+    assert!(!context.payload_json.contains("tool-rule-truncation-"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn reopened_submit_reuses_persisted_projection_after_tool_turn_without_full_event_replay(
 ) -> Result<()> {
     let db_url = temp_sqlite_database_url("p4-m3-tool-recovery");
@@ -1600,4 +1674,24 @@ fn reactive_retry_source_decision_for_test() -> zen_agent_app::CompressionWorkfl
         dropped_policy: "drop_repeated_tool_noise".to_owned(),
         summary_text: "MICROCOMPACT CHECKPOINT\n- retained bounded facts".to_owned(),
     }
+}
+
+fn accepted_tool_rule_candidate(workspace_id: &str, memory_id: &str) -> MemoryDepositionCandidate {
+    let mut candidate = MemoryDepositionCandidate::new(
+        workspace_id.to_owned(),
+        MemoryScope::Workspace,
+        MemoryDepositionKind::ToolRule,
+        MemoryDepositionSource::ToolOutcome,
+        format!("tool:native.diagnostics:{memory_id}"),
+        format!("Prefer native diagnostics for {memory_id}."),
+        format!("Repeated tool outcomes established this workspace rule for {memory_id}."),
+        "high".to_owned(),
+        time::OffsetDateTime::UNIX_EPOCH,
+    )
+    .expect("valid tool rule candidate");
+    candidate.state = MemoryDepositionState::Accepted;
+    candidate.accepted_memory_id = Some(MemoryId(
+        Uuid::parse_str(memory_id).expect("memory id should be a uuid"),
+    ));
+    candidate
 }

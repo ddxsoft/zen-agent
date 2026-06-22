@@ -23,6 +23,12 @@ pub struct PromptContextSnapshot {
     pub workspace_id: String,
     pub session_prompt_context: SessionPromptContext,
     pub(crate) memories: Vec<MemoryRecord>,
+    pub(crate) tool_rule_memories: Vec<MemoryRecord>,
+    pub tool_rule_projection_state: String,
+    pub tool_rule_projection_count: u32,
+    pub tool_rule_projection_rendered_chars: u32,
+    pub tool_rule_projection_truncated: bool,
+    pub tool_rule_projection_note: String,
     pub memory_recall_state: String,
     pub memory_recall_error: Option<MemoryFailureCategory>,
     pub memory_recall_note: String,
@@ -54,6 +60,12 @@ pub(crate) struct PromptContextBuildInput<'a> {
     pub workspace_id: &'a str,
     pub prompt_context: SessionPromptContext,
     pub memories: Vec<MemoryRecord>,
+    pub tool_rule_memories: Vec<MemoryRecord>,
+    pub tool_rule_projection_state: String,
+    pub tool_rule_projection_count: u32,
+    pub tool_rule_projection_rendered_chars: u32,
+    pub tool_rule_projection_truncated: bool,
+    pub tool_rule_projection_note: String,
     pub memory_recall_state: String,
     pub memory_recall_error: Option<MemoryFailureCategory>,
     pub memory_recall_note: String,
@@ -90,6 +102,7 @@ pub(crate) fn build_prompt_context_snapshot(
     let (messages, mut prompt_trace, prompt_sections) =
         assemble_turn_messages_with_trace_and_sections(
             input.workspace_id,
+            &input.tool_rule_memories,
             &input.memories,
             &input.memory_evidence_chunks,
             &input.profile_facts,
@@ -113,6 +126,11 @@ pub(crate) fn build_prompt_context_snapshot(
         )?;
     apply_prompt_pressure_input(&mut prompt_trace, input.pressure_input);
     prompt_trace.profile_context_state = input.profile_context_state.to_ascii_uppercase();
+    prompt_trace.tool_rule_projection_state = input.tool_rule_projection_state.clone();
+    prompt_trace.tool_rule_projection_count = input.tool_rule_projection_count;
+    prompt_trace.tool_rule_projection_rendered_chars = input.tool_rule_projection_rendered_chars;
+    prompt_trace.tool_rule_projection_truncated = input.tool_rule_projection_truncated;
+    prompt_trace.tool_rule_projection_note = input.tool_rule_projection_note.clone();
     prompt_trace.memory_recall_summary = input.memory_recall_summary.clone();
     prompt_trace.memory_recall_citations = input.memory_recall_citations.clone();
     prompt_trace.memory_recall_adapter_path = input.memory_recall_adapter_path.clone();
@@ -129,6 +147,12 @@ pub(crate) fn build_prompt_context_snapshot(
         workspace_id: input.workspace_id.to_owned(),
         session_prompt_context: prompt_context,
         memories: input.memories,
+        tool_rule_memories: input.tool_rule_memories,
+        tool_rule_projection_state: input.tool_rule_projection_state,
+        tool_rule_projection_count: input.tool_rule_projection_count,
+        tool_rule_projection_rendered_chars: input.tool_rule_projection_rendered_chars,
+        tool_rule_projection_truncated: input.tool_rule_projection_truncated,
+        tool_rule_projection_note: input.tool_rule_projection_note,
         memory_recall_state: input.memory_recall_state,
         memory_recall_error: input.memory_recall_error,
         memory_recall_note: input.memory_recall_note,

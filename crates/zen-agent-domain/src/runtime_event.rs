@@ -278,6 +278,16 @@ pub struct ContextSignalEmittedPayload {
     pub memory_recall_degraded_reason: Option<String>,
     #[serde(default)]
     pub memory_recall_top_result_breakdown: Option<String>,
+    #[serde(default)]
+    pub tool_rule_projection_state: String,
+    #[serde(default)]
+    pub tool_rule_projection_count: u32,
+    #[serde(default)]
+    pub tool_rule_projection_rendered_chars: u32,
+    #[serde(default)]
+    pub tool_rule_projection_truncated: bool,
+    #[serde(default)]
+    pub tool_rule_projection_note: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

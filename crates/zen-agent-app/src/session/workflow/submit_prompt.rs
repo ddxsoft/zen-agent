@@ -41,6 +41,11 @@ pub struct PromptAssemblyTrace {
     pub projection_through_sequence_no: Option<i64>,
     pub profile_context_state: String,
     pub recovery_note: String,
+    pub tool_rule_projection_state: String,
+    pub tool_rule_projection_count: u32,
+    pub tool_rule_projection_rendered_chars: u32,
+    pub tool_rule_projection_truncated: bool,
+    pub tool_rule_projection_note: String,
     pub memory_recall_summary: Option<String>,
     pub memory_recall_citations: Vec<MemoryRecallCitationPayload>,
     pub memory_recall_adapter_path: Option<String>,
@@ -118,6 +123,7 @@ pub fn assemble_turn_messages_with_trace(
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
     let (messages, trace, _) = assemble_turn_messages_with_trace_and_sections(
         workspace_id,
+        &[],
         memories,
         memory_evidence_chunks,
         profile_facts,
@@ -140,6 +146,7 @@ pub fn assemble_turn_messages_with_trace(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     workspace_id: &str,
+    tool_rule_memories: &[MemoryRecord],
     memories: &[MemoryRecord],
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
@@ -162,6 +169,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
 )> {
     let (mut messages, mut trace, sections) = assemble_replay_messages_with_trace_and_sections(
         workspace_id,
+        tool_rule_memories,
         memories,
         memory_evidence_chunks,
         profile_facts,
@@ -236,6 +244,11 @@ pub fn build_prompt_pressure_trace_for_messages(
         projection_through_sequence_no: None,
         profile_context_state: String::new(),
         recovery_note: "tool_loop_recheck".to_owned(),
+        tool_rule_projection_state: String::new(),
+        tool_rule_projection_count: 0,
+        tool_rule_projection_rendered_chars: 0,
+        tool_rule_projection_truncated: false,
+        tool_rule_projection_note: String::new(),
         memory_recall_summary: None,
         memory_recall_citations: Vec::new(),
         memory_recall_adapter_path: None,
@@ -341,6 +354,7 @@ pub fn assemble_replay_messages_with_trace(
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
     let (messages, trace, _) = assemble_replay_messages_with_trace_and_sections(
         workspace_id,
+        &[],
         memories,
         memory_evidence_chunks,
         profile_facts,
@@ -365,6 +379,7 @@ pub fn assemble_replay_messages_with_trace(
 #[allow(clippy::too_many_arguments)]
 fn assemble_replay_messages_with_trace_and_sections(
     workspace_id: &str,
+    tool_rule_memories: &[MemoryRecord],
     memories: &[MemoryRecord],
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
@@ -389,6 +404,7 @@ fn assemble_replay_messages_with_trace_and_sections(
 )> {
     let mut sections = build_prompt_source_sections(PromptSourceSectionBuildInput {
         workspace_id,
+        tool_rule_memories,
         memories,
         memory_evidence_chunks,
         profile_facts,
@@ -497,6 +513,11 @@ fn assemble_replay_messages_with_trace_and_sections(
             projection_through_sequence_no,
             profile_context_state: String::new(),
             recovery_note,
+            tool_rule_projection_state: String::new(),
+            tool_rule_projection_count: 0,
+            tool_rule_projection_rendered_chars: 0,
+            tool_rule_projection_truncated: false,
+            tool_rule_projection_note: String::new(),
             memory_recall_summary: None,
             memory_recall_citations: Vec::new(),
             memory_recall_adapter_path: None,
