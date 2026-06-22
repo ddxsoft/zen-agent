@@ -414,9 +414,9 @@ impl PromptContextService {
             .list_accepted_memory_importance(workspace_id, &memory_ids)
             .await
         {
-            Ok(annotations) => (apply_importance_rerank(outcome, &annotations, limit), None),
+            Ok(annotations) => (apply_importance_rerank(outcome, &[], &annotations, limit), None),
             Err(_) => (
-                apply_importance_rerank(outcome, &[], limit),
+                apply_importance_rerank(outcome, &[], &[], limit),
                 Some("importance_lookup_failed".to_owned()),
             ),
         }
@@ -556,15 +556,16 @@ mod tests {
         MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
         MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState,
         MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryRecallAdapterPath,
-        MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult,
-        MemoryRecallScoreBreakdown, MemoryRecord, ProfileFact, ProfileFactId, ProfileFactKind,
-        ProfileFactScope, ProfileFactState, SessionId, SkillContextBlock, SkillRegistryEntry,
-        SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness,
-        SkillVersionId, SkillVersionRolloutState,
+        MemoryImportanceRecord, MemoryImportanceReviewState, MemoryRecallDiagnostics,
+        MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult, MemoryRecallScoreBreakdown,
+        MemoryRecord, ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope,
+        ProfileFactState, SessionId, SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId,
+        SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness, SkillVersionId,
+        SkillVersionRolloutState,
     };
     use zen_agent_ports::{
-        AcceptedMemoryImportance, MemoryDepositionStorePort, MemoryEvidenceStorePort,
-        MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
+        AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStorePort,
+        MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
     };
 
     use super::{PromptContextService, PromptContextServiceDeps};
@@ -1001,6 +1002,32 @@ mod tests {
             _memory_ids: &[MemoryId],
         ) -> Result<Vec<AcceptedMemoryImportance>> {
             Ok(self.annotations.clone())
+        }
+
+        async fn persist_memory_importance_record(
+            &self,
+            record: MemoryImportanceRecord,
+        ) -> Result<MemoryImportanceRecord> {
+            Ok(record)
+        }
+
+        async fn review_memory_importance_tag(
+            &self,
+            _workspace_id: &str,
+            _memory_id: &MemoryId,
+            _review_state: MemoryImportanceReviewState,
+            _operator_note: Option<String>,
+            _now: OffsetDateTime,
+        ) -> Result<Option<MemoryImportanceRecord>> {
+            Ok(None)
+        }
+
+        async fn list_committed_memory_importance_tags(
+            &self,
+            _workspace_id: &str,
+            _memory_ids: &[MemoryId],
+        ) -> Result<Vec<CommittedMemoryImportance>> {
+            Ok(Vec::new())
         }
 
         async fn list_accepted_workspace_tool_rule_memory_ids(

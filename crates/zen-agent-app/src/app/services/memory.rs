@@ -919,7 +919,7 @@ impl MemoryRecallToolRuntime for MemoryService {
             .list_accepted_memory_importance(&input.workspace_id, &memory_ids)
             .await
             .unwrap_or_default();
-        let outcome = apply_importance_rerank(outcome, &annotations, caller_limit);
+        let outcome = apply_importance_rerank(outcome, &[], &annotations, caller_limit);
         Ok(project_on_demand_recall_results(
             outcome,
             caller_limit,

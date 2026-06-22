@@ -3,27 +3,44 @@ use std::collections::HashMap;
 use zen_agent_domain::{
     MemoryRecallOutcome, MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryScope,
 };
-use zen_agent_ports::AcceptedMemoryImportance;
+use zen_agent_ports::{AcceptedMemoryImportance, CommittedMemoryImportance};
 
 pub(crate) const MAX_IMPORTANCE_RERANK_CANDIDATES: usize = 64;
 
 pub(crate) fn apply_importance_rerank(
     mut outcome: MemoryRecallOutcome,
-    annotations: &[AcceptedMemoryImportance],
+    committed_tags: &[CommittedMemoryImportance],
+    legacy_annotations: &[AcceptedMemoryImportance],
     limit: usize,
 ) -> MemoryRecallOutcome {
-    let mut by_memory_id = HashMap::new();
-    for annotation in annotations {
-        by_memory_id
+    let mut committed_by_memory_id = HashMap::new();
+    for tag in committed_tags {
+        committed_by_memory_id
+            .entry(tag.memory_id.clone())
+            .or_insert(tag.tag);
+    }
+
+    let mut legacy_by_memory_id = HashMap::new();
+    for annotation in legacy_annotations {
+        legacy_by_memory_id
             .entry(annotation.memory_id.clone())
             .or_insert(annotation.importance_signal);
     }
 
     for result in &mut outcome.results {
-        let Some(signal) = by_memory_id.get(&result.record.memory_id).copied() else {
+        let boost = if let Some(tag) = committed_by_memory_id
+            .get(&result.record.memory_id)
+            .copied()
+        {
+            tag.recall_boost()
+        } else if let Some(signal) = legacy_by_memory_id
+            .get(&result.record.memory_id)
+            .copied()
+        {
+            signal.recall_boost()
+        } else {
             continue;
         };
-        let boost = signal.recall_boost();
         match result.score_breakdown.as_mut() {
             Some(breakdown) => {
                 if breakdown.importance_boost == 0 {
@@ -80,11 +97,11 @@ mod tests {
     use time::OffsetDateTime;
     use uuid::Uuid;
     use zen_agent_domain::{
-        MemoryId, MemoryImportanceSignal, MemoryRecallAdapterPath, MemoryRecallDiagnostics,
-        MemoryRecallOutcome, MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown,
-        MemoryRecord, MemoryScope,
+        MemoryId, MemoryImportanceSignal, MemoryImportanceSource, MemoryImportanceTag,
+        MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallReason,
+        MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecord, MemoryScope,
     };
-    use zen_agent_ports::AcceptedMemoryImportance;
+    use zen_agent_ports::{AcceptedMemoryImportance, CommittedMemoryImportance};
 
     use super::{apply_importance_rerank, MAX_IMPORTANCE_RERANK_CANDIDATES};
 
@@ -109,6 +126,7 @@ mod tests {
 
         let boosted = apply_importance_rerank(
             outcome,
+            &[],
             &[
                 AcceptedMemoryImportance {
                     memory_id: low.record.memory_id.clone(),
@@ -153,6 +171,7 @@ mod tests {
 
         let boosted = apply_importance_rerank(
             outcome,
+            &[],
             &[
                 AcceptedMemoryImportance {
                     memory_id: first.record.memory_id.clone(),
@@ -179,6 +198,70 @@ mod tests {
         );
         assert_eq!(boosted.results[1].record.memory_id, second.record.memory_id);
         assert_eq!(MAX_IMPORTANCE_RERANK_CANDIDATES, 64);
+    }
+
+    #[test]
+    fn committed_tag_takes_precedence_over_legacy_signal_boost() {
+        let memory = recall_result(
+            MemoryScope::Workspace,
+            "00000000-0000-0000-0000-000000000001",
+            10,
+            4,
+            6,
+        );
+        let outcome = recall_outcome(vec![memory.clone()], 1);
+
+        let boosted = apply_importance_rerank(
+            outcome,
+            &[CommittedMemoryImportance {
+                memory_id: memory.record.memory_id.clone(),
+                scope: MemoryScope::Workspace,
+                tag: MemoryImportanceTag::Low,
+                source: MemoryImportanceSource::HeuristicExtract,
+            }],
+            &[AcceptedMemoryImportance {
+                memory_id: memory.record.memory_id.clone(),
+                scope: MemoryScope::Workspace,
+                importance_signal: MemoryImportanceSignal::ExplicitUserEdict,
+            }],
+            1,
+        );
+
+        let breakdown = boosted.results[0].score_breakdown.as_ref().unwrap();
+        assert_eq!(breakdown.importance_boost, 4);
+        assert_eq!(boosted.results[0].score, 14);
+    }
+
+    #[test]
+    fn legacy_signal_only_still_matches_v0_8_4_boost() {
+        let memory = recall_result(
+            MemoryScope::Workspace,
+            "00000000-0000-0000-0000-000000000001",
+            10,
+            4,
+            6,
+        );
+        let outcome = recall_outcome(vec![memory.clone()], 1);
+
+        let boosted = apply_importance_rerank(
+            outcome,
+            &[],
+            &[AcceptedMemoryImportance {
+                memory_id: memory.record.memory_id.clone(),
+                scope: MemoryScope::Workspace,
+                importance_signal: MemoryImportanceSignal::ExplicitUserEdict,
+            }],
+            1,
+        );
+
+        assert_eq!(
+            boosted.results[0]
+                .score_breakdown
+                .as_ref()
+                .unwrap()
+                .importance_boost,
+            8
+        );
     }
 
     fn recall_outcome(
