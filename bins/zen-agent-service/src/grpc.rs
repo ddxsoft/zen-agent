@@ -22,7 +22,7 @@ use zen_agent_adapters::{
     FeishuOutboundTransport, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
     LocalCredentialPool, LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle,
     LocalRuntimeResolver, McpClientRouter, McpHttpClient, McpHttpServerConfig, McpRoute,
-    McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
+    McpServerConfig, McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
     OpenAiCompatibleChatModel, ScriptedFeishuHttpClient, SqliteRuntimeStateStore,
     StaticCompatibilityCatalog, StaticFeishuOutboundSecretResolver, StubChatModel,
 };
@@ -450,8 +450,15 @@ impl ControlPlaneGrpc {
                     args: mcp.args.clone(),
                     working_dir: mcp.working_dir.clone(),
                     env_keys: mcp.env_keys.clone(),
-                    credential_ref: mcp.credential_ref.clone(),
-                    header_ref_names: mcp.header_ref_names.clone(),
+                    credential_ref: mcp
+                        .header_bindings
+                        .first()
+                        .map(|binding| binding.credential_ref.clone()),
+                    header_ref_names: mcp
+                        .header_bindings
+                        .iter()
+                        .map(|binding| binding.name.clone())
+                        .collect(),
                     timeout_secs: mcp.timeout_secs,
                     connect_timeout_secs: mcp.connect_timeout_secs,
                     request_timeout_secs: mcp.request_timeout_secs,
@@ -474,6 +481,7 @@ impl ControlPlaneGrpc {
                 })
                 .collect(),
         };
+        let credential_pool = Arc::new(credential_pool_from_config(config, &mcp_report.configs)?);
         let stdio_client = Arc::new(McpStdioClient::new(
             mcp_report
                 .configs
@@ -502,13 +510,13 @@ impl ControlPlaneGrpc {
                 .map(|mcp| McpHttpServerConfig {
                     server_id: mcp.server_id.clone(),
                     endpoint_url: mcp.endpoint_url.clone().expect("validated http endpoint"),
-                    credential_ref: mcp.credential_ref.clone(),
-                    header_ref_names: mcp.header_ref_names.clone(),
+                    header_bindings: mcp.header_bindings.clone(),
                     connect_timeout_secs: mcp.connect_timeout_secs,
                     request_timeout_secs: mcp.request_timeout_secs,
                     max_response_bytes: mcp.max_response_bytes,
                 })
                 .collect(),
+            credential_pool.clone(),
         )?);
         let sse_client = Arc::new(McpSseClient::new(
             mcp_report
@@ -518,8 +526,8 @@ impl ControlPlaneGrpc {
                 .map(|mcp| McpSseServerConfig {
                     server_id: mcp.server_id.clone(),
                     endpoint_url: mcp.endpoint_url.clone().expect("validated sse endpoint"),
-                    credential_ref: mcp.credential_ref.clone(),
-                    header_ref_names: mcp.header_ref_names.clone(),
+                    credential_ref: None,
+                    header_ref_names: Vec::new(),
                     connect_timeout_secs: mcp.connect_timeout_secs,
                     request_timeout_secs: mcp.request_timeout_secs,
                     max_response_bytes: mcp.max_response_bytes,
@@ -548,7 +556,7 @@ impl ControlPlaneGrpc {
             .with_database_url(&config.database_url)
             .with_workspace_root(config.workspace_root.clone())
             .with_memory_deposition_policy(config.memory_deposition_policy.clone())
-            .with_credential_pool(Arc::new(credential_pool_from_config(config)?))
+            .with_credential_pool(credential_pool)
             .with_mcp_client(mcp_client)
             .with_mcp_operator_store(Arc::new(provider_profiles.clone()))
             .with_mcp_operator_config_catalog(mcp_operator_config_catalog)
@@ -7405,7 +7413,10 @@ pub fn map_local_ecosystem_snapshot_for_test(
     map_local_ecosystem_snapshot(snapshot)
 }
 
-fn credential_pool_from_config(config: &ResolvedServiceConfig) -> Result<LocalCredentialPool> {
+fn credential_pool_from_config(
+    config: &ResolvedServiceConfig,
+    mcp_configs: &[McpServerConfig],
+) -> Result<LocalCredentialPool> {
     let mut definitions = Vec::new();
     if let ResolvedChatModelConfig::OpenAiCompatible { api_key_env, .. } = &config.chat_model {
         definitions.push(CredentialDefinition::env(
@@ -7413,6 +7424,31 @@ fn credential_pool_from_config(config: &ResolvedServiceConfig) -> Result<LocalCr
             CredentialScope::Provider,
             CredentialKind::ApiKey,
             api_key_env.clone(),
+        ));
+    }
+    let mut mcp_env_keys = BTreeMap::new();
+    for mcp in mcp_configs {
+        for definition in &mcp.credential_definitions {
+            match mcp_env_keys.insert(
+                definition.credential_ref.clone(),
+                definition.env_key.clone(),
+            ) {
+                Some(existing) if existing != definition.env_key => {
+                    anyhow::bail!(
+                        "MCP credential reference {} has conflicting env_key definitions",
+                        definition.credential_ref
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+    for (credential_ref, env_key) in mcp_env_keys {
+        definitions.push(CredentialDefinition::env(
+            CredentialReference::new(credential_ref)?,
+            CredentialScope::Mcp,
+            CredentialKind::ApiKey,
+            env_key,
         ));
     }
     Ok(LocalCredentialPool::new(definitions))

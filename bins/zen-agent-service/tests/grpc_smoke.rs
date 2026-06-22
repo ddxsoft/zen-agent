@@ -328,6 +328,13 @@ async fn grpc_mcp_operator_lists_http_config_without_eager_connection() -> Resul
     assert_eq!(docs.network_egress_posture, "allowed");
     assert_eq!(docs.tls_policy, "required");
     assert_eq!(docs.runtime_state, "enabled");
+    assert_eq!(
+        docs.credential_refs,
+        vec![
+            "credential.mcp.docs".to_owned(),
+            "header:Authorization".to_owned(),
+        ]
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -5206,8 +5213,6 @@ display_name = "Docs HTTP"
 enabled = true
 transport = "http"
 endpoint_url = "https://mcp.example.test/rpc"
-credential_ref = "credential.mcp.docs"
-header_ref_names = ["Authorization"]
 timeout_secs = 8
 connect_timeout_secs = 2
 request_timeout_secs = 2
@@ -5216,6 +5221,13 @@ startup_policy = "manual"
 allowed_tool_name_prefixes = ["mcp.docs_http."]
 allowed_resource_uri_prefixes = ["https://mcp.example.test/resources/"]
 read_only = true
+[[credentials]]
+credential_ref = "credential.mcp.docs"
+env_key = "ZEN_AGENT_MCP_DOCS_TOKEN"
+[[header_bindings]]
+name = "Authorization"
+credential_ref = "credential.mcp.docs"
+value_format = "bearer"
 "#,
     )?;
     spawn_service_with_resolved_config(config).await

@@ -22,6 +22,7 @@ pub struct McpServerConfig {
     pub working_dir: Option<String>,
     pub env_keys: Vec<String>,
     pub header_bindings: Vec<McpHeaderBinding>,
+    pub credential_definitions: Vec<McpCredentialDefinition>,
     pub timeout_secs: u64,
     pub connect_timeout_secs: u64,
     pub request_timeout_secs: u64,
@@ -38,6 +39,12 @@ pub struct McpHeaderBinding {
     pub name: String,
     pub credential_ref: String,
     pub value_format: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpCredentialDefinition {
+    pub credential_ref: String,
+    pub env_key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +76,7 @@ struct RawMcpServerConfig {
     working_dir: Option<String>,
     env_keys: Option<Vec<String>>,
     header_bindings: Option<Vec<RawMcpHeaderBinding>>,
+    credentials: Option<Vec<RawMcpCredentialDefinition>>,
     timeout_secs: Option<u64>,
     connect_timeout_secs: Option<u64>,
     request_timeout_secs: Option<u64>,
@@ -86,6 +94,13 @@ struct RawMcpHeaderBinding {
     name: String,
     credential_ref: String,
     value_format: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMcpCredentialDefinition {
+    credential_ref: String,
+    env_key: String,
 }
 
 pub fn load_mcp_server_configs_from_dir(path: &Path) -> Result<McpConfigLoadReport> {
@@ -211,7 +226,20 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
             }
         }
     }
+    let credential_definitions =
+        validate_credential_definitions(raw.credentials.unwrap_or_default())?;
     let header_bindings = validate_header_bindings(raw.header_bindings.unwrap_or_default())?;
+    for binding in &header_bindings {
+        if !credential_definitions
+            .iter()
+            .any(|definition| definition.credential_ref == binding.credential_ref)
+        {
+            return Err(anyhow!(
+                "mcp header binding credential_ref is not registered: {}",
+                binding.credential_ref
+            ));
+        }
+    }
 
     Ok(McpServerConfig {
         server_id: raw.server_id,
@@ -226,6 +254,7 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         working_dir: raw.working_dir,
         env_keys: raw.env_keys.unwrap_or_default(),
         header_bindings,
+        credential_definitions,
         timeout_secs,
         connect_timeout_secs,
         request_timeout_secs,
@@ -236,6 +265,38 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         allowed_resource_uri_prefixes: raw.allowed_resource_uri_prefixes.unwrap_or_default(),
         read_only: raw.read_only.unwrap_or(false),
     })
+}
+
+fn validate_credential_definitions(
+    raw_definitions: Vec<RawMcpCredentialDefinition>,
+) -> Result<Vec<McpCredentialDefinition>> {
+    let mut refs = BTreeSet::new();
+    raw_definitions
+        .into_iter()
+        .map(|definition| {
+            let credential_ref = definition.credential_ref.trim();
+            if credential_ref.is_empty() || looks_secret_like(credential_ref) {
+                return Err(anyhow!("mcp credential refs must be names only"));
+            }
+            zen_agent_domain::CredentialReference::new(credential_ref.to_owned())?;
+            if !refs.insert(credential_ref.to_owned()) {
+                return Err(anyhow!("mcp credential definitions must be unique"));
+            }
+            let env_key = definition.env_key.trim();
+            if env_key.is_empty()
+                || !env_key
+                    .chars()
+                    .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+                || looks_secret_like(env_key)
+            {
+                return Err(anyhow!("mcp credential env_key is invalid"));
+            }
+            Ok(McpCredentialDefinition {
+                credential_ref: credential_ref.to_owned(),
+                env_key: env_key.to_owned(),
+            })
+        })
+        .collect()
 }
 
 fn validate_header_bindings(raw_bindings: Vec<RawMcpHeaderBinding>) -> Result<Vec<McpHeaderBinding>> {

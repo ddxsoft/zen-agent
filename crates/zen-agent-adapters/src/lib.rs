@@ -47,8 +47,8 @@ pub use mcp_catalog::{
 };
 pub use mcp_client_router::{McpClientRouter, McpRoute};
 pub use mcp_config::{
-    load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport, McpHeaderBinding,
-    McpServerConfig,
+    load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport,
+    McpCredentialDefinition, McpHeaderBinding, McpServerConfig,
 };
 pub use mcp_http::{McpHttpClient, McpHttpServerConfig};
 pub use mcp_protocol::{

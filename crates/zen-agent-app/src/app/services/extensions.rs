@@ -617,7 +617,11 @@ impl ExtensionService {
             config_digest: digest_mcp_config(config),
             startup_policy: config.startup_policy.clone(),
             read_only: config.read_only,
-            credential_refs: config.env_keys.clone(),
+            credential_refs: if config.transport == "stdio" {
+                config.env_keys.clone()
+            } else {
+                mcp_credential_refs(config)
+            },
             trust_state: config.trust_state.clone(),
             allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
             allowed_resource_uri_prefixes: config.allowed_resource_uri_prefixes.clone(),

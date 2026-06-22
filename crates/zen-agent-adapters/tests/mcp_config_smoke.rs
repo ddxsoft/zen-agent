@@ -155,6 +155,9 @@ startup_policy = "manual"
 allowed_tool_name_prefixes = ["search_"]
 allowed_resource_uri_prefixes = ["https://mcp.example.test/resources/"]
 read_only = true
+[[credentials]]
+credential_ref = "credential.mcp.docs"
+env_key = "ZEN_AGENT_MCP_DOCS_TOKEN"
 [[header_bindings]]
 name = "Authorization"
 credential_ref = "credential.mcp.docs"
@@ -177,7 +180,38 @@ value_format = "bearer"
     assert_eq!(config.header_bindings[0].name, "Authorization");
     assert_eq!(config.header_bindings[0].credential_ref, "credential.mcp.docs");
     assert_eq!(config.header_bindings[0].value_format, "bearer");
+    assert_eq!(config.credential_definitions.len(), 1);
+    assert_eq!(
+        config.credential_definitions[0].env_key,
+        "ZEN_AGENT_MCP_DOCS_TOKEN"
+    );
     assert!(!format!("{config:?}").contains("sk-live-secret"));
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_rejects_invalid_credential_definitions() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    for (file_name, definition) in [
+        ("missing-env.toml", "credential_ref = \"credential.mcp.docs\""),
+        ("secret-ref.toml", "credential_ref = \"sk-live-secret\"\nenv_key = \"ZEN_AGENT_MCP_DOCS_TOKEN\""),
+        ("duplicate.toml", "credential_ref = \"credential.mcp.docs\"\nenv_key = \"ZEN_AGENT_MCP_DOCS_TOKEN\"\n[[credentials]]\ncredential_ref = \"credential.mcp.docs\"\nenv_key = \"ZEN_AGENT_MCP_OTHER_TOKEN\""),
+    ] {
+        fs::write(
+            mcp_dir.join(file_name),
+            format!(
+                "server_id = \"{}\"\ntransport = \"http\"\nendpoint_url = \"https://mcp.example.test/rpc\"\nread_only = true\n[[credentials]]\n{definition}\n",
+                file_name.trim_end_matches(".toml")
+            ),
+        )?;
+    }
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert!(report.configs.is_empty());
+    assert_eq!(report.errors.len(), 3);
     Ok(())
 }
 
@@ -202,6 +236,9 @@ startup_policy = "manual"
 allowed_tool_name_prefixes = ["search_"]
 allowed_resource_uri_prefixes = ["https://mcp.example.test/resources/"]
 read_only = true
+[[credentials]]
+credential_ref = "credential.mcp.docs"
+env_key = "ZEN_AGENT_MCP_DOCS_TOKEN"
 [[header_bindings]]
 name = "X-API-Key"
 credential_ref = "credential.mcp.docs"
