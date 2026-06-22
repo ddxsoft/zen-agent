@@ -489,6 +489,7 @@ impl ControlPlaneGrpc {
                         runtime_kind: None,
                         script_entrypoint: None,
                         runtime_resolution: None,
+                        env_keys: mcp.env_keys.clone(),
                     })
                 })
                 .collect(),

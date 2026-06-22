@@ -12,6 +12,7 @@ mod mcp_http;
 mod mcp_protocol;
 mod mcp_sse;
 mod mcp_stdio;
+mod mcp_stdio_session;
 mod policy;
 mod tools;
 
@@ -49,8 +50,9 @@ pub use mcp_config::{
 };
 pub use mcp_http::{McpHttpClient, McpHttpServerConfig};
 pub use mcp_protocol::{
-    build_mcp_json_rpc_request as build_mcp_json_rpc_request_for_test, decode_mcp_json_rpc_frame,
-    encode_mcp_json_rpc_frame, extract_mcp_json_rpc_result as extract_mcp_json_rpc_result_for_test,
+    build_mcp_json_rpc_request as build_mcp_json_rpc_request_for_test,
+    decode_mcp_stdio_message, encode_mcp_stdio_message,
+    extract_mcp_json_rpc_result as extract_mcp_json_rpc_result_for_test,
     map_mcp_resource_read_result as map_mcp_resource_read_result_for_test,
     map_mcp_resources_list_result as map_mcp_resources_list_result_for_test,
     map_mcp_tool_call_result as map_mcp_tool_call_result_for_test,

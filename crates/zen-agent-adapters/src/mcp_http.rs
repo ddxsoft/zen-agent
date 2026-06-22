@@ -102,7 +102,7 @@ impl McpHttpClient {
         let response = self
             .client
             .post(&config.endpoint_url)
-            .json(&build_mcp_json_rpc_request(method, params))
+            .json(&build_mcp_json_rpc_request(1, method, params))
             .send()
             .await?;
         let status = response.status();

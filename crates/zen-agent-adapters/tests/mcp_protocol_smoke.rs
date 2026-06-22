@@ -8,9 +8,15 @@ use zen_agent_ports::{McpInvokeToolRequest, McpReadResourceRequest};
 
 #[test]
 fn mcp_protocol_builds_json_rpc_requests_and_extracts_results() -> Result<()> {
-    let request =
-        build_mcp_json_rpc_request_for_test("tools/list", serde_json::json!({ "cursor": null }));
+    let request = build_mcp_json_rpc_request_for_test(
+        1,
+        "tools/list",
+        serde_json::json!({ "cursor": null }),
+    );
+    let second = build_mcp_json_rpc_request_for_test(2, "resources/list", serde_json::json!({}));
     assert_eq!(request["jsonrpc"], "2.0");
+    assert_eq!(request["id"], 1);
+    assert_eq!(second["id"], 2);
     assert_eq!(request["method"], "tools/list");
 
     let result = extract_mcp_json_rpc_result_for_test(serde_json::json!({

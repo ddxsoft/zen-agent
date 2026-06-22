@@ -6,42 +6,45 @@ use zen_agent_ports::{
 
 pub const MAX_MCP_FRAME_BYTES: usize = 128 * 1024;
 
-pub fn encode_mcp_json_rpc_frame(value: &serde_json::Value) -> Result<Vec<u8>> {
+pub fn encode_mcp_stdio_message(value: &serde_json::Value) -> Result<Vec<u8>> {
     let body = serde_json::to_vec(value)?;
     if body.len() > MAX_MCP_FRAME_BYTES {
-        return Err(anyhow!("MCP frame exceeds {} bytes", MAX_MCP_FRAME_BYTES));
+        return Err(anyhow!("MCP message exceeds {} bytes", MAX_MCP_FRAME_BYTES));
     }
-    let mut frame = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
-    frame.extend(body);
-    Ok(frame)
+    let mut message = body;
+    message.push(b'\n');
+    if message.len() > MAX_MCP_FRAME_BYTES {
+        return Err(anyhow!("MCP message exceeds {} bytes", MAX_MCP_FRAME_BYTES));
+    }
+    Ok(message)
 }
 
-pub fn decode_mcp_json_rpc_frame(frame: &[u8]) -> Result<serde_json::Value> {
-    let split = frame
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .ok_or_else(|| anyhow!("missing MCP frame header terminator"))?;
-    let header = std::str::from_utf8(&frame[..split])?;
-    let content_length = header
-        .lines()
-        .find_map(|line| line.strip_prefix("Content-Length: "))
-        .ok_or_else(|| anyhow!("missing MCP Content-Length header"))?
-        .parse::<usize>()?;
-    if content_length > MAX_MCP_FRAME_BYTES {
-        return Err(anyhow!("MCP frame exceeds {} bytes", MAX_MCP_FRAME_BYTES));
+pub fn decode_mcp_stdio_message(message: &[u8]) -> Result<serde_json::Value> {
+    if message.len() > MAX_MCP_FRAME_BYTES {
+        return Err(anyhow!("MCP message exceeds {} bytes", MAX_MCP_FRAME_BYTES));
     }
-    let body_start = split + 4;
-    let body_end = body_start + content_length;
-    if frame.len() < body_end {
-        return Err(anyhow!("incomplete MCP frame body"));
+    if !message.ends_with(b"\n") || message[..message.len().saturating_sub(1)].contains(&b'\n') {
+        return Err(anyhow!("MCP stdio message must contain exactly one trailing newline"));
     }
-    Ok(serde_json::from_slice(&frame[body_start..body_end])?)
+    Ok(serde_json::from_slice(&message[..message.len() - 1])?)
 }
 
-pub fn build_mcp_json_rpc_request(method: &str, params: serde_json::Value) -> serde_json::Value {
+pub fn build_mcp_json_rpc_request(
+    id: u64,
+    method: &str,
+    params: serde_json::Value,
+) -> serde_json::Value {
     serde_json::json!({
         "jsonrpc": "2.0",
-        "id": 1,
+        "id": id,
+        "method": method,
+        "params": params
+    })
+}
+
+pub fn build_mcp_json_rpc_notification(method: &str, params: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "jsonrpc": "2.0",
         "method": method,
         "params": params
     })

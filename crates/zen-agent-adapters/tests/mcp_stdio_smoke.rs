@@ -23,6 +23,7 @@ async fn mcp_stdio_client_reports_not_started_before_initialize() -> Result<()> 
         runtime_kind: None,
         script_entrypoint: None,
         runtime_resolution: None,
+        env_keys: Vec::new(),
     }]);
 
     let status = client.connection_status("docs").await?;
@@ -48,28 +49,30 @@ async fn mcp_stdio_client_blocks_unknown_server() -> Result<()> {
 }
 
 #[test]
-fn mcp_stdio_frames_json_rpc_messages_with_content_length() -> Result<()> {
-    let frame = zen_agent_adapters::encode_mcp_json_rpc_frame(
+fn mcp_stdio_messages_are_newline_delimited_json_rpc() -> Result<()> {
+    let message = zen_agent_adapters::encode_mcp_stdio_message(
         &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize"}),
     )?;
 
-    assert!(frame.starts_with(b"Content-Length: "));
-    assert!(frame.windows(4).any(|window| window == b"\r\n\r\n"));
+    assert_eq!(message.last(), Some(&b'\n'));
+    assert!(!message
+        .windows(b"Content-Length".len())
+        .any(|window| window == b"Content-Length"));
 
-    let decoded = zen_agent_adapters::decode_mcp_json_rpc_frame(&frame)?;
+    let decoded = zen_agent_adapters::decode_mcp_stdio_message(&message)?;
     assert_eq!(decoded["method"], "initialize");
     Ok(())
 }
 
 #[test]
-fn mcp_stdio_rejects_oversized_frames() {
+fn mcp_stdio_rejects_oversized_messages() {
     let body = "x".repeat(128 * 1024 + 1);
-    let frame = format!("Content-Length: {}\r\n\r\n{}", body.len(), body).into_bytes();
+    let message = format!("{{\"text\":\"{body}\"}}\n").into_bytes();
 
-    let error = zen_agent_adapters::decode_mcp_json_rpc_frame(&frame)
-        .expect_err("oversized MCP frame should fail");
+    let error = zen_agent_adapters::decode_mcp_stdio_message(&message)
+        .expect_err("oversized MCP message should fail");
 
-    assert!(error.to_string().contains("MCP frame exceeds"));
+    assert!(error.to_string().contains("MCP message exceeds"));
 }
 
 #[tokio::test]
@@ -202,6 +205,7 @@ async fn mcp_stdio_initialize_reports_bounded_startup_failure() -> Result<()> {
         runtime_kind: None,
         script_entrypoint: None,
         runtime_resolution: None,
+        env_keys: Vec::new(),
     }]);
 
     let error = client
@@ -220,6 +224,80 @@ async fn mcp_stdio_initialize_reports_bounded_startup_failure() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn mcp_stdio_real_session_lists_reads_and_invokes() -> Result<()> {
+    let client = McpStdioClient::new(vec![McpStdioServerConfig {
+        server_id: "fixture".to_owned(),
+        command: env!("CARGO_BIN_EXE_mcp_stdio_fixture").to_owned(),
+        args: Vec::new(),
+        working_dir: None,
+        timeout_secs: 5,
+        runtime_kind: None,
+        script_entrypoint: None,
+        runtime_resolution: None,
+        env_keys: Vec::new(),
+    }]);
+    assert_eq!(client.initialize(McpInitializeRequest { server_id: "fixture".to_owned() }).await?.state, "ready");
+    assert_eq!(client.list_tools(McpListToolsRequest { server_id: "fixture".to_owned() }).await?[0].name, "search_docs");
+    assert_eq!(client.list_resources(McpListResourcesRequest { server_id: "fixture".to_owned() }).await?[0].uri, "fixture://readme");
+    assert!(client.read_resource(McpReadResourceRequest { server_id: "fixture".to_owned(), resource_uri: "fixture://readme".to_owned(), max_result_bytes: 1024 }).await?.content_json.contains("fixture readme"));
+    assert!(client.invoke_tool(McpInvokeToolRequest { server_id: "fixture".to_owned(), raw_tool_name: "search_docs".to_owned(), input_json: "{}".to_owned(), max_result_bytes: 1024 }).await?.output_json.contains("fixture result"));
+    client.close("fixture").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_stdio_missing_declared_env_is_redacted_and_degraded() -> Result<()> {
+    let client = McpStdioClient::new(vec![McpStdioServerConfig {
+        server_id: "missing_env".to_owned(), command: env!("CARGO_BIN_EXE_mcp_stdio_fixture").to_owned(), args: Vec::new(), working_dir: None, timeout_secs: 1,
+        runtime_kind: None, script_entrypoint: None, runtime_resolution: None, env_keys: vec!["ZEN_AGENT_M1_MISSING_SECRET".to_owned()],
+    }]);
+    let error = client.initialize(McpInitializeRequest { server_id: "missing_env".to_owned() }).await.expect_err("must fail before spawn");
+    assert!(error.to_string().contains("mcp.operator.credential.missing"));
+    assert_eq!(client.connection_status("missing_env").await?.state, "degraded");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_stdio_invalid_response_is_protocol_error() -> Result<()> {
+    let client = McpStdioClient::new(vec![McpStdioServerConfig {
+        server_id: "invalid".to_owned(), command: env!("CARGO_BIN_EXE_mcp_stdio_fixture").to_owned(), args: vec!["--invalid-response".to_owned()], working_dir: None, timeout_secs: 1,
+        runtime_kind: None, script_entrypoint: None, runtime_resolution: None, env_keys: Vec::new(),
+    }]);
+    client.initialize(McpInitializeRequest { server_id: "invalid".to_owned() }).await?;
+    let error = client.list_tools(McpListToolsRequest { server_id: "invalid".to_owned() }).await.expect_err("invalid JSON must fail");
+    assert!(error.to_string().contains("expected") || error.to_string().contains("line"));
+    assert_eq!(client.connection_status("invalid").await?.state, "degraded");
+    assert!(client.list_tools(McpListToolsRequest { server_id: "invalid".to_owned() }).await.is_err());
+    client.close("invalid").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_stdio_timeout_discards_session() -> Result<()> {
+    let client = McpStdioClient::new(vec![McpStdioServerConfig {
+        server_id: "slow".to_owned(), command: env!("CARGO_BIN_EXE_mcp_stdio_fixture").to_owned(), args: vec!["--delay".to_owned()], working_dir: None, timeout_secs: 1,
+        runtime_kind: None, script_entrypoint: None, runtime_resolution: None, env_keys: Vec::new(),
+    }]);
+    client.initialize(McpInitializeRequest { server_id: "slow".to_owned() }).await?;
+    assert!(client.list_tools(McpListToolsRequest { server_id: "slow".to_owned() }).await.expect_err("must time out").to_string().contains("timeout"));
+    assert_eq!(client.connection_status("slow").await?.state, "degraded");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_stdio_injects_declared_env_keys() -> Result<()> {
+    unsafe { std::env::set_var("MCP_FIXTURE_TOKEN", "fixture-secret") };
+    let client = McpStdioClient::new(vec![McpStdioServerConfig {
+        server_id: "env".to_owned(), command: env!("CARGO_BIN_EXE_mcp_stdio_fixture").to_owned(), args: vec!["--require-token".to_owned()], working_dir: None, timeout_secs: 1,
+        runtime_kind: None, script_entrypoint: None, runtime_resolution: None, env_keys: vec!["MCP_FIXTURE_TOKEN".to_owned()],
+    }]);
+    assert_eq!(client.initialize(McpInitializeRequest { server_id: "env".to_owned() }).await?.state, "ready");
+    unsafe { std::env::remove_var("MCP_FIXTURE_TOKEN") };
+    client.close("env").await?;
+    Ok(())
+}
+
 #[test]
 fn runtime_declared_stdio_builds_interpreter_args_with_script_entrypoint() -> Result<()> {
     let workspace = unique_workspace("mcp-runtime-stdio")?;
@@ -235,6 +313,7 @@ fn runtime_declared_stdio_builds_interpreter_args_with_script_entrypoint() -> Re
         runtime_kind: Some(ManagedRuntimeKind::Node),
         script_entrypoint: Some("servers/docs.js".to_owned()),
         runtime_resolution: Some(ready_runtime_evidence()),
+        env_keys: Vec::new(),
     };
 
     let args = mcp_stdio_command_args_for_test(&config)?;
