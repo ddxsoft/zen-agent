@@ -267,6 +267,22 @@ impl MemoryDepositionStorePort for InMemoryDepositionStore {
             .collect())
     }
 
+    async fn list_latest_memory_importance_records(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryImportanceRecord>> {
+        Ok(self
+            .importance_records
+            .lock()
+            .await
+            .iter()
+            .filter(|record| record.workspace_id == workspace_id)
+            .take(limit as usize)
+            .cloned()
+            .collect())
+    }
+
     async fn list_accepted_workspace_tool_rule_memory_ids(
         &self,
         workspace_id: &str,

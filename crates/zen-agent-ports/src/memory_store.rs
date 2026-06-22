@@ -126,6 +126,12 @@ pub trait MemoryDepositionStorePort: Send + Sync {
         memory_ids: &[MemoryId],
     ) -> Result<Vec<CommittedMemoryImportance>>;
 
+    async fn list_latest_memory_importance_records(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryImportanceRecord>>;
+
     async fn list_accepted_workspace_tool_rule_memory_ids(
         &self,
         workspace_id: &str,

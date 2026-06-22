@@ -386,6 +386,52 @@ async fn deposition_low_confidence_and_pending_learning_intent_are_skipped() -> 
 }
 
 #[tokio::test]
+async fn importance_proposal_skips_duplicate_pending_learning_intent() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id,
+            "remember that I prefer concise implementation plans".to_owned(),
+        )
+        .await?;
+    let memory = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "implementation plans".to_owned(),
+            "Prefer concise implementation plans.".to_owned(),
+        )
+        .await?;
+
+    let skipped = service
+        .memory()
+        .propose_memory_importance_tag_for_test(
+            started.workspace_id.clone(),
+            memory.memory_id,
+            MemoryImportanceSignal::ExplicitUserEdict,
+        )
+        .await?;
+
+    assert!(skipped.is_none());
+    assert!(service
+        .memory()
+        .list_latest_memory_importance_for_test(&started.workspace_id, 10)
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn submit_prompt_injects_user_workspace_and_session_memory_into_system_context() -> Result<()>
 {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()

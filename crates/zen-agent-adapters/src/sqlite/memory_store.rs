@@ -1092,6 +1092,36 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
             .collect()
     }
 
+    async fn list_latest_memory_importance_records(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryImportanceRecord>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT workspace_id,
+                   memory_id,
+                   tag,
+                   signal,
+                   source,
+                   review_state,
+                   operator_note,
+                   created_at,
+                   updated_at
+            FROM memory_importance_records
+            WHERE workspace_id = ?1
+            ORDER BY updated_at DESC, memory_id DESC
+            LIMIT ?2
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(map_memory_importance_record_row).collect()
+    }
+
     async fn list_accepted_workspace_tool_rule_memory_ids(
         &self,
         workspace_id: &str,

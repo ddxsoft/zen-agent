@@ -26,6 +26,12 @@ pub struct MemoryDepositionDiagnosticsSnapshot {
     pub accepted_write_count: u32,
     pub accepted_write_sanitization_posture: String,
     pub confidence_vs_recall_score_note: String,
+    pub importance_proposed_count: u32,
+    pub importance_committed_count: u32,
+    pub importance_rejected_count: u32,
+    pub latest_importance_tag: Option<String>,
+    pub latest_importance_review_state: Option<String>,
+    pub latest_importance_source: Option<String>,
     pub diagnostics_degraded_reason: Option<String>,
 }
 

@@ -23,9 +23,10 @@ use zen_agent_domain::{
     LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerReason,
     LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionPolicy,
     ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryArchivistMode,
-    MemoryArchivistTrigger, MemoryDepositionKind, MemoryDepositionPolicy, ModelMessage,
-    RuntimeBootstrapEvidence, RuntimeResolutionEvidence, RuntimeResolutionSource,
-    RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode, SessionId,
+    MemoryArchivistTrigger, MemoryDepositionKind, MemoryDepositionPolicy, MemoryImportanceSignal,
+    MemoryImportanceTag, ModelMessage, RuntimeBootstrapEvidence, RuntimeResolutionEvidence,
+    RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode,
+    SessionId,
     SessionLifecycleState, SessionRecord, SourceDiagnosticsVisibility, SourceTransport,
     TaskGraphPropagationPolicy, TaskLifecycleState, ToolPermissionLevel, TrustApprovalRequirement,
 };
@@ -178,6 +179,115 @@ async fn memory_deposition_and_recall_tool_diagnostics_are_service_owned() -> Re
     assert!(!rendered.contains("Decision: use concise plans"));
     assert!(!rendered.contains("raw-diagnostic-secret"));
     assert!(!rendered.contains("provider response"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn importance_review_diagnostics_expose_counts_without_raw_content() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let proposed = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "importance proposed".to_owned(),
+            "raw-importance-secret proposed".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .propose_memory_importance_for_test(
+            started.workspace_id.clone(),
+            proposed.memory_id,
+            MemoryImportanceTag::Medium,
+            MemoryImportanceSignal::RepeatedToolFailure,
+        )
+        .await?;
+
+    let committed = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "importance committed".to_owned(),
+            "raw-importance-secret committed".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .propose_memory_importance_for_test(
+            started.workspace_id.clone(),
+            committed.memory_id.clone(),
+            MemoryImportanceTag::Low,
+            MemoryImportanceSignal::StableWorkspaceDecision,
+        )
+        .await?;
+    service
+        .memory()
+        .commit_memory_importance_for_test(
+            started.workspace_id.clone(),
+            committed.memory_id,
+            "operator accepted".to_owned(),
+        )
+        .await?;
+
+    let rejected = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "importance rejected".to_owned(),
+            "raw-importance-secret rejected".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .propose_memory_importance_for_test(
+            started.workspace_id.clone(),
+            rejected.memory_id.clone(),
+            MemoryImportanceTag::High,
+            MemoryImportanceSignal::ExplicitUserEdict,
+        )
+        .await?;
+    service
+        .memory()
+        .reject_memory_importance_for_test(
+            started.workspace_id.clone(),
+            rejected.memory_id,
+            "operator rejected".to_owned(),
+        )
+        .await?;
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 100)
+        .await?;
+    let deposition = diagnostics
+        .memory_deposition
+        .as_ref()
+        .expect("memory deposition diagnostics");
+
+    assert_eq!(deposition.importance_proposed_count, 1);
+    assert_eq!(deposition.importance_committed_count, 1);
+    assert_eq!(deposition.importance_rejected_count, 1);
+    assert_eq!(deposition.latest_importance_tag.as_deref(), Some("high"));
+    assert_eq!(
+        deposition.latest_importance_review_state.as_deref(),
+        Some("rejected")
+    );
+    assert_eq!(
+        deposition.latest_importance_source.as_deref(),
+        Some("heuristic_extract")
+    );
+
+    let rendered = format!("{diagnostics:?}");
+    assert!(!rendered.contains("raw-importance-secret"));
     Ok(())
 }
 

@@ -148,6 +148,17 @@ impl<'a> MemoryAppService<'a> {
             .await
     }
 
+    pub async fn propose_memory_importance_tag_for_test(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        signal: MemoryImportanceSignal,
+    ) -> Result<Option<MemoryImportanceRecord>> {
+        self.service
+            .propose_memory_importance_tag_for_test(workspace_id, memory_id, signal)
+            .await
+    }
+
     pub async fn commit_memory_importance_for_test(
         &self,
         workspace_id: String,
@@ -156,6 +167,17 @@ impl<'a> MemoryAppService<'a> {
     ) -> Result<MemoryImportanceRecord> {
         self.service
             .commit_memory_importance_for_test(workspace_id, memory_id, operator_note)
+            .await
+    }
+
+    pub async fn reject_memory_importance_for_test(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        operator_note: String,
+    ) -> Result<MemoryImportanceRecord> {
+        self.service
+            .reject_memory_importance_for_test(workspace_id, memory_id, operator_note)
             .await
     }
 
@@ -173,6 +195,16 @@ impl<'a> MemoryAppService<'a> {
     ) -> Result<Vec<MemoryDepositionCandidate>> {
         self.service
             .list_latest_memory_deposition_candidates_for_test(workspace_id, limit)
+            .await
+    }
+
+    pub async fn list_latest_memory_importance_for_test(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryImportanceRecord>> {
+        self.service
+            .list_latest_memory_importance_for_test(workspace_id, limit)
             .await
     }
 

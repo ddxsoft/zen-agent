@@ -159,6 +159,71 @@ impl MemoryService {
         memory_id: String,
         operator_note: String,
     ) -> Result<MemoryImportanceRecord> {
+        self.commit_memory_importance_tag(workspace_id, memory_id, operator_note)
+            .await
+    }
+
+    pub(crate) async fn propose_memory_importance_tag_for_test(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        signal: MemoryImportanceSignal,
+    ) -> Result<Option<MemoryImportanceRecord>> {
+        self.propose_memory_importance_tag(workspace_id, memory_id, signal)
+            .await
+    }
+
+    pub(crate) async fn propose_memory_importance_tag(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        signal: MemoryImportanceSignal,
+    ) -> Result<Option<MemoryImportanceRecord>> {
+        let memory_id = MemoryId(Uuid::parse_str(&memory_id)?);
+        let Some(memory) = self.deps.memories.get_memory(&memory_id).await? else {
+            return Err(anyhow!("memory not found"));
+        };
+        if memory
+            .workspace_id
+            .as_ref()
+            .is_some_and(|memory_workspace_id| memory_workspace_id != &workspace_id)
+        {
+            return Err(anyhow!("memory workspace mismatch"));
+        }
+        if self
+            .has_existing_importance_review_for_memory(&workspace_id, &memory_id)
+            .await?
+        {
+            return Ok(None);
+        }
+        if self
+            .has_pending_learning_intent_for_memory(&workspace_id, &memory)
+            .await?
+        {
+            return Ok(None);
+        }
+
+        let record = MemoryImportanceRecord::new_proposal(
+            workspace_id,
+            memory_id,
+            MemoryImportanceTag::from_signal(signal),
+            signal,
+            MemoryImportanceSource::HeuristicExtract,
+            OffsetDateTime::now_utc(),
+        )?;
+        self.deps
+            .deposition
+            .persist_memory_importance_record(record)
+            .await
+            .map(Some)
+    }
+
+    pub(crate) async fn commit_memory_importance_tag(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        operator_note: String,
+    ) -> Result<MemoryImportanceRecord> {
         let memory_id = MemoryId(Uuid::parse_str(&memory_id)?);
         self.deps
             .deposition
@@ -171,6 +236,63 @@ impl MemoryService {
             )
             .await?
             .ok_or_else(|| anyhow!("memory importance proposal not found"))
+    }
+
+    pub(crate) async fn reject_memory_importance_for_test(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        operator_note: String,
+    ) -> Result<MemoryImportanceRecord> {
+        self.reject_memory_importance_tag(workspace_id, memory_id, operator_note)
+            .await
+    }
+
+    pub(crate) async fn reject_memory_importance_tag(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        operator_note: String,
+    ) -> Result<MemoryImportanceRecord> {
+        let memory_id = MemoryId(Uuid::parse_str(&memory_id)?);
+        self.deps
+            .deposition
+            .review_memory_importance_tag(
+                &workspace_id,
+                &memory_id,
+                MemoryImportanceReviewState::Rejected,
+                Some(operator_note),
+                OffsetDateTime::now_utc(),
+            )
+            .await?
+            .ok_or_else(|| anyhow!("memory importance proposal not found"))
+    }
+
+    #[allow(dead_code)]
+    pub(crate) async fn override_memory_importance_tag(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        tag: MemoryImportanceTag,
+        signal: MemoryImportanceSignal,
+        operator_note: String,
+    ) -> Result<MemoryImportanceRecord> {
+        let memory_id = MemoryId(Uuid::parse_str(&memory_id)?);
+        let now = OffsetDateTime::now_utc();
+        let mut record = MemoryImportanceRecord::new_proposal(
+            workspace_id,
+            memory_id,
+            tag,
+            signal,
+            MemoryImportanceSource::OperatorOverride,
+            now,
+        )?;
+        record.review_state = MemoryImportanceReviewState::Overridden;
+        record.operator_note = Some(operator_note);
+        self.deps
+            .deposition
+            .persist_memory_importance_record(record)
+            .await
     }
 
     pub(crate) async fn remember_session_memory(
@@ -505,6 +627,47 @@ impl MemoryService {
         }))
     }
 
+    async fn has_existing_importance_review_for_memory(
+        &self,
+        workspace_id: &str,
+        memory_id: &MemoryId,
+    ) -> Result<bool> {
+        let records = self
+            .deps
+            .deposition
+            .list_latest_memory_importance_records(workspace_id, 100)
+            .await?;
+        Ok(records.iter().any(|record| {
+            &record.memory_id == memory_id
+                && matches!(
+                    record.review_state,
+                    MemoryImportanceReviewState::Proposed
+                        | MemoryImportanceReviewState::Committed
+                        | MemoryImportanceReviewState::Overridden
+                )
+        }))
+    }
+
+    async fn has_pending_learning_intent_for_memory(
+        &self,
+        workspace_id: &str,
+        memory: &MemoryRecord,
+    ) -> Result<bool> {
+        let pending = self
+            .deps
+            .learning_intents
+            .list_learning_intents(workspace_id, Some(LearningIntentReviewState::PendingReview), 50)
+            .await?;
+        let memory_content =
+            normalize_deposition_match_text(&format!("{} {}", memory.title, memory.content));
+        Ok(pending.iter().any(|intent| {
+            let intent_content = normalize_deposition_match_text(&intent.proposed_content);
+            !memory_content.is_empty()
+                && (intent_content.contains(&memory_content)
+                    || memory_content.contains(&intent_content))
+        }))
+    }
+
     pub(crate) async fn list_latest_memory_deposition_candidates_for_test(
         &self,
         workspace_id: &str,
@@ -513,6 +676,17 @@ impl MemoryService {
         self.deps
             .deposition
             .list_latest_memory_deposition_candidates(workspace_id, limit)
+            .await
+    }
+
+    pub(crate) async fn list_latest_memory_importance_for_test(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryImportanceRecord>> {
+        self.deps
+            .deposition
+            .list_latest_memory_importance_records(workspace_id, limit)
             .await
     }
 
@@ -1000,10 +1174,28 @@ impl MemoryDiagnosticsReader for MemoryService {
             .deposition
             .list_latest_memory_deposition_candidates(workspace_id, CANDIDATE_WINDOW)
             .await?;
+        let importance_records = self
+            .deps
+            .deposition
+            .list_latest_memory_importance_records(workspace_id, CANDIDATE_WINDOW)
+            .await?;
         let latest_candidate = candidates.first();
+        let latest_importance = importance_records.first();
         let accepted_count = candidates
             .iter()
             .filter(|candidate| candidate.state == MemoryDepositionState::Accepted)
+            .count() as u32;
+        let importance_proposed_count = importance_records
+            .iter()
+            .filter(|record| record.review_state == MemoryImportanceReviewState::Proposed)
+            .count() as u32;
+        let importance_committed_count = importance_records
+            .iter()
+            .filter(|record| record.review_state == MemoryImportanceReviewState::Committed)
+            .count() as u32;
+        let importance_rejected_count = importance_records
+            .iter()
+            .filter(|record| record.review_state == MemoryImportanceReviewState::Rejected)
             .count() as u32;
         let deposition = MemoryDepositionDiagnosticsSnapshot {
             policy_enabled: self.deps.deposition_policy.enabled,
@@ -1051,6 +1243,14 @@ impl MemoryDiagnosticsReader for MemoryService {
             },
             confidence_vs_recall_score_note:
                 "deposition confidence and recall score are separate signals".to_owned(),
+            importance_proposed_count,
+            importance_committed_count,
+            importance_rejected_count,
+            latest_importance_tag: latest_importance.map(|record| record.tag.as_str().to_owned()),
+            latest_importance_review_state: latest_importance
+                .map(|record| record.review_state.as_str().to_owned()),
+            latest_importance_source: latest_importance
+                .map(|record| record.source.as_str().to_owned()),
             diagnostics_degraded_reason: None,
         };
 

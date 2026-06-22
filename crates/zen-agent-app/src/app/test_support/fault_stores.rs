@@ -300,6 +300,16 @@ impl MemoryDepositionStorePort for FaultInjectingMemoryStore {
             .await
     }
 
+    async fn list_latest_memory_importance_records(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryImportanceRecord>> {
+        self.inner
+            .list_latest_memory_importance_records(workspace_id, limit)
+            .await
+    }
+
     async fn list_accepted_workspace_tool_rule_memory_ids(
         &self,
         workspace_id: &str,

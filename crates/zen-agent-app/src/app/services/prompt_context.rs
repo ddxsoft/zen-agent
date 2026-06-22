@@ -1039,6 +1039,14 @@ mod tests {
             Ok(Vec::new())
         }
 
+        async fn list_latest_memory_importance_records(
+            &self,
+            _workspace_id: &str,
+            _limit: u32,
+        ) -> Result<Vec<MemoryImportanceRecord>> {
+            Ok(Vec::new())
+        }
+
         async fn list_accepted_workspace_tool_rule_memory_ids(
             &self,
             _workspace_id: &str,
