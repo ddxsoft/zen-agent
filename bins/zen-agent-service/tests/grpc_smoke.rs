@@ -37,7 +37,8 @@ use zen_agent_proto::control::{
     GetVersionRequest, HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
     InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
-    InterruptSessionRequest, ListExtensionsRequest, ListLearningIntentsRequest,
+    InterruptSessionRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
+    ListLearningIntentsRequest,
     ListManagedRuntimesRequest, ListMcpServersRequest, ListMemoryEvidenceRequest,
     ListMemoryImportanceRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
     ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
@@ -54,7 +55,7 @@ use zen_agent_proto::control::{
     StartSessionRequest, SubmitChannelIngressRequest, SubmitGatewayPromptRequest,
     SubmitPromptRequest, TestChannelTransportRequest, TickChannelDeliveryRequest,
     TickChannelTransportDeliveryRequest, ViewSkillPackageFileRequest, WatchSessionEventsRequest,
-    WatchTaskEventsRequest,
+    WatchTaskEventsRequest, UpsertExternalSourceTrustPolicyRequest,
 };
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -335,6 +336,77 @@ async fn grpc_mcp_operator_lists_http_config_without_eager_connection() -> Resul
             "header:Authorization".to_owned(),
         ]
     );
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_external_source_trust_upsert_persists_safe_mcp_policy() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_mcp_operator_service_with_http_config().await?;
+    let mut client = DiagnosticsControlClient::connect(endpoint).await?;
+
+    let policy = client
+        .upsert_external_source_trust_policy(UpsertExternalSourceTrustPolicyRequest {
+            source_kind: "mcp".to_owned(),
+            source_id: "mcp.docs_http".to_owned(),
+            allowed_credential_scopes: vec!["mcp".to_owned()],
+            allowed_tool_permission_levels: vec!["read".to_owned()],
+            allowed_transports: vec!["http".to_owned()],
+            allow_network_egress: true,
+            allow_local_process: false,
+            secret_injection_mode: "env_reference_only".to_owned(),
+            diagnostics_visibility: "redacted_summary".to_owned(),
+            readiness_state: "trusted".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .policy
+        .expect("upserted policy");
+    assert_eq!(policy.source_id, "mcp.docs_http");
+    assert_eq!(policy.readiness_state, "trusted");
+    assert!(!format!("{policy:?}").contains("sk-live-secret"));
+
+    let listed = client
+        .list_external_source_trust_policies(ListExternalSourceTrustPoliciesRequest {})
+        .await?
+        .into_inner();
+    assert!(listed
+        .policies
+        .iter()
+        .any(|item| item.source_id == "mcp.docs_http"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_external_source_trust_upsert_rejects_http_without_network_egress() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_mcp_operator_service_with_http_config().await?;
+    let mut client = DiagnosticsControlClient::connect(endpoint).await?;
+
+    let error = client
+        .upsert_external_source_trust_policy(UpsertExternalSourceTrustPolicyRequest {
+            source_kind: "mcp".to_owned(),
+            source_id: "mcp.docs_http".to_owned(),
+            allowed_credential_scopes: vec!["mcp".to_owned()],
+            allowed_tool_permission_levels: vec!["read".to_owned()],
+            allowed_transports: vec!["http".to_owned()],
+            allow_network_egress: false,
+            allow_local_process: false,
+            secret_injection_mode: "env_reference_only".to_owned(),
+            diagnostics_visibility: "redacted_summary".to_owned(),
+            readiness_state: "trusted".to_owned(),
+        })
+        .await
+        .expect_err("HTTP MCP requires network egress");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+    assert!(error.message().contains("mcp.trust.network_egress_denied"));
+    assert!(!error.message().contains("sk-live-secret"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

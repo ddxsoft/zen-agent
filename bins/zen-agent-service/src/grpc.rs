@@ -231,6 +231,7 @@ use zen_agent_proto::control::{
     ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
     WatchTaskEventsReply, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
+    UpsertExternalSourceTrustPolicyReply, UpsertExternalSourceTrustPolicyRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -583,6 +584,68 @@ impl ControlPlaneGrpc {
             workspace_root: config.workspace_root.clone(),
             dependency_preparation_proposals: Arc::new(RwLock::new(BTreeMap::new())),
         })
+    }
+
+    async fn build_mcp_trust_policy(
+        &self,
+        request: UpsertExternalSourceTrustPolicyRequest,
+    ) -> Result<ExternalSourceTrustPolicy, tonic::Status> {
+        if request.source_kind != "mcp" {
+            return Err(mcp_trust_invalid("mcp.trust.source_kind_invalid"));
+        }
+        let Some(server_id) = request.source_id.strip_prefix("mcp.") else {
+            return Err(mcp_trust_invalid("mcp.trust.source_id_invalid"));
+        };
+        let servers = self
+            .app
+            .extensions()
+            .list_mcp_servers_for_operator()
+            .await
+            .map_err(internal_error)?;
+        let Some(server) = servers.iter().find(|server| server.server_id == server_id) else {
+            return Err(mcp_trust_invalid("mcp.trust.source_id_unknown"));
+        };
+        if request.allowed_credential_scopes != ["mcp"]
+            || request.allowed_tool_permission_levels != ["read"]
+            || request.allowed_transports.len() != 1
+            || request.allowed_transports[0] != server.transport
+            || request.secret_injection_mode != "env_reference_only"
+            || request.diagnostics_visibility != "redacted_summary"
+            || request.readiness_state != "trusted"
+        {
+            return Err(mcp_trust_invalid("mcp.trust.policy_invalid"));
+        }
+        match server.transport.as_str() {
+            "http" if !request.allow_network_egress => {
+                return Err(mcp_trust_invalid("mcp.trust.network_egress_denied"));
+            }
+            "stdio" if !request.allow_local_process => {
+                return Err(mcp_trust_invalid("mcp.trust.local_process_denied"));
+            }
+            "http" | "stdio" => {}
+            _ => return Err(mcp_trust_invalid("mcp.trust.transport_denied")),
+        }
+        ExternalSourceTrustPolicy::new(
+            ExternalSourceTrustPolicyId(uuid::Uuid::new_v4()),
+            ExternalSourceKind::Mcp,
+            ExternalSourceId::new(request.source_id)
+                .map_err(|_| mcp_trust_invalid("mcp.trust.source_id_invalid"))?,
+            vec![CredentialScope::Mcp],
+            vec![ToolPermissionLevel::Read],
+            vec![match server.transport.as_str() {
+                "http" => SourceTransport::Http,
+                "stdio" => SourceTransport::Stdio,
+                _ => unreachable!("validated above"),
+            }],
+            request.allow_network_egress,
+            request.allow_local_process,
+            SecretInjectionMode::EnvReferenceOnly,
+            SourceDiagnosticsVisibility::RedactedSummary,
+            None,
+            None,
+            ExternalSourceTrustReadinessState::Trusted,
+        )
+        .map_err(|_| mcp_trust_invalid("mcp.trust.policy_invalid"))
     }
 
     fn provider_status(&self) -> Result<ResolvedProviderStatus, tonic::Status> {
@@ -4316,6 +4379,21 @@ impl DiagnosticsControl for ControlPlaneGrpc {
         }))
     }
 
+    async fn upsert_external_source_trust_policy(
+        &self,
+        request: tonic::Request<UpsertExternalSourceTrustPolicyRequest>,
+    ) -> Result<tonic::Response<UpsertExternalSourceTrustPolicyReply>, tonic::Status> {
+        let policy = self.build_mcp_trust_policy(request.into_inner()).await?;
+        let policy = self
+            .provider_profiles
+            .upsert_trust_policy(policy)
+            .await
+            .map_err(|_| tonic::Status::invalid_argument("mcp.trust.policy_invalid"))?;
+        Ok(tonic::Response::new(UpsertExternalSourceTrustPolicyReply {
+            policy: Some(map_external_source_trust_policy_snapshot(&policy)),
+        }))
+    }
+
     async fn get_readiness(
         &self,
         request: tonic::Request<GetReadinessRequest>,
@@ -6455,6 +6533,10 @@ fn map_readiness_summary_snapshot(
         warning_count: summary.warning_count,
         blocked_count: summary.blocked_count,
     }
+}
+
+fn mcp_trust_invalid(reason_code: &'static str) -> tonic::Status {
+    tonic::Status::invalid_argument(reason_code)
 }
 
 fn map_external_source_trust_policy_snapshot(

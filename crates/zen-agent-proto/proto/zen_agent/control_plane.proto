@@ -2477,6 +2477,23 @@ message ListExternalSourceTrustPoliciesReply {
   repeated ExternalSourceTrustPolicySnapshot policies = 1;
 }
 
+message UpsertExternalSourceTrustPolicyRequest {
+  string source_kind = 1;
+  string source_id = 2;
+  repeated string allowed_credential_scopes = 3;
+  repeated string allowed_tool_permission_levels = 4;
+  repeated string allowed_transports = 5;
+  bool allow_network_egress = 6;
+  bool allow_local_process = 7;
+  string secret_injection_mode = 8;
+  string diagnostics_visibility = 9;
+  string readiness_state = 10;
+}
+
+message UpsertExternalSourceTrustPolicyReply {
+  optional ExternalSourceTrustPolicySnapshot policy = 1;
+}
+
 message ListCompatibilityRequest {}
 
 message CompatibilityEntry {
@@ -3307,4 +3324,5 @@ service DiagnosticsControl {
   rpc GetReadiness(GetReadinessRequest) returns (GetReadinessReply);
   rpc BootstrapManagedRuntime(BootstrapManagedRuntimeRequest) returns (BootstrapManagedRuntimeReply);
   rpc ListExternalSourceTrustPolicies(ListExternalSourceTrustPoliciesRequest) returns (ListExternalSourceTrustPoliciesReply);
+  rpc UpsertExternalSourceTrustPolicy(UpsertExternalSourceTrustPolicyRequest) returns (UpsertExternalSourceTrustPolicyReply);
 }
