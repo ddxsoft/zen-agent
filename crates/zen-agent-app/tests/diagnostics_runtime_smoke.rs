@@ -26,8 +26,7 @@ use zen_agent_domain::{
     MemoryArchivistTrigger, MemoryDepositionKind, MemoryDepositionPolicy, MemoryImportanceSignal,
     MemoryImportanceTag, ModelMessage, RuntimeBootstrapEvidence, RuntimeResolutionEvidence,
     RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode,
-    SessionId,
-    SessionLifecycleState, SessionRecord, SourceDiagnosticsVisibility, SourceTransport,
+    SessionId, SessionLifecycleState, SessionRecord, SourceDiagnosticsVisibility, SourceTransport,
     TaskGraphPropagationPolicy, TaskLifecycleState, ToolPermissionLevel, TrustApprovalRequirement,
 };
 use zen_agent_ports::{
@@ -37,8 +36,7 @@ use zen_agent_ports::{
     FeishuCallbackVerifierPort, HookAuditEventQuery, HookEligibilityRequest,
     HookLifecycleObservationRequest, HookLifecycleObservationSnapshot, HookLifecycleObserverPort,
     HookRegistryPort, MemoryQualityRecallEvent, RuntimeResolveRequest, RuntimeResolverPort,
-    SessionStorePort,
-    StewardshipStorePort,
+    SessionStorePort, StewardshipStorePort,
 };
 
 #[test]
@@ -241,12 +239,7 @@ fn memory_quality_metric_matrix_counts_rates_and_percentiles() -> Result<()> {
         vec![
             recall_row("ok", "fts", 3, None),
             recall_row("skipped", "keyword_fallback", 0, Some("no_terms")),
-            recall_row(
-                "skipped",
-                "keyword_fallback",
-                0,
-                Some("below_min_score"),
-            ),
+            recall_row("skipped", "keyword_fallback", 0, Some("below_min_score")),
             recall_row("degraded", "fts", 1, Some("budget_exhausted")),
         ],
         zen_agent_app::MemoryQualityStoreCounts {
@@ -264,6 +257,36 @@ fn memory_quality_metric_matrix_counts_rates_and_percentiles() -> Result<()> {
     assert_eq!(snapshot.importance_coverage_rate, 0.10);
     assert_eq!(snapshot.deposition_accept_rate, 0.40);
     assert!(snapshot.paraphrase_miss_proxy_rate > 0.0);
+    Ok(())
+}
+
+#[test]
+fn memory_quality_vector_readiness_is_advisory_only() -> Result<()> {
+    let insufficient = zen_agent_app::memory_quality_snapshot_for_readiness_test(
+        49, 100, 0.20, 0.25, 0.20, 0.20, 1,
+    )?;
+    assert_eq!(
+        insufficient.vector_candidate_readiness.as_str(),
+        "insufficient"
+    );
+
+    let observe = zen_agent_app::memory_quality_snapshot_for_readiness_test(
+        60, 100, 0.20, 0.25, 0.05, 0.05, 1,
+    )?;
+    assert_eq!(observe.vector_candidate_readiness.as_str(), "observe");
+
+    let candidate = zen_agent_app::memory_quality_snapshot_for_readiness_test(
+        60, 100, 0.20, 0.25, 0.20, 0.20, 1,
+    )?;
+    assert_eq!(
+        candidate.vector_candidate_readiness.as_str(),
+        "candidate_ready"
+    );
+
+    let app_sources = include_str!("../src/app/services/memory.rs");
+    assert!(!app_sources.contains("embedding"));
+    assert!(!app_sources.contains("vector_schema"));
+    assert!(!app_sources.contains("hybrid"));
     Ok(())
 }
 

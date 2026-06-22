@@ -217,8 +217,7 @@ pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test, CompressionPromptContext,
 };
 
-pub use app::services::memory::build_memory_quality_snapshot_from_rows
-    as build_memory_quality_snapshot_from_rows_for_test;
+pub use app::services::memory::build_memory_quality_snapshot_from_rows as build_memory_quality_snapshot_from_rows_for_test;
 pub use stewardship::api::{
     ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
     CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
@@ -254,6 +253,50 @@ fn unique_temp_workspace_root(prefix: &str) -> PathBuf {
 
 pub fn build_bootstrap_workspace() -> WorkspaceId {
     bootstrap_workspace("default")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn memory_quality_snapshot_for_readiness_test(
+    committed_memory_count: u32,
+    turn_sample_count: u32,
+    skipped_rate: f64,
+    keyword_fallback_rate: f64,
+    importance_coverage_rate: f64,
+    paraphrase_miss_proxy_rate: f64,
+    deposition_accepted_write_count: u32,
+) -> anyhow::Result<zen_agent_domain::MemoryQualitySnapshot> {
+    let on_demand_recall_turn_count = turn_sample_count.max(1);
+    let deposition_proposed_count = 5;
+    zen_agent_domain::MemoryQualitySnapshot::new(
+        "default".to_owned(),
+        7,
+        30,
+        time::OffsetDateTime::UNIX_EPOCH,
+        zen_agent_domain::MemoryQualityMetrics {
+            turn_sample_count,
+            on_demand_recall_turn_count,
+            recall_ok_count: turn_sample_count
+                .saturating_sub((skipped_rate * f64::from(turn_sample_count)).round() as u32),
+            recall_skipped_count: (skipped_rate * f64::from(turn_sample_count)).round() as u32,
+            recall_degraded_count: 0,
+            fts_count: turn_sample_count.saturating_sub(
+                (keyword_fallback_rate * f64::from(turn_sample_count)).round() as u32,
+            ),
+            keyword_fallback_count: (keyword_fallback_rate * f64::from(turn_sample_count)).round()
+                as u32,
+            selected_memory_counts: vec![0; turn_sample_count as usize],
+            committed_memory_count,
+            committed_importance_tag_count: (importance_coverage_rate
+                * f64::from(committed_memory_count))
+            .round() as u32,
+            deposition_proposed_count,
+            deposition_accepted_write_count,
+            paraphrase_proxy_miss_count: (paraphrase_miss_proxy_rate
+                * f64::from(on_demand_recall_turn_count))
+            .round() as u32,
+            ..zen_agent_domain::MemoryQualityMetrics::default()
+        },
+    )
 }
 
 pub async fn build_compatibility_snapshot_for_p5_m4() -> anyhow::Result<CompatibilityMatrixSnapshot>
