@@ -14,8 +14,8 @@ mod gateway;
 mod hook;
 mod learning;
 mod llm;
-mod managed_runtime;
 mod maintenance_job;
+mod managed_runtime;
 mod mcp;
 mod memory;
 mod policy;
@@ -123,6 +123,7 @@ pub use llm::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
     ModelMessage, ModelMessageRole, ModelToolCall,
 };
+pub use maintenance_job::{MaintenanceJobId, MaintenanceJobLifecycleState, MaintenanceJobRecord};
 pub use managed_runtime::{
     evaluate_runtime_source_policy, DependencyManagerKind, DependencyPreparationCommandPreview,
     DependencyPreparationDeclaration, DependencyPreparationProposal,
@@ -150,12 +151,12 @@ pub use memory::{
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceProvenance, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink,
-    MemoryFailureCategory, MemoryFtsBackfillStatus, MemoryId, MemoryImportanceSignal, MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallScoreBreakdown, MemoryRecallZeroMatchBucket,
-    MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryRuntimeState,
-    MemoryScope,
-};
-pub use maintenance_job::{
-    MaintenanceJobId, MaintenanceJobLifecycleState, MaintenanceJobRecord,
+    MemoryFailureCategory, MemoryFtsBackfillStatus, MemoryId, MemoryImportanceRecord,
+    MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
+    MemoryImportanceTag, MemoryRecallAdapterPath, MemoryRecallDegradedReason,
+    MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
+    MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecallZeroMatchBucket, MemoryRecord,
+    MemoryRuntimeState, MemoryScope,
 };
 pub use policy::{
     PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,

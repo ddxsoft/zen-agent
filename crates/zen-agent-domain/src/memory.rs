@@ -256,18 +256,77 @@ pub struct MemoryRecallResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MemoryRecallAdapterPath { Fts, KeywordFallback }
-impl MemoryRecallAdapterPath { pub fn as_str(&self) -> &'static str { match self { Self::Fts => "fts", Self::KeywordFallback => "keyword_fallback" } } }
+pub enum MemoryRecallAdapterPath {
+    Fts,
+    KeywordFallback,
+}
+impl MemoryRecallAdapterPath {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Fts => "fts",
+            Self::KeywordFallback => "keyword_fallback",
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MemoryRecallZeroMatchBucket { StoreEmpty, NoTerms, BelowMinScore, BudgetExhausted }
-impl MemoryRecallZeroMatchBucket { pub fn as_str(&self) -> &'static str { match self { Self::StoreEmpty => "store_empty", Self::NoTerms => "no_terms", Self::BelowMinScore => "below_min_score", Self::BudgetExhausted => "budget_exhausted" } } }
+pub enum MemoryRecallZeroMatchBucket {
+    StoreEmpty,
+    NoTerms,
+    BelowMinScore,
+    BudgetExhausted,
+}
+impl MemoryRecallZeroMatchBucket {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::StoreEmpty => "store_empty",
+            Self::NoTerms => "no_terms",
+            Self::BelowMinScore => "below_min_score",
+            Self::BudgetExhausted => "budget_exhausted",
+        }
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemoryRecallScoreBreakdown { pub scoring_version: u16, pub title_exact: u32, pub title_partial: u32, pub content_term: u32, pub scope_boost: u32, pub importance_boost: u32, pub recency_boost: u32, pub fts_rank_component: Option<u32>, pub adapter_path: MemoryRecallAdapterPath }
-impl MemoryRecallScoreBreakdown { pub fn keyword_v1() -> Self { Self { scoring_version: 1, title_exact: 0, title_partial: 0, content_term: 0, scope_boost: 0, importance_boost: 0, recency_boost: 0, fts_rank_component: None, adapter_path: MemoryRecallAdapterPath::KeywordFallback } } }
+pub struct MemoryRecallScoreBreakdown {
+    pub scoring_version: u16,
+    pub title_exact: u32,
+    pub title_partial: u32,
+    pub content_term: u32,
+    pub scope_boost: u32,
+    pub importance_boost: u32,
+    pub recency_boost: u32,
+    pub fts_rank_component: Option<u32>,
+    pub adapter_path: MemoryRecallAdapterPath,
+}
+impl MemoryRecallScoreBreakdown {
+    pub fn keyword_v1() -> Self {
+        Self {
+            scoring_version: 1,
+            title_exact: 0,
+            title_partial: 0,
+            content_term: 0,
+            scope_boost: 0,
+            importance_boost: 0,
+            recency_boost: 0,
+            fts_rank_component: None,
+            adapter_path: MemoryRecallAdapterPath::KeywordFallback,
+        }
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemoryRecallDiagnostics { pub adapter_path: MemoryRecallAdapterPath, pub candidate_count: u32, pub scored_count: u32, pub post_min_score_count: u32, pub selected_count: u32, pub zero_match_bucket: Option<MemoryRecallZeroMatchBucket>, pub degraded_reason: Option<MemoryRecallDegradedReason> }
+pub struct MemoryRecallDiagnostics {
+    pub adapter_path: MemoryRecallAdapterPath,
+    pub candidate_count: u32,
+    pub scored_count: u32,
+    pub post_min_score_count: u32,
+    pub selected_count: u32,
+    pub zero_match_bucket: Option<MemoryRecallZeroMatchBucket>,
+    pub degraded_reason: Option<MemoryRecallDegradedReason>,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemoryRecallOutcome { pub results: Vec<MemoryRecallResult>, pub diagnostics: MemoryRecallDiagnostics }
+pub struct MemoryRecallOutcome {
+    pub results: Vec<MemoryRecallResult>,
+    pub diagnostics: MemoryRecallDiagnostics,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryFtsBackfillStatus {
@@ -339,6 +398,121 @@ impl MemoryImportanceSignal {
             Self::RepeatedToolFailure => 6,
             Self::StableWorkspaceDecision => 4,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryImportanceTag {
+    High,
+    Medium,
+    Low,
+}
+
+impl MemoryImportanceTag {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+        }
+    }
+
+    pub fn recall_boost(self) -> u32 {
+        match self {
+            Self::High => 8,
+            Self::Medium => 6,
+            Self::Low => 4,
+        }
+    }
+
+    pub fn from_signal(signal: MemoryImportanceSignal) -> Self {
+        match signal {
+            MemoryImportanceSignal::ExplicitUserEdict => Self::High,
+            MemoryImportanceSignal::RepeatedToolFailure => Self::Medium,
+            MemoryImportanceSignal::StableWorkspaceDecision => Self::Low,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryImportanceSource {
+    DepositionAccepted,
+    OperatorOverride,
+    HeuristicExtract,
+}
+
+impl MemoryImportanceSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DepositionAccepted => "deposition_accepted",
+            Self::OperatorOverride => "operator_override",
+            Self::HeuristicExtract => "heuristic_extract",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryImportanceReviewState {
+    Proposed,
+    Committed,
+    Rejected,
+    Overridden,
+}
+
+impl MemoryImportanceReviewState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Proposed => "proposed",
+            Self::Committed => "committed",
+            Self::Rejected => "rejected",
+            Self::Overridden => "overridden",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryImportanceRecord {
+    pub workspace_id: String,
+    pub memory_id: MemoryId,
+    pub tag: MemoryImportanceTag,
+    pub signal: MemoryImportanceSignal,
+    pub source: MemoryImportanceSource,
+    pub review_state: MemoryImportanceReviewState,
+    pub operator_note: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl MemoryImportanceRecord {
+    pub fn new_proposal(
+        workspace_id: String,
+        memory_id: MemoryId,
+        tag: MemoryImportanceTag,
+        signal: MemoryImportanceSignal,
+        source: MemoryImportanceSource,
+        now: OffsetDateTime,
+    ) -> Result<Self> {
+        let record = Self {
+            workspace_id,
+            memory_id,
+            tag,
+            signal,
+            source,
+            review_state: MemoryImportanceReviewState::Proposed,
+            operator_note: None,
+            created_at: now,
+            updated_at: now,
+        };
+        record.validate()?;
+        Ok(record)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.workspace_id.trim().is_empty(),
+            "memory importance workspace_id is required"
+        );
+        Ok(())
     }
 }
 

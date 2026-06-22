@@ -1,17 +1,17 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionCandidate,
-    MemoryDepositionDecision, MemoryDepositionDegradedReason, MemoryDepositionKind,
-    MemoryDepositionPolicy, MemoryDepositionSkipReason, MemoryDepositionSource,
-    MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId,
-    MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceReviewState,
-    MaintenanceJobLifecycleState, MaintenanceJobRecord, MemoryEvidenceSourceKind,
-    MemoryFailureCategory, MemoryImportanceSignal,
-    MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome,
-    MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown,
-    MemoryRecallZeroMatchBucket,
-    MemoryRecord, MemoryRuntimeState, MemoryScope, SessionId, TaskId,
+    MaintenanceJobLifecycleState, MaintenanceJobRecord, MemoryArchivistMode,
+    MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionDecision,
+    MemoryDepositionDegradedReason, MemoryDepositionKind, MemoryDepositionPolicy,
+    MemoryDepositionSkipReason, MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk,
+    MemoryEvidenceChunkId, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
+    MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryId,
+    MemoryImportanceRecord, MemoryImportanceReviewState, MemoryImportanceSignal,
+    MemoryImportanceSource, MemoryImportanceTag, MemoryRecallAdapterPath,
+    MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
+    MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown,
+    MemoryRecallZeroMatchBucket, MemoryRecord, MemoryRuntimeState, MemoryScope, SessionId, TaskId,
 };
 
 #[test]
@@ -281,7 +281,10 @@ fn memory_recall_outcome_is_empty_safe() {
         },
     };
     assert!(outcome.results.is_empty());
-    assert_eq!(outcome.diagnostics.zero_match_bucket.unwrap().as_str(), "store_empty");
+    assert_eq!(
+        outcome.diagnostics.zero_match_bucket.unwrap().as_str(),
+        "store_empty"
+    );
     assert_eq!(MemoryRecallAdapterPath::Fts.as_str(), "fts");
     let breakdown = MemoryRecallScoreBreakdown::keyword_v1();
     assert_eq!(breakdown.scoring_version, 1);
@@ -381,7 +384,10 @@ fn memory_deposition_contract_exposes_stable_names_and_default_policy() {
 #[test]
 fn memory_importance_signal_has_bounded_recall_boost() {
     assert_eq!(MemoryImportanceSignal::ExplicitUserEdict.recall_boost(), 8);
-    assert_eq!(MemoryImportanceSignal::RepeatedToolFailure.recall_boost(), 6);
+    assert_eq!(
+        MemoryImportanceSignal::RepeatedToolFailure.recall_boost(),
+        6
+    );
     assert_eq!(
         MemoryImportanceSignal::StableWorkspaceDecision.recall_boost(),
         4
@@ -400,6 +406,48 @@ fn memory_importance_signal_has_bounded_recall_boost() {
     )
     .expect("valid candidate");
     assert_eq!(candidate.importance_signal, None);
+}
+
+#[test]
+fn memory_importance_tag_maps_to_bounded_recall_boost() {
+    assert_eq!(MemoryImportanceTag::High.recall_boost(), 8);
+    assert_eq!(MemoryImportanceTag::Medium.recall_boost(), 6);
+    assert_eq!(MemoryImportanceTag::Low.recall_boost(), 4);
+    assert_eq!(MemoryImportanceTag::High.as_str(), "high");
+}
+
+#[test]
+fn memory_importance_signal_maps_to_default_proposed_tag() {
+    assert_eq!(
+        MemoryImportanceTag::from_signal(MemoryImportanceSignal::ExplicitUserEdict),
+        MemoryImportanceTag::High
+    );
+    assert_eq!(
+        MemoryImportanceTag::from_signal(MemoryImportanceSignal::RepeatedToolFailure),
+        MemoryImportanceTag::Medium
+    );
+    assert_eq!(
+        MemoryImportanceTag::from_signal(MemoryImportanceSignal::StableWorkspaceDecision),
+        MemoryImportanceTag::Low
+    );
+}
+
+#[test]
+fn memory_importance_record_validates_required_fields_and_review_state() {
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let record = MemoryImportanceRecord::new_proposal(
+        "workspace-1".to_owned(),
+        MemoryId(Uuid::nil()),
+        MemoryImportanceTag::High,
+        MemoryImportanceSignal::ExplicitUserEdict,
+        MemoryImportanceSource::HeuristicExtract,
+        now,
+    )
+    .unwrap();
+
+    assert_eq!(record.review_state, MemoryImportanceReviewState::Proposed);
+    assert!(record.validate().is_ok());
+    assert_eq!(MemoryImportanceReviewState::Committed.as_str(), "committed");
 }
 
 #[test]
