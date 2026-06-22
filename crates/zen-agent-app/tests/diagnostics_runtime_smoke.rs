@@ -2289,8 +2289,6 @@ display_name = "Docs HTTP"
 enabled = true
 transport = "http"
 endpoint_url = "https://mcp.example.test/rpc"
-credential_ref = "credential.mcp.docs"
-header_ref_names = ["Authorization"]
 timeout_secs = 8
 connect_timeout_secs = 3
 request_timeout_secs = 8
@@ -2299,6 +2297,13 @@ startup_policy = "manual"
 allowed_tool_name_prefixes = ["search_"]
 allowed_resource_uri_prefixes = ["https://mcp.example.test/resources/"]
 read_only = true
+[[credentials]]
+credential_ref = "credential.mcp.docs"
+env_key = "ZEN_AGENT_MCP_DOCS_TOKEN"
+[[header_bindings]]
+name = "Authorization"
+credential_ref = "credential.mcp.docs"
+value_format = "bearer"
 "#,
     )?;
 
@@ -2359,14 +2364,19 @@ enabled = true
 transport = "http"
 endpoint_url = "http://localhost:9/rpc"
 allow_localhost = true
-credential_ref = "credential.mcp.docs"
-header_ref_names = ["Authorization"]
 timeout_secs = 8
 connect_timeout_secs = 1
 request_timeout_secs = 1
 max_response_bytes = 65536
 startup_policy = "manual"
 read_only = true
+[[credentials]]
+credential_ref = "credential.mcp.docs"
+env_key = "ZEN_AGENT_MCP_DOCS_TOKEN"
+[[header_bindings]]
+name = "Authorization"
+credential_ref = "credential.mcp.docs"
+value_format = "bearer"
 "#,
     )?;
     let database_url = temp_db_url("mcp-http-readiness-no-connect");
