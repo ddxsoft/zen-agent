@@ -15,7 +15,7 @@ use zen_agent_domain::{
     DependencyPreparationSnapshot, DependencyReadinessState, ExecutableSourceLifecycleAction,
     ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleReasonCode,
     ExecutableSourceLifecycleSnapshot, ExternalSourceId, ExternalSourceKind, InstallReviewDecision,
-    LocalExecutableSourceSnapshot, ManagedRuntimeKind, McpConnectionState, McpOperatorAction,
+    LocalExecutableSourceSnapshot, ManagedRuntimeKind, McpConnectionState,
     McpOperatorReasonCode, McpOperatorServerRuntimeState, McpReadinessReasonCode,
     McpServerCheckEvidence, McpServerEnabledOverride, McpServerOperatorSnapshot,
     RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence, RuntimeBootstrapEvidence,
@@ -74,7 +74,7 @@ use crate::{
     mcp::operator::{
         classify_mcp_operator_transport_error, digest_mcp_config, endpoint_summary, error_message,
         is_remote_mcp_transport, mcp_credential_refs, network_egress_posture,
-        remote_trust_block_reason, runtime_state_for_network, snapshot_for_invalid_mcp_config,
+        mcp_operator_next_action, remote_trust_block_reason, runtime_state_for_network, snapshot_for_invalid_mcp_config,
         tls_policy, McpOperatorConfigCatalogInput, McpOperatorConfigInput,
     },
     mcp::{
@@ -601,6 +601,7 @@ impl ExtensionService {
                 .map(|check| check.reason_code.clone())
                 .unwrap_or_else(|| McpOperatorReasonCode::ConfigReady.as_str().to_owned())
         };
+        let next_action = mcp_operator_next_action(config, enabled, &reason_code);
         Ok(McpServerOperatorSnapshot {
             server_id: config.server_id.clone(),
             display_name: config.display_name.clone(),
@@ -626,15 +627,7 @@ impl ExtensionService {
             allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
             allowed_resource_uri_prefixes: config.allowed_resource_uri_prefixes.clone(),
             latest_check: latest_check.clone(),
-            next_action: Some(
-                if enabled {
-                    McpOperatorAction::Check
-                } else {
-                    McpOperatorAction::Enable
-                }
-                .as_str()
-                .to_owned(),
-            ),
+            next_action: Some(next_action),
             runtime_resolution: latest_check
                 .as_ref()
                 .and_then(|check| check.runtime_resolution.clone())

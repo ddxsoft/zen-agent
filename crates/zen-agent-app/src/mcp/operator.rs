@@ -197,6 +197,31 @@ pub(crate) fn mcp_credential_refs(config: &McpOperatorConfigInput) -> Vec<String
         .collect()
 }
 
+pub(crate) fn mcp_operator_next_action(
+    config: &McpOperatorConfigInput,
+    enabled: bool,
+    reason_code: &str,
+) -> String {
+    if !enabled {
+        return "enable".to_owned();
+    }
+    if reason_code.starts_with("mcp.trust.") {
+        let mut command = format!(
+            "external-source-trust upsert --source-kind mcp --source-id mcp.{} --transport {}",
+            config.server_id, config.transport
+        );
+        if config.transport == "http" {
+            command.push_str(" --allow-network-egress");
+        }
+        return command;
+    }
+    if reason_code == McpOperatorReasonCode::CredentialMissing.as_str() {
+        return "Set the named MCP credential environment variable, then run mcp check."
+            .to_owned();
+    }
+    "check".to_owned()
+}
+
 pub(crate) fn classify_mcp_operator_transport_error(
     error: &anyhow::Error,
 ) -> (McpOperatorReasonCode, String) {

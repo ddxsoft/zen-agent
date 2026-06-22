@@ -97,6 +97,15 @@ async fn mcp_operator_http_check_requires_trusted_network_policy_before_connecti
     assert_eq!(evidence.transport, "http");
     assert_eq!(evidence.network_egress_posture, "denied");
     assert_eq!(mcp_client.initialize_count(), 0);
+    let inspected = service
+        .extensions()
+        .inspect_mcp_server_for_operator("docs_http".to_owned())
+        .await?;
+    assert_eq!(inspected.reason_code, "mcp.trust.missing_policy");
+    assert_eq!(
+        inspected.next_action.as_deref(),
+        Some("external-source-trust upsert --source-kind mcp --source-id mcp.docs_http --transport http --allow-network-egress")
+    );
     Ok(())
 }
 
