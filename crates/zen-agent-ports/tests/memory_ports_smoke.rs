@@ -3,13 +3,15 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
     MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionRunSummary,
-    MemoryDepositionSource, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
+    MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MemoryEvidenceSourceLink, MemoryId, MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
+    MemoryEvidenceSourceLink, MemoryId, MemoryImportanceSignal, MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
     MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope, SessionId, TaskId,
 };
-use zen_agent_ports::{MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort};
+use zen_agent_ports::{
+    AcceptedMemoryImportance, MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort,
+};
 
 struct InMemoryFakeStore;
 
@@ -157,6 +159,54 @@ impl MemoryDepositionStorePort for InMemoryDepositionStore {
             .collect())
     }
 
+    async fn list_accepted_memory_importance(
+        &self,
+        workspace_id: &str,
+        memory_ids: &[MemoryId],
+    ) -> Result<Vec<AcceptedMemoryImportance>> {
+        Ok(self
+            .candidates
+            .lock()
+            .await
+            .iter()
+            .filter(|candidate| {
+                candidate.workspace_id == workspace_id
+                    && candidate.state == MemoryDepositionState::Accepted
+                    && candidate.accepted_memory_id.is_some()
+                    && candidate.importance_signal.is_some()
+            })
+            .filter(|candidate| {
+                memory_ids.contains(candidate.accepted_memory_id.as_ref().expect("checked"))
+            })
+            .map(|candidate| AcceptedMemoryImportance {
+                memory_id: candidate.accepted_memory_id.clone().expect("checked"),
+                scope: candidate.scope.clone(),
+                importance_signal: candidate.importance_signal.expect("checked"),
+            })
+            .collect())
+    }
+
+    async fn list_accepted_workspace_tool_rule_memory_ids(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<Vec<MemoryId>> {
+        Ok(self
+            .candidates
+            .lock()
+            .await
+            .iter()
+            .filter(|candidate| {
+                candidate.workspace_id == workspace_id
+                    && candidate.scope == MemoryScope::Workspace
+                    && candidate.kind == MemoryDepositionKind::ToolRule
+                    && candidate.state == MemoryDepositionState::Accepted
+            })
+            .filter_map(|candidate| candidate.accepted_memory_id.clone())
+            .take(limit)
+            .collect())
+    }
+
     async fn persist_memory_deposition_run(
         &self,
         run: MemoryDepositionRunSummary,
@@ -285,6 +335,60 @@ async fn memory_deposition_store_port_persists_candidates_and_detects_duplicates
         .await?;
     assert_eq!(latest.len(), 1);
     assert_eq!(latest[0].candidate_id, candidate.candidate_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn accepted_importance_read_contract_is_additive() -> Result<()> {
+    let store = InMemoryDepositionStore::default();
+    let memory_id = MemoryId(uuid::Uuid::from_u128(42));
+    let mut candidate = make_memory_deposition_candidate_for_test();
+    candidate.state = MemoryDepositionState::Accepted;
+    candidate.accepted_memory_id = Some(memory_id.clone());
+    candidate.importance_signal = Some(MemoryImportanceSignal::RepeatedToolFailure);
+    store
+        .persist_memory_deposition_candidate(candidate)
+        .await?;
+
+    let annotations = store
+        .list_accepted_memory_importance("workspace-1", std::slice::from_ref(&memory_id))
+        .await?;
+    assert_eq!(
+        annotations,
+        vec![AcceptedMemoryImportance {
+            memory_id: memory_id.clone(),
+            scope: MemoryScope::Workspace,
+            importance_signal: MemoryImportanceSignal::RepeatedToolFailure,
+        }]
+    );
+
+    let rules = store
+        .list_accepted_workspace_tool_rule_memory_ids("workspace-1", 8)
+        .await?;
+    assert_eq!(rules, vec![memory_id]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn deposition_candidate_importance_signal_round_trips() -> Result<()> {
+    let store = InMemoryDepositionStore::default();
+    let mut candidate = make_memory_deposition_candidate_for_test();
+    candidate.importance_signal = Some(MemoryImportanceSignal::ExplicitUserEdict);
+    let duplicate_key = candidate.duplicate_key.clone();
+
+    store
+        .persist_memory_deposition_candidate(candidate.clone())
+        .await?;
+    let found = store
+        .get_memory_deposition_candidate_by_duplicate_key(&duplicate_key)
+        .await?
+        .expect("candidate by duplicate key");
+    let latest = store
+        .list_latest_memory_deposition_candidates("workspace-1", 10)
+        .await?;
+
+    assert_eq!(found.importance_signal, candidate.importance_signal);
+    assert_eq!(latest[0].importance_signal, candidate.importance_signal);
     Ok(())
 }
 

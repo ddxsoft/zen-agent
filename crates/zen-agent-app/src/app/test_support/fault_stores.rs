@@ -18,7 +18,8 @@ use zen_agent_domain::{
     WatchTrigger, WatchTriggerId,
 };
 use zen_agent_ports::{
-    AutonomyStorePort, MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort,
+    AcceptedMemoryImportance, AutonomyStorePort, MemoryDepositionStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort,
     ProfileFactStorePort, RuntimeEventStorePort, StewardshipStorePort,
 };
 #[derive(Debug, Clone)]
@@ -253,6 +254,26 @@ impl MemoryDepositionStorePort for FaultInjectingMemoryStore {
     ) -> Result<Vec<MemoryDepositionCandidate>> {
         self.inner
             .list_latest_memory_deposition_candidates(workspace_id, limit)
+            .await
+    }
+
+    async fn list_accepted_memory_importance(
+        &self,
+        workspace_id: &str,
+        memory_ids: &[MemoryId],
+    ) -> Result<Vec<AcceptedMemoryImportance>> {
+        self.inner
+            .list_accepted_memory_importance(workspace_id, memory_ids)
+            .await
+    }
+
+    async fn list_accepted_workspace_tool_rule_memory_ids(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<Vec<MemoryId>> {
+        self.inner
+            .list_accepted_workspace_tool_rule_memory_ids(workspace_id, limit)
             .await
     }
 

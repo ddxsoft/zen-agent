@@ -6,11 +6,11 @@ use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionRunSummary,
-    MemoryDepositionSource, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
+    MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
     MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MaintenanceJobRecord, MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryRecallQuery, MemoryRecallReason,
-    MemoryRecord, MemoryScope,
+    MaintenanceJobRecord, MemoryEvidenceSourceLink, MemoryFtsBackfillStatus,
+    MemoryImportanceSignal, MemoryRecallQuery, MemoryRecallReason, MemoryRecord, MemoryScope,
     SessionId, SessionLifecycleState, SessionRecord, TaskId,
 };
 use zen_agent_ports::{
@@ -826,6 +826,192 @@ async fn sqlite_persists_memory_deposition_candidates_and_runs_additively() -> R
     assert_eq!(candidates.len(), 1);
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].run_id, run.run_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_reads_only_accepted_importance_annotations() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-accepted-importance");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let target = store
+        .create_memory(make_workspace_memory("workspace-1", "target", "accepted target"))
+        .await?;
+    let rejected_memory = store
+        .create_memory(make_workspace_memory("workspace-1", "rejected", "rejected target"))
+        .await?;
+
+    let mut accepted = make_memory_deposition_candidate_for_test("workspace-1");
+    accepted.state = MemoryDepositionState::Accepted;
+    accepted.accepted_memory_id = Some(target.memory_id.clone());
+    accepted.importance_signal = Some(MemoryImportanceSignal::StableWorkspaceDecision);
+    accepted.updated_at = OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1);
+    store
+        .persist_memory_deposition_candidate(accepted)
+        .await?;
+
+    let mut older_duplicate = make_memory_deposition_candidate_for_test("workspace-1");
+    older_duplicate.duplicate_key = "WORKSPACE:tool_rule:older-duplicate:test".to_owned();
+    older_duplicate.state = MemoryDepositionState::Accepted;
+    older_duplicate.accepted_memory_id = Some(target.memory_id.clone());
+    older_duplicate.importance_signal = Some(MemoryImportanceSignal::ExplicitUserEdict);
+    older_duplicate.updated_at = OffsetDateTime::UNIX_EPOCH;
+    store
+        .persist_memory_deposition_candidate(older_duplicate)
+        .await?;
+
+    let mut proposed = make_memory_deposition_candidate_for_test("workspace-1");
+    proposed.duplicate_key = "WORKSPACE:tool_rule:proposed:test".to_owned();
+    proposed.accepted_memory_id = Some(rejected_memory.memory_id.clone());
+    proposed.importance_signal = Some(MemoryImportanceSignal::ExplicitUserEdict);
+    store
+        .persist_memory_deposition_candidate(proposed)
+        .await?;
+
+    let mut rejected = make_memory_deposition_candidate_for_test("workspace-1");
+    rejected.duplicate_key = "WORKSPACE:tool_rule:rejected:test".to_owned();
+    rejected.state = MemoryDepositionState::Rejected;
+    rejected.accepted_memory_id = Some(rejected_memory.memory_id.clone());
+    rejected.importance_signal = Some(MemoryImportanceSignal::RepeatedToolFailure);
+    store
+        .persist_memory_deposition_candidate(rejected)
+        .await?;
+
+    let mut accepted_without_memory = make_memory_deposition_candidate_for_test("workspace-1");
+    accepted_without_memory.duplicate_key = "WORKSPACE:tool_rule:no-memory:test".to_owned();
+    accepted_without_memory.state = MemoryDepositionState::Accepted;
+    accepted_without_memory.importance_signal = Some(MemoryImportanceSignal::ExplicitUserEdict);
+    store
+        .persist_memory_deposition_candidate(accepted_without_memory)
+        .await?;
+
+    let mut confidence_only = make_memory_deposition_candidate_for_test("workspace-1");
+    confidence_only.duplicate_key = "WORKSPACE:tool_rule:confidence-only:test".to_owned();
+    confidence_only.state = MemoryDepositionState::Accepted;
+    confidence_only.accepted_memory_id = Some(rejected_memory.memory_id.clone());
+    confidence_only.confidence_label = "high".to_owned();
+    confidence_only.importance_signal = None;
+    store
+        .persist_memory_deposition_candidate(confidence_only)
+        .await?;
+
+    let annotations = store
+        .list_accepted_memory_importance(
+            "workspace-1",
+            &[target.memory_id.clone(), rejected_memory.memory_id.clone()],
+        )
+        .await?;
+    assert_eq!(annotations.len(), 1);
+    assert_eq!(annotations[0].memory_id, target.memory_id);
+    assert_eq!(annotations[0].scope, MemoryScope::Workspace);
+    assert_eq!(
+        annotations[0].importance_signal,
+        MemoryImportanceSignal::StableWorkspaceDecision
+    );
+
+    let empty = store
+        .list_accepted_memory_importance("workspace-1", &[])
+        .await?;
+    assert!(empty.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_lists_only_accepted_workspace_tool_rules() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-tool-rules");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let newest = store
+        .create_memory(make_workspace_memory("workspace-1", "newest", "newest rule"))
+        .await?;
+    let oldest = store
+        .create_memory(make_workspace_memory("workspace-1", "oldest", "oldest rule"))
+        .await?;
+    let user_rule = store
+        .create_memory(make_user_memory("user", "user rule"))
+        .await?;
+    let other_workspace = store
+        .create_memory(make_workspace_memory("workspace-2", "other", "other rule"))
+        .await?;
+
+    let mut first = make_memory_deposition_candidate_for_test("workspace-1");
+    first.state = MemoryDepositionState::Accepted;
+    first.accepted_memory_id = Some(oldest.memory_id.clone());
+    first.updated_at = OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1);
+    store.persist_memory_deposition_candidate(first).await?;
+
+    let mut second = make_memory_deposition_candidate_for_test("workspace-1");
+    second.duplicate_key = "WORKSPACE:tool_rule:second:test".to_owned();
+    second.state = MemoryDepositionState::Accepted;
+    second.accepted_memory_id = Some(newest.memory_id.clone());
+    second.updated_at = OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(2);
+    store.persist_memory_deposition_candidate(second).await?;
+
+    let mut duplicate_second = make_memory_deposition_candidate_for_test("workspace-1");
+    duplicate_second.duplicate_key = "WORKSPACE:tool_rule:duplicate-second:test".to_owned();
+    duplicate_second.state = MemoryDepositionState::Accepted;
+    duplicate_second.accepted_memory_id = Some(newest.memory_id.clone());
+    duplicate_second.updated_at = OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(3);
+    store
+        .persist_memory_deposition_candidate(duplicate_second)
+        .await?;
+
+    let mut non_workspace = make_memory_deposition_candidate_for_test("workspace-1");
+    non_workspace.duplicate_key = "USER:tool_rule:user:test".to_owned();
+    non_workspace.scope = MemoryScope::User;
+    non_workspace.state = MemoryDepositionState::Accepted;
+    non_workspace.accepted_memory_id = Some(user_rule.memory_id);
+    store.persist_memory_deposition_candidate(non_workspace).await?;
+
+    let mut other = make_memory_deposition_candidate_for_test("workspace-2");
+    other.duplicate_key = "WORKSPACE:tool_rule:other-workspace:test".to_owned();
+    other.state = MemoryDepositionState::Accepted;
+    other.accepted_memory_id = Some(other_workspace.memory_id);
+    store.persist_memory_deposition_candidate(other).await?;
+
+    let ids = store
+        .list_accepted_workspace_tool_rule_memory_ids("workspace-1", 1)
+        .await?;
+    assert_eq!(ids, vec![newest.memory_id.clone()]);
+
+    let ids = store
+        .list_accepted_workspace_tool_rule_memory_ids("workspace-1", 10)
+        .await?;
+    assert_eq!(ids, vec![newest.memory_id, oldest.memory_id]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_deposition_candidate_importance_signal_round_trips() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-candidate-importance-round-trip");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let mut candidate = make_memory_deposition_candidate_for_test("workspace-1");
+    candidate.importance_signal = Some(MemoryImportanceSignal::RepeatedToolFailure);
+    let duplicate_key = candidate.duplicate_key.clone();
+    store
+        .persist_memory_deposition_candidate(candidate.clone())
+        .await?;
+
+    let found = store
+        .get_memory_deposition_candidate_by_duplicate_key(&duplicate_key)
+        .await?
+        .expect("candidate by duplicate key");
+    let latest = store
+        .list_latest_memory_deposition_candidates("workspace-1", 10)
+        .await?;
+
+    assert_eq!(found.importance_signal, candidate.importance_signal);
+    assert_eq!(latest[0].importance_signal, candidate.importance_signal);
+
+    sqlx::query(
+        "UPDATE memory_deposition_candidates SET importance_signal = NULL WHERE candidate_id = ?1",
+    )
+    .bind(candidate.candidate_id.0.to_string())
+    .execute(&sqlx::SqlitePool::connect(&db_url).await?)
+    .await?;
+    let historical = store
+        .get_memory_deposition_candidate_by_duplicate_key(&duplicate_key)
+        .await?
+        .expect("historical candidate");
+    assert_eq!(historical.importance_signal, None);
     Ok(())
 }
 

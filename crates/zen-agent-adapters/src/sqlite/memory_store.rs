@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use sqlx::Row;
+use sqlx::{QueryBuilder, Row};
 use std::collections::HashSet;
 use uuid::Uuid;
 use zen_agent_domain::{
@@ -10,11 +10,15 @@ use zen_agent_domain::{
     MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
     MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
     MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId,
+    MemoryImportanceSignal,
     MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
     MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecallZeroMatchBucket, MemoryRecord, MemoryScope,
     SessionId, TaskId,
 };
-use zen_agent_ports::{MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryFtsMaintenancePort, MemoryStorePort};
+use zen_agent_ports::{
+    AcceptedMemoryImportance, MemoryDepositionStorePort, MemoryEvidenceStorePort,
+    MemoryFtsMaintenancePort, MemoryStorePort,
+};
 
 use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
@@ -716,6 +720,7 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
                 title_preview,
                 content_preview,
                 confidence_label,
+                importance_signal,
                 reason,
                 source_event_ids_json,
                 source_sequence_start,
@@ -726,7 +731,7 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
                 created_at,
                 updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
             "#,
         )
         .bind(candidate.candidate_id.0.to_string())
@@ -740,6 +745,7 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
         .bind(candidate.title_preview.clone())
         .bind(candidate.content_preview.clone())
         .bind(candidate.confidence_label.clone())
+        .bind(candidate.importance_signal.map(|signal| signal.as_str().to_owned()))
         .bind(candidate.reason.clone())
         .bind(source_event_ids_json)
         .bind(candidate.source_sequence_start)
@@ -763,7 +769,7 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT
                 candidate_id, workspace_id, scope, kind, state, source, rule_sub_key,
-                duplicate_key, title_preview, content_preview, confidence_label, reason,
+                duplicate_key, title_preview, content_preview, confidence_label, importance_signal, reason,
                 source_event_ids_json, source_sequence_start, source_sequence_end,
                 skip_reason, degraded_reason, accepted_memory_id, created_at, updated_at
             FROM memory_deposition_candidates
@@ -786,7 +792,7 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT
                 candidate_id, workspace_id, scope, kind, state, source, rule_sub_key,
-                duplicate_key, title_preview, content_preview, confidence_label, reason,
+                duplicate_key, title_preview, content_preview, confidence_label, importance_signal, reason,
                 source_event_ids_json, source_sequence_start, source_sequence_end,
                 skip_reason, degraded_reason, accepted_memory_id, created_at, updated_at
             FROM memory_deposition_candidates
@@ -803,6 +809,96 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
         rows.into_iter()
             .map(map_memory_deposition_candidate_row)
             .collect()
+    }
+
+    async fn list_accepted_memory_importance(
+        &self,
+        workspace_id: &str,
+        memory_ids: &[MemoryId],
+    ) -> Result<Vec<AcceptedMemoryImportance>> {
+        if memory_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut builder = QueryBuilder::new(
+            r#"
+            SELECT accepted_memory_id, scope, importance_signal
+            FROM memory_deposition_candidates
+            WHERE workspace_id = 
+            "#,
+        );
+        builder.push_bind(workspace_id);
+        builder.push(
+            r#"
+              AND state = 'accepted'
+              AND accepted_memory_id IS NOT NULL
+              AND importance_signal IS NOT NULL
+              AND accepted_memory_id IN (
+            "#,
+        );
+        let mut separated = builder.separated(", ");
+        for memory_id in memory_ids {
+            separated.push_bind(memory_id.0.to_string());
+        }
+        separated.push_unseparated(
+            r#")
+            ORDER BY updated_at DESC, candidate_id DESC
+            "#,
+        );
+
+        let rows = builder.build().fetch_all(&self.pool).await?;
+        let mut seen = HashSet::new();
+        let mut annotations = Vec::new();
+        for row in rows {
+            let memory_id = MemoryId(Uuid::parse_str(row.get::<&str, _>("accepted_memory_id"))?);
+            if !seen.insert(memory_id.clone()) {
+                continue;
+            }
+            annotations.push(AcceptedMemoryImportance {
+                memory_id,
+                scope: parse_memory_scope(row.get::<&str, _>("scope"))?,
+                importance_signal: parse_memory_importance_signal(
+                    row.get::<&str, _>("importance_signal"),
+                )?,
+            });
+        }
+        Ok(annotations)
+    }
+
+    async fn list_accepted_workspace_tool_rule_memory_ids(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<Vec<MemoryId>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT accepted_memory_id
+            FROM memory_deposition_candidates
+            WHERE workspace_id = ?1
+              AND scope = 'WORKSPACE'
+              AND kind = 'tool_rule'
+              AND state = 'accepted'
+              AND accepted_memory_id IS NOT NULL
+            ORDER BY updated_at DESC, accepted_memory_id ASC
+            LIMIT ?2
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut seen = HashSet::new();
+        let mut ids = Vec::new();
+        for row in rows {
+            let memory_id = MemoryId(Uuid::parse_str(
+                row.get::<&str, _>("accepted_memory_id"),
+            )?);
+            if seen.insert(memory_id.clone()) {
+                ids.push(memory_id);
+            }
+        }
+        Ok(ids)
     }
 
     async fn persist_memory_deposition_run(
@@ -910,7 +1006,11 @@ fn map_memory_deposition_candidate_row(
         title_preview: row.get("title_preview"),
         content_preview: row.get("content_preview"),
         confidence_label: row.get("confidence_label"),
-        importance_signal: None,
+        importance_signal: row
+            .get::<Option<String>, _>("importance_signal")
+            .as_deref()
+            .map(parse_memory_importance_signal)
+            .transpose()?,
         reason: row.get("reason"),
         source_event_ids,
         source_sequence_start: row.get("source_sequence_start"),
@@ -962,6 +1062,17 @@ fn parse_memory_scope(value: &str) -> Result<MemoryScope> {
         "WORKSPACE" => Ok(MemoryScope::Workspace),
         "SESSION" => Ok(MemoryScope::Session),
         _ => Err(anyhow!("unknown memory scope: {value}")),
+    }
+}
+
+fn parse_memory_importance_signal(value: &str) -> Result<MemoryImportanceSignal> {
+    match value {
+        "explicit_user_edict" => Ok(MemoryImportanceSignal::ExplicitUserEdict),
+        "repeated_tool_failure" => Ok(MemoryImportanceSignal::RepeatedToolFailure),
+        "stable_workspace_decision" => Ok(MemoryImportanceSignal::StableWorkspaceDecision),
+        other => Err(anyhow!(
+            "invalid memory deposition importance_signal: {other}"
+        )),
     }
 }
 

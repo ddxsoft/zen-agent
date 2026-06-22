@@ -4,7 +4,8 @@ use zen_agent_domain::{
     MemoryDepositionCandidate, MemoryDepositionRunSummary, MemoryEvidenceChunk,
     MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
     MemoryEvidenceLifecycleState, MemoryEvidenceQuery, MemoryEvidenceReviewState,
-    MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryId, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult, MemoryRecord,
+    MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryId, MemoryImportanceSignal,
+    MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult, MemoryRecord, MemoryScope,
     SessionId,
 };
 
@@ -64,6 +65,13 @@ pub trait MemoryFtsMaintenancePort: Send + Sync {
     async fn backfill_memory_fts(&self, limit: usize) -> Result<MemoryFtsBackfillStatus>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedMemoryImportance {
+    pub memory_id: MemoryId,
+    pub scope: MemoryScope,
+    pub importance_signal: MemoryImportanceSignal,
+}
+
 #[async_trait]
 pub trait MemoryDepositionStorePort: Send + Sync {
     async fn persist_memory_deposition_candidate(
@@ -81,6 +89,18 @@ pub trait MemoryDepositionStorePort: Send + Sync {
         workspace_id: &str,
         limit: u32,
     ) -> Result<Vec<MemoryDepositionCandidate>>;
+
+    async fn list_accepted_memory_importance(
+        &self,
+        workspace_id: &str,
+        memory_ids: &[MemoryId],
+    ) -> Result<Vec<AcceptedMemoryImportance>>;
+
+    async fn list_accepted_workspace_tool_rule_memory_ids(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<Vec<MemoryId>>;
 
     async fn persist_memory_deposition_run(
         &self,

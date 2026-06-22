@@ -1331,6 +1331,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             title_preview TEXT NOT NULL,
             content_preview TEXT NOT NULL,
             confidence_label TEXT NOT NULL,
+            importance_signal TEXT,
             reason TEXT NOT NULL,
             source_event_ids_json TEXT NOT NULL,
             source_sequence_start INTEGER,
@@ -1345,6 +1346,13 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         "#,
     )
     .execute(pool)
+    .await?;
+    ensure_column(
+        pool,
+        "memory_deposition_candidates",
+        "importance_signal",
+        "TEXT",
+    )
     .await?;
 
     sqlx::query(
