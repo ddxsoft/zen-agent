@@ -5,17 +5,19 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionRunSummary,
-    MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
-    MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MaintenanceJobRecord, MemoryEvidenceSourceLink, MemoryFtsBackfillStatus,
-    MemoryImportanceSignal, MemoryRecallQuery, MemoryRecallReason, MemoryRecord, MemoryScope,
-    SessionId, SessionLifecycleState, SessionRecord, TaskId,
+    MaintenanceJobRecord, MemoryDepositionCandidate, MemoryDepositionKind,
+    MemoryDepositionRunSummary, MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk,
+    MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceLifecycleState,
+    MemoryEvidenceProvenance, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
+    MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink,
+    MemoryFtsBackfillStatus, MemoryImportanceRecord, MemoryImportanceReviewState,
+    MemoryImportanceSignal, MemoryImportanceSource, MemoryImportanceTag, MemoryRecallQuery,
+    MemoryRecallReason, MemoryRecord, MemoryScope, SessionId, SessionLifecycleState, SessionRecord,
+    TaskId,
 };
 use zen_agent_ports::{
-    MaintenanceJobStorePort, MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryFtsMaintenancePort, MemoryStorePort,
-    SessionStorePort,
+    MaintenanceJobStorePort, MemoryDepositionStorePort, MemoryEvidenceStorePort,
+    MemoryFtsMaintenancePort, MemoryStorePort, SessionStorePort,
 };
 
 #[tokio::test]
@@ -50,6 +52,26 @@ async fn sqlite_memory_fts_can_be_disabled_for_recall() -> Result<()> {
 }
 
 #[tokio::test]
+async fn sqlite_memory_importance_schema_is_created() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-importance-schema");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    drop(store);
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let row = sqlx::query("SELECT sql FROM sqlite_master WHERE name = 'memory_importance_records'")
+        .fetch_one(&pool)
+        .await?;
+    let sql = row.get::<String, _>("sql");
+    assert!(sql.contains("memory_id"));
+    assert!(sql.contains("review_state"));
+    assert!(
+        sql.contains("PRIMARY KEY (workspace_id, memory_id)")
+            || sql.contains("UNIQUE(workspace_id, memory_id)")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn sqlite_store_persists_maintenance_jobs_without_task_or_session() -> Result<()> {
     let db_url = temp_sqlite_database_url("maintenance-jobs");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
@@ -65,6 +87,58 @@ async fn sqlite_store_persists_maintenance_jobs_without_task_or_session() -> Res
         .await?;
 
     assert_eq!(runnable, vec![created]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_persists_committed_memory_importance_tags_without_inline_memory() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-importance-persistence");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let memory = store
+        .create_memory(MemoryRecord::new_workspace(
+            "workspace-1".to_owned(),
+            "Decision".to_owned(),
+            "Use FTS first".to_owned(),
+            now,
+        ))
+        .await?;
+    let proposal = MemoryImportanceRecord::new_proposal(
+        "workspace-1".to_owned(),
+        memory.memory_id.clone(),
+        MemoryImportanceTag::High,
+        MemoryImportanceSignal::ExplicitUserEdict,
+        MemoryImportanceSource::HeuristicExtract,
+        now,
+    )?;
+
+    store.persist_memory_importance_record(proposal).await?;
+    assert!(store
+        .list_committed_memory_importance_tags(
+            "workspace-1",
+            std::slice::from_ref(&memory.memory_id),
+        )
+        .await?
+        .is_empty());
+
+    store
+        .review_memory_importance_tag(
+            "workspace-1",
+            &memory.memory_id,
+            MemoryImportanceReviewState::Committed,
+            Some("accept".to_owned()),
+            now,
+        )
+        .await?;
+
+    let tags = store
+        .list_committed_memory_importance_tags(
+            "workspace-1",
+            std::slice::from_ref(&memory.memory_id),
+        )
+        .await?;
+    assert_eq!(tags[0].tag, MemoryImportanceTag::High);
+    assert_eq!(tags[0].source, MemoryImportanceSource::HeuristicExtract);
     Ok(())
 }
 
@@ -110,7 +184,12 @@ async fn sqlite_maintenance_scheduler_runs_fts_backfill_without_task_state() -> 
         ))
         .await?;
 
-    assert_eq!(store.run_due_maintenance_jobs_once(OffsetDateTime::UNIX_EPOCH).await?, 1);
+    assert_eq!(
+        store
+            .run_due_maintenance_jobs_once(OffsetDateTime::UNIX_EPOCH)
+            .await?,
+        1
+    );
     let completed = store
         .get_maintenance_job(&job.maintenance_job_id)
         .await?
@@ -124,14 +203,30 @@ async fn sqlite_maintenance_scheduler_runs_fts_backfill_without_task_state() -> 
 async fn sqlite_maintenance_scheduler_requeues_incomplete_fts_backfill() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-fts-maintenance-requeue");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
-    store.create_memory(make_workspace_memory("default", "first", "content")).await?;
-    store.create_memory(make_workspace_memory("default", "second", "content")).await?;
-    sqlx::query("DELETE FROM memory_fts").execute(&sqlx::SqlitePool::connect(&db_url).await?).await?;
-    store.create_maintenance_job(MaintenanceJobRecord::pending("memory_fts.backfill".to_owned(), r#"{"batch_size":1}"#.to_owned(), OffsetDateTime::UNIX_EPOCH)).await?;
+    store
+        .create_memory(make_workspace_memory("default", "first", "content"))
+        .await?;
+    store
+        .create_memory(make_workspace_memory("default", "second", "content"))
+        .await?;
+    sqlx::query("DELETE FROM memory_fts")
+        .execute(&sqlx::SqlitePool::connect(&db_url).await?)
+        .await?;
+    store
+        .create_maintenance_job(MaintenanceJobRecord::pending(
+            "memory_fts.backfill".to_owned(),
+            r#"{"batch_size":1}"#.to_owned(),
+            OffsetDateTime::UNIX_EPOCH,
+        ))
+        .await?;
 
-    store.run_due_maintenance_jobs_once(OffsetDateTime::UNIX_EPOCH).await?;
+    store
+        .run_due_maintenance_jobs_once(OffsetDateTime::UNIX_EPOCH)
+        .await?;
 
-    let runnable = store.list_runnable_maintenance_jobs(OffsetDateTime::UNIX_EPOCH, 10).await?;
+    let runnable = store
+        .list_runnable_maintenance_jobs(OffsetDateTime::UNIX_EPOCH, 10)
+        .await?;
     assert_eq!(runnable.len(), 1);
     assert_eq!(runnable[0].job_type, "memory_fts.backfill");
     Ok(())
@@ -141,7 +236,9 @@ async fn sqlite_maintenance_scheduler_requeues_incomplete_fts_backfill() -> Resu
 async fn sqlite_connect_queues_fts_backfill_when_coverage_is_incomplete() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-fts-connect-queue");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
-    store.create_memory(make_workspace_memory("default", "title", "content")).await?;
+    store
+        .create_memory(make_workspace_memory("default", "title", "content"))
+        .await?;
     let pool = sqlx::SqlitePool::connect(&db_url).await?;
     sqlx::query("DELETE FROM memory_fts").execute(&pool).await?;
     sqlx::query("UPDATE memory_fts_metadata SET covered_memory_count = 0 WHERE singleton = 1")
@@ -166,13 +263,26 @@ async fn sqlite_memory_fts_recall_scores_ready_scope_filtered_matches() -> Resul
     store.create_session(session.clone()).await?;
     let matched = make_workspace_memory(&session.workspace_id, "Release plan", "FTS candidate");
     store.create_memory(matched.clone()).await?;
-    store.create_memory(make_workspace_memory("other", "Release plan", "wrong workspace")).await?;
+    store
+        .create_memory(make_workspace_memory(
+            "other",
+            "Release plan",
+            "wrong workspace",
+        ))
+        .await?;
 
-    let results = store.recall_memories_for_context(MemoryRecallQuery {
-        workspace_id: session.workspace_id.clone(), session_id: Some(session.session_id),
-        scopes: vec![MemoryScope::Workspace], prompt: "release".to_owned(), limit: 4,
-        char_budget: 1024, min_score: Some(1), now: OffsetDateTime::UNIX_EPOCH,
-    }).await?;
+    let results = store
+        .recall_memories_for_context(MemoryRecallQuery {
+            workspace_id: session.workspace_id.clone(),
+            session_id: Some(session.session_id),
+            scopes: vec![MemoryScope::Workspace],
+            prompt: "release".to_owned(),
+            limit: 4,
+            char_budget: 1024,
+            min_score: Some(1),
+            now: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?;
 
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].record.memory_id, matched.memory_id);
@@ -187,11 +297,25 @@ async fn sqlite_memory_recall_outcome_reports_fts_path_and_breakdown() -> Result
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let session = make_idle_session();
     store.create_session(session.clone()).await?;
-    store.create_memory(make_workspace_memory(&session.workspace_id, "Release plan", "candidate")).await?;
-    let outcome = store.recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
-        workspace_id: session.workspace_id, session_id: Some(session.session_id), scopes: vec![MemoryScope::Workspace],
-        prompt: "release".to_owned(), limit: 4, char_budget: 1024, min_score: Some(1), now: OffsetDateTime::UNIX_EPOCH,
-    }).await?;
+    store
+        .create_memory(make_workspace_memory(
+            &session.workspace_id,
+            "Release plan",
+            "candidate",
+        ))
+        .await?;
+    let outcome = store
+        .recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
+            workspace_id: session.workspace_id,
+            session_id: Some(session.session_id),
+            scopes: vec![MemoryScope::Workspace],
+            prompt: "release".to_owned(),
+            limit: 4,
+            char_budget: 1024,
+            min_score: Some(1),
+            now: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?;
     assert_eq!(outcome.diagnostics.adapter_path.as_str(), "fts");
     assert_eq!(outcome.diagnostics.candidate_count, 1);
     assert_eq!(outcome.diagnostics.scored_count, 1);
@@ -207,13 +331,24 @@ async fn sqlite_memory_recall_outcome_reports_fts_path_and_breakdown() -> Result
 async fn sqlite_memory_recall_outcome_reports_store_empty_without_results() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-recall-outcome-empty");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
-    let outcome = store.recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
-        workspace_id: "default".to_owned(), session_id: None, scopes: vec![MemoryScope::User],
-        prompt: "release".to_owned(), limit: 4, char_budget: 1024, min_score: Some(1), now: OffsetDateTime::UNIX_EPOCH,
-    }).await?;
+    let outcome = store
+        .recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            scopes: vec![MemoryScope::User],
+            prompt: "release".to_owned(),
+            limit: 4,
+            char_budget: 1024,
+            min_score: Some(1),
+            now: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?;
     assert!(outcome.results.is_empty());
     assert_eq!(outcome.diagnostics.candidate_count, 0);
-    assert_eq!(outcome.diagnostics.zero_match_bucket.unwrap().as_str(), "store_empty");
+    assert_eq!(
+        outcome.diagnostics.zero_match_bucket.unwrap().as_str(),
+        "store_empty"
+    );
     Ok(())
 }
 
@@ -221,16 +356,33 @@ async fn sqlite_memory_recall_outcome_reports_store_empty_without_results() -> R
 async fn sqlite_memory_recall_outcome_reports_no_terms() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-recall-outcome-no-terms");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
-    store.create_memory(make_workspace_memory("default", "Release plan", "candidate")).await?;
-    let outcome = store.recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
-        workspace_id: "default".to_owned(), session_id: None, scopes: vec![MemoryScope::Workspace],
-        prompt: "!!!".to_owned(), limit: 4, char_budget: 1024, min_score: Some(1), now: OffsetDateTime::UNIX_EPOCH,
-    }).await?;
+    store
+        .create_memory(make_workspace_memory(
+            "default",
+            "Release plan",
+            "candidate",
+        ))
+        .await?;
+    let outcome = store
+        .recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            scopes: vec![MemoryScope::Workspace],
+            prompt: "!!!".to_owned(),
+            limit: 4,
+            char_budget: 1024,
+            min_score: Some(1),
+            now: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?;
     assert!(outcome.results.is_empty());
     assert_eq!(outcome.diagnostics.candidate_count, 1);
     assert_eq!(outcome.diagnostics.scored_count, 1);
     assert_eq!(outcome.diagnostics.post_min_score_count, 0);
-    assert_eq!(outcome.diagnostics.zero_match_bucket.unwrap().as_str(), "no_terms");
+    assert_eq!(
+        outcome.diagnostics.zero_match_bucket.unwrap().as_str(),
+        "no_terms"
+    );
     Ok(())
 }
 
@@ -238,16 +390,33 @@ async fn sqlite_memory_recall_outcome_reports_no_terms() -> Result<()> {
 async fn sqlite_memory_recall_outcome_reports_below_min_score() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-recall-outcome-min-score");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
-    store.create_memory(make_workspace_memory("default", "Release plan", "candidate")).await?;
-    let outcome = store.recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
-        workspace_id: "default".to_owned(), session_id: None, scopes: vec![MemoryScope::Workspace],
-        prompt: "release".to_owned(), limit: 4, char_budget: 1024, min_score: Some(10_000), now: OffsetDateTime::UNIX_EPOCH,
-    }).await?;
+    store
+        .create_memory(make_workspace_memory(
+            "default",
+            "Release plan",
+            "candidate",
+        ))
+        .await?;
+    let outcome = store
+        .recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            scopes: vec![MemoryScope::Workspace],
+            prompt: "release".to_owned(),
+            limit: 4,
+            char_budget: 1024,
+            min_score: Some(10_000),
+            now: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?;
     assert!(outcome.results.is_empty());
     assert_eq!(outcome.diagnostics.candidate_count, 1);
     assert_eq!(outcome.diagnostics.scored_count, 1);
     assert_eq!(outcome.diagnostics.post_min_score_count, 0);
-    assert_eq!(outcome.diagnostics.zero_match_bucket.unwrap().as_str(), "below_min_score");
+    assert_eq!(
+        outcome.diagnostics.zero_match_bucket.unwrap().as_str(),
+        "below_min_score"
+    );
     Ok(())
 }
 
@@ -259,16 +428,32 @@ async fn sqlite_memory_recall_falls_back_when_fts_query_fails() -> Result<()> {
     store.create_session(session.clone()).await?;
     let memory = make_workspace_memory(&session.workspace_id, "Release plan", "fallback content");
     store.create_memory(memory.clone()).await?;
-    sqlx::query("DROP TABLE memory_fts").execute(&sqlx::SqlitePool::connect(&db_url).await?).await?;
+    sqlx::query("DROP TABLE memory_fts")
+        .execute(&sqlx::SqlitePool::connect(&db_url).await?)
+        .await?;
 
-    let results = store.recall_memories_for_context(MemoryRecallQuery {
-        workspace_id: session.workspace_id, session_id: Some(session.session_id), scopes: vec![MemoryScope::Workspace],
-        prompt: "release".to_owned(), limit: 4, char_budget: 1024, min_score: Some(1), now: OffsetDateTime::UNIX_EPOCH,
-    }).await?;
+    let results = store
+        .recall_memories_for_context(MemoryRecallQuery {
+            workspace_id: session.workspace_id,
+            session_id: Some(session.session_id),
+            scopes: vec![MemoryScope::Workspace],
+            prompt: "release".to_owned(),
+            limit: 4,
+            char_budget: 1024,
+            min_score: Some(1),
+            now: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?;
 
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].record.memory_id, memory.memory_id);
-    assert_eq!(results[0].degraded_reason.as_ref().map(|value| value.as_str()), Some("keyword_fallback"));
+    assert_eq!(
+        results[0]
+            .degraded_reason
+            .as_ref()
+            .map(|value| value.as_str()),
+        Some("keyword_fallback")
+    );
     Ok(())
 }
 
@@ -279,17 +464,32 @@ async fn sqlite_memory_fts_recall_preserves_unmatched_current_session_memory() -
     let session = make_idle_session();
     store.create_session(session.clone()).await?;
     let workspace = make_workspace_memory(&session.workspace_id, "Release plan", "matched");
-    let current = make_session_memory(&session.workspace_id, session.session_id.clone(), "Current focus", "unrelated continuity");
+    let current = make_session_memory(
+        &session.workspace_id,
+        session.session_id.clone(),
+        "Current focus",
+        "unrelated continuity",
+    );
     store.create_memory(workspace.clone()).await?;
     store.create_memory(current.clone()).await?;
 
-    let results = store.recall_memories_for_context(MemoryRecallQuery {
-        workspace_id: session.workspace_id, session_id: Some(session.session_id),
-        scopes: vec![MemoryScope::Workspace, MemoryScope::Session], prompt: "release".to_owned(),
-        limit: 8, char_budget: 1024, min_score: Some(1), now: OffsetDateTime::UNIX_EPOCH,
-    }).await?;
+    let results = store
+        .recall_memories_for_context(MemoryRecallQuery {
+            workspace_id: session.workspace_id,
+            session_id: Some(session.session_id),
+            scopes: vec![MemoryScope::Workspace, MemoryScope::Session],
+            prompt: "release".to_owned(),
+            limit: 8,
+            char_budget: 1024,
+            min_score: Some(1),
+            now: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?;
 
-    let ids = results.iter().map(|result| result.record.memory_id.clone()).collect::<Vec<_>>();
+    let ids = results
+        .iter()
+        .map(|result| result.record.memory_id.clone())
+        .collect::<Vec<_>>();
     assert!(ids.contains(&workspace.memory_id));
     assert!(ids.contains(&current.memory_id));
     Ok(())
@@ -341,9 +541,7 @@ async fn sqlite_memory_fts_failure_rolls_back_base_write() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-fts-write-rollback");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let pool = sqlx::SqlitePool::connect(&db_url).await?;
-    sqlx::query("DROP TABLE memory_fts")
-        .execute(&pool)
-        .await?;
+    sqlx::query("DROP TABLE memory_fts").execute(&pool).await?;
     let memory = make_workspace_memory("default", "FTS title", "FTS content");
 
     let error = store
@@ -834,10 +1032,18 @@ async fn sqlite_reads_only_accepted_importance_annotations() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-accepted-importance");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let target = store
-        .create_memory(make_workspace_memory("workspace-1", "target", "accepted target"))
+        .create_memory(make_workspace_memory(
+            "workspace-1",
+            "target",
+            "accepted target",
+        ))
         .await?;
     let rejected_memory = store
-        .create_memory(make_workspace_memory("workspace-1", "rejected", "rejected target"))
+        .create_memory(make_workspace_memory(
+            "workspace-1",
+            "rejected",
+            "rejected target",
+        ))
         .await?;
 
     let mut accepted = make_memory_deposition_candidate_for_test("workspace-1");
@@ -845,9 +1051,7 @@ async fn sqlite_reads_only_accepted_importance_annotations() -> Result<()> {
     accepted.accepted_memory_id = Some(target.memory_id.clone());
     accepted.importance_signal = Some(MemoryImportanceSignal::StableWorkspaceDecision);
     accepted.updated_at = OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1);
-    store
-        .persist_memory_deposition_candidate(accepted)
-        .await?;
+    store.persist_memory_deposition_candidate(accepted).await?;
 
     let mut older_duplicate = make_memory_deposition_candidate_for_test("workspace-1");
     older_duplicate.duplicate_key = "WORKSPACE:tool_rule:older-duplicate:test".to_owned();
@@ -863,18 +1067,14 @@ async fn sqlite_reads_only_accepted_importance_annotations() -> Result<()> {
     proposed.duplicate_key = "WORKSPACE:tool_rule:proposed:test".to_owned();
     proposed.accepted_memory_id = Some(rejected_memory.memory_id.clone());
     proposed.importance_signal = Some(MemoryImportanceSignal::ExplicitUserEdict);
-    store
-        .persist_memory_deposition_candidate(proposed)
-        .await?;
+    store.persist_memory_deposition_candidate(proposed).await?;
 
     let mut rejected = make_memory_deposition_candidate_for_test("workspace-1");
     rejected.duplicate_key = "WORKSPACE:tool_rule:rejected:test".to_owned();
     rejected.state = MemoryDepositionState::Rejected;
     rejected.accepted_memory_id = Some(rejected_memory.memory_id.clone());
     rejected.importance_signal = Some(MemoryImportanceSignal::RepeatedToolFailure);
-    store
-        .persist_memory_deposition_candidate(rejected)
-        .await?;
+    store.persist_memory_deposition_candidate(rejected).await?;
 
     let mut accepted_without_memory = make_memory_deposition_candidate_for_test("workspace-1");
     accepted_without_memory.duplicate_key = "WORKSPACE:tool_rule:no-memory:test".to_owned();
@@ -920,10 +1120,18 @@ async fn sqlite_lists_only_accepted_workspace_tool_rules() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-tool-rules");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let newest = store
-        .create_memory(make_workspace_memory("workspace-1", "newest", "newest rule"))
+        .create_memory(make_workspace_memory(
+            "workspace-1",
+            "newest",
+            "newest rule",
+        ))
         .await?;
     let oldest = store
-        .create_memory(make_workspace_memory("workspace-1", "oldest", "oldest rule"))
+        .create_memory(make_workspace_memory(
+            "workspace-1",
+            "oldest",
+            "oldest rule",
+        ))
         .await?;
     let user_rule = store
         .create_memory(make_user_memory("user", "user rule"))
@@ -959,7 +1167,9 @@ async fn sqlite_lists_only_accepted_workspace_tool_rules() -> Result<()> {
     non_workspace.scope = MemoryScope::User;
     non_workspace.state = MemoryDepositionState::Accepted;
     non_workspace.accepted_memory_id = Some(user_rule.memory_id);
-    store.persist_memory_deposition_candidate(non_workspace).await?;
+    store
+        .persist_memory_deposition_candidate(non_workspace)
+        .await?;
 
     let mut other = make_memory_deposition_candidate_for_test("workspace-2");
     other.duplicate_key = "WORKSPACE:tool_rule:other-workspace:test".to_owned();

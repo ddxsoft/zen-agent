@@ -1357,6 +1357,30 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS memory_importance_records (
+            workspace_id TEXT NOT NULL,
+            memory_id TEXT NOT NULL,
+            tag TEXT NOT NULL,
+            signal TEXT NOT NULL,
+            source TEXT NOT NULL,
+            review_state TEXT NOT NULL,
+            operator_note TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (workspace_id, memory_id),
+            FOREIGN KEY(memory_id) REFERENCES memories(memory_id),
+            CHECK (tag IN ('high', 'medium', 'low')),
+            CHECK (signal IN ('explicit_user_edict', 'repeated_tool_failure', 'stable_workspace_decision')),
+            CHECK (source IN ('deposition_accepted', 'operator_override', 'heuristic_extract')),
+            CHECK (review_state IN ('proposed', 'committed', 'rejected', 'overridden'))
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS memory_deposition_runs (
             run_id TEXT PRIMARY KEY,
             workspace_id TEXT NOT NULL,
@@ -2254,6 +2278,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_memory_deposition_candidates_workspace_created
         ON memory_deposition_candidates(workspace_id, created_at DESC, candidate_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_memory_importance_records_workspace_state_updated
+        ON memory_importance_records(workspace_id, review_state, updated_at DESC, memory_id DESC);
         "#,
     )
     .execute(pool)
