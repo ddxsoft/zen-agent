@@ -307,6 +307,41 @@ async fn enabled_deposition_proposes_workspace_decision_for_stable_decision() ->
 }
 
 #[tokio::test]
+async fn deposition_candidate_preserves_original_importance_signal() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+
+    let explicit = service
+        .memory()
+        .propose_memory_deposition_for_test(make_explicit_user_edict_for_test(
+            "Always use concise implementation plans.",
+        ))
+        .await?;
+    assert_eq!(
+        explicit.importance_signal,
+        Some(MemoryImportanceSignal::ExplicitUserEdict)
+    );
+
+    let low = service
+        .memory()
+        .propose_memory_deposition_for_test(make_low_confidence_decision_for_test("default"))
+        .await?;
+    assert_eq!(
+        low.importance_signal,
+        Some(MemoryImportanceSignal::StableWorkspaceDecision)
+    );
+    assert_eq!(low.confidence_label, "low");
+    assert_eq!(low.state.as_str(), "skipped");
+    Ok(())
+}
+
+#[tokio::test]
 async fn deposition_low_confidence_and_pending_learning_intent_are_skipped() -> Result<()> {
     let policy = MemoryDepositionPolicy {
         enabled: true,

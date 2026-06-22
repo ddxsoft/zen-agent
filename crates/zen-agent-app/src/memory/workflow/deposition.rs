@@ -88,6 +88,7 @@ pub(crate) fn build_memory_deposition_candidate(
     candidate.source_event_ids = input.source_event_ids;
     candidate.source_sequence_start = input.source_sequence_start;
     candidate.source_sequence_end = input.source_sequence_end;
+    candidate.importance_signal = Some(input.signal);
     if candidate.confidence_label == "low" {
         candidate.state = MemoryDepositionState::Skipped;
         candidate.skip_reason = Some(MemoryDepositionSkipReason::LowConfidence);

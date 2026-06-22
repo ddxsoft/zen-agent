@@ -910,6 +910,7 @@ fn map_memory_deposition_candidate_row(
         title_preview: row.get("title_preview"),
         content_preview: row.get("content_preview"),
         confidence_label: row.get("confidence_label"),
+        importance_signal: None,
         reason: row.get("reason"),
         source_event_ids,
         source_sequence_start: row.get("source_sequence_start"),

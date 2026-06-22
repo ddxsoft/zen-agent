@@ -332,6 +332,14 @@ impl MemoryImportanceSignal {
             Self::StableWorkspaceDecision => "stable_workspace_decision",
         }
     }
+
+    pub fn recall_boost(self) -> u32 {
+        match self {
+            Self::ExplicitUserEdict => 8,
+            Self::RepeatedToolFailure => 6,
+            Self::StableWorkspaceDecision => 4,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -494,6 +502,8 @@ pub struct MemoryDepositionCandidate {
     pub title_preview: String,
     pub content_preview: String,
     pub confidence_label: String,
+    #[serde(default)]
+    pub importance_signal: Option<MemoryImportanceSignal>,
     pub reason: String,
     pub source_event_ids: Vec<String>,
     pub source_sequence_start: Option<i64>,
@@ -537,6 +547,7 @@ impl MemoryDepositionCandidate {
             title_preview,
             content_preview,
             confidence_label,
+            importance_signal: None,
             reason: "deterministic deposition candidate".to_owned(),
             source_event_ids: Vec::new(),
             source_sequence_start: None,

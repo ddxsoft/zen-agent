@@ -379,6 +379,30 @@ fn memory_deposition_contract_exposes_stable_names_and_default_policy() {
 }
 
 #[test]
+fn memory_importance_signal_has_bounded_recall_boost() {
+    assert_eq!(MemoryImportanceSignal::ExplicitUserEdict.recall_boost(), 8);
+    assert_eq!(MemoryImportanceSignal::RepeatedToolFailure.recall_boost(), 6);
+    assert_eq!(
+        MemoryImportanceSignal::StableWorkspaceDecision.recall_boost(),
+        4
+    );
+
+    let candidate = MemoryDepositionCandidate::new(
+        "workspace-1".to_owned(),
+        MemoryScope::Workspace,
+        MemoryDepositionKind::Decision,
+        MemoryDepositionSource::ToolOutcome,
+        String::new(),
+        "Use SQLite for deposition storage.".to_owned(),
+        "Use SQLite for deposition storage.".to_owned(),
+        "high".to_owned(),
+        OffsetDateTime::UNIX_EPOCH,
+    )
+    .expect("valid candidate");
+    assert_eq!(candidate.importance_signal, None);
+}
+
+#[test]
 fn memory_deposition_candidate_validates_scope_preview_and_duplicate_key() {
     let now = OffsetDateTime::UNIX_EPOCH;
     let candidate = MemoryDepositionCandidate::new(
