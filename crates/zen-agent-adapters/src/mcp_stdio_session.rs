@@ -39,10 +39,10 @@ impl McpStdioSession {
         let id = self.next_id; self.next_id += 1;
         self.write(build_mcp_json_rpc_request(id, method, params)).await?;
         let mut line = Vec::new();
-        tokio::time::timeout(self.timeout, self.stdout.read_until(b'\n', &mut line)).await.map_err(|_| anyhow!("MCP stdio timeout"))??;
-        let response = decode_mcp_stdio_message(&line)?;
-        if response.get("id") != Some(&serde_json::json!(id)) { return Err(anyhow!("MCP stdio protocol_invalid response id")); }
-        response.get("result").cloned().ok_or_else(|| anyhow!("MCP stdio protocol_invalid result"))
+        tokio::time::timeout(self.timeout, self.stdout.read_until(b'\n', &mut line)).await.map_err(|_| anyhow!("mcp.operator.transport.timeout"))??;
+        let response = decode_mcp_stdio_message(&line).map_err(|_| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+        if response.get("id") != Some(&serde_json::json!(id)) { return Err(anyhow!("mcp.operator.transport.protocol_invalid")); }
+        response.get("result").cloned().ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))
     }
 
     pub async fn close(&mut self) { let _ = self.child.kill().await; }

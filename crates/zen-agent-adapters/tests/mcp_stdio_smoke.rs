@@ -266,7 +266,9 @@ async fn mcp_stdio_invalid_response_is_protocol_error() -> Result<()> {
     }]);
     client.initialize(McpInitializeRequest { server_id: "invalid".to_owned() }).await?;
     let error = client.list_tools(McpListToolsRequest { server_id: "invalid".to_owned() }).await.expect_err("invalid JSON must fail");
-    assert!(error.to_string().contains("expected") || error.to_string().contains("line"));
+    assert!(error
+        .to_string()
+        .contains("mcp.operator.transport.protocol_invalid"));
     assert_eq!(client.connection_status("invalid").await?.state, "degraded");
     assert!(client.list_tools(McpListToolsRequest { server_id: "invalid".to_owned() }).await.is_err());
     client.close("invalid").await?;
@@ -282,6 +284,36 @@ async fn mcp_stdio_timeout_discards_session() -> Result<()> {
     client.initialize(McpInitializeRequest { server_id: "slow".to_owned() }).await?;
     assert!(client.list_tools(McpListToolsRequest { server_id: "slow".to_owned() }).await.expect_err("must time out").to_string().contains("timeout"));
     assert_eq!(client.connection_status("slow").await?.state, "degraded");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_stdio_close_allows_explicit_reinitialize() -> Result<()> {
+    let client = McpStdioClient::new(vec![McpStdioServerConfig {
+        server_id: "restart".to_owned(), command: env!("CARGO_BIN_EXE_mcp_stdio_fixture").to_owned(), args: Vec::new(), working_dir: None, timeout_secs: 1,
+        runtime_kind: None, script_entrypoint: None, runtime_resolution: None, env_keys: Vec::new(),
+    }]);
+    client.initialize(McpInitializeRequest { server_id: "restart".to_owned() }).await?;
+    client.close("restart").await?;
+    client.initialize(McpInitializeRequest { server_id: "restart".to_owned() }).await?;
+    assert_eq!(client.list_tools(McpListToolsRequest { server_id: "restart".to_owned() }).await?[0].name, "search_docs");
+    client.close("restart").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_stdio_serializes_concurrent_requests_per_session() -> Result<()> {
+    let client = std::sync::Arc::new(McpStdioClient::new(vec![McpStdioServerConfig {
+        server_id: "serial".to_owned(), command: env!("CARGO_BIN_EXE_mcp_stdio_fixture").to_owned(), args: vec!["--delay".to_owned()], working_dir: None, timeout_secs: 5,
+        runtime_kind: None, script_entrypoint: None, runtime_resolution: None, env_keys: Vec::new(),
+    }]));
+    client.initialize(McpInitializeRequest { server_id: "serial".to_owned() }).await?;
+    let started = std::time::Instant::now();
+    let first = { let client = client.clone(); tokio::spawn(async move { client.list_tools(McpListToolsRequest { server_id: "serial".to_owned() }).await }) };
+    let second = { let client = client.clone(); tokio::spawn(async move { client.list_tools(McpListToolsRequest { server_id: "serial".to_owned() }).await }) };
+    first.await??; second.await??;
+    assert!(started.elapsed() >= std::time::Duration::from_secs(3));
+    client.close("serial").await?;
     Ok(())
 }
 
