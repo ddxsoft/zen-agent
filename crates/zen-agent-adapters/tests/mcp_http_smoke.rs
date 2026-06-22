@@ -97,7 +97,7 @@ async fn mcp_http_client_classifies_unauthorized_without_secret_values() -> Resu
         .await
         .expect_err("unauthorized response should fail");
     let message = error.to_string();
-    assert!(message.contains("unauthorized"));
+    assert!(message.contains("mcp.operator.transport.unauthorized"), "{message}");
     assert!(!message.contains("sk-live-secret"));
     assert!(!message.contains("Bearer"));
     Ok(())
@@ -121,7 +121,12 @@ async fn mcp_http_client_classifies_protocol_shape_invalid() -> Result<()> {
         })
         .await
         .expect_err("invalid protocol shape should fail");
-    assert!(error.to_string().contains("protocol_invalid"));
+    assert!(
+        error
+            .to_string()
+            .contains("mcp.operator.transport.protocol_invalid"),
+        "{error}"
+    );
     Ok(())
 }
 

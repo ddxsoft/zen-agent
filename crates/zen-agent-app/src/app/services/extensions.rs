@@ -1383,10 +1383,10 @@ impl ExtensionService {
                             startup_policy: config.startup_policy.clone(),
                             env_keys: config.env_keys.clone(),
                             credential_refs: config
-                                .credential_ref
+                                .header_bindings
                                 .iter()
-                                .cloned()
-                                .collect::<Vec<_>>(),
+                                .map(|binding| binding.credential_ref.clone())
+                                .collect(),
                             allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
                             allowed_resource_uri_prefixes: config
                                 .allowed_resource_uri_prefixes

@@ -207,6 +207,33 @@ async fn mcp_operator_http_check_records_transport_error_category() -> Result<()
 }
 
 #[tokio::test]
+async fn mcp_operator_http_check_records_missing_credential_category() -> Result<()> {
+    let service = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-http-check-missing-credential")?)
+        .build_http_mcp_operator(
+            CountingMcpClient::initialize_error(
+                "docs_http",
+                "mcp.operator.credential.missing: credential.mcp.docs",
+            ),
+            Some(http_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000724",
+                "mcp.docs_http",
+            )?),
+        )
+        .await?;
+
+    let evidence = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await?;
+
+    assert_eq!(evidence.runtime_state, "degraded");
+    assert_eq!(evidence.reason_code, "mcp.operator.credential.missing");
+    assert_eq!(evidence.transport_error_category.as_deref(), Some("credential_missing"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_declared_stdio_setup_needed_records_runtime_evidence_without_startup() -> Result<()>
 {
     let mcp_client = CountingMcpClient::ready("runtime_docs");

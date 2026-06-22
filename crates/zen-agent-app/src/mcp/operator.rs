@@ -201,7 +201,12 @@ pub(crate) fn classify_mcp_operator_transport_error(
     error: &anyhow::Error,
 ) -> (McpOperatorReasonCode, String) {
     let message = error.to_string().to_ascii_lowercase();
-    if message.contains("unauthorized") || message.contains("401") {
+    if message.contains("mcp.operator.credential.missing") || message.contains("credential.disabled") {
+        (
+            McpOperatorReasonCode::CredentialMissing,
+            "credential_missing".to_owned(),
+        )
+    } else if message.contains("unauthorized") || message.contains("401") {
         (
             McpOperatorReasonCode::TransportUnauthorized,
             "unauthorized".to_owned(),

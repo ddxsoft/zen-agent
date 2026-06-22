@@ -128,7 +128,7 @@ impl McpHttpClient {
         let response_json: serde_json::Value = serde_json::from_str(&body)
             .map_err(|error| anyhow!("MCP HTTP protocol_invalid: {error}"))?;
         extract_mcp_json_rpc_result(response_json)
-            .map_err(|error| anyhow!("MCP HTTP {}: {error}", classify_http_mcp_error(&error)))
+            .map_err(|_| anyhow!("MCP HTTP protocol invalid"))
     }
 
     fn ensure_ready(&self, server_id: &str) -> Result<()> {
@@ -157,14 +157,17 @@ impl McpClientPort for McpHttpClient {
                 Ok(status)
             }
             Err(error) => {
-                let category = classify_http_mcp_error(&error);
+                if error.to_string().contains("unknown MCP server") {
+                    return Err(error);
+                }
+                let normalized = normalize_http_mcp_error(&error);
                 let status = McpConnectionStatus {
                     server_id: request.server_id,
                     state: McpConnectionState::Degraded.as_str().to_owned(),
-                    message: format!("MCP HTTP {category}"),
+                    message: normalized.to_string(),
                 };
                 self.set_status(status);
-                Err(anyhow!("MCP HTTP {category}: {error}"))
+                Err(normalized)
             }
         }
     }
@@ -230,20 +233,24 @@ impl McpClientPort for McpHttpClient {
     }
 }
 
-fn classify_http_mcp_error(error: &anyhow::Error) -> &'static str {
+fn normalize_http_mcp_error(error: &anyhow::Error) -> anyhow::Error {
     let message = error.to_string().to_ascii_lowercase();
-    if message.contains("401") || message.contains("unauthorized") {
-        "unauthorized"
+    if message.contains("mcp.operator.credential.missing") {
+        anyhow!(error.to_string())
+    } else if message.contains("credential.disabled") {
+        anyhow!("credential.disabled")
+    } else if message.contains("401") || message.contains("unauthorized") {
+        anyhow!("mcp.operator.transport.unauthorized")
     } else if message.contains("timeout") {
-        "timeout"
+        anyhow!("mcp.operator.transport.timeout")
     } else if message.contains("tls") || message.contains("certificate") {
-        "tls_failed"
+        anyhow!("mcp.operator.transport.tls_failed")
     } else if message.contains("missing mcp json-rpc result")
         || message.contains("protocol")
         || message.contains("json")
     {
-        "protocol_invalid"
+        anyhow!("mcp.operator.transport.protocol_invalid")
     } else {
-        "connect_failed"
+        anyhow!("mcp.operator.transport.connect_failed")
     }
 }
