@@ -8,6 +8,7 @@ mod managed_runtime;
 mod mcp_catalog;
 mod mcp_client_router;
 mod mcp_config;
+mod mcp_auth;
 mod mcp_http;
 mod mcp_protocol;
 mod mcp_sse;

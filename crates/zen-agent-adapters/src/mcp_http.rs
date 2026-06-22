@@ -8,6 +8,7 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use zen_agent_domain::McpConnectionState;
 use zen_agent_ports::{
+    CredentialPoolPort,
     McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
     McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
     McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
@@ -18,6 +19,7 @@ use crate::mcp_protocol::{
     map_mcp_resources_list_result, map_mcp_tool_call_result, map_mcp_tools_list_result,
 };
 use crate::McpHeaderBinding;
+use crate::mcp_auth::resolve_mcp_request_headers;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpHttpServerConfig {
@@ -29,15 +31,19 @@ pub struct McpHttpServerConfig {
     pub max_response_bytes: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct McpHttpClient {
     configs: Arc<BTreeMap<String, McpHttpServerConfig>>,
     statuses: Arc<Mutex<BTreeMap<String, McpConnectionStatus>>>,
     client: reqwest::Client,
+    credential_pool: Arc<dyn CredentialPoolPort>,
 }
 
 impl McpHttpClient {
-    pub fn new(configs: Vec<McpHttpServerConfig>) -> Result<Self> {
+    pub fn new(
+        configs: Vec<McpHttpServerConfig>,
+        credential_pool: Arc<dyn CredentialPoolPort>,
+    ) -> Result<Self> {
         let connect_timeout_secs = configs
             .iter()
             .map(|config| config.connect_timeout_secs)
@@ -61,6 +67,7 @@ impl McpHttpClient {
             ),
             statuses: Arc::new(Mutex::new(BTreeMap::new())),
             client,
+            credential_pool,
         })
     }
 
@@ -99,9 +106,11 @@ impl McpHttpClient {
         params: serde_json::Value,
     ) -> Result<serde_json::Value> {
         let config = self.config(server_id)?;
+        let headers = resolve_mcp_request_headers(self.credential_pool.as_ref(), &config.header_bindings).await?;
         let response = self
             .client
             .post(&config.endpoint_url)
+            .headers(headers)
             .json(&build_mcp_json_rpc_request(1, method, params))
             .send()
             .await?;
