@@ -154,6 +154,34 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
         rows.into_iter().map(map_background_job_row).collect()
     }
 
+    async fn list_active_background_jobs_for_session_by_type(
+        &self,
+        session_id: &SessionId,
+        job_type: &str,
+        limit: usize,
+    ) -> Result<Vec<BackgroundJobRecord>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT background_job_id, task_id, session_id, job_type, payload_json, due_at,
+                   lifecycle_state, output_json, last_error, created_at, updated_at, started_at,
+                   finished_at
+            FROM background_jobs
+            WHERE session_id = ?1
+              AND job_type = ?2
+              AND lifecycle_state IN ('PENDING', 'RUNNING')
+            ORDER BY created_at ASC, background_job_id ASC
+            LIMIT ?3
+            "#,
+        )
+        .bind(session_id.0.to_string())
+        .bind(job_type)
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(map_background_job_row).collect()
+    }
+
     async fn get_latest_background_job_for_session(
         &self,
         session_id: &SessionId,

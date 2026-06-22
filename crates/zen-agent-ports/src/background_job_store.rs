@@ -23,6 +23,13 @@ pub trait BackgroundJobStorePort: Send + Sync {
         limit: usize,
     ) -> Result<Vec<BackgroundJobRecord>>;
 
+    async fn list_active_background_jobs_for_session_by_type(
+        &self,
+        session_id: &SessionId,
+        job_type: &str,
+        limit: usize,
+    ) -> Result<Vec<BackgroundJobRecord>>;
+
     async fn get_latest_background_job_for_session(
         &self,
         session_id: &SessionId,

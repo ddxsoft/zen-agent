@@ -1,6 +1,113 @@
 use anyhow::Result;
 use time::OffsetDateTime;
-use zen_agent_domain::{MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionPolicy};
+use zen_agent_domain::{
+    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds,
+    MemoryArchivistTrigger, MemoryDepositionPolicy,
+};
+
+fn threshold_policy() -> MemoryDepositionPolicy {
+    MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        archivist_trigger: MemoryArchivistTrigger::Threshold,
+        preset: MemoryArchivistPreset::Threshold,
+        thresholds: MemoryArchivistThresholds {
+            enabled: true,
+            ..MemoryArchivistThresholds::default()
+        },
+        ..MemoryDepositionPolicy::default()
+    }
+}
+
+#[tokio::test]
+async fn threshold_preset_registers_metadata_only_check_job() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(threshold_policy())
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let submitted = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "secret=must-not-enter-threshold-job".to_owned(),
+        )
+        .await?;
+
+    let jobs = service
+        .task()
+        .list_task_background_jobs(submitted.task_id)
+        .await?;
+    let check = jobs
+        .iter()
+        .find(|job| job.job_type == "memory_deposition.threshold_check")
+        .expect("threshold check should be pending");
+    assert_eq!(check.lifecycle_state, "PENDING");
+    assert!(check.payload_json.contains("v0.8.5-m3-threshold-check-v1"));
+    assert!(check.payload_json.contains(&started.workspace_id));
+    assert!(check.payload_json.contains(&started.session_id));
+    assert!(!check.payload_json.contains("must-not-enter-threshold-job"));
+
+    let candidates = service
+        .memory()
+        .list_latest_memory_deposition_candidates_for_test(&started.workspace_id, 10)
+        .await?;
+    assert!(candidates.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_only_does_not_register_threshold_check_job() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        preset: MemoryArchivistPreset::ExplicitOnly,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let submitted = service
+        .session()
+        .submit_prompt(started.session_id, "ordinary completed turn".to_owned())
+        .await?;
+    let jobs = service
+        .task()
+        .list_task_background_jobs(submitted.task_id)
+        .await?;
+    assert!(jobs
+        .iter()
+        .all(|job| job.job_type != "memory_deposition.threshold_check"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pending_threshold_check_suppresses_duplicate_session_registration() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(threshold_policy())
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let first = service
+        .session()
+        .submit_prompt(started.session_id.clone(), "first turn".to_owned())
+        .await?;
+    let second = service
+        .session()
+        .submit_prompt(started.session_id, "second turn".to_owned())
+        .await?;
+    let first_jobs = service.task().list_task_background_jobs(first.task_id).await?;
+    let second_jobs = service.task().list_task_background_jobs(second.task_id).await?;
+    let checks = first_jobs
+        .iter()
+        .chain(second_jobs.iter())
+        .filter(|job| job.job_type == "memory_deposition.threshold_check")
+        .count();
+    assert_eq!(checks, 1);
+    Ok(())
+}
 
 #[tokio::test]
 async fn memory_archivist_background_job_is_queued_not_inline() -> Result<()> {

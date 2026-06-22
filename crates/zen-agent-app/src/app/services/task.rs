@@ -11,7 +11,8 @@ use zen_agent_domain::{
     ApprovalResolvedPayload, AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
     BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
     BackgroundJobScheduledPayload, BackgroundJobStartedPayload, LearningIntentReviewState,
-    MemoryArchivistMode, MemoryDepositionPolicy, MemoryDepositionRunSummary,
+    MemoryArchivistMode, MemoryArchivistPreset, MemoryDepositionPolicy,
+    MemoryDepositionRunSummary,
     MemoryDepositionSkipReason, MemoryDepositionState, MemoryRecord, MemoryScope,
     RememberedApprovalDecision, RuntimeEventKind, RuntimeEventRecord, TaskCreatedPayload,
     TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
@@ -537,6 +538,62 @@ impl TaskService {
             executed_job_count,
             failed_job_count,
         })
+    }
+
+    pub(crate) async fn register_memory_archivist_threshold_check(
+        &self,
+        task: &TaskRecord,
+    ) -> Result<Option<BackgroundJobRecord>> {
+        const JOB_TYPE: &str = "memory_deposition.threshold_check";
+        const ACTIVE_QUERY_LIMIT: usize = 1;
+
+        if !self.deps.memory_deposition_policy.enabled
+            || self.deps.memory_deposition_policy.preset != MemoryArchivistPreset::Threshold
+            || !self.deps.memory_deposition_policy.thresholds.enabled
+            || task.lifecycle_state != TaskLifecycleState::Completed
+        {
+            return Ok(None);
+        }
+        if !self
+            .deps
+            .background_jobs
+            .list_active_background_jobs_for_session_by_type(
+                &task.session_id,
+                JOB_TYPE,
+                ACTIVE_QUERY_LIMIT,
+            )
+            .await?
+            .is_empty()
+        {
+            return Ok(None);
+        }
+
+        let now = OffsetDateTime::now_utc();
+        let job = self
+            .deps
+            .background_jobs
+            .create_background_job(BackgroundJobRecord {
+                background_job_id: BackgroundJobId(Uuid::new_v4()),
+                task_id: task.task_id.clone(),
+                session_id: task.session_id.clone(),
+                job_type: JOB_TYPE.to_owned(),
+                payload_json: json!({
+                    "schema_version": "v0.8.5-m3-threshold-check-v1",
+                    "workspace_id": task.workspace_id,
+                    "session_id": task.session_id.0.to_string(),
+                })
+                .to_string(),
+                due_at: now,
+                lifecycle_state: BackgroundJobLifecycleState::Pending,
+                output_json: None,
+                last_error: None,
+                created_at: now,
+                updated_at: now,
+                started_at: None,
+                finished_at: None,
+            })
+            .await?;
+        Ok(Some(job))
     }
 
     pub(crate) async fn enqueue_memory_archivist_for_test(

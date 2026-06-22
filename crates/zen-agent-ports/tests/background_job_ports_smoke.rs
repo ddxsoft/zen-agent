@@ -45,6 +45,19 @@ impl BackgroundJobStorePort for NoopBackgroundJobStore {
         ))])
     }
 
+    async fn list_active_background_jobs_for_session_by_type(
+        &self,
+        session_id: &SessionId,
+        job_type: &str,
+        _limit: usize,
+    ) -> Result<Vec<BackgroundJobRecord>> {
+        Ok(vec![BackgroundJobRecord {
+            session_id: session_id.clone(),
+            job_type: job_type.to_owned(),
+            ..make_background_job_record(BackgroundJobId(Uuid::from_u128(11)))
+        }])
+    }
+
     async fn get_latest_background_job_for_session(
         &self,
         session_id: &SessionId,
@@ -77,6 +90,13 @@ async fn background_job_ports_smoke() -> Result<()> {
     let runnable = store
         .list_runnable_background_jobs(OffsetDateTime::UNIX_EPOCH, 10)
         .await?;
+    let active = store
+        .list_active_background_jobs_for_session_by_type(
+            &session_id,
+            "memory_deposition.threshold_check",
+            4,
+        )
+        .await?;
 
     assert_eq!(job.background_job_id, job_id);
     assert_eq!(job.lifecycle_state, BackgroundJobLifecycleState::Pending);
@@ -84,6 +104,9 @@ async fn background_job_ports_smoke() -> Result<()> {
     assert_eq!(task_jobs.len(), 1);
     assert_eq!(runnable.len(), 1);
     assert_eq!(runnable[0].job_type, "background:echo");
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].session_id, session_id);
+    assert_eq!(active[0].job_type, "memory_deposition.threshold_check");
     Ok(())
 }
 

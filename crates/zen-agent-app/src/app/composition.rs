@@ -3261,6 +3261,11 @@ impl RuntimeArchitecture {
                 .learning
                 .project_terminal_experience_for_task(&updated)
                 .await;
+            let _ = self
+                .services
+                .task
+                .register_memory_archivist_threshold_check(&updated)
+                .await;
         }
         Ok(updated)
     }
@@ -3281,6 +3286,11 @@ impl RuntimeArchitecture {
                 .services
                 .learning
                 .project_terminal_experience_for_task(&task)
+                .await;
+            let _ = self
+                .services
+                .task
+                .register_memory_archivist_threshold_check(&task)
                 .await;
         }
         Ok(task)

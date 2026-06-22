@@ -38,6 +38,38 @@ async fn sqlite_store_persists_background_jobs_across_reopen() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_lists_only_active_session_jobs_of_exact_type() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("active-job-type")).await?;
+    let session = make_idle_session();
+    let first_task = make_planned_task(session.session_id.clone());
+    let second_task = make_planned_task(session.session_id.clone());
+    store.create_session(session.clone()).await?;
+    store.create_task(first_task.clone()).await?;
+    store.create_task(second_task.clone()).await?;
+
+    let mut active = make_pending_background_job(&first_task);
+    active.job_type = "memory_deposition.threshold_check".to_owned();
+    store.create_background_job(active.clone()).await?;
+    let mut completed = make_pending_background_job(&second_task);
+    completed.job_type = "memory_deposition.threshold_check".to_owned();
+    completed.lifecycle_state = BackgroundJobLifecycleState::Succeeded;
+    store.create_background_job(completed).await?;
+    let unrelated = make_pending_background_job(&second_task);
+    store.create_background_job(unrelated).await?;
+
+    let jobs = store
+        .list_active_background_jobs_for_session_by_type(
+            &session.session_id,
+            "memory_deposition.threshold_check",
+            4,
+        )
+        .await?;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].background_job_id, active.background_job_id);
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
