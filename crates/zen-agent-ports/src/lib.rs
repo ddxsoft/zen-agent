@@ -63,7 +63,7 @@ pub use compatibility::CompatibilityCatalogPort;
 pub use context_projection_store::ContextProjectionStorePort;
 pub use credential_pool::{
     CredentialLookupRequest, CredentialMetadataSnapshot, CredentialPoolPort,
-    CredentialReadinessQuery, CredentialReadinessSnapshot,
+    CredentialReadinessQuery, CredentialReadinessSnapshot, ResolvedCredentialSecret,
 };
 pub use ecosystem::{EcosystemCatalogPort, EcosystemSnapshotQuery};
 pub use executable_lifecycle_store::{

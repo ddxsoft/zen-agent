@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{bail, Result};
 use async_trait::async_trait;
 use std::path::PathBuf;
 use time::OffsetDateTime;
@@ -7,7 +7,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     CredentialLookupRequest, CredentialMetadataSnapshot, CredentialPoolPort,
-    CredentialReadinessQuery, CredentialReadinessSnapshot,
+    CredentialReadinessQuery, CredentialReadinessSnapshot, ResolvedCredentialSecret,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +126,41 @@ impl LocalCredentialPool {
 
 #[async_trait]
 impl CredentialPoolPort for LocalCredentialPool {
+    async fn resolve_secret(
+        &self,
+        request: CredentialLookupRequest,
+    ) -> Result<ResolvedCredentialSecret> {
+        let credential_ref = request.credential_ref;
+        let Some(definition) = self
+            .definitions
+            .iter()
+            .find(|definition| definition.credential_ref == credential_ref)
+        else {
+            bail!("mcp.operator.credential.missing: {}", credential_ref.as_str());
+        };
+
+        if definition.scope != CredentialScope::Mcp {
+            bail!("mcp.operator.credential.missing: {}", credential_ref.as_str());
+        }
+        if definition.disabled {
+            bail!("credential.disabled: {}", credential_ref.as_str());
+        }
+        if definition.source != CredentialSource::Env {
+            bail!("mcp.operator.credential.missing: {}", credential_ref.as_str());
+        }
+        let Some(env_key) = definition.env_key.as_deref() else {
+            bail!("mcp.operator.credential.missing: {}", credential_ref.as_str());
+        };
+        let Some(value) = std::env::var_os(env_key).filter(|value| !value.is_empty()) else {
+            bail!("mcp.operator.credential.missing: {}", credential_ref.as_str());
+        };
+        let Some(value) = value.into_string().ok() else {
+            bail!("mcp.operator.credential.missing: {}", credential_ref.as_str());
+        };
+
+        Ok(ResolvedCredentialSecret::new(value))
+    }
+
     async fn get_metadata(
         &self,
         request: CredentialLookupRequest,

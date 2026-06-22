@@ -10,6 +10,22 @@ pub struct CredentialLookupRequest {
     pub credential_ref: CredentialReference,
 }
 
+/// Opaque credential material for transport adapters.
+///
+/// This type deliberately does not implement `Debug`, `Serialize`, or `Deserialize` so
+/// resolved secrets cannot accidentally be included in diagnostics or snapshots.
+pub struct ResolvedCredentialSecret(String);
+
+impl ResolvedCredentialSecret {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialReadinessQuery {
     pub scope: Option<CredentialScope>,
@@ -71,6 +87,11 @@ impl CredentialReadinessSnapshot {
 
 #[async_trait]
 pub trait CredentialPoolPort: Send + Sync {
+    async fn resolve_secret(
+        &self,
+        request: CredentialLookupRequest,
+    ) -> Result<ResolvedCredentialSecret>;
+
     async fn get_metadata(
         &self,
         request: CredentialLookupRequest,

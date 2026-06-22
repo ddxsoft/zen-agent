@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard};
 use tempfile::NamedTempFile;
 use zen_agent_adapters::{CredentialDefinition, LocalCredentialPool};
 use zen_agent_domain::{CredentialKind, CredentialReference, CredentialScope, CredentialState};
-use zen_agent_ports::{CredentialPoolPort, CredentialReadinessQuery};
+use zen_agent_ports::{CredentialLookupRequest, CredentialPoolPort, CredentialReadinessQuery};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -101,5 +101,78 @@ async fn disabled_file_and_test_stub_states_are_redacted_metadata_only() -> Resu
     assert_eq!(snapshot.disabled_count, 1);
     assert!(json.contains("workspace.file.configured"));
     assert!(!json.contains("file-secret-value"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_env_credential_resolves_only_for_matching_mcp_reference() -> Result<()> {
+    let _guard = env_lock();
+    std::env::set_var("ZEN_AGENT_TEST_MCP_SECRET", "sk-live-secret");
+    let pool = LocalCredentialPool::new(vec![CredentialDefinition::env(
+        CredentialReference::new("credential.mcp.docs")?,
+        CredentialScope::Mcp,
+        CredentialKind::ApiKey,
+        "ZEN_AGENT_TEST_MCP_SECRET",
+    )]);
+
+    let secret = pool
+        .resolve_secret(CredentialLookupRequest {
+            credential_ref: CredentialReference::new("credential.mcp.docs")?,
+        })
+        .await?;
+
+    assert_eq!(secret.expose(), "sk-live-secret");
+    std::env::remove_var("ZEN_AGENT_TEST_MCP_SECRET");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_secret_resolution_rejects_missing_disabled_and_non_mcp_references() -> Result<()> {
+    let _guard = env_lock();
+    std::env::remove_var("ZEN_AGENT_TEST_MCP_MISSING");
+    let mut disabled = CredentialDefinition::env(
+        CredentialReference::new("credential.mcp.disabled")?,
+        CredentialScope::Mcp,
+        CredentialKind::ApiKey,
+        "ZEN_AGENT_TEST_MCP_DISABLED",
+    );
+    disabled.disabled = true;
+    let pool = LocalCredentialPool::new(vec![
+        CredentialDefinition::env(
+            CredentialReference::new("credential.mcp.missing")?,
+            CredentialScope::Mcp,
+            CredentialKind::ApiKey,
+            "ZEN_AGENT_TEST_MCP_MISSING",
+        ),
+        disabled,
+        CredentialDefinition::env(
+            CredentialReference::new("provider.openai.default")?,
+            CredentialScope::Provider,
+            CredentialKind::ApiKey,
+            "ZEN_AGENT_TEST_MCP_SECRET",
+        ),
+    ]);
+
+    for (credential_ref, reason) in [
+        ("credential.mcp.missing", "mcp.operator.credential.missing"),
+        ("credential.mcp.disabled", "credential.disabled"),
+        ("provider.openai.default", "mcp.operator.credential.missing"),
+        ("credential.mcp.unknown", "mcp.operator.credential.missing"),
+    ] {
+        let result = pool
+            .resolve_secret(CredentialLookupRequest {
+                credential_ref: CredentialReference::new(credential_ref)?,
+            })
+            .await;
+        assert!(result.is_err(), "reference must not resolve");
+        let error = match result {
+            Ok(_) => unreachable!("checked above"),
+            Err(error) => error,
+        };
+        let message = error.to_string();
+        assert!(message.contains(reason), "{message}");
+        assert!(message.contains(credential_ref), "{message}");
+        assert!(!message.contains("sk-live-secret"), "{message}");
+    }
     Ok(())
 }

@@ -6,7 +6,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     CredentialLookupRequest, CredentialMetadataSnapshot, CredentialPoolPort,
-    CredentialReadinessQuery, CredentialReadinessSnapshot,
+    CredentialReadinessQuery, CredentialReadinessSnapshot, ResolvedCredentialSecret,
 };
 
 #[derive(Clone, Default)]
@@ -16,6 +16,16 @@ struct InMemoryCredentialPool {
 
 #[async_trait]
 impl CredentialPoolPort for InMemoryCredentialPool {
+    async fn resolve_secret(
+        &self,
+        request: CredentialLookupRequest,
+    ) -> Result<ResolvedCredentialSecret> {
+        anyhow::bail!(
+            "mcp.operator.credential.missing: {}",
+            request.credential_ref.as_str()
+        )
+    }
+
     async fn get_metadata(
         &self,
         request: CredentialLookupRequest,
