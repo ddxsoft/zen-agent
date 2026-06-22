@@ -417,6 +417,15 @@ fn memory_deposition_contract_exposes_stable_names_and_default_policy() {
         MemoryDepositionDegradedReason::StoreUnavailable.as_str(),
         "store_unavailable"
     );
+    assert_eq!(MemoryDepositionDegradedReason::Timeout.as_str(), "timeout");
+    assert_eq!(
+        MemoryDepositionDegradedReason::BudgetExceeded.as_str(),
+        "budget_exceeded"
+    );
+    assert_eq!(
+        MemoryDepositionDegradedReason::ReentrySuppressed.as_str(),
+        "reentry_suppressed"
+    );
 
     let policy = MemoryDepositionPolicy::default();
     assert!(!policy.enabled);

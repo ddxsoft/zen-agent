@@ -84,6 +84,7 @@ pub struct FaultInjectingMemoryStore {
     fail_recall: bool,
     fail_write: bool,
     fail_quality_rollup: bool,
+    deposition_run_delay_ms: u64,
     write_attempts: Arc<AtomicUsize>,
 }
 
@@ -94,6 +95,7 @@ impl FaultInjectingMemoryStore {
             fail_recall: true,
             fail_write: false,
             fail_quality_rollup: false,
+            deposition_run_delay_ms: 0,
             write_attempts: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -104,6 +106,7 @@ impl FaultInjectingMemoryStore {
             fail_recall: false,
             fail_write: true,
             fail_quality_rollup: false,
+            deposition_run_delay_ms: 0,
             write_attempts: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -114,6 +117,18 @@ impl FaultInjectingMemoryStore {
             fail_recall: false,
             fail_write: false,
             fail_quality_rollup: true,
+            deposition_run_delay_ms: 0,
+            write_attempts: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    pub(crate) fn deposition_slow(inner: SqliteRuntimeStateStore, delay_ms: u64) -> Self {
+        Self {
+            inner,
+            fail_recall: false,
+            fail_write: false,
+            fail_quality_rollup: false,
+            deposition_run_delay_ms: delay_ms,
             write_attempts: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -357,6 +372,12 @@ impl MemoryDepositionStorePort for FaultInjectingMemoryStore {
         &self,
         run: MemoryDepositionRunSummary,
     ) -> Result<MemoryDepositionRunSummary> {
+        if self.deposition_run_delay_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(
+                self.deposition_run_delay_ms,
+            ))
+            .await;
+        }
         self.inner.persist_memory_deposition_run(run).await
     }
 

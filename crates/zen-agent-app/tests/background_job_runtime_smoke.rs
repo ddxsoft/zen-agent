@@ -123,6 +123,102 @@ async fn context_pressure_threshold_reuses_prompt_assembly_evidence() -> Result<
 }
 
 #[tokio::test]
+async fn failed_threshold_archivist_does_not_block_prompt_or_scheduler() -> Result<()> {
+    let mut policy = threshold_policy_with_counts(1, 0, 0);
+    policy.timeout_ms = 1;
+    policy.thresholds.timeout_ms = 1;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_deposition_slow(25)
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "first bounded turn".to_owned())
+        .await?;
+
+    let check_tick = service
+        .task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+    assert_eq!(check_tick.failed_job_count, 0);
+    let extraction_tick = service
+        .task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+    assert_eq!(extraction_tick.executed_job_count, 1);
+    assert_eq!(extraction_tick.failed_job_count, 0);
+
+    let runs = service
+        .memory()
+        .list_latest_memory_deposition_runs_for_test(&started.workspace_id, 10)
+        .await?;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].degraded_count, 1);
+    assert_eq!(
+        runs[0]
+            .degraded_reason
+            .expect("controlled degraded reason")
+            .as_str(),
+        "timeout"
+    );
+
+    let later = service
+        .session()
+        .submit_prompt(started.session_id, "later prompt still succeeds".to_owned())
+        .await?;
+    assert_eq!(later.task_lifecycle_state, "COMPLETED");
+    Ok(())
+}
+
+#[tokio::test]
+async fn archivist_records_source_budget_exhaustion() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        max_source_events: 1,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "remember that I prefer bounded source ranges".to_owned(),
+        )
+        .await?;
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "remember that I prefer a second bounded source".to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .enqueue_memory_archivist_for_test(started.session_id.clone(), started.workspace_id.clone())
+        .await?;
+    service.task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+
+    let runs = service
+        .memory()
+        .list_latest_memory_deposition_runs_for_test(&started.workspace_id, 10)
+        .await?;
+    assert_eq!(runs[0].degraded_count, 1);
+    assert_eq!(
+        runs[0].degraded_reason.map(|reason| reason.as_str()),
+        Some("budget_exceeded")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn threshold_preset_registers_metadata_only_check_job() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_memory_deposition_policy(threshold_policy())

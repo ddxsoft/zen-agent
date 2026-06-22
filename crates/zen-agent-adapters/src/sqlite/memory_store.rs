@@ -1267,10 +1267,11 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
                 proposed_count,
                 skipped_count,
                 degraded_count,
+                degraded_reason,
                 duplicate_count,
                 created_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
             "#,
         )
         .bind(run.run_id.0.to_string())
@@ -1281,6 +1282,7 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
         .bind(i64::from(run.proposed_count))
         .bind(i64::from(run.skipped_count))
         .bind(i64::from(run.degraded_count))
+        .bind(run.degraded_reason.map(|reason| reason.as_str()))
         .bind(i64::from(run.duplicate_count))
         .bind(format_timestamp(run.created_at)?)
         .execute(&self.pool)
@@ -1298,7 +1300,8 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT
                 run_id, workspace_id, trigger, source_sequence_start, source_sequence_end,
-                proposed_count, skipped_count, degraded_count, duplicate_count, created_at
+                proposed_count, skipped_count, degraded_count, degraded_reason, duplicate_count,
+                created_at
             FROM memory_deposition_runs
             WHERE workspace_id = ?1
             ORDER BY created_at DESC, run_id DESC
@@ -1457,6 +1460,11 @@ fn map_memory_deposition_run_row(
         proposed_count: row.get::<i64, _>("proposed_count") as u32,
         skipped_count: row.get::<i64, _>("skipped_count") as u32,
         degraded_count: row.get::<i64, _>("degraded_count") as u32,
+        degraded_reason: row
+            .get::<Option<String>, _>("degraded_reason")
+            .as_deref()
+            .map(parse_memory_deposition_degraded_reason)
+            .transpose()?,
         duplicate_count: row.get::<i64, _>("duplicate_count") as u32,
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     };
@@ -1578,6 +1586,9 @@ fn parse_memory_deposition_degraded_reason(value: &str) -> Result<MemoryDepositi
         "store_unavailable" => Ok(MemoryDepositionDegradedReason::StoreUnavailable),
         "extraction_failed" => Ok(MemoryDepositionDegradedReason::ExtractionFailed),
         "validation_failed" => Ok(MemoryDepositionDegradedReason::ValidationFailed),
+        "timeout" => Ok(MemoryDepositionDegradedReason::Timeout),
+        "budget_exceeded" => Ok(MemoryDepositionDegradedReason::BudgetExceeded),
+        "reentry_suppressed" => Ok(MemoryDepositionDegradedReason::ReentrySuppressed),
         _ => Err(anyhow!(
             "unknown memory deposition degraded reason: {value}"
         )),

@@ -809,6 +809,9 @@ pub enum MemoryDepositionDegradedReason {
     StoreUnavailable,
     ExtractionFailed,
     ValidationFailed,
+    Timeout,
+    BudgetExceeded,
+    ReentrySuppressed,
 }
 
 impl MemoryDepositionDegradedReason {
@@ -817,6 +820,9 @@ impl MemoryDepositionDegradedReason {
             Self::StoreUnavailable => "store_unavailable",
             Self::ExtractionFailed => "extraction_failed",
             Self::ValidationFailed => "validation_failed",
+            Self::Timeout => "timeout",
+            Self::BudgetExceeded => "budget_exceeded",
+            Self::ReentrySuppressed => "reentry_suppressed",
         }
     }
 }
@@ -1205,6 +1211,8 @@ pub struct MemoryDepositionRunSummary {
     pub proposed_count: u32,
     pub skipped_count: u32,
     pub degraded_count: u32,
+    #[serde(default)]
+    pub degraded_reason: Option<MemoryDepositionDegradedReason>,
     pub duplicate_count: u32,
     pub created_at: OffsetDateTime,
 }
@@ -1230,6 +1238,7 @@ impl MemoryDepositionRunSummary {
             proposed_count,
             skipped_count,
             degraded_count: 0,
+            degraded_reason: None,
             duplicate_count,
             created_at: now,
         };

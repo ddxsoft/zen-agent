@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -13,7 +16,8 @@ use zen_agent_domain::{
     BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
     BackgroundJobScheduledPayload, BackgroundJobStartedPayload, LearningIntentReviewState,
     ContextSignalEmittedPayload, MemoryArchivistMode, MemoryArchivistPreset,
-    MemoryArchivistThresholdInput, MemoryDepositionPolicy, MemoryDepositionRunSummary,
+    MemoryArchivistThresholdInput, MemoryDepositionDegradedReason, MemoryDepositionPolicy,
+    MemoryDepositionRunSummary,
     MemoryDepositionSkipReason, MemoryDepositionState, MemoryRecord, MemoryScope,
     RememberedApprovalDecision, RuntimeEventKind, RuntimeEventRecord, TaskCreatedPayload,
     TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
@@ -85,11 +89,15 @@ pub(crate) struct TaskServiceDeps {
 #[derive(Clone)]
 pub(crate) struct TaskService {
     deps: TaskServiceDeps,
+    archivist_running: Arc<Mutex<HashSet<String>>>,
 }
 
 impl TaskService {
     pub(crate) fn new(deps: TaskServiceDeps) -> Self {
-        Self { deps }
+        Self {
+            deps,
+            archivist_running: Arc::new(Mutex::new(HashSet::new())),
+        }
     }
 
     pub(crate) const fn service_name(&self) -> &'static str {
@@ -964,19 +972,84 @@ impl TaskService {
             .to_owned();
         let session_id = payload["session_id"].as_str().map(str::to_owned);
         let trigger = payload["trigger"].as_str().unwrap_or("background");
-        let run = self
-            .run_memory_archivist_background_job(trigger, workspace_id, session_id)
-            .await?;
-        let output_json = json!({
-            "status": "memory_archivist_completed",
-            "run_id": run.run_id.0.to_string(),
-            "proposed_count": run.proposed_count,
-            "skipped_count": run.skipped_count,
-            "degraded_count": run.degraded_count,
-            "duplicate_count": run.duplicate_count,
-        })
-        .to_string();
-        Ok((String::new(), output_json))
+        if !self
+            .archivist_running
+            .lock()
+            .expect("memory archivist guard poisoned")
+            .insert(workspace_id.clone())
+        {
+            let run = self
+                .persist_degraded_archivist_run(
+                    workspace_id,
+                    trigger,
+                    MemoryDepositionDegradedReason::ReentrySuppressed,
+                )
+                .await?;
+            return Ok((String::new(), memory_archivist_output_json(&run)));
+        }
+
+        let timeout_ms = self.archivist_timeout_ms(trigger);
+        let execution = tokio::time::timeout(
+            std::time::Duration::from_millis(timeout_ms),
+            self.run_memory_archivist_background_job(trigger, workspace_id.clone(), session_id),
+        )
+        .await;
+        self.archivist_running
+            .lock()
+            .expect("memory archivist guard poisoned")
+            .remove(&workspace_id);
+        let run = match execution {
+            Ok(Ok(run)) => run,
+            Ok(Err(_)) => {
+                self.persist_degraded_archivist_run(
+                    workspace_id,
+                    trigger,
+                    MemoryDepositionDegradedReason::ExtractionFailed,
+                )
+                .await?
+            }
+            Err(_) => {
+                self.persist_degraded_archivist_run(
+                    workspace_id,
+                    trigger,
+                    MemoryDepositionDegradedReason::Timeout,
+                )
+                .await?
+            }
+        };
+        Ok((String::new(), memory_archivist_output_json(&run)))
+    }
+
+    fn archivist_timeout_ms(&self, trigger: &str) -> u64 {
+        if trigger == "threshold" {
+            self.deps.memory_deposition_policy.thresholds.timeout_ms
+        } else {
+            self.deps.memory_deposition_policy.timeout_ms
+        }
+    }
+
+    async fn persist_degraded_archivist_run(
+        &self,
+        workspace_id: String,
+        trigger: &str,
+        reason: MemoryDepositionDegradedReason,
+    ) -> Result<MemoryDepositionRunSummary> {
+        let mut run = MemoryDepositionRunSummary::new(
+            workspace_id,
+            trigger.to_owned(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            OffsetDateTime::now_utc(),
+        )?;
+        run.degraded_count = 1;
+        run.degraded_reason = Some(reason);
+        self.deps
+            .memory_deposition
+            .persist_memory_deposition_run(run)
+            .await
     }
 
     async fn execute_memory_archivist_threshold_check(
@@ -1127,8 +1200,8 @@ impl TaskService {
             );
         }
 
-        let sources = self
-            .collect_memory_archivist_sources(&workspace_id, session_id.as_deref())
+        let (sources, source_budget_exceeded) = self
+            .collect_memory_archivist_sources(trigger, &workspace_id, session_id.as_deref())
             .await?;
         let start = sources
             .first()
@@ -1138,11 +1211,21 @@ impl TaskService {
             .last()
             .map(|source| source.sequence_no)
             .unwrap_or(start);
+        let max_candidates = if trigger == "threshold" {
+            self.deps.memory_deposition_policy.thresholds.max_candidates
+        } else {
+            self.deps.memory_deposition_policy.max_candidates
+        };
+        let max_preview_chars = if trigger == "threshold" {
+            self.deps.memory_deposition_policy.thresholds.max_preview_chars
+        } else {
+            self.deps.memory_deposition_policy.max_preview_chars
+        };
         let proposals = build_deterministic_archivist_proposals(MemoryArchivistWorkflowInput {
             workspace_id: workspace_id.clone(),
             session_id,
             sources,
-            max_candidates: self.deps.memory_deposition_policy.max_candidates as usize,
+            max_candidates: max_candidates as usize,
             now,
         })?;
 
@@ -1152,7 +1235,7 @@ impl TaskService {
         for proposal in proposals {
             let mut candidate = build_memory_deposition_candidate(
                 proposal,
-                self.deps.memory_deposition_policy.max_preview_chars as usize,
+                max_preview_chars as usize,
                 now,
             )?;
 
@@ -1233,7 +1316,7 @@ impl TaskService {
                 .await?;
         }
 
-        let run = MemoryDepositionRunSummary::new(
+        let mut run = MemoryDepositionRunSummary::new(
             workspace_id,
             trigger.to_owned(),
             start,
@@ -1243,6 +1326,10 @@ impl TaskService {
             duplicate_count,
             now,
         )?;
+        if source_budget_exceeded {
+            run.degraded_count = 1;
+            run.degraded_reason = Some(MemoryDepositionDegradedReason::BudgetExceeded);
+        }
         self.deps
             .memory_deposition
             .persist_memory_deposition_run(run)
@@ -1251,10 +1338,18 @@ impl TaskService {
 
     async fn collect_memory_archivist_sources(
         &self,
+        trigger: &str,
         workspace_id: &str,
         session_id: Option<&str>,
-    ) -> Result<Vec<MemoryArchivistSourceSummary>> {
-        let limit = self.deps.memory_deposition_policy.max_source_events as usize;
+    ) -> Result<(Vec<MemoryArchivistSourceSummary>, bool)> {
+        let limit = if trigger == "threshold" {
+            self.deps
+                .memory_deposition_policy
+                .thresholds
+                .max_source_events
+        } else {
+            self.deps.memory_deposition_policy.max_source_events
+        } as usize;
         let mut sources = Vec::new();
         if let Some(session_id) = session_id {
             let session_id = zen_agent_domain::SessionId(Uuid::parse_str(session_id)?);
@@ -1267,10 +1362,11 @@ impl TaskService {
                 )
             }));
         }
-        if sources.len() > limit {
+        let budget_exceeded = sources.len() > limit;
+        if budget_exceeded {
             sources = sources.split_off(sources.len().saturating_sub(limit));
         }
-        Ok(sources)
+        Ok((sources, budget_exceeded))
     }
 
     async fn has_pending_learning_intent_for_archivist(
@@ -1776,6 +1872,23 @@ fn normalize_task_deposition_match_text(value: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_ascii_lowercase()
+}
+
+fn memory_archivist_output_json(run: &MemoryDepositionRunSummary) -> String {
+    json!({
+        "status": if run.degraded_count > 0 {
+            "memory_archivist_degraded"
+        } else {
+            "memory_archivist_completed"
+        },
+        "run_id": run.run_id.0.to_string(),
+        "proposed_count": run.proposed_count,
+        "skipped_count": run.skipped_count,
+        "degraded_count": run.degraded_count,
+        "degraded_reason": run.degraded_reason.map(|reason| reason.as_str()),
+        "duplicate_count": run.duplicate_count,
+    })
+    .to_string()
 }
 
 #[async_trait]

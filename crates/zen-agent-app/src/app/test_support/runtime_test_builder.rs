@@ -680,6 +680,62 @@ Use this fixture only for runtime setup-needed smoke tests.
         })
     }
 
+    pub async fn build_memory_deposition_slow(
+        self,
+        delay_ms: u64,
+    ) -> Result<MemoryAwareZenAgentApp> {
+        let memory_deposition_policy = self.memory_deposition_policy.clone();
+        let (database_url, workspace_root) = self.fixture_locations();
+        std::fs::create_dir_all(&workspace_root)?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let memory_store =
+            super::FaultInjectingMemoryStore::deposition_slow(store.clone(), delay_ms);
+        let chat_model = RecordingChatModel::default();
+        let runtime_options = RuntimeOptions {
+            memory_deposition_policy: memory_deposition_policy.unwrap_or_default(),
+            external_source_trust_policy_store: Some(Arc::new(store.clone())),
+            executable_source_lifecycle_store: Some(Arc::new(store.clone())),
+            mcp_operator_store: Some(Arc::new(store.clone())),
+            ..RuntimeOptions::default()
+        };
+        let architecture = build_runtime_architecture(
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &memory_store,
+            &store,
+            &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
+            &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
+            &zen_agent_adapters::BuiltinPromptInjectionGuard::default(),
+            &zen_agent_adapters::BuiltinToolOutputCompactor::default(),
+            &chat_model,
+            &zen_agent_adapters::StaticPersonalPolicyEvaluator::for_p4_m4(),
+            &store,
+            &zen_agent_adapters::StaticSandboxProfileCatalog::for_p4_m4(),
+            &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
+            &store,
+            &store,
+            &store,
+            &store,
+            Arc::new(store.clone()),
+            &store,
+            &store,
+            &store,
+            workspace_root,
+            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
+            crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
+            runtime_options,
+        );
+        Ok(MemoryAwareZenAgentApp {
+            app: ZenAgentApp::from_architecture(architecture),
+            chat_model,
+        })
+    }
+
     pub async fn build_memory_write_failing(self) -> Result<ZenAgentApp> {
         let (database_url, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;

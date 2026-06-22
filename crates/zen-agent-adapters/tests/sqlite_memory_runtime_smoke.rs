@@ -5,8 +5,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    MaintenanceJobRecord, MemoryDepositionCandidate, MemoryDepositionKind,
-    MemoryDepositionRunSummary, MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk,
+    MaintenanceJobRecord, MemoryDepositionCandidate, MemoryDepositionDegradedReason,
+    MemoryDepositionKind, MemoryDepositionRunSummary, MemoryDepositionSource,
+    MemoryDepositionState, MemoryEvidenceChunk,
     MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceLifecycleState,
     MemoryEvidenceProvenance, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink,
@@ -1055,7 +1056,7 @@ async fn sqlite_persists_memory_deposition_candidates_and_runs_additively() -> R
     assert_eq!(found.rule_sub_key, candidate.rule_sub_key);
     assert!(!found.content_preview.contains("sk-"));
 
-    let run = MemoryDepositionRunSummary::new(
+    let mut run = MemoryDepositionRunSummary::new(
         "workspace-1".to_owned(),
         "manual".to_owned(),
         1,
@@ -1065,6 +1066,8 @@ async fn sqlite_persists_memory_deposition_candidates_and_runs_additively() -> R
         0,
         OffsetDateTime::UNIX_EPOCH,
     )?;
+    run.degraded_count = 1;
+    run.degraded_reason = Some(MemoryDepositionDegradedReason::Timeout);
     store.persist_memory_deposition_run(run.clone()).await?;
 
     let candidates = store
@@ -1076,6 +1079,10 @@ async fn sqlite_persists_memory_deposition_candidates_and_runs_additively() -> R
     assert_eq!(candidates.len(), 1);
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].run_id, run.run_id);
+    assert_eq!(
+        runs[0].degraded_reason,
+        Some(MemoryDepositionDegradedReason::Timeout)
+    );
     Ok(())
 }
 

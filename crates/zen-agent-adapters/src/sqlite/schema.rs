@@ -1390,6 +1390,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             proposed_count INTEGER NOT NULL,
             skipped_count INTEGER NOT NULL,
             degraded_count INTEGER NOT NULL,
+            degraded_reason TEXT,
             duplicate_count INTEGER NOT NULL,
             created_at TEXT NOT NULL
         );
@@ -1397,6 +1398,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+    ensure_column(pool, "memory_deposition_runs", "degraded_reason", "TEXT").await?;
 
     sqlx::query(
         r#"
