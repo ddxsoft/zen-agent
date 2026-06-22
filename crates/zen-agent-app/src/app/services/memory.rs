@@ -1536,14 +1536,14 @@ fn build_memory_evidence_snapshot(chunk: MemoryEvidenceChunk) -> MemoryEvidenceS
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct MemoryQualityStoreCounts {
+pub struct MemoryQualityStoreCounts {
     pub committed_memory_count: u32,
     pub committed_importance_tag_count: u32,
     pub deposition_proposed_count: u32,
     pub deposition_accepted_write_count: u32,
 }
 
-pub(crate) fn build_memory_quality_snapshot_from_rows(
+pub fn build_memory_quality_snapshot_from_rows(
     workspace_id: &str,
     generated_at: OffsetDateTime,
     rows: Vec<MemoryQualityRecallEvent>,

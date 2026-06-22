@@ -27,6 +27,7 @@ pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use app::runtime::ZenAgentApp;
 pub use app::runtime_builder::{RuntimeBuilder, RuntimeDependencyConfig};
+pub use app::services::memory::MemoryQualityStoreCounts;
 pub use app::test_support::{
     build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
     build_skill_package_catalog_service_for_test, http_mcp_trust_policy_for_test,
@@ -215,6 +216,9 @@ pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, Sess
 pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test, CompressionPromptContext,
 };
+
+pub use app::services::memory::build_memory_quality_snapshot_from_rows
+    as build_memory_quality_snapshot_from_rows_for_test;
 pub use stewardship::api::{
     ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
     CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
