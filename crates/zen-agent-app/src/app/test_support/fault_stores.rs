@@ -11,16 +11,17 @@ use zen_agent_domain::{
     MemoryDepositionRunSummary, MemoryEvidenceChunk, MemoryEvidenceChunkId,
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId,
-    MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome,
-    MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecallZeroMatchBucket,
-    MemoryRecord, ProfileFact, ProfileFactId, ProfileFactState, RuntimeEventRecord, ScheduleIntent,
-    ScheduleIntentId, ScheduledAutomationRun, SessionId, StewardshipGoal, StewardshipGoalId,
-    WatchTrigger, WatchTriggerId,
+    MemoryImportanceRecord, MemoryImportanceReviewState, MemoryRecallAdapterPath,
+    MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
+    MemoryRecallReason, MemoryRecallResult, MemoryRecallZeroMatchBucket, MemoryRecord, ProfileFact,
+    ProfileFactId, ProfileFactState, RuntimeEventRecord, ScheduleIntent, ScheduleIntentId,
+    ScheduledAutomationRun, SessionId, StewardshipGoal, StewardshipGoalId, WatchTrigger,
+    WatchTriggerId,
 };
 use zen_agent_ports::{
-    AcceptedMemoryImportance, AutonomyStorePort, MemoryDepositionStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort,
-    ProfileFactStorePort, RuntimeEventStorePort, StewardshipStorePort,
+    AcceptedMemoryImportance, AutonomyStorePort, CommittedMemoryImportance,
+    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort,
+    RuntimeEventStorePort, StewardshipStorePort,
 };
 #[derive(Debug, Clone)]
 pub struct ProjectionReadSpyRuntimeEventStore {
@@ -163,7 +164,9 @@ impl MemoryStorePort for FaultInjectingMemoryStore {
                 scored_count: count,
                 post_min_score_count: count,
                 selected_count: 0,
-                zero_match_bucket: results.is_empty().then_some(MemoryRecallZeroMatchBucket::StoreEmpty),
+                zero_match_bucket: results
+                    .is_empty()
+                    .then_some(MemoryRecallZeroMatchBucket::StoreEmpty),
                 degraded_reason: Some(MemoryRecallDegradedReason::ScoreUnavailable),
             },
             results,
@@ -264,6 +267,36 @@ impl MemoryDepositionStorePort for FaultInjectingMemoryStore {
     ) -> Result<Vec<AcceptedMemoryImportance>> {
         self.inner
             .list_accepted_memory_importance(workspace_id, memory_ids)
+            .await
+    }
+
+    async fn persist_memory_importance_record(
+        &self,
+        record: MemoryImportanceRecord,
+    ) -> Result<MemoryImportanceRecord> {
+        self.inner.persist_memory_importance_record(record).await
+    }
+
+    async fn review_memory_importance_tag(
+        &self,
+        workspace_id: &str,
+        memory_id: &MemoryId,
+        review_state: MemoryImportanceReviewState,
+        operator_note: Option<String>,
+        now: time::OffsetDateTime,
+    ) -> Result<Option<MemoryImportanceRecord>> {
+        self.inner
+            .review_memory_importance_tag(workspace_id, memory_id, review_state, operator_note, now)
+            .await
+    }
+
+    async fn list_committed_memory_importance_tags(
+        &self,
+        workspace_id: &str,
+        memory_ids: &[MemoryId],
+    ) -> Result<Vec<CommittedMemoryImportance>> {
+        self.inner
+            .list_committed_memory_importance_tags(workspace_id, memory_ids)
             .await
     }
 

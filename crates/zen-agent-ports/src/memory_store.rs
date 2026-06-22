@@ -1,12 +1,14 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use time::OffsetDateTime;
 use zen_agent_domain::{
     MemoryDepositionCandidate, MemoryDepositionRunSummary, MemoryEvidenceChunk,
     MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
     MemoryEvidenceLifecycleState, MemoryEvidenceQuery, MemoryEvidenceReviewState,
-    MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryId, MemoryImportanceSignal,
-    MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult, MemoryRecord, MemoryScope,
-    SessionId,
+    MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryId, MemoryImportanceRecord,
+    MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
+    MemoryImportanceTag, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult, MemoryRecord,
+    MemoryScope, SessionId,
 };
 
 #[async_trait]
@@ -72,6 +74,14 @@ pub struct AcceptedMemoryImportance {
     pub importance_signal: MemoryImportanceSignal,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommittedMemoryImportance {
+    pub memory_id: MemoryId,
+    pub scope: MemoryScope,
+    pub tag: MemoryImportanceTag,
+    pub source: MemoryImportanceSource,
+}
+
 #[async_trait]
 pub trait MemoryDepositionStorePort: Send + Sync {
     async fn persist_memory_deposition_candidate(
@@ -95,6 +105,26 @@ pub trait MemoryDepositionStorePort: Send + Sync {
         workspace_id: &str,
         memory_ids: &[MemoryId],
     ) -> Result<Vec<AcceptedMemoryImportance>>;
+
+    async fn persist_memory_importance_record(
+        &self,
+        record: MemoryImportanceRecord,
+    ) -> Result<MemoryImportanceRecord>;
+
+    async fn review_memory_importance_tag(
+        &self,
+        workspace_id: &str,
+        memory_id: &MemoryId,
+        review_state: MemoryImportanceReviewState,
+        operator_note: Option<String>,
+        now: OffsetDateTime,
+    ) -> Result<Option<MemoryImportanceRecord>>;
+
+    async fn list_committed_memory_importance_tags(
+        &self,
+        workspace_id: &str,
+        memory_ids: &[MemoryId],
+    ) -> Result<Vec<CommittedMemoryImportance>>;
 
     async fn list_accepted_workspace_tool_rule_memory_ids(
         &self,

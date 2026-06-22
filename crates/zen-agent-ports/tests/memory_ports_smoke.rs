@@ -6,13 +6,15 @@ use zen_agent_domain::{
     MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId,
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceProvenance, MemoryEvidenceQuery, MemoryEvidenceReviewState,
-    MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryImportanceSignal,
-    MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics,
-    MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord,
-    MemoryScope, SessionId, TaskId,
+    MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryImportanceRecord,
+    MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
+    MemoryImportanceTag, MemoryRecallAdapterPath, MemoryRecallDegradedReason,
+    MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
+    MemoryRecallResult, MemoryRecord, MemoryScope, SessionId, TaskId,
 };
 use zen_agent_ports::{
-    AcceptedMemoryImportance, MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort,
+    AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort,
 };
 
 struct InMemoryFakeStore;
@@ -20,6 +22,7 @@ struct InMemoryFakeStore;
 #[derive(Default)]
 struct InMemoryDepositionStore {
     candidates: tokio::sync::Mutex<Vec<MemoryDepositionCandidate>>,
+    importance_records: tokio::sync::Mutex<Vec<MemoryImportanceRecord>>,
     runs: tokio::sync::Mutex<Vec<MemoryDepositionRunSummary>>,
 }
 
@@ -198,6 +201,68 @@ impl MemoryDepositionStorePort for InMemoryDepositionStore {
                 memory_id: candidate.accepted_memory_id.clone().expect("checked"),
                 scope: candidate.scope.clone(),
                 importance_signal: candidate.importance_signal.expect("checked"),
+            })
+            .collect())
+    }
+
+    async fn persist_memory_importance_record(
+        &self,
+        record: MemoryImportanceRecord,
+    ) -> Result<MemoryImportanceRecord> {
+        record.validate()?;
+        let mut records = self.importance_records.lock().await;
+        records.retain(|existing| {
+            existing.workspace_id != record.workspace_id || existing.memory_id != record.memory_id
+        });
+        records.push(record.clone());
+        Ok(record)
+    }
+
+    async fn review_memory_importance_tag(
+        &self,
+        workspace_id: &str,
+        memory_id: &MemoryId,
+        review_state: MemoryImportanceReviewState,
+        operator_note: Option<String>,
+        now: OffsetDateTime,
+    ) -> Result<Option<MemoryImportanceRecord>> {
+        let mut records = self.importance_records.lock().await;
+        let Some(record) = records
+            .iter_mut()
+            .find(|record| record.workspace_id == workspace_id && &record.memory_id == memory_id)
+        else {
+            return Ok(None);
+        };
+        record.review_state = review_state;
+        record.operator_note = operator_note;
+        record.updated_at = now;
+        Ok(Some(record.clone()))
+    }
+
+    async fn list_committed_memory_importance_tags(
+        &self,
+        workspace_id: &str,
+        memory_ids: &[MemoryId],
+    ) -> Result<Vec<CommittedMemoryImportance>> {
+        Ok(self
+            .importance_records
+            .lock()
+            .await
+            .iter()
+            .filter(|record| {
+                record.workspace_id == workspace_id
+                    && memory_ids.contains(&record.memory_id)
+                    && matches!(
+                        record.review_state,
+                        MemoryImportanceReviewState::Committed
+                            | MemoryImportanceReviewState::Overridden
+                    )
+            })
+            .map(|record| CommittedMemoryImportance {
+                memory_id: record.memory_id.clone(),
+                scope: MemoryScope::Workspace,
+                tag: record.tag,
+                source: record.source,
             })
             .collect())
     }
@@ -405,6 +470,50 @@ async fn accepted_importance_read_contract_is_additive() -> Result<()> {
         .list_accepted_workspace_tool_rule_memory_ids("workspace-1", 8)
         .await?;
     assert_eq!(rules, vec![memory_id]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_importance_port_exposes_committed_tags_and_legacy_signal_fallback() -> Result<()> {
+    let store = InMemoryDepositionStore::default();
+    let memory_id = MemoryId(uuid::Uuid::new_v4());
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let record = MemoryImportanceRecord::new_proposal(
+        "workspace-1".to_owned(),
+        memory_id.clone(),
+        MemoryImportanceTag::High,
+        MemoryImportanceSignal::ExplicitUserEdict,
+        MemoryImportanceSource::HeuristicExtract,
+        now,
+    )?;
+    store
+        .persist_memory_importance_record(record.clone())
+        .await?;
+
+    let tags = store
+        .list_committed_memory_importance_tags("workspace-1", std::slice::from_ref(&memory_id))
+        .await?;
+    assert!(tags.is_empty(), "proposed tags must not affect recall");
+
+    let committed = store
+        .review_memory_importance_tag(
+            "workspace-1",
+            &memory_id,
+            MemoryImportanceReviewState::Committed,
+            Some("operator accepted".to_owned()),
+            now,
+        )
+        .await?
+        .expect("record");
+    assert_eq!(
+        committed.review_state,
+        MemoryImportanceReviewState::Committed
+    );
+
+    let tags = store
+        .list_committed_memory_importance_tags("workspace-1", std::slice::from_ref(&memory_id))
+        .await?;
+    assert_eq!(tags[0].tag, MemoryImportanceTag::High);
     Ok(())
 }
 
