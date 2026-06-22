@@ -114,43 +114,62 @@ impl MemoryService {
         let now = OffsetDateTime::now_utc();
         let active_since = now - Duration::days(7);
         let archive_since = now - Duration::days(30);
-        let rows = self
-            .deps
-            .memories
-            .list_memory_quality_recall_events(workspace_id, active_since, now, 10_000)
-            .await?;
-        let committed_memory_count = self
-            .deps
-            .memories
-            .count_committed_memories(workspace_id)
-            .await?;
-        let committed_importance_tag_count = self
-            .deps
-            .deposition
-            .count_committed_memory_importance_tags(workspace_id)
-            .await?;
-        let deposition = self
-            .deps
-            .deposition
-            .count_deposition_candidates_by_state(workspace_id, archive_since, now)
-            .await?;
+        let snapshot = async {
+            let rows = self
+                .deps
+                .memories
+                .list_memory_quality_recall_events(workspace_id, active_since, now, 10_000)
+                .await?;
+            let committed_memory_count = self
+                .deps
+                .memories
+                .count_committed_memories(workspace_id)
+                .await?;
+            let committed_importance_tag_count = self
+                .deps
+                .deposition
+                .count_committed_memory_importance_tags(workspace_id)
+                .await?;
+            let deposition = self
+                .deps
+                .deposition
+                .count_deposition_candidates_by_state(workspace_id, archive_since, now)
+                .await?;
 
-        build_memory_quality_snapshot_from_rows(
-            workspace_id,
-            now,
-            rows,
-            MemoryQualityStoreCounts {
-                committed_memory_count,
-                committed_importance_tag_count,
-                deposition_proposed_count: deposition
-                    .proposed_count
-                    .saturating_add(deposition.accepted_write_count)
-                    .saturating_add(deposition.rejected_count)
-                    .saturating_add(deposition.skipped_count)
-                    .saturating_add(deposition.degraded_count),
-                deposition_accepted_write_count: deposition.accepted_write_count,
-            },
-        )
+            build_memory_quality_snapshot_from_rows(
+                workspace_id,
+                now,
+                rows,
+                MemoryQualityStoreCounts {
+                    committed_memory_count,
+                    committed_importance_tag_count,
+                    deposition_proposed_count: deposition
+                        .proposed_count
+                        .saturating_add(deposition.accepted_write_count)
+                        .saturating_add(deposition.rejected_count)
+                        .saturating_add(deposition.skipped_count)
+                        .saturating_add(deposition.degraded_count),
+                    deposition_accepted_write_count: deposition.accepted_write_count,
+                },
+            )
+        }
+        .await;
+
+        match snapshot {
+            Ok(snapshot) => Ok(snapshot),
+            Err(error) => {
+                let mut degraded = MemoryQualitySnapshot::new(
+                    workspace_id.to_owned(),
+                    7,
+                    30,
+                    now,
+                    MemoryQualityMetrics::default(),
+                )?;
+                degraded.degraded_reason =
+                    Some(format!("memory_quality_rollup_failed: {error}"));
+                Ok(degraded)
+            }
+        }
     }
 
     pub(crate) async fn remember_user_memory(

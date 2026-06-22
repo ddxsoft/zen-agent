@@ -31,6 +31,7 @@ pub struct RuntimeTestBuilder {
     pub(crate) workspace_root: Option<PathBuf>,
     pub(crate) session_tool_budget: Option<u32>,
     pub(crate) memory_deposition_policy: Option<MemoryDepositionPolicy>,
+    pub(crate) faulty_memory_quality_rollup: bool,
 }
 
 pub struct MemoryAwareZenAgentApp {
@@ -119,6 +120,11 @@ impl RuntimeTestBuilder {
         self
     }
 
+    pub fn with_faulty_memory_quality_rollup(mut self) -> Self {
+        self.faulty_memory_quality_rollup = true;
+        self
+    }
+
     pub async fn build(self) -> Result<RuntimeTestContext> {
         let session_tool_budget = self.session_tool_budget;
         let memory_deposition_policy = self.memory_deposition_policy.clone();
@@ -141,6 +147,9 @@ impl RuntimeTestBuilder {
     }
 
     pub async fn build_app(self) -> Result<ZenAgentApp> {
+        if self.faulty_memory_quality_rollup {
+            return self.build_memory_quality_rollup_failing().await;
+        }
         Ok(self.build().await?.app)
     }
 
@@ -676,6 +685,52 @@ Use this fixture only for runtime setup-needed smoke tests.
         std::fs::create_dir_all(&workspace_root)?;
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
         let memory_store = super::FaultInjectingMemoryStore::write_failing(store.clone());
+        let runtime_options = RuntimeOptions {
+            external_source_trust_policy_store: Some(Arc::new(store.clone())),
+            executable_source_lifecycle_store: Some(Arc::new(store.clone())),
+            mcp_operator_store: Some(Arc::new(store.clone())),
+            ..RuntimeOptions::default()
+        };
+        let architecture = build_runtime_architecture(
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &store,
+            &memory_store,
+            &store,
+            &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
+            &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
+            &zen_agent_adapters::BuiltinPromptInjectionGuard::default(),
+            &zen_agent_adapters::BuiltinToolOutputCompactor::default(),
+            &zen_agent_adapters::StubChatModel,
+            &zen_agent_adapters::StaticPersonalPolicyEvaluator::for_p4_m4(),
+            &store,
+            &zen_agent_adapters::StaticSandboxProfileCatalog::for_p4_m4(),
+            &zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
+            &store,
+            &store,
+            &store,
+            &store,
+            Arc::new(store.clone()),
+            &store,
+            &store,
+            &store,
+            workspace_root,
+            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
+            crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
+            runtime_options,
+        );
+        Ok(ZenAgentApp::from_architecture(architecture))
+    }
+
+    pub async fn build_memory_quality_rollup_failing(self) -> Result<ZenAgentApp> {
+        let (database_url, workspace_root) = self.fixture_locations();
+        std::fs::create_dir_all(&workspace_root)?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let memory_store = super::FaultInjectingMemoryStore::quality_rollup_failing(store.clone());
         let runtime_options = RuntimeOptions {
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),

@@ -83,6 +83,7 @@ pub struct FaultInjectingMemoryStore {
     inner: SqliteRuntimeStateStore,
     fail_recall: bool,
     fail_write: bool,
+    fail_quality_rollup: bool,
     write_attempts: Arc<AtomicUsize>,
 }
 
@@ -92,6 +93,7 @@ impl FaultInjectingMemoryStore {
             inner,
             fail_recall: true,
             fail_write: false,
+            fail_quality_rollup: false,
             write_attempts: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -101,6 +103,17 @@ impl FaultInjectingMemoryStore {
             inner,
             fail_recall: false,
             fail_write: true,
+            fail_quality_rollup: false,
+            write_attempts: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    pub(crate) fn quality_rollup_failing(inner: SqliteRuntimeStateStore) -> Self {
+        Self {
+            inner,
+            fail_recall: false,
+            fail_write: false,
+            fail_quality_rollup: true,
             write_attempts: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -194,8 +207,8 @@ impl MemoryStorePort for FaultInjectingMemoryStore {
         until: time::OffsetDateTime,
         limit: u32,
     ) -> Result<Vec<MemoryQualityRecallEvent>> {
-        if self.fail_recall {
-            return Err(anyhow!("memory recall fault injected"));
+        if self.fail_recall || self.fail_quality_rollup {
+            return Err(anyhow!("memory quality rollup fault injected"));
         }
         self.inner
             .list_memory_quality_recall_events(workspace_id, since, until, limit)

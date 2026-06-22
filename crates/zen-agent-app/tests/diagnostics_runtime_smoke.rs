@@ -231,6 +231,28 @@ async fn memory_quality_rollup_from_synthetic_events_is_workspace_owned() -> Res
     Ok(())
 }
 
+#[tokio::test]
+async fn memory_quality_rollup_failure_returns_degraded_snapshot() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_faulty_memory_quality_rollup()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let quality = service
+        .memory()
+        .inspect_memory_quality_for_test(&started.workspace_id)
+        .await?;
+
+    assert_eq!(quality.workspace_id, started.workspace_id);
+    assert_eq!(quality.vector_candidate_readiness.as_str(), "insufficient");
+    assert!(quality
+        .degraded_reason
+        .as_deref()
+        .is_some_and(|reason| reason.contains("memory_quality_rollup_failed")));
+    Ok(())
+}
+
 #[test]
 fn memory_quality_metric_matrix_counts_rates_and_percentiles() -> Result<()> {
     let snapshot = zen_agent_app::build_memory_quality_snapshot_from_rows_for_test(
