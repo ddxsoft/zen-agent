@@ -2548,6 +2548,67 @@ fn v0_8_3_release_closure_links_memory_deposition_recall_limits_and_rollback() {
     assert!(m3_notes.contains("memory.recall_on_demand"));
 }
 
+#[test]
+fn v0_8_4_release_closure_links_fts_recall_observability_limits_and_rollback() {
+    let design =
+        read_workspace_file("docs/architecture/v0.8/v0.8.4/2026-06-22-zen-agent-v0.8.4-design.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.4/2026-06-22-zen-agent-v0.8.4-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.4/2026-06-22-zen-agent-v0.8.4-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-22-zen-agent-v0.8.4-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-22-zen-agent-v0.8.4-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-22-zen-agent-v0.8.4-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-22-zen-agent-v0.8.4-m4-release-validation-notes.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+
+    for milestone in ["V0.8.4-M1", "V0.8.4-M2", "V0.8.4-M3", "V0.8.4-M4"] {
+        assert!(closure.contains(milestone));
+    }
+    assert!(closure.contains("FTS5"));
+    assert!(closure.contains("keyword fallback"));
+    assert!(closure.contains("MemoryRecallScoreBreakdown"));
+    assert!(closure.contains("scoring_version=1"));
+    assert!(closure.contains("importance_boost"));
+    assert!(closure.contains("ToolRule"));
+    assert!(closure.contains("768"));
+    assert!(closure.contains("does not claim vector/tree/backend readiness"));
+
+    assert!(operator.contains("## Interpret Score Breakdown"));
+    assert!(operator.contains("adapter-local"));
+    assert!(operator.contains("non-semantic"));
+    assert!(operator.contains("zen memory recall --verbose-breakdown"));
+    assert!(operator.contains("ToolRule diagnostics"));
+    assert!(operator.contains("thin client"));
+
+    assert!(limitations.contains("unicode61"));
+    assert!(limitations.contains("no vector"));
+    assert!(limitations.contains("no memory tree"));
+    assert!(limitations.contains("no external memory backend"));
+    assert!(limitations.contains("no threshold trigger"));
+    assert!(limitations.contains("no LLM-assisted archivist"));
+
+    assert!(rollback.contains("memory_fts"));
+    assert!(rollback.contains("memory_deposition_candidates"));
+    assert!(rollback.contains("disable the FTS path"));
+    assert!(rollback.contains("must not delete committed memory"));
+    assert!(rollback.contains("must not require vector or LLM infrastructure"));
+
+    assert!(validation.contains("Boundary Audit"));
+    assert!(validation.contains("Full Serialized Workspace Regression"));
+    assert!(matrix.contains("v0.8.4-M4-release-closure"));
+    assert!(matrix.contains("2026-06-22-zen-agent-v0.8.4-release-closure.md"));
+    assert!(design.contains("FTS Recall Quality And Retrieval Observability"));
+    assert!(milestones.contains("M4"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
