@@ -1,6 +1,7 @@
 use anyhow::Result;
 use zen_agent_domain::{
     MemoryDepositionCandidate, MemoryDepositionPolicy, MemoryDepositionRunSummary,
+    MemoryImportanceRecord, MemoryImportanceSignal, MemoryImportanceTag,
 };
 
 use crate::{
@@ -132,6 +133,29 @@ impl<'a> MemoryAppService<'a> {
     ) -> Result<MemoryDepositionCandidate> {
         self.service
             .propose_memory_deposition_candidate_for_test(candidate)
+            .await
+    }
+
+    pub async fn propose_memory_importance_for_test(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        tag: MemoryImportanceTag,
+        signal: MemoryImportanceSignal,
+    ) -> Result<MemoryImportanceRecord> {
+        self.service
+            .propose_memory_importance_for_test(workspace_id, memory_id, tag, signal)
+            .await
+    }
+
+    pub async fn commit_memory_importance_for_test(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        operator_note: String,
+    ) -> Result<MemoryImportanceRecord> {
+        self.service
+            .commit_memory_importance_for_test(workspace_id, memory_id, operator_note)
             .await
     }
 

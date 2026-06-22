@@ -5,7 +5,7 @@ use zen_agent_app::MemoryOnDemandRecallInput;
 use zen_agent_domain::{
     MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
     MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState, MemoryId,
-    MemoryImportanceSignal, MemoryScope,
+    MemoryImportanceSignal, MemoryImportanceTag, MemoryScope,
 };
 
 fn on_demand_recall_input(query_text: &str) -> MemoryOnDemandRecallInput {
@@ -801,6 +801,112 @@ async fn importance_boost_reranks_only_admitted_recall_results() -> Result<()> {
         .citations
         .iter()
         .any(|citation| citation.memory_id == stronger_base.memory_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn committed_importance_tag_reranks_prompt_recall_before_legacy_signal() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let low = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "Low committed importance".to_owned(),
+            "alpha beta recall".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .propose_memory_importance_for_test(
+            started.workspace_id.clone(),
+            low.memory_id.clone(),
+            MemoryImportanceTag::Low,
+            MemoryImportanceSignal::StableWorkspaceDecision,
+        )
+        .await?;
+    service
+        .memory()
+        .commit_memory_importance_for_test(
+            started.workspace_id.clone(),
+            low.memory_id.clone(),
+            "operator accepted".to_owned(),
+        )
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "alpha beta recall")
+        .await?;
+
+    assert!(snapshot
+        .memory_recall_top_result_breakdown
+        .as_deref()
+        .expect("top breakdown")
+        .contains("importance_boost=4"));
+    assert_eq!(snapshot.memory_recall_citations[0].memory_id, low.memory_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_signal_only_importance_boost_remains_compatible() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let boosted = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "legacy boost".to_owned(),
+            "legacy signal recall".to_owned(),
+        )
+        .await?;
+    let mut candidate = MemoryDepositionCandidate::new(
+        started.workspace_id.clone(),
+        MemoryScope::Workspace,
+        MemoryDepositionKind::Preference,
+        MemoryDepositionSource::ToolOutcome,
+        String::new(),
+        boosted.title.clone(),
+        boosted.content.clone(),
+        "high".to_owned(),
+        time::OffsetDateTime::UNIX_EPOCH,
+    )?;
+    candidate.state = MemoryDepositionState::Accepted;
+    candidate.accepted_memory_id = Some(MemoryId(Uuid::parse_str(&boosted.memory_id)?));
+    candidate.importance_signal = Some(MemoryImportanceSignal::ExplicitUserEdict);
+    service
+        .memory()
+        .propose_memory_deposition_candidate_for_test(candidate)
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "legacy signal recall")
+        .await?;
+
+    assert!(snapshot
+        .memory_recall_top_result_breakdown
+        .as_deref()
+        .expect("top breakdown")
+        .contains("importance_boost=8"));
+    assert_eq!(
+        snapshot.memory_recall_citations[0].memory_id,
+        boosted.memory_id
+    );
     Ok(())
 }
 

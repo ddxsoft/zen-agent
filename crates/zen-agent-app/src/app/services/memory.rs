@@ -9,9 +9,10 @@ use zen_agent_domain::{
     LearningIntentReviewState, MemoryArchivistMode, MemoryDepositionCandidate,
     MemoryDepositionPolicy, MemoryDepositionRunSummary, MemoryDepositionSkipReason,
     MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryImportanceSignal, MemoryRecord,
-    MemoryRuntimeState, MemoryScope, RuntimeEventKind, RuntimeEventRecord, SessionId,
-    SessionRecord, StewardshipGoalId, TaskId,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryId, MemoryImportanceRecord,
+    MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
+    MemoryImportanceTag, MemoryRecord, MemoryRuntimeState, MemoryScope, RuntimeEventKind,
+    RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoalId, TaskId,
 };
 use zen_agent_ports::{
     BackgroundJobStorePort, LearningIntentStorePort, MemoryDepositionStorePort,
@@ -128,6 +129,48 @@ impl MemoryService {
         let admission = admit_memory_record_write(record);
         let stored = self.deps.memories.create_memory(admission.record).await?;
         Ok(build_memory_snapshot(stored))
+    }
+
+    pub(crate) async fn propose_memory_importance_for_test(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        tag: MemoryImportanceTag,
+        signal: MemoryImportanceSignal,
+    ) -> Result<MemoryImportanceRecord> {
+        let memory_id = MemoryId(Uuid::parse_str(&memory_id)?);
+        let record = MemoryImportanceRecord::new_proposal(
+            workspace_id,
+            memory_id,
+            tag,
+            signal,
+            MemoryImportanceSource::HeuristicExtract,
+            OffsetDateTime::now_utc(),
+        )?;
+        self.deps
+            .deposition
+            .persist_memory_importance_record(record)
+            .await
+    }
+
+    pub(crate) async fn commit_memory_importance_for_test(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        operator_note: String,
+    ) -> Result<MemoryImportanceRecord> {
+        let memory_id = MemoryId(Uuid::parse_str(&memory_id)?);
+        self.deps
+            .deposition
+            .review_memory_importance_tag(
+                &workspace_id,
+                &memory_id,
+                MemoryImportanceReviewState::Committed,
+                Some(operator_note),
+                OffsetDateTime::now_utc(),
+            )
+            .await?
+            .ok_or_else(|| anyhow!("memory importance proposal not found"))
     }
 
     pub(crate) async fn remember_session_memory(
@@ -913,13 +956,19 @@ impl MemoryRecallToolRuntime for MemoryService {
             .iter()
             .map(|result| result.record.memory_id.clone())
             .collect::<Vec<_>>();
+        let committed_tags = self
+            .deps
+            .deposition
+            .list_committed_memory_importance_tags(&input.workspace_id, &memory_ids)
+            .await
+            .unwrap_or_default();
         let annotations = self
             .deps
             .deposition
             .list_accepted_memory_importance(&input.workspace_id, &memory_ids)
             .await
             .unwrap_or_default();
-        let outcome = apply_importance_rerank(outcome, &[], &annotations, caller_limit);
+        let outcome = apply_importance_rerank(outcome, &committed_tags, &annotations, caller_limit);
         Ok(project_on_demand_recall_results(
             outcome,
             caller_limit,

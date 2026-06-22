@@ -408,18 +408,27 @@ impl PromptContextService {
             .iter()
             .map(|result| result.record.memory_id.clone())
             .collect::<Vec<_>>();
-        match self
+        let committed_tags = self
+            .deps
+            .memory_deposition
+            .list_committed_memory_importance_tags(workspace_id, &memory_ids)
+            .await;
+        let annotations = self
             .deps
             .memory_deposition
             .list_accepted_memory_importance(workspace_id, &memory_ids)
-            .await
-        {
-            Ok(annotations) => (apply_importance_rerank(outcome, &[], &annotations, limit), None),
-            Err(_) => (
-                apply_importance_rerank(outcome, &[], &[], limit),
-                Some("importance_lookup_failed".to_owned()),
-            ),
-        }
+            .await;
+        let note = match (&committed_tags, &annotations) {
+            (Err(_), Err(_)) => Some("importance_lookup_failed".to_owned()),
+            (Err(_), Ok(_)) => Some("importance_tag_lookup_failed_legacy_used".to_owned()),
+            _ => None,
+        };
+        let committed_tags = committed_tags.unwrap_or_default();
+        let annotations = annotations.unwrap_or_default();
+        (
+            apply_importance_rerank(outcome, &committed_tags, &annotations, limit),
+            note,
+        )
     }
 
     async fn load_memory_evidence(
