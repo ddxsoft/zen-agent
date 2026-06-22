@@ -38,6 +38,7 @@ use crate::{
             },
             deposition::{build_memory_deposition_candidate, MemoryDepositionProposalInput},
             evidence_ingestion::build_memory_evidence_ingest_batch,
+            importance::{apply_importance_rerank, MAX_IMPORTANCE_RERANK_CANDIDATES},
             on_demand_recall::{
                 build_on_demand_recall_query, project_on_demand_recall_results,
                 MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
@@ -860,7 +861,7 @@ impl MemoryRecallToolRuntime for MemoryService {
         &self,
         input: MemoryOnDemandRecallInput,
     ) -> Result<MemoryOnDemandRecallProjection> {
-        let query = match build_on_demand_recall_query(&input, OffsetDateTime::now_utc()) {
+        let mut query = match build_on_demand_recall_query(&input, OffsetDateTime::now_utc()) {
             Ok(query) => query,
             Err(_) => {
                 return Ok(MemoryOnDemandRecallProjection {
@@ -880,7 +881,14 @@ impl MemoryRecallToolRuntime for MemoryService {
                 });
             }
         };
-        let outcome = match self.deps.memories.recall_memories_for_context_with_diagnostics(query).await {
+        let caller_limit = input.limit;
+        query.limit = MAX_IMPORTANCE_RERANK_CANDIDATES;
+        let outcome = match self
+            .deps
+            .memories
+            .recall_memories_for_context_with_diagnostics(query)
+            .await
+        {
             Ok(outcome) => outcome,
             Err(_) => {
                 return Ok(MemoryOnDemandRecallProjection {
@@ -900,9 +908,21 @@ impl MemoryRecallToolRuntime for MemoryService {
                 });
             }
         };
+        let memory_ids = outcome
+            .results
+            .iter()
+            .map(|result| result.record.memory_id.clone())
+            .collect::<Vec<_>>();
+        let annotations = self
+            .deps
+            .deposition
+            .list_accepted_memory_importance(&input.workspace_id, &memory_ids)
+            .await
+            .unwrap_or_default();
+        let outcome = apply_importance_rerank(outcome, &annotations, caller_limit);
         Ok(project_on_demand_recall_results(
             outcome,
-            input.limit,
+            caller_limit,
             input.char_budget,
         ))
     }

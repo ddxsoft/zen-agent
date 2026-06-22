@@ -1,5 +1,11 @@
 use anyhow::Result;
-use zen_agent_domain::{ToolBackend, ToolCategory, ToolPermissionLevel};
+use uuid::Uuid;
+use zen_agent_app::MemoryOnDemandRecallInput;
+use zen_agent_domain::{
+    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
+    MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryImportanceSignal, MemoryScope,
+    ToolBackend, ToolCategory, ToolPermissionLevel,
+};
 use zen_agent_ports::McpToolDescriptor;
 use zen_agent_ports::ToolSpecQuery;
 
@@ -45,6 +51,71 @@ async fn memory_recall_on_demand_is_registered_visible_and_requires_approval() -
         .await?;
     assert_eq!(submitted.task_lifecycle_state, "WAITING_APPROVAL");
     assert_eq!(submitted.approval_request_state.as_deref(), Some("PENDING"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn on_demand_recall_uses_service_owned_importance_breakdown() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let boosted = service
+        .memory()
+        .remember_user_memory("beta user".to_owned(), "beta".to_owned())
+        .await?;
+    service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "beta workspace".to_owned(),
+            "beta".to_owned(),
+        )
+        .await?;
+
+    let mut candidate = MemoryDepositionCandidate::new(
+        started.workspace_id.clone(),
+        MemoryScope::User,
+        MemoryDepositionKind::Preference,
+        MemoryDepositionSource::ToolOutcome,
+        String::new(),
+        "beta user".to_owned(),
+        "beta".to_owned(),
+        "high".to_owned(),
+        time::OffsetDateTime::UNIX_EPOCH,
+    )?;
+    candidate.state = MemoryDepositionState::Accepted;
+    candidate.accepted_memory_id = Some(MemoryId(Uuid::parse_str(&boosted.memory_id)?));
+    candidate.importance_signal = Some(MemoryImportanceSignal::ExplicitUserEdict);
+    service
+        .memory()
+        .propose_memory_deposition_candidate_for_test(candidate)
+        .await?;
+
+    let projection = service
+        .memory()
+        .recall_memory_on_demand_for_test(MemoryOnDemandRecallInput {
+            workspace_id: started.workspace_id,
+            session_id: None,
+            query_text: "beta".to_owned(),
+            scopes: vec!["USER".to_owned(), "WORKSPACE".to_owned()],
+            limit: 2,
+            min_score: Some(1),
+            char_budget: 128,
+        })
+        .await?;
+
+    assert_eq!(projection.citations[0].memory_id, boosted.memory_id);
+    assert!(projection
+        .top_result_breakdown
+        .as_deref()
+        .expect("breakdown")
+        .contains("importance_boost=8"));
     Ok(())
 }
 

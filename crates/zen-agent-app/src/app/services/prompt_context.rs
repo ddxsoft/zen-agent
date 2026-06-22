@@ -5,11 +5,12 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryFailureCategory, MemoryRecallQuery,
-    MemoryRecallOutcome, MemoryRecallZeroMatchBucket, MemoryRuntimeState, MemoryScope, SessionId,
+    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryFailureCategory, MemoryRecallOutcome,
+    MemoryRecallQuery, MemoryRecallZeroMatchBucket, MemoryRuntimeState, MemoryScope, SessionId,
 };
 use zen_agent_ports::{
-    MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
+    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort,
+    SkillRegistryStorePort,
 };
 
 use crate::app::{
@@ -17,8 +18,12 @@ use crate::app::{
     core_types::{PromptContextSourceData, PromptContextSourceRequest},
 };
 use crate::memory::diagnostics::{
-    build_memory_recall_citations, memory_records_rendered_chars, render_memory_recall_summary,
-    render_memory_recall_score_breakdown, select_memory_recall_results_for_prompt,
+    build_memory_recall_citations, memory_records_rendered_chars,
+    render_memory_recall_score_breakdown, render_memory_recall_summary,
+    select_memory_recall_results_for_prompt,
+};
+use crate::memory::workflow::importance::{
+    apply_importance_rerank, MAX_IMPORTANCE_RERANK_CANDIDATES,
 };
 
 const MEMORY_RECALL_LIMIT: usize = 12;
@@ -27,6 +32,7 @@ const MEMORY_RECALL_CHAR_BUDGET: usize = 4096;
 #[derive(Clone)]
 pub(crate) struct PromptContextServiceDeps {
     pub memories: Arc<dyn MemoryStorePort>,
+    pub memory_deposition: Arc<dyn MemoryDepositionStorePort>,
     pub evidence: Arc<dyn MemoryEvidenceStorePort>,
     pub profiles: Arc<dyn ProfileFactStorePort>,
     pub skill_registry: Arc<dyn SkillRegistryStorePort>,
@@ -73,14 +79,23 @@ impl PromptContextSources for PromptContextService {
                     MemoryScope::Workspace,
                 ],
                 prompt: input.prompt_text.clone(),
-                limit: MEMORY_RECALL_LIMIT,
+                limit: MAX_IMPORTANCE_RERANK_CANDIDATES,
                 char_budget: MEMORY_RECALL_CHAR_BUDGET,
                 min_score: Some(1),
                 now: OffsetDateTime::now_utc(),
             })
             .await
         {
-            Ok(outcome) => build_memory_recall_source_data(outcome),
+            Ok(outcome) => {
+                let (outcome, note_override) = self
+                    .apply_importance_to_prompt_recall(
+                        &input.workspace_id,
+                        outcome,
+                        MEMORY_RECALL_LIMIT,
+                    )
+                    .await;
+                build_memory_recall_source_data(outcome, note_override)
+            }
             Err(error) => MemoryRecallSourceData {
                 memories: Vec::new(),
                 memory_recall_state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
@@ -159,14 +174,17 @@ struct MemoryRecallSourceData {
     memory_recall_top_result_breakdown: Option<String>,
 }
 
-fn build_memory_recall_source_data(mut outcome: MemoryRecallOutcome) -> MemoryRecallSourceData {
+fn build_memory_recall_source_data(
+    mut outcome: MemoryRecallOutcome,
+    note_override: Option<String>,
+) -> MemoryRecallSourceData {
     let results = std::mem::take(&mut outcome.results);
     if results.is_empty() {
         return MemoryRecallSourceData {
             memories: Vec::new(),
             memory_recall_state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
             memory_recall_error: None,
-            memory_recall_note: "no_recall_matches".to_owned(),
+            memory_recall_note: note_override.unwrap_or_else(|| "no_recall_matches".to_owned()),
             memory_recall_summary: None,
             memory_recall_citations: Vec::new(),
             memory_recall_adapter_path: Some(outcome.diagnostics.adapter_path.as_str().to_owned()),
@@ -174,8 +192,14 @@ fn build_memory_recall_source_data(mut outcome: MemoryRecallOutcome) -> MemoryRe
             memory_recall_scored_count: Some(outcome.diagnostics.scored_count),
             memory_recall_post_min_score_count: Some(outcome.diagnostics.post_min_score_count),
             memory_recall_selected_count: Some(outcome.diagnostics.selected_count),
-            memory_recall_zero_match_bucket: outcome.diagnostics.zero_match_bucket.map(|value| value.as_str().to_owned()),
-            memory_recall_degraded_reason: outcome.diagnostics.degraded_reason.map(|value| value.as_str().to_owned()),
+            memory_recall_zero_match_bucket: outcome
+                .diagnostics
+                .zero_match_bucket
+                .map(|value| value.as_str().to_owned()),
+            memory_recall_degraded_reason: outcome
+                .diagnostics
+                .degraded_reason
+                .map(|value| value.as_str().to_owned()),
             memory_recall_top_result_breakdown: None,
         };
     }
@@ -199,13 +223,12 @@ fn build_memory_recall_source_data(mut outcome: MemoryRecallOutcome) -> MemoryRe
         .collect::<Vec<_>>();
 
     if memories.is_empty() {
-        outcome.diagnostics.zero_match_bucket =
-            Some(MemoryRecallZeroMatchBucket::BudgetExhausted);
+        outcome.diagnostics.zero_match_bucket = Some(MemoryRecallZeroMatchBucket::BudgetExhausted);
         MemoryRecallSourceData {
             memories,
             memory_recall_state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
             memory_recall_error: None,
-            memory_recall_note: "no_recall_matches".to_owned(),
+            memory_recall_note: note_override.unwrap_or_else(|| "no_recall_matches".to_owned()),
             memory_recall_summary: None,
             memory_recall_citations: Vec::new(),
             memory_recall_adapter_path: Some(outcome.diagnostics.adapter_path.as_str().to_owned()),
@@ -213,8 +236,14 @@ fn build_memory_recall_source_data(mut outcome: MemoryRecallOutcome) -> MemoryRe
             memory_recall_scored_count: Some(outcome.diagnostics.scored_count),
             memory_recall_post_min_score_count: Some(outcome.diagnostics.post_min_score_count),
             memory_recall_selected_count: Some(outcome.diagnostics.selected_count),
-            memory_recall_zero_match_bucket: outcome.diagnostics.zero_match_bucket.map(|value| value.as_str().to_owned()),
-            memory_recall_degraded_reason: outcome.diagnostics.degraded_reason.map(|value| value.as_str().to_owned()),
+            memory_recall_zero_match_bucket: outcome
+                .diagnostics
+                .zero_match_bucket
+                .map(|value| value.as_str().to_owned()),
+            memory_recall_degraded_reason: outcome
+                .diagnostics
+                .degraded_reason
+                .map(|value| value.as_str().to_owned()),
             memory_recall_top_result_breakdown,
         }
     } else {
@@ -222,7 +251,7 @@ fn build_memory_recall_source_data(mut outcome: MemoryRecallOutcome) -> MemoryRe
             memories,
             memory_recall_state: MemoryRuntimeState::Ok.as_note_str().to_owned(),
             memory_recall_error: None,
-            memory_recall_note: "used_selective".to_owned(),
+            memory_recall_note: note_override.unwrap_or_else(|| "used_selective".to_owned()),
             memory_recall_summary,
             memory_recall_citations,
             memory_recall_adapter_path: Some(outcome.diagnostics.adapter_path.as_str().to_owned()),
@@ -230,8 +259,14 @@ fn build_memory_recall_source_data(mut outcome: MemoryRecallOutcome) -> MemoryRe
             memory_recall_scored_count: Some(outcome.diagnostics.scored_count),
             memory_recall_post_min_score_count: Some(outcome.diagnostics.post_min_score_count),
             memory_recall_selected_count: Some(outcome.diagnostics.selected_count),
-            memory_recall_zero_match_bucket: outcome.diagnostics.zero_match_bucket.map(|value| value.as_str().to_owned()),
-            memory_recall_degraded_reason: outcome.diagnostics.degraded_reason.map(|value| value.as_str().to_owned()),
+            memory_recall_zero_match_bucket: outcome
+                .diagnostics
+                .zero_match_bucket
+                .map(|value| value.as_str().to_owned()),
+            memory_recall_degraded_reason: outcome
+                .diagnostics
+                .degraded_reason
+                .map(|value| value.as_str().to_owned()),
             memory_recall_top_result_breakdown,
         }
     }
@@ -251,6 +286,31 @@ fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
 }
 
 impl PromptContextService {
+    async fn apply_importance_to_prompt_recall(
+        &self,
+        workspace_id: &str,
+        outcome: MemoryRecallOutcome,
+        limit: usize,
+    ) -> (MemoryRecallOutcome, Option<String>) {
+        let memory_ids = outcome
+            .results
+            .iter()
+            .map(|result| result.record.memory_id.clone())
+            .collect::<Vec<_>>();
+        match self
+            .deps
+            .memory_deposition
+            .list_accepted_memory_importance(workspace_id, &memory_ids)
+            .await
+        {
+            Ok(annotations) => (apply_importance_rerank(outcome, &annotations, limit), None),
+            Err(_) => (
+                apply_importance_rerank(outcome, &[], limit),
+                Some("importance_lookup_failed".to_owned()),
+            ),
+        }
+    }
+
     async fn load_memory_evidence(
         &self,
         workspace_id: &str,
@@ -348,21 +408,25 @@ mod tests {
     use time::OffsetDateTime;
     use uuid::Uuid;
     use zen_agent_domain::{
-        ExperienceRecordId, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
+        ExperienceRecordId, MemoryDepositionCandidate, MemoryDepositionRunSummary,
+        MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
         MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
         MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState,
-        MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
-        MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecord, ProfileFact, ProfileFactId, ProfileFactKind,
+        MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryRecallAdapterPath,
+        MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult,
+        MemoryRecallScoreBreakdown, MemoryRecord, ProfileFact, ProfileFactId, ProfileFactKind,
         ProfileFactScope, ProfileFactState, SessionId, SkillContextBlock, SkillRegistryEntry,
         SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness,
         SkillVersionId, SkillVersionRolloutState,
     };
     use zen_agent_ports::{
-        MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
+        AcceptedMemoryImportance, MemoryDepositionStorePort, MemoryEvidenceStorePort,
+        MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
     };
 
     use super::{PromptContextService, PromptContextServiceDeps};
     use crate::app::{contracts::PromptContextSources, core_types::PromptContextSourceRequest};
+    use crate::memory::workflow::importance::MAX_IMPORTANCE_RERANK_CANDIDATES;
 
     #[tokio::test]
     async fn prompt_context_sources_load_memories_for_workspace_and_session() -> Result<()> {
@@ -465,7 +529,7 @@ mod tests {
         assert_eq!(query.workspace_id, "workspace-1");
         assert_eq!(query.session_id, Some(session_id));
         assert_eq!(query.prompt, "update the runbook");
-        assert_eq!(query.limit, 12);
+        assert_eq!(query.limit, MAX_IMPORTANCE_RERANK_CANDIDATES);
         assert_eq!(query.char_budget, 4096);
         assert_eq!(query.min_score, Some(1));
         Ok(())
@@ -751,11 +815,73 @@ mod tests {
     ) -> PromptContextService {
         PromptContextService::new(PromptContextServiceDeps {
             memories,
+            memory_deposition: Arc::new(FakeMemoryDepositionStore::default()),
             evidence: evidence.unwrap_or_else(|| Arc::new(FakeMemoryEvidenceStore::default())),
             profiles: profiles.unwrap_or_else(|| Arc::new(FakeProfileFactStore::default())),
             skill_registry: skill_registry
                 .unwrap_or_else(|| Arc::new(FakeSkillRegistryStore::default())),
         })
+    }
+
+    #[derive(Default)]
+    struct FakeMemoryDepositionStore {
+        annotations: Vec<AcceptedMemoryImportance>,
+    }
+
+    #[async_trait]
+    impl MemoryDepositionStorePort for FakeMemoryDepositionStore {
+        async fn persist_memory_deposition_candidate(
+            &self,
+            candidate: MemoryDepositionCandidate,
+        ) -> Result<MemoryDepositionCandidate> {
+            Ok(candidate)
+        }
+
+        async fn get_memory_deposition_candidate_by_duplicate_key(
+            &self,
+            _duplicate_key: &str,
+        ) -> Result<Option<MemoryDepositionCandidate>> {
+            Ok(None)
+        }
+
+        async fn list_latest_memory_deposition_candidates(
+            &self,
+            _workspace_id: &str,
+            _limit: u32,
+        ) -> Result<Vec<MemoryDepositionCandidate>> {
+            Ok(Vec::new())
+        }
+
+        async fn list_accepted_memory_importance(
+            &self,
+            _workspace_id: &str,
+            _memory_ids: &[MemoryId],
+        ) -> Result<Vec<AcceptedMemoryImportance>> {
+            Ok(self.annotations.clone())
+        }
+
+        async fn list_accepted_workspace_tool_rule_memory_ids(
+            &self,
+            _workspace_id: &str,
+            _limit: usize,
+        ) -> Result<Vec<MemoryId>> {
+            Ok(Vec::new())
+        }
+
+        async fn persist_memory_deposition_run(
+            &self,
+            run: MemoryDepositionRunSummary,
+        ) -> Result<MemoryDepositionRunSummary> {
+            Ok(run)
+        }
+
+        async fn list_latest_memory_deposition_runs(
+            &self,
+            _workspace_id: &str,
+            _limit: u32,
+        ) -> Result<Vec<MemoryDepositionRunSummary>> {
+            Ok(Vec::new())
+        }
     }
 
     #[derive(Default)]
@@ -814,9 +940,23 @@ mod tests {
             Ok(self.recall_results.clone())
         }
 
-        async fn recall_memories_for_context_with_diagnostics(&self, query: MemoryRecallQuery) -> Result<MemoryRecallOutcome> {
+        async fn recall_memories_for_context_with_diagnostics(
+            &self,
+            query: MemoryRecallQuery,
+        ) -> Result<MemoryRecallOutcome> {
             let results = self.recall_memories_for_context(query).await?;
-            Ok(MemoryRecallOutcome { diagnostics: MemoryRecallDiagnostics { adapter_path: MemoryRecallAdapterPath::KeywordFallback, candidate_count: results.len() as u32, scored_count: results.len() as u32, post_min_score_count: results.len() as u32, selected_count: 0, zero_match_bucket: None, degraded_reason: None }, results })
+            Ok(MemoryRecallOutcome {
+                diagnostics: MemoryRecallDiagnostics {
+                    adapter_path: MemoryRecallAdapterPath::KeywordFallback,
+                    candidate_count: results.len() as u32,
+                    scored_count: results.len() as u32,
+                    post_min_score_count: results.len() as u32,
+                    selected_count: 0,
+                    zero_match_bucket: None,
+                    degraded_reason: None,
+                },
+                results,
+            })
         }
 
         async fn list_memories_for_context(

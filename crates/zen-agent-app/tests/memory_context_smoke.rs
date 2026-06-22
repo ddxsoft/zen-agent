@@ -4,7 +4,8 @@ use zen_agent_app::CreateStewardshipGoalRequest;
 use zen_agent_app::MemoryOnDemandRecallInput;
 use zen_agent_domain::{
     MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
-    MemoryDepositionPolicy, MemoryDepositionSource, MemoryImportanceSignal, MemoryScope,
+    MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState, MemoryId,
+    MemoryImportanceSignal, MemoryScope,
 };
 
 fn on_demand_recall_input(query_text: &str) -> MemoryOnDemandRecallInput {
@@ -716,6 +717,90 @@ async fn on_demand_recall_uses_existing_store_and_returns_bounded_citations() ->
     assert!(!serialized.contains("raw-secret-title"));
     assert!(!serialized.contains("raw-secret"));
     assert!(!serialized.contains("Prefer concise plans"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn importance_boost_reranks_only_admitted_recall_results() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let boosted = service
+        .memory()
+        .remember_user_memory("alpha user".to_owned(), "alpha".to_owned())
+        .await?;
+    let stronger_base = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "alpha workspace".to_owned(),
+            "alpha".to_owned(),
+        )
+        .await?;
+
+    let mut candidate = MemoryDepositionCandidate::new(
+        "default".to_owned(),
+        MemoryScope::User,
+        MemoryDepositionKind::Preference,
+        MemoryDepositionSource::ToolOutcome,
+        String::new(),
+        "alpha user".to_owned(),
+        "alpha".to_owned(),
+        "high".to_owned(),
+        time::OffsetDateTime::UNIX_EPOCH,
+    )?;
+    candidate.state = MemoryDepositionState::Accepted;
+    candidate.accepted_memory_id = Some(MemoryId(Uuid::parse_str(&boosted.memory_id)?));
+    candidate.importance_signal = Some(MemoryImportanceSignal::ExplicitUserEdict);
+    service
+        .memory()
+        .propose_memory_deposition_candidate_for_test(candidate)
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "alpha")
+        .await?;
+    assert_eq!(snapshot.memory_recall_note, "used_selective");
+    assert!(snapshot
+        .memory_recall_top_result_breakdown
+        .as_deref()
+        .expect("top breakdown")
+        .contains("importance_boost=8"));
+    assert_eq!(
+        snapshot.memory_recall_citations[0].memory_id,
+        boosted.memory_id
+    );
+
+    let projection = service
+        .memory()
+        .recall_memory_on_demand_for_test(MemoryOnDemandRecallInput {
+            workspace_id: started.workspace_id,
+            session_id: None,
+            query_text: "alpha".to_owned(),
+            scopes: vec!["USER".to_owned(), "WORKSPACE".to_owned()],
+            limit: 2,
+            min_score: Some(1),
+            char_budget: 128,
+        })
+        .await?;
+
+    assert_eq!(projection.citations[0].memory_id, boosted.memory_id);
+    assert!(projection
+        .top_result_breakdown
+        .as_deref()
+        .expect("on-demand breakdown")
+        .contains("importance_boost=8"));
+    assert!(projection
+        .citations
+        .iter()
+        .any(|citation| citation.memory_id == stronger_base.memory_id));
     Ok(())
 }
 

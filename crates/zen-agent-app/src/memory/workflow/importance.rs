@@ -1,0 +1,262 @@
+use std::collections::HashMap;
+
+use zen_agent_domain::{
+    MemoryRecallOutcome, MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryScope,
+};
+use zen_agent_ports::AcceptedMemoryImportance;
+
+pub(crate) const MAX_IMPORTANCE_RERANK_CANDIDATES: usize = 64;
+
+pub(crate) fn apply_importance_rerank(
+    mut outcome: MemoryRecallOutcome,
+    annotations: &[AcceptedMemoryImportance],
+    limit: usize,
+) -> MemoryRecallOutcome {
+    let mut by_memory_id = HashMap::new();
+    for annotation in annotations {
+        by_memory_id
+            .entry(annotation.memory_id.clone())
+            .or_insert(annotation.importance_signal);
+    }
+
+    for result in &mut outcome.results {
+        let Some(signal) = by_memory_id.get(&result.record.memory_id).copied() else {
+            continue;
+        };
+        let boost = signal.recall_boost();
+        match result.score_breakdown.as_mut() {
+            Some(breakdown) => {
+                if breakdown.importance_boost == 0 {
+                    breakdown.importance_boost = boost;
+                    result.score = score_breakdown_sum(breakdown);
+                }
+            }
+            None => {
+                result.score = result.score.saturating_add(boost);
+            }
+        }
+    }
+
+    outcome.results.sort_by(recall_result_order);
+    outcome.results.truncate(limit);
+    outcome
+}
+
+fn score_breakdown_sum(breakdown: &MemoryRecallScoreBreakdown) -> u32 {
+    breakdown
+        .title_exact
+        .saturating_add(breakdown.title_partial)
+        .saturating_add(breakdown.content_term)
+        .saturating_add(breakdown.scope_boost)
+        .saturating_add(breakdown.importance_boost)
+        .saturating_add(breakdown.recency_boost)
+        .saturating_add(breakdown.fts_rank_component.unwrap_or_default())
+}
+
+fn recall_result_order(
+    left: &MemoryRecallResult,
+    right: &MemoryRecallResult,
+) -> std::cmp::Ordering {
+    right
+        .score
+        .cmp(&left.score)
+        .then_with(|| {
+            memory_scope_rank(&right.record.scope).cmp(&memory_scope_rank(&left.record.scope))
+        })
+        .then_with(|| right.record.updated_at.cmp(&left.record.updated_at))
+        .then_with(|| left.record.memory_id.0.cmp(&right.record.memory_id.0))
+}
+
+fn memory_scope_rank(scope: &MemoryScope) -> i64 {
+    match scope {
+        MemoryScope::Session => 3,
+        MemoryScope::Workspace => 2,
+        MemoryScope::User => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        MemoryId, MemoryImportanceSignal, MemoryRecallAdapterPath, MemoryRecallDiagnostics,
+        MemoryRecallOutcome, MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown,
+        MemoryRecord, MemoryScope,
+    };
+    use zen_agent_ports::AcceptedMemoryImportance;
+
+    use super::{apply_importance_rerank, MAX_IMPORTANCE_RERANK_CANDIDATES};
+
+    #[test]
+    fn importance_boost_reranks_only_admitted_recall_results() {
+        let low = recall_result(
+            MemoryScope::Workspace,
+            "00000000-0000-0000-0000-000000000001",
+            10,
+            10,
+            0,
+        );
+        let high = recall_result(
+            MemoryScope::Workspace,
+            "00000000-0000-0000-0000-000000000002",
+            13,
+            13,
+            0,
+        );
+        let unmatched = MemoryId(Uuid::from_u128(99));
+        let outcome = recall_outcome(vec![high.clone(), low.clone()], 2);
+
+        let boosted = apply_importance_rerank(
+            outcome,
+            &[
+                AcceptedMemoryImportance {
+                    memory_id: low.record.memory_id.clone(),
+                    scope: MemoryScope::Workspace,
+                    importance_signal: MemoryImportanceSignal::ExplicitUserEdict,
+                },
+                AcceptedMemoryImportance {
+                    memory_id: unmatched,
+                    scope: MemoryScope::Workspace,
+                    importance_signal: MemoryImportanceSignal::RepeatedToolFailure,
+                },
+            ],
+            1,
+        );
+
+        assert_eq!(boosted.results.len(), 1);
+        assert_eq!(boosted.results[0].record.memory_id, low.record.memory_id);
+        assert_eq!(boosted.results[0].score, 18);
+        let breakdown = boosted.results[0].score_breakdown.as_ref().unwrap();
+        assert_eq!(breakdown.importance_boost, 8);
+        assert_eq!(score_sum(breakdown), boosted.results[0].score);
+        assert_eq!(boosted.diagnostics.post_min_score_count, 2);
+    }
+
+    #[test]
+    fn importance_rerank_keeps_first_annotation_and_stable_ordering() {
+        let first = recall_result(
+            MemoryScope::User,
+            "00000000-0000-0000-0000-000000000001",
+            10,
+            6,
+            4,
+        );
+        let second = recall_result(
+            MemoryScope::Workspace,
+            "00000000-0000-0000-0000-000000000002",
+            10,
+            4,
+            6,
+        );
+        let outcome = recall_outcome(vec![first.clone(), second.clone()], 2);
+
+        let boosted = apply_importance_rerank(
+            outcome,
+            &[
+                AcceptedMemoryImportance {
+                    memory_id: first.record.memory_id.clone(),
+                    scope: MemoryScope::User,
+                    importance_signal: MemoryImportanceSignal::StableWorkspaceDecision,
+                },
+                AcceptedMemoryImportance {
+                    memory_id: first.record.memory_id.clone(),
+                    scope: MemoryScope::User,
+                    importance_signal: MemoryImportanceSignal::ExplicitUserEdict,
+                },
+            ],
+            2,
+        );
+
+        assert_eq!(boosted.results[0].record.memory_id, first.record.memory_id);
+        assert_eq!(
+            boosted.results[0]
+                .score_breakdown
+                .as_ref()
+                .unwrap()
+                .importance_boost,
+            4
+        );
+        assert_eq!(boosted.results[1].record.memory_id, second.record.memory_id);
+        assert_eq!(MAX_IMPORTANCE_RERANK_CANDIDATES, 64);
+    }
+
+    fn recall_outcome(
+        results: Vec<MemoryRecallResult>,
+        post_min_score_count: u32,
+    ) -> MemoryRecallOutcome {
+        MemoryRecallOutcome {
+            diagnostics: MemoryRecallDiagnostics {
+                adapter_path: MemoryRecallAdapterPath::KeywordFallback,
+                candidate_count: results.len() as u32,
+                scored_count: results.len() as u32,
+                post_min_score_count,
+                selected_count: 0,
+                zero_match_bucket: None,
+                degraded_reason: None,
+            },
+            results,
+        }
+    }
+
+    fn recall_result(
+        scope: MemoryScope,
+        memory_id: &str,
+        score: u32,
+        content_term: u32,
+        scope_boost: u32,
+    ) -> MemoryRecallResult {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let mut record = match scope {
+            MemoryScope::User => MemoryRecord::new_user(
+                format!("memory {memory_id}"),
+                "concise plans".to_owned(),
+                now,
+            ),
+            MemoryScope::Workspace => MemoryRecord::new_workspace(
+                "workspace-1".to_owned(),
+                format!("memory {memory_id}"),
+                "concise plans".to_owned(),
+                now,
+            ),
+            MemoryScope::Session => MemoryRecord::new_session(
+                "workspace-1".to_owned(),
+                zen_agent_domain::SessionId(Uuid::nil()),
+                None,
+                format!("memory {memory_id}"),
+                "concise plans".to_owned(),
+                now,
+            ),
+        };
+        record.memory_id = MemoryId(Uuid::parse_str(memory_id).unwrap());
+        MemoryRecallResult {
+            record,
+            score,
+            reason: MemoryRecallReason::ContentTermMatch,
+            matched_terms: vec!["concise".to_owned()],
+            degraded_reason: None,
+            score_breakdown: Some(MemoryRecallScoreBreakdown {
+                scoring_version: 1,
+                title_exact: 0,
+                title_partial: 0,
+                content_term,
+                scope_boost,
+                importance_boost: 0,
+                recency_boost: 0,
+                fts_rank_component: None,
+                adapter_path: MemoryRecallAdapterPath::KeywordFallback,
+            }),
+        }
+    }
+
+    fn score_sum(breakdown: &MemoryRecallScoreBreakdown) -> u32 {
+        breakdown
+            .title_exact
+            .saturating_add(breakdown.title_partial)
+            .saturating_add(breakdown.content_term)
+            .saturating_add(breakdown.scope_boost)
+            .saturating_add(breakdown.importance_boost)
+            .saturating_add(breakdown.recency_boost)
+            .saturating_add(breakdown.fts_rank_component.unwrap_or_default())
+    }
+}

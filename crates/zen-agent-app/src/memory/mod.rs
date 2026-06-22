@@ -7,6 +7,7 @@ pub mod workflow {
     pub mod archivist;
     pub mod deposition;
     pub mod evidence_ingestion;
+    pub mod importance;
     pub mod on_demand_recall;
     pub mod retrieval;
     pub mod write;

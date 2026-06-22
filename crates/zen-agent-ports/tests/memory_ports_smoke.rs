@@ -3,11 +3,13 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
     MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionRunSummary,
-    MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
-    MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
-    MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MemoryEvidenceSourceLink, MemoryId, MemoryImportanceSignal, MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
-    MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope, SessionId, TaskId,
+    MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
+    MemoryEvidenceProvenance, MemoryEvidenceQuery, MemoryEvidenceReviewState,
+    MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryImportanceSignal,
+    MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics,
+    MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord,
+    MemoryScope, SessionId, TaskId,
 };
 use zen_agent_ports::{
     AcceptedMemoryImportance, MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort,
@@ -54,9 +56,23 @@ impl MemoryStorePort for InMemoryFakeStore {
         }])
     }
 
-    async fn recall_memories_for_context_with_diagnostics(&self, query: MemoryRecallQuery) -> Result<MemoryRecallOutcome> {
+    async fn recall_memories_for_context_with_diagnostics(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<MemoryRecallOutcome> {
         let results = self.recall_memories_for_context(query).await?;
-        Ok(MemoryRecallOutcome { diagnostics: MemoryRecallDiagnostics { adapter_path: MemoryRecallAdapterPath::KeywordFallback, candidate_count: results.len() as u32, scored_count: results.len() as u32, post_min_score_count: results.len() as u32, selected_count: 0, zero_match_bucket: None, degraded_reason: Some(MemoryRecallDegradedReason::KeywordFallback) }, results })
+        Ok(MemoryRecallOutcome {
+            diagnostics: MemoryRecallDiagnostics {
+                adapter_path: MemoryRecallAdapterPath::KeywordFallback,
+                candidate_count: results.len() as u32,
+                scored_count: results.len() as u32,
+                post_min_score_count: results.len() as u32,
+                selected_count: 0,
+                zero_match_bucket: None,
+                degraded_reason: Some(MemoryRecallDegradedReason::KeywordFallback),
+            },
+            results,
+        })
     }
 
     async fn list_memories_for_context(
@@ -275,6 +291,31 @@ async fn memory_store_port_exposes_selective_recall_contract() -> Result<()> {
 }
 
 #[tokio::test]
+async fn legacy_recall_vector_path_does_not_apply_importance_boost() -> Result<()> {
+    let store = InMemoryFakeStore;
+    let results = store
+        .recall_memories_for_context(MemoryRecallQuery {
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+            prompt: "concise implementation plans".to_owned(),
+            limit: 4,
+            char_budget: 1024,
+            min_score: Some(10),
+            now: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?;
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].score, 75);
+    assert!(results[0]
+        .score_breakdown
+        .as_ref()
+        .is_none_or(|breakdown| breakdown.importance_boost == 0));
+    Ok(())
+}
+
+#[tokio::test]
 async fn memory_evidence_store_port_exposes_ingest_and_query_contract() -> Result<()> {
     let store = InMemoryFakeStore;
     let receipt = store
@@ -346,9 +387,7 @@ async fn accepted_importance_read_contract_is_additive() -> Result<()> {
     candidate.state = MemoryDepositionState::Accepted;
     candidate.accepted_memory_id = Some(memory_id.clone());
     candidate.importance_signal = Some(MemoryImportanceSignal::RepeatedToolFailure);
-    store
-        .persist_memory_deposition_candidate(candidate)
-        .await?;
+    store.persist_memory_deposition_candidate(candidate).await?;
 
     let annotations = store
         .list_accepted_memory_importance("workspace-1", std::slice::from_ref(&memory_id))

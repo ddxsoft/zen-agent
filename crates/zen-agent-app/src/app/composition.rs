@@ -382,6 +382,7 @@ impl RuntimeServices {
         }));
         let prompt_context = Arc::new(PromptContextService::new(PromptContextServiceDeps {
             memories: handles.memories.clone(),
+            memory_deposition: handles.memory_deposition.clone(),
             evidence: handles.memory_evidence.clone(),
             profiles: handles.profiles.clone(),
             skill_registry: handles.skill_registry.clone(),
@@ -3883,9 +3884,11 @@ impl RuntimeArchitecture {
         let memory_recall_adapter_path = prompt_context_sources.memory_recall_adapter_path;
         let memory_recall_candidate_count = prompt_context_sources.memory_recall_candidate_count;
         let memory_recall_scored_count = prompt_context_sources.memory_recall_scored_count;
-        let memory_recall_post_min_score_count = prompt_context_sources.memory_recall_post_min_score_count;
+        let memory_recall_post_min_score_count =
+            prompt_context_sources.memory_recall_post_min_score_count;
         let memory_recall_selected_count = prompt_context_sources.memory_recall_selected_count;
-        let memory_recall_zero_match_bucket = prompt_context_sources.memory_recall_zero_match_bucket;
+        let memory_recall_zero_match_bucket =
+            prompt_context_sources.memory_recall_zero_match_bucket;
         let memory_recall_degraded_reason = prompt_context_sources.memory_recall_degraded_reason;
         let memory_recall_top_result_breakdown =
             prompt_context_sources.memory_recall_top_result_breakdown;
