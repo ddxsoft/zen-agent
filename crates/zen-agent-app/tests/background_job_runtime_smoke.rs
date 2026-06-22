@@ -19,6 +19,109 @@ fn threshold_policy() -> MemoryDepositionPolicy {
     }
 }
 
+fn threshold_policy_with_counts(
+    turn_count: u32,
+    tool_call_count: u32,
+    context_pressure_basis_points: u16,
+) -> MemoryDepositionPolicy {
+    let mut policy = threshold_policy();
+    policy.thresholds.turn_count = turn_count;
+    policy.thresholds.tool_call_count = tool_call_count;
+    policy.thresholds.context_pressure_basis_points = context_pressure_basis_points;
+    policy
+}
+
+#[tokio::test]
+async fn scheduler_enqueues_archivist_when_turn_threshold_is_met() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(threshold_policy_with_counts(1, 0, 0))
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "completed threshold turn".to_owned())
+        .await?;
+
+    let ran = service
+        .task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+    assert_eq!(ran.executed_job_count, 1);
+    assert_eq!(ran.failed_job_count, 0);
+
+    let tasks = service
+        .task()
+        .list_session_tasks(started.session_id.clone())
+        .await?;
+    let check_task = tasks
+        .iter()
+        .find(|task| task.input_text == "memory archivist threshold evaluation")
+        .expect("threshold check task");
+    let check_jobs = service
+        .task()
+        .list_task_background_jobs(check_task.task_id.clone())
+        .await?;
+    let check = check_jobs
+        .iter()
+        .find(|job| job.job_type == "memory_deposition.threshold_check")
+        .expect("threshold check job");
+    assert_eq!(check.lifecycle_state, "SUCCEEDED");
+    let output = check.output_json.as_deref().expect("threshold output");
+    assert!(output.contains("\"outcome\":\"turn_count\""));
+    assert!(output.contains("\"fired\":true"));
+    assert!(output.contains("\"turn_count\":1"));
+    assert!(!output.contains("completed threshold turn"));
+
+    let archivist_task = tasks
+        .iter()
+        .find(|task| task.input_text == "memory archivist threshold extraction")
+        .expect("threshold archivist task");
+    let archivist_jobs = service
+        .task()
+        .list_task_background_jobs(archivist_task.task_id.clone())
+        .await?;
+    assert_eq!(archivist_jobs.len(), 1);
+    assert_eq!(archivist_jobs[0].job_type, "memory_deposition.archivist");
+    assert_eq!(archivist_jobs[0].lifecycle_state, "PENDING");
+    Ok(())
+}
+
+#[tokio::test]
+async fn context_pressure_threshold_reuses_prompt_assembly_evidence() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(threshold_policy_with_counts(0, 0, 1))
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "measure existing pressure".to_owned())
+        .await?;
+    service
+        .task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+
+    let tasks = service
+        .task()
+        .list_session_tasks(started.session_id)
+        .await?;
+    let check_task = tasks
+        .iter()
+        .find(|task| task.input_text == "memory archivist threshold evaluation")
+        .expect("threshold check task");
+    let jobs = service
+        .task()
+        .list_task_background_jobs(check_task.task_id.clone())
+        .await?;
+    let output = jobs[0].output_json.as_deref().expect("threshold output");
+    assert!(output.contains("\"outcome\":\"context_pressure\""));
+    assert!(output.contains("\"context_pressure_basis_points\":"));
+    assert!(!output.contains("measure existing pressure"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn threshold_preset_registers_metadata_only_check_job() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -26,7 +129,7 @@ async fn threshold_preset_registers_metadata_only_check_job() -> Result<()> {
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    let submitted = service
+    service
         .session()
         .submit_prompt(
             started.session_id.clone(),
@@ -34,9 +137,17 @@ async fn threshold_preset_registers_metadata_only_check_job() -> Result<()> {
         )
         .await?;
 
+    let tasks = service
+        .task()
+        .list_session_tasks(started.session_id.clone())
+        .await?;
+    let check_task = tasks
+        .iter()
+        .find(|task| task.input_text == "memory archivist threshold evaluation")
+        .expect("threshold check task");
     let jobs = service
         .task()
-        .list_task_background_jobs(submitted.task_id)
+        .list_task_background_jobs(check_task.task_id.clone())
         .await?;
     let check = jobs
         .iter()
@@ -90,20 +201,18 @@ async fn pending_threshold_check_suppresses_duplicate_session_registration() -> 
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
-    let first = service
+    service
         .session()
         .submit_prompt(started.session_id.clone(), "first turn".to_owned())
         .await?;
-    let second = service
+    service
         .session()
         .submit_prompt(started.session_id, "second turn".to_owned())
         .await?;
-    let first_jobs = service.task().list_task_background_jobs(first.task_id).await?;
-    let second_jobs = service.task().list_task_background_jobs(second.task_id).await?;
-    let checks = first_jobs
+    let tasks = service.task().list_tasks().await?;
+    let checks = tasks
         .iter()
-        .chain(second_jobs.iter())
-        .filter(|job| job.job_type == "memory_deposition.threshold_check")
+        .filter(|task| task.input_text == "memory archivist threshold evaluation")
         .count();
     assert_eq!(checks, 1);
     Ok(())

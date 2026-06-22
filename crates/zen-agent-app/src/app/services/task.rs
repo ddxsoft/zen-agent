@@ -8,11 +8,12 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
-    ApprovalResolvedPayload, AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
+    evaluate_memory_archivist_threshold, ApprovalResolvedPayload, AssistantTurnCompletedPayload,
+    BackgroundJobCompletedPayload,
     BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
     BackgroundJobScheduledPayload, BackgroundJobStartedPayload, LearningIntentReviewState,
-    MemoryArchivistMode, MemoryArchivistPreset, MemoryDepositionPolicy,
-    MemoryDepositionRunSummary,
+    ContextSignalEmittedPayload, MemoryArchivistMode, MemoryArchivistPreset,
+    MemoryArchivistThresholdInput, MemoryDepositionPolicy, MemoryDepositionRunSummary,
     MemoryDepositionSkipReason, MemoryDepositionState, MemoryRecord, MemoryScope,
     RememberedApprovalDecision, RuntimeEventKind, RuntimeEventRecord, TaskCreatedPayload,
     TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
@@ -551,6 +552,7 @@ impl TaskService {
             || self.deps.memory_deposition_policy.preset != MemoryArchivistPreset::Threshold
             || !self.deps.memory_deposition_policy.thresholds.enabled
             || task.lifecycle_state != TaskLifecycleState::Completed
+            || task.input_text.starts_with("memory archivist ")
         {
             return Ok(None);
         }
@@ -569,12 +571,25 @@ impl TaskService {
         }
 
         let now = OffsetDateTime::now_utc();
+        let check_task = self
+            .deps
+            .tasks
+            .create_task(TaskRecord {
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: task.session_id.clone(),
+                workspace_id: task.workspace_id.clone(),
+                input_text: "memory archivist threshold evaluation".to_owned(),
+                lifecycle_state: TaskLifecycleState::Planned,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
         let job = self
             .deps
             .background_jobs
             .create_background_job(BackgroundJobRecord {
                 background_job_id: BackgroundJobId(Uuid::new_v4()),
-                task_id: task.task_id.clone(),
+                task_id: check_task.task_id,
                 session_id: task.session_id.clone(),
                 job_type: JOB_TYPE.to_owned(),
                 payload_json: json!({
@@ -845,7 +860,10 @@ impl TaskService {
             )
             .await?;
 
-        let execution = if running_job.job_type == "memory_deposition.archivist" {
+        let execution = if running_job.job_type == "memory_deposition.threshold_check" {
+            self.execute_memory_archivist_threshold_check(&running_job)
+                .await
+        } else if running_job.job_type == "memory_deposition.archivist" {
             self.execute_memory_archivist_job(&running_job).await
         } else {
             execute_deterministic_background_job(&running_job)
@@ -945,8 +963,9 @@ impl TaskService {
             .ok_or_else(|| anyhow!("archivist job missing workspace_id"))?
             .to_owned();
         let session_id = payload["session_id"].as_str().map(str::to_owned);
+        let trigger = payload["trigger"].as_str().unwrap_or("background");
         let run = self
-            .run_memory_archivist_background_job(workspace_id, session_id)
+            .run_memory_archivist_background_job(trigger, workspace_id, session_id)
             .await?;
         let output_json = json!({
             "status": "memory_archivist_completed",
@@ -960,8 +979,134 @@ impl TaskService {
         Ok((String::new(), output_json))
     }
 
+    async fn execute_memory_archivist_threshold_check(
+        &self,
+        job: &BackgroundJobRecord,
+    ) -> Result<(String, String)> {
+        let payload: serde_json::Value = serde_json::from_str(&job.payload_json)?;
+        let workspace_id = payload["workspace_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("threshold check missing workspace_id"))?;
+        let events = self.deps.journal.list(&job.session_id).await?;
+        let max_events = self
+            .deps
+            .memory_deposition_policy
+            .thresholds
+            .max_source_events as usize;
+        let bounded = &events[events.len().saturating_sub(max_events)..];
+        let turn_count = bounded
+            .iter()
+            .filter(|event| event.event_kind == RuntimeEventKind::AssistantTurnCompleted)
+            .count() as u32;
+        let tool_call_count = bounded
+            .iter()
+            .filter(|event| event.event_kind == RuntimeEventKind::ToolCallCompleted)
+            .count() as u32;
+        let context_pressure_basis_points = bounded.iter().rev().find_map(|event| {
+            if event.event_kind != RuntimeEventKind::ContextSignalEmitted {
+                return None;
+            }
+            let signal = serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json)
+                .ok()?;
+            (signal.max_context_units > 0).then(|| {
+                signal
+                    .used_context_units
+                    .saturating_mul(10_000)
+                    .saturating_div(signal.max_context_units)
+                    .min(10_000) as u16
+            })
+        });
+        let evaluation = evaluate_memory_archivist_threshold(
+            &self.deps.memory_deposition_policy,
+            MemoryArchivistThresholdInput {
+                turn_count,
+                tool_call_count,
+                context_pressure_basis_points,
+            },
+        );
+
+        if evaluation.fired {
+            self.enqueue_threshold_memory_archivist(
+                &job.session_id,
+                workspace_id,
+                OffsetDateTime::now_utc(),
+            )
+            .await?;
+        }
+        Ok((
+            String::new(),
+            json!({
+                "status": "threshold_evaluated",
+                "outcome": evaluation.outcome.as_str(),
+                "fired": evaluation.fired,
+                "turn_count": turn_count,
+                "tool_call_count": tool_call_count,
+                "context_pressure_basis_points": context_pressure_basis_points,
+            })
+            .to_string(),
+        ))
+    }
+
+    async fn enqueue_threshold_memory_archivist(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        workspace_id: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<BackgroundJobRecord>> {
+        const JOB_TYPE: &str = "memory_deposition.archivist";
+        if !self
+            .deps
+            .background_jobs
+            .list_active_background_jobs_for_session_by_type(session_id, JOB_TYPE, 1)
+            .await?
+            .is_empty()
+        {
+            return Ok(None);
+        }
+        let task = self
+            .deps
+            .tasks
+            .create_task(TaskRecord {
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                workspace_id: workspace_id.to_owned(),
+                input_text: "memory archivist threshold extraction".to_owned(),
+                lifecycle_state: TaskLifecycleState::Planned,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let job = self
+            .deps
+            .background_jobs
+            .create_background_job(BackgroundJobRecord {
+                background_job_id: BackgroundJobId(Uuid::new_v4()),
+                task_id: task.task_id,
+                session_id: session_id.clone(),
+                job_type: JOB_TYPE.to_owned(),
+                payload_json: json!({
+                    "schema_version": "v0.8.5-m3-threshold-archivist-v1",
+                    "workspace_id": workspace_id,
+                    "session_id": session_id.0.to_string(),
+                    "trigger": "threshold",
+                })
+                .to_string(),
+                due_at: now,
+                lifecycle_state: BackgroundJobLifecycleState::Pending,
+                output_json: None,
+                last_error: None,
+                created_at: now,
+                updated_at: now,
+                started_at: None,
+                finished_at: None,
+            })
+            .await?;
+        Ok(Some(job))
+    }
+
     async fn run_memory_archivist_background_job(
         &self,
+        trigger: &str,
         workspace_id: String,
         session_id: Option<String>,
     ) -> Result<MemoryDepositionRunSummary> {
@@ -972,7 +1117,7 @@ impl TaskService {
         {
             return MemoryDepositionRunSummary::new(
                 workspace_id,
-                "background".to_owned(),
+                trigger.to_owned(),
                 0,
                 0,
                 0,
@@ -1090,7 +1235,7 @@ impl TaskService {
 
         let run = MemoryDepositionRunSummary::new(
             workspace_id,
-            "background".to_owned(),
+            trigger.to_owned(),
             start,
             end,
             proposed_count,
