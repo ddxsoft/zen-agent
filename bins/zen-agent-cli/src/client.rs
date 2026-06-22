@@ -69,6 +69,7 @@ use zen_agent_proto::control::{
     ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTaskGraphsRequest,
     ListTasksRequest, ListUpcomingSchedulesRequest, ListWatchTriggersRequest,
+    UpsertExternalSourceTrustPolicyRequest,
     LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
     ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpRequest,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
@@ -1233,6 +1234,16 @@ pub struct ExternalSourceTrustPolicySnapshot {
     pub approval_requirement_override: Option<String>,
     pub redaction_policy_ref: Option<String>,
     pub readiness_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalSourceTrustUpsertRequest {
+    pub source_kind: String,
+    pub source_id: String,
+    pub transport: String,
+    pub allow_network_egress: bool,
+    pub credential_scope: String,
+    pub permission: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4969,6 +4980,31 @@ pub async fn list_external_source_trust_policies(
         .into_iter()
         .map(map_external_source_trust_policy_snapshot)
         .collect())
+}
+
+pub async fn upsert_external_source_trust_policy(
+    endpoint: String,
+    request: ExternalSourceTrustUpsertRequest,
+) -> Result<ExternalSourceTrustPolicySnapshot> {
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let reply = diagnostics
+        .upsert_external_source_trust_policy(UpsertExternalSourceTrustPolicyRequest {
+            source_kind: request.source_kind,
+            source_id: request.source_id,
+            allowed_credential_scopes: vec![request.credential_scope],
+            allowed_tool_permission_levels: vec![request.permission],
+            allowed_transports: vec![request.transport],
+            allow_network_egress: request.allow_network_egress,
+            allow_local_process: false,
+            secret_injection_mode: "env_reference_only".to_owned(),
+            diagnostics_visibility: "redacted_summary".to_owned(),
+            readiness_state: "trusted".to_owned(),
+        })
+        .await?
+        .into_inner();
+    Ok(map_external_source_trust_policy_snapshot(
+        reply.policy.expect("upsert trust policy reply must include policy"),
+    ))
 }
 
 pub async fn switch_provider_profile(

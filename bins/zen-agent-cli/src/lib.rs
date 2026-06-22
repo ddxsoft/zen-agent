@@ -4174,6 +4174,14 @@ pub async fn run_external_source_trust_command(endpoint: String) -> Result<Strin
     Ok(format_external_source_trust_policies(&policies))
 }
 
+pub async fn run_external_source_trust_upsert_command(
+    endpoint: String,
+    request: client::ExternalSourceTrustUpsertRequest,
+) -> Result<String> {
+    let policy = client::upsert_external_source_trust_policy(endpoint, request).await?;
+    Ok(format_external_source_trust_policies(&[policy]))
+}
+
 pub async fn run_switch_provider_profile_command(
     endpoint: String,
     profile_name: String,

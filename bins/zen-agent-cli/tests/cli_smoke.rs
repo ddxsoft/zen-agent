@@ -179,6 +179,25 @@ fn cli_parser_accepts_memory_quality_command() {
 }
 
 #[test]
+fn cli_parser_accepts_external_source_trust_upsert_command() {
+    assert_cli_help_ok([
+        "external-source-trust",
+        "upsert",
+        "--source-kind",
+        "mcp",
+        "--source-id",
+        "mcp.docs_http",
+        "--transport",
+        "http",
+        "--allow-network-egress",
+        "--credential-scope",
+        "mcp",
+        "--permission",
+        "read",
+    ]);
+}
+
+#[test]
 fn cli_formats_memory_quality_metadata_without_content() {
     let rendered =
         zen_agent_cli::format_memory_quality_snapshot(&zen_agent_cli::client::MemoryQualitySnapshot {

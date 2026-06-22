@@ -69,7 +69,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: DependencyCommand,
     },
-    ExternalSourceTrust,
+    ExternalSourceTrust {
+        #[command(subcommand)]
+        command: ExternalSourceTrustCommand,
+    },
     Readiness {
         #[arg(long = "session")]
         session_id: Option<String>,
@@ -197,6 +200,25 @@ pub(crate) enum Command {
         task_id: String,
         #[arg(long, default_value_t = 3)]
         limit: usize,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum ExternalSourceTrustCommand {
+    List,
+    Upsert {
+        #[arg(long)]
+        source_kind: String,
+        #[arg(long)]
+        source_id: String,
+        #[arg(long)]
+        transport: String,
+        #[arg(long)]
+        allow_network_egress: bool,
+        #[arg(long, default_value = "mcp")]
+        credential_scope: String,
+        #[arg(long, default_value = "read")]
+        permission: String,
     },
 }
 
@@ -2438,12 +2460,34 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 zen_agent_cli::run_dependency_run_command(endpoint, proposal_id).await?
             ),
         },
-        Command::ExternalSourceTrust => {
-            print!(
+        Command::ExternalSourceTrust { command } => match command {
+            ExternalSourceTrustCommand::List => print!(
                 "{}",
                 zen_agent_cli::run_external_source_trust_command(endpoint).await?
-            );
-        }
+            ),
+            ExternalSourceTrustCommand::Upsert {
+                source_kind,
+                source_id,
+                transport,
+                allow_network_egress,
+                credential_scope,
+                permission,
+            } => print!(
+                "{}",
+                zen_agent_cli::run_external_source_trust_upsert_command(
+                    endpoint,
+                    zen_agent_cli::client::ExternalSourceTrustUpsertRequest {
+                        source_kind,
+                        source_id,
+                        transport,
+                        allow_network_egress,
+                        credential_scope,
+                        permission,
+                    },
+                )
+                .await?
+            ),
+        },
         Command::Readiness {
             session_id,
             prompt_text,
