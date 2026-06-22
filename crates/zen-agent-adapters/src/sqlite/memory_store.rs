@@ -263,12 +263,43 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
 
     async fn list_memory_quality_recall_events(
         &self,
-        _workspace_id: &str,
-        _since: OffsetDateTime,
-        _until: OffsetDateTime,
-        _limit: u32,
+        workspace_id: &str,
+        since: OffsetDateTime,
+        until: OffsetDateTime,
+        limit: u32,
     ) -> Result<Vec<MemoryQualityRecallEvent>> {
-        Ok(Vec::new())
+        let rows = sqlx::query(
+            r#"
+            SELECT re.event_kind, re.payload_json, re.recorded_at
+            FROM runtime_events re
+            JOIN sessions s ON s.session_id = re.session_id
+            WHERE s.workspace_id = ?1
+              AND re.recorded_at >= ?2
+              AND re.recorded_at <= ?3
+              AND re.event_kind = 'ToolCallCompleted'
+            ORDER BY re.recorded_at DESC, re.sequence_no DESC
+            LIMIT ?4
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(format_timestamp(since)?)
+        .bind(format_timestamp(until)?)
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut events = Vec::new();
+        for row in rows {
+            if let Some(event) = memory_quality_recall_event_from_tool_payload(
+                workspace_id,
+                row.get::<&str, _>("event_kind"),
+                row.get::<&str, _>("payload_json"),
+                parse_timestamp(row.get::<&str, _>("recorded_at"))?,
+            ) {
+                events.push(event);
+            }
+        }
+        Ok(events)
     }
 
     async fn count_committed_memories(&self, workspace_id: &str) -> Result<u32> {
@@ -286,6 +317,43 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
 
         Ok(row.get::<i64, _>("count") as u32)
     }
+}
+
+fn memory_quality_recall_event_from_tool_payload(
+    workspace_id: &str,
+    _event_kind: &str,
+    payload_json: &str,
+    recorded_at: OffsetDateTime,
+) -> Option<MemoryQualityRecallEvent> {
+    let payload = serde_json::from_str::<serde_json::Value>(payload_json).ok()?;
+    let tool_name = payload.get("tool_name")?.as_str()?;
+    if tool_name != "memory.recall_on_demand" {
+        return None;
+    }
+    let output_json = payload.get("output_json")?.as_str()?;
+    let output = serde_json::from_str::<serde_json::Value>(output_json).ok()?;
+    Some(MemoryQualityRecallEvent {
+        workspace_id: workspace_id.to_owned(),
+        event_kind: tool_name.to_owned(),
+        recall_state: output.get("state")?.as_str()?.to_owned(),
+        adapter_path: output
+            .get("adapter_path")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        selected_count: output
+            .get("selected_count")
+            .and_then(|value| value.as_u64())
+            .unwrap_or_default() as u32,
+        zero_match_bucket: output
+            .get("zero_match_bucket")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        degraded_reason: output
+            .get("degraded_reason")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        recorded_at,
+    })
 }
 
 impl SqliteRuntimeStateStore {

@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use zen_agent_domain::{
     AutonomyLevel, ExecutableSourceLifecycleEvidence, GoalMemoryLinkKind, LearningIntent,
     LocalEcosystemSnapshot, LocalExecutableSourceSnapshot, MemoryEvidenceChunkId,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryRecallCitationPayload,
-    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoal,
-    StewardshipGoalId, TaskId, TaskRecord,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryQualitySnapshot,
+    MemoryRecallCitationPayload, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord,
+    StewardshipGoal, StewardshipGoalId, TaskId, TaskRecord,
 };
 
 use super::core_types::{
@@ -560,6 +560,8 @@ pub(crate) trait MemoryDiagnosticsReader: Send + Sync {
         active_goal_id: Option<StewardshipGoalId>,
         limit: usize,
     ) -> Result<SessionMemoryPromptDiagnosticsInput>;
+
+    async fn inspect_memory_quality(&self, workspace_id: &str) -> Result<MemoryQualitySnapshot>;
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

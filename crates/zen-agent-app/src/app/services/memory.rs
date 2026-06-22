@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Result};
 use serde_json::json;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
     BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, ContextSignalEmittedPayload,
@@ -11,12 +11,13 @@ use zen_agent_domain::{
     MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryId, MemoryImportanceRecord,
     MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
-    MemoryImportanceTag, MemoryRecord, MemoryRuntimeState, MemoryScope, RuntimeEventKind,
-    RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoalId, TaskId,
+    MemoryImportanceTag, MemoryQualityMetrics, MemoryQualitySnapshot, MemoryRecord,
+    MemoryRuntimeState, MemoryScope, RuntimeEventKind, RuntimeEventRecord, SessionId,
+    SessionRecord, StewardshipGoalId, TaskId,
 };
 use zen_agent_ports::{
     BackgroundJobStorePort, LearningIntentStorePort, MemoryDepositionStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort,
+    MemoryEvidenceStorePort, MemoryQualityRecallEvent, MemoryStorePort,
 };
 
 use crate::{
@@ -104,6 +105,47 @@ impl MemoryService {
         input: MemoryOnDemandRecallInput,
     ) -> Result<MemoryOnDemandRecallProjection> {
         <Self as MemoryRecallToolRuntime>::recall_memory_on_demand(self, input).await
+    }
+
+    pub(crate) async fn inspect_memory_quality(
+        &self,
+        workspace_id: &str,
+    ) -> Result<MemoryQualitySnapshot> {
+        let now = OffsetDateTime::now_utc();
+        let active_since = now - Duration::days(7);
+        let archive_since = now - Duration::days(30);
+        let rows = self
+            .deps
+            .memories
+            .list_memory_quality_recall_events(workspace_id, active_since, now, 10_000)
+            .await?;
+        let committed_memory_count = self
+            .deps
+            .memories
+            .count_committed_memories(workspace_id)
+            .await?;
+        let committed_importance_tag_count = self
+            .deps
+            .deposition
+            .count_committed_memory_importance_tags(workspace_id)
+            .await?;
+        let deposition = self
+            .deps
+            .deposition
+            .count_deposition_candidates_by_state(workspace_id, archive_since, now)
+            .await?;
+
+        build_memory_quality_snapshot_from_rows(
+            workspace_id,
+            now,
+            rows,
+            MemoryQualityStoreCounts {
+                committed_memory_count,
+                committed_importance_tag_count,
+                deposition_proposed_count: deposition.proposed_count,
+                deposition_accepted_write_count: deposition.accepted_write_count,
+            },
+        )
     }
 
     pub(crate) async fn remember_user_memory(
@@ -1432,6 +1474,10 @@ impl MemoryDiagnosticsReader for MemoryService {
                 .count() as u32,
         })
     }
+
+    async fn inspect_memory_quality(&self, workspace_id: &str) -> Result<MemoryQualitySnapshot> {
+        self.inspect_memory_quality(workspace_id).await
+    }
 }
 
 impl MemoryService {
@@ -1487,6 +1533,67 @@ fn build_memory_evidence_snapshot(chunk: MemoryEvidenceChunk) -> MemoryEvidenceS
         source_task_id: chunk.provenance.source_task_id.map(|id| id.0.to_string()),
         source_goal_id: chunk.provenance.source_goal_id,
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct MemoryQualityStoreCounts {
+    pub committed_memory_count: u32,
+    pub committed_importance_tag_count: u32,
+    pub deposition_proposed_count: u32,
+    pub deposition_accepted_write_count: u32,
+}
+
+pub(crate) fn build_memory_quality_snapshot_from_rows(
+    workspace_id: &str,
+    generated_at: OffsetDateTime,
+    rows: Vec<MemoryQualityRecallEvent>,
+    counts: MemoryQualityStoreCounts,
+) -> Result<MemoryQualitySnapshot> {
+    let mut metrics = MemoryQualityMetrics {
+        turn_sample_count: rows.len() as u32,
+        committed_memory_count: counts.committed_memory_count,
+        committed_importance_tag_count: counts.committed_importance_tag_count,
+        deposition_proposed_count: counts.deposition_proposed_count,
+        deposition_accepted_write_count: counts.deposition_accepted_write_count,
+        ..MemoryQualityMetrics::default()
+    };
+
+    for row in rows {
+        if row.event_kind == "memory.recall_on_demand" || row.recall_state == "ok" {
+            metrics.on_demand_recall_turn_count += 1;
+        }
+        match row.recall_state.as_str() {
+            "ok" if row.degraded_reason.is_none() => metrics.recall_ok_count += 1,
+            "skipped" => metrics.recall_skipped_count += 1,
+            "degraded" => metrics.recall_degraded_count += 1,
+            _ if row.degraded_reason.is_some() => metrics.recall_degraded_count += 1,
+            _ => {}
+        }
+        match row.zero_match_bucket.as_deref() {
+            Some("store_empty") => metrics.zero_match_store_empty_count += 1,
+            Some("no_terms") => metrics.zero_match_no_terms_count += 1,
+            Some("below_min_score") => metrics.zero_match_below_min_score_count += 1,
+            Some("budget_exhausted") => metrics.zero_match_budget_exhausted_count += 1,
+            _ => {}
+        }
+        match row.adapter_path.as_deref() {
+            Some("fts") => metrics.fts_count += 1,
+            Some("keyword_fallback") => metrics.keyword_fallback_count += 1,
+            _ => {}
+        }
+        if row.selected_count == 0 && row.zero_match_bucket.as_deref() != Some("store_empty") {
+            metrics.paraphrase_proxy_miss_count += 1;
+        }
+        metrics.selected_memory_counts.push(row.selected_count);
+    }
+
+    MemoryQualitySnapshot::new(
+        workspace_id.to_owned(),
+        7,
+        30,
+        generated_at,
+        metrics,
+    )
 }
 
 fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {

@@ -20,8 +20,9 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     AcceptedMemoryImportance, AutonomyStorePort, CommittedMemoryImportance,
-    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort,
-    RuntimeEventStorePort, StewardshipStorePort,
+    MemoryDepositionStateCounts, MemoryDepositionStorePort, MemoryEvidenceStorePort,
+    MemoryQualityRecallEvent, MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort,
+    StewardshipStorePort,
 };
 #[derive(Debug, Clone)]
 pub struct ProjectionReadSpyRuntimeEventStore {
@@ -185,6 +186,25 @@ impl MemoryStorePort for FaultInjectingMemoryStore {
             .list_memories_for_context(workspace_id, session_id)
             .await
     }
+
+    async fn list_memory_quality_recall_events(
+        &self,
+        workspace_id: &str,
+        since: time::OffsetDateTime,
+        until: time::OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<MemoryQualityRecallEvent>> {
+        if self.fail_recall {
+            return Err(anyhow!("memory recall fault injected"));
+        }
+        self.inner
+            .list_memory_quality_recall_events(workspace_id, since, until, limit)
+            .await
+    }
+
+    async fn count_committed_memories(&self, workspace_id: &str) -> Result<u32> {
+        self.inner.count_committed_memories(workspace_id).await
+    }
 }
 
 #[async_trait]
@@ -334,6 +354,23 @@ impl MemoryDepositionStorePort for FaultInjectingMemoryStore {
     ) -> Result<Vec<MemoryDepositionRunSummary>> {
         self.inner
             .list_latest_memory_deposition_runs(workspace_id, limit)
+            .await
+    }
+
+    async fn count_committed_memory_importance_tags(&self, workspace_id: &str) -> Result<u32> {
+        self.inner
+            .count_committed_memory_importance_tags(workspace_id)
+            .await
+    }
+
+    async fn count_deposition_candidates_by_state(
+        &self,
+        workspace_id: &str,
+        since: time::OffsetDateTime,
+        until: time::OffsetDateTime,
+    ) -> Result<MemoryDepositionStateCounts> {
+        self.inner
+            .count_deposition_candidates_by_state(workspace_id, since, until)
             .await
     }
 }

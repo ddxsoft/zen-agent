@@ -183,6 +183,56 @@ async fn memory_deposition_and_recall_tool_diagnostics_are_service_owned() -> Re
 }
 
 #[tokio::test]
+async fn memory_quality_rollup_from_synthetic_events_is_workspace_owned() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(MemoryDepositionPolicy {
+            enabled: true,
+            archivist_mode: MemoryArchivistMode::Deterministic,
+            auto_accept_kinds: vec![MemoryDepositionKind::Decision],
+            ..MemoryDepositionPolicy::default()
+        })
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let submitted = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            r#"tool:memory.recall_on_demand {"query_text":"missing phrase","scopes":["WORKSPACE"],"limit":5,"min_score":1,"char_budget":2048}"#
+                .to_owned(),
+        )
+        .await?;
+    if let Some(approval_request_id) = submitted.approval_request_id {
+        service
+            .task()
+            .respond_approval(
+                approval_request_id,
+                "approve".to_owned(),
+                "quality rollup test".to_owned(),
+            )
+            .await?;
+    }
+
+    let quality = service
+        .memory()
+        .inspect_memory_quality_for_test(&started.workspace_id)
+        .await?;
+
+    assert_eq!(quality.workspace_id, started.workspace_id);
+    assert_eq!(quality.active_window_days, 7);
+    assert_eq!(quality.archive_window_days, 30);
+    assert!(quality.on_demand_recall_turn_count >= 1);
+    assert!(quality.paraphrase_miss_proxy_rate >= 0.0);
+    assert!(quality
+        .advisory_notes
+        .iter()
+        .any(|note| note.contains("proxy")));
+    assert_eq!(quality.vector_candidate_readiness.as_str(), "insufficient");
+    Ok(())
+}
+
+#[tokio::test]
 async fn importance_review_diagnostics_expose_counts_without_raw_content() -> Result<()> {
     let policy = MemoryDepositionPolicy {
         enabled: true,

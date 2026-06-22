@@ -1,7 +1,7 @@
 use anyhow::Result;
 use zen_agent_domain::{
     MemoryDepositionCandidate, MemoryDepositionPolicy, MemoryDepositionRunSummary,
-    MemoryImportanceRecord, MemoryImportanceSignal, MemoryImportanceTag,
+    MemoryImportanceRecord, MemoryImportanceSignal, MemoryImportanceTag, MemoryQualitySnapshot,
 };
 
 use crate::{
@@ -121,6 +121,13 @@ impl<'a> MemoryAppService<'a> {
         input: MemoryOnDemandRecallInput,
     ) -> Result<MemoryOnDemandRecallProjection> {
         self.recall_memory_on_demand(input).await
+    }
+
+    pub async fn inspect_memory_quality_for_test(
+        &self,
+        workspace_id: &str,
+    ) -> Result<MemoryQualitySnapshot> {
+        self.service.inspect_memory_quality(workspace_id).await
     }
 
     pub fn memory_deposition_policy_for_test(&self) -> MemoryDepositionPolicy {
