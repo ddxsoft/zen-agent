@@ -143,6 +143,58 @@ async fn sqlite_persists_committed_memory_importance_tags_without_inline_memory(
 }
 
 #[tokio::test]
+async fn sqlite_memory_quality_counts_committed_tags_and_deposition_metadata() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-quality-counts");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let workspace_id = "quality-workspace";
+    let now = OffsetDateTime::UNIX_EPOCH;
+
+    let memory = store
+        .create_memory(MemoryRecord::new_workspace(
+            workspace_id.to_owned(),
+            "quality title".to_owned(),
+            "raw-quality-secret must not be surfaced".to_owned(),
+            now,
+        ))
+        .await?;
+    store
+        .persist_memory_importance_record(MemoryImportanceRecord::new_proposal(
+            workspace_id.to_owned(),
+            memory.memory_id.clone(),
+            MemoryImportanceTag::High,
+            MemoryImportanceSignal::ExplicitUserEdict,
+            MemoryImportanceSource::OperatorOverride,
+            now,
+        )?)
+        .await?;
+    store
+        .review_memory_importance_tag(
+            workspace_id,
+            &memory.memory_id,
+            MemoryImportanceReviewState::Committed,
+            Some("operator".to_owned()),
+            now,
+        )
+        .await?;
+
+    assert_eq!(store.count_committed_memories(workspace_id).await?, 1);
+    assert_eq!(
+        store
+            .count_committed_memory_importance_tags(workspace_id)
+            .await?,
+        1
+    );
+    let rendered = format!(
+        "{:?}",
+        store
+            .count_committed_memory_importance_tags(workspace_id)
+            .await?
+    );
+    assert!(!rendered.contains("raw-quality-secret"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn sqlite_memory_fts_backfill_requires_full_coverage() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-fts-backfill");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;

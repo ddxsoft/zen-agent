@@ -18,8 +18,9 @@ use zen_agent_domain::{
     MemoryScope, SessionId, TaskId,
 };
 use zen_agent_ports::{
-    AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStorePort,
-    MemoryEvidenceStorePort, MemoryFtsMaintenancePort, MemoryStorePort,
+    AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
+    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryFtsMaintenancePort,
+    MemoryQualityRecallEvent, MemoryStorePort,
 };
 
 use super::session_store::{format_timestamp, parse_timestamp};
@@ -258,6 +259,32 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         .await?;
 
         rows.into_iter().map(map_memory_row).collect()
+    }
+
+    async fn list_memory_quality_recall_events(
+        &self,
+        _workspace_id: &str,
+        _since: OffsetDateTime,
+        _until: OffsetDateTime,
+        _limit: u32,
+    ) -> Result<Vec<MemoryQualityRecallEvent>> {
+        Ok(Vec::new())
+    }
+
+    async fn count_committed_memories(&self, workspace_id: &str) -> Result<u32> {
+        let row = sqlx::query(
+            r#"
+            SELECT COUNT(*) AS count
+            FROM memories
+            WHERE scope = 'WORKSPACE'
+              AND workspace_id = ?1
+            "#,
+        )
+        .bind(workspace_id)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(row.get::<i64, _>("count") as u32)
     }
 }
 
@@ -1218,6 +1245,64 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
         rows.into_iter()
             .map(map_memory_deposition_run_row)
             .collect()
+    }
+
+    async fn count_committed_memory_importance_tags(&self, workspace_id: &str) -> Result<u32> {
+        let row = sqlx::query(
+            r#"
+            SELECT COUNT(*) AS count
+            FROM memory_importance_records
+            WHERE workspace_id = ?1
+              AND review_state IN ('committed', 'overridden')
+            "#,
+        )
+        .bind(workspace_id)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(row.get::<i64, _>("count") as u32)
+    }
+
+    async fn count_deposition_candidates_by_state(
+        &self,
+        workspace_id: &str,
+        since: OffsetDateTime,
+        until: OffsetDateTime,
+    ) -> Result<MemoryDepositionStateCounts> {
+        let rows = sqlx::query(
+            r#"
+            SELECT state,
+                   COUNT(*) AS count,
+                   SUM(CASE WHEN state = 'accepted' AND accepted_memory_id IS NOT NULL THEN 1 ELSE 0 END) AS accepted_write_count
+            FROM memory_deposition_candidates
+            WHERE workspace_id = ?1
+              AND created_at >= ?2
+              AND created_at <= ?3
+            GROUP BY state
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(format_timestamp(since)?)
+        .bind(format_timestamp(until)?)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut counts = MemoryDepositionStateCounts::default();
+        for row in rows {
+            let count = row.get::<i64, _>("count") as u32;
+            match row.get::<&str, _>("state") {
+                "proposed" => counts.proposed_count = count,
+                "accepted" => {
+                    counts.accepted_write_count =
+                        row.get::<Option<i64>, _>("accepted_write_count").unwrap_or(0) as u32;
+                }
+                "rejected" => counts.rejected_count = count,
+                "skipped" => counts.skipped_count = count,
+                "degraded" => counts.degraded_count = count,
+                _ => {}
+            }
+        }
+        Ok(counts)
     }
 }
 
