@@ -143,7 +143,10 @@ pub use mcp::{
     McpServerId, McpServerOperatorSnapshot, McpServerReadinessState, McpTransport,
 };
 pub use memory::{
-    derive_memory_deposition_duplicate_key, MemoryArchivistMode, MemoryArchivistTrigger,
+    derive_memory_deposition_duplicate_key, evaluate_memory_archivist_threshold,
+    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholdEvaluation,
+    MemoryArchivistThresholdInput, MemoryArchivistThresholdOutcome, MemoryArchivistThresholds,
+    MemoryArchivistTrigger,
     MemoryDepositionCandidate, MemoryDepositionCandidateId, MemoryDepositionDecision,
     MemoryDepositionDegradedReason, MemoryDepositionKind, MemoryDepositionPolicy,
     MemoryDepositionRunId, MemoryDepositionRunSummary, MemoryDepositionSkipReason,

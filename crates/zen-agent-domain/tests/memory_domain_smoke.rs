@@ -2,8 +2,10 @@ use anyhow::Result;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    MaintenanceJobLifecycleState, MaintenanceJobRecord, MemoryArchivistMode,
-    MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionDecision,
+    evaluate_memory_archivist_threshold, MaintenanceJobLifecycleState, MaintenanceJobRecord,
+    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholdInput,
+    MemoryArchivistThresholds, MemoryArchivistTrigger, MemoryDepositionCandidate,
+    MemoryDepositionDecision,
     MemoryDepositionDegradedReason, MemoryDepositionKind, MemoryDepositionPolicy,
     MemoryDepositionSkipReason, MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk,
     MemoryEvidenceChunkId, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
@@ -451,6 +453,119 @@ fn memory_importance_signal_has_bounded_recall_boost() {
     )
     .expect("valid candidate");
     assert_eq!(candidate.importance_signal, None);
+}
+
+#[test]
+fn archivist_presets_have_stable_trigger_capabilities() {
+    assert_eq!(MemoryArchivistPreset::Disabled.as_str(), "disabled");
+    assert_eq!(MemoryArchivistPreset::ExplicitOnly.as_str(), "explicit_only");
+    assert_eq!(
+        MemoryArchivistPreset::BackgroundExplicit.as_str(),
+        "background_explicit"
+    );
+    assert_eq!(MemoryArchivistPreset::Threshold.as_str(), "threshold");
+
+    assert!(!MemoryArchivistPreset::Disabled.allows_explicit());
+    assert!(MemoryArchivistPreset::ExplicitOnly.allows_explicit());
+    assert!(!MemoryArchivistPreset::ExplicitOnly.allows_background_explicit());
+    assert!(MemoryArchivistPreset::BackgroundExplicit.allows_background_explicit());
+    assert!(MemoryArchivistPreset::Threshold.allows_threshold());
+}
+
+#[test]
+fn deposition_policy_default_is_explicit_only_but_not_enabled() {
+    let policy = MemoryDepositionPolicy::default();
+    assert!(!policy.enabled);
+    assert_eq!(policy.preset, MemoryArchivistPreset::ExplicitOnly);
+    assert!(!policy.thresholds.enabled);
+    assert!(policy.validate().is_ok());
+}
+
+#[test]
+fn archivist_threshold_policy_requires_explicit_valid_bounded_inputs() {
+    let mut policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        preset: MemoryArchivistPreset::Threshold,
+        thresholds: MemoryArchivistThresholds {
+            enabled: true,
+            turn_count: 20,
+            tool_call_count: 12,
+            context_pressure_basis_points: 7_500,
+            ..MemoryArchivistThresholds::default()
+        },
+        ..MemoryDepositionPolicy::default()
+    };
+    assert!(policy.validate().is_ok());
+
+    policy.thresholds.turn_count = 0;
+    policy.thresholds.tool_call_count = 0;
+    policy.thresholds.context_pressure_basis_points = 0;
+    assert!(policy.validate().is_err());
+
+    policy.thresholds.context_pressure_basis_points = 10_001;
+    assert!(policy.validate().is_err());
+
+    policy.thresholds.context_pressure_basis_points = 7_500;
+    policy.thresholds.max_candidates = 0;
+    assert!(policy.validate().is_err());
+}
+
+#[test]
+fn archivist_threshold_evaluation_has_stable_advisory_outcomes() {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        preset: MemoryArchivistPreset::Threshold,
+        thresholds: MemoryArchivistThresholds {
+            enabled: true,
+            turn_count: 20,
+            tool_call_count: 12,
+            context_pressure_basis_points: 7_500,
+            ..MemoryArchivistThresholds::default()
+        },
+        ..MemoryDepositionPolicy::default()
+    };
+
+    let below = evaluate_memory_archivist_threshold(
+        &policy,
+        MemoryArchivistThresholdInput {
+            turn_count: 19,
+            tool_call_count: 11,
+            context_pressure_basis_points: Some(7_499),
+        },
+    );
+    assert_eq!(below.outcome.as_str(), "below_threshold");
+    assert!(!below.fired);
+
+    let turns = evaluate_memory_archivist_threshold(
+        &policy,
+        MemoryArchivistThresholdInput {
+            turn_count: 20,
+            tool_call_count: 0,
+            context_pressure_basis_points: None,
+        },
+    );
+    assert_eq!(turns.outcome.as_str(), "turn_count");
+    assert!(turns.fired);
+
+    let unavailable = evaluate_memory_archivist_threshold(
+        &MemoryDepositionPolicy {
+            thresholds: MemoryArchivistThresholds {
+                turn_count: 0,
+                tool_call_count: 0,
+                ..policy.thresholds.clone()
+            },
+            ..policy
+        },
+        MemoryArchivistThresholdInput {
+            turn_count: 100,
+            tool_call_count: 100,
+            context_pressure_basis_points: None,
+        },
+    );
+    assert_eq!(unavailable.outcome.as_str(), "pressure_unavailable");
+    assert!(!unavailable.fired);
 }
 
 #[test]

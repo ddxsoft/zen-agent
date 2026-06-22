@@ -853,11 +853,149 @@ impl MemoryArchivistTrigger {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryArchivistPreset {
+    Disabled,
+    ExplicitOnly,
+    BackgroundExplicit,
+    Threshold,
+}
+
+impl MemoryArchivistPreset {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::ExplicitOnly => "explicit_only",
+            Self::BackgroundExplicit => "background_explicit",
+            Self::Threshold => "threshold",
+        }
+    }
+
+    pub fn allows_explicit(self) -> bool {
+        !matches!(self, Self::Disabled)
+    }
+
+    pub fn allows_background_explicit(self) -> bool {
+        matches!(self, Self::BackgroundExplicit)
+    }
+
+    pub fn allows_threshold(self) -> bool {
+        matches!(self, Self::Threshold)
+    }
+}
+
+impl Default for MemoryArchivistPreset {
+    fn default() -> Self {
+        Self::ExplicitOnly
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryArchivistThresholds {
+    pub enabled: bool,
+    pub turn_count: u32,
+    pub tool_call_count: u32,
+    pub context_pressure_basis_points: u16,
+    pub max_source_events: u32,
+    pub max_candidates: u32,
+    pub max_preview_chars: u32,
+    pub timeout_ms: u64,
+}
+
+impl Default for MemoryArchivistThresholds {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            turn_count: 20,
+            tool_call_count: 12,
+            context_pressure_basis_points: 7_500,
+            max_source_events: 64,
+            max_candidates: 8,
+            max_preview_chars: 512,
+            timeout_ms: 2_000,
+        }
+    }
+}
+
+impl MemoryArchivistThresholds {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.turn_count > 0
+                || self.tool_call_count > 0
+                || self.context_pressure_basis_points > 0,
+            "at least one memory archivist threshold is required"
+        );
+        ensure!(
+            self.context_pressure_basis_points <= 10_000,
+            "memory archivist context pressure threshold must be at most 10000 basis points"
+        );
+        ensure!(
+            (1..=4_096).contains(&self.max_source_events),
+            "memory archivist max_source_events must be between 1 and 4096"
+        );
+        ensure!(
+            (1..=128).contains(&self.max_candidates),
+            "memory archivist max_candidates must be between 1 and 128"
+        );
+        ensure!(
+            (1..=16_384).contains(&self.max_preview_chars),
+            "memory archivist max_preview_chars must be between 1 and 16384"
+        );
+        ensure!(
+            (1..=60_000).contains(&self.timeout_ms),
+            "memory archivist timeout_ms must be between 1 and 60000"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryArchivistThresholdInput {
+    pub turn_count: u32,
+    pub tool_call_count: u32,
+    pub context_pressure_basis_points: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryArchivistThresholdOutcome {
+    Disabled,
+    BelowThreshold,
+    TurnCount,
+    ToolCallCount,
+    ContextPressure,
+    PressureUnavailable,
+}
+
+impl MemoryArchivistThresholdOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::BelowThreshold => "below_threshold",
+            Self::TurnCount => "turn_count",
+            Self::ToolCallCount => "tool_call_count",
+            Self::ContextPressure => "context_pressure",
+            Self::PressureUnavailable => "pressure_unavailable",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryArchivistThresholdEvaluation {
+    pub outcome: MemoryArchivistThresholdOutcome,
+    pub fired: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryDepositionPolicy {
     pub enabled: bool,
     pub archivist_mode: MemoryArchivistMode,
     pub archivist_trigger: MemoryArchivistTrigger,
+    #[serde(default)]
+    pub preset: MemoryArchivistPreset,
+    #[serde(default)]
+    pub thresholds: MemoryArchivistThresholds,
     pub max_source_events: u32,
     pub max_candidates: u32,
     pub max_preview_chars: u32,
@@ -872,6 +1010,8 @@ impl Default for MemoryDepositionPolicy {
             enabled: false,
             archivist_mode: MemoryArchivistMode::Off,
             archivist_trigger: MemoryArchivistTrigger::ExplicitOnly,
+            preset: MemoryArchivistPreset::ExplicitOnly,
+            thresholds: MemoryArchivistThresholds::default(),
             max_source_events: 64,
             max_candidates: 8,
             max_preview_chars: 512,
@@ -879,6 +1019,62 @@ impl Default for MemoryDepositionPolicy {
             auto_accept_kinds: Vec::new(),
             timeout_ms: 2_000,
         }
+    }
+}
+
+impl MemoryDepositionPolicy {
+    pub fn validate(&self) -> Result<()> {
+        if self.preset == MemoryArchivistPreset::Threshold {
+            ensure!(
+                self.thresholds.enabled,
+                "threshold preset requires explicit threshold enablement"
+            );
+            self.thresholds.validate()?;
+        } else {
+            ensure!(
+                !self.thresholds.enabled,
+                "memory archivist thresholds require threshold preset"
+            );
+        }
+        Ok(())
+    }
+}
+
+pub fn evaluate_memory_archivist_threshold(
+    policy: &MemoryDepositionPolicy,
+    input: MemoryArchivistThresholdInput,
+) -> MemoryArchivistThresholdEvaluation {
+    let thresholds = &policy.thresholds;
+    let outcome = if !policy.enabled
+        || !policy.preset.allows_threshold()
+        || !thresholds.enabled
+    {
+        MemoryArchivistThresholdOutcome::Disabled
+    } else if thresholds.turn_count > 0 && input.turn_count >= thresholds.turn_count {
+        MemoryArchivistThresholdOutcome::TurnCount
+    } else if thresholds.tool_call_count > 0
+        && input.tool_call_count >= thresholds.tool_call_count
+    {
+        MemoryArchivistThresholdOutcome::ToolCallCount
+    } else if thresholds.context_pressure_basis_points > 0 {
+        match input.context_pressure_basis_points {
+            Some(value) if value >= thresholds.context_pressure_basis_points => {
+                MemoryArchivistThresholdOutcome::ContextPressure
+            }
+            Some(_) => MemoryArchivistThresholdOutcome::BelowThreshold,
+            None => MemoryArchivistThresholdOutcome::PressureUnavailable,
+        }
+    } else {
+        MemoryArchivistThresholdOutcome::BelowThreshold
+    };
+    MemoryArchivistThresholdEvaluation {
+        fired: matches!(
+            outcome,
+            MemoryArchivistThresholdOutcome::TurnCount
+                | MemoryArchivistThresholdOutcome::ToolCallCount
+                | MemoryArchivistThresholdOutcome::ContextPressure
+        ),
+        outcome,
     }
 }
 
