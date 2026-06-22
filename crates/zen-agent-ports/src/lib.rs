@@ -100,8 +100,9 @@ pub use mcp_client::{
 };
 pub use mcp_operator_store::McpOperatorStorePort;
 pub use memory_store::{
-    AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStorePort,
-    MemoryEvidenceStorePort, MemoryFtsMaintenancePort, MemoryStorePort,
+    AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
+    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryFtsMaintenancePort,
+    MemoryQualityRecallEvent, MemoryStorePort,
 };
 pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;

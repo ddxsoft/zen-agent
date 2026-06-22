@@ -11,6 +11,27 @@ use zen_agent_domain::{
     MemoryScope, SessionId,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryQualityRecallEvent {
+    pub workspace_id: String,
+    pub event_kind: String,
+    pub recall_state: String,
+    pub adapter_path: Option<String>,
+    pub selected_count: u32,
+    pub zero_match_bucket: Option<String>,
+    pub degraded_reason: Option<String>,
+    pub recorded_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MemoryDepositionStateCounts {
+    pub proposed_count: u32,
+    pub accepted_write_count: u32,
+    pub rejected_count: u32,
+    pub skipped_count: u32,
+    pub degraded_count: u32,
+}
+
 #[async_trait]
 pub trait MemoryStorePort: Send + Sync {
     async fn create_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord>;
@@ -29,6 +50,14 @@ pub trait MemoryStorePort: Send + Sync {
         workspace_id: &str,
         session_id: Option<&SessionId>,
     ) -> Result<Vec<MemoryRecord>>;
+    async fn list_memory_quality_recall_events(
+        &self,
+        workspace_id: &str,
+        since: OffsetDateTime,
+        until: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<MemoryQualityRecallEvent>>;
+    async fn count_committed_memories(&self, workspace_id: &str) -> Result<u32>;
 }
 
 #[async_trait]
@@ -148,4 +177,13 @@ pub trait MemoryDepositionStorePort: Send + Sync {
         workspace_id: &str,
         limit: u32,
     ) -> Result<Vec<MemoryDepositionRunSummary>>;
+
+    async fn count_committed_memory_importance_tags(&self, workspace_id: &str) -> Result<u32>;
+
+    async fn count_deposition_candidates_by_state(
+        &self,
+        workspace_id: &str,
+        since: OffsetDateTime,
+        until: OffsetDateTime,
+    ) -> Result<MemoryDepositionStateCounts>;
 }

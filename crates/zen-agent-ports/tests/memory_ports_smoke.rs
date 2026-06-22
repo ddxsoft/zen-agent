@@ -14,7 +14,8 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort,
+    MemoryDepositionStateCounts, MemoryEvidenceStorePort, MemoryQualityRecallEvent,
+    MemoryStorePort,
 };
 
 struct InMemoryFakeStore;
@@ -84,6 +85,20 @@ impl MemoryStorePort for InMemoryFakeStore {
         _session_id: Option<&SessionId>,
     ) -> Result<Vec<MemoryRecord>> {
         Ok(Vec::new())
+    }
+
+    async fn list_memory_quality_recall_events(
+        &self,
+        _workspace_id: &str,
+        _since: OffsetDateTime,
+        _until: OffsetDateTime,
+        _limit: u32,
+    ) -> Result<Vec<MemoryQualityRecallEvent>> {
+        Ok(Vec::new())
+    }
+
+    async fn count_committed_memories(&self, _workspace_id: &str) -> Result<u32> {
+        Ok(0)
     }
 }
 
@@ -328,6 +343,56 @@ impl MemoryDepositionStorePort for InMemoryDepositionStore {
             .cloned()
             .collect())
     }
+
+    async fn count_committed_memory_importance_tags(&self, workspace_id: &str) -> Result<u32> {
+        Ok(self
+            .importance_records
+            .lock()
+            .await
+            .iter()
+            .filter(|record| {
+                record.workspace_id == workspace_id
+                    && matches!(
+                        record.review_state,
+                        MemoryImportanceReviewState::Committed
+                            | MemoryImportanceReviewState::Overridden
+                    )
+            })
+            .count() as u32)
+    }
+
+    async fn count_deposition_candidates_by_state(
+        &self,
+        workspace_id: &str,
+        since: OffsetDateTime,
+        until: OffsetDateTime,
+    ) -> Result<MemoryDepositionStateCounts> {
+        let mut counts = MemoryDepositionStateCounts::default();
+        for candidate in self
+            .candidates
+            .lock()
+            .await
+            .iter()
+            .filter(|candidate| {
+                candidate.workspace_id == workspace_id
+                    && candidate.created_at >= since
+                    && candidate.created_at <= until
+            })
+        {
+            match candidate.state {
+                MemoryDepositionState::Proposed => counts.proposed_count += 1,
+                MemoryDepositionState::Accepted if candidate.accepted_memory_id.is_some() => {
+                    counts.accepted_write_count += 1;
+                    counts.proposed_count += 1;
+                }
+                MemoryDepositionState::Accepted => counts.proposed_count += 1,
+                MemoryDepositionState::Rejected => counts.rejected_count += 1,
+                MemoryDepositionState::Skipped => counts.skipped_count += 1,
+                MemoryDepositionState::Degraded => counts.degraded_count += 1,
+            }
+        }
+        Ok(counts)
+    }
 }
 
 #[tokio::test]
@@ -336,6 +401,17 @@ async fn memory_store_port_exposes_context_query_contract() -> Result<()> {
     let records = store.list_memories_for_context("default", None).await?;
     assert!(records.is_empty());
     Ok(())
+}
+
+#[test]
+fn memory_quality_rollup_port_contract_is_service_owned() {
+    let source = include_str!("../src/memory_store.rs");
+    assert!(source.contains("list_memory_quality_recall_events"));
+    assert!(source.contains("count_committed_memories"));
+    assert!(source.contains("count_committed_memory_importance_tags"));
+    assert!(source.contains("count_deposition_candidates_by_state"));
+    assert!(!source.contains("vector_embedding"));
+    assert!(!source.contains("session_quality"));
 }
 
 #[tokio::test]
