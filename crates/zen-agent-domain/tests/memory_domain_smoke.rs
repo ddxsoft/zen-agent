@@ -1,3 +1,4 @@
+use anyhow::Result;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
@@ -10,8 +11,9 @@ use zen_agent_domain::{
     MemoryImportanceRecord, MemoryImportanceReviewState, MemoryImportanceSignal,
     MemoryImportanceSource, MemoryImportanceTag, MemoryRecallAdapterPath,
     MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
-    MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown,
-    MemoryRecallZeroMatchBucket, MemoryRecord, MemoryRuntimeState, MemoryScope, SessionId, TaskId,
+    MemoryQualityMetrics, MemoryQualitySnapshot, MemoryRecallReason, MemoryRecallResult,
+    MemoryRecallScoreBreakdown, MemoryRecallZeroMatchBucket, MemoryRecord, MemoryRuntimeState,
+    MemoryScope, SessionId, TaskId,
 };
 
 #[test]
@@ -288,6 +290,49 @@ fn memory_recall_outcome_is_empty_safe() {
     assert_eq!(MemoryRecallAdapterPath::Fts.as_str(), "fts");
     let breakdown = MemoryRecallScoreBreakdown::keyword_v1();
     assert_eq!(breakdown.scoring_version, 1);
+}
+
+#[test]
+fn memory_quality_snapshot_contract_uses_workspace_window_and_advisory_readiness() -> Result<()> {
+    let snapshot = MemoryQualitySnapshot::new(
+        "default".to_owned(),
+        7,
+        30,
+        OffsetDateTime::UNIX_EPOCH,
+        MemoryQualityMetrics {
+            turn_sample_count: 100,
+            on_demand_recall_turn_count: 10,
+            recall_ok_count: 80,
+            recall_skipped_count: 20,
+            recall_degraded_count: 0,
+            zero_match_store_empty_count: 1,
+            zero_match_no_terms_count: 2,
+            zero_match_below_min_score_count: 3,
+            zero_match_budget_exhausted_count: 4,
+            fts_count: 70,
+            keyword_fallback_count: 30,
+            selected_memory_counts: vec![0, 1, 2, 8, 13],
+            committed_memory_count: 60,
+            committed_importance_tag_count: 9,
+            deposition_proposed_count: 4,
+            deposition_accepted_write_count: 2,
+            paraphrase_proxy_miss_count: 2,
+        },
+    )?;
+
+    assert_eq!(snapshot.workspace_id, "default");
+    assert_eq!(snapshot.active_window_days, 7);
+    assert_eq!(snapshot.archive_window_days, 30);
+    assert_eq!(snapshot.vector_candidate_readiness.as_str(), "candidate_ready");
+    assert!(snapshot
+        .advisory_notes
+        .iter()
+        .any(|note| note.contains("advisory")));
+    assert!(snapshot
+        .advisory_notes
+        .iter()
+        .any(|note| note.contains("proxy")));
+    Ok(())
 }
 
 #[test]

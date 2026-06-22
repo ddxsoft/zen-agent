@@ -328,6 +328,227 @@ pub struct MemoryRecallOutcome {
     pub diagnostics: MemoryRecallDiagnostics,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VectorCandidateReadiness {
+    Insufficient,
+    Observe,
+    CandidateReady,
+}
+
+impl VectorCandidateReadiness {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Insufficient => "insufficient",
+            Self::Observe => "observe",
+            Self::CandidateReady => "candidate_ready",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct MemoryRecallStateRate {
+    pub ok: f64,
+    pub skipped: f64,
+    pub degraded: f64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct MemoryZeroMatchBucketRate {
+    pub store_empty: f64,
+    pub no_terms: f64,
+    pub below_min_score: f64,
+    pub budget_exhausted: f64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct MemoryAdapterPathRate {
+    pub fts: f64,
+    pub keyword_fallback: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryQualityMetrics {
+    pub turn_sample_count: u32,
+    pub on_demand_recall_turn_count: u32,
+    pub recall_ok_count: u32,
+    pub recall_skipped_count: u32,
+    pub recall_degraded_count: u32,
+    pub zero_match_store_empty_count: u32,
+    pub zero_match_no_terms_count: u32,
+    pub zero_match_below_min_score_count: u32,
+    pub zero_match_budget_exhausted_count: u32,
+    pub fts_count: u32,
+    pub keyword_fallback_count: u32,
+    pub selected_memory_counts: Vec<u32>,
+    pub committed_memory_count: u32,
+    pub committed_importance_tag_count: u32,
+    pub deposition_proposed_count: u32,
+    pub deposition_accepted_write_count: u32,
+    pub paraphrase_proxy_miss_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoryQualitySnapshot {
+    pub workspace_id: String,
+    pub active_window_days: u16,
+    pub archive_window_days: u16,
+    pub generated_at: OffsetDateTime,
+    pub turn_sample_count: u32,
+    pub on_demand_recall_turn_count: u32,
+    pub recall_state_rate: MemoryRecallStateRate,
+    pub zero_match_bucket_rate: MemoryZeroMatchBucketRate,
+    pub adapter_path_rate: MemoryAdapterPathRate,
+    pub selected_memory_count_p50: u32,
+    pub selected_memory_count_p95: u32,
+    pub committed_memory_count: u32,
+    pub committed_importance_tag_count: u32,
+    pub importance_coverage_rate: f64,
+    pub deposition_accept_rate: f64,
+    pub paraphrase_miss_proxy_rate: f64,
+    pub vector_candidate_readiness: VectorCandidateReadiness,
+    pub advisory_notes: Vec<String>,
+    pub degraded_reason: Option<String>,
+}
+
+impl MemoryQualitySnapshot {
+    pub fn new(
+        workspace_id: String,
+        active_window_days: u16,
+        archive_window_days: u16,
+        generated_at: OffsetDateTime,
+        metrics: MemoryQualityMetrics,
+    ) -> Result<Self> {
+        ensure!(
+            !workspace_id.trim().is_empty(),
+            "memory quality workspace_id is required"
+        );
+        ensure!(
+            active_window_days > 0,
+            "memory quality active_window_days must be > 0"
+        );
+        ensure!(
+            archive_window_days >= active_window_days,
+            "memory quality archive_window_days must be >= active_window_days"
+        );
+
+        let recall_state_rate = MemoryRecallStateRate {
+            ok: rate(metrics.recall_ok_count, metrics.turn_sample_count),
+            skipped: rate(metrics.recall_skipped_count, metrics.turn_sample_count),
+            degraded: rate(metrics.recall_degraded_count, metrics.turn_sample_count),
+        };
+        let zero_match_bucket_rate = MemoryZeroMatchBucketRate {
+            store_empty: rate(
+                metrics.zero_match_store_empty_count,
+                metrics.turn_sample_count,
+            ),
+            no_terms: rate(metrics.zero_match_no_terms_count, metrics.turn_sample_count),
+            below_min_score: rate(
+                metrics.zero_match_below_min_score_count,
+                metrics.turn_sample_count,
+            ),
+            budget_exhausted: rate(
+                metrics.zero_match_budget_exhausted_count,
+                metrics.turn_sample_count,
+            ),
+        };
+        let adapter_path_rate = MemoryAdapterPathRate {
+            fts: rate(metrics.fts_count, metrics.turn_sample_count),
+            keyword_fallback: rate(metrics.keyword_fallback_count, metrics.turn_sample_count),
+        };
+        let selected_memory_count_p50 = percentile(metrics.selected_memory_counts.clone(), 0.50);
+        let selected_memory_count_p95 = percentile(metrics.selected_memory_counts.clone(), 0.95);
+        let importance_coverage_rate = rate(
+            metrics.committed_importance_tag_count,
+            metrics.committed_memory_count,
+        );
+        let deposition_accept_rate = rate(
+            metrics.deposition_accepted_write_count,
+            metrics.deposition_proposed_count,
+        );
+        let paraphrase_miss_proxy_rate = rate(
+            metrics.paraphrase_proxy_miss_count,
+            metrics.on_demand_recall_turn_count,
+        );
+        let vector_candidate_readiness = determine_vector_candidate_readiness(
+            metrics.committed_memory_count,
+            metrics.turn_sample_count,
+            recall_state_rate.skipped,
+            adapter_path_rate.keyword_fallback,
+            importance_coverage_rate,
+            paraphrase_miss_proxy_rate,
+            deposition_accept_rate,
+        );
+
+        Ok(Self {
+            workspace_id,
+            active_window_days,
+            archive_window_days,
+            generated_at,
+            turn_sample_count: metrics.turn_sample_count,
+            on_demand_recall_turn_count: metrics.on_demand_recall_turn_count,
+            recall_state_rate,
+            zero_match_bucket_rate,
+            adapter_path_rate,
+            selected_memory_count_p50,
+            selected_memory_count_p95,
+            committed_memory_count: metrics.committed_memory_count,
+            committed_importance_tag_count: metrics.committed_importance_tag_count,
+            importance_coverage_rate,
+            deposition_accept_rate,
+            paraphrase_miss_proxy_rate,
+            vector_candidate_readiness,
+            advisory_notes: vec![
+                "vector_candidate_readiness is advisory and does not enable vector behavior"
+                    .to_owned(),
+                "paraphrase_miss_proxy is not semantic labeling".to_owned(),
+            ],
+            degraded_reason: None,
+        })
+    }
+}
+
+fn rate(numerator: u32, denominator: u32) -> f64 {
+    if denominator == 0 {
+        0.0
+    } else {
+        numerator as f64 / denominator as f64
+    }
+}
+
+fn percentile(mut values: Vec<u32>, quantile: f64) -> u32 {
+    if values.is_empty() {
+        return 0;
+    }
+    values.sort_unstable();
+    let rank = (quantile * values.len() as f64).ceil() as usize;
+    values[rank.saturating_sub(1).min(values.len() - 1)]
+}
+
+fn determine_vector_candidate_readiness(
+    committed_memory_count: u32,
+    turn_sample_count: u32,
+    skipped_rate: f64,
+    keyword_fallback_rate: f64,
+    importance_coverage_rate: f64,
+    paraphrase_miss_proxy_rate: f64,
+    deposition_accept_rate: f64,
+) -> VectorCandidateReadiness {
+    if committed_memory_count < 50 || turn_sample_count < 100 {
+        return VectorCandidateReadiness::Insufficient;
+    }
+    if skipped_rate <= 0.15 && keyword_fallback_rate <= 0.20 {
+        return VectorCandidateReadiness::Insufficient;
+    }
+    if importance_coverage_rate >= 0.10
+        && paraphrase_miss_proxy_rate > 0.10
+        && deposition_accept_rate > 0.0
+    {
+        VectorCandidateReadiness::CandidateReady
+    } else {
+        VectorCandidateReadiness::Observe
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryFtsBackfillStatus {
     pub inserted_count: u32,

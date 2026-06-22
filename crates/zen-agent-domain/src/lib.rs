@@ -153,10 +153,11 @@ pub use memory::{
     MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink,
     MemoryFailureCategory, MemoryFtsBackfillStatus, MemoryId, MemoryImportanceRecord,
     MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
-    MemoryImportanceTag, MemoryRecallAdapterPath, MemoryRecallDegradedReason,
-    MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
-    MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecallZeroMatchBucket, MemoryRecord,
-    MemoryRuntimeState, MemoryScope,
+    MemoryImportanceTag, MemoryQualityMetrics, MemoryQualitySnapshot, MemoryRecallAdapterPath,
+    MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
+    MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecallStateRate,
+    MemoryRecallZeroMatchBucket, MemoryRecord, MemoryRuntimeState, MemoryScope,
+    MemoryZeroMatchBucketRate, VectorCandidateReadiness,
 };
 pub use policy::{
     PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,
