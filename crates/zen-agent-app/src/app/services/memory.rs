@@ -29,8 +29,8 @@ use crate::{
     },
     memory::{
         diagnostics::{
-            MemoryDepositionDiagnosticsSnapshot, MemoryOperatorDiagnosticsProjection,
-            MemoryRecallToolDiagnosticsSnapshot,
+            MemoryDepositionDiagnosticsSnapshot, MemoryDepositionHygieneSnapshot,
+            MemoryOperatorDiagnosticsProjection, MemoryRecallToolDiagnosticsSnapshot,
         },
         snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
         workflow::{
@@ -1219,6 +1219,56 @@ impl MemoryRecallToolRuntime for MemoryService {
 
 const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = "v0.5.3-m3-job-v1";
 
+fn build_memory_deposition_hygiene_snapshot(
+    policy: &MemoryDepositionPolicy,
+    runs: &[MemoryDepositionRunSummary],
+    candidates: &[MemoryDepositionCandidate],
+    run_retention_limit: u32,
+    candidate_retention_limit: u32,
+    accepted_count: u32,
+) -> MemoryDepositionHygieneSnapshot {
+    let candidate_duplicate_count = candidates
+        .iter()
+        .filter(|candidate| candidate.skip_reason == Some(MemoryDepositionSkipReason::Duplicate))
+        .count() as u32;
+    let duplicate_count = runs
+        .iter()
+        .map(|run| run.duplicate_count)
+        .sum::<u32>()
+        .max(candidate_duplicate_count);
+    let latest_duplicate_reason = candidates
+        .iter()
+        .find(|candidate| candidate.skip_reason == Some(MemoryDepositionSkipReason::Duplicate))
+        .map(|_| "duplicate".to_owned())
+        .or_else(|| (duplicate_count > 0).then(|| "duplicate".to_owned()));
+    let zero_accepted_run_streak = if policy.enabled && accepted_count == 0 {
+        runs.len() as u32
+    } else {
+        0
+    };
+    let mut misconfiguration_hints = Vec::new();
+    if zero_accepted_run_streak >= policy.duplicate_window.max(1) {
+        misconfiguration_hints.push("enabled_zero_accepted_runs".to_owned());
+    }
+    if duplicate_count >= policy.duplicate_window.max(1) {
+        misconfiguration_hints.push("duplicate_window_saturated".to_owned());
+    }
+    MemoryDepositionHygieneSnapshot {
+        run_retention_limit,
+        candidate_retention_limit,
+        duplicate_window: policy.duplicate_window,
+        observed_run_count: runs.len() as u32,
+        observed_candidate_count: candidates.len() as u32,
+        duplicate_count,
+        latest_duplicate_reason,
+        accepted_count,
+        accepted_sanitized_count: accepted_count,
+        zero_accepted_run_streak,
+        misconfiguration_hints,
+        degraded_reason: None,
+    }
+}
+
 #[async_trait::async_trait]
 impl MemoryDiagnosticsReader for MemoryService {
     async fn inspect_memory_operator_diagnostics(
@@ -1226,25 +1276,36 @@ impl MemoryDiagnosticsReader for MemoryService {
         workspace_id: &str,
         session_id: &SessionId,
     ) -> Result<MemoryOperatorDiagnosticsProjection> {
-        const CANDIDATE_WINDOW: u32 = 100;
+        const RUN_RETENTION_LIMIT: u32 = 100;
+        const CANDIDATE_RETENTION_LIMIT: u32 = 100;
 
-        let latest_run = self
+        let (runs, runs_degraded_reason) = match self
             .deps
             .deposition
-            .list_latest_memory_deposition_runs(workspace_id, 1)
-            .await?
-            .into_iter()
-            .next();
-        let candidates = self
+            .list_latest_memory_deposition_runs(workspace_id, RUN_RETENTION_LIMIT)
+            .await
+        {
+            Ok(runs) => (runs, None),
+            Err(_) => (Vec::new(), Some("deposition_runs_unavailable".to_owned())),
+        };
+        let (candidates, candidates_degraded_reason) = match self
             .deps
             .deposition
-            .list_latest_memory_deposition_candidates(workspace_id, CANDIDATE_WINDOW)
-            .await?;
+            .list_latest_memory_deposition_candidates(workspace_id, CANDIDATE_RETENTION_LIMIT)
+            .await
+        {
+            Ok(candidates) => (candidates, None),
+            Err(_) => (
+                Vec::new(),
+                Some("deposition_candidates_unavailable".to_owned()),
+            ),
+        };
         let importance_records = self
             .deps
             .deposition
-            .list_latest_memory_importance_records(workspace_id, CANDIDATE_WINDOW)
+            .list_latest_memory_importance_records(workspace_id, CANDIDATE_RETENTION_LIMIT)
             .await?;
+        let latest_run = runs.first();
         let latest_candidate = candidates.first();
         let latest_importance = importance_records.first();
         let accepted_count = candidates
@@ -1263,6 +1324,16 @@ impl MemoryDiagnosticsReader for MemoryService {
             .iter()
             .filter(|record| record.review_state == MemoryImportanceReviewState::Rejected)
             .count() as u32;
+        let hygiene = build_memory_deposition_hygiene_snapshot(
+            &self.deps.deposition_policy,
+            &runs,
+            &candidates,
+            RUN_RETENTION_LIMIT,
+            CANDIDATE_RETENTION_LIMIT,
+            accepted_count,
+        )
+        .with_degraded_reason(runs_degraded_reason.or(candidates_degraded_reason));
+        let diagnostics_degraded_reason = hygiene.degraded_reason.clone();
         let deposition = MemoryDepositionDiagnosticsSnapshot {
             policy_enabled: self.deps.deposition_policy.enabled,
             archivist_mode: self
@@ -1317,7 +1388,8 @@ impl MemoryDiagnosticsReader for MemoryService {
                 .map(|record| record.review_state.as_str().to_owned()),
             latest_importance_source: latest_importance
                 .map(|record| record.source.as_str().to_owned()),
-            diagnostics_degraded_reason: None,
+            hygiene,
+            diagnostics_degraded_reason,
         };
 
         let recall_tool = self

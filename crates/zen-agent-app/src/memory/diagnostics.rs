@@ -6,6 +6,29 @@ use crate::session::workflow::prompt_sanitization::sanitize_diagnostic_note;
 pub type MemoryRecallCitationSnapshot = MemoryRecallCitationPayload;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryDepositionHygieneSnapshot {
+    pub run_retention_limit: u32,
+    pub candidate_retention_limit: u32,
+    pub duplicate_window: u32,
+    pub observed_run_count: u32,
+    pub observed_candidate_count: u32,
+    pub duplicate_count: u32,
+    pub latest_duplicate_reason: Option<String>,
+    pub accepted_count: u32,
+    pub accepted_sanitized_count: u32,
+    pub zero_accepted_run_streak: u32,
+    pub misconfiguration_hints: Vec<String>,
+    pub degraded_reason: Option<String>,
+}
+
+impl MemoryDepositionHygieneSnapshot {
+    pub(crate) fn with_degraded_reason(mut self, degraded_reason: Option<String>) -> Self {
+        self.degraded_reason = degraded_reason;
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryDepositionDiagnosticsSnapshot {
     pub policy_enabled: bool,
     pub archivist_mode: String,
@@ -32,6 +55,7 @@ pub struct MemoryDepositionDiagnosticsSnapshot {
     pub latest_importance_tag: Option<String>,
     pub latest_importance_review_state: Option<String>,
     pub latest_importance_source: Option<String>,
+    pub hygiene: MemoryDepositionHygieneSnapshot,
     pub diagnostics_degraded_reason: Option<String>,
 }
 

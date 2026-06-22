@@ -182,6 +182,57 @@ async fn memory_deposition_and_recall_tool_diagnostics_are_service_owned() -> Re
 }
 
 #[tokio::test]
+async fn deposition_hygiene_explains_duplicate_window_and_zero_accepted_runs() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        archivist_trigger: MemoryArchivistTrigger::ExplicitOnly,
+        duplicate_window: 2,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    for _ in 0..3 {
+        service
+            .memory()
+            .run_memory_archivist_with_source_for_test(
+                started.workspace_id.clone(),
+                "Decision: use metadata-only deposition hygiene.".to_owned(),
+            )
+            .await?;
+    }
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 100)
+        .await?;
+    let hygiene = &diagnostics
+        .memory_deposition
+        .as_ref()
+        .expect("deposition diagnostics")
+        .hygiene;
+    assert_eq!(hygiene.run_retention_limit, 100);
+    assert_eq!(hygiene.candidate_retention_limit, 100);
+    assert_eq!(hygiene.duplicate_window, 2);
+    assert_eq!(hygiene.observed_run_count, 3);
+    assert!(hygiene.observed_candidate_count >= 1);
+    assert!(hygiene.duplicate_count >= 2);
+    assert_eq!(hygiene.latest_duplicate_reason.as_deref(), Some("duplicate"));
+    assert_eq!(hygiene.accepted_count, 0);
+    assert_eq!(hygiene.accepted_sanitized_count, 0);
+    assert_eq!(hygiene.zero_accepted_run_streak, 3);
+    assert!(hygiene
+        .misconfiguration_hints
+        .iter()
+        .any(|hint| hint == "enabled_zero_accepted_runs"));
+    assert!(!format!("{hygiene:?}").contains("metadata-only deposition hygiene"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn memory_quality_rollup_from_synthetic_events_is_workspace_owned() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_memory_deposition_policy(MemoryDepositionPolicy {
