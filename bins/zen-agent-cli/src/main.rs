@@ -1006,6 +1006,10 @@ pub(crate) enum OperatorMemoryCommand {
         #[command(subcommand)]
         command: MemoryImportanceCommand,
     },
+    Quality {
+        #[arg(long)]
+        workspace_id: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -3136,6 +3140,12 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     );
                 }
             },
+            OperatorMemoryCommand::Quality { workspace_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_memory_quality_command(endpoint, workspace_id).await?
+                );
+            }
         },
         Command::Autonomy { command } => match command {
             AutonomyCommand::Level { command } => match command {

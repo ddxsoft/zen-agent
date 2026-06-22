@@ -3865,6 +3865,11 @@ pub async fn run_memory_importance_list_command(
     Ok(format_memory_importance_records(&records))
 }
 
+pub async fn run_memory_quality_command(endpoint: String, workspace_id: String) -> Result<String> {
+    let snapshot = client::get_memory_quality(endpoint, workspace_id).await?;
+    Ok(format_memory_quality_snapshot(&snapshot))
+}
+
 pub async fn run_memory_importance_commit_command(
     endpoint: String,
     workspace_id: String,
@@ -3907,6 +3912,37 @@ pub fn format_memory_importance_records(records: &[client::MemoryImportanceSnaps
         ));
     }
     lines.join("\n") + "\n"
+}
+
+pub fn format_memory_quality_snapshot(snapshot: &client::MemoryQualitySnapshot) -> String {
+    let mut lines = vec![format!(
+        "memory quality: workspace={} active={} archived={} deposition_pending={} deposition_accepted={} deposition_skipped={} deposition_rejected={} committed_importance={} skipped_deposition_rate={} recall_zero_match_rate={} recall_degraded_rate={} recall_keyword_fallback_rate={} recall_high_confidence_rate={} vector_candidate_readiness={}",
+        snapshot.workspace_id,
+        snapshot.active_memory_count,
+        snapshot.archived_memory_count,
+        snapshot.deposition_pending_count,
+        snapshot.deposition_accepted_count,
+        snapshot.deposition_skipped_count,
+        snapshot.deposition_rejected_count,
+        snapshot.committed_importance_count,
+        format_basis_points(snapshot.skipped_deposition_rate_basis_points),
+        format_basis_points(snapshot.recall_zero_match_rate_basis_points),
+        format_basis_points(snapshot.recall_degraded_rate_basis_points),
+        format_basis_points(snapshot.recall_keyword_fallback_rate_basis_points),
+        format_basis_points(snapshot.recall_high_confidence_rate_basis_points),
+        snapshot.vector_candidate_readiness,
+    )];
+    if !snapshot.advisory_notes.is_empty() {
+        lines.push(format!("advisory_notes: {}", snapshot.advisory_notes.join("; ")));
+    }
+    if let Some(reason) = snapshot.degraded_reason.as_deref() {
+        lines.push(format!("degraded_reason: {reason}"));
+    }
+    lines.join("\n") + "\n"
+}
+
+fn format_basis_points(value: u32) -> String {
+    format!("{}.{:02}%", value / 100, value % 100)
 }
 
 pub async fn run_memory_recall_command_with_options(

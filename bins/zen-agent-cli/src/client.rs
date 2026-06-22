@@ -44,9 +44,10 @@ use zen_agent_proto::control::{
     ExplainSkillPackageRequest, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
-    GetAutonomyLevelRequest, GetFollowUpRequest, GetProfileFactRequest, GetProviderStatusRequest,
-    GetReadinessRequest, GetScheduleIntentRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
-    GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
+    GetAutonomyLevelRequest, GetFollowUpRequest, GetMemoryQualityRequest, GetProfileFactRequest,
+    GetProviderStatusRequest, GetReadinessRequest, GetScheduleIntentRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetSkillCandidateRequest,
     GetStewardshipGoalRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
     GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
     GrantDelegationScopeRequest, HealthCheckRequest, ImportSkillCandidateRequest,
@@ -80,6 +81,7 @@ use zen_agent_proto::control::{
     MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
     MemoryImportanceSnapshot as ProtoMemoryImportanceSnapshot,
+    MemoryQualitySnapshot as ProtoMemoryQualitySnapshot,
     MemoryRecallCitationSnapshot as ProtoMemoryRecallCitationSnapshot,
     MemoryRecallToolDiagnosticsSnapshot as ProtoMemoryRecallToolDiagnosticsSnapshot,
     ModelDescriptor as ProtoModelDescriptor, PauseRecurringTriggerRequest,
@@ -1865,6 +1867,26 @@ pub struct MemoryImportanceSnapshot {
     pub review_state: String,
     pub operator_note: Option<String>,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryQualitySnapshot {
+    pub workspace_id: String,
+    pub active_memory_count: u32,
+    pub archived_memory_count: u32,
+    pub deposition_pending_count: u32,
+    pub deposition_accepted_count: u32,
+    pub deposition_skipped_count: u32,
+    pub deposition_rejected_count: u32,
+    pub committed_importance_count: u32,
+    pub skipped_deposition_rate_basis_points: u32,
+    pub recall_zero_match_rate_basis_points: u32,
+    pub recall_degraded_rate_basis_points: u32,
+    pub recall_keyword_fallback_rate_basis_points: u32,
+    pub recall_high_confidence_rate_basis_points: u32,
+    pub vector_candidate_readiness: String,
+    pub advisory_notes: Vec<String>,
+    pub degraded_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4004,6 +4026,20 @@ pub async fn list_memory_importance(
         .into_iter()
         .map(map_memory_importance_snapshot)
         .collect())
+}
+
+pub async fn get_memory_quality(
+    endpoint: String,
+    workspace_id: String,
+) -> Result<MemoryQualitySnapshot> {
+    let mut memory = MemoryEvidenceControlClient::connect(endpoint).await?;
+    let snapshot = memory
+        .get_memory_quality(GetMemoryQualityRequest { workspace_id })
+        .await?
+        .into_inner()
+        .snapshot
+        .ok_or_else(|| anyhow::anyhow!("missing memory quality snapshot"))?;
+    Ok(map_memory_quality_snapshot(snapshot))
 }
 
 pub async fn commit_memory_importance(
@@ -6506,6 +6542,43 @@ fn map_memory_importance_snapshot(
         operator_note: non_empty(record.operator_note),
         updated_at: record.updated_at,
     }
+}
+
+fn map_memory_quality_snapshot(snapshot: ProtoMemoryQualitySnapshot) -> MemoryQualitySnapshot {
+    MemoryQualitySnapshot {
+        workspace_id: snapshot.workspace_id,
+        active_memory_count: snapshot.active_memory_count,
+        archived_memory_count: snapshot.archived_memory_count,
+        deposition_pending_count: snapshot.deposition_pending_count,
+        deposition_accepted_count: snapshot.deposition_accepted_count,
+        deposition_skipped_count: snapshot.deposition_skipped_count,
+        deposition_rejected_count: snapshot.deposition_rejected_count,
+        committed_importance_count: snapshot.committed_importance_count,
+        skipped_deposition_rate_basis_points: memory_quality_basis_points(
+            snapshot.skipped_deposition_rate,
+        ),
+        recall_zero_match_rate_basis_points: memory_quality_basis_points(
+            snapshot.recall_zero_match_rate,
+        ),
+        recall_degraded_rate_basis_points: memory_quality_basis_points(
+            snapshot.recall_degraded_rate,
+        ),
+        recall_keyword_fallback_rate_basis_points: memory_quality_basis_points(
+            snapshot.recall_keyword_fallback_rate,
+        ),
+        recall_high_confidence_rate_basis_points: memory_quality_basis_points(
+            snapshot.recall_high_confidence_rate,
+        ),
+        vector_candidate_readiness: snapshot.vector_candidate_readiness,
+        advisory_notes: snapshot.advisory_notes,
+        degraded_reason: snapshot.degraded_reason,
+    }
+}
+
+fn memory_quality_basis_points(
+    rate: Option<zen_agent_proto::control::MemoryQualityRateSnapshot>,
+) -> u32 {
+    rate.map(|rate| rate.basis_points).unwrap_or_default()
 }
 
 fn map_memory_deposition_diagnostics_snapshot(

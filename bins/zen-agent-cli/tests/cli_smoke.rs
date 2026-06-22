@@ -174,6 +174,40 @@ fn cli_parser_accepts_memory_importance_commands() {
 }
 
 #[test]
+fn cli_parser_accepts_memory_quality_command() {
+    assert_cli_help_ok(["memory", "quality", "--workspace-id", "workspace-1"]);
+}
+
+#[test]
+fn cli_formats_memory_quality_metadata_without_content() {
+    let rendered =
+        zen_agent_cli::format_memory_quality_snapshot(&zen_agent_cli::client::MemoryQualitySnapshot {
+            workspace_id: "workspace-1".to_owned(),
+            active_memory_count: 2,
+            archived_memory_count: 0,
+            deposition_pending_count: 1,
+            deposition_accepted_count: 1,
+            deposition_skipped_count: 0,
+            deposition_rejected_count: 0,
+            committed_importance_count: 1,
+            skipped_deposition_rate_basis_points: 0,
+            recall_zero_match_rate_basis_points: 2500,
+            recall_degraded_rate_basis_points: 0,
+            recall_keyword_fallback_rate_basis_points: 5000,
+            recall_high_confidence_rate_basis_points: 5000,
+            vector_candidate_readiness: "insufficient".to_owned(),
+            advisory_notes: vec!["metadata only".to_owned()],
+            degraded_reason: None,
+        });
+
+    assert!(rendered.contains("memory quality: workspace=workspace-1"));
+    assert!(rendered.contains("recall_zero_match_rate=25.00%"));
+    assert!(rendered.contains("vector_candidate_readiness=insufficient"));
+    assert!(!rendered.contains("raw memory"));
+    assert!(!rendered.contains("embedding"));
+}
+
+#[test]
 fn cli_formats_memory_importance_metadata_without_content() {
     let rendered = zen_agent_cli::format_memory_importance_records(&[
         zen_agent_cli::client::MemoryImportanceSnapshot {
