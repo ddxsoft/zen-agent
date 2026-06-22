@@ -2500,6 +2500,19 @@ fn memory_recall_on_demand_contract_is_additive() {
 }
 
 #[test]
+fn proto_exposes_additive_archivist_threshold_and_hygiene_fields() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto.contains("message MemoryDepositionHygieneSnapshot"));
+    assert!(proto.contains("string archivist_preset = 21;"));
+    assert!(proto.contains("bool threshold_opt_in_effective = 22;"));
+    assert!(proto.contains("uint32 threshold_turn_count = 23;"));
+    assert!(proto.contains("optional string latest_threshold_outcome = 26;"));
+    assert!(proto.contains("MemoryDepositionHygieneSnapshot hygiene = 27;"));
+    assert!(proto.contains("bool policy_enabled = 1;"));
+    assert!(proto.contains("optional string diagnostics_degraded_reason = 20;"));
+}
+
+#[test]
 fn proto_exposes_skill_candidate_review_messages() {
     let list = ListSkillCandidatesRequest {
         state: "NEEDS_REVIEW".to_owned(),

@@ -10,9 +10,10 @@ use uuid::Uuid;
 use zen_agent_app::{ChannelBindingReviewRequest, ChannelIngressRequest, RuntimeTestBuilder};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, MemoryArchivistMode,
-    MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
-    MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState, MemoryId,
-    MemoryImportanceSignal, MemoryImportanceTag, MemoryScope, ModelMessage,
+    MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
+    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
+    MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryImportanceSignal,
+    MemoryImportanceTag, MemoryScope, ModelMessage,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
 use zen_agent_proto::control::{
@@ -1955,6 +1956,22 @@ async fn memory_recall_and_deposition_diagnostics_round_trip() -> Result<()> {
         deposition.accepted_write_sanitization_posture,
         "sanitized_metadata_only"
     );
+    assert_eq!(deposition.archivist_preset, "explicit_only");
+    assert!(!deposition.threshold_opt_in_effective);
+    assert_eq!(deposition.threshold_turn_count, 20);
+    assert_eq!(deposition.threshold_tool_call_count, 12);
+    assert_eq!(deposition.threshold_context_pressure_basis_points, 7_500);
+    assert!(deposition.latest_threshold_outcome.is_none());
+    let hygiene = deposition
+        .hygiene
+        .as_ref()
+        .expect("deposition hygiene diagnostics");
+    assert_eq!(hygiene.run_retention_limit, 100);
+    assert_eq!(hygiene.candidate_retention_limit, 100);
+    assert_eq!(hygiene.observed_run_count, 1);
+    assert_eq!(hygiene.accepted_count, 1);
+    assert_eq!(hygiene.accepted_sanitized_count, 1);
+    assert!(hygiene.misconfiguration_hints.is_empty());
     let recall_tool = diagnostics.memory_recall_tool.expect("recall diagnostics");
     assert_eq!(recall_tool.state, "ok");
     assert_eq!(recall_tool.reason, "matched");
@@ -1965,6 +1982,61 @@ async fn memory_recall_and_deposition_diagnostics_round_trip() -> Result<()> {
         .top_result_breakdown
         .as_deref()
         .is_some_and(|value| value.contains("path=fts")));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn archivist_threshold_and_hygiene_round_trip_is_metadata_only() -> Result<()> {
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        preset: MemoryArchivistPreset::Threshold,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        archivist_trigger: MemoryArchivistTrigger::Threshold,
+        thresholds: MemoryArchivistThresholds {
+            enabled: true,
+            turn_count: 3,
+            tool_call_count: 2,
+            context_pressure_basis_points: 6_000,
+            ..MemoryArchivistThresholds::default()
+        },
+        ..MemoryDepositionPolicy::default()
+    };
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_test_server_with_memory_deposition_policy(policy).await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let mut diagnostics_client = DiagnosticsControlClient::connect(endpoint).await?;
+    let diagnostics = diagnostics_client
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id,
+            after_sequence_no: 0,
+            limit: 100,
+        })
+        .await?
+        .into_inner();
+    let deposition = diagnostics
+        .memory_deposition
+        .expect("deposition diagnostics");
+    assert_eq!(deposition.archivist_preset, "threshold");
+    assert!(deposition.threshold_opt_in_effective);
+    assert_eq!(deposition.threshold_turn_count, 3);
+    assert_eq!(deposition.threshold_tool_call_count, 2);
+    assert_eq!(deposition.threshold_context_pressure_basis_points, 6_000);
+    assert!(deposition.latest_threshold_outcome.is_none());
+    let hygiene = deposition
+        .hygiene
+        .as_ref()
+        .expect("deposition hygiene diagnostics");
+    assert_eq!(hygiene.observed_run_count, 0);
+    assert_eq!(hygiene.observed_candidate_count, 0);
+    assert_eq!(hygiene.duplicate_count, 0);
+    assert!(hygiene.latest_duplicate_reason.is_none());
+    assert!(hygiene.misconfiguration_hints.is_empty());
+    assert!(hygiene.degraded_reason.is_none());
+    assert!(!format!("{deposition:?}").contains("memory archivist threshold extraction"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -5212,6 +5284,27 @@ async fn spawn_test_server_with_config() -> Result<(
     let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
     seed_default_skill_descriptors(&layout)?;
     spawn_profile_service_with_config(&layout.profile_dir).await
+}
+
+async fn spawn_test_server_with_memory_deposition_policy(
+    memory_deposition_policy: MemoryDepositionPolicy,
+) -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root = std::env::temp_dir().join(format!("zen-agent-grpc-smoke-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.background_scheduler_enabled = false;
+    config.memory_deposition_policy = memory_deposition_policy;
+    spawn_service_with_resolved_config(config).await
 }
 
 async fn spawn_profile_service(

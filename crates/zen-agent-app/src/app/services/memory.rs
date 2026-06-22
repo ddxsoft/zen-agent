@@ -5,7 +5,8 @@ use serde_json::json;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, ContextSignalEmittedPayload,
+    BackgroundJobCompletedPayload, BackgroundJobId, BackgroundJobLifecycleState,
+    BackgroundJobRecord, ContextSignalEmittedPayload,
     LearningIntentReviewState, MemoryArchivistMode, MemoryDepositionCandidate,
     MemoryDepositionPolicy, MemoryDepositionRunSummary, MemoryDepositionSkipReason,
     MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
@@ -1334,6 +1335,7 @@ impl MemoryDiagnosticsReader for MemoryService {
         )
         .with_degraded_reason(runs_degraded_reason.or(candidates_degraded_reason));
         let diagnostics_degraded_reason = hygiene.degraded_reason.clone();
+        let journal_events = self.deps.journal.list(session_id).await?;
         let deposition = MemoryDepositionDiagnosticsSnapshot {
             policy_enabled: self.deps.deposition_policy.enabled,
             archivist_mode: self
@@ -1348,6 +1350,18 @@ impl MemoryDiagnosticsReader for MemoryService {
                 .archivist_trigger
                 .as_str()
                 .to_owned(),
+            archivist_preset: self.deps.deposition_policy.preset.as_str().to_owned(),
+            threshold_opt_in_effective: self.deps.deposition_policy.enabled
+                && self.deps.deposition_policy.preset.allows_threshold()
+                && self.deps.deposition_policy.thresholds.enabled,
+            threshold_turn_count: self.deps.deposition_policy.thresholds.turn_count,
+            threshold_tool_call_count: self.deps.deposition_policy.thresholds.tool_call_count,
+            threshold_context_pressure_basis_points: self
+                .deps
+                .deposition_policy
+                .thresholds
+                .context_pressure_basis_points as u32,
+            latest_threshold_outcome: latest_memory_archivist_threshold_outcome(&journal_events),
             latest_run_trigger: latest_run.as_ref().map(|run| run.trigger.clone()),
             latest_run_source_sequence_start: latest_run
                 .as_ref()
@@ -1392,11 +1406,7 @@ impl MemoryDiagnosticsReader for MemoryService {
             diagnostics_degraded_reason,
         };
 
-        let recall_tool = self
-            .deps
-            .journal
-            .list(session_id)
-            .await?
+        let recall_tool = journal_events
             .into_iter()
             .rev()
             .filter(|event| event.event_kind == RuntimeEventKind::ToolCallCompleted)
@@ -1574,6 +1584,21 @@ impl MemoryDiagnosticsReader for MemoryService {
     async fn inspect_memory_quality(&self, workspace_id: &str) -> Result<MemoryQualitySnapshot> {
         self.inspect_memory_quality(workspace_id).await
     }
+}
+
+fn latest_memory_archivist_threshold_outcome(
+    events: &[RuntimeEventRecord],
+) -> Option<String> {
+    events.iter().rev().find_map(|event| {
+        if event.event_kind != RuntimeEventKind::BackgroundJobCompleted {
+            return None;
+        }
+        let payload = serde_json::from_str::<BackgroundJobCompletedPayload>(&event.payload_json).ok()?;
+        let output = serde_json::from_str::<serde_json::Value>(&payload.output_json).ok()?;
+        (output["status"].as_str() == Some("threshold_evaluated"))
+            .then(|| output["outcome"].as_str().map(str::to_owned))
+            .flatten()
+    })
 }
 
 impl MemoryService {

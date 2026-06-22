@@ -2030,6 +2030,28 @@ message MemoryDepositionDiagnosticsSnapshot {
   string accepted_write_sanitization_posture = 18;
   string confidence_vs_recall_score_note = 19;
   optional string diagnostics_degraded_reason = 20;
+  string archivist_preset = 21;
+  bool threshold_opt_in_effective = 22;
+  uint32 threshold_turn_count = 23;
+  uint32 threshold_tool_call_count = 24;
+  uint32 threshold_context_pressure_basis_points = 25;
+  optional string latest_threshold_outcome = 26;
+  MemoryDepositionHygieneSnapshot hygiene = 27;
+}
+
+message MemoryDepositionHygieneSnapshot {
+  uint32 run_retention_limit = 1;
+  uint32 candidate_retention_limit = 2;
+  uint32 duplicate_window = 3;
+  uint32 observed_run_count = 4;
+  uint32 observed_candidate_count = 5;
+  uint32 duplicate_count = 6;
+  optional string latest_duplicate_reason = 7;
+  uint32 accepted_count = 8;
+  uint32 accepted_sanitized_count = 9;
+  uint32 zero_accepted_run_streak = 10;
+  repeated string misconfiguration_hints = 11;
+  optional string degraded_reason = 12;
 }
 
 message MemoryRecallToolDiagnosticsSnapshot {
