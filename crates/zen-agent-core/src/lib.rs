@@ -8,7 +8,8 @@ pub use local_profile::{
     initialize_workspace_local_profile, load_client_profile_config, load_service_profile_config,
     BackgroundSchedulerProfileConfig, CapabilityName, CapabilitySupportProfileConfig,
     CapabilitySupportState, ChatModelProfileConfig, ClientProfileConfig, LocalProfileLayout,
-    ModelProfileEntry, ProviderCapabilityProfileConfig, ServiceProfileConfig,
+    MemoryArchivistThresholdProfileConfig, MemoryDepositionProfileConfig, ModelProfileEntry,
+    ProviderCapabilityProfileConfig, ServiceProfileConfig,
     UnsupportedCapabilityReason,
 };
 use zen_agent_domain::WorkspaceId;

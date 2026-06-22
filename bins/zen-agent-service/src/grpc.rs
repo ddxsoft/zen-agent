@@ -545,6 +545,7 @@ impl ControlPlaneGrpc {
         let app = RuntimeBuilder::sqlite_defaults()
             .with_database_url(&config.database_url)
             .with_workspace_root(config.workspace_root.clone())
+            .with_memory_deposition_policy(config.memory_deposition_policy.clone())
             .with_credential_pool(Arc::new(credential_pool_from_config(config)?))
             .with_mcp_client(mcp_client)
             .with_mcp_operator_store(Arc::new(provider_profiles.clone()))

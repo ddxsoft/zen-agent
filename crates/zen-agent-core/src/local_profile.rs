@@ -82,7 +82,37 @@ pub struct ServiceProfileConfig {
     pub database_url: Option<String>,
     pub workspace_root: Option<String>,
     pub background_scheduler: Option<BackgroundSchedulerProfileConfig>,
+    #[serde(default)]
+    pub memory_deposition: Option<MemoryDepositionProfileConfig>,
     pub chat_model: ChatModelProfileConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryDepositionProfileConfig {
+    pub enabled: bool,
+    pub archivist_mode: String,
+    pub preset: String,
+    #[serde(default)]
+    pub thresholds: Option<MemoryArchivistThresholdProfileConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryArchivistThresholdProfileConfig {
+    pub enabled: bool,
+    #[serde(default)]
+    pub turn_count: Option<u32>,
+    #[serde(default)]
+    pub tool_call_count: Option<u32>,
+    #[serde(default)]
+    pub context_pressure_basis_points: Option<u16>,
+    #[serde(default)]
+    pub max_source_events: Option<u32>,
+    #[serde(default)]
+    pub max_candidates: Option<u32>,
+    #[serde(default)]
+    pub max_preview_chars: Option<u32>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +207,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
                 enabled: Some(DEFAULT_BACKGROUND_SCHEDULER_ENABLED),
                 tick_interval_ms: Some(DEFAULT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS),
             }),
+            memory_deposition: None,
             chat_model: ChatModelProfileConfig {
                 provider: DEFAULT_CHAT_MODEL_PROVIDER.to_owned(),
                 base_url: None,

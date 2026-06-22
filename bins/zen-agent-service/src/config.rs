@@ -5,8 +5,12 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use zen_agent_core::{
     load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
-    ChatModelProfileConfig, LocalProfileLayout, ModelProfileEntry, ProviderCapabilityProfileConfig,
-    UnsupportedCapabilityReason,
+    ChatModelProfileConfig, LocalProfileLayout, MemoryDepositionProfileConfig, ModelProfileEntry,
+    ProviderCapabilityProfileConfig, UnsupportedCapabilityReason,
+};
+use zen_agent_domain::{
+    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds,
+    MemoryArchivistTrigger, MemoryDepositionPolicy,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +21,7 @@ pub struct ResolvedServiceConfig {
     pub workspace_root: PathBuf,
     pub background_scheduler_enabled: bool,
     pub background_scheduler_tick_interval_ms: u64,
+    pub memory_deposition_policy: MemoryDepositionPolicy,
     pub chat_model: ResolvedChatModelConfig,
 }
 
@@ -323,6 +328,11 @@ pub fn resolve_service_config(
             .as_ref()
             .and_then(|config| config.background_scheduler.as_ref()),
     )?;
+    let memory_deposition_policy = resolve_memory_deposition_policy(
+        profile
+            .as_ref()
+            .and_then(|config| config.memory_deposition.as_ref()),
+    )?;
 
     Ok(ResolvedServiceConfig {
         bind_address,
@@ -331,8 +341,69 @@ pub fn resolve_service_config(
         workspace_root,
         background_scheduler_enabled,
         background_scheduler_tick_interval_ms,
+        memory_deposition_policy,
         chat_model,
     })
+}
+
+fn resolve_memory_deposition_policy(
+    profile: Option<&MemoryDepositionProfileConfig>,
+) -> Result<MemoryDepositionPolicy> {
+    let Some(profile) = profile else {
+        return Ok(MemoryDepositionPolicy::default());
+    };
+    let archivist_mode = match profile.archivist_mode.as_str() {
+        "off" => MemoryArchivistMode::Off,
+        "deterministic" => MemoryArchivistMode::Deterministic,
+        "llm_assisted" => {
+            return Err(anyhow!(
+                "memory deposition llm_assisted archivist is not production ready"
+            ))
+        }
+        value => return Err(anyhow!("unsupported memory deposition archivist_mode `{value}`")),
+    };
+    let preset = match profile.preset.as_str() {
+        "disabled" => MemoryArchivistPreset::Disabled,
+        "explicit_only" => MemoryArchivistPreset::ExplicitOnly,
+        "background_explicit" => MemoryArchivistPreset::BackgroundExplicit,
+        "threshold" => MemoryArchivistPreset::Threshold,
+        value => return Err(anyhow!("unsupported memory deposition preset `{value}`")),
+    };
+    let mut thresholds = MemoryArchivistThresholds::default();
+    if let Some(config) = &profile.thresholds {
+        thresholds.enabled = config.enabled;
+        thresholds.turn_count = config.turn_count.unwrap_or(thresholds.turn_count);
+        thresholds.tool_call_count = config.tool_call_count.unwrap_or(thresholds.tool_call_count);
+        thresholds.context_pressure_basis_points = config
+            .context_pressure_basis_points
+            .unwrap_or(thresholds.context_pressure_basis_points);
+        thresholds.max_source_events = config
+            .max_source_events
+            .unwrap_or(thresholds.max_source_events);
+        thresholds.max_candidates = config.max_candidates.unwrap_or(thresholds.max_candidates);
+        thresholds.max_preview_chars = config
+            .max_preview_chars
+            .unwrap_or(thresholds.max_preview_chars);
+        thresholds.timeout_ms = config.timeout_ms.unwrap_or(thresholds.timeout_ms);
+    }
+    let policy = MemoryDepositionPolicy {
+        enabled: profile.enabled,
+        archivist_mode,
+        archivist_trigger: if preset == MemoryArchivistPreset::Threshold {
+            MemoryArchivistTrigger::Threshold
+        } else {
+            MemoryArchivistTrigger::ExplicitOnly
+        },
+        preset,
+        max_source_events: thresholds.max_source_events,
+        max_candidates: thresholds.max_candidates,
+        max_preview_chars: thresholds.max_preview_chars,
+        timeout_ms: thresholds.timeout_ms,
+        thresholds,
+        ..MemoryDepositionPolicy::default()
+    };
+    policy.validate()?;
+    Ok(policy)
 }
 
 fn resolve_profile_dir(profile_dir: PathBuf) -> Result<PathBuf> {

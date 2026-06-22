@@ -2,6 +2,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use zen_agent_service::config::ResolvedChatModelConfig;
+use zen_agent_domain::{MemoryArchivistMode, MemoryArchivistPreset};
 
 fn env_lock() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -177,6 +178,86 @@ fn resolved_service_config_defaults_to_stub_model() -> anyhow::Result<()> {
         ResolvedChatModelConfig::Stub { .. }
     ));
     assert_eq!(config.workspace_root, temp.path().to_path_buf());
+    assert!(!config.memory_deposition_policy.enabled);
+    assert_eq!(
+        config.memory_deposition_policy.preset,
+        MemoryArchivistPreset::ExplicitOnly
+    );
+    Ok(())
+}
+
+#[test]
+fn memory_deposition_threshold_config_is_explicit_and_bounded() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50051",
+  "database_url":null,
+  "memory_deposition": {
+    "enabled": true,
+    "archivist_mode": "deterministic",
+    "preset": "threshold",
+    "thresholds": {
+      "enabled": true,
+      "turn_count": 20,
+      "tool_call_count": 12,
+      "context_pressure_basis_points": 7500
+    }
+  },
+  "chat_model": { "provider":"stub" }
+}"#,
+    )?;
+
+    let config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir),
+    )?;
+    let policy = config.memory_deposition_policy;
+    assert!(policy.enabled);
+    assert_eq!(policy.archivist_mode, MemoryArchivistMode::Deterministic);
+    assert_eq!(policy.preset, MemoryArchivistPreset::Threshold);
+    assert!(policy.thresholds.enabled);
+    assert_eq!(policy.thresholds.turn_count, 20);
+    assert_eq!(policy.thresholds.tool_call_count, 12);
+    assert_eq!(policy.thresholds.context_pressure_basis_points, 7_500);
+    Ok(())
+}
+
+#[test]
+fn memory_deposition_threshold_config_rejects_implicit_enablement() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50051",
+  "database_url":null,
+  "memory_deposition": {
+    "enabled": true,
+    "archivist_mode": "deterministic",
+    "preset": "threshold",
+    "thresholds": { "enabled": false }
+  },
+  "chat_model": { "provider":"stub" }
+}"#,
+    )?;
+
+    let error = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir),
+    )
+    .expect_err("threshold preset must require explicit threshold enablement");
+    assert!(error
+        .to_string()
+        .contains("threshold preset requires explicit threshold enablement"));
     Ok(())
 }
 
