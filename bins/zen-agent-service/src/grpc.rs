@@ -40,6 +40,7 @@ use zen_agent_domain::{
     DependencyPreparationProposal, DependencyPreparationReviewDecision, ExternalSourceId,
     ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
     ExternalSourceTrustReadinessState, ManagedRuntimeConfig, ManagedRuntimeKind,
+    MemoryImportanceRecord, MemoryImportanceSignal, MemoryImportanceTag,
     MemoryRecallCitationPayload, ModelMessage, NormalizedProviderError, ProviderApiFormat,
     ProviderAuthSource, ProviderModelDescriptor, ProviderProfile, ProviderProfileId,
     ProviderProfileName, ProviderProfileReadinessState, RuntimeBootstrapEvidence,
@@ -90,8 +91,9 @@ use zen_agent_proto::control::{
     CancelTaskRequest, ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
     ChannelPromptEvidenceSnapshot, ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply,
     CheckMcpServerRequest, CheckProviderProfileReply, CheckProviderProfileRequest,
-    CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CreateDelegatedTaskPlanReply,
-    CreateDelegatedTaskPlanRequest, CreateDependencyPreparationProposalReply,
+    CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CommitMemoryImportanceReply,
+    CommitMemoryImportanceRequest, CreateDelegatedTaskPlanReply, CreateDelegatedTaskPlanRequest,
+    CreateDependencyPreparationProposalReply,
     CreateDependencyPreparationProposalRequest, CreateFollowUpReply, CreateFollowUpRequest,
     CreateProviderProfileReply, CreateProviderProfileRequest, CreateRuntimeCachePruneProposalReply,
     CreateRuntimeCachePruneProposalRequest, CreateScheduleIntentReply, CreateScheduleIntentRequest,
@@ -146,7 +148,8 @@ use zen_agent_proto::control::{
     ListGoalMemoryLinksReply, ListGoalMemoryLinksRequest, ListLearningIntentsReply,
     ListLearningIntentsRequest, ListManagedRuntimesReply, ListManagedRuntimesRequest,
     ListMcpServersReply, ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
-    ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListProfileFactsRequest,
+    ListMemoryImportanceReply, ListMemoryImportanceRequest, ListModelsReply, ListModelsRequest,
+    ListProfileFactsReply, ListProfileFactsRequest,
     ListProviderProfilesReply, ListProviderProfilesRequest, ListRememberedApprovalsReply,
     ListRememberedApprovalsRequest, ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest,
     ListRemoteRegistriesReply, ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
@@ -164,7 +167,8 @@ use zen_agent_proto::control::{
     McpServerCheckEvidence, McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot,
     McpToolInvokeOutcomeSnapshot,
     MemoryDepositionDiagnosticsSnapshot as ProtoMemoryDepositionDiagnosticsSnapshot,
-    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, MemoryRecallCitationSnapshot,
+    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
+    MemoryImportanceSnapshot as ProtoMemoryImportanceSnapshot, MemoryRecallCitationSnapshot,
     MemoryRecallToolDiagnosticsSnapshot as ProtoMemoryRecallToolDiagnosticsSnapshot,
     ModelDescriptor, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
     PollChannelTransportReply, PollChannelTransportRequest, PreviewScheduleReply,
@@ -174,7 +178,8 @@ use zen_agent_proto::control::{
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
-    RebindChannelThreadRequest, RecallMemoryOnDemandReply, RecallMemoryOnDemandRequest,
+    OverrideMemoryImportanceReply, OverrideMemoryImportanceRequest, RebindChannelThreadRequest,
+    RecallMemoryOnDemandReply, RecallMemoryOnDemandRequest,
     RefreshRemoteRegistryReply, RefreshRemoteRegistryRequest, RejectChannelBindingReply,
     RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest, RejectScheduleIntentReply,
     RejectScheduleIntentRequest, RememberedApprovalDecisionSnapshot,
@@ -3908,6 +3913,93 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
             top_result_breakdown: projection.top_result_breakdown,
         }))
     }
+
+    async fn list_memory_importance(
+        &self,
+        request: tonic::Request<ListMemoryImportanceRequest>,
+    ) -> Result<tonic::Response<ListMemoryImportanceReply>, tonic::Status> {
+        let request = request.into_inner();
+        if request.workspace_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("workspace_id is required"));
+        }
+
+        let review_state = request.review_state.trim().to_ascii_lowercase();
+        let limit = if request.limit == 0 { 20 } else { request.limit };
+        let records = self
+            .app
+            .memory()
+            .list_latest_memory_importance(&request.workspace_id, limit)
+            .await
+            .map_err(map_app_service_error)?;
+        let records = records
+            .into_iter()
+            .filter(|record| {
+                review_state.is_empty() || record.review_state.as_str() == review_state.as_str()
+            })
+            .map(map_memory_importance_snapshot)
+            .collect();
+
+        Ok(tonic::Response::new(ListMemoryImportanceReply { records }))
+    }
+
+    async fn commit_memory_importance(
+        &self,
+        request: tonic::Request<CommitMemoryImportanceRequest>,
+    ) -> Result<tonic::Response<CommitMemoryImportanceReply>, tonic::Status> {
+        let request = request.into_inner();
+        if request.workspace_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("workspace_id is required"));
+        }
+        if request.memory_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("memory_id is required"));
+        }
+
+        let record = self
+            .app
+            .memory()
+            .commit_memory_importance(
+                request.workspace_id,
+                request.memory_id,
+                request.operator_note,
+            )
+            .await
+            .map_err(map_app_service_error)?;
+
+        Ok(tonic::Response::new(CommitMemoryImportanceReply {
+            record: Some(map_memory_importance_snapshot(record)),
+        }))
+    }
+
+    async fn override_memory_importance(
+        &self,
+        request: tonic::Request<OverrideMemoryImportanceRequest>,
+    ) -> Result<tonic::Response<OverrideMemoryImportanceReply>, tonic::Status> {
+        let request = request.into_inner();
+        if request.workspace_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("workspace_id is required"));
+        }
+        if request.memory_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("memory_id is required"));
+        }
+        let tag = parse_memory_importance_tag(&request.tag)?;
+        let signal = memory_importance_signal_for_tag(tag);
+        let record = self
+            .app
+            .memory()
+            .override_memory_importance(
+                request.workspace_id,
+                request.memory_id,
+                tag,
+                signal,
+                request.operator_note,
+            )
+            .await
+            .map_err(map_app_service_error)?;
+
+        Ok(tonic::Response::new(OverrideMemoryImportanceReply {
+            record: Some(map_memory_importance_snapshot(record)),
+        }))
+    }
 }
 
 #[tonic::async_trait]
@@ -6420,6 +6512,40 @@ fn map_memory_recall_citation_snapshot(
         title: citation.title,
         updated_at: citation.updated_at,
         degraded_reason: citation.degraded_reason,
+    }
+}
+
+fn map_memory_importance_snapshot(
+    record: MemoryImportanceRecord,
+) -> ProtoMemoryImportanceSnapshot {
+    ProtoMemoryImportanceSnapshot {
+        workspace_id: record.workspace_id,
+        memory_id: record.memory_id.0.to_string(),
+        tag: record.tag.as_str().to_owned(),
+        signal: record.signal.as_str().to_owned(),
+        source: record.source.as_str().to_owned(),
+        review_state: record.review_state.as_str().to_owned(),
+        operator_note: record.operator_note.unwrap_or_default(),
+        updated_at: record.updated_at.to_string(),
+    }
+}
+
+fn parse_memory_importance_tag(value: &str) -> Result<MemoryImportanceTag, tonic::Status> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "high" => Ok(MemoryImportanceTag::High),
+        "medium" => Ok(MemoryImportanceTag::Medium),
+        "low" => Ok(MemoryImportanceTag::Low),
+        _ => Err(tonic::Status::invalid_argument(
+            "tag must be one of high, medium, low",
+        )),
+    }
+}
+
+fn memory_importance_signal_for_tag(tag: MemoryImportanceTag) -> MemoryImportanceSignal {
+    match tag {
+        MemoryImportanceTag::High => MemoryImportanceSignal::ExplicitUserEdict,
+        MemoryImportanceTag::Medium => MemoryImportanceSignal::RepeatedToolFailure,
+        MemoryImportanceTag::Low => MemoryImportanceSignal::StableWorkspaceDecision,
     }
 }
 

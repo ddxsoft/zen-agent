@@ -12,7 +12,7 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, MemoryArchivistMode,
     MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
     MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState, MemoryId,
-    MemoryImportanceSignal, MemoryScope, ModelMessage,
+    MemoryImportanceSignal, MemoryImportanceTag, MemoryScope, ModelMessage,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
 use zen_agent_proto::control::{
@@ -38,14 +38,16 @@ use zen_agent_proto::control::{
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest, ListExtensionsRequest, ListLearningIntentsRequest,
     ListManagedRuntimesRequest, ListMcpServersRequest, ListMemoryEvidenceRequest,
-    ListProfileFactsRequest, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest,
-    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
+    ListMemoryImportanceRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
+    ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
+    ListRemoteRegistryStagedProposalsRequest,
     ListSkillCandidatesRequest, ListSkillPackagesRequest, ListSkillRegistryEntriesRequest,
     ListTaskGraphsRequest, ListTasksRequest, PollChannelTransportRequest,
-    RecallMemoryOnDemandRequest, RefreshRemoteRegistryRequest, ResetProfileFactsRequest,
-    RespondApprovalRequest, ResumeParentFromTaskGraphRequest, ResumeSessionRequest,
-    ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest,
-    ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
+    CommitMemoryImportanceRequest, OverrideMemoryImportanceRequest, RecallMemoryOnDemandRequest,
+    RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
+    ResumeParentFromTaskGraphRequest, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
+    ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest,
+    RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
     StartSessionRequest, SubmitChannelIngressRequest, SubmitGatewayPromptRequest,
@@ -2059,6 +2061,100 @@ async fn memory_importance_and_tool_rule_diagnostics_round_trip() -> Result<()> 
         .contains("importance_boost=8"));
     let debug = format!("{diagnostics:?}");
     assert!(!debug.contains("tool-rule-grpc-secret"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_importance_review_round_trip_is_metadata_only() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let memory = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "grpc importance metadata".to_owned(),
+            "raw-grpc-importance-secret must not appear".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .propose_memory_importance_for_test(
+            started.workspace_id.clone(),
+            memory.memory_id.clone(),
+            MemoryImportanceTag::High,
+            MemoryImportanceSignal::ExplicitUserEdict,
+        )
+        .await?;
+
+    let mut memory_client = MemoryEvidenceControlClient::connect(endpoint.clone()).await?;
+    let pending = memory_client
+        .list_memory_importance(ListMemoryImportanceRequest {
+            workspace_id: started.workspace_id.clone(),
+            review_state: "proposed".to_owned(),
+            limit: 10,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(pending.records.len(), 1);
+    assert_eq!(pending.records[0].memory_id, memory.memory_id);
+    assert_eq!(pending.records[0].tag, "high");
+    assert_eq!(pending.records[0].review_state, "proposed");
+
+    let committed = memory_client
+        .commit_memory_importance(CommitMemoryImportanceRequest {
+            workspace_id: started.workspace_id.clone(),
+            memory_id: memory.memory_id.clone(),
+            operator_note: "accepted over grpc".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .record
+        .expect("committed record");
+    assert_eq!(committed.memory_id, memory.memory_id);
+    assert_eq!(committed.review_state, "committed");
+    assert_eq!(committed.operator_note, "accepted over grpc");
+
+    let committed_list = memory_client
+        .list_memory_importance(ListMemoryImportanceRequest {
+            workspace_id: started.workspace_id,
+            review_state: "committed".to_owned(),
+            limit: 10,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(committed_list.records.len(), 1);
+    assert_eq!(committed_list.records[0].review_state, "committed");
+
+    let overridden = memory_client
+        .override_memory_importance(OverrideMemoryImportanceRequest {
+            workspace_id: committed.workspace_id.clone(),
+            memory_id: committed.memory_id.clone(),
+            tag: "low".to_owned(),
+            operator_note: "lowered over grpc".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .record
+        .expect("overridden record");
+    assert_eq!(overridden.tag, "low");
+    assert_eq!(overridden.review_state, "overridden");
+
+    let debug = format!("{pending:?} {committed:?} {committed_list:?} {overridden:?}");
+    assert!(!debug.contains("raw-grpc-importance-secret"));
+    assert!(!debug.contains("grpc importance metadata"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

@@ -64,6 +64,15 @@ use zen_agent_proto::control::{
 };
 
 #[test]
+fn proto_contains_memory_importance_review_surface() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto.contains("message ListMemoryImportanceRequest"));
+    assert!(proto.contains("rpc ListMemoryImportance"));
+    assert!(proto.contains("rpc CommitMemoryImportance"));
+    assert!(proto.contains("rpc OverrideMemoryImportance"));
+}
+
+#[test]
 fn proto_exposes_phase3_tool_activity_and_approval_contract() {
     let _ = std::any::type_name::<HealthCheckRequest>();
     let _ = std::any::type_name::<GetVersionRequest>();

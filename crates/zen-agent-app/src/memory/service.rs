@@ -170,6 +170,17 @@ impl<'a> MemoryAppService<'a> {
             .await
     }
 
+    pub async fn commit_memory_importance(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        operator_note: String,
+    ) -> Result<MemoryImportanceRecord> {
+        self.service
+            .commit_memory_importance_tag(workspace_id, memory_id, operator_note)
+            .await
+    }
+
     pub async fn reject_memory_importance_for_test(
         &self,
         workspace_id: String,
@@ -178,6 +189,19 @@ impl<'a> MemoryAppService<'a> {
     ) -> Result<MemoryImportanceRecord> {
         self.service
             .reject_memory_importance_for_test(workspace_id, memory_id, operator_note)
+            .await
+    }
+
+    pub async fn override_memory_importance(
+        &self,
+        workspace_id: String,
+        memory_id: String,
+        tag: MemoryImportanceTag,
+        signal: MemoryImportanceSignal,
+        operator_note: String,
+    ) -> Result<MemoryImportanceRecord> {
+        self.service
+            .override_memory_importance_tag(workspace_id, memory_id, tag, signal, operator_note)
             .await
     }
 
@@ -199,6 +223,14 @@ impl<'a> MemoryAppService<'a> {
     }
 
     pub async fn list_latest_memory_importance_for_test(
+        &self,
+        workspace_id: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryImportanceRecord>> {
+        self.list_latest_memory_importance(workspace_id, limit).await
+    }
+
+    pub async fn list_latest_memory_importance(
         &self,
         workspace_id: &str,
         limit: u32,

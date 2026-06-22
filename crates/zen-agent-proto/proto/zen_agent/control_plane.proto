@@ -2075,6 +2075,48 @@ message RecallMemoryOnDemandReply {
   optional string top_result_breakdown = 13;
 }
 
+message MemoryImportanceSnapshot {
+  string workspace_id = 1;
+  string memory_id = 2;
+  string tag = 3;
+  string signal = 4;
+  string source = 5;
+  string review_state = 6;
+  string operator_note = 7;
+  string updated_at = 8;
+}
+
+message ListMemoryImportanceRequest {
+  string workspace_id = 1;
+  string review_state = 2;
+  uint32 limit = 3;
+}
+
+message ListMemoryImportanceReply {
+  repeated MemoryImportanceSnapshot records = 1;
+}
+
+message CommitMemoryImportanceRequest {
+  string workspace_id = 1;
+  string memory_id = 2;
+  string operator_note = 3;
+}
+
+message CommitMemoryImportanceReply {
+  MemoryImportanceSnapshot record = 1;
+}
+
+message OverrideMemoryImportanceRequest {
+  string workspace_id = 1;
+  string memory_id = 2;
+  string tag = 3;
+  string operator_note = 4;
+}
+
+message OverrideMemoryImportanceReply {
+  MemoryImportanceSnapshot record = 1;
+}
+
 message GetTaskDiagnosticsRequest {
   string task_id = 1;
   uint64 after_sequence_no = 2;
@@ -3171,6 +3213,9 @@ service SkillLifecycleControl {
 service MemoryEvidenceControl {
   rpc ListMemoryEvidence(ListMemoryEvidenceRequest) returns (ListMemoryEvidenceReply);
   rpc RecallMemoryOnDemand(RecallMemoryOnDemandRequest) returns (RecallMemoryOnDemandReply);
+  rpc ListMemoryImportance(ListMemoryImportanceRequest) returns (ListMemoryImportanceReply);
+  rpc CommitMemoryImportance(CommitMemoryImportanceRequest) returns (CommitMemoryImportanceReply);
+  rpc OverrideMemoryImportance(OverrideMemoryImportanceRequest) returns (OverrideMemoryImportanceReply);
 }
 
 service TaskControl {
