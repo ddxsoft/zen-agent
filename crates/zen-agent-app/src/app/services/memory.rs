@@ -142,7 +142,12 @@ impl MemoryService {
             MemoryQualityStoreCounts {
                 committed_memory_count,
                 committed_importance_tag_count,
-                deposition_proposed_count: deposition.proposed_count,
+                deposition_proposed_count: deposition
+                    .proposed_count
+                    .saturating_add(deposition.accepted_write_count)
+                    .saturating_add(deposition.rejected_count)
+                    .saturating_add(deposition.skipped_count)
+                    .saturating_add(deposition.degraded_count),
                 deposition_accepted_write_count: deposition.accepted_write_count,
             },
         )

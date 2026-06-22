@@ -115,9 +115,10 @@ use zen_agent_proto::control::{
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsReply,
     GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
-    GetFollowUpReply, GetFollowUpRequest, GetProfileFactReply, GetProfileFactRequest,
-    GetProviderStatusReply, GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest,
-    GetScheduleIntentReply, GetScheduleIntentRequest, GetSessionDiagnosticsReply,
+    GetFollowUpReply, GetFollowUpRequest, GetMemoryQualityReply, GetMemoryQualityRequest,
+    GetProfileFactReply, GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
+    GetReadinessReply, GetReadinessRequest, GetScheduleIntentReply, GetScheduleIntentRequest,
+    GetSessionDiagnosticsReply,
     GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
     GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
     GetSkillCandidateReply, GetSkillCandidateRequest, GetStewardshipGoalReply,
@@ -168,7 +169,10 @@ use zen_agent_proto::control::{
     McpToolInvokeOutcomeSnapshot,
     MemoryDepositionDiagnosticsSnapshot as ProtoMemoryDepositionDiagnosticsSnapshot,
     MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
-    MemoryImportanceSnapshot as ProtoMemoryImportanceSnapshot, MemoryRecallCitationSnapshot,
+    MemoryImportanceSnapshot as ProtoMemoryImportanceSnapshot,
+    MemoryQualityAdapterPathRateSnapshot, MemoryQualityRateSnapshot,
+    MemoryQualitySnapshot as ProtoMemoryQualitySnapshot,
+    MemoryQualityZeroMatchBucketRateSnapshot, MemoryRecallCitationSnapshot,
     MemoryRecallToolDiagnosticsSnapshot as ProtoMemoryRecallToolDiagnosticsSnapshot,
     ModelDescriptor, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
     PollChannelTransportReply, PollChannelTransportRequest, PreviewScheduleReply,
@@ -3914,6 +3918,27 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
         }))
     }
 
+    async fn get_memory_quality(
+        &self,
+        request: tonic::Request<GetMemoryQualityRequest>,
+    ) -> Result<tonic::Response<GetMemoryQualityReply>, tonic::Status> {
+        let request = request.into_inner();
+        if request.workspace_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("workspace_id is required"));
+        }
+
+        let snapshot = self
+            .app
+            .memory()
+            .inspect_memory_quality(&request.workspace_id)
+            .await
+            .map_err(map_app_service_error)?;
+
+        Ok(tonic::Response::new(GetMemoryQualityReply {
+            snapshot: Some(map_memory_quality_snapshot(snapshot)),
+        }))
+    }
+
     async fn list_memory_importance(
         &self,
         request: tonic::Request<ListMemoryImportanceRequest>,
@@ -6809,6 +6834,130 @@ fn map_memory_evidence_snapshot(
             source_goal_id: chunk.source_goal_id.unwrap_or_default(),
         }),
     }
+}
+
+fn map_memory_quality_snapshot(
+    snapshot: zen_agent_domain::MemoryQualitySnapshot,
+) -> ProtoMemoryQualitySnapshot {
+    let recall_denominator = snapshot.turn_sample_count;
+    let deposition_skipped_count = snapshot
+        .deposition_proposed_count
+        .saturating_sub(snapshot.deposition_accepted_write_count);
+
+    ProtoMemoryQualitySnapshot {
+        workspace_id: snapshot.workspace_id,
+        active_memory_count: snapshot.committed_memory_count,
+        archived_memory_count: 0,
+        deposition_pending_count: snapshot
+            .deposition_proposed_count
+            .saturating_sub(snapshot.deposition_accepted_write_count),
+        deposition_accepted_count: snapshot.deposition_accepted_write_count,
+        deposition_skipped_count,
+        deposition_rejected_count: 0,
+        committed_importance_count: snapshot.committed_importance_tag_count,
+        skipped_deposition_rate: Some(memory_quality_rate(
+            deposition_skipped_count,
+            snapshot.deposition_proposed_count,
+        )),
+        recall_zero_match_rate: Some(memory_quality_rate_from_fraction(
+            snapshot.zero_match_bucket_rate.store_empty
+                + snapshot.zero_match_bucket_rate.no_terms
+                + snapshot.zero_match_bucket_rate.below_min_score
+                + snapshot.zero_match_bucket_rate.budget_exhausted,
+            recall_denominator,
+        )),
+        recall_degraded_rate: Some(memory_quality_rate_from_fraction(
+            snapshot.recall_state_rate.degraded,
+            recall_denominator,
+        )),
+        recall_keyword_fallback_rate: Some(memory_quality_rate_from_fraction(
+            snapshot.adapter_path_rate.keyword_fallback,
+            recall_denominator,
+        )),
+        recall_high_confidence_rate: Some(memory_quality_rate_from_fraction(
+            snapshot.importance_coverage_rate,
+            snapshot.committed_memory_count,
+        )),
+        zero_match_bucket_rates: vec![
+            memory_quality_zero_match_bucket_rate(
+                "store_empty",
+                snapshot.zero_match_bucket_rate.store_empty,
+                recall_denominator,
+            ),
+            memory_quality_zero_match_bucket_rate(
+                "no_terms",
+                snapshot.zero_match_bucket_rate.no_terms,
+                recall_denominator,
+            ),
+            memory_quality_zero_match_bucket_rate(
+                "below_min_score",
+                snapshot.zero_match_bucket_rate.below_min_score,
+                recall_denominator,
+            ),
+            memory_quality_zero_match_bucket_rate(
+                "budget_exhausted",
+                snapshot.zero_match_bucket_rate.budget_exhausted,
+                recall_denominator,
+            ),
+        ],
+        adapter_path_rates: vec![
+            memory_quality_adapter_path_rate(
+                "fts",
+                snapshot.adapter_path_rate.fts,
+                recall_denominator,
+            ),
+            memory_quality_adapter_path_rate(
+                "keyword_fallback",
+                snapshot.adapter_path_rate.keyword_fallback,
+                recall_denominator,
+            ),
+        ],
+        vector_candidate_readiness: snapshot.vector_candidate_readiness.as_str().to_owned(),
+        advisory_notes: snapshot.advisory_notes,
+        degraded_reason: snapshot.degraded_reason,
+    }
+}
+
+fn memory_quality_rate(numerator: u32, denominator: u32) -> MemoryQualityRateSnapshot {
+    MemoryQualityRateSnapshot {
+        numerator,
+        denominator,
+        basis_points: basis_points(numerator, denominator),
+    }
+}
+
+fn memory_quality_rate_from_fraction(value: f64, denominator: u32) -> MemoryQualityRateSnapshot {
+    let numerator = ((value.clamp(0.0, 1.0) * denominator as f64).round() as u32).min(denominator);
+    memory_quality_rate(numerator, denominator)
+}
+
+fn memory_quality_zero_match_bucket_rate(
+    bucket: &str,
+    value: f64,
+    denominator: u32,
+) -> MemoryQualityZeroMatchBucketRateSnapshot {
+    MemoryQualityZeroMatchBucketRateSnapshot {
+        bucket: bucket.to_owned(),
+        rate: Some(memory_quality_rate_from_fraction(value, denominator)),
+    }
+}
+
+fn memory_quality_adapter_path_rate(
+    adapter_path: &str,
+    value: f64,
+    denominator: u32,
+) -> MemoryQualityAdapterPathRateSnapshot {
+    MemoryQualityAdapterPathRateSnapshot {
+        adapter_path: adapter_path.to_owned(),
+        rate: Some(memory_quality_rate_from_fraction(value, denominator)),
+    }
+}
+
+fn basis_points(numerator: u32, denominator: u32) -> u32 {
+    if denominator == 0 {
+        return 0;
+    }
+    (((numerator as u64) * 10_000) / denominator as u64) as u32
 }
 
 fn map_tool_call_snapshot(call: zen_agent_app::ToolCallSnapshot) -> ToolCallSnapshot {

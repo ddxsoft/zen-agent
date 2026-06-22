@@ -123,11 +123,18 @@ impl<'a> MemoryAppService<'a> {
         self.recall_memory_on_demand(input).await
     }
 
-    pub async fn inspect_memory_quality_for_test(
+    pub async fn inspect_memory_quality(
         &self,
         workspace_id: &str,
     ) -> Result<MemoryQualitySnapshot> {
         self.service.inspect_memory_quality(workspace_id).await
+    }
+
+    pub async fn inspect_memory_quality_for_test(
+        &self,
+        workspace_id: &str,
+    ) -> Result<MemoryQualitySnapshot> {
+        self.inspect_memory_quality(workspace_id).await
     }
 
     pub fn memory_deposition_policy_for_test(&self) -> MemoryDepositionPolicy {

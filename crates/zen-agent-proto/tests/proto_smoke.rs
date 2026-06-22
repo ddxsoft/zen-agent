@@ -73,6 +73,16 @@ fn proto_contains_memory_importance_review_surface() {
 }
 
 #[test]
+fn proto_contains_memory_quality_surface() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto.contains("message GetMemoryQualityRequest"));
+    assert!(proto.contains("message MemoryQualitySnapshot"));
+    assert!(proto.contains("rpc GetMemoryQuality"));
+    assert!(proto.contains("vector_candidate_readiness"));
+    assert!(!proto.contains("embedding_vector"));
+}
+
+#[test]
 fn proto_exposes_phase3_tool_activity_and_approval_contract() {
     let _ = std::any::type_name::<HealthCheckRequest>();
     let _ = std::any::type_name::<GetVersionRequest>();

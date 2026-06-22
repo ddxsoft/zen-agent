@@ -2117,6 +2117,51 @@ message OverrideMemoryImportanceReply {
   MemoryImportanceSnapshot record = 1;
 }
 
+message MemoryQualityRateSnapshot {
+  uint32 numerator = 1;
+  uint32 denominator = 2;
+  uint32 basis_points = 3;
+}
+
+message MemoryQualityZeroMatchBucketRateSnapshot {
+  string bucket = 1;
+  MemoryQualityRateSnapshot rate = 2;
+}
+
+message MemoryQualityAdapterPathRateSnapshot {
+  string adapter_path = 1;
+  MemoryQualityRateSnapshot rate = 2;
+}
+
+message MemoryQualitySnapshot {
+  string workspace_id = 1;
+  uint32 active_memory_count = 2;
+  uint32 archived_memory_count = 3;
+  uint32 deposition_pending_count = 4;
+  uint32 deposition_accepted_count = 5;
+  uint32 deposition_skipped_count = 6;
+  uint32 deposition_rejected_count = 7;
+  uint32 committed_importance_count = 8;
+  MemoryQualityRateSnapshot skipped_deposition_rate = 9;
+  MemoryQualityRateSnapshot recall_zero_match_rate = 10;
+  MemoryQualityRateSnapshot recall_degraded_rate = 11;
+  MemoryQualityRateSnapshot recall_keyword_fallback_rate = 12;
+  MemoryQualityRateSnapshot recall_high_confidence_rate = 13;
+  repeated MemoryQualityZeroMatchBucketRateSnapshot zero_match_bucket_rates = 14;
+  repeated MemoryQualityAdapterPathRateSnapshot adapter_path_rates = 15;
+  string vector_candidate_readiness = 16;
+  repeated string advisory_notes = 17;
+  optional string degraded_reason = 18;
+}
+
+message GetMemoryQualityRequest {
+  string workspace_id = 1;
+}
+
+message GetMemoryQualityReply {
+  MemoryQualitySnapshot snapshot = 1;
+}
+
 message GetTaskDiagnosticsRequest {
   string task_id = 1;
   uint64 after_sequence_no = 2;
@@ -3213,6 +3258,7 @@ service SkillLifecycleControl {
 service MemoryEvidenceControl {
   rpc ListMemoryEvidence(ListMemoryEvidenceRequest) returns (ListMemoryEvidenceReply);
   rpc RecallMemoryOnDemand(RecallMemoryOnDemandRequest) returns (RecallMemoryOnDemandReply);
+  rpc GetMemoryQuality(GetMemoryQualityRequest) returns (GetMemoryQualityReply);
   rpc ListMemoryImportance(ListMemoryImportanceRequest) returns (ListMemoryImportanceReply);
   rpc CommitMemoryImportance(CommitMemoryImportanceRequest) returns (CommitMemoryImportanceReply);
   rpc OverrideMemoryImportance(OverrideMemoryImportanceRequest) returns (OverrideMemoryImportanceReply);

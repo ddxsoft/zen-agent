@@ -30,7 +30,7 @@ use zen_agent_proto::control::{
     BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskRequest,
     CreateDelegatedTaskPlanRequest, DisableProfileFactRequest, ExplainProfileFactRequest,
     ExplainSkillPackageRequest, ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest,
-    GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
+    GetMemoryQualityRequest, GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
     GetVersionRequest, HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
@@ -1965,6 +1965,68 @@ async fn memory_recall_and_deposition_diagnostics_round_trip() -> Result<()> {
         .top_result_breakdown
         .as_deref()
         .is_some_and(|value| value.contains("path=fts")));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_memory_quality_round_trip_is_metadata_only() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: MemoryArchivistMode::Deterministic,
+        archivist_trigger: MemoryArchivistTrigger::ExplicitOnly,
+        auto_accept_kinds: vec![MemoryDepositionKind::Decision],
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .memory()
+        .run_memory_archivist_with_source_for_test(
+            started.workspace_id.clone(),
+            "Decision: keep grpc quality raw secret".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "grpc quality".to_owned(),
+            "grpc quality raw memory secret".to_owned(),
+        )
+        .await?;
+
+    let mut memory_client = MemoryEvidenceControlClient::connect(endpoint.clone()).await?;
+    let reply = memory_client
+        .get_memory_quality(GetMemoryQualityRequest {
+            workspace_id: started.workspace_id.clone(),
+        })
+        .await?
+        .into_inner();
+    let snapshot = reply.snapshot.expect("memory quality snapshot");
+
+    assert_eq!(snapshot.workspace_id, started.workspace_id);
+    assert!(snapshot.active_memory_count >= 1);
+    assert_eq!(snapshot.deposition_accepted_count, 1);
+    assert!(snapshot
+        .skipped_deposition_rate
+        .as_ref()
+        .expect("skipped deposition rate")
+        .denominator
+        >= 1);
+    assert_eq!(snapshot.vector_candidate_readiness, "insufficient");
+    assert!(!snapshot.advisory_notes.is_empty());
+    let debug = format!("{snapshot:?}");
+    assert!(!debug.contains("raw secret"));
+    assert!(!debug.contains("raw memory secret"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
