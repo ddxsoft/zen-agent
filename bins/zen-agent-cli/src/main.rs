@@ -1002,6 +1002,40 @@ pub(crate) enum OperatorMemoryCommand {
         #[arg(long)]
         verbose_breakdown: bool,
     },
+    Importance {
+        #[command(subcommand)]
+        command: MemoryImportanceCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum MemoryImportanceCommand {
+    List {
+        #[arg(long)]
+        workspace_id: String,
+        #[arg(long)]
+        review_state: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Commit {
+        #[arg(long)]
+        workspace_id: String,
+        #[arg(long)]
+        memory_id: String,
+        #[arg(long = "note", default_value = "operator committed")]
+        operator_note: String,
+    },
+    Override {
+        #[arg(long)]
+        workspace_id: String,
+        #[arg(long)]
+        memory_id: String,
+        #[arg(long)]
+        tag: String,
+        #[arg(long = "note", default_value = "operator override")]
+        operator_note: String,
+    },
 }
 
 #[cfg(test)]
@@ -3050,6 +3084,58 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     .await?
                 );
             }
+            OperatorMemoryCommand::Importance { command } => match command {
+                MemoryImportanceCommand::List {
+                    workspace_id,
+                    review_state,
+                    limit,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_memory_importance_list_command(
+                            endpoint,
+                            workspace_id,
+                            review_state,
+                            limit,
+                        )
+                        .await?
+                    );
+                }
+                MemoryImportanceCommand::Commit {
+                    workspace_id,
+                    memory_id,
+                    operator_note,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_memory_importance_commit_command(
+                            endpoint,
+                            workspace_id,
+                            memory_id,
+                            operator_note,
+                        )
+                        .await?
+                    );
+                }
+                MemoryImportanceCommand::Override {
+                    workspace_id,
+                    memory_id,
+                    tag,
+                    operator_note,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_memory_importance_override_command(
+                            endpoint,
+                            workspace_id,
+                            memory_id,
+                            tag,
+                            operator_note,
+                        )
+                        .await?
+                    );
+                }
+            },
         },
         Command::Autonomy { command } => match command {
             AutonomyCommand::Level { command } => match command {

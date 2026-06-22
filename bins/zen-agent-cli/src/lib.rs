@@ -3855,6 +3855,60 @@ pub async fn run_memory_recall_command(
     .await
 }
 
+pub async fn run_memory_importance_list_command(
+    endpoint: String,
+    workspace_id: String,
+    review_state: Option<String>,
+    limit: usize,
+) -> Result<String> {
+    let records = client::list_memory_importance(endpoint, workspace_id, review_state, limit).await?;
+    Ok(format_memory_importance_records(&records))
+}
+
+pub async fn run_memory_importance_commit_command(
+    endpoint: String,
+    workspace_id: String,
+    memory_id: String,
+    operator_note: String,
+) -> Result<String> {
+    let record =
+        client::commit_memory_importance(endpoint, workspace_id, memory_id, operator_note).await?;
+    Ok(format_memory_importance_records(&[record]))
+}
+
+pub async fn run_memory_importance_override_command(
+    endpoint: String,
+    workspace_id: String,
+    memory_id: String,
+    tag: String,
+    operator_note: String,
+) -> Result<String> {
+    let record =
+        client::override_memory_importance(endpoint, workspace_id, memory_id, tag, operator_note)
+            .await?;
+    Ok(format_memory_importance_records(&[record]))
+}
+
+pub fn format_memory_importance_records(records: &[client::MemoryImportanceSnapshot]) -> String {
+    if records.is_empty() {
+        return "memory importance: none\n".to_owned();
+    }
+    let mut lines = vec!["memory importance:".to_owned()];
+    for record in records {
+        lines.push(format!(
+            "{} tag={} signal={} source={} state={} updated_at={} note={}",
+            record.memory_id,
+            record.tag,
+            record.signal,
+            record.source,
+            record.review_state,
+            record.updated_at,
+            record.operator_note.as_deref().unwrap_or("")
+        ));
+    }
+    lines.join("\n") + "\n"
+}
+
 pub async fn run_memory_recall_command_with_options(
     endpoint: String,
     workspace_id: String,

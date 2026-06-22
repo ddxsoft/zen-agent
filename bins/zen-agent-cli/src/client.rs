@@ -28,7 +28,8 @@ use zen_agent_proto::control::{
     ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot,
     ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot, CheckProviderProfileRequest,
-    CloseStewardshipGoalRequest, CompatibilityEntry as ProtoCompatibilityEntry,
+    CloseStewardshipGoalRequest, CommitMemoryImportanceRequest,
+    CompatibilityEntry as ProtoCompatibilityEntry,
     CreateDelegatedTaskPlanRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
     CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DecideAutonomyRequest,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
@@ -61,7 +62,7 @@ use zen_agent_proto::control::{
     ListDelegationScopesRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
     ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
     ListManagedRuntimesRequest, ListMcpServersRequest, ListMemoryEvidenceRequest,
-    ListModelsRequest, ListProfileFactsRequest, ListProviderProfilesRequest,
+    ListMemoryImportanceRequest, ListModelsRequest, ListProfileFactsRequest, ListProviderProfilesRequest,
     ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
     ListRemoteRegistryStagedProposalsRequest, ListScheduleIntentsRequest,
     ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
@@ -78,6 +79,7 @@ use zen_agent_proto::control::{
     MemoryDepositionDiagnosticsSnapshot as ProtoMemoryDepositionDiagnosticsSnapshot,
     MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
+    MemoryImportanceSnapshot as ProtoMemoryImportanceSnapshot,
     MemoryRecallCitationSnapshot as ProtoMemoryRecallCitationSnapshot,
     MemoryRecallToolDiagnosticsSnapshot as ProtoMemoryRecallToolDiagnosticsSnapshot,
     ModelDescriptor as ProtoModelDescriptor, PauseRecurringTriggerRequest,
@@ -89,7 +91,7 @@ use zen_agent_proto::control::{
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadRequest,
-    RecallMemoryOnDemandRequest, RefreshRemoteRegistryRequest, RejectChannelBindingRequest,
+    OverrideMemoryImportanceRequest, RecallMemoryOnDemandRequest, RefreshRemoteRegistryRequest, RejectChannelBindingRequest,
     RejectRemoteRegistryReviewRequest, RejectScheduleIntentRequest,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
     RemoteCatalogEntryOperatorSnapshot as ProtoRemoteCatalogEntryOperatorSnapshot,
@@ -1851,6 +1853,18 @@ pub struct MemoryEvidenceSnapshot {
     pub lifecycle_state: String,
     pub review_state: String,
     pub provenance: MemoryEvidenceProvenanceSnapshot,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryImportanceSnapshot {
+    pub workspace_id: String,
+    pub memory_id: String,
+    pub tag: String,
+    pub signal: String,
+    pub source: String,
+    pub review_state: String,
+    pub operator_note: Option<String>,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3968,6 +3982,70 @@ pub async fn recall_memory_on_demand(
         degraded_reason: reply.degraded_reason,
         top_result_breakdown: reply.top_result_breakdown,
     })
+}
+
+pub async fn list_memory_importance(
+    endpoint: String,
+    workspace_id: String,
+    review_state: Option<String>,
+    limit: usize,
+) -> Result<Vec<MemoryImportanceSnapshot>> {
+    let mut memory = MemoryEvidenceControlClient::connect(endpoint).await?;
+    let reply = memory
+        .list_memory_importance(ListMemoryImportanceRequest {
+            workspace_id,
+            review_state: review_state.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .records
+        .into_iter()
+        .map(map_memory_importance_snapshot)
+        .collect())
+}
+
+pub async fn commit_memory_importance(
+    endpoint: String,
+    workspace_id: String,
+    memory_id: String,
+    operator_note: String,
+) -> Result<MemoryImportanceSnapshot> {
+    let mut memory = MemoryEvidenceControlClient::connect(endpoint).await?;
+    let record = memory
+        .commit_memory_importance(CommitMemoryImportanceRequest {
+            workspace_id,
+            memory_id,
+            operator_note,
+        })
+        .await?
+        .into_inner()
+        .record
+        .ok_or_else(|| anyhow::anyhow!("missing memory importance record"))?;
+    Ok(map_memory_importance_snapshot(record))
+}
+
+pub async fn override_memory_importance(
+    endpoint: String,
+    workspace_id: String,
+    memory_id: String,
+    tag: String,
+    operator_note: String,
+) -> Result<MemoryImportanceSnapshot> {
+    let mut memory = MemoryEvidenceControlClient::connect(endpoint).await?;
+    let record = memory
+        .override_memory_importance(OverrideMemoryImportanceRequest {
+            workspace_id,
+            memory_id,
+            tag,
+            operator_note,
+        })
+        .await?
+        .into_inner()
+        .record
+        .ok_or_else(|| anyhow::anyhow!("missing memory importance record"))?;
+    Ok(map_memory_importance_snapshot(record))
 }
 
 pub async fn fetch_aggregated_diagnostics(
@@ -6412,6 +6490,21 @@ fn map_memory_recall_citation_snapshot(
         title: citation.title,
         updated_at: citation.updated_at,
         degraded_reason: citation.degraded_reason,
+    }
+}
+
+fn map_memory_importance_snapshot(
+    record: ProtoMemoryImportanceSnapshot,
+) -> MemoryImportanceSnapshot {
+    MemoryImportanceSnapshot {
+        workspace_id: record.workspace_id,
+        memory_id: record.memory_id,
+        tag: record.tag,
+        signal: record.signal,
+        source: record.source,
+        review_state: record.review_state,
+        operator_note: non_empty(record.operator_note),
+        updated_at: record.updated_at,
     }
 }
 

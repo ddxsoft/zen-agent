@@ -143,6 +143,69 @@ fn cli_formats_provider_check_without_secret_values() {
 }
 
 #[test]
+fn cli_parser_accepts_memory_importance_commands() {
+    assert_cli_help_ok([
+        "memory",
+        "importance",
+        "list",
+        "--workspace-id",
+        "workspace-1",
+    ]);
+    assert_cli_help_ok([
+        "memory",
+        "importance",
+        "commit",
+        "--workspace-id",
+        "workspace-1",
+        "--memory-id",
+        "00000000-0000-0000-0000-000000000001",
+    ]);
+    assert_cli_help_ok([
+        "memory",
+        "importance",
+        "override",
+        "--workspace-id",
+        "workspace-1",
+        "--memory-id",
+        "00000000-0000-0000-0000-000000000001",
+        "--tag",
+        "high",
+    ]);
+}
+
+#[test]
+fn cli_formats_memory_importance_metadata_without_content() {
+    let rendered = zen_agent_cli::format_memory_importance_records(&[
+        zen_agent_cli::client::MemoryImportanceSnapshot {
+            workspace_id: "workspace-1".to_owned(),
+            memory_id: "memory-1".to_owned(),
+            tag: "high".to_owned(),
+            signal: "explicit_user_edict".to_owned(),
+            source: "heuristic_extract".to_owned(),
+            review_state: "committed".to_owned(),
+            operator_note: Some("accepted".to_owned()),
+            updated_at: "1970-01-01T00:00:00Z".to_owned(),
+        },
+    ]);
+
+    assert!(rendered.contains("memory-1 tag=high"));
+    assert!(!rendered.contains("raw memory"));
+}
+
+fn assert_cli_help_ok<const N: usize>(args: [&str; N]) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
+        .args(args)
+        .arg("--help")
+        .output()
+        .expect("run zen --help");
+    assert!(
+        output.status.success(),
+        "expected CLI help to succeed, stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn cli_formats_provider_profiles_with_latest_check() {
     let latest = zen_agent_cli::client::ProviderCheckEvidenceSnapshot {
         provider: "anthropic".to_owned(),
