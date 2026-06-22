@@ -1929,6 +1929,62 @@ pub fn build_llm_compaction_readiness_check(
     )
 }
 
+pub fn build_mcp_credential_readiness_check(
+    input: CredentialReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = if input.invalid_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "mcp.operator.credential.invalid",
+            "one or more MCP credential references are invalid",
+            Some("Fix invalid MCP credential definitions.".to_owned()),
+        )
+    } else if input.missing_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "mcp.operator.credential.missing",
+            "one or more MCP credential references are missing",
+            Some("Set the named MCP credential environment variable.".to_owned()),
+        )
+    } else if input.disabled_count > 0 || input.setup_needed_count > 0 {
+        (
+            ReadinessState::Warning,
+            "mcp.operator.credential.setup_needed",
+            "one or more MCP credential references need setup",
+            Some("Review disabled MCP credential definitions.".to_owned()),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "mcp.operator.credential.ready",
+            "MCP credential metadata is readable without exposing secret values",
+            None,
+        )
+    };
+    readiness_check(
+        "mcp.credential_refs",
+        ReadinessCheckCategory::Credential,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "total_count": input.total_count,
+            "configured_count": input.configured_count,
+            "missing_count": input.missing_count,
+            "disabled_count": input.disabled_count,
+            "references": input.references.into_iter().map(|item| serde_json::json!({
+                "credential_ref": item.credential_ref,
+                "state": item.state,
+                "reason_code": item.reason_code,
+                "missing_env_key": item.missing_env_key,
+                "redaction_marker": item.redaction_marker,
+            })).collect::<Vec<_>>(),
+            "side_effects": "none",
+        }),
+        next_action,
+    )
+}
+
 pub fn build_memory_deposition_readiness_check(
     input: MemoryDepositionReadinessInput,
 ) -> ReadinessCheckSnapshot {

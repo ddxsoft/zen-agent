@@ -1,7 +1,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use zen_agent_adapters::{classify_shell_command, classify_workspace_path};
-use zen_agent_domain::PersonalBudgetLimit;
+use zen_agent_domain::{CredentialScope, PersonalBudgetLimit};
 use zen_agent_ports::{CredentialReadinessQuery, HookLifecycleReadinessQuery};
 
 use crate::app::{
@@ -14,6 +14,7 @@ use crate::app::{
 use crate::readiness::snapshot::{ReadinessRequest, ReadinessSnapshot};
 use crate::readiness::workflow::{
     build_basic_readiness_snapshot, build_credential_readiness_check,
+    build_mcp_credential_readiness_check,
     build_hook_lifecycle_readiness_check, build_memory_deposition_readiness_check,
     build_path_readiness_check, build_provider_readiness_check, build_readiness_snapshot,
     build_shell_readiness_check, BasicReadinessInput, CredentialReadinessInput,
@@ -102,7 +103,14 @@ impl ReadinessService {
         .checks;
         checks.push(build_provider_readiness_check(provider));
         checks.push(build_credential_readiness_check(
-            self.load_credential_readiness_input().await?,
+            self.load_credential_readiness_input(CredentialReadinessQuery::default())
+                .await?,
+        ));
+        checks.push(build_mcp_credential_readiness_check(
+            self.load_credential_readiness_input(CredentialReadinessQuery {
+                scope: Some(CredentialScope::Mcp),
+            })
+            .await?,
         ));
 
         let tool_diagnostics = self.deps.tool_reader.inspect_tool_diagnostics().await?;
@@ -223,12 +231,15 @@ impl ReadinessService {
         })
     }
 
-    async fn load_credential_readiness_input(&self) -> anyhow::Result<CredentialReadinessInput> {
+    async fn load_credential_readiness_input(
+        &self,
+        query: CredentialReadinessQuery,
+    ) -> anyhow::Result<CredentialReadinessInput> {
         let Some(pool) = self.deps.options.credential_pool.as_ref() else {
             return Ok(CredentialReadinessInput::default());
         };
         let snapshot = pool
-            .readiness_snapshot(CredentialReadinessQuery::default())
+            .readiness_snapshot(query)
             .await?;
         Ok(CredentialReadinessInput {
             total_count: snapshot.total_count,

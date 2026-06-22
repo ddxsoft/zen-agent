@@ -1918,6 +1918,42 @@ fn external_source_trust_readiness_reports_trusted_sources_without_secret_values
 }
 
 #[test]
+fn mcp_credential_readiness_is_side_effect_free_and_redacted() {
+    let check = zen_agent_app::build_mcp_credential_readiness_check_for_test(
+        zen_agent_app::CredentialReadinessInput {
+            total_count: 1,
+            configured_count: 0,
+            missing_count: 1,
+            invalid_count: 0,
+            disabled_count: 0,
+            setup_needed_count: 0,
+            missing_env_keys: vec!["ZEN_AGENT_MCP_DOCS_TOKEN".to_owned()],
+            redaction_markers: vec!["redacted".to_owned()],
+            reason_codes: vec!["credential.missing_env_key".to_owned()],
+            references: vec![zen_agent_app::CredentialReadinessReferenceInput {
+                credential_ref: "credential.mcp.docs".to_owned(),
+                kind: "api_key".to_owned(),
+                scope: "mcp".to_owned(),
+                source: "env".to_owned(),
+                state: "missing".to_owned(),
+                missing_env_key: Some("ZEN_AGENT_MCP_DOCS_TOKEN".to_owned()),
+                last_checked_at: None,
+                rotation_hint: None,
+                redaction_marker: "redacted".to_owned(),
+                reason_code: Some("credential.missing_env_key".to_owned()),
+            }],
+        },
+    );
+
+    assert_eq!(check.check_id, "mcp.credential_refs");
+    assert_eq!(check.state, "blocked");
+    assert!(check.evidence_json.contains("credential.mcp.docs"));
+    assert!(check.evidence_json.contains("ZEN_AGENT_MCP_DOCS_TOKEN"));
+    assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(!check.evidence_json.contains("sk-live-secret"));
+}
+
+#[test]
 fn credential_readiness_evidence_lists_redacted_metadata_references() {
     let check = zen_agent_app::build_credential_readiness_check_for_test(
         zen_agent_app::CredentialReadinessInput {

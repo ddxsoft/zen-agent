@@ -135,6 +135,7 @@ pub use readiness::workflow::{
     build_basic_readiness_snapshot as build_basic_readiness_snapshot_for_test,
     build_coder_mutation_tools_readiness_check as build_coder_mutation_tools_readiness_check_for_test,
     build_credential_readiness_check as build_credential_readiness_check_for_test,
+    build_mcp_credential_readiness_check as build_mcp_credential_readiness_check_for_test,
     build_external_source_trust_readiness_check as build_external_source_trust_readiness_check_for_test,
     build_feishu_channel_readiness_check as build_feishu_channel_readiness_check_for_test,
     build_hook_lifecycle_readiness_check as build_hook_lifecycle_readiness_check_for_test,
