@@ -1,4 +1,15 @@
 use anyhow::Result;
+use std::path::PathBuf;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::time::{sleep, Duration};
+use uuid::Uuid;
+use zen_agent_app::RuntimeTestBuilder;
+use zen_agent_domain::{
+    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
+    MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryImportanceSignal,
+    MemoryScope,
+};
 
 #[test]
 fn task_graph_diagnostics_render_service_owned_counts() {
@@ -137,12 +148,6 @@ fn schedule_preview_fixture(
         redaction_marker: "names_only".to_owned(),
     }
 }
-
-use std::path::PathBuf;
-use tokio::net::TcpListener;
-use tokio::sync::oneshot;
-use tokio::time::{sleep, Duration};
-use uuid::Uuid;
 
 #[test]
 fn status_screen_renders_control_plane_snapshot() {
@@ -924,6 +929,116 @@ fn memory_deposition_and_recall_diagnostics_render_without_memory_previews() {
     assert!(rendered.contains("confidence is distinct from recall score"));
     assert!(rendered.contains("recall_tool=matched/results_found citations=2 chars=180"));
     assert!(!rendered.contains("memory preview"));
+}
+
+#[test]
+fn tui_renders_service_owned_bounded_recall_linkage_without_content() {
+    let mut snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test();
+    snapshot.memory_recall_state = Some("OK".to_owned());
+    snapshot.memory_recall_count = Some(2);
+    snapshot.memory_recall_adapter_path = Some("fts".to_owned());
+    snapshot.memory_recall_candidate_count = Some(9);
+    snapshot.memory_recall_scored_count = Some(5);
+    snapshot.memory_recall_post_min_score_count = Some(3);
+    snapshot.memory_recall_selected_count = Some(2);
+    snapshot.memory_recall_zero_match_bucket = None;
+    snapshot.memory_recall_degraded_reason = None;
+    snapshot.memory_recall_top_result_breakdown =
+        Some("v1 adapter=fts title_exact=0 title_partial=0 content_term=0 scope_boost=6 importance_boost=8 recency_boost=0 fts_rank_component=321".to_owned());
+    snapshot.tool_rule_projection_state = Some("ok".to_owned());
+    snapshot.tool_rule_projection_count = Some(1);
+    snapshot.tool_rule_projection_rendered_chars = Some(128);
+    snapshot.tool_rule_projection_truncated = Some(false);
+    snapshot.tool_rule_projection_note = Some("used_tool_rules".to_owned());
+
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 140, 36);
+
+    assert!(rendered.contains("recall_quality: adapter=fts"));
+    assert!(rendered.contains("candidates=9"));
+    assert!(rendered.contains("scored=5"));
+    assert!(rendered.contains("post_min_score=3"));
+    assert!(rendered.contains("selected=2"));
+    assert!(rendered.contains("importance_boost=8"));
+    assert!(rendered.contains("tool_rule_projection: state=ok count=1 rendered_chars=128 truncated=false note=used_tool_rules"));
+    assert!(!rendered.contains("tool-rule-grpc-secret"));
+    assert!(!rendered.contains("raw memory"));
+}
+
+#[tokio::test]
+async fn tui_fetches_service_owned_bounded_recall_diagnostics() -> Result<()> {
+    let database_url = temp_sqlite_database_url("tui-smoke-bounded-recall");
+    let workspace_root = std::env::current_dir()?;
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_test_server_with_database(&database_url).await?;
+    wait_for_serving(&endpoint).await?;
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&database_url)
+        .with_workspace_root(workspace_root)
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let important = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "alpha-important".to_owned(),
+            "alpha important recall target".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .propose_memory_deposition_candidate_for_test(accepted_deposition_candidate(
+            &started.workspace_id,
+            &important.memory_id,
+            MemoryDepositionKind::Decision,
+            MemoryImportanceSignal::ExplicitUserEdict,
+        ))
+        .await?;
+    let rule = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "tool-rule".to_owned(),
+            "tool-rule-grpc-secret should only appear in prompt, not diagnostics".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .propose_memory_deposition_candidate_for_test(accepted_deposition_candidate(
+            &started.workspace_id,
+            &rule.memory_id,
+            MemoryDepositionKind::ToolRule,
+            MemoryImportanceSignal::RepeatedToolFailure,
+        ))
+        .await?;
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "alpha important".to_owned())
+        .await?;
+
+    let rendered = zen_agent_tui::run_session_diagnostics_once_for_test(
+        endpoint,
+        started.session_id,
+        140,
+        80,
+    )
+    .await?;
+
+    assert!(rendered.contains("memory:"));
+    assert!(rendered.contains("recall"));
+    assert!(rendered.contains("recall_quality:"));
+    assert!(rendered.contains("importance_boost=8"));
+    assert!(rendered.contains("tool_rule_projection: state=ok"));
+    assert!(!rendered.contains("tool-rule-grpc-secret"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
 }
 
 #[test]
@@ -3327,15 +3442,26 @@ async fn spawn_test_server() -> Result<(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<Result<()>>,
 )> {
+    spawn_test_server_with_database(&temp_sqlite_database_url("tui-smoke")).await
+}
+
+async fn spawn_test_server_with_database(
+    database_url: &str,
+) -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let endpoint = format!("http://{}", addr);
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let database_url = database_url.to_owned();
 
     let server_task = tokio::spawn(async move {
         zen_agent_service::run_with_listener_shutdown_and_database_url(
             listener,
-            temp_sqlite_database_url("tui-smoke"),
+            database_url,
             async move {
                 let _ = shutdown_rx.await;
             },
@@ -3344,6 +3470,51 @@ async fn spawn_test_server() -> Result<(
     });
 
     Ok((endpoint, shutdown_tx, server_task))
+}
+
+async fn wait_for_serving(endpoint: &str) -> Result<()> {
+    use zen_agent_proto::control::{
+        health_control_client::HealthControlClient, HealthCheckRequest,
+    };
+
+    for _ in 0..40 {
+        if let Ok(mut client) = HealthControlClient::connect(endpoint.to_owned()).await {
+            if let Ok(reply) = client.check(HealthCheckRequest {}).await {
+                if reply.into_inner().status == "SERVING" {
+                    return Ok(());
+                }
+            }
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+
+    anyhow::bail!("service never reached SERVING")
+}
+
+fn accepted_deposition_candidate(
+    workspace_id: &str,
+    memory_id: &str,
+    kind: MemoryDepositionKind,
+    signal: MemoryImportanceSignal,
+) -> MemoryDepositionCandidate {
+    let mut candidate = MemoryDepositionCandidate::new(
+        workspace_id.to_owned(),
+        MemoryScope::Workspace,
+        kind,
+        MemoryDepositionSource::ToolOutcome,
+        format!("tool:native.diagnostics:{memory_id}"),
+        format!("Accepted candidate for {memory_id}."),
+        format!("Accepted content for {memory_id}."),
+        "high".to_owned(),
+        time::OffsetDateTime::UNIX_EPOCH,
+    )
+    .expect("valid accepted candidate");
+    candidate.state = MemoryDepositionState::Accepted;
+    candidate.accepted_memory_id = Some(MemoryId(
+        Uuid::parse_str(memory_id).expect("memory id should be a uuid"),
+    ));
+    candidate.importance_signal = Some(signal);
+    candidate
 }
 
 async fn spawn_profile_service(

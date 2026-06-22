@@ -3153,6 +3153,31 @@ fn format_memory_operator_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> 
             recall.state, recall.reason, recall.citation_count, recall.rendered_chars
         ));
     }
+    if let Some(adapter) = snapshot.memory_recall_adapter_path.as_deref() {
+        lines.push(format!(
+            "recall_quality: adapter={} candidates={} scored={} post_min_score={} selected={} zero_match={} degraded={}",
+            adapter,
+            snapshot.memory_recall_candidate_count.unwrap_or_default(),
+            snapshot.memory_recall_scored_count.unwrap_or_default(),
+            snapshot.memory_recall_post_min_score_count.unwrap_or_default(),
+            snapshot.memory_recall_selected_count.unwrap_or_default(),
+            snapshot.memory_recall_zero_match_bucket.as_deref().unwrap_or("none"),
+            snapshot.memory_recall_degraded_reason.as_deref().unwrap_or("none"),
+        ));
+    }
+    if let Some(breakdown) = snapshot.memory_recall_top_result_breakdown.as_deref() {
+        lines.push(format!("recall_top_breakdown: {breakdown}"));
+    }
+    if let Some(state) = snapshot.tool_rule_projection_state.as_deref() {
+        lines.push(format!(
+            "tool_rule_projection: state={} count={} rendered_chars={} truncated={} note={}",
+            state,
+            snapshot.tool_rule_projection_count.unwrap_or_default(),
+            snapshot.tool_rule_projection_rendered_chars.unwrap_or_default(),
+            snapshot.tool_rule_projection_truncated.unwrap_or(false),
+            snapshot.tool_rule_projection_note.as_deref().unwrap_or(""),
+        ));
+    }
     lines
 }
 
