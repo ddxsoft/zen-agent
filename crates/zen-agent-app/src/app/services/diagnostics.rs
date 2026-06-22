@@ -230,12 +230,21 @@ impl DiagnosticsService {
             memory_recall_adapter_path: runtime_event_diagnostics.memory_recall_adapter_path,
             memory_recall_candidate_count: runtime_event_diagnostics.memory_recall_candidate_count,
             memory_recall_scored_count: runtime_event_diagnostics.memory_recall_scored_count,
-            memory_recall_post_min_score_count: runtime_event_diagnostics.memory_recall_post_min_score_count,
+            memory_recall_post_min_score_count: runtime_event_diagnostics
+                .memory_recall_post_min_score_count,
             memory_recall_selected_count: runtime_event_diagnostics.memory_recall_selected_count,
-            memory_recall_zero_match_bucket: runtime_event_diagnostics.memory_recall_zero_match_bucket,
+            memory_recall_zero_match_bucket: runtime_event_diagnostics
+                .memory_recall_zero_match_bucket,
             memory_recall_degraded_reason: runtime_event_diagnostics.memory_recall_degraded_reason,
             memory_recall_top_result_breakdown: runtime_event_diagnostics
                 .memory_recall_top_result_breakdown,
+            tool_rule_projection_state: runtime_event_diagnostics.tool_rule_projection_state,
+            tool_rule_projection_count: runtime_event_diagnostics.tool_rule_projection_count,
+            tool_rule_projection_rendered_chars: runtime_event_diagnostics
+                .tool_rule_projection_rendered_chars,
+            tool_rule_projection_truncated: runtime_event_diagnostics
+                .tool_rule_projection_truncated,
+            tool_rule_projection_note: runtime_event_diagnostics.tool_rule_projection_note,
             memory_deposition: Some(memory_operator_diagnostics.deposition),
             memory_recall_tool: memory_operator_diagnostics.recall_tool,
             profile_context_state: runtime_event_diagnostics.profile_context_state,

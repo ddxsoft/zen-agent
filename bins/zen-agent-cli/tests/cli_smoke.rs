@@ -1547,6 +1547,49 @@ fn deposition_diagnostics_render_service_owned_counts_and_recall_state() {
     assert!(!rendered.contains("raw-diagnostic-secret"));
 }
 
+#[test]
+fn cli_renders_service_owned_bounded_linkage() {
+    let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
+        memory_recall_top_result_breakdown: Some(
+            "version=1 title_exact=60 content_term=8 importance_boost=8 path=fts".to_owned(),
+        ),
+        tool_rule_projection_state: Some("OK".to_owned()),
+        tool_rule_projection_count: Some(2),
+        tool_rule_projection_rendered_chars: Some(128),
+        tool_rule_projection_truncated: Some(true),
+        tool_rule_projection_note: Some("used_tool_rules".to_owned()),
+        ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+    let rendered = zen_agent_cli::format_diagnostics(&snapshot);
+
+    assert!(rendered.contains("memory recall breakdown: version=1"));
+    assert!(rendered.contains("importance_boost=8"));
+    assert!(rendered.contains(
+        "tool rule projection: state=OK count=2 rendered_chars=128 truncated=true note=used_tool_rules"
+    ));
+    assert!(!rendered.contains("tool-rule-secret"));
+
+    let recall = zen_agent_cli::client::MemoryRecallOnDemandSnapshot {
+        state: "ok".to_owned(),
+        reason: "matched".to_owned(),
+        summary: None,
+        citations: Vec::new(),
+        rendered_chars: 0,
+        adapter_path: "fts".to_owned(),
+        candidate_count: 1,
+        scored_count: 1,
+        post_min_score_count: 1,
+        selected_count: 1,
+        zero_match_bucket: None,
+        degraded_reason: None,
+        top_result_breakdown: Some(
+            "version=1 title_exact=60 content_term=8 importance_boost=8 path=fts".to_owned(),
+        ),
+    };
+    let verbose = zen_agent_cli::format_memory_recall_on_demand_with_options(&recall, true);
+    assert!(verbose.contains("importance_boost=8"));
+}
+
 #[tokio::test]
 async fn transcript_command_prints_backend_owned_transcript() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

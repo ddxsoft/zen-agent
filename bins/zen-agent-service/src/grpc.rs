@@ -4285,15 +4285,32 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .map(map_memory_recall_citation_snapshot)
                 .collect(),
             memory_recall_adapter_path: snapshot.memory_recall_adapter_path.unwrap_or_default(),
-            memory_recall_candidate_count: snapshot.memory_recall_candidate_count.unwrap_or_default(),
+            memory_recall_candidate_count: snapshot
+                .memory_recall_candidate_count
+                .unwrap_or_default(),
             memory_recall_scored_count: snapshot.memory_recall_scored_count.unwrap_or_default(),
-            memory_recall_post_min_score_count: snapshot.memory_recall_post_min_score_count.unwrap_or_default(),
+            memory_recall_post_min_score_count: snapshot
+                .memory_recall_post_min_score_count
+                .unwrap_or_default(),
             memory_recall_selected_count: snapshot.memory_recall_selected_count.unwrap_or_default(),
-            memory_recall_zero_match_bucket: snapshot.memory_recall_zero_match_bucket.unwrap_or_default(),
-            memory_recall_degraded_reason: snapshot.memory_recall_degraded_reason.unwrap_or_default(),
+            memory_recall_zero_match_bucket: snapshot
+                .memory_recall_zero_match_bucket
+                .unwrap_or_default(),
+            memory_recall_degraded_reason: snapshot
+                .memory_recall_degraded_reason
+                .unwrap_or_default(),
             memory_recall_top_result_breakdown: snapshot
                 .memory_recall_top_result_breakdown
                 .unwrap_or_default(),
+            tool_rule_projection_state: snapshot.tool_rule_projection_state.unwrap_or_default(),
+            tool_rule_projection_count: snapshot.tool_rule_projection_count.unwrap_or_default(),
+            tool_rule_projection_rendered_chars: snapshot
+                .tool_rule_projection_rendered_chars
+                .unwrap_or_default(),
+            tool_rule_projection_truncated: snapshot
+                .tool_rule_projection_truncated
+                .unwrap_or_default(),
+            tool_rule_projection_note: snapshot.tool_rule_projection_note.unwrap_or_default(),
             memory_write_state: snapshot.memory_write_state.unwrap_or_default(),
             recovery_projection_state: snapshot.recovery_projection_state.unwrap_or_default(),
             latest_compression_summary: snapshot.latest_compression_summary.unwrap_or_default(),

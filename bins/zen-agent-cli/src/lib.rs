@@ -227,6 +227,18 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
             .as_deref()
             .unwrap_or("")
     ));
+    if let Some(state) = snapshot.tool_rule_projection_state.as_deref() {
+        lines.push(format!(
+            "tool rule projection: state={} count={} rendered_chars={} truncated={} note={}",
+            state,
+            snapshot.tool_rule_projection_count.unwrap_or_default(),
+            snapshot
+                .tool_rule_projection_rendered_chars
+                .unwrap_or_default(),
+            snapshot.tool_rule_projection_truncated.unwrap_or_default(),
+            snapshot.tool_rule_projection_note.as_deref().unwrap_or("")
+        ));
+    }
     if let Some(deposition) = snapshot.memory_deposition.as_ref() {
         lines.push(format!(
             "memory deposition: enabled={} mode={} trigger={} run={} source={}..{} proposed={} skipped={} accepted={} degraded={} duplicate={} latest={}/{} skip={} confidence={} degraded_reason={} accepted_writes={} sanitization={}",

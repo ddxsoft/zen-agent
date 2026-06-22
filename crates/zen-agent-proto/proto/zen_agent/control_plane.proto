@@ -1991,6 +1991,11 @@ message GetSessionDiagnosticsReply {
   string memory_recall_zero_match_bucket = 126;
   string memory_recall_degraded_reason = 127;
   string memory_recall_top_result_breakdown = 128;
+  string tool_rule_projection_state = 129;
+  uint32 tool_rule_projection_count = 130;
+  uint32 tool_rule_projection_rendered_chars = 131;
+  bool tool_rule_projection_truncated = 132;
+  string tool_rule_projection_note = 133;
 }
 
 message MemoryRecallCitationSnapshot {

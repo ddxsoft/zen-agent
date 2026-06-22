@@ -792,16 +792,45 @@ impl PromptContextDiagnosticsReader for TurnService {
             memory_recall_count,
             latest_memory_recall_summary,
             memory_recall_citations,
-            memory_recall_adapter_path: latest_context.as_ref().and_then(|payload| payload.memory_recall_adapter_path.clone()),
-            memory_recall_candidate_count: latest_context.as_ref().and_then(|payload| payload.memory_recall_candidate_count),
-            memory_recall_scored_count: latest_context.as_ref().and_then(|payload| payload.memory_recall_scored_count),
-            memory_recall_post_min_score_count: latest_context.as_ref().and_then(|payload| payload.memory_recall_post_min_score_count),
-            memory_recall_selected_count: latest_context.as_ref().and_then(|payload| payload.memory_recall_selected_count),
-            memory_recall_zero_match_bucket: latest_context.as_ref().and_then(|payload| payload.memory_recall_zero_match_bucket.clone()),
-            memory_recall_degraded_reason: latest_context.as_ref().and_then(|payload| payload.memory_recall_degraded_reason.clone()),
+            memory_recall_adapter_path: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_adapter_path.clone()),
+            memory_recall_candidate_count: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_candidate_count),
+            memory_recall_scored_count: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_scored_count),
+            memory_recall_post_min_score_count: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_post_min_score_count),
+            memory_recall_selected_count: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_selected_count),
+            memory_recall_zero_match_bucket: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_zero_match_bucket.clone()),
+            memory_recall_degraded_reason: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_degraded_reason.clone()),
             memory_recall_top_result_breakdown: latest_context
                 .as_ref()
                 .and_then(|payload| payload.memory_recall_top_result_breakdown.clone()),
+            tool_rule_projection_state: latest_context
+                .as_ref()
+                .and_then(|payload| non_empty_string(payload.tool_rule_projection_state.clone())),
+            tool_rule_projection_count: latest_context
+                .as_ref()
+                .map(|payload| payload.tool_rule_projection_count),
+            tool_rule_projection_rendered_chars: latest_context
+                .as_ref()
+                .map(|payload| payload.tool_rule_projection_rendered_chars),
+            tool_rule_projection_truncated: latest_context
+                .as_ref()
+                .map(|payload| payload.tool_rule_projection_truncated),
+            tool_rule_projection_note: latest_context
+                .as_ref()
+                .and_then(|payload| non_empty_string(payload.tool_rule_projection_note.clone())),
             profile_context_state,
             profile_context_count,
             memory_write_state,

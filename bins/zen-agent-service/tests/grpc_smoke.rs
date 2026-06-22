@@ -10,7 +10,9 @@ use uuid::Uuid;
 use zen_agent_app::{ChannelBindingReviewRequest, ChannelIngressRequest, RuntimeTestBuilder};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, MemoryArchivistMode,
-    MemoryArchivistTrigger, MemoryDepositionKind, MemoryDepositionPolicy, ModelMessage,
+    MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
+    MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState, MemoryId,
+    MemoryImportanceSignal, MemoryScope, ModelMessage,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
 use zen_agent_proto::control::{
@@ -56,6 +58,32 @@ static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn env_lock() -> MutexGuard<'static, ()> {
     ENV_LOCK.lock().expect("env lock poisoned")
+}
+
+fn accepted_candidate(
+    workspace_id: &str,
+    memory_id: &str,
+    kind: MemoryDepositionKind,
+    signal: MemoryImportanceSignal,
+) -> MemoryDepositionCandidate {
+    let mut candidate = MemoryDepositionCandidate::new(
+        workspace_id.to_owned(),
+        MemoryScope::Workspace,
+        kind,
+        MemoryDepositionSource::ToolOutcome,
+        format!("tool:native.diagnostics:{memory_id}"),
+        format!("Accepted candidate for {memory_id}."),
+        format!("Accepted content for {memory_id}."),
+        "high".to_owned(),
+        time::OffsetDateTime::UNIX_EPOCH,
+    )
+    .expect("valid accepted candidate");
+    candidate.state = MemoryDepositionState::Accepted;
+    candidate.accepted_memory_id = Some(MemoryId(
+        Uuid::parse_str(memory_id).expect("memory id should be a uuid"),
+    ));
+    candidate.importance_signal = Some(signal);
+    candidate
 }
 
 #[test]
@@ -1935,6 +1963,102 @@ async fn memory_recall_and_deposition_diagnostics_round_trip() -> Result<()> {
         .top_result_breakdown
         .as_deref()
         .is_some_and(|value| value.contains("path=fts")));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_importance_and_tool_rule_diagnostics_round_trip() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let policy = MemoryDepositionPolicy {
+        enabled: true,
+        ..MemoryDepositionPolicy::default()
+    };
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let important = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "alpha-important".to_owned(),
+            "alpha important recall target".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .propose_memory_deposition_candidate_for_test(accepted_candidate(
+            &started.workspace_id,
+            &important.memory_id,
+            MemoryDepositionKind::Decision,
+            MemoryImportanceSignal::ExplicitUserEdict,
+        ))
+        .await?;
+    let rule = service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "tool-rule".to_owned(),
+            "tool-rule-grpc-secret should only appear in prompt, not diagnostics".to_owned(),
+        )
+        .await?;
+    service
+        .memory()
+        .propose_memory_deposition_candidate_for_test(accepted_candidate(
+            &started.workspace_id,
+            &rule.memory_id,
+            MemoryDepositionKind::ToolRule,
+            MemoryImportanceSignal::RepeatedToolFailure,
+        ))
+        .await?;
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "alpha important".to_owned())
+        .await?;
+
+    let mut memory_client = MemoryEvidenceControlClient::connect(endpoint.clone()).await?;
+    let recall = memory_client
+        .recall_memory_on_demand(RecallMemoryOnDemandRequest {
+            workspace_id: started.workspace_id.clone(),
+            session_id: Some(started.session_id.clone()),
+            query_text: "alpha important".to_owned(),
+            scopes: vec!["WORKSPACE".to_owned()],
+            limit: 5,
+            min_score: Some(1),
+            char_budget: Some(2048),
+        })
+        .await?
+        .into_inner();
+    assert!(recall
+        .top_result_breakdown
+        .as_deref()
+        .is_some_and(|value| value.contains("importance_boost=8")));
+
+    let diagnostics = DiagnosticsControlClient::connect(endpoint)
+        .await?
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 100,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(diagnostics.tool_rule_projection_state, "ok");
+    assert_eq!(diagnostics.tool_rule_projection_count, 1);
+    assert!(diagnostics.tool_rule_projection_rendered_chars > 0);
+    assert!(!diagnostics.tool_rule_projection_truncated);
+    assert_eq!(diagnostics.tool_rule_projection_note, "used_tool_rules");
+    assert!(diagnostics
+        .memory_recall_top_result_breakdown
+        .contains("importance_boost=8"));
+    let debug = format!("{diagnostics:?}");
+    assert!(!debug.contains("tool-rule-grpc-secret"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

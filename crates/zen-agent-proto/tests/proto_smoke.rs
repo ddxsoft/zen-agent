@@ -1185,6 +1185,41 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
 }
 
 #[test]
+fn bounded_recall_linkage_fields_are_additive() {
+    let reply = GetSessionDiagnosticsReply {
+        memory_recall_top_result_breakdown:
+            "version=1 title_exact=60 content_term=8 importance_boost=8 path=fts".to_owned(),
+        tool_rule_projection_state: "OK".to_owned(),
+        tool_rule_projection_count: 2,
+        tool_rule_projection_rendered_chars: 128,
+        tool_rule_projection_truncated: true,
+        tool_rule_projection_note: "used_tool_rules".to_owned(),
+        ..Default::default()
+    };
+    let recall = zen_agent_proto::control::RecallMemoryOnDemandReply {
+        state: "ok".to_owned(),
+        reason: "matched".to_owned(),
+        top_result_breakdown: Some(
+            "version=1 title_exact=60 content_term=8 importance_boost=8 path=fts".to_owned(),
+        ),
+        ..Default::default()
+    };
+
+    assert!(reply
+        .memory_recall_top_result_breakdown
+        .contains("importance_boost=8"));
+    assert_eq!(reply.tool_rule_projection_state, "OK");
+    assert_eq!(reply.tool_rule_projection_count, 2);
+    assert_eq!(reply.tool_rule_projection_rendered_chars, 128);
+    assert!(reply.tool_rule_projection_truncated);
+    assert_eq!(reply.tool_rule_projection_note, "used_tool_rules");
+    assert!(recall
+        .top_result_breakdown
+        .as_deref()
+        .is_some_and(|value| value.contains("importance_boost=8")));
+}
+
+#[test]
 fn proto_exposes_m3_compression_retry_diagnostics_contract() {
     let diagnostics = GetSessionDiagnosticsReply {
         latest_checkpoint_id: "checkpoint-1".to_owned(),
