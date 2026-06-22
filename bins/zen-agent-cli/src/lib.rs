@@ -271,6 +271,25 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
             "memory deposition note: {}",
             deposition.confidence_vs_recall_score_note
         ));
+        lines.push(format!(
+            "memory deposition preset: preset={} threshold_opt_in={} threshold_turns={} threshold_tools={} threshold_pressure_bp={} latest_threshold_outcome={}",
+            deposition.archivist_preset,
+            deposition.threshold_opt_in_effective,
+            deposition.threshold_turn_count,
+            deposition.threshold_tool_call_count,
+            deposition.threshold_context_pressure_basis_points,
+            deposition.latest_threshold_outcome.as_deref().unwrap_or("")
+        ));
+        if let Some(hygiene) = deposition.hygiene.as_ref() {
+            lines.push(format!(
+                "deposition hygiene: runs={} candidates={} duplicates={} zero_accepted_streak={} hints={}",
+                hygiene.observed_run_count,
+                hygiene.observed_candidate_count,
+                hygiene.duplicate_count,
+                hygiene.zero_accepted_run_streak,
+                hygiene.misconfiguration_hints.join(",")
+            ));
+        }
     }
     if let Some(recall) = snapshot.memory_recall_tool.as_ref() {
         lines.push(format!(

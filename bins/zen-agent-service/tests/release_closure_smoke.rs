@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use time::{Duration, OffsetDateTime};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_ports::StewardshipStorePort;
 use zen_agent_proto::control::{
@@ -2686,6 +2685,182 @@ fn v0_8_4_boundary_audit_does_not_claim_deferred_memory_backends() {
     assert!(!source.contains("vector ready"));
     assert!(!source.contains("threshold trigger ready"));
     assert!(!source.contains("llm-assisted archivist ready"));
+}
+
+#[test]
+fn v0_8_5_release_closure_links_memory_quality_loop_limits_and_rollback() {
+    let design =
+        read_workspace_file("docs/architecture/v0.8/v0.8.5/2026-06-23-zen-agent-v0.8.5-design.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.5/2026-06-23-zen-agent-v0.8.5-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.5/2026-06-23-zen-agent-v0.8.5-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-23-zen-agent-v0.8.5-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-23-zen-agent-v0.8.5-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-23-zen-agent-v0.8.5-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-23-zen-agent-v0.8.5-m4-release-validation-notes.md",
+    );
+    let m1_evidence = read_workspace_file(
+        "docs/plans/v0.8.5/2026-06-23-zen-agent-v0.8.5-m1-implementation-evidence.md",
+    );
+    let m2_evidence = read_workspace_file(
+        "docs/plans/v0.8.5/2026-06-23-zen-agent-v0.8.5-m2-implementation-evidence.md",
+    );
+    let m3_evidence = read_workspace_file(
+        "docs/plans/v0.8.5/2026-06-23-zen-agent-v0.8.5-m3-implementation-evidence.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+
+    for milestone in ["V0.8.5-M1", "V0.8.5-M2", "V0.8.5-M3", "V0.8.5-M4"] {
+        assert!(closure.contains(milestone));
+    }
+    assert!(closure.contains("Memory Quality Loop"));
+    assert!(closure.contains("MemoryImportanceTag"));
+    assert!(closure.contains("vector_candidate_readiness"));
+    assert!(closure.contains("MemoryArchivistPreset"));
+    assert!(closure.contains("MemoryDepositionHygieneSnapshot"));
+
+    assert!(operator.contains("## Interpret Importance Review"));
+    assert!(operator.contains("## Interpret Recall Quality Analytics"));
+    assert!(operator.contains("## Interpret Threshold Archivist And Deposition Hygiene"));
+    assert!(operator.contains("## Apply Manual Operator Feedback"));
+    assert!(operator.contains("## Confirm Thin Client Posture"));
+    assert!(operator.contains("## Roll Back Safely"));
+
+    assert!(limitations.contains("no vector"));
+    assert!(limitations.contains("no embeddings"));
+    assert!(limitations.contains("no memory tree"));
+    assert!(limitations.contains("no external memory backend"));
+    assert!(limitations.contains("no default-on"));
+    assert!(limitations.contains("no automatic consolidation"));
+    assert!(limitations.contains("no historical batch rewrite"));
+    assert!(limitations.contains("no production LLM-assisted archivist"));
+    assert!(limitations.contains("ToolRule"));
+
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("committed memory"));
+    assert!(rollback.contains("importance"));
+    assert!(rollback.contains("deposition"));
+    assert!(rollback.contains("runtime events"));
+    assert!(rollback.contains("diagnostics"));
+    assert!(rollback.contains("ExplicitOnly"));
+    assert!(rollback.contains("Disabled"));
+    assert!(rollback.contains("must not require vector or LLM infrastructure"));
+
+    assert!(validation.contains("Boundary Audit"));
+    assert!(validation.contains("Full Serialized Workspace Regression"));
+    assert!(matrix.contains("v0.8.5-M4-release-closure"));
+    assert!(matrix.contains("2026-06-23-zen-agent-v0.8.5-release-closure.md"));
+    assert!(matrix.contains("2026-06-23-zen-agent-v0.8.5-operator-guide.md"));
+    assert!(matrix.contains("2026-06-23-zen-agent-v0.8.5-known-limitations.md"));
+    assert!(matrix.contains("2026-06-23-zen-agent-v0.8.5-rollback-boundary.md"));
+    assert!(matrix.contains("2026-06-23-zen-agent-v0.8.5-m1-implementation-evidence.md"));
+    assert!(matrix.contains("2026-06-23-zen-agent-v0.8.5-m2-implementation-evidence.md"));
+    assert!(matrix.contains("2026-06-23-zen-agent-v0.8.5-m3-implementation-evidence.md"));
+    assert!(matrix.contains("release_closure_smoke"));
+    assert!(matrix.contains("cargo test -q -j 1"));
+    assert!(design.contains("Memory Quality Loop"));
+    assert!(milestones.contains("M4"));
+    assert!(m1_evidence.contains("V0.8.5-M1"));
+    assert!(m2_evidence.contains("V0.8.5-M2"));
+    assert!(m3_evidence.contains("V0.8.5-M3"));
+}
+
+#[test]
+fn v0_8_5_boundary_audit_keeps_memory_quality_loop_advisory_and_metadata_only() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.5/2026-06-23-zen-agent-v0.8.5-release-closure.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-23-zen-agent-v0.8.5-known-limitations.md");
+    let operator =
+        read_workspace_file("docs/operations/2026-06-23-zen-agent-v0.8.5-operator-guide.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-23-zen-agent-v0.8.5-rollback-boundary.md");
+    let source = format!(
+        "{}\n{}\n{}\n{}",
+        closure.to_ascii_lowercase(),
+        limitations.to_ascii_lowercase(),
+        operator.to_ascii_lowercase(),
+        rollback.to_ascii_lowercase()
+    );
+
+    assert!(source.contains("advisory"));
+    assert!(source.contains("manual"));
+    assert!(source.contains("background-only") || source.contains("background only"));
+    assert!(
+        source.contains("metadata-only")
+            || source.contains("metadata only")
+            || source.contains("never include raw memory")
+            || source.contains("omit raw memory")
+    );
+    assert!(source.contains("no vector"));
+    assert!(source.contains("no external memory backend"));
+    assert!(source.contains("no production llm-assisted archivist"));
+    assert!(!source.contains("vector ready"));
+    assert!(!source.contains("vector retrieval ready"));
+    assert!(!source.contains("external memory backend ready"));
+    assert!(!source.contains("llm-assisted archivist ready"));
+    assert!(!source.contains("production llm-assisted archivist ready"));
+}
+
+#[tokio::test]
+async fn v0_8_5_release_validation_covers_memory_quality_loop_operator_surfaces() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let addr = reserve_local_addr().await?;
+    write_profile_endpoints(&layout, addr)?;
+    let endpoint = format!("http://{addr}");
+    let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
+    wait_for_serving(&endpoint).await?;
+
+    let (session_id, workspace_id) =
+        zen_agent_service::integration_test::seed_bounded_memory_quality_loop_session(
+            &layout.database_url(),
+            temp.path(),
+        )
+        .await?;
+
+    let diagnostics =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id.clone(), 0, 64)
+            .await?;
+    assert!(diagnostics.contains("memory recall"));
+    assert!(diagnostics.contains("importance_boost=8"));
+    assert!(diagnostics.contains("memory deposition preset:"));
+    assert!(diagnostics.contains("preset=explicit_only"));
+    assert!(diagnostics.contains("deposition hygiene:"));
+    assert!(!diagnostics.contains("mql-secret-sentinel"));
+
+    let quality =
+        zen_agent_cli::run_memory_quality_command(endpoint.clone(), workspace_id.clone()).await?;
+    assert!(quality.contains("memory quality:"));
+    assert!(quality.contains("vector_candidate_readiness="));
+    assert!(quality.contains("committed_importance="));
+    assert!(!quality.contains("mql-secret-sentinel"));
+
+    let tui = zen_agent_tui::run_session_diagnostics_once_for_test(
+        endpoint.clone(),
+        session_id.clone(),
+        160,
+        80,
+    )
+    .await?;
+    assert!(tui.contains("recall_quality:"));
+    assert!(tui.contains("importance_boost=8"));
+    assert!(tui.contains("deposition_preset:"));
+    assert!(tui.contains("deposition_hygiene:"));
+    assert!(!tui.contains("mql-secret-sentinel"));
+
+    let _ = shutdown_tx.send(());
+    server.await??;
+    Ok(())
 }
 
 async fn start_session(endpoint: String) -> Result<String> {

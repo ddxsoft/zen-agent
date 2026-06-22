@@ -1589,6 +1589,12 @@ fn deposition_diagnostics_render_service_owned_counts_and_recall_state() {
             policy_enabled: true,
             archivist_mode: "deterministic".to_owned(),
             archivist_trigger: "explicit_only".to_owned(),
+            archivist_preset: "explicit_only".to_owned(),
+            threshold_opt_in_effective: false,
+            threshold_turn_count: 0,
+            threshold_tool_call_count: 0,
+            threshold_context_pressure_basis_points: 0,
+            latest_threshold_outcome: None,
             latest_run_trigger: Some("explicit".to_owned()),
             latest_run_source_sequence_start: Some(10),
             latest_run_source_sequence_end: Some(20),
@@ -1607,6 +1613,7 @@ fn deposition_diagnostics_render_service_owned_counts_and_recall_state() {
             confidence_vs_recall_score_note:
                 "deposition confidence and recall score are separate signals".to_owned(),
             diagnostics_degraded_reason: None,
+            hygiene: None,
         }),
         memory_recall_tool: Some(zen_agent_cli::client::MemoryRecallToolDiagnosticsSnapshot {
             state: "ok".to_owned(),

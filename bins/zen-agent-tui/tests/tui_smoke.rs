@@ -883,6 +883,12 @@ fn memory_deposition_and_recall_diagnostics_render_without_memory_previews() {
             policy_enabled: true,
             archivist_mode: "operatorized".to_owned(),
             archivist_trigger: "turn_completed".to_owned(),
+            archivist_preset: "explicit_only".to_owned(),
+            threshold_opt_in_effective: false,
+            threshold_turn_count: 0,
+            threshold_tool_call_count: 0,
+            threshold_context_pressure_basis_points: 0,
+            latest_threshold_outcome: None,
             latest_run_trigger: Some("turn_completed".to_owned()),
             latest_run_source_sequence_start: Some(17),
             latest_run_source_sequence_end: Some(23),
@@ -901,6 +907,7 @@ fn memory_deposition_and_recall_diagnostics_render_without_memory_previews() {
             confidence_vs_recall_score_note: "deposition confidence is distinct from recall score"
                 .to_owned(),
             diagnostics_degraded_reason: None,
+            hygiene: None,
         }),
         memory_recall_tool: Some(zen_agent_tui::client::MemoryRecallToolDiagnosticsSnapshot {
             state: "matched".to_owned(),

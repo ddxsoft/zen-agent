@@ -628,10 +628,32 @@ pub struct MemoryRecallCitationSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryDepositionHygieneSnapshot {
+    pub run_retention_limit: u32,
+    pub candidate_retention_limit: u32,
+    pub duplicate_window: u32,
+    pub observed_run_count: u32,
+    pub observed_candidate_count: u32,
+    pub duplicate_count: u32,
+    pub latest_duplicate_reason: Option<String>,
+    pub accepted_count: u32,
+    pub accepted_sanitized_count: u32,
+    pub zero_accepted_run_streak: u32,
+    pub misconfiguration_hints: Vec<String>,
+    pub degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryDepositionDiagnosticsSnapshot {
     pub policy_enabled: bool,
     pub archivist_mode: String,
     pub archivist_trigger: String,
+    pub archivist_preset: String,
+    pub threshold_opt_in_effective: bool,
+    pub threshold_turn_count: u32,
+    pub threshold_tool_call_count: u32,
+    pub threshold_context_pressure_basis_points: u32,
+    pub latest_threshold_outcome: Option<String>,
     pub latest_run_trigger: Option<String>,
     pub latest_run_source_sequence_start: Option<i64>,
     pub latest_run_source_sequence_end: Option<i64>,
@@ -649,6 +671,7 @@ pub struct MemoryDepositionDiagnosticsSnapshot {
     pub accepted_write_sanitization_posture: String,
     pub confidence_vs_recall_score_note: String,
     pub diagnostics_degraded_reason: Option<String>,
+    pub hygiene: Option<MemoryDepositionHygieneSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -6588,6 +6611,12 @@ fn map_memory_deposition_diagnostics_snapshot(
         policy_enabled: snapshot.policy_enabled,
         archivist_mode: snapshot.archivist_mode,
         archivist_trigger: snapshot.archivist_trigger,
+        archivist_preset: snapshot.archivist_preset,
+        threshold_opt_in_effective: snapshot.threshold_opt_in_effective,
+        threshold_turn_count: snapshot.threshold_turn_count,
+        threshold_tool_call_count: snapshot.threshold_tool_call_count,
+        threshold_context_pressure_basis_points: snapshot.threshold_context_pressure_basis_points,
+        latest_threshold_outcome: snapshot.latest_threshold_outcome,
         latest_run_trigger: snapshot.latest_run_trigger,
         latest_run_source_sequence_start: snapshot.latest_run_source_sequence_start,
         latest_run_source_sequence_end: snapshot.latest_run_source_sequence_end,
@@ -6605,6 +6634,26 @@ fn map_memory_deposition_diagnostics_snapshot(
         accepted_write_sanitization_posture: snapshot.accepted_write_sanitization_posture,
         confidence_vs_recall_score_note: snapshot.confidence_vs_recall_score_note,
         diagnostics_degraded_reason: snapshot.diagnostics_degraded_reason,
+        hygiene: snapshot.hygiene.map(map_memory_deposition_hygiene_snapshot),
+    }
+}
+
+fn map_memory_deposition_hygiene_snapshot(
+    snapshot: zen_agent_proto::control::MemoryDepositionHygieneSnapshot,
+) -> MemoryDepositionHygieneSnapshot {
+    MemoryDepositionHygieneSnapshot {
+        run_retention_limit: snapshot.run_retention_limit,
+        candidate_retention_limit: snapshot.candidate_retention_limit,
+        duplicate_window: snapshot.duplicate_window,
+        observed_run_count: snapshot.observed_run_count,
+        observed_candidate_count: snapshot.observed_candidate_count,
+        duplicate_count: snapshot.duplicate_count,
+        latest_duplicate_reason: snapshot.latest_duplicate_reason,
+        accepted_count: snapshot.accepted_count,
+        accepted_sanitized_count: snapshot.accepted_sanitized_count,
+        zero_accepted_run_streak: snapshot.zero_accepted_run_streak,
+        misconfiguration_hints: snapshot.misconfiguration_hints,
+        degraded_reason: snapshot.degraded_reason,
     }
 }
 

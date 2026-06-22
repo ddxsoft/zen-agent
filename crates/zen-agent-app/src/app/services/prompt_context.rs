@@ -573,8 +573,9 @@ mod tests {
         SkillVersionRolloutState,
     };
     use zen_agent_ports::{
-        AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStorePort,
-        MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
+        AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
+        MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryQualityRecallEvent,
+        MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
     };
 
     use super::{PromptContextService, PromptContextServiceDeps};
@@ -1069,6 +1070,22 @@ mod tests {
         ) -> Result<Vec<MemoryDepositionRunSummary>> {
             Ok(Vec::new())
         }
+
+        async fn count_committed_memory_importance_tags(
+            &self,
+            _workspace_id: &str,
+        ) -> Result<u32> {
+            Ok(0)
+        }
+
+        async fn count_deposition_candidates_by_state(
+            &self,
+            _workspace_id: &str,
+            _since: OffsetDateTime,
+            _until: OffsetDateTime,
+        ) -> Result<MemoryDepositionStateCounts> {
+            Ok(MemoryDepositionStateCounts::default())
+        }
     }
 
     #[derive(Default)]
@@ -1158,6 +1175,20 @@ mod tests {
             *self.last_request.lock().expect("lock poisoned") =
                 Some((workspace_id.to_string(), session_id.cloned()));
             Ok(self.memories.clone())
+        }
+
+        async fn list_memory_quality_recall_events(
+            &self,
+            _workspace_id: &str,
+            _since: OffsetDateTime,
+            _until: OffsetDateTime,
+            _limit: u32,
+        ) -> Result<Vec<MemoryQualityRecallEvent>> {
+            Ok(Vec::new())
+        }
+
+        async fn count_committed_memories(&self, _workspace_id: &str) -> Result<u32> {
+            Ok(self.memories.len() as u32)
         }
     }
 
