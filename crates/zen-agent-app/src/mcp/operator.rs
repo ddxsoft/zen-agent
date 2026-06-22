@@ -27,6 +27,7 @@ pub struct McpOperatorConfigInput {
     pub env_keys: Vec<String>,
     pub credential_ref: Option<String>,
     pub header_ref_names: Vec<String>,
+    pub credential_env_keys: Vec<String>,
     pub timeout_secs: u64,
     pub connect_timeout_secs: u64,
     pub request_timeout_secs: u64,
@@ -216,8 +217,8 @@ pub(crate) fn mcp_operator_next_action(
         return command;
     }
     if reason_code == McpOperatorReasonCode::CredentialMissing.as_str() {
-        return "Set the named MCP credential environment variable, then run mcp check."
-            .to_owned();
+        let env_key = config.credential_env_keys.first().map(String::as_str).unwrap_or("the configured MCP credential environment variable");
+        return format!("Set {env_key}, then run mcp check.");
     }
     "check".to_owned()
 }

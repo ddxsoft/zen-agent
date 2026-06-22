@@ -1224,6 +1224,7 @@ fn mcp_operator_fixture_catalog() -> crate::McpOperatorConfigCatalogInput {
             env_keys: vec!["DOCS_TOKEN".to_owned()],
             credential_ref: None,
             header_ref_names: vec![],
+            credential_env_keys: vec![],
             timeout_secs: 10,
             connect_timeout_secs: 10,
             request_timeout_secs: 10,

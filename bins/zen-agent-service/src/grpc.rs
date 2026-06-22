@@ -460,6 +460,11 @@ impl ControlPlaneGrpc {
                         .iter()
                         .map(|binding| binding.name.clone())
                         .collect(),
+                    credential_env_keys: mcp
+                        .credential_definitions
+                        .iter()
+                        .map(|definition| definition.env_key.clone())
+                        .collect(),
                     timeout_secs: mcp.timeout_secs,
                     connect_timeout_secs: mcp.connect_timeout_secs,
                     request_timeout_secs: mcp.request_timeout_secs,

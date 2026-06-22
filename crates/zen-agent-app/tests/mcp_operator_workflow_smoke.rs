@@ -239,6 +239,14 @@ async fn mcp_operator_http_check_records_missing_credential_category() -> Result
     assert_eq!(evidence.runtime_state, "degraded");
     assert_eq!(evidence.reason_code, "mcp.operator.credential.missing");
     assert_eq!(evidence.transport_error_category.as_deref(), Some("credential_missing"));
+    let inspected = service
+        .extensions()
+        .inspect_mcp_server_for_operator("docs_http".to_owned())
+        .await?;
+    assert_eq!(
+        inspected.next_action.as_deref(),
+        Some("Set ZEN_AGENT_MCP_DOCS_TOKEN, then run mcp check.")
+    );
     Ok(())
 }
 
