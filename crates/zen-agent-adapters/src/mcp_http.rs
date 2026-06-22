@@ -17,13 +17,13 @@ use crate::mcp_protocol::{
     build_mcp_json_rpc_request, extract_mcp_json_rpc_result, map_mcp_resource_read_result,
     map_mcp_resources_list_result, map_mcp_tool_call_result, map_mcp_tools_list_result,
 };
+use crate::McpHeaderBinding;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpHttpServerConfig {
     pub server_id: String,
     pub endpoint_url: String,
-    pub credential_ref: Option<String>,
-    pub header_ref_names: Vec<String>,
+    pub header_bindings: Vec<McpHeaderBinding>,
     pub connect_timeout_secs: u64,
     pub request_timeout_secs: u64,
     pub max_response_bytes: u64,

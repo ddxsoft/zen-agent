@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Component, Path},
 };
@@ -20,8 +21,7 @@ pub struct McpServerConfig {
     pub args: Vec<String>,
     pub working_dir: Option<String>,
     pub env_keys: Vec<String>,
-    pub credential_ref: Option<String>,
-    pub header_ref_names: Vec<String>,
+    pub header_bindings: Vec<McpHeaderBinding>,
     pub timeout_secs: u64,
     pub connect_timeout_secs: u64,
     pub request_timeout_secs: u64,
@@ -31,6 +31,13 @@ pub struct McpServerConfig {
     pub allowed_tool_name_prefixes: Vec<String>,
     pub allowed_resource_uri_prefixes: Vec<String>,
     pub read_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpHeaderBinding {
+    pub name: String,
+    pub credential_ref: String,
+    pub value_format: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +55,7 @@ pub struct McpConfigLoadReport {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawMcpServerConfig {
     server_id: String,
     display_name: Option<String>,
@@ -60,8 +68,7 @@ struct RawMcpServerConfig {
     args: Option<Vec<String>>,
     working_dir: Option<String>,
     env_keys: Option<Vec<String>>,
-    credential_ref: Option<String>,
-    header_ref_names: Option<Vec<String>>,
+    header_bindings: Option<Vec<RawMcpHeaderBinding>>,
     timeout_secs: Option<u64>,
     connect_timeout_secs: Option<u64>,
     request_timeout_secs: Option<u64>,
@@ -71,6 +78,14 @@ struct RawMcpServerConfig {
     allowed_tool_name_prefixes: Option<Vec<String>>,
     allowed_resource_uri_prefixes: Option<Vec<String>>,
     read_only: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMcpHeaderBinding {
+    name: String,
+    credential_ref: String,
+    value_format: String,
 }
 
 pub fn load_mcp_server_configs_from_dir(path: &Path) -> Result<McpConfigLoadReport> {
@@ -186,13 +201,7 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
                 raw.endpoint_url.as_deref(),
                 raw.allow_localhost.unwrap_or(false),
             )?);
-            if raw.credential_ref.as_deref().is_some_and(looks_secret_like)
-                || raw
-                    .header_ref_names
-                    .iter()
-                    .flatten()
-                    .any(|value| looks_secret_like(value))
-                || raw
+            if raw
                     .env_keys
                     .iter()
                     .flatten()
@@ -202,6 +211,7 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
             }
         }
     }
+    let header_bindings = validate_header_bindings(raw.header_bindings.unwrap_or_default())?;
 
     Ok(McpServerConfig {
         server_id: raw.server_id,
@@ -215,8 +225,7 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         args: raw.args.unwrap_or_default(),
         working_dir: raw.working_dir,
         env_keys: raw.env_keys.unwrap_or_default(),
-        credential_ref: raw.credential_ref,
-        header_ref_names: raw.header_ref_names.unwrap_or_default(),
+        header_bindings,
         timeout_secs,
         connect_timeout_secs,
         request_timeout_secs,
@@ -227,6 +236,46 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         allowed_resource_uri_prefixes: raw.allowed_resource_uri_prefixes.unwrap_or_default(),
         read_only: raw.read_only.unwrap_or(false),
     })
+}
+
+fn validate_header_bindings(raw_bindings: Vec<RawMcpHeaderBinding>) -> Result<Vec<McpHeaderBinding>> {
+    let mut names = BTreeSet::new();
+    raw_bindings
+        .into_iter()
+        .map(|binding| {
+            let name = binding.name.trim();
+            let canonical_name = if name.eq_ignore_ascii_case("authorization") {
+                "Authorization"
+            } else if name.eq_ignore_ascii_case("x-api-key") {
+                "X-API-Key"
+            } else {
+                return Err(anyhow!("mcp header binding name is unsupported"));
+            };
+            let normalized_name = canonical_name.to_ascii_lowercase();
+            if !names.insert(normalized_name) {
+                return Err(anyhow!("mcp header binding names must be unique"));
+            }
+
+            let credential_ref = binding.credential_ref.trim();
+            if credential_ref.is_empty() || looks_secret_like(credential_ref) {
+                return Err(anyhow!("mcp credential refs must be names only"));
+            }
+            zen_agent_domain::CredentialReference::new(credential_ref.to_owned())?;
+
+            let value_format = binding.value_format.trim();
+            if value_format != "bearer" && value_format != "raw" {
+                return Err(anyhow!("mcp header binding value_format is unsupported"));
+            }
+            if value_format == "bearer" && canonical_name != "Authorization" {
+                return Err(anyhow!("mcp bearer header binding requires Authorization"));
+            }
+            Ok(McpHeaderBinding {
+                name: canonical_name.to_owned(),
+                credential_ref: credential_ref.to_owned(),
+                value_format: value_format.to_owned(),
+            })
+        })
+        .collect()
 }
 
 fn classify_config_error(message: &str) -> &'static str {

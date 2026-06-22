@@ -135,7 +135,7 @@ read_only = false
 }
 
 #[test]
-fn mcp_config_loader_accepts_https_server_with_names_only_refs() -> Result<()> {
+fn mcp_config_loader_accepts_https_server_with_explicit_header_bindings() -> Result<()> {
     let dir = tempdir()?;
     let mcp_dir = dir.path().join(".zen-agent").join("mcp");
     fs::create_dir_all(&mcp_dir)?;
@@ -147,8 +147,6 @@ display_name = "Docs HTTP"
 enabled = true
 transport = "http"
 endpoint_url = "https://mcp.example.test/rpc"
-credential_ref = "credential.mcp.docs"
-header_ref_names = ["Authorization"]
 timeout_secs = 8
 connect_timeout_secs = 3
 request_timeout_secs = 8
@@ -157,6 +155,10 @@ startup_policy = "manual"
 allowed_tool_name_prefixes = ["search_"]
 allowed_resource_uri_prefixes = ["https://mcp.example.test/resources/"]
 read_only = true
+[[header_bindings]]
+name = "Authorization"
+credential_ref = "credential.mcp.docs"
+value_format = "bearer"
 "#,
     )?;
 
@@ -171,11 +173,10 @@ read_only = true
         config.endpoint_url.as_deref(),
         Some("https://mcp.example.test/rpc")
     );
-    assert_eq!(
-        config.credential_ref.as_deref(),
-        Some("credential.mcp.docs")
-    );
-    assert_eq!(config.header_ref_names, vec!["Authorization".to_owned()]);
+    assert_eq!(config.header_bindings.len(), 1);
+    assert_eq!(config.header_bindings[0].name, "Authorization");
+    assert_eq!(config.header_bindings[0].credential_ref, "credential.mcp.docs");
+    assert_eq!(config.header_bindings[0].value_format, "bearer");
     assert!(!format!("{config:?}").contains("sk-live-secret"));
     Ok(())
 }
@@ -193,8 +194,6 @@ display_name = "Docs SSE"
 enabled = true
 transport = "sse"
 endpoint_url = "https://mcp.example.test/events"
-credential_ref = "credential.mcp.docs"
-header_ref_names = ["Authorization"]
 timeout_secs = 8
 connect_timeout_secs = 3
 request_timeout_secs = 8
@@ -203,6 +202,10 @@ startup_policy = "manual"
 allowed_tool_name_prefixes = ["search_"]
 allowed_resource_uri_prefixes = ["https://mcp.example.test/resources/"]
 read_only = true
+[[header_bindings]]
+name = "X-API-Key"
+credential_ref = "credential.mcp.docs"
+value_format = "raw"
 "#,
     )?;
 
@@ -293,10 +296,13 @@ server_id = "secret_ref"
 enabled = true
 transport = "http"
 endpoint_url = "https://mcp.example.test/rpc"
-credential_ref = "sk-live-secret"
 timeout_secs = 8
 startup_policy = "manual"
 read_only = true
+[[header_bindings]]
+name = "Authorization"
+credential_ref = "sk-live-secret"
+value_format = "bearer"
 "#,
     )?;
 
@@ -312,6 +318,33 @@ read_only = true
         report.errors[1].reason_code,
         "mcp.transport.credential_ref_missing"
     );
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_rejects_legacy_or_unsafe_header_bindings() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    for (file_name, binding) in [
+        ("legacy.toml", "credential_ref = \"credential.mcp.docs\"\nheader_ref_names = [\"Authorization\"]"),
+        ("duplicate.toml", "[[header_bindings]]\nname = \"Authorization\"\ncredential_ref = \"credential.mcp.docs\"\nvalue_format = \"bearer\"\n[[header_bindings]]\nname = \"authorization\"\ncredential_ref = \"credential.mcp.other\"\nvalue_format = \"bearer\""),
+        ("hop.toml", "[[header_bindings]]\nname = \"Connection\"\ncredential_ref = \"credential.mcp.docs\"\nvalue_format = \"raw\""),
+        ("format.toml", "[[header_bindings]]\nname = \"X-API-Key\"\ncredential_ref = \"credential.mcp.docs\"\nvalue_format = \"bearer\""),
+    ] {
+        fs::write(
+            mcp_dir.join(file_name),
+            format!(
+                "server_id = \"{}\"\ntransport = \"http\"\nendpoint_url = \"https://mcp.example.test/rpc\"\nread_only = true\n{binding}\n",
+                file_name.trim_end_matches(".toml")
+            ),
+        )?;
+    }
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert!(report.configs.is_empty());
+    assert_eq!(report.errors.len(), 4);
     Ok(())
 }
 
