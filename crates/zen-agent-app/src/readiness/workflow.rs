@@ -447,6 +447,10 @@ pub struct McpServerStaticReadinessInput {
     pub allow_local_process: bool,
     pub allow_network_egress: bool,
     pub next_action: Option<String>,
+    pub authorization_state: Option<String>,
+    pub authorization_reason_code: Option<String>,
+    pub authorization_expiry: Option<String>,
+    pub authorization_redaction_marker: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -565,6 +569,10 @@ pub fn build_mcp_server_static_readiness_input(
             .reason_code
             .as_ref()
             .map(|_| format!("Review MCP trust policy for {}.", config.server_id)),
+        authorization_state: None,
+        authorization_reason_code: None,
+        authorization_expiry: None,
+        authorization_redaction_marker: None,
     }
 }
 
@@ -659,6 +667,10 @@ pub fn build_invalid_mcp_server_static_readiness_input(
             "Fix invalid MCP config {}: {}",
             error.file_name, error.message
         )),
+        authorization_state: None,
+        authorization_reason_code: None,
+        authorization_expiry: None,
+        authorization_redaction_marker: None,
     }
 }
 
@@ -2265,6 +2277,10 @@ pub fn build_mcp_static_readiness_check(input: McpStaticReadinessInput) -> Readi
                 "allow_local_process": server.allow_local_process,
                 "allow_network_egress": server.allow_network_egress,
                 "next_action": server.next_action,
+                "authorization_state": server.authorization_state,
+                "authorization_reason_code": server.authorization_reason_code,
+                "authorization_expiry": server.authorization_expiry,
+                "authorization_redaction_marker": server.authorization_redaction_marker,
             })).collect::<Vec<_>>(),
             "mcp_conflict_owners": input.conflict_owners,
             "mcp_trust_sources": input.trust_sources.iter().map(|source| serde_json::json!({

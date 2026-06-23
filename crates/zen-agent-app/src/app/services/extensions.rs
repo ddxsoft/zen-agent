@@ -16,13 +16,14 @@ use zen_agent_domain::{
     ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleReasonCode,
     ExecutableSourceLifecycleSnapshot, ExternalSourceId, ExternalSourceKind, InstallReviewDecision,
     LocalExecutableSourceSnapshot, ManagedRuntimeKind, McpAuthorizationLifecycleSnapshot,
-    McpCatalogSnapshot, McpConnectionState, McpOperatorReasonCode, McpOperatorServerRuntimeState,
-    McpReadinessReasonCode, McpServerCheckEvidence, McpServerEnabledOverride, McpServerId,
-    McpServerOperatorSnapshot, RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence,
-    RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot,
-    RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal, RuntimeResolutionEvidence,
-    RuntimeResolutionState, SkillAuthoringDiagnostics, SkillPackageRuntimeState,
-    SkillPackageStateRecord, SourceTransport, ToolSpec, WorkspaceId,
+    McpCatalogSnapshot, McpConnectionState, McpOperatorOAuthRegistrationSummary,
+    McpOperatorReasonCode, McpOperatorServerRuntimeState, McpReadinessReasonCode,
+    McpServerCheckEvidence, McpServerEnabledOverride, McpServerId, McpServerOperatorSnapshot,
+    RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence, RuntimeBootstrapEvidence,
+    RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode,
+    RuntimeCachePruneProposal, RuntimeResolutionEvidence, RuntimeResolutionState,
+    SkillAuthoringDiagnostics, SkillPackageRuntimeState, SkillPackageStateRecord, SourceTransport,
+    ToolSpec, WorkspaceId,
 };
 use zen_agent_ports::{
     ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExtensionCatalogPort,
@@ -848,6 +849,63 @@ impl ExtensionService {
         )))
     }
 
+    async fn mcp_authorization_lifecycle_for_loaded_config(
+        &self,
+        config: &zen_agent_adapters::McpServerConfig,
+    ) -> Result<Option<McpAuthorizationLifecycleSnapshot>> {
+        let oauth_registration =
+            config
+                .oauth_registration
+                .as_ref()
+                .map(|oauth| McpOperatorOAuthRegistrationSummary {
+                    issuer: oauth.issuer.clone(),
+                    client_id: oauth.client_id.clone(),
+                    scopes: oauth.scopes.clone(),
+                    audience: oauth.audience.clone(),
+                    resource: oauth.resource.clone(),
+                    grant_policy: oauth.grant_policy.clone(),
+                });
+        let operator_config = McpOperatorConfigInput {
+            server_id: config.server_id.clone(),
+            display_name: config.display_name.clone(),
+            enabled: config.enabled,
+            transport: config.transport.clone(),
+            command: config.command.clone(),
+            runtime_kind: config.runtime_kind.clone(),
+            script_entrypoint: config.script_entrypoint.clone(),
+            runtime_resolution: None,
+            endpoint_url: config.endpoint_url.clone(),
+            args: config.args.clone(),
+            working_dir: config.working_dir.clone(),
+            env_keys: config.env_keys.clone(),
+            credential_ref: None,
+            header_ref_names: config
+                .header_bindings
+                .iter()
+                .map(|binding| binding.name.clone())
+                .collect(),
+            credential_env_keys: config
+                .credential_definitions
+                .iter()
+                .map(|definition| definition.env_key.clone())
+                .collect(),
+            timeout_secs: config.timeout_secs,
+            connect_timeout_secs: config.connect_timeout_secs,
+            request_timeout_secs: config.request_timeout_secs,
+            max_response_bytes: config.max_response_bytes,
+            allow_localhost: config.allow_localhost,
+            startup_policy: config.startup_policy.clone(),
+            allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
+            allowed_tool_names: config.allowed_tool_names.clone(),
+            allowed_resource_uri_prefixes: config.allowed_resource_uri_prefixes.clone(),
+            read_only: config.read_only,
+            trust_state: None,
+            oauth_registration,
+        };
+        self.mcp_authorization_lifecycle_for_config(&operator_config)
+            .await
+    }
+
     pub(crate) async fn record_mcp_authorization_blocked_check(
         &self,
         server_id: &str,
@@ -1612,7 +1670,7 @@ impl ExtensionService {
                     let trust_source = self
                         .mcp_trust_readiness_source(source_id, requested_transport)
                         .await?;
-                    servers.push(build_mcp_server_static_readiness_input(
+                    let mut server = build_mcp_server_static_readiness_input(
                         McpServerStaticReadinessConfigInput {
                             server_id: config.server_id.clone(),
                             display_name: config.display_name.clone(),
@@ -1632,7 +1690,20 @@ impl ExtensionService {
                                 .clone(),
                         },
                         &trust_source,
-                    ));
+                    );
+                    if let Some(authorization) = self
+                        .mcp_authorization_lifecycle_for_loaded_config(config)
+                        .await?
+                    {
+                        server.authorization_state = Some(authorization.state.as_str().to_owned());
+                        server.authorization_reason_code = authorization.reason_code;
+                        server.authorization_expiry =
+                            Some(authorization.expiry.as_str().to_owned());
+                        server.authorization_redaction_marker =
+                            Some(authorization.redaction_marker);
+                        server.next_action = authorization.next_action;
+                    }
+                    servers.push(server);
                     trust_sources.push(trust_source);
                 }
                 for error in &report.errors {
@@ -1644,6 +1715,23 @@ impl ExtensionService {
                         },
                     ));
                 }
+                let mut next_actions: Vec<String> = report
+                    .errors
+                    .iter()
+                    .map(|error| {
+                        format!(
+                            "Fix invalid MCP config {}: {}",
+                            error.file_name, error.message
+                        )
+                    })
+                    .collect();
+                next_actions.extend(
+                    servers
+                        .iter()
+                        .filter_map(|server| server.next_action.clone()),
+                );
+                next_actions.sort();
+                next_actions.dedup();
                 Ok(McpStaticReadinessInput {
                     config_count: report.configs.len() + report.errors.len(),
                     enabled_count: report
@@ -1657,16 +1745,7 @@ impl ExtensionService {
                         .iter()
                         .map(|server| format!("{}:{}", server.server_id, server.state))
                         .collect(),
-                    next_actions: report
-                        .errors
-                        .iter()
-                        .map(|error| {
-                            format!(
-                                "Fix invalid MCP config {}: {}",
-                                error.file_name, error.message
-                            )
-                        })
-                        .collect(),
+                    next_actions,
                     trust_sources,
                     servers,
                     conflict_owners: Vec::new(),

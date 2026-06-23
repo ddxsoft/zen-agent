@@ -740,6 +740,77 @@ async fn authorization_state_projects_into_operator_snapshots_without_refresh() 
 }
 
 #[tokio::test]
+async fn authorization_state_projects_into_readiness_without_refresh() -> Result<()> {
+    let workspace = unique_workspace("mcp-oauth-readiness-projection")?;
+    write_oauth_http_mcp_config(&workspace)?;
+    let mcp_client = CountingMcpClient::ready("docs_http");
+    let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let device_store = Arc::new(FakePublicOAuthStore::default());
+    let service = build_oauth_operator_app_with_workspace(
+        workspace,
+        mcp_client,
+        workflow.clone(),
+        auth_store,
+        token_store,
+        device_store.clone(),
+    )
+    .await?;
+
+    service
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    let job_id = device_store.latest_job_id().expect("device job");
+    service
+        .mcp_authorization()
+        .poll_mcp_authorization_for_operator(job_id)
+        .await?;
+    service
+        .mcp_authorization()
+        .revoke_mcp_authorization_for_operator("docs_http")
+        .await?;
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+    let mcp = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "mcp.static_config")
+        .expect("mcp readiness");
+    let evidence: serde_json::Value = serde_json::from_str(&mcp.evidence_json)?;
+    let server = evidence["mcp_servers"]
+        .as_array()
+        .and_then(|servers| {
+            servers
+                .iter()
+                .find(|server| server["server_id"] == "docs_http")
+        })
+        .expect("docs_http readiness server");
+
+    assert_eq!(server["authorization_state"], "revoked");
+    assert_eq!(
+        server["authorization_reason_code"],
+        "mcp.authorization.revoked"
+    );
+    assert_eq!(server["authorization_expiry"], "no_expiry");
+    assert_eq!(server["authorization_redaction_marker"], "REDACTED");
+    assert_eq!(server["next_action"], "mcp authorize docs_http");
+    assert_eq!(
+        evidence["mcp_next_actions"]
+            .as_array()
+            .expect("mcp next actions")
+            .first()
+            .and_then(|value| value.as_str()),
+        Some("mcp authorize docs_http")
+    );
+    assert_eq!(workflow.refresh_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_declared_stdio_setup_needed_records_runtime_evidence_without_startup() -> Result<()>
 {
     let mcp_client = CountingMcpClient::ready("runtime_docs");
@@ -1032,6 +1103,25 @@ async fn build_oauth_operator_app(
     token_store: Arc<FakeTokenStore>,
     device_store: Arc<FakePublicOAuthStore>,
 ) -> Result<zen_agent_app::ZenAgentApp> {
+    build_oauth_operator_app_with_workspace(
+        unique_workspace("mcp-oauth-preflight")?,
+        mcp_client,
+        workflow,
+        auth_store,
+        token_store,
+        device_store,
+    )
+    .await
+}
+
+async fn build_oauth_operator_app_with_workspace(
+    workspace_root: std::path::PathBuf,
+    mcp_client: Arc<CountingMcpClient>,
+    workflow: Arc<RecordingOAuthWorkflow>,
+    auth_store: Arc<FakeAuthorizationStore>,
+    token_store: Arc<FakeTokenStore>,
+    device_store: Arc<FakePublicOAuthStore>,
+) -> Result<zen_agent_app::ZenAgentApp> {
     let database_url = format!(
         "sqlite://{}",
         unique_workspace("mcp-oauth-preflight-db")?
@@ -1048,7 +1138,7 @@ async fn build_oauth_operator_app(
 
     Ok(RuntimeBuilder::sqlite_defaults()
         .with_database_url(database_url)
-        .with_workspace_root(unique_workspace("mcp-oauth-preflight")?)
+        .with_workspace_root(workspace_root)
         .with_mcp_client(mcp_client)
         .with_mcp_operator_store(sqlite_store.clone())
         .with_external_source_trust_policy_store(sqlite_store)
@@ -1062,6 +1152,38 @@ async fn build_oauth_operator_app(
         .with_mcp_oauth_token_store(token_store)
         .build()
         .await?)
+}
+
+fn write_oauth_http_mcp_config(workspace: &std::path::Path) -> Result<()> {
+    let mcp_dir = workspace.join(".zen-agent").join("mcp");
+    std::fs::create_dir_all(&mcp_dir)?;
+    std::fs::write(
+        mcp_dir.join("docs-http.toml"),
+        r#"
+server_id = "docs_http"
+display_name = "Docs HTTP"
+enabled = true
+transport = "http"
+endpoint_url = "https://mcp.example.test/rpc"
+timeout_secs = 8
+connect_timeout_secs = 3
+request_timeout_secs = 8
+max_response_bytes = 65536
+startup_policy = "manual"
+allowed_tool_name_prefixes = ["search_"]
+allowed_tool_names = ["search_docs_0"]
+allowed_resource_uri_prefixes = ["https://mcp.example.test/resources/"]
+read_only = true
+
+[oauth]
+issuer = "https://issuer.example"
+client_id = "zen-agent-cli"
+scopes = ["mcp.read"]
+audience = "https://mcp.example"
+grant_policy = "device_authorization"
+"#,
+    )?;
+    Ok(())
 }
 
 #[derive(Debug)]
