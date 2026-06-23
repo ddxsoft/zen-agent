@@ -1,0 +1,112 @@
+use sha2::{Digest, Sha256};
+use time::{Duration, OffsetDateTime};
+use zen_agent_domain::{
+    McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthTokenBinding,
+    McpOAuthTokenBindingInput, McpOAuthTokenMaterial, McpServerId, WorkspaceId,
+};
+
+fn sha256(value: &str) -> String {
+    format!("{:x}", Sha256::digest(value.as_bytes()))
+}
+
+fn binding_input() -> anyhow::Result<McpOAuthTokenBindingInput> {
+    Ok(McpOAuthTokenBindingInput {
+        workspace_id: WorkspaceId("default".to_owned()),
+        server_id: McpServerId::new("docs")?,
+        issuer: "https://issuer.example".to_owned(),
+        client_id: "zen-agent-cli".to_owned(),
+        scopes: vec!["mcp.read".to_owned()],
+        audience: Some("https://mcp.example".to_owned()),
+        config_digest: sha256("config"),
+        metadata_digest: sha256("metadata"),
+    })
+}
+
+#[test]
+fn oauth_token_binding_validates_and_matches_exact_authorization_context() -> anyhow::Result<()> {
+    let binding = McpOAuthTokenBinding::new(binding_input()?)?;
+
+    assert!(binding.matches(&binding));
+
+    let mut changed = binding_input()?;
+    changed.config_digest = sha256("changed-config");
+    let changed = McpOAuthTokenBinding::new(changed)?;
+    assert!(!binding.matches(&changed));
+
+    Ok(())
+}
+
+#[test]
+fn oauth_token_binding_rejects_invalid_boundary_values() -> anyhow::Result<()> {
+    let mut non_https = binding_input()?;
+    non_https.issuer = "http://issuer.example".to_owned();
+    assert!(McpOAuthTokenBinding::new(non_https).is_err());
+
+    let mut empty_client = binding_input()?;
+    empty_client.client_id.clear();
+    assert!(McpOAuthTokenBinding::new(empty_client).is_err());
+
+    let mut oversized_client = binding_input()?;
+    oversized_client.client_id = "x".repeat(257);
+    assert!(McpOAuthTokenBinding::new(oversized_client).is_err());
+
+    let mut duplicate_scope = binding_input()?;
+    duplicate_scope.scopes = vec!["mcp.read".to_owned(), "mcp.read".to_owned()];
+    assert!(McpOAuthTokenBinding::new(duplicate_scope).is_err());
+
+    let mut empty_scope = binding_input()?;
+    empty_scope.scopes = vec!["mcp.read".to_owned(), " ".to_owned()];
+    assert!(McpOAuthTokenBinding::new(empty_scope).is_err());
+
+    let mut bad_digest = binding_input()?;
+    bad_digest.config_digest = "sha256:not-a-hex-digest".to_owned();
+    assert!(McpOAuthTokenBinding::new(bad_digest).is_err());
+
+    Ok(())
+}
+
+#[test]
+fn oauth_authorization_record_rejects_expiry_before_creation() -> anyhow::Result<()> {
+    let created_at = OffsetDateTime::now_utc();
+    let binding = McpOAuthTokenBinding::new(binding_input()?)?;
+
+    let record = McpOAuthAuthorizationRecord::new(
+        binding,
+        McpAuthorizationState::Authorized,
+        created_at,
+        Some(created_at - Duration::seconds(1)),
+        None,
+    );
+
+    assert!(record.is_err());
+    Ok(())
+}
+
+#[test]
+fn oauth_public_records_and_token_material_do_not_leak_secret_sentinels() -> anyhow::Result<()> {
+    let created_at = OffsetDateTime::now_utc();
+    let binding = McpOAuthTokenBinding::new(binding_input()?)?;
+    let record = McpOAuthAuthorizationRecord::new(
+        binding,
+        McpAuthorizationState::Authorized,
+        created_at,
+        Some(created_at + Duration::hours(1)),
+        Some("mcp.authorization.authorized".to_owned()),
+    )?;
+
+    let debug_text = format!("{record:?}");
+    let serde_text = serde_json::to_string(&record)?;
+
+    assert!(!debug_text.contains("ACCESS_TOKEN_SENTINEL"));
+    assert!(!serde_text.contains("ACCESS_TOKEN_SENTINEL"));
+
+    let material = McpOAuthTokenMaterial::new(
+        "ACCESS_TOKEN_SENTINEL".to_owned(),
+        Some("REFRESH_TOKEN_SENTINEL".to_owned()),
+        Some(created_at + Duration::hours(1)),
+    )?;
+    assert_eq!(material.access_token(), "ACCESS_TOKEN_SENTINEL");
+    assert_eq!(material.refresh_token(), Some("REFRESH_TOKEN_SENTINEL"));
+
+    Ok(())
+}

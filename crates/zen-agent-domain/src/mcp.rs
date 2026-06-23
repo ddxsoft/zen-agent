@@ -1,5 +1,8 @@
-use anyhow::{anyhow, Result};
+use std::collections::BTreeSet;
+
+use anyhow::{anyhow, ensure, Result};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::RuntimeResolutionEvidence;
 
@@ -50,6 +53,196 @@ impl McpServerId {
         }
         Ok(format!("mcp://{}/{}", self.0, raw_uri))
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthTokenBindingInput {
+    pub workspace_id: crate::WorkspaceId,
+    pub server_id: McpServerId,
+    pub issuer: String,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub audience: Option<String>,
+    pub config_digest: String,
+    pub metadata_digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpOAuthTokenBinding {
+    pub workspace_id: crate::WorkspaceId,
+    pub server_id: McpServerId,
+    pub issuer: String,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub audience: Option<String>,
+    pub config_digest: String,
+    pub metadata_digest: String,
+}
+
+impl McpOAuthTokenBinding {
+    pub fn new(input: McpOAuthTokenBindingInput) -> Result<Self> {
+        let issuer = input.issuer.trim().to_owned();
+        ensure!(
+            issuer.starts_with("https://") && issuer.len() <= 2048,
+            "mcp oauth issuer must be an https URL"
+        );
+
+        let client_id = input.client_id.trim().to_owned();
+        ensure!(
+            !client_id.is_empty() && client_id.len() <= 256,
+            "mcp oauth client_id must be 1-256 characters"
+        );
+
+        ensure!(!input.scopes.is_empty(), "mcp oauth scopes must not be empty");
+        let mut seen = BTreeSet::new();
+        let mut scopes = Vec::with_capacity(input.scopes.len());
+        for scope in input.scopes {
+            let scope = scope.trim().to_owned();
+            ensure!(!scope.is_empty(), "mcp oauth scopes must not contain empty values");
+            ensure!(
+                scope.len() <= 256 && !scope.chars().any(char::is_whitespace),
+                "mcp oauth scopes must be non-whitespace tokens up to 256 characters"
+            );
+            ensure!(
+                seen.insert(scope.clone()),
+                "mcp oauth scopes must not contain duplicates"
+            );
+            scopes.push(scope);
+        }
+        scopes.sort();
+
+        ensure_sha256_digest("config_digest", &input.config_digest)?;
+        ensure_sha256_digest("metadata_digest", &input.metadata_digest)?;
+
+        Ok(Self {
+            workspace_id: input.workspace_id,
+            server_id: input.server_id,
+            issuer,
+            client_id,
+            scopes,
+            audience: input.audience.map(|value| value.trim().to_owned()),
+            config_digest: input.config_digest,
+            metadata_digest: input.metadata_digest,
+        })
+    }
+
+    pub fn matches(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpAuthorizationState {
+    AuthorizationRequired,
+    Authorized,
+    RefreshRequired,
+    Revoked,
+    Failed,
+}
+
+impl McpAuthorizationState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AuthorizationRequired => "authorization_required",
+            Self::Authorized => "authorized",
+            Self::RefreshRequired => "refresh_required",
+            Self::Revoked => "revoked",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpOAuthAuthorizationRecord {
+    pub binding: McpOAuthTokenBinding,
+    pub state: McpAuthorizationState,
+    pub created_at: OffsetDateTime,
+    pub expires_at: Option<OffsetDateTime>,
+    pub reason_code: Option<String>,
+    pub updated_at: OffsetDateTime,
+}
+
+impl McpOAuthAuthorizationRecord {
+    pub fn new(
+        binding: McpOAuthTokenBinding,
+        state: McpAuthorizationState,
+        created_at: OffsetDateTime,
+        expires_at: Option<OffsetDateTime>,
+        reason_code: Option<String>,
+    ) -> Result<Self> {
+        if let Some(expires_at) = expires_at {
+            ensure!(
+                expires_at >= created_at,
+                "mcp oauth authorization expiry must not be before creation"
+            );
+        }
+
+        Ok(Self {
+            binding,
+            state,
+            created_at,
+            expires_at,
+            reason_code,
+            updated_at: created_at,
+        })
+    }
+
+    pub fn with_state(
+        mut self,
+        state: McpAuthorizationState,
+        reason_code: Option<String>,
+        updated_at: OffsetDateTime,
+    ) -> Self {
+        self.state = state;
+        self.reason_code = reason_code;
+        self.updated_at = updated_at;
+        self
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct McpOAuthTokenMaterial {
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_at: Option<OffsetDateTime>,
+}
+
+impl McpOAuthTokenMaterial {
+    pub fn new(
+        access_token: String,
+        refresh_token: Option<String>,
+        expires_at: Option<OffsetDateTime>,
+    ) -> Result<Self> {
+        ensure!(
+            !access_token.trim().is_empty(),
+            "mcp oauth access token must not be empty"
+        );
+        Ok(Self {
+            access_token,
+            refresh_token,
+            expires_at,
+        })
+    }
+
+    pub fn access_token(&self) -> &str {
+        &self.access_token
+    }
+
+    pub fn refresh_token(&self) -> Option<&str> {
+        self.refresh_token.as_deref()
+    }
+
+    pub fn expires_at(&self) -> Option<OffsetDateTime> {
+        self.expires_at
+    }
+}
+
+fn ensure_sha256_digest(label: &str, value: &str) -> Result<()> {
+    ensure!(
+        value.len() == 64 && value.chars().all(|ch| ch.is_ascii_hexdigit()),
+        "mcp oauth {label} must be a 64-character SHA-256 hex digest"
+    );
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

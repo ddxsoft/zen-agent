@@ -138,6 +138,8 @@ pub use managed_runtime::{
     RuntimeSourcePolicyState, RuntimeVersionRequirement,
 };
 pub use mcp::{
+    McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthTokenBinding,
+    McpOAuthTokenBindingInput, McpOAuthTokenMaterial,
     McpCatalogSanitizedResourceDescriptor, McpCatalogSanitizedToolDescriptor, McpCatalogSnapshot,
     McpCatalogSnapshotQuery, McpConnectionState, McpOperatorAction, McpOperatorReasonCode,
     McpOperatorServerRuntimeState, McpReadOnlyMode, McpReadinessReasonCode, McpServerCheckEvidence,
