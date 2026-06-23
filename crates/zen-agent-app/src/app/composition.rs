@@ -3133,6 +3133,14 @@ impl RuntimeArchitecture {
         &self,
         input: crate::app::core_types::ExecuteToolCallInput,
     ) -> anyhow::Result<crate::app::core_types::ToolCallExecutionOutcome> {
+        if let Some(failure) = self
+            .refresh_mcp_authorization_before_tool_request(&input.tool_call.tool_name)
+            .await?
+        {
+            return Ok(crate::app::core_types::ToolCallExecutionOutcome::Failed(
+                failure,
+            ));
+        }
         crate::app::contracts::ToolRuntime::execute(&*self.services.tool, input).await
     }
 
@@ -3151,7 +3159,35 @@ impl RuntimeArchitecture {
         &self,
         input: crate::app::core_types::ApprovedToolContinuationInput,
     ) -> anyhow::Result<crate::app::core_types::RegisteredToolExecutionResult> {
+        if let Some(failure) = self
+            .refresh_mcp_authorization_before_tool_request(&input.tool_name)
+            .await?
+        {
+            return Ok(crate::app::core_types::RegisteredToolExecutionResult::Failed(failure));
+        }
         crate::app::contracts::ToolRuntime::execute_approved(&*self.services.tool, input).await
+    }
+
+    async fn refresh_mcp_authorization_before_tool_request(
+        &self,
+        tool_name: &str,
+    ) -> anyhow::Result<Option<crate::app::core_types::ToolCallFailureOutcome>> {
+        let Some(server_id) = mcp_server_id_from_normalized_tool_name(tool_name) else {
+            return Ok(None);
+        };
+        let Some(refresh) = self
+            .refresh_mcp_authorization_before_guarded_request(server_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if refresh.state == McpAuthorizationState::Authorized {
+            return Ok(None);
+        }
+        Ok(Some(crate::app::core_types::ToolCallFailureOutcome::new(
+            refresh.reason_code,
+            Vec::new(),
+        )))
     }
 
     pub(crate) async fn execute_tool_call(
@@ -4391,6 +4427,15 @@ fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
     } else {
         MemoryFailureCategory::Unknown
     }
+}
+
+fn mcp_server_id_from_normalized_tool_name(tool_name: &str) -> Option<&str> {
+    let rest = tool_name.strip_prefix("mcp.")?;
+    let (server_id, raw_tool_name) = rest.split_once('.')?;
+    if server_id.is_empty() || raw_tool_name.is_empty() {
+        return None;
+    }
+    Some(server_id)
 }
 
 fn compression_layer_from_str(value: &str) -> Option<CompressionLayer> {

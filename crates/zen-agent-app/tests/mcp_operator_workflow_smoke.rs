@@ -621,6 +621,60 @@ async fn authorization_refresh_before_resource_read_runs_once_before_mcp_read() 
 }
 
 #[tokio::test]
+async fn authorization_refresh_before_tool_invoke_runs_once_before_mcp_call() -> Result<()> {
+    let mcp_client = CountingMcpClient::ready("docs_http");
+    let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let device_store = Arc::new(FakePublicOAuthStore::default());
+    let service = build_oauth_operator_app(
+        mcp_client.clone(),
+        workflow.clone(),
+        auth_store.clone(),
+        token_store,
+        device_store.clone(),
+    )
+    .await?;
+
+    service
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    let job_id = device_store.latest_job_id().expect("device job");
+    service
+        .mcp_authorization()
+        .poll_mcp_authorization_for_operator(job_id)
+        .await?;
+    service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await?;
+    assert_eq!(workflow.refresh_count(), 0);
+
+    auth_store.mark_latest_for_test(
+        McpAuthorizationState::RefreshRequired,
+        Some("mcp.authorization.refresh_required".to_owned()),
+    );
+    let session = service.session().start_session().await?;
+    let reply = service
+        .session()
+        .submit_prompt(
+            session.session_id.clone(),
+            "tool:mcp.docs_http.search_docs_0 {\"query\":\"hello\"}".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(workflow.refresh_count(), 1);
+    assert_eq!(mcp_client.invoke_count(), 1);
+    assert_eq!(
+        auth_store.latest_state(),
+        Some(McpAuthorizationState::Authorized)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_declared_stdio_setup_needed_records_runtime_evidence_without_startup() -> Result<()>
 {
     let mcp_client = CountingMcpClient::ready("runtime_docs");
@@ -762,6 +816,7 @@ async fn catalog_snapshot_rejects_unsafe_tools_and_keeps_prior_snapshot_on_faile
 struct CountingMcpClient {
     server_id: String,
     initialize_count: Arc<AtomicUsize>,
+    invoke_count: Arc<AtomicUsize>,
     tools: Vec<McpToolDescriptor>,
     resources: Vec<McpResourceDescriptor>,
     initialize_error: Option<String>,
@@ -805,6 +860,7 @@ impl CountingMcpClient {
         Arc::new(Self {
             server_id: server_id.into(),
             initialize_count: Arc::new(AtomicUsize::new(0)),
+            invoke_count: Arc::new(AtomicUsize::new(0)),
             tools,
             resources,
             initialize_error: None,
@@ -815,6 +871,7 @@ impl CountingMcpClient {
         Arc::new(Self {
             server_id: server_id.into(),
             initialize_count: Arc::new(AtomicUsize::new(0)),
+            invoke_count: Arc::new(AtomicUsize::new(0)),
             tools: Vec::new(),
             resources: Vec::new(),
             initialize_error: Some(message.into()),
@@ -823,6 +880,10 @@ impl CountingMcpClient {
 
     fn initialize_count(&self) -> usize {
         self.initialize_count.load(Ordering::SeqCst)
+    }
+
+    fn invoke_count(&self) -> usize {
+        self.invoke_count.load(Ordering::SeqCst)
     }
 }
 
@@ -875,6 +936,7 @@ impl McpClientPort for CountingMcpClient {
     }
 
     async fn invoke_tool(&self, request: McpInvokeToolRequest) -> Result<McpInvokeToolResult> {
+        self.invoke_count.fetch_add(1, Ordering::SeqCst);
         Ok(McpInvokeToolResult {
             output_json: "{}".to_owned(),
             original_bytes: 2,
@@ -1360,7 +1422,7 @@ fn oauth_http_operator_config(server_id: &str, client_id: &str) -> McpOperatorCo
         allow_localhost: false,
         startup_policy: "manual".to_owned(),
         allowed_tool_name_prefixes: vec!["search_".to_owned()],
-        allowed_tool_names: vec![],
+        allowed_tool_names: vec!["search_docs_0".to_owned()],
         allowed_resource_uri_prefixes: vec!["https://mcp.example.test/resources/".to_owned()],
         read_only: true,
         trust_state: None,
