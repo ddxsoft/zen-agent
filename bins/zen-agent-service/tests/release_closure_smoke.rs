@@ -2883,6 +2883,27 @@ fn v0_9_0_boundary_audit_keeps_mcp_read_only_and_deferred_capabilities() {
     assert!(!source.contains("write tool ready"));
 }
 
+#[test]
+fn v0_9_1_release_closure_links_oauth_operator_limits_and_rollback() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.1/2026-06-23-zen-agent-v0.9.1-release-closure.md",
+    );
+    let operator = read_workspace_file("docs/operations/2026-06-23-zen-agent-v0.9.1-operator-guide.md");
+    let limitations = read_workspace_file("docs/operations/2026-06-23-zen-agent-v0.9.1-known-limitations.md");
+    let rollback = read_workspace_file("docs/operations/2026-06-23-zen-agent-v0.9.1-rollback-boundary.md");
+    let source = format!("{closure}\n{operator}\n{limitations}\n{rollback}");
+
+    for command in ["mcp authorize", "mcp authorization-status", "mcp revoke-authorization"] {
+        assert!(operator.contains(command));
+    }
+    for marker in ["REDACTED", "local-first", "additive SQLite", "protected-secret cleanup"] {
+        assert!(source.contains(marker));
+    }
+    for non_goal in ["PKCE", "callback listener", "browser launch", "SSE", "write tools", "background refresh", "live-provider"] {
+        assert!(source.contains(non_goal));
+    }
+}
+
 #[tokio::test]
 async fn v0_8_5_release_validation_covers_memory_quality_loop_operator_surfaces() -> Result<()> {
     let temp = tempfile::tempdir()?;
