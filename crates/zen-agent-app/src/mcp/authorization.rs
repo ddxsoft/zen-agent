@@ -12,7 +12,7 @@ use zen_agent_ports::{
     McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStartRequest,
     McpOAuthDeviceAuthorizationStorePort, McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest,
     McpOAuthMetadataDiscoveryRequest, McpOAuthMetadataRecord,
-    McpOAuthTokenStorePort,
+    McpOAuthRevokeRequest, McpOAuthTokenStorePort,
 };
 
 use crate::{
@@ -45,6 +45,14 @@ pub struct McpAuthorizationPollOperatorResult {
     pub job_id: McpOAuthDeviceAuthorizationJobId,
     pub state: McpOAuthDeviceAuthorizationJobState,
     pub reason_code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpAuthorizationRevokeOperatorResult {
+    pub server_id: String,
+    pub state: McpAuthorizationState,
+    pub reason_code: String,
+    pub redaction_marker: String,
 }
 
 pub struct McpAuthorizationAppService<'a> {
@@ -182,6 +190,62 @@ impl<'a> McpAuthorizationAppService<'a> {
             })
             .await?;
         self.apply_poll_outcome(current, outcome).await
+    }
+
+    pub async fn revoke_mcp_authorization_for_operator(
+        &self,
+        server_id: &str,
+    ) -> Result<McpAuthorizationRevokeOperatorResult> {
+        let config = self.config(server_id)?;
+        self.ensure_authorization_gates(config).await?;
+        let workspace_id = build_bootstrap_workspace();
+        let server = McpServerId::new(config.server_id.clone())?;
+        let metadata_record = self
+            .device_store()?
+            .current_oauth_metadata_for_server(
+                &workspace_id,
+                &server,
+                &config_digest_without_prefix(config),
+            )
+            .await?
+            .ok_or_else(|| anyhow!("mcp.authorization.metadata_invalid"))?;
+        let binding = metadata_record.registration.to_token_binding(
+            workspace_id,
+            server,
+            metadata_record.config_digest.clone(),
+        )?;
+        let refresh_token = self
+            .token_store()?
+            .take_refresh_token_for_authorization(&binding)
+            .await?;
+        let now = OffsetDateTime::now_utc();
+        self.token_store()?.delete_tokens(&binding).await?;
+        self.authorization_store()?
+            .upsert_authorization(McpOAuthAuthorizationRecord::new(
+                binding.clone(),
+                McpAuthorizationState::Revoked,
+                now,
+                None,
+                Some("mcp.authorization.revoked".to_owned()),
+            )?)
+            .await?;
+
+        if let Some(refresh_token) = refresh_token {
+            let _ = self
+                .workflow()?
+                .revoke_authorization(McpOAuthRevokeRequest {
+                    binding,
+                    metadata: metadata_record.metadata,
+                    refresh_token,
+                })
+                .await;
+        }
+        Ok(McpAuthorizationRevokeOperatorResult {
+            server_id: config.server_id.clone(),
+            state: McpAuthorizationState::Revoked,
+            reason_code: "mcp.authorization.revoked".to_owned(),
+            redaction_marker: "REDACTED".to_owned(),
+        })
     }
 
     async fn apply_poll_outcome(

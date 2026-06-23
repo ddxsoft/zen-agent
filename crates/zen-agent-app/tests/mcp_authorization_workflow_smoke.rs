@@ -214,6 +214,39 @@ async fn oauth_operator_list_and_inspect_do_not_call_provider() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn revoke_persists_local_revocation_before_remote_best_effort() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let public_store = Arc::new(FakePublicOAuthStore::default());
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000745",
+            "mcp.docs_http",
+        )?),
+        workflow,
+        public_store,
+        auth_store.clone(),
+        Arc::new(FakeTokenStore::default()),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    app.mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+
+    let revoked = app
+        .mcp_authorization()
+        .revoke_mcp_authorization_for_operator("docs_http")
+        .await?;
+    assert_eq!(revoked.state, McpAuthorizationState::Revoked);
+    assert_eq!(
+        auth_store.latest_state(),
+        Some(McpAuthorizationState::Revoked)
+    );
+    Ok(())
+}
+
 async fn test_app(
     trust_policy: Option<zen_agent_domain::ExternalSourceTrustPolicy>,
     workflow: Arc<FakeOAuthWorkflow>,
@@ -360,6 +393,15 @@ impl McpOAuthDeviceAuthorizationStorePort for FakePublicOAuthStore {
     async fn current_oauth_metadata(
         &self,
         _query: &McpOAuthMetadataQuery,
+    ) -> Result<Option<McpOAuthMetadataRecord>> {
+        Ok(self.metadata.lock().expect("metadata lock").last().cloned())
+    }
+
+    async fn current_oauth_metadata_for_server(
+        &self,
+        _workspace_id: &WorkspaceId,
+        _server_id: &McpServerId,
+        _config_digest: &str,
     ) -> Result<Option<McpOAuthMetadataRecord>> {
         Ok(self.metadata.lock().expect("metadata lock").last().cloned())
     }
