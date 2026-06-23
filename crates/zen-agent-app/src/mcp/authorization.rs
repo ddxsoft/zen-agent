@@ -304,6 +304,24 @@ impl<'a> McpAuthorizationAppService<'a> {
         }
     }
 
+    pub async fn refresh_mcp_authorization_before_request_for_operator(
+        &self,
+        server_id: &str,
+    ) -> Result<Option<McpAuthorizationRefreshOperatorResult>> {
+        let status = self
+            .mcp_authorization_status_for_operator(server_id)
+            .await?;
+        match status.authorization_state {
+            Some(McpAuthorizationState::RefreshRequired) | Some(McpAuthorizationState::Expired) => {
+                self.refresh_mcp_authorization_for_operator(server_id)
+                    .await
+                    .map(Some)
+            }
+            Some(McpAuthorizationState::Authorized) | None => Ok(None),
+            Some(_) => Err(anyhow!(status.reason_code)),
+        }
+    }
+
     async fn apply_poll_outcome(
         &self,
         current: McpOAuthDeviceAuthorizationJob,

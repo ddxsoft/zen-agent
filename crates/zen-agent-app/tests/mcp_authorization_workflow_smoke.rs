@@ -404,6 +404,59 @@ async fn refresh_replaces_protected_tokens_and_keeps_authorization() -> Result<(
     Ok(())
 }
 
+#[tokio::test]
+async fn request_preflight_refreshes_once_when_authorization_requires_refresh() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    workflow.set_refresh_outcome(McpOAuthRefreshOutcome::Refreshed {
+        token_material: McpOAuthTokenMaterial::new(
+            ACCESS_TOKEN_M3_SENTINEL.to_owned(),
+            Some(REFRESH_TOKEN_M3_SENTINEL.to_owned()),
+            None,
+        )?,
+    });
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000750",
+            "mcp.docs_http",
+        )?),
+        workflow.clone(),
+        Arc::new(FakePublicOAuthStore::default()),
+        auth_store.clone(),
+        token_store.clone(),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    let started = app
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    for _ in 0..3 {
+        app.mcp_authorization()
+            .poll_mcp_authorization_for_operator(started.job_id.clone())
+            .await?;
+    }
+    auth_store.mark_latest_for_test(
+        McpAuthorizationState::RefreshRequired,
+        Some("mcp.authorization.refresh_required".to_owned()),
+    );
+
+    let preflight = app
+        .mcp_authorization()
+        .refresh_mcp_authorization_before_request_for_operator("docs_http")
+        .await?;
+
+    assert_eq!(preflight.expect("refreshed").state, McpAuthorizationState::Authorized);
+    assert_eq!(workflow.refresh_count(), 1);
+    assert_eq!(auth_store.latest_state(), Some(McpAuthorizationState::Authorized));
+    assert_eq!(
+        token_store.latest_access_token().expect("access").expose_secret(),
+        ACCESS_TOKEN_M3_SENTINEL
+    );
+    Ok(())
+}
+
 async fn test_app(
     trust_policy: Option<zen_agent_domain::ExternalSourceTrustPolicy>,
     workflow: Arc<FakeOAuthWorkflow>,
@@ -706,6 +759,13 @@ impl FakeAuthorizationStore {
 
     fn rendered(&self) -> String {
         format!("{:?}", self.records.lock().expect("auth lock"))
+    }
+
+    fn mark_latest_for_test(&self, state: McpAuthorizationState, reason_code: Option<String>) {
+        if let Some(record) = self.records.lock().expect("auth lock").last_mut() {
+            record.state = state;
+            record.reason_code = reason_code;
+        }
     }
 }
 
