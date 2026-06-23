@@ -790,6 +790,35 @@ impl ExtensionService {
         })
     }
 
+    pub(crate) async fn record_mcp_authorization_blocked_check(
+        &self,
+        server_id: &str,
+        reason_code: impl Into<String>,
+    ) -> Result<McpServerCheckEvidence> {
+        let config = self
+            .mcp_operator_config(server_id)
+            .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))?;
+        let evidence = self
+            .build_mcp_check_evidence(
+                config,
+                McpOperatorServerRuntimeState::Blocked,
+                reason_code.into(),
+                "MCP OAuth authorization refresh failed before check".to_owned(),
+                "authorization_blocked".to_owned(),
+                config.timeout_secs.saturating_mul(1000),
+                Some("authorization".to_owned()),
+                0,
+                0,
+                0,
+                0,
+            )
+            .await?;
+        self.mcp_operator_store()?
+            .record_mcp_server_check_evidence(evidence.clone())
+            .await?;
+        Ok(evidence)
+    }
+
     async fn build_mcp_check_evidence(
         &self,
         config: &McpOperatorConfigInput,

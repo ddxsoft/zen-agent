@@ -6,17 +6,18 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
     AssistantTurnCompletedPayload, CompressionLayer, ExecutableSourceLifecycleEvidence,
-    ExecutableSourceLifecycleSnapshot, ExperienceRecord, FeishuChannelConfig, FollowUpTask,
-    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
-    LlmCompactionPolicy, McpCatalogSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot,
-    MemoryDepositionPolicy, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
-    MemoryFailureCategory, ModelToolCall, PersonalBudgetLimit, ProviderErrorClassifiedPayload,
-    ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SessionId, SkillContextAttachedPayload, SkillContextBlock,
-    SkillVersionId, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId,
-    TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, WatchTrigger,
+    ExecutableSourceLifecycleSnapshot, ExperienceRecord, ExternalSourceId, ExternalSourceKind,
+    FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot,
+    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
+    PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
+    SkillContextAttachedPayload, SkillContextBlock, SkillVersionId, StewardshipGoal,
+    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
+    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputContextProjectionRecord, WatchTrigger,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -30,11 +31,11 @@ use zen_agent_ports::{
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
     ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
     RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillPackageStateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort,
-    TaskGraphStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
-    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort,
-    ToolSpecQuery,
+    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
+    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
+    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
@@ -143,8 +144,7 @@ pub(crate) struct RuntimeOptions {
     pub mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
     pub mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     pub mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
-    pub mcp_oauth_device_authorization_store:
-        Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
+    pub mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
     pub mcp_oauth_authorization_workflow: Option<Arc<dyn McpOAuthAuthorizationWorkflowPort>>,
     pub executable_source_lifecycle_store: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
     pub external_source_trust_policy_store: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
@@ -2197,9 +2197,73 @@ impl RuntimeArchitecture {
         &self,
         server_id: &str,
     ) -> anyhow::Result<McpServerCheckEvidence> {
+        if let Some(refresh) = self
+            .refresh_mcp_authorization_before_guarded_request(server_id)
+            .await?
+        {
+            if refresh.state != McpAuthorizationState::Authorized {
+                return self
+                    .services
+                    .extensions
+                    .record_mcp_authorization_blocked_check(server_id, refresh.reason_code)
+                    .await;
+            }
+        }
         self.services
             .extensions
             .check_mcp_server_for_operator(server_id)
+            .await
+    }
+
+    async fn refresh_mcp_authorization_before_guarded_request(
+        &self,
+        server_id: &str,
+    ) -> anyhow::Result<Option<crate::mcp::authorization::McpAuthorizationRefreshOperatorResult>>
+    {
+        let Some(config) = self
+            .options
+            .mcp_operator_config_catalog
+            .configs
+            .iter()
+            .find(|config| config.server_id == server_id)
+        else {
+            return Ok(None);
+        };
+        if config.transport != "http" || config.oauth_registration.is_none() {
+            return Ok(None);
+        }
+
+        let workspace_id = crate::build_bootstrap_workspace();
+        if let Some(store) = self.options.mcp_operator_store.as_deref() {
+            if let Some(override_record) = store
+                .get_mcp_server_enabled_override(&workspace_id, server_id)
+                .await?
+            {
+                if !override_record.enabled {
+                    return Ok(None);
+                }
+            }
+        }
+        if !config.enabled {
+            return Ok(None);
+        }
+
+        let Some(trust_store) = self.options.external_source_trust_policy_store.as_deref() else {
+            return Ok(None);
+        };
+        let source_id = ExternalSourceId::new(format!("mcp.{}", config.server_id))?;
+        let Some(policy) = trust_store
+            .get_trust_policy_for_source(ExternalSourceKind::Mcp, &source_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if crate::mcp::operator::remote_trust_block_reason(&policy, &config.transport).is_some() {
+            return Ok(None);
+        }
+
+        crate::mcp::authorization::McpAuthorizationAppService::new(self)
+            .refresh_mcp_authorization_before_request_for_operator(server_id)
             .await
     }
 
@@ -2217,6 +2281,14 @@ impl RuntimeArchitecture {
         &self,
         request: ReadMcpResourceRequest,
     ) -> anyhow::Result<McpResourceReadSnapshot> {
+        if let Some(refresh) = self
+            .refresh_mcp_authorization_before_guarded_request(&request.server_id)
+            .await?
+        {
+            if refresh.state != McpAuthorizationState::Authorized {
+                return Err(anyhow!(refresh.reason_code));
+            }
+        }
         self.services.extensions.read_mcp_resource(request).await
     }
 
