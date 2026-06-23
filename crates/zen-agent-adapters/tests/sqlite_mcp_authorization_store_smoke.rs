@@ -9,9 +9,11 @@ use zen_agent_domain::{
 use zen_agent_ports::McpAuthorizationStorePort;
 
 const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
-const CHANGED_CONFIG_DIGEST: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+const CHANGED_CONFIG_DIGEST: &str =
+    "2222222222222222222222222222222222222222222222222222222222222222";
 const METADATA_DIGEST: &str = "3333333333333333333333333333333333333333333333333333333333333333";
-const CHANGED_METADATA_DIGEST: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+const CHANGED_METADATA_DIGEST: &str =
+    "4444444444444444444444444444444444444444444444444444444444444444";
 const SENTINELS: [&str; 5] = [
     "ACCESS_TOKEN_SENTINEL",
     "REFRESH_TOKEN_SENTINEL",
@@ -19,9 +21,18 @@ const SENTINELS: [&str; 5] = [
     "USER_CODE_SENTINEL",
     "RAW_ERROR_SENTINEL",
 ];
+const FINAL_SENTINELS: [&str; 6] = [
+    "ACCESS_TOKEN_FINAL_SENTINEL",
+    "REFRESH_TOKEN_FINAL_SENTINEL",
+    "DEVICE_CODE_FINAL_SENTINEL",
+    "USER_CODE_FINAL_SENTINEL",
+    "CLIENT_SECRET_FINAL_SENTINEL",
+    "RAW_ERROR_FINAL_SENTINEL",
+];
 
 #[tokio::test]
-async fn sqlite_authorization_store_round_trips_public_state_for_exact_binding_only() -> Result<()> {
+async fn sqlite_authorization_store_round_trips_public_state_for_exact_binding_only() -> Result<()>
+{
     let db_url = temp_sqlite_database_url("mcp-oauth-authorization");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let now = OffsetDateTime::now_utc();
@@ -45,11 +56,21 @@ async fn sqlite_authorization_store_round_trips_public_state_for_exact_binding_o
     assert_eq!(exact.binding, binding);
 
     assert!(store
-        .current_authorization(&sample_binding("other", "docs", CONFIG_DIGEST, METADATA_DIGEST)?)
+        .current_authorization(&sample_binding(
+            "other",
+            "docs",
+            CONFIG_DIGEST,
+            METADATA_DIGEST
+        )?)
         .await?
         .is_none());
     assert!(store
-        .current_authorization(&sample_binding("default", "files", CONFIG_DIGEST, METADATA_DIGEST)?)
+        .current_authorization(&sample_binding(
+            "default",
+            "files",
+            CONFIG_DIGEST,
+            METADATA_DIGEST
+        )?)
         .await?
         .is_none());
     assert!(store
@@ -89,6 +110,47 @@ async fn sqlite_authorization_store_round_trips_public_state_for_exact_binding_o
         Some("mcp.authorization.revoked")
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_authorization_never_persists_final_secret_sentinels() -> Result<()> {
+    let db_url = temp_sqlite_database_url("mcp-oauth-authorization-final-redaction");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store
+        .upsert_authorization(McpOAuthAuthorizationRecord::new(
+            sample_binding("default", "docs", CONFIG_DIGEST, METADATA_DIGEST)?,
+            McpAuthorizationState::Failed,
+            OffsetDateTime::now_utc(),
+            None,
+            Some("mcp.authorization.failure_redacted".to_owned()),
+        )?)
+        .await?;
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let rows = sqlx::query("SELECT * FROM mcp_oauth_authorizations")
+        .fetch_all(&pool)
+        .await?;
+    let mut rendered = String::new();
+    for row in rows {
+        for column in row.columns() {
+            let name = column.name();
+            assert!(
+                !name.contains("token")
+                    && !name.contains("device")
+                    && !name.contains("user_code")
+                    && !name.contains("client_secret")
+                    && !name.contains("raw"),
+                "forbidden OAuth secret/flow column persisted: {name}"
+            );
+            if let Ok(value) = row.try_get::<String, _>(name) {
+                rendered.push_str(&value);
+            }
+        }
+    }
+    for sentinel in FINAL_SENTINELS {
+        assert!(!rendered.contains(sentinel));
+    }
     Ok(())
 }
 

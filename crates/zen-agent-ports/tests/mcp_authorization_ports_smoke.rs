@@ -7,15 +7,18 @@ use zen_agent_domain::{
     McpOAuthTokenBindingInput, McpOAuthTokenMaterial, McpServerId, WorkspaceId,
 };
 use zen_agent_ports::{
-    McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthRefreshToken,
-    McpOAuthTokenStorePort,
+    McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthRefreshToken, McpOAuthTokenStorePort,
 };
 
 const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
-const CHANGED_CONFIG_DIGEST: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+const CHANGED_CONFIG_DIGEST: &str =
+    "2222222222222222222222222222222222222222222222222222222222222222";
 const METADATA_DIGEST: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 
-fn binding_with_digests(config_digest: String, metadata_digest: String) -> Result<McpOAuthTokenBinding> {
+fn binding_with_digests(
+    config_digest: String,
+    metadata_digest: String,
+) -> Result<McpOAuthTokenBinding> {
     McpOAuthTokenBinding::new(McpOAuthTokenBindingInput {
         workspace_id: WorkspaceId("default".to_owned()),
         server_id: McpServerId::new("docs")?,
@@ -199,6 +202,60 @@ async fn public_authorization_and_secret_tokens_require_exact_binding() -> Resul
     let public_json = serde_json::to_string(&public)?;
     assert!(!public_debug.contains("ACCESS_TOKEN_SENTINEL"));
     assert!(!public_json.contains("REFRESH_TOKEN_SENTINEL"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn public_port_records_omit_final_secret_sentinels() -> Result<()> {
+    let now = OffsetDateTime::now_utc();
+    let binding = binding()?;
+    let authorization_store = FakeAuthorizationStore::default();
+    let token_store = FakeTokenStore::default();
+
+    authorization_store
+        .upsert_authorization(McpOAuthAuthorizationRecord::new(
+            binding.clone(),
+            McpAuthorizationState::Failed,
+            now,
+            None,
+            Some("mcp.authorization.redacted_failure".to_owned()),
+        )?)
+        .await?;
+    token_store
+        .store_tokens(
+            &binding,
+            McpOAuthTokenMaterial::new(
+                "ACCESS_TOKEN_FINAL_SENTINEL".to_owned(),
+                Some("REFRESH_TOKEN_FINAL_SENTINEL".to_owned()),
+                None,
+            )?,
+        )
+        .await?;
+
+    let public = authorization_store
+        .current_authorization(&binding)
+        .await?
+        .expect("public record");
+    let public_rendered = format!("{public:?}{}", serde_json::to_string(&public)?);
+    for sentinel in [
+        "ACCESS_TOKEN_FINAL_SENTINEL",
+        "REFRESH_TOKEN_FINAL_SENTINEL",
+        "DEVICE_CODE_FINAL_SENTINEL",
+        "USER_CODE_FINAL_SENTINEL",
+        "CLIENT_SECRET_FINAL_SENTINEL",
+        "RAW_ERROR_FINAL_SENTINEL",
+    ] {
+        assert!(!public_rendered.contains(sentinel));
+    }
+    assert_eq!(
+        token_store
+            .resolve_access_token(&binding)
+            .await?
+            .expect("protected token fake receives access token")
+            .expose_secret(),
+        "ACCESS_TOKEN_FINAL_SENTINEL"
+    );
 
     Ok(())
 }

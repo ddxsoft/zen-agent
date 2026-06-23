@@ -1,9 +1,11 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+use sqlx::Row;
 use std::sync::{Arc, Mutex};
 use time::{Duration, OffsetDateTime};
 use zen_agent_adapters::{
     InMemoryProtectedSecretBackend, McpOAuthProtectedTokenStore, ProtectedSecretBackend,
+    SqliteRuntimeStateStore,
 };
 use zen_agent_domain::{
     McpOAuthTokenBinding, McpOAuthTokenBindingInput, McpOAuthTokenMaterial, McpServerId,
@@ -12,7 +14,8 @@ use zen_agent_domain::{
 use zen_agent_ports::McpOAuthTokenStorePort;
 
 const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
-const CHANGED_CONFIG_DIGEST: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+const CHANGED_CONFIG_DIGEST: &str =
+    "2222222222222222222222222222222222222222222222222222222222222222";
 const METADATA_DIGEST: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 const ACCESS_SENTINEL: &str = "ACCESS_TOKEN_SENTINEL";
 const REPLACEMENT_ACCESS_SENTINEL: &str = "ACCESS_TOKEN_REPLACEMENT_SENTINEL";
@@ -107,6 +110,48 @@ async fn unavailable_protected_backend_fails_closed_without_secret_text() -> Res
     Ok(())
 }
 
+#[tokio::test]
+async fn unavailable_backend_leaves_no_sqlite_authorization_or_token_trace() -> Result<()> {
+    let db_url = temp_sqlite_database_url("mcp-oauth-token-unavailable");
+    let _sqlite = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let store = McpOAuthProtectedTokenStore::new(UnavailableBackend::default());
+    let binding = sample_binding(CONFIG_DIGEST)?;
+
+    let error = store
+        .store_tokens(
+            &binding,
+            McpOAuthTokenMaterial::new(
+                "ACCESS_TOKEN_FINAL_SENTINEL".to_owned(),
+                Some("REFRESH_TOKEN_FINAL_SENTINEL".to_owned()),
+                None,
+            )?,
+        )
+        .await
+        .expect_err("backend unavailable");
+    let rendered = format!("{error:?}");
+    assert!(rendered.contains("credential.setup_needed"));
+    assert!(!rendered.contains("ACCESS_TOKEN_FINAL_SENTINEL"));
+    assert!(!rendered.contains("REFRESH_TOKEN_FINAL_SENTINEL"));
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let authorization_rows: i64 =
+        sqlx::query("SELECT COUNT(*) AS count FROM mcp_oauth_authorizations")
+            .fetch_one(&pool)
+            .await?
+            .get("count");
+    assert_eq!(authorization_rows, 0);
+
+    let table_names: Vec<String> =
+        sqlx::query("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .fetch_all(&pool)
+            .await?
+            .into_iter()
+            .map(|row| row.get("name"))
+            .collect();
+    assert!(!table_names.iter().any(|name| name.contains("token")));
+    Ok(())
+}
+
 #[derive(Clone, Default, Debug)]
 struct UnavailableBackend {
     calls: Arc<Mutex<usize>>,
@@ -116,17 +161,23 @@ struct UnavailableBackend {
 impl ProtectedSecretBackend for UnavailableBackend {
     async fn set_secret(&self, _account: &str, _secret: &str) -> Result<()> {
         *self.calls.lock().expect("calls lock poisoned") += 1;
-        Err(anyhow!("credential.setup_needed: protected backend unavailable"))
+        Err(anyhow!(
+            "credential.setup_needed: protected backend unavailable"
+        ))
     }
 
     async fn get_secret(&self, _account: &str) -> Result<Option<String>> {
         *self.calls.lock().expect("calls lock poisoned") += 1;
-        Err(anyhow!("credential.setup_needed: protected backend unavailable"))
+        Err(anyhow!(
+            "credential.setup_needed: protected backend unavailable"
+        ))
     }
 
     async fn delete_secret(&self, _account: &str) -> Result<()> {
         *self.calls.lock().expect("calls lock poisoned") += 1;
-        Err(anyhow!("credential.setup_needed: protected backend unavailable"))
+        Err(anyhow!(
+            "credential.setup_needed: protected backend unavailable"
+        ))
     }
 }
 
@@ -141,4 +192,11 @@ fn sample_binding(config_digest: &str) -> Result<McpOAuthTokenBinding> {
         config_digest: config_digest.to_owned(),
         metadata_digest: METADATA_DIGEST.to_owned(),
     })
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    format!("sqlite://{normalized}")
 }

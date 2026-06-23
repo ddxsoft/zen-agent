@@ -16,7 +16,8 @@ use zen_agent_ports::{
 };
 
 const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
-const STALE_CONFIG_DIGEST: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+const STALE_CONFIG_DIGEST: &str =
+    "2222222222222222222222222222222222222222222222222222222222222222";
 const METADATA_DIGEST: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 const ACCESS_SENTINEL: &str = "OAUTH_ACCESS_TOKEN_SENTINEL";
 
@@ -68,7 +69,10 @@ async fn mcp_oauth_credential_resolves_only_authorized_exact_binding() -> Result
         })
         .await?;
     assert_eq!(metadata.configured_count, 1);
-    assert_eq!(metadata.references[0].source, CredentialSource::LocalEncryptedStore);
+    assert_eq!(
+        metadata.references[0].source,
+        CredentialSource::LocalEncryptedStore
+    );
     assert!(!format!("{metadata:?}").contains(ACCESS_SENTINEL));
 
     Ok(())
@@ -142,18 +146,12 @@ async fn mcp_oauth_credential_errors_are_stable_and_redacted() -> Result<()> {
     );
 
     for (credential_ref, expected) in [
-        (
-            "credential.mcp.expired.oauth",
-            "mcp.authorization.required",
-        ),
+        ("credential.mcp.expired.oauth", "mcp.authorization.required"),
         (
             "credential.mcp.stale.oauth",
             "mcp.authorization.binding_stale",
         ),
-        (
-            "credential.mcp.revoked.oauth",
-            "mcp.authorization.required",
-        ),
+        ("credential.mcp.revoked.oauth", "mcp.authorization.required"),
     ] {
         let result = pool
             .resolve_secret(CredentialLookupRequest {
@@ -199,6 +197,78 @@ async fn generic_readiness_does_not_contact_oauth_token_backend() -> Result<()> 
     assert!(format!("{readiness:?}").contains("redacted"));
     assert!(!format!("{readiness:?}").contains(ACCESS_SENTINEL));
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn binding_change_disables_only_matching_server_credential() -> Result<()> {
+    let db_url = temp_sqlite_database_url("mcp-oauth-binding-isolation");
+    let authorization_store = Arc::new(SqliteRuntimeStateStore::connect(&db_url).await?);
+    let token_store = Arc::new(McpOAuthProtectedTokenStore::new(
+        InMemoryProtectedSecretBackend::default(),
+    ));
+    let now = OffsetDateTime::now_utc();
+    let docs_authorized = binding_for_server("docs", CONFIG_DIGEST)?;
+    let docs_stale = binding_for_server("docs", STALE_CONFIG_DIGEST)?;
+    let files_authorized = binding_for_server("files", CONFIG_DIGEST)?;
+
+    for binding in [&docs_authorized, &files_authorized] {
+        authorization_store
+            .upsert_authorization(McpOAuthAuthorizationRecord::new(
+                binding.clone(),
+                McpAuthorizationState::Authorized,
+                now,
+                Some(now + Duration::hours(1)),
+                Some("mcp.authorization.authorized".to_owned()),
+            )?)
+            .await?;
+        token_store
+            .store_tokens(
+                binding,
+                McpOAuthTokenMaterial::new(
+                    format!("{}_{}", ACCESS_SENTINEL, binding.server_id.as_str()),
+                    None,
+                    None,
+                )?,
+            )
+            .await?;
+    }
+
+    let pool = LocalCredentialPool::with_mcp_oauth_stores(
+        vec![
+            CredentialDefinition::mcp_oauth(
+                CredentialReference::new("credential.mcp.docs.oauth")?,
+                docs_stale,
+            ),
+            CredentialDefinition::mcp_oauth(
+                CredentialReference::new("credential.mcp.files.oauth")?,
+                files_authorized,
+            ),
+        ],
+        authorization_store,
+        token_store,
+    );
+
+    let docs_result = pool
+        .resolve_secret(CredentialLookupRequest {
+            credential_ref: CredentialReference::new("credential.mcp.docs.oauth")?,
+        })
+        .await;
+    assert!(docs_result.is_err(), "changed docs binding must fail");
+    let docs_error = match docs_result {
+        Ok(_) => unreachable!("checked above"),
+        Err(error) => error,
+    };
+    assert!(docs_error
+        .to_string()
+        .contains("mcp.authorization.binding_stale"));
+
+    let files_secret = pool
+        .resolve_secret(CredentialLookupRequest {
+            credential_ref: CredentialReference::new("credential.mcp.files.oauth")?,
+        })
+        .await?;
+    assert_eq!(files_secret.expose(), "OAUTH_ACCESS_TOKEN_SENTINEL_files");
     Ok(())
 }
 

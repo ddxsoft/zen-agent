@@ -110,3 +110,32 @@ fn oauth_public_records_and_token_material_do_not_leak_secret_sentinels() -> any
 
     Ok(())
 }
+
+#[test]
+fn oauth_public_domain_values_omit_all_m1_secret_sentinels() -> anyhow::Result<()> {
+    let created_at = OffsetDateTime::now_utc();
+    let binding = McpOAuthTokenBinding::new(binding_input()?)?;
+    let record = McpOAuthAuthorizationRecord::new(
+        binding,
+        McpAuthorizationState::Failed,
+        created_at,
+        None,
+        Some("mcp.authorization.raw_error_redacted".to_owned()),
+    )?;
+
+    let debug_text = format!("{record:?}");
+    let serde_text = serde_json::to_string(&record)?;
+    for sentinel in [
+        "ACCESS_TOKEN_FINAL_SENTINEL",
+        "REFRESH_TOKEN_FINAL_SENTINEL",
+        "DEVICE_CODE_FINAL_SENTINEL",
+        "USER_CODE_FINAL_SENTINEL",
+        "CLIENT_SECRET_FINAL_SENTINEL",
+        "RAW_ERROR_FINAL_SENTINEL",
+    ] {
+        assert!(!debug_text.contains(sentinel));
+        assert!(!serde_text.contains(sentinel));
+    }
+
+    Ok(())
+}
