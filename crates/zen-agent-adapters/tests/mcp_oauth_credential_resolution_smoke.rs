@@ -172,6 +172,68 @@ async fn mcp_oauth_credential_errors_are_stable_and_redacted() -> Result<()> {
 }
 
 #[tokio::test]
+async fn revoked_oauth_header_binding_is_rejected_even_if_protected_token_remains() -> Result<()> {
+    let db_url = temp_sqlite_database_url("mcp-oauth-revoked-header-binding");
+    let authorization_store = Arc::new(SqliteRuntimeStateStore::connect(&db_url).await?);
+    let token_store = Arc::new(McpOAuthProtectedTokenStore::new(
+        InMemoryProtectedSecretBackend::default(),
+    ));
+    let binding = sample_binding(CONFIG_DIGEST)?;
+    let now = OffsetDateTime::now_utc();
+
+    authorization_store
+        .upsert_authorization(McpOAuthAuthorizationRecord::new(
+            binding.clone(),
+            McpAuthorizationState::Authorized,
+            now,
+            Some(now + Duration::hours(1)),
+            Some("mcp.authorization.authorized".to_owned()),
+        )?)
+        .await?;
+    token_store
+        .store_tokens(
+            &binding,
+            McpOAuthTokenMaterial::new(ACCESS_SENTINEL.to_owned(), None, None)?,
+        )
+        .await?;
+    authorization_store
+        .mark_authorization_state(
+            &binding,
+            McpAuthorizationState::Revoked,
+            Some("mcp.authorization.revoked".to_owned()),
+            now,
+        )
+        .await?;
+
+    let pool = LocalCredentialPool::with_mcp_oauth_stores(
+        vec![CredentialDefinition::mcp_oauth(
+            CredentialReference::new("credential.mcp.docs.oauth")?,
+            binding,
+        )],
+        authorization_store,
+        token_store,
+    );
+
+    let result = pool
+        .resolve_secret(CredentialLookupRequest {
+            credential_ref: CredentialReference::new("credential.mcp.docs.oauth")?,
+        })
+        .await;
+    assert!(
+        result.is_err(),
+        "revoked OAuth binding must not resolve an Authorization header"
+    );
+    let error = match result {
+        Ok(_) => unreachable!("checked above"),
+        Err(error) => error,
+    };
+    let rendered = error.to_string();
+    assert!(rendered.contains("mcp.authorization.required"), "{rendered}");
+    assert!(!rendered.contains(ACCESS_SENTINEL), "{rendered}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn generic_readiness_does_not_contact_oauth_token_backend() -> Result<()> {
     let db_url = temp_sqlite_database_url("mcp-oauth-readiness");
     let authorization_store = Arc::new(SqliteRuntimeStateStore::connect(&db_url).await?);
