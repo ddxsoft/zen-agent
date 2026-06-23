@@ -125,6 +125,29 @@ pub enum McpOAuthDevicePollOutcome {
     },
 }
 
+impl std::fmt::Debug for McpOAuthDevicePollOutcome {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Pending { job } => formatter.debug_struct("Pending").field("job", job).finish(),
+            Self::SlowDown {
+                job,
+                poll_interval_secs,
+            } => formatter
+                .debug_struct("SlowDown")
+                .field("job", job)
+                .field("poll_interval_secs", poll_interval_secs)
+                .finish(),
+            Self::Authorized { job, .. } => formatter
+                .debug_struct("Authorized")
+                .field("job", job)
+                .field("token_material", &"REDACTED")
+                .finish(),
+            Self::Denied { job } => formatter.debug_struct("Denied").field("job", job).finish(),
+            Self::Expired { job } => formatter.debug_struct("Expired").field("job", job).finish(),
+        }
+    }
+}
+
 #[async_trait]
 pub trait McpOAuthAuthorizationWorkflowPort: Send + Sync {
     async fn discover_metadata(

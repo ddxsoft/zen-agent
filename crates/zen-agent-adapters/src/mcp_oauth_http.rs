@@ -1,0 +1,382 @@
+use anyhow::{anyhow, ensure, Result};
+use reqwest::Url;
+use serde::Deserialize;
+use std::time::Duration;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_domain::{
+    McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId,
+    McpOAuthDeviceAuthorizationJobState, McpOAuthMetadata, McpOAuthMetadataInput,
+    McpOAuthRegistration, McpOAuthTokenMaterial, McpServerId, WorkspaceId,
+};
+use zen_agent_ports::McpOAuthDevicePollOutcome;
+
+const METADATA_INVALID: &str = "mcp.authorization.metadata_invalid";
+
+pub struct McpOAuthHttpClient {
+    client: reqwest::Client,
+    max_response_bytes: usize,
+    transport_origin_override: Option<String>,
+}
+
+impl McpOAuthHttpClient {
+    pub fn new(
+        connect_timeout_secs: u64,
+        request_timeout_secs: u64,
+        max_response_bytes: usize,
+    ) -> Result<Self> {
+        Self::build(
+            connect_timeout_secs,
+            request_timeout_secs,
+            max_response_bytes,
+            None,
+        )
+    }
+
+    pub fn new_for_test_transport_override(
+        connect_timeout_secs: u64,
+        request_timeout_secs: u64,
+        max_response_bytes: usize,
+        transport_origin_override: Option<String>,
+    ) -> Result<Self> {
+        Self::build(
+            connect_timeout_secs,
+            request_timeout_secs,
+            max_response_bytes,
+            transport_origin_override,
+        )
+    }
+
+    fn build(
+        connect_timeout_secs: u64,
+        request_timeout_secs: u64,
+        max_response_bytes: usize,
+        transport_origin_override: Option<String>,
+    ) -> Result<Self> {
+        ensure!(
+            max_response_bytes > 0,
+            "mcp oauth max response bytes must be positive"
+        );
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(connect_timeout_secs))
+            .timeout(Duration::from_secs(request_timeout_secs))
+            .build()?;
+        Ok(Self {
+            client,
+            max_response_bytes,
+            transport_origin_override,
+        })
+    }
+
+    pub async fn discover_metadata(
+        &self,
+        metadata_url: &str,
+        expected_issuer: &str,
+    ) -> Result<McpOAuthMetadata> {
+        let value: MetadataResponse = self.get_json(metadata_url, METADATA_INVALID).await?;
+        if value.issuer != expected_issuer {
+            return Err(anyhow!("{METADATA_INVALID}"));
+        }
+        McpOAuthMetadata::new(McpOAuthMetadataInput {
+            issuer: value.issuer,
+            authorization_endpoint: value.authorization_endpoint,
+            device_authorization_endpoint: value.device_authorization_endpoint,
+            token_endpoint: value.token_endpoint,
+            revocation_endpoint: value.revocation_endpoint,
+        })
+        .map_err(|_| anyhow!("{METADATA_INVALID}"))
+    }
+
+    pub async fn start_device_authorization(
+        &self,
+        metadata: &McpOAuthMetadata,
+        registration: &McpOAuthRegistration,
+    ) -> Result<McpOAuthHttpDeviceAuthorizationStart> {
+        let mut form = vec![
+            ("client_id", registration.client_id().to_owned()),
+            ("scope", registration.scopes().join(" ")),
+        ];
+        if let Some(audience) = registration.audience() {
+            form.push(("audience", audience.to_owned()));
+        }
+        if let Some(resource) = registration.resource() {
+            form.push(("resource", resource.to_owned()));
+        }
+
+        let response: DeviceStartResponse = self
+            .post_form_json(
+                metadata.device_authorization_endpoint(),
+                &form,
+                "mcp.authorization.device_start_failed",
+            )
+            .await?;
+        Ok(McpOAuthHttpDeviceAuthorizationStart {
+            device_code: McpOAuthDeviceCode {
+                secret: response.device_code,
+            },
+            user_code: response.user_code,
+            verification_uri: response.verification_uri,
+            expires_in_secs: response.expires_in,
+            interval_secs: response.interval.unwrap_or(5),
+        })
+    }
+
+    pub async fn poll_device_token(
+        &self,
+        metadata: &McpOAuthMetadata,
+        registration: &McpOAuthRegistration,
+        device_code: &str,
+    ) -> Result<McpOAuthDevicePollOutcome> {
+        let form = vec![
+            (
+                "grant_type",
+                "urn:ietf:params:oauth:grant-type:device_code".to_owned(),
+            ),
+            ("device_code", device_code.to_owned()),
+            ("client_id", registration.client_id().to_owned()),
+        ];
+        let url = self.effective_url(metadata.token_endpoint())?;
+        let response = self.client.post(url).form(&form).send().await;
+        let response = response.map_err(|_| anyhow!("mcp.authorization.device_poll_failed"))?;
+        let status = response.status();
+        let bytes = self
+            .response_bytes(response, "mcp.authorization.device_poll_failed")
+            .await?;
+        let job = placeholder_job(registration)?;
+
+        if status.is_success() {
+            let token: TokenSuccessResponse =
+                serde_json::from_slice(&bytes).map_err(|_| anyhow!("{METADATA_INVALID}"))?;
+            return Ok(McpOAuthDevicePollOutcome::Authorized {
+                job: job.with_state(
+                    McpOAuthDeviceAuthorizationJobState::Authorized,
+                    Some(
+                        McpOAuthDeviceAuthorizationJobState::Authorized
+                            .as_reason_code()
+                            .to_owned(),
+                    ),
+                    None,
+                    OffsetDateTime::now_utc(),
+                )?,
+                token_material: McpOAuthTokenMaterial::new(
+                    token.access_token,
+                    token.refresh_token,
+                    token.expires_in.map(|seconds| {
+                        OffsetDateTime::now_utc() + time::Duration::seconds(seconds)
+                    }),
+                )?,
+            });
+        }
+
+        let error: TokenErrorResponse =
+            serde_json::from_slice(&bytes).map_err(|_| anyhow!("{METADATA_INVALID}"))?;
+        match error.error.as_str() {
+            "authorization_pending" => Ok(McpOAuthDevicePollOutcome::Pending {
+                job: job.with_state(
+                    McpOAuthDeviceAuthorizationJobState::Pending,
+                    Some(
+                        McpOAuthDeviceAuthorizationJobState::Pending
+                            .as_reason_code()
+                            .to_owned(),
+                    ),
+                    None,
+                    OffsetDateTime::now_utc(),
+                )?,
+            }),
+            "slow_down" => Ok(McpOAuthDevicePollOutcome::SlowDown {
+                job: job.with_state(
+                    McpOAuthDeviceAuthorizationJobState::SlowDown,
+                    Some(
+                        McpOAuthDeviceAuthorizationJobState::SlowDown
+                            .as_reason_code()
+                            .to_owned(),
+                    ),
+                    Some(10),
+                    OffsetDateTime::now_utc(),
+                )?,
+                poll_interval_secs: 10,
+            }),
+            "access_denied" => Ok(McpOAuthDevicePollOutcome::Denied {
+                job: job.with_state(
+                    McpOAuthDeviceAuthorizationJobState::Denied,
+                    Some(
+                        McpOAuthDeviceAuthorizationJobState::Denied
+                            .as_reason_code()
+                            .to_owned(),
+                    ),
+                    None,
+                    OffsetDateTime::now_utc(),
+                )?,
+            }),
+            "expired_token" => Ok(McpOAuthDevicePollOutcome::Expired {
+                job: job.with_state(
+                    McpOAuthDeviceAuthorizationJobState::Expired,
+                    Some(
+                        McpOAuthDeviceAuthorizationJobState::Expired
+                            .as_reason_code()
+                            .to_owned(),
+                    ),
+                    None,
+                    OffsetDateTime::now_utc(),
+                )?,
+            }),
+            _ => Err(anyhow!("mcp.authorization.device_poll_failed")),
+        }
+    }
+
+    async fn get_json<T: for<'de> Deserialize<'de>>(&self, url: &str, reason: &str) -> Result<T> {
+        let url = self.effective_url(url)?;
+        let response = self
+            .client
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| anyhow!("{reason}"))?;
+        ensure!(response.status().is_success(), "{reason}");
+        let bytes = self.response_bytes(response, reason).await?;
+        serde_json::from_slice(&bytes).map_err(|_| anyhow!("{reason}"))
+    }
+
+    async fn post_form_json<T: for<'de> Deserialize<'de>>(
+        &self,
+        url: &str,
+        form: &[(&str, String)],
+        reason: &str,
+    ) -> Result<T> {
+        let url = self.effective_url(url)?;
+        let response = self
+            .client
+            .post(url)
+            .form(form)
+            .send()
+            .await
+            .map_err(|_| anyhow!("{reason}"))?;
+        ensure!(response.status().is_success(), "{reason}");
+        let bytes = self.response_bytes(response, reason).await?;
+        serde_json::from_slice(&bytes).map_err(|_| anyhow!("{reason}"))
+    }
+
+    async fn response_bytes(&self, response: reqwest::Response, reason: &str) -> Result<Vec<u8>> {
+        let bytes = response.bytes().await.map_err(|_| anyhow!("{reason}"))?;
+        ensure!(bytes.len() <= self.max_response_bytes, "{reason}");
+        Ok(bytes.to_vec())
+    }
+
+    fn effective_url(&self, url: &str) -> Result<String> {
+        let parsed = Url::parse(url).map_err(|_| anyhow!("{METADATA_INVALID}"))?;
+        let Some(override_origin) = &self.transport_origin_override else {
+            return Ok(url.to_owned());
+        };
+        let override_origin =
+            Url::parse(override_origin).map_err(|_| anyhow!("{METADATA_INVALID}"))?;
+        let mut rewritten = override_origin;
+        rewritten.set_path(parsed.path());
+        rewritten.set_query(parsed.query());
+        Ok(rewritten.to_string())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct McpOAuthDeviceCode {
+    secret: String,
+}
+
+impl McpOAuthDeviceCode {
+    pub fn expose_secret(&self) -> &str {
+        &self.secret
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthHttpDeviceAuthorizationStart {
+    device_code: McpOAuthDeviceCode,
+    user_code: String,
+    verification_uri: String,
+    expires_in_secs: u64,
+    interval_secs: u64,
+}
+
+impl McpOAuthHttpDeviceAuthorizationStart {
+    pub fn device_code(&self) -> &McpOAuthDeviceCode {
+        &self.device_code
+    }
+
+    pub fn user_code(&self) -> &str {
+        &self.user_code
+    }
+
+    pub fn verification_uri(&self) -> &str {
+        &self.verification_uri
+    }
+
+    pub fn expires_in_secs(&self) -> u64 {
+        self.expires_in_secs
+    }
+
+    pub fn interval_secs(&self) -> u64 {
+        self.interval_secs
+    }
+}
+
+impl std::fmt::Debug for McpOAuthDeviceCode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("McpOAuthDeviceCode(REDACTED)")
+    }
+}
+
+#[derive(Deserialize)]
+struct MetadataResponse {
+    issuer: String,
+    authorization_endpoint: String,
+    device_authorization_endpoint: String,
+    token_endpoint: String,
+    #[serde(default)]
+    revocation_endpoint: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DeviceStartResponse {
+    device_code: String,
+    user_code: String,
+    verification_uri: String,
+    expires_in: u64,
+    interval: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct TokenSuccessResponse {
+    access_token: String,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    expires_in: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct TokenErrorResponse {
+    error: String,
+}
+
+fn placeholder_job(registration: &McpOAuthRegistration) -> Result<McpOAuthDeviceAuthorizationJob> {
+    let now = OffsetDateTime::now_utc();
+    let binding = registration.to_token_binding(
+        WorkspaceId("oauth-http".to_owned()),
+        McpServerId::new("oauth_http")?,
+        "0000000000000000000000000000000000000000000000000000000000000000".to_owned(),
+    )?;
+    McpOAuthDeviceAuthorizationJob::new_pending(
+        McpOAuthDeviceAuthorizationJobId::new(Uuid::new_v4().to_string())?,
+        WorkspaceId("oauth-http".to_owned()),
+        McpServerId::new("oauth_http")?,
+        binding,
+        "https://issuer.example/verify".to_owned(),
+        now + time::Duration::minutes(10),
+        5,
+        Some(
+            McpOAuthDeviceAuthorizationJobState::Pending
+                .as_reason_code()
+                .to_owned(),
+        ),
+        now,
+    )
+}

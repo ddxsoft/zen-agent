@@ -5,12 +5,13 @@ mod dependency_preparation;
 mod extensions;
 mod llm;
 mod managed_runtime;
-mod mcp_oauth_token_store;
+mod mcp_auth;
 mod mcp_catalog;
 mod mcp_client_router;
 mod mcp_config;
-mod mcp_auth;
 mod mcp_http;
+mod mcp_oauth_http;
+mod mcp_oauth_token_store;
 mod mcp_protocol;
 mod mcp_sse;
 mod mcp_stdio;
@@ -46,20 +47,22 @@ pub use managed_runtime::{
 pub use mcp_catalog::{
     normalize_mcp_catalog, McpCatalogInput, NormalizedMcpCatalog, NormalizedMcpResource,
 };
+pub use mcp_client_router::{McpClientRouter, McpRoute};
+pub use mcp_config::{
+    load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport, McpCredentialDefinition,
+    McpHeaderBinding, McpServerConfig,
+};
+pub use mcp_http::{McpHttpClient, McpHttpServerConfig};
+pub use mcp_oauth_http::{
+    McpOAuthDeviceCode, McpOAuthHttpClient, McpOAuthHttpDeviceAuthorizationStart,
+};
 pub use mcp_oauth_token_store::{
     InMemoryProtectedSecretBackend, KeyringProtectedSecretBackend, McpOAuthProtectedTokenStore,
     ProtectedSecretBackend,
 };
-pub use mcp_client_router::{McpClientRouter, McpRoute};
-pub use mcp_config::{
-    load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport,
-    McpCredentialDefinition, McpHeaderBinding, McpServerConfig,
-};
-pub use mcp_http::{McpHttpClient, McpHttpServerConfig};
 pub use mcp_protocol::{
-    build_mcp_json_rpc_request as build_mcp_json_rpc_request_for_test,
-    decode_mcp_stdio_message, encode_mcp_stdio_message,
-    extract_mcp_json_rpc_result as extract_mcp_json_rpc_result_for_test,
+    build_mcp_json_rpc_request as build_mcp_json_rpc_request_for_test, decode_mcp_stdio_message,
+    encode_mcp_stdio_message, extract_mcp_json_rpc_result as extract_mcp_json_rpc_result_for_test,
     map_mcp_resource_read_result as map_mcp_resource_read_result_for_test,
     map_mcp_resources_list_result as map_mcp_resources_list_result_for_test,
     map_mcp_tool_call_result as map_mcp_tool_call_result_for_test,
