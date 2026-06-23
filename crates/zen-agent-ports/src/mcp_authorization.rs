@@ -2,8 +2,9 @@ use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthTokenBinding,
-    McpOAuthTokenMaterial,
+    McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthDeviceAuthorizationJob,
+    McpOAuthDeviceAuthorizationJobId, McpOAuthMetadata, McpOAuthRegistration, McpOAuthTokenBinding,
+    McpOAuthTokenMaterial, McpServerId, WorkspaceId,
 };
 
 #[async_trait]
@@ -73,4 +74,76 @@ impl McpOAuthRefreshToken {
     pub fn expose_secret(&self) -> &str {
         &self.secret
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthMetadataDiscoveryRequest {
+    pub metadata_url: String,
+    pub expected_issuer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthDeviceAuthorizationStartRequest {
+    pub workspace_id: WorkspaceId,
+    pub server_id: McpServerId,
+    pub binding: McpOAuthTokenBinding,
+    pub metadata: McpOAuthMetadata,
+    pub registration: McpOAuthRegistration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthDeviceAuthorizationStart {
+    pub job: McpOAuthDeviceAuthorizationJob,
+    pub verification_uri: String,
+    pub user_code: String,
+    pub poll_interval_secs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthDevicePollRequest {
+    pub job_id: McpOAuthDeviceAuthorizationJobId,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum McpOAuthDevicePollOutcome {
+    Pending {
+        job: McpOAuthDeviceAuthorizationJob,
+    },
+    SlowDown {
+        job: McpOAuthDeviceAuthorizationJob,
+        poll_interval_secs: u64,
+    },
+    Authorized {
+        job: McpOAuthDeviceAuthorizationJob,
+        token_material: McpOAuthTokenMaterial,
+    },
+    Denied {
+        job: McpOAuthDeviceAuthorizationJob,
+    },
+    Expired {
+        job: McpOAuthDeviceAuthorizationJob,
+    },
+}
+
+#[async_trait]
+pub trait McpOAuthAuthorizationWorkflowPort: Send + Sync {
+    async fn discover_metadata(
+        &self,
+        request: McpOAuthMetadataDiscoveryRequest,
+    ) -> Result<McpOAuthMetadata>;
+
+    async fn start_device_authorization(
+        &self,
+        request: McpOAuthDeviceAuthorizationStartRequest,
+    ) -> Result<McpOAuthDeviceAuthorizationStart>;
+
+    async fn poll_device_authorization(
+        &self,
+        request: McpOAuthDevicePollRequest,
+    ) -> Result<McpOAuthDevicePollOutcome>;
+
+    async fn authorization_job_status(
+        &self,
+        job_id: &McpOAuthDeviceAuthorizationJobId,
+    ) -> Result<Option<McpOAuthDeviceAuthorizationJob>>;
 }

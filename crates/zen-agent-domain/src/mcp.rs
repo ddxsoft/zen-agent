@@ -93,12 +93,18 @@ impl McpOAuthTokenBinding {
             "mcp oauth client_id must be 1-256 characters"
         );
 
-        ensure!(!input.scopes.is_empty(), "mcp oauth scopes must not be empty");
+        ensure!(
+            !input.scopes.is_empty(),
+            "mcp oauth scopes must not be empty"
+        );
         let mut seen = BTreeSet::new();
         let mut scopes = Vec::with_capacity(input.scopes.len());
         for scope in input.scopes {
             let scope = scope.trim().to_owned();
-            ensure!(!scope.is_empty(), "mcp oauth scopes must not contain empty values");
+            ensure!(
+                !scope.is_empty(),
+                "mcp oauth scopes must not contain empty values"
+            );
             ensure!(
                 scope.len() <= 256 && !scope.chars().any(char::is_whitespace),
                 "mcp oauth scopes must be non-whitespace tokens up to 256 characters"
@@ -207,6 +213,319 @@ pub struct McpOAuthTokenMaterial {
     expires_at: Option<OffsetDateTime>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpOAuthGrantPolicy {
+    DeviceAuthorization,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthRegistrationInput {
+    pub issuer: String,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub audience: Option<String>,
+    pub resource: Option<String>,
+    pub grant_policy: McpOAuthGrantPolicy,
+    pub metadata_digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpOAuthRegistration {
+    issuer: String,
+    client_id: String,
+    scopes: Vec<String>,
+    audience: Option<String>,
+    resource: Option<String>,
+    grant_policy: McpOAuthGrantPolicy,
+    metadata_digest: String,
+}
+
+impl McpOAuthRegistration {
+    pub fn new(input: McpOAuthRegistrationInput) -> Result<Self> {
+        let issuer = input.issuer.trim().to_owned();
+        ensure!(
+            issuer.starts_with("https://") && issuer.len() <= 2048,
+            "mcp oauth issuer must be an https URL"
+        );
+
+        let client_id = input.client_id.trim().to_owned();
+        ensure!(
+            !client_id.is_empty() && client_id.len() <= 256,
+            "mcp oauth client_id must be 1-256 characters"
+        );
+
+        ensure!(
+            !input.scopes.is_empty(),
+            "mcp oauth scopes must not be empty"
+        );
+        let mut seen = BTreeSet::new();
+        let mut scopes = Vec::with_capacity(input.scopes.len());
+        for scope in input.scopes {
+            let scope = scope.trim().to_owned();
+            ensure!(
+                !scope.is_empty(),
+                "mcp oauth scopes must not contain empty values"
+            );
+            ensure!(
+                scope.len() <= 256 && !scope.chars().any(char::is_whitespace),
+                "mcp oauth scopes must be non-whitespace tokens up to 256 characters"
+            );
+            ensure!(
+                seen.insert(scope.clone()),
+                "mcp oauth scopes must not contain duplicates"
+            );
+            scopes.push(scope);
+        }
+        scopes.sort();
+        ensure_sha256_digest("metadata_digest", &input.metadata_digest)?;
+
+        Ok(Self {
+            issuer,
+            client_id,
+            scopes,
+            audience: input.audience.map(|value| value.trim().to_owned()),
+            resource: input.resource.map(|value| value.trim().to_owned()),
+            grant_policy: input.grant_policy,
+            metadata_digest: input.metadata_digest,
+        })
+    }
+
+    pub fn issuer(&self) -> &str {
+        &self.issuer
+    }
+
+    pub fn client_id(&self) -> &str {
+        &self.client_id
+    }
+
+    pub fn scopes(&self) -> &[String] {
+        &self.scopes
+    }
+
+    pub fn audience(&self) -> Option<&str> {
+        self.audience.as_deref()
+    }
+
+    pub fn resource(&self) -> Option<&str> {
+        self.resource.as_deref()
+    }
+
+    pub fn grant_policy(&self) -> McpOAuthGrantPolicy {
+        self.grant_policy
+    }
+
+    pub fn metadata_digest(&self) -> &str {
+        &self.metadata_digest
+    }
+
+    pub fn to_token_binding(
+        &self,
+        workspace_id: crate::WorkspaceId,
+        server_id: McpServerId,
+        config_digest: String,
+    ) -> Result<McpOAuthTokenBinding> {
+        McpOAuthTokenBinding::new(McpOAuthTokenBindingInput {
+            workspace_id,
+            server_id,
+            issuer: self.issuer.clone(),
+            client_id: self.client_id.clone(),
+            scopes: self.scopes.clone(),
+            audience: self.audience.clone().or_else(|| self.resource.clone()),
+            config_digest,
+            metadata_digest: self.metadata_digest.clone(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthMetadataInput {
+    pub issuer: String,
+    pub authorization_endpoint: String,
+    pub device_authorization_endpoint: String,
+    pub token_endpoint: String,
+    pub revocation_endpoint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpOAuthMetadata {
+    issuer: String,
+    authorization_endpoint: String,
+    device_authorization_endpoint: String,
+    token_endpoint: String,
+    revocation_endpoint: Option<String>,
+}
+
+impl McpOAuthMetadata {
+    pub fn new(input: McpOAuthMetadataInput) -> Result<Self> {
+        let issuer = input.issuer.trim().to_owned();
+        ensure!(
+            issuer.starts_with("https://") && issuer.len() <= 2048,
+            "mcp oauth issuer must be an https URL"
+        );
+        let authorization_endpoint = validate_oauth_endpoint(
+            "authorization_endpoint",
+            &issuer,
+            input.authorization_endpoint,
+        )?;
+        let device_authorization_endpoint = validate_oauth_endpoint(
+            "device_authorization_endpoint",
+            &issuer,
+            input.device_authorization_endpoint,
+        )?;
+        let token_endpoint =
+            validate_oauth_endpoint("token_endpoint", &issuer, input.token_endpoint)?;
+        let revocation_endpoint = input
+            .revocation_endpoint
+            .map(|endpoint| validate_oauth_endpoint("revocation_endpoint", &issuer, endpoint))
+            .transpose()?;
+
+        Ok(Self {
+            issuer,
+            authorization_endpoint,
+            device_authorization_endpoint,
+            token_endpoint,
+            revocation_endpoint,
+        })
+    }
+
+    pub fn issuer(&self) -> &str {
+        &self.issuer
+    }
+
+    pub fn authorization_endpoint(&self) -> &str {
+        &self.authorization_endpoint
+    }
+
+    pub fn device_authorization_endpoint(&self) -> &str {
+        &self.device_authorization_endpoint
+    }
+
+    pub fn token_endpoint(&self) -> &str {
+        &self.token_endpoint
+    }
+
+    pub fn revocation_endpoint(&self) -> Option<&str> {
+        self.revocation_endpoint.as_deref()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpOAuthDeviceAuthorizationJobId(String);
+
+impl McpOAuthDeviceAuthorizationJobId {
+    pub fn new(value: impl Into<String>) -> Result<Self> {
+        let value = value.into();
+        ensure!(
+            !value.trim().is_empty() && value.len() <= 128,
+            "mcp oauth device authorization job id must be 1-128 characters"
+        );
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpOAuthDeviceAuthorizationJobState {
+    Pending,
+    SlowDown,
+    Authorized,
+    Denied,
+    Expired,
+}
+
+impl McpOAuthDeviceAuthorizationJobState {
+    pub fn as_reason_code(self) -> &'static str {
+        match self {
+            Self::Pending => "mcp.authorization.device_pending",
+            Self::SlowDown => "mcp.authorization.device_slow_down",
+            Self::Authorized => "mcp.authorization.authorized",
+            Self::Denied => "mcp.authorization.device_denied",
+            Self::Expired => "mcp.authorization.device_expired",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpOAuthDeviceAuthorizationJob {
+    pub job_id: McpOAuthDeviceAuthorizationJobId,
+    pub workspace_id: crate::WorkspaceId,
+    pub server_id: McpServerId,
+    pub binding: McpOAuthTokenBinding,
+    pub state: McpOAuthDeviceAuthorizationJobState,
+    pub verification_uri: String,
+    pub expires_at: OffsetDateTime,
+    pub poll_interval_secs: u64,
+    pub reason_code: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl McpOAuthDeviceAuthorizationJob {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_pending(
+        job_id: McpOAuthDeviceAuthorizationJobId,
+        workspace_id: crate::WorkspaceId,
+        server_id: McpServerId,
+        binding: McpOAuthTokenBinding,
+        verification_uri: String,
+        expires_at: OffsetDateTime,
+        poll_interval_secs: u64,
+        reason_code: Option<String>,
+        now: OffsetDateTime,
+    ) -> Result<Self> {
+        let verification_uri = verification_uri.trim().to_owned();
+        ensure!(
+            verification_uri.starts_with("https://") && verification_uri.len() <= 2048,
+            "mcp oauth verification uri must be an https URL"
+        );
+        ensure!(
+            expires_at > now,
+            "mcp oauth device authorization job expiry must be after creation"
+        );
+        ensure!(
+            poll_interval_secs > 0 && poll_interval_secs <= 3600,
+            "mcp oauth device authorization poll interval must be 1-3600 seconds"
+        );
+
+        Ok(Self {
+            job_id,
+            workspace_id,
+            server_id,
+            binding,
+            state: McpOAuthDeviceAuthorizationJobState::Pending,
+            verification_uri,
+            expires_at,
+            poll_interval_secs,
+            reason_code,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    pub fn with_state(
+        mut self,
+        state: McpOAuthDeviceAuthorizationJobState,
+        reason_code: Option<String>,
+        poll_interval_secs: Option<u64>,
+        updated_at: OffsetDateTime,
+    ) -> Result<Self> {
+        if let Some(poll_interval_secs) = poll_interval_secs {
+            ensure!(
+                poll_interval_secs > 0 && poll_interval_secs <= 3600,
+                "mcp oauth device authorization poll interval must be 1-3600 seconds"
+            );
+            self.poll_interval_secs = poll_interval_secs;
+        }
+        self.state = state;
+        self.reason_code = reason_code;
+        self.updated_at = updated_at;
+        Ok(self)
+    }
+}
+
 impl McpOAuthTokenMaterial {
     pub fn new(
         access_token: String,
@@ -243,6 +562,20 @@ fn ensure_sha256_digest(label: &str, value: &str) -> Result<()> {
         "mcp oauth {label} must be a 64-character SHA-256 hex digest"
     );
     Ok(())
+}
+
+fn validate_oauth_endpoint(label: &str, issuer: &str, value: String) -> Result<String> {
+    let value = value.trim().to_owned();
+    ensure!(
+        value.starts_with("https://"),
+        "mcp oauth {label} must be an https URL"
+    );
+    ensure!(
+        value == issuer || value.starts_with(&format!("{issuer}/")),
+        "mcp oauth {label} must match issuer"
+    );
+    ensure!(value.len() <= 2048, "mcp oauth {label} is too long");
+    Ok(value)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

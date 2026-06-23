@@ -95,7 +95,10 @@ pub use hook_registry::{
 pub use learning_store::{ExperienceRecordStorePort, LearningIntentStorePort};
 pub use maintenance_job_store::MaintenanceJobStorePort;
 pub use mcp_authorization::{
-    McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthRefreshToken, McpOAuthTokenStorePort,
+    McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthAuthorizationWorkflowPort,
+    McpOAuthDeviceAuthorizationStart, McpOAuthDeviceAuthorizationStartRequest,
+    McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest, McpOAuthMetadataDiscoveryRequest,
+    McpOAuthRefreshToken, McpOAuthTokenStorePort,
 };
 pub use mcp_client::{
     McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
