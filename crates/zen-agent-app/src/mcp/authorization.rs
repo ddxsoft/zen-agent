@@ -150,27 +150,55 @@ impl<'a> McpAuthorizationAppService<'a> {
         server_id: &str,
     ) -> Result<McpAuthorizationStatusSnapshot> {
         let config = self.config(server_id)?;
-        let job = self
-            .device_store()?
-            .current_device_authorization_job(
-                &build_bootstrap_workspace(),
-                &McpServerId::new(config.server_id.clone())?,
+        let workspace_id = build_bootstrap_workspace();
+        let server = McpServerId::new(config.server_id.clone())?;
+        let store = self.device_store()?;
+        let metadata_record = store
+            .current_oauth_metadata_for_server(
+                &workspace_id,
+                &server,
+                &config_digest_without_prefix(config),
             )
             .await?;
-        let authorization_state = job.as_ref().map(|job| match job.state {
-            McpOAuthDeviceAuthorizationJobState::Pending
-            | McpOAuthDeviceAuthorizationJobState::SlowDown => {
-                McpAuthorizationState::AuthorizationRequired
+        let authorization = match metadata_record.as_ref() {
+            Some(metadata_record) => {
+                let binding = metadata_record.registration.to_token_binding(
+                    workspace_id.clone(),
+                    server.clone(),
+                    metadata_record.config_digest.clone(),
+                )?;
+                self.authorization_store()?
+                    .current_authorization(&binding)
+                    .await?
             }
-            McpOAuthDeviceAuthorizationJobState::Authorized => McpAuthorizationState::Authorized,
-            McpOAuthDeviceAuthorizationJobState::Denied => McpAuthorizationState::Denied,
-            McpOAuthDeviceAuthorizationJobState::Expired => McpAuthorizationState::Expired,
-        });
+            None => None,
+        };
+        let job = store
+            .current_device_authorization_job(&workspace_id, &server)
+            .await?;
+        let authorization_state = authorization
+            .as_ref()
+            .map(|record| record.state)
+            .or_else(|| {
+                job.as_ref().map(|job| match job.state {
+                    McpOAuthDeviceAuthorizationJobState::Pending
+                    | McpOAuthDeviceAuthorizationJobState::SlowDown => {
+                        McpAuthorizationState::AuthorizationRequired
+                    }
+                    McpOAuthDeviceAuthorizationJobState::Authorized => {
+                        McpAuthorizationState::Authorized
+                    }
+                    McpOAuthDeviceAuthorizationJobState::Denied => McpAuthorizationState::Denied,
+                    McpOAuthDeviceAuthorizationJobState::Expired => McpAuthorizationState::Expired,
+                })
+            });
         Ok(McpAuthorizationStatusSnapshot {
             server_id: config.server_id.clone(),
             job,
             authorization_state,
-            reason_code: "mcp.authorization.status".to_owned(),
+            reason_code: authorization
+                .and_then(|record| record.reason_code)
+                .unwrap_or_else(|| "mcp.authorization.status".to_owned()),
             redaction_marker: "REDACTED".to_owned(),
         })
     }

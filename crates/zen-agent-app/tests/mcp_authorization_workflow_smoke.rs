@@ -265,6 +265,41 @@ async fn refresh_without_protected_token_expires_local_authorization() -> Result
 }
 
 #[tokio::test]
+async fn authorization_status_prefers_persisted_expired_state_without_provider_call() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000748",
+            "mcp.docs_http",
+        )?),
+        workflow.clone(),
+        Arc::new(FakePublicOAuthStore::default()),
+        Arc::new(FakeAuthorizationStore::default()),
+        Arc::new(FakeTokenStore::default()),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    app.mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    app.mcp_authorization()
+        .refresh_mcp_authorization_for_operator("docs_http")
+        .await?;
+
+    let status = app
+        .mcp_authorization()
+        .mcp_authorization_status_for_operator("docs_http")
+        .await?;
+
+    assert_eq!(status.authorization_state, Some(McpAuthorizationState::Expired));
+    assert_eq!(status.reason_code, "mcp.authorization.refresh_failed");
+    assert_eq!(workflow.metadata_count(), 1);
+    assert_eq!(workflow.start_count(), 1);
+    assert_eq!(workflow.poll_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn refresh_replaces_protected_tokens_and_keeps_authorization() -> Result<()> {
     let workflow = Arc::new(FakeOAuthWorkflow::default());
     workflow.set_refresh_outcome(McpOAuthRefreshOutcome::Refreshed {
