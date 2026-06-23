@@ -10,6 +10,7 @@ mod gateway_binding_store;
 mod hook_registry;
 mod learning_store;
 mod maintenance_job_store;
+mod mcp_authorization_store;
 mod mcp_operator_store;
 mod memory_store;
 mod profile_store;

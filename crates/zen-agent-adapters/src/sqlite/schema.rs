@@ -580,6 +580,43 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS mcp_oauth_authorizations (
+            workspace_id TEXT NOT NULL,
+            server_id TEXT NOT NULL,
+            issuer TEXT NOT NULL,
+            client_id TEXT NOT NULL,
+            scopes_json TEXT NOT NULL,
+            audience TEXT,
+            config_digest TEXT NOT NULL,
+            metadata_digest TEXT NOT NULL,
+            state TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT,
+            reason_code TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (workspace_id, server_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_mcp_oauth_authorizations_binding
+        ON mcp_oauth_authorizations(
+            workspace_id,
+            server_id,
+            config_digest,
+            metadata_digest
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS mcp_server_check_evidence (
             evidence_id TEXT PRIMARY KEY,
             workspace_id TEXT NOT NULL,
