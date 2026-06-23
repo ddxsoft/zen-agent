@@ -766,6 +766,58 @@ async fn oauth_http_mcp_e2e_authorize_check_catalog_and_bounded_invoke() -> Resu
 }
 
 #[tokio::test]
+async fn oauth_http_mcp_e2e_failure_revoked_blocks_check_and_invoke_before_transport() -> Result<()> {
+    let mcp_client = CountingMcpClient::ready("docs_http");
+    let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let device_store = Arc::new(FakePublicOAuthStore::default());
+    let service = build_oauth_operator_app(
+        mcp_client.clone(),
+        workflow,
+        auth_store.clone(),
+        token_store,
+        device_store.clone(),
+    )
+    .await?;
+
+    service
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    let job_id = device_store.latest_job_id().expect("device job");
+    service
+        .mcp_authorization()
+        .poll_mcp_authorization_for_operator(job_id)
+        .await?;
+    service
+        .mcp_authorization()
+        .revoke_mcp_authorization_for_operator("docs_http")
+        .await?;
+
+    let check = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await
+        .expect_err("revoked authorization must block MCP check");
+    assert!(check.to_string().contains("mcp.authorization.revoked"));
+
+    let session = service.session().start_session().await?;
+    let invoke = service
+        .session()
+        .submit_prompt(
+            session.session_id,
+            "tool:mcp.docs_http.search_docs_0 {\"query\":\"revoked\"}".to_owned(),
+        )
+        .await
+        .expect_err("revoked authorization must block MCP invoke");
+    assert!(invoke.to_string().contains("mcp.authorization.revoked"));
+    assert_eq!(mcp_client.initialize_count(), 0);
+    assert_eq!(mcp_client.invoke_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn authorization_state_projects_into_operator_snapshots_without_refresh() -> Result<()> {
     let mcp_client = CountingMcpClient::ready("docs_http");
     let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
