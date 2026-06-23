@@ -18,7 +18,8 @@ use zen_agent_ports::{
     McpOAuthDeviceAuthorizationStart, McpOAuthDeviceAuthorizationStartRequest,
     McpOAuthDeviceAuthorizationStorePort, McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest,
     McpOAuthMetadataDiscoveryRequest, McpOAuthMetadataQuery, McpOAuthMetadataRecord,
-    McpOAuthRefreshToken, McpOAuthTokenStorePort,
+    McpOAuthRefreshOutcome, McpOAuthRefreshRequest, McpOAuthRefreshToken,
+    McpOAuthTokenStorePort,
 };
 
 const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -27,6 +28,8 @@ const DEVICE_CODE_SENTINEL: &str = "DEVICE_CODE_M2_FINAL_SENTINEL";
 const USER_CODE_SENTINEL: &str = "USER_CODE_M2_FINAL_SENTINEL";
 const ACCESS_TOKEN_SENTINEL: &str = "ACCESS_TOKEN_M2_FINAL_SENTINEL";
 const REFRESH_TOKEN_SENTINEL: &str = "REFRESH_TOKEN_M2_FINAL_SENTINEL";
+const ACCESS_TOKEN_M3_SENTINEL: &str = "ACCESS_TOKEN_M3_REFRESH_SENTINEL";
+const REFRESH_TOKEN_M3_SENTINEL: &str = "REFRESH_TOKEN_M3_REFRESH_SENTINEL";
 
 #[tokio::test]
 async fn device_authorization_start_dedupes_and_redacts_public_status() -> Result<()> {
@@ -261,6 +264,69 @@ async fn refresh_without_protected_token_expires_local_authorization() -> Result
     Ok(())
 }
 
+#[tokio::test]
+async fn refresh_replaces_protected_tokens_and_keeps_authorization() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    workflow.set_refresh_outcome(McpOAuthRefreshOutcome::Refreshed {
+        token_material: McpOAuthTokenMaterial::new(
+            ACCESS_TOKEN_M3_SENTINEL.to_owned(),
+            Some(REFRESH_TOKEN_M3_SENTINEL.to_owned()),
+            None,
+        )?,
+    });
+    let public_store = Arc::new(FakePublicOAuthStore::default());
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000747",
+            "mcp.docs_http",
+        )?),
+        workflow.clone(),
+        public_store,
+        auth_store.clone(),
+        token_store.clone(),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    let started = app
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    for _ in 0..3 {
+        app.mcp_authorization()
+            .poll_mcp_authorization_for_operator(started.job_id.clone())
+            .await?;
+    }
+
+    let refreshed = app
+        .mcp_authorization()
+        .refresh_mcp_authorization_for_operator("docs_http")
+        .await?;
+
+    assert_eq!(refreshed.state, McpAuthorizationState::Authorized);
+    assert_eq!(
+        token_store
+            .latest_access_token()
+            .expect("replacement access token")
+            .expose_secret(),
+        ACCESS_TOKEN_M3_SENTINEL
+    );
+    assert_eq!(
+        token_store
+            .latest_refresh_token()
+            .expect("replacement refresh token")
+            .expose_secret(),
+        REFRESH_TOKEN_M3_SENTINEL
+    );
+    assert_eq!(
+        auth_store.latest_state(),
+        Some(McpAuthorizationState::Authorized)
+    );
+    assert_eq!(workflow.refresh_count(), 1);
+    Ok(())
+}
+
 async fn test_app(
     trust_policy: Option<zen_agent_domain::ExternalSourceTrustPolicy>,
     workflow: Arc<FakeOAuthWorkflow>,
@@ -297,6 +363,8 @@ struct FakeOAuthWorkflow {
     metadata_calls: Mutex<u32>,
     start_calls: Mutex<u32>,
     poll_calls: Mutex<u32>,
+    refresh_calls: Mutex<u32>,
+    refresh_outcome: Mutex<Option<McpOAuthRefreshOutcome>>,
 }
 
 impl FakeOAuthWorkflow {
@@ -310,6 +378,14 @@ impl FakeOAuthWorkflow {
 
     fn poll_count(&self) -> u32 {
         *self.poll_calls.lock().expect("poll lock")
+    }
+
+    fn refresh_count(&self) -> u32 {
+        *self.refresh_calls.lock().expect("refresh lock")
+    }
+
+    fn set_refresh_outcome(&self, outcome: McpOAuthRefreshOutcome) {
+        *self.refresh_outcome.lock().expect("refresh outcome lock") = Some(outcome);
     }
 }
 
@@ -388,6 +464,21 @@ impl McpOAuthAuthorizationWorkflowPort for FakeOAuthWorkflow {
         _job_id: &McpOAuthDeviceAuthorizationJobId,
     ) -> Result<Option<McpOAuthDeviceAuthorizationJob>> {
         Ok(None)
+    }
+
+    async fn refresh_authorization(
+        &self,
+        _request: McpOAuthRefreshRequest,
+    ) -> Result<McpOAuthRefreshOutcome> {
+        *self.refresh_calls.lock().expect("refresh lock") += 1;
+        Ok(self
+            .refresh_outcome
+            .lock()
+            .expect("refresh outcome lock")
+            .clone()
+            .unwrap_or(McpOAuthRefreshOutcome::Failed {
+                reason_code: "mcp.authorization.refresh_failed".to_owned(),
+            }))
     }
 }
 
