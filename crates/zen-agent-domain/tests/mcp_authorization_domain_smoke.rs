@@ -1,8 +1,9 @@
 use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
 use zen_agent_domain::{
-    McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthTokenBinding,
-    McpOAuthTokenBindingInput, McpOAuthTokenMaterial, McpServerId, WorkspaceId,
+    McpAuthorizationExpiry, McpAuthorizationLifecycleSnapshot, McpAuthorizationState,
+    McpOAuthAuthorizationRecord, McpOAuthTokenBinding, McpOAuthTokenBindingInput,
+    McpOAuthTokenMaterial, McpServerId, WorkspaceId,
 };
 
 fn sha256(value: &str) -> String {
@@ -137,5 +138,59 @@ fn oauth_public_domain_values_omit_all_m1_secret_sentinels() -> anyhow::Result<(
         assert!(!serde_text.contains(sentinel));
     }
 
+    Ok(())
+}
+
+#[test]
+fn authorization_lifecycle_snapshot_classifies_expiry_and_keeps_revocation_local() -> anyhow::Result<()> {
+    let now = OffsetDateTime::now_utc();
+    let binding = McpOAuthTokenBinding::new(binding_input()?)?;
+    let expired = McpOAuthAuthorizationRecord::new(
+        binding.clone(),
+        McpAuthorizationState::Authorized,
+        now - Duration::hours(2),
+        Some(now - Duration::minutes(1)),
+        Some("mcp.authorization.authorized".to_owned()),
+    )?
+    .with_state(
+        McpAuthorizationState::Expired,
+        Some("mcp.authorization.refresh_failed".to_owned()),
+        now,
+    );
+
+    let expired_snapshot = McpAuthorizationLifecycleSnapshot::from_record(&expired, now);
+    assert_eq!(expired_snapshot.state, McpAuthorizationState::Expired);
+    assert_eq!(expired_snapshot.expiry, McpAuthorizationExpiry::Expired);
+    assert_eq!(
+        expired_snapshot.reason_code.as_deref(),
+        Some("mcp.authorization.refresh_failed")
+    );
+
+    let revoked = expired.with_state(
+        McpAuthorizationState::Revoked,
+        Some("mcp.authorization.revoked".to_owned()),
+        now,
+    );
+    let revoked_snapshot = McpAuthorizationLifecycleSnapshot::from_record(&revoked, now);
+    assert_eq!(revoked_snapshot.state, McpAuthorizationState::Revoked);
+    assert_eq!(revoked_snapshot.expiry, McpAuthorizationExpiry::Expired);
+    assert_eq!(
+        revoked_snapshot.reason_code.as_deref(),
+        Some("mcp.authorization.revoked")
+    );
+    assert_eq!(
+        revoked_snapshot.next_action.as_deref(),
+        Some("mcp authorize docs")
+    );
+
+    let rendered = format!("{revoked_snapshot:?}{}", serde_json::to_string(&revoked_snapshot)?);
+    for sentinel in [
+        "ACCESS_TOKEN_M3_FINAL_SENTINEL",
+        "REFRESH_TOKEN_M3_FINAL_SENTINEL",
+        "CLIENT_SECRET_M3_FINAL_SENTINEL",
+        "RAW_BODY_M3_FINAL_SENTINEL",
+    ] {
+        assert!(!rendered.contains(sentinel));
+    }
     Ok(())
 }

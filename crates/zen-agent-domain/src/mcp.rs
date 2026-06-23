@@ -142,7 +142,10 @@ pub enum McpAuthorizationState {
     AuthorizationRequired,
     Authorized,
     RefreshRequired,
+    Expired,
+    Denied,
     Revoked,
+    Stale,
     Failed,
 }
 
@@ -152,8 +155,85 @@ impl McpAuthorizationState {
             Self::AuthorizationRequired => "authorization_required",
             Self::Authorized => "authorized",
             Self::RefreshRequired => "refresh_required",
+            Self::Expired => "expired",
+            Self::Denied => "denied",
             Self::Revoked => "revoked",
+            Self::Stale => "stale",
             Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpAuthorizationExpiry {
+    NoExpiry,
+    Current,
+    RefreshRequired,
+    Expired,
+}
+
+impl McpAuthorizationExpiry {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoExpiry => "no_expiry",
+            Self::Current => "current",
+            Self::RefreshRequired => "refresh_required",
+            Self::Expired => "expired",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpAuthorizationLifecycleSnapshot {
+    pub server_id: McpServerId,
+    pub state: McpAuthorizationState,
+    pub expiry: McpAuthorizationExpiry,
+    pub reason_code: Option<String>,
+    pub redaction_marker: String,
+    pub next_action: Option<String>,
+}
+
+impl McpAuthorizationLifecycleSnapshot {
+    pub fn from_record(record: &McpOAuthAuthorizationRecord, now: OffsetDateTime) -> Self {
+        let expiry = match record.expires_at {
+            None => McpAuthorizationExpiry::NoExpiry,
+            Some(expires_at) if expires_at <= now => McpAuthorizationExpiry::Expired,
+            Some(_) if record.state == McpAuthorizationState::RefreshRequired => {
+                McpAuthorizationExpiry::RefreshRequired
+            }
+            Some(_) => McpAuthorizationExpiry::Current,
+        };
+        let state = if expiry == McpAuthorizationExpiry::Expired
+            && record.state == McpAuthorizationState::Authorized
+        {
+            McpAuthorizationState::Expired
+        } else {
+            record.state
+        };
+        let next_action = match state {
+            McpAuthorizationState::Authorized => None,
+            McpAuthorizationState::RefreshRequired => Some(format!(
+                "mcp authorization-status {}",
+                record.binding.server_id.as_str()
+            )),
+            McpAuthorizationState::AuthorizationRequired
+            | McpAuthorizationState::Expired
+            | McpAuthorizationState::Denied
+            | McpAuthorizationState::Revoked
+            | McpAuthorizationState::Stale
+            | McpAuthorizationState::Failed => Some(format!(
+                "mcp authorize {}",
+                record.binding.server_id.as_str()
+            )),
+        };
+
+        Self {
+            server_id: record.binding.server_id.clone(),
+            state,
+            expiry,
+            reason_code: record.reason_code.clone(),
+            redaction_marker: "REDACTED".to_owned(),
+            next_action,
         }
     }
 }

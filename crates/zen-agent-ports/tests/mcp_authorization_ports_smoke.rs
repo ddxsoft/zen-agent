@@ -8,6 +8,8 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthRefreshToken, McpOAuthTokenStorePort,
+    McpOAuthRefreshOutcome, McpOAuthRefreshRequest, McpOAuthRevokeOutcome,
+    McpOAuthRevokeRequest,
 };
 
 const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -257,5 +259,44 @@ async fn public_port_records_omit_final_secret_sentinels() -> Result<()> {
         "ACCESS_TOKEN_FINAL_SENTINEL"
     );
 
+    Ok(())
+}
+
+#[test]
+fn refresh_and_revoke_contracts_keep_secret_material_out_of_public_debug() -> Result<()> {
+    let binding = binding()?;
+    let refresh = McpOAuthRefreshRequest {
+        binding: binding.clone(),
+        refresh_token: McpOAuthRefreshToken::new("REFRESH_TOKEN_M3_FINAL_SENTINEL".to_owned()),
+    };
+    let refreshed = McpOAuthRefreshOutcome::Refreshed {
+        token_material: McpOAuthTokenMaterial::new(
+            "ACCESS_TOKEN_M3_FINAL_SENTINEL".to_owned(),
+            Some("REFRESH_TOKEN_M3_REPLACEMENT_SENTINEL".to_owned()),
+            Some(OffsetDateTime::now_utc() + Duration::hours(1)),
+        )?,
+    };
+    let revoke = McpOAuthRevokeRequest {
+        binding,
+        refresh_token: McpOAuthRefreshToken::new("REFRESH_TOKEN_M3_FINAL_SENTINEL".to_owned()),
+    };
+    let remote_failure = McpOAuthRevokeOutcome::RemoteFailed {
+        reason_code: "mcp.authorization.revoke_remote_failed".to_owned(),
+    };
+
+    let rendered = format!("{refresh:?}{refreshed:?}{revoke:?}{remote_failure:?}");
+    for sentinel in [
+        "ACCESS_TOKEN_M3_FINAL_SENTINEL",
+        "REFRESH_TOKEN_M3_FINAL_SENTINEL",
+        "REFRESH_TOKEN_M3_REPLACEMENT_SENTINEL",
+        "CLIENT_SECRET_M3_FINAL_SENTINEL",
+        "RAW_BODY_M3_FINAL_SENTINEL",
+    ] {
+        assert!(!rendered.contains(sentinel));
+    }
+    assert_eq!(
+        remote_failure.reason_code(),
+        "mcp.authorization.revoke_remote_failed"
+    );
     Ok(())
 }

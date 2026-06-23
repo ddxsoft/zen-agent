@@ -138,7 +138,8 @@ pub use managed_runtime::{
     RuntimeSourcePolicyState, RuntimeVersionRequirement,
 };
 pub use mcp::{
-    McpAuthorizationState, McpCatalogSanitizedResourceDescriptor,
+    McpAuthorizationExpiry, McpAuthorizationLifecycleSnapshot, McpAuthorizationState,
+    McpCatalogSanitizedResourceDescriptor,
     McpCatalogSanitizedToolDescriptor, McpCatalogSnapshot, McpCatalogSnapshotQuery,
     McpConnectionState, McpOAuthAuthorizationRecord, McpOAuthDeviceAuthorizationJob,
     McpOAuthDeviceAuthorizationJobId, McpOAuthDeviceAuthorizationJobState, McpOAuthGrantPolicy,

@@ -105,6 +105,93 @@ pub struct McpOAuthDevicePollRequest {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+pub struct McpOAuthRefreshRequest {
+    pub binding: McpOAuthTokenBinding,
+    pub refresh_token: McpOAuthRefreshToken,
+}
+
+impl std::fmt::Debug for McpOAuthRefreshRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("McpOAuthRefreshRequest")
+            .field("binding", &self.binding)
+            .field("refresh_token", &"REDACTED")
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum McpOAuthRefreshOutcome {
+    Refreshed {
+        token_material: McpOAuthTokenMaterial,
+    },
+    Failed {
+        reason_code: String,
+    },
+}
+
+impl std::fmt::Debug for McpOAuthRefreshOutcome {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refreshed { .. } => formatter
+                .debug_struct("Refreshed")
+                .field("token_material", &"REDACTED")
+                .finish(),
+            Self::Failed { reason_code } => formatter
+                .debug_struct("Failed")
+                .field("reason_code", reason_code)
+                .finish(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct McpOAuthRevokeRequest {
+    pub binding: McpOAuthTokenBinding,
+    pub refresh_token: McpOAuthRefreshToken,
+}
+
+impl std::fmt::Debug for McpOAuthRevokeRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("McpOAuthRevokeRequest")
+            .field("binding", &self.binding)
+            .field("refresh_token", &"REDACTED")
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum McpOAuthRevokeOutcome {
+    Revoked,
+    NotSupported,
+    RemoteFailed { reason_code: String },
+}
+
+impl McpOAuthRevokeOutcome {
+    pub fn reason_code(&self) -> &str {
+        match self {
+            Self::Revoked => "mcp.authorization.revoked",
+            Self::NotSupported => "mcp.authorization.revoke_not_supported",
+            Self::RemoteFailed { reason_code } => reason_code,
+        }
+    }
+}
+
+impl std::fmt::Debug for McpOAuthRevokeOutcome {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Revoked => formatter.write_str("Revoked"),
+            Self::NotSupported => formatter.write_str("NotSupported"),
+            Self::RemoteFailed { reason_code } => formatter
+                .debug_struct("RemoteFailed")
+                .field("reason_code", reason_code)
+                .finish(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub enum McpOAuthDevicePollOutcome {
     Pending {
         job: McpOAuthDeviceAuthorizationJob,
@@ -169,6 +256,22 @@ pub trait McpOAuthAuthorizationWorkflowPort: Send + Sync {
         &self,
         job_id: &McpOAuthDeviceAuthorizationJobId,
     ) -> Result<Option<McpOAuthDeviceAuthorizationJob>>;
+
+    async fn refresh_authorization(
+        &self,
+        _request: McpOAuthRefreshRequest,
+    ) -> Result<McpOAuthRefreshOutcome> {
+        Ok(McpOAuthRefreshOutcome::Failed {
+            reason_code: "mcp.authorization.refresh_not_supported".to_owned(),
+        })
+    }
+
+    async fn revoke_authorization(
+        &self,
+        _request: McpOAuthRevokeRequest,
+    ) -> Result<McpOAuthRevokeOutcome> {
+        Ok(McpOAuthRevokeOutcome::NotSupported)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
