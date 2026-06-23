@@ -177,7 +177,11 @@ fn parse_authorization_state(value: &str) -> Result<McpAuthorizationState> {
         "authorization_required" => Ok(McpAuthorizationState::AuthorizationRequired),
         "authorized" => Ok(McpAuthorizationState::Authorized),
         "refresh_required" => Ok(McpAuthorizationState::RefreshRequired),
+        "device_pending" => Ok(McpAuthorizationState::DevicePending),
+        "expired" => Ok(McpAuthorizationState::Expired),
+        "denied" => Ok(McpAuthorizationState::Denied),
         "revoked" => Ok(McpAuthorizationState::Revoked),
+        "stale" => Ok(McpAuthorizationState::Stale),
         "failed" => Ok(McpAuthorizationState::Failed),
         _ => Err(anyhow!("unknown mcp oauth authorization state: {value}")),
     }

@@ -811,6 +811,121 @@ async fn authorization_state_projects_into_readiness_without_refresh() -> Result
 }
 
 #[tokio::test]
+async fn device_pending_projects_authorization_status_action_without_refresh() -> Result<()> {
+    let workspace = unique_workspace("mcp-oauth-device-pending-projection")?;
+    write_oauth_http_mcp_config(&workspace)?;
+    let mcp_client = CountingMcpClient::ready("docs_http");
+    let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let device_store = Arc::new(FakePublicOAuthStore::default());
+    let service = build_oauth_operator_app_with_workspace(
+        workspace,
+        mcp_client,
+        workflow.clone(),
+        auth_store,
+        token_store,
+        device_store,
+    )
+    .await?;
+
+    service
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+
+    let inspected = service
+        .extensions()
+        .inspect_mcp_server_for_operator("docs_http".to_owned())
+        .await?;
+    assert_eq!(
+        inspected.authorization_state.as_deref(),
+        Some("device_pending")
+    );
+    assert_eq!(
+        inspected.authorization_reason_code.as_deref(),
+        Some("mcp.authorization.device_pending")
+    );
+    assert_eq!(inspected.authorization_expiry.as_deref(), Some("current"));
+    assert_eq!(
+        inspected.authorization_redaction_marker.as_deref(),
+        Some("REDACTED")
+    );
+    assert_eq!(
+        inspected.next_action.as_deref(),
+        Some("mcp authorization-status docs_http")
+    );
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+    let evidence = mcp_static_readiness_evidence(&readiness)?;
+    let server = mcp_static_readiness_server(&evidence, "docs_http");
+    assert_eq!(server["authorization_state"], "device_pending");
+    assert_eq!(
+        server["authorization_reason_code"],
+        "mcp.authorization.device_pending"
+    );
+    assert_eq!(server["authorization_expiry"], "current");
+    assert_eq!(server["next_action"], "mcp authorization-status docs_http");
+    assert_eq!(workflow.refresh_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn authorized_state_retains_mcp_check_action_in_readiness() -> Result<()> {
+    let workspace = unique_workspace("mcp-oauth-authorized-readiness-action")?;
+    write_oauth_http_mcp_config(&workspace)?;
+    let mcp_client = CountingMcpClient::ready("docs_http");
+    let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let device_store = Arc::new(FakePublicOAuthStore::default());
+    let service = build_oauth_operator_app_with_workspace(
+        workspace,
+        mcp_client,
+        workflow.clone(),
+        auth_store,
+        token_store,
+        device_store.clone(),
+    )
+    .await?;
+
+    service
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    let job_id = device_store.latest_job_id().expect("device job");
+    service
+        .mcp_authorization()
+        .poll_mcp_authorization_for_operator(job_id)
+        .await?;
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+    let evidence = mcp_static_readiness_evidence(&readiness)?;
+    let server = mcp_static_readiness_server(&evidence, "docs_http");
+    assert_eq!(server["authorization_state"], "authorized");
+    assert_eq!(
+        server["authorization_reason_code"],
+        "mcp.authorization.authorized"
+    );
+    assert_eq!(server["authorization_expiry"], "current");
+    assert_eq!(server["next_action"], "mcp check docs_http");
+    assert_eq!(
+        evidence["mcp_next_actions"]
+            .as_array()
+            .expect("mcp next actions")
+            .first()
+            .and_then(|value| value.as_str()),
+        Some("mcp check docs_http")
+    );
+    assert_eq!(workflow.refresh_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_declared_stdio_setup_needed_records_runtime_evidence_without_startup() -> Result<()>
 {
     let mcp_client = CountingMcpClient::ready("runtime_docs");
@@ -1184,6 +1299,31 @@ grant_policy = "device_authorization"
 "#,
     )?;
     Ok(())
+}
+
+fn mcp_static_readiness_evidence(
+    readiness: &zen_agent_app::readiness::snapshot::ReadinessSnapshot,
+) -> Result<serde_json::Value> {
+    let mcp = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "mcp.static_config")
+        .expect("mcp readiness");
+    Ok(serde_json::from_str(&mcp.evidence_json)?)
+}
+
+fn mcp_static_readiness_server<'a>(
+    evidence: &'a serde_json::Value,
+    server_id: &str,
+) -> &'a serde_json::Value {
+    evidence["mcp_servers"]
+        .as_array()
+        .and_then(|servers| {
+            servers
+                .iter()
+                .find(|server| server["server_id"] == server_id)
+        })
+        .expect("mcp readiness server")
 }
 
 #[derive(Debug)]

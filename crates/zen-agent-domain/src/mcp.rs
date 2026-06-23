@@ -142,6 +142,7 @@ pub enum McpAuthorizationState {
     AuthorizationRequired,
     Authorized,
     RefreshRequired,
+    DevicePending,
     Expired,
     Denied,
     Revoked,
@@ -155,6 +156,7 @@ impl McpAuthorizationState {
             Self::AuthorizationRequired => "authorization_required",
             Self::Authorized => "authorized",
             Self::RefreshRequired => "refresh_required",
+            Self::DevicePending => "device_pending",
             Self::Expired => "expired",
             Self::Denied => "denied",
             Self::Revoked => "revoked",
@@ -211,11 +213,15 @@ impl McpAuthorizationLifecycleSnapshot {
             record.state
         };
         let next_action = match state {
-            McpAuthorizationState::Authorized => None,
-            McpAuthorizationState::RefreshRequired => Some(format!(
-                "mcp authorization-status {}",
-                record.binding.server_id.as_str()
-            )),
+            McpAuthorizationState::Authorized => {
+                Some(format!("mcp check {}", record.binding.server_id.as_str()))
+            }
+            McpAuthorizationState::RefreshRequired | McpAuthorizationState::DevicePending => {
+                Some(format!(
+                    "mcp authorization-status {}",
+                    record.binding.server_id.as_str()
+                ))
+            }
             McpAuthorizationState::AuthorizationRequired
             | McpAuthorizationState::Expired
             | McpAuthorizationState::Denied
@@ -232,6 +238,58 @@ impl McpAuthorizationLifecycleSnapshot {
             state,
             expiry,
             reason_code: record.reason_code.clone(),
+            redaction_marker: "REDACTED".to_owned(),
+            next_action,
+        }
+    }
+
+    pub fn from_device_authorization_job(job: &McpOAuthDeviceAuthorizationJob) -> Self {
+        let (state, expiry) = match job.state {
+            McpOAuthDeviceAuthorizationJobState::Pending
+            | McpOAuthDeviceAuthorizationJobState::SlowDown => (
+                McpAuthorizationState::DevicePending,
+                McpAuthorizationExpiry::Current,
+            ),
+            McpOAuthDeviceAuthorizationJobState::Authorized => (
+                McpAuthorizationState::Authorized,
+                McpAuthorizationExpiry::Current,
+            ),
+            McpOAuthDeviceAuthorizationJobState::Denied => (
+                McpAuthorizationState::Denied,
+                McpAuthorizationExpiry::NoExpiry,
+            ),
+            McpOAuthDeviceAuthorizationJobState::Expired => (
+                McpAuthorizationState::Expired,
+                McpAuthorizationExpiry::Expired,
+            ),
+        };
+        let next_action = match state {
+            McpAuthorizationState::Authorized => {
+                Some(format!("mcp check {}", job.server_id.as_str()))
+            }
+            McpAuthorizationState::DevicePending => Some(format!(
+                "mcp authorization-status {}",
+                job.server_id.as_str()
+            )),
+            McpAuthorizationState::AuthorizationRequired
+            | McpAuthorizationState::RefreshRequired
+            | McpAuthorizationState::Expired
+            | McpAuthorizationState::Denied
+            | McpAuthorizationState::Revoked
+            | McpAuthorizationState::Stale
+            | McpAuthorizationState::Failed => {
+                Some(format!("mcp authorize {}", job.server_id.as_str()))
+            }
+        };
+
+        Self {
+            server_id: job.server_id.clone(),
+            state,
+            expiry,
+            reason_code: job
+                .reason_code
+                .clone()
+                .or_else(|| Some(job.state.as_reason_code().to_owned())),
             redaction_marker: "REDACTED".to_owned(),
             next_action,
         }

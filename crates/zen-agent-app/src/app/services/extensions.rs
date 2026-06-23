@@ -836,17 +836,21 @@ impl ExtensionService {
             return Ok(None);
         };
         let binding = metadata_record.registration.to_token_binding(
-            workspace_id,
-            server_id,
+            workspace_id.clone(),
+            server_id.clone(),
             metadata_record.config_digest.clone(),
         )?;
-        let Some(record) = authorization_store.current_authorization(&binding).await? else {
-            return Ok(None);
-        };
-        Ok(Some(McpAuthorizationLifecycleSnapshot::from_record(
-            &record,
-            OffsetDateTime::now_utc(),
-        )))
+        if let Some(record) = authorization_store.current_authorization(&binding).await? {
+            return Ok(Some(McpAuthorizationLifecycleSnapshot::from_record(
+                &record,
+                OffsetDateTime::now_utc(),
+            )));
+        }
+        Ok(device_store
+            .current_device_authorization_job(&workspace_id, &server_id)
+            .await?
+            .as_ref()
+            .map(McpAuthorizationLifecycleSnapshot::from_device_authorization_job))
     }
 
     async fn mcp_authorization_lifecycle_for_loaded_config(

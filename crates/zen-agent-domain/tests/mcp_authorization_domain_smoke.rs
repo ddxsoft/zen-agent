@@ -2,8 +2,9 @@ use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
 use zen_agent_domain::{
     McpAuthorizationExpiry, McpAuthorizationLifecycleSnapshot, McpAuthorizationState,
-    McpOAuthAuthorizationRecord, McpOAuthTokenBinding, McpOAuthTokenBindingInput,
-    McpOAuthTokenMaterial, McpServerId, WorkspaceId,
+    McpOAuthAuthorizationRecord, McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId,
+    McpOAuthTokenBinding, McpOAuthTokenBindingInput, McpOAuthTokenMaterial, McpServerId,
+    WorkspaceId,
 };
 
 fn sha256(value: &str) -> String {
@@ -142,7 +143,8 @@ fn oauth_public_domain_values_omit_all_m1_secret_sentinels() -> anyhow::Result<(
 }
 
 #[test]
-fn authorization_lifecycle_snapshot_classifies_expiry_and_keeps_revocation_local() -> anyhow::Result<()> {
+fn authorization_lifecycle_snapshot_classifies_expiry_and_keeps_revocation_local(
+) -> anyhow::Result<()> {
     let now = OffsetDateTime::now_utc();
     let binding = McpOAuthTokenBinding::new(binding_input()?)?;
     let expired = McpOAuthAuthorizationRecord::new(
@@ -183,7 +185,10 @@ fn authorization_lifecycle_snapshot_classifies_expiry_and_keeps_revocation_local
         Some("mcp authorize docs")
     );
 
-    let rendered = format!("{revoked_snapshot:?}{}", serde_json::to_string(&revoked_snapshot)?);
+    let rendered = format!(
+        "{revoked_snapshot:?}{}",
+        serde_json::to_string(&revoked_snapshot)?
+    );
     for sentinel in [
         "ACCESS_TOKEN_M3_FINAL_SENTINEL",
         "REFRESH_TOKEN_M3_FINAL_SENTINEL",
@@ -192,5 +197,51 @@ fn authorization_lifecycle_snapshot_classifies_expiry_and_keeps_revocation_local
     ] {
         assert!(!rendered.contains(sentinel));
     }
+    Ok(())
+}
+
+#[test]
+fn authorization_lifecycle_snapshot_projects_device_pending_and_authorized_actions(
+) -> anyhow::Result<()> {
+    let now = OffsetDateTime::now_utc();
+    let binding = McpOAuthTokenBinding::new(binding_input()?)?;
+    let job = McpOAuthDeviceAuthorizationJob::new_pending(
+        McpOAuthDeviceAuthorizationJobId::new("job-1")?,
+        WorkspaceId("default".to_owned()),
+        McpServerId::new("docs")?,
+        binding.clone(),
+        "https://issuer.example/device".to_owned(),
+        now + Duration::minutes(10),
+        5,
+        Some("mcp.authorization.device_pending".to_owned()),
+        now,
+    )?;
+
+    let pending = McpAuthorizationLifecycleSnapshot::from_device_authorization_job(&job);
+    assert_eq!(pending.state, McpAuthorizationState::DevicePending);
+    assert_eq!(pending.expiry, McpAuthorizationExpiry::Current);
+    assert_eq!(
+        pending.reason_code.as_deref(),
+        Some("mcp.authorization.device_pending")
+    );
+    assert_eq!(
+        pending.next_action.as_deref(),
+        Some("mcp authorization-status docs")
+    );
+
+    let authorized = McpOAuthAuthorizationRecord::new(
+        binding,
+        McpAuthorizationState::Authorized,
+        now,
+        Some(now + Duration::hours(1)),
+        Some("mcp.authorization.authorized".to_owned()),
+    )?;
+    let authorized = McpAuthorizationLifecycleSnapshot::from_record(&authorized, now);
+    assert_eq!(authorized.state, McpAuthorizationState::Authorized);
+    assert_eq!(authorized.expiry, McpAuthorizationExpiry::Current);
+    assert_eq!(authorized.next_action.as_deref(), Some("mcp check docs"));
+    assert_eq!(pending.redaction_marker, "REDACTED");
+    assert_eq!(authorized.redaction_marker, "REDACTED");
+
     Ok(())
 }
