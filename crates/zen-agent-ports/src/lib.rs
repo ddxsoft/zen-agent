@@ -19,6 +19,7 @@ mod gateway_binding_store;
 mod hook_registry;
 mod learning_store;
 mod maintenance_job_store;
+mod mcp_authorization;
 mod mcp_client;
 mod mcp_operator_store;
 mod memory_store;
@@ -93,6 +94,9 @@ pub use hook_registry::{
 };
 pub use learning_store::{ExperienceRecordStorePort, LearningIntentStorePort};
 pub use maintenance_job_store::MaintenanceJobStorePort;
+pub use mcp_authorization::{
+    McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthRefreshToken, McpOAuthTokenStorePort,
+};
 pub use mcp_client::{
     McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
     McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
