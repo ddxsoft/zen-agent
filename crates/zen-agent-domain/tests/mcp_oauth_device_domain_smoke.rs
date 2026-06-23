@@ -81,12 +81,12 @@ fn oauth_registration_metadata_and_device_job_are_bounded_and_redacted() -> anyh
 
     let rendered = format!("{job:?}{}", serde_json::to_string(&job)?);
     for sentinel in [
-        "DEVICE_CODE_M2_SENTINEL",
-        "USER_CODE_M2_SENTINEL",
-        "ACCESS_TOKEN_M2_SENTINEL",
-        "REFRESH_TOKEN_M2_SENTINEL",
-        "RAW_BODY_M2_SENTINEL",
-        "CLIENT_SECRET_M2_SENTINEL",
+        "DEVICE_CODE_M2_FINAL_SENTINEL",
+        "USER_CODE_M2_FINAL_SENTINEL",
+        "ACCESS_TOKEN_M2_FINAL_SENTINEL",
+        "REFRESH_TOKEN_M2_FINAL_SENTINEL",
+        "RAW_BODY_M2_FINAL_SENTINEL",
+        "CLIENT_SECRET_M2_FINAL_SENTINEL",
     ] {
         assert!(!rendered.contains(sentinel));
     }

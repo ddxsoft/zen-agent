@@ -279,14 +279,38 @@ impl HttpMcpFixture {
 async fn read_http_json_rpc_request(
     socket: &mut tokio::net::TcpStream,
 ) -> Result<(String, serde_json::Value)> {
-    let mut buffer = vec![0; 8192];
-    let read = socket.read(&mut buffer).await?;
-    let request = String::from_utf8_lossy(&buffer[..read]);
-    let (_, body) = request
-        .split_once("\r\n\r\n")
-        .ok_or_else(|| anyhow!("missing request body"))?;
-    let body = serde_json::from_str(body.trim_matches(char::from(0)))?;
-    Ok((request.into_owned(), body))
+    let mut buffer = Vec::new();
+    let mut chunk = [0; 1024];
+    loop {
+        let read = socket.read(&mut chunk).await?;
+        if read == 0 {
+            return Err(anyhow!("connection closed before complete request body"));
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        let Some(header_end) = buffer.windows(4).position(|window| window == b"\r\n\r\n") else {
+            continue;
+        };
+        let headers = std::str::from_utf8(&buffer[..header_end])?;
+        let content_length = headers
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>())
+            })
+            .transpose()?
+            .ok_or_else(|| anyhow!("missing content length"))?;
+        let request_length = header_end + 4 + content_length;
+        if buffer.len() < request_length {
+            continue;
+        }
+        let request = String::from_utf8(buffer[..request_length].to_vec())?;
+        let (headers, body) = request
+            .split_once("\r\n\r\n")
+            .ok_or_else(|| anyhow!("missing request body"))?;
+        let body = serde_json::from_str(body)?;
+        return Ok((headers.to_owned(), body));
+    }
 }
 
 fn fixture_response(mode: FixtureMode, headers: String, request: serde_json::Value) -> String {

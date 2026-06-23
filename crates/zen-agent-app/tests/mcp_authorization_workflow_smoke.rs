@@ -23,6 +23,10 @@ use zen_agent_ports::{
 
 const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const METADATA_DIGEST: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+const DEVICE_CODE_SENTINEL: &str = "DEVICE_CODE_M2_FINAL_SENTINEL";
+const USER_CODE_SENTINEL: &str = "USER_CODE_M2_FINAL_SENTINEL";
+const ACCESS_TOKEN_SENTINEL: &str = "ACCESS_TOKEN_M2_FINAL_SENTINEL";
+const REFRESH_TOKEN_SENTINEL: &str = "REFRESH_TOKEN_M2_FINAL_SENTINEL";
 
 #[tokio::test]
 async fn device_authorization_start_dedupes_and_redacts_public_status() -> Result<()> {
@@ -36,7 +40,7 @@ async fn device_authorization_start_dedupes_and_redacts_public_status() -> Resul
             "mcp.docs_http",
         )?),
         workflow.clone(),
-        public_store,
+        public_store.clone(),
         auth_store,
         token_store,
         Some(oauth_operator_config()),
@@ -47,7 +51,7 @@ async fn device_authorization_start_dedupes_and_redacts_public_status() -> Resul
         .mcp_authorization()
         .authorize_mcp_server_for_operator("docs_http")
         .await?;
-    assert_eq!(started.user_code.as_deref(), Some("USER_CODE_M2_SENTINEL"));
+    assert_eq!(started.user_code.as_deref(), Some(USER_CODE_SENTINEL));
     assert_eq!(workflow.start_count(), 1);
 
     let status = app
@@ -55,8 +59,8 @@ async fn device_authorization_start_dedupes_and_redacts_public_status() -> Resul
         .mcp_authorization_status_for_operator("docs_http")
         .await?;
     let rendered = format!("{status:?}");
-    assert!(!rendered.contains("USER_CODE_M2_SENTINEL"));
-    assert!(!rendered.contains("DEVICE_CODE_M2_SENTINEL"));
+    assert!(!rendered.contains(USER_CODE_SENTINEL));
+    assert!(!rendered.contains(DEVICE_CODE_SENTINEL));
 
     let repeated = app
         .mcp_authorization()
@@ -122,7 +126,7 @@ async fn device_authorization_poll_updates_state_and_writes_successful_tokens() 
             "mcp.docs_http",
         )?),
         workflow,
-        public_store,
+        public_store.clone(),
         auth_store.clone(),
         token_store.clone(),
         Some(oauth_operator_config()),
@@ -156,7 +160,14 @@ async fn device_authorization_poll_updates_state_and_writes_successful_tokens() 
             .latest_access_token()
             .expect("stored token")
             .expose_secret(),
-        "ACCESS_TOKEN_M2_SENTINEL"
+        ACCESS_TOKEN_SENTINEL
+    );
+    assert_eq!(
+        token_store
+            .latest_refresh_token()
+            .expect("stored refresh token")
+            .expose_secret(),
+        REFRESH_TOKEN_SENTINEL
     );
     assert_eq!(
         auth_store
@@ -164,6 +175,37 @@ async fn device_authorization_poll_updates_state_and_writes_successful_tokens() 
             .expect("stored authorization"),
         McpAuthorizationState::Authorized
     );
+    assert!(!public_store.rendered().contains(ACCESS_TOKEN_SENTINEL));
+    assert!(!auth_store.rendered().contains(REFRESH_TOKEN_SENTINEL));
+    Ok(())
+}
+
+#[tokio::test]
+async fn oauth_operator_list_and_inspect_do_not_call_provider() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000744",
+            "mcp.docs_http",
+        )?),
+        workflow.clone(),
+        Arc::new(FakePublicOAuthStore::default()),
+        Arc::new(FakeAuthorizationStore::default()),
+        Arc::new(FakeTokenStore::default()),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+
+    let listed = app.extensions().list_mcp_servers_for_operator().await?;
+    assert_eq!(listed.len(), 1);
+    let inspected = app
+        .extensions()
+        .inspect_mcp_server_for_operator("docs_http".to_owned())
+        .await?;
+    assert_eq!(inspected.server_id, "docs_http");
+    assert_eq!(workflow.metadata_count(), 0);
+    assert_eq!(workflow.start_count(), 0);
+    assert_eq!(workflow.poll_count(), 0);
     Ok(())
 }
 
@@ -213,6 +255,10 @@ impl FakeOAuthWorkflow {
     fn start_count(&self) -> u32 {
         *self.start_calls.lock().expect("start lock")
     }
+
+    fn poll_count(&self) -> u32 {
+        *self.poll_calls.lock().expect("poll lock")
+    }
 }
 
 #[async_trait]
@@ -245,7 +291,7 @@ impl McpOAuthAuthorizationWorkflowPort for FakeOAuthWorkflow {
         Ok(McpOAuthDeviceAuthorizationStart {
             job,
             verification_uri: "https://issuer.example/verify".to_owned(),
-            user_code: "USER_CODE_M2_SENTINEL".to_owned(),
+            user_code: USER_CODE_SENTINEL.to_owned(),
             poll_interval_secs: 5,
         })
     }
@@ -277,8 +323,8 @@ impl McpOAuthAuthorizationWorkflowPort for FakeOAuthWorkflow {
             _ => McpOAuthDevicePollOutcome::Authorized {
                 job,
                 token_material: McpOAuthTokenMaterial::new(
-                    "ACCESS_TOKEN_M2_SENTINEL".to_owned(),
-                    Some("REFRESH_TOKEN_M2_SENTINEL".to_owned()),
+                    ACCESS_TOKEN_SENTINEL.to_owned(),
+                    Some(REFRESH_TOKEN_SENTINEL.to_owned()),
                     None,
                 )?,
             },
@@ -384,6 +430,16 @@ impl McpOAuthDeviceAuthorizationStorePort for FakePublicOAuthStore {
     }
 }
 
+impl FakePublicOAuthStore {
+    fn rendered(&self) -> String {
+        format!(
+            "{:?}{:?}",
+            self.metadata.lock().expect("metadata lock"),
+            self.jobs.lock().expect("job lock"),
+        )
+    }
+}
+
 #[derive(Default)]
 struct FakeAuthorizationStore {
     records: Mutex<Vec<McpOAuthAuthorizationRecord>>,
@@ -396,6 +452,10 @@ impl FakeAuthorizationStore {
             .expect("auth lock")
             .last()
             .map(|record| record.state)
+    }
+
+    fn rendered(&self) -> String {
+        format!("{:?}", self.records.lock().expect("auth lock"))
     }
 }
 
@@ -442,6 +502,15 @@ impl FakeTokenStore {
             .expect("token lock")
             .last()
             .map(|(_, material)| McpOAuthAccessToken::new(material.access_token().to_owned()))
+    }
+
+    fn latest_refresh_token(&self) -> Option<McpOAuthRefreshToken> {
+        self.tokens
+            .lock()
+            .expect("token lock")
+            .last()
+            .and_then(|(_, material)| material.refresh_token())
+            .map(|token| McpOAuthRefreshToken::new(token.to_owned()))
     }
 }
 

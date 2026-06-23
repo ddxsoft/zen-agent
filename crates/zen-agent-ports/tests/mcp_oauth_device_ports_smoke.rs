@@ -16,6 +16,10 @@ use zen_agent_ports::{
 };
 
 const METADATA_DIGEST: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+const DEVICE_CODE_SENTINEL: &str = "DEVICE_CODE_M2_FINAL_SENTINEL";
+const USER_CODE_SENTINEL: &str = "USER_CODE_M2_FINAL_SENTINEL";
+const ACCESS_TOKEN_SENTINEL: &str = "ACCESS_TOKEN_M2_FINAL_SENTINEL";
+const REFRESH_TOKEN_SENTINEL: &str = "REFRESH_TOKEN_M2_FINAL_SENTINEL";
 
 #[derive(Default)]
 struct FakeWorkflow {
@@ -62,7 +66,7 @@ impl McpOAuthAuthorizationWorkflowPort for FakeWorkflow {
         Ok(McpOAuthDeviceAuthorizationStart {
             job,
             verification_uri: "https://issuer.example/verify".to_owned(),
-            user_code: "USER_CODE_M2_SENTINEL".to_owned(),
+            user_code: USER_CODE_SENTINEL.to_owned(),
             poll_interval_secs: 5,
         })
     }
@@ -92,8 +96,8 @@ impl McpOAuthAuthorizationWorkflowPort for FakeWorkflow {
                 McpOAuthDevicePollOutcome::Authorized {
                     job: job.clone(),
                     token_material: McpOAuthTokenMaterial::new(
-                        "ACCESS_TOKEN_M2_SENTINEL".to_owned(),
-                        Some("REFRESH_TOKEN_M2_SENTINEL".to_owned()),
+                        ACCESS_TOKEN_SENTINEL.to_owned(),
+                        Some(REFRESH_TOKEN_SENTINEL.to_owned()),
                         None,
                     )?,
                 }
@@ -161,7 +165,7 @@ async fn oauth_device_workflow_port_keeps_public_status_redacted() -> Result<()>
             registration,
         })
         .await?;
-    assert_eq!(started.user_code, "USER_CODE_M2_SENTINEL");
+    assert_eq!(started.user_code, USER_CODE_SENTINEL);
 
     let public_status = workflow
         .authorization_job_status(&started.job.job_id)
@@ -171,8 +175,8 @@ async fn oauth_device_workflow_port_keeps_public_status_redacted() -> Result<()>
         "{public_status:?}{}",
         serde_json::to_string(&public_status)?
     );
-    assert!(!rendered_status.contains("USER_CODE_M2_SENTINEL"));
-    assert!(!rendered_status.contains("DEVICE_CODE_M2_SENTINEL"));
+    assert!(!rendered_status.contains(USER_CODE_SENTINEL));
+    assert!(!rendered_status.contains(DEVICE_CODE_SENTINEL));
 
     let pending = workflow
         .poll_device_authorization(McpOAuthDevicePollRequest {
@@ -203,10 +207,10 @@ async fn oauth_device_workflow_port_keeps_public_status_redacted() -> Result<()>
     else {
         panic!("expected authorized outcome");
     };
-    assert_eq!(token_material.access_token(), "ACCESS_TOKEN_M2_SENTINEL");
+    assert_eq!(token_material.access_token(), ACCESS_TOKEN_SENTINEL);
     let public_rendered = format!("{job:?}{}", serde_json::to_string(&job)?);
-    assert!(!public_rendered.contains("ACCESS_TOKEN_M2_SENTINEL"));
-    assert!(!public_rendered.contains("REFRESH_TOKEN_M2_SENTINEL"));
+    assert!(!public_rendered.contains(ACCESS_TOKEN_SENTINEL));
+    assert!(!public_rendered.contains(REFRESH_TOKEN_SENTINEL));
 
     Ok(())
 }

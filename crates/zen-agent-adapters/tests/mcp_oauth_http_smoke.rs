@@ -10,6 +10,12 @@ use zen_agent_domain::{
 use zen_agent_ports::McpOAuthDevicePollOutcome;
 
 const METADATA_DIGEST: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+const DEVICE_CODE_SENTINEL: &str = "DEVICE_CODE_M2_FINAL_SENTINEL";
+const USER_CODE_SENTINEL: &str = "USER_CODE_M2_FINAL_SENTINEL";
+const ACCESS_TOKEN_SENTINEL: &str = "ACCESS_TOKEN_M2_FINAL_SENTINEL";
+const REFRESH_TOKEN_SENTINEL: &str = "REFRESH_TOKEN_M2_FINAL_SENTINEL";
+const CLIENT_SECRET_SENTINEL: &str = "CLIENT_SECRET_M2_FINAL_SENTINEL";
+const RAW_BODY_SENTINEL: &str = "RAW_BODY_M2_FINAL_SENTINEL";
 
 #[tokio::test]
 async fn oauth_http_discovers_https_metadata_and_rejects_invalid_metadata() -> Result<()> {
@@ -97,7 +103,7 @@ async fn oauth_http_discovers_https_metadata_and_rejects_invalid_metadata() -> R
         .expect_err("malformed JSON must fail");
     let message = err.to_string();
     assert!(message.contains("mcp.authorization.metadata_invalid"));
-    assert!(!message.contains("RAW_BODY_M2_SENTINEL"));
+    assert!(!message.contains(RAW_BODY_SENTINEL));
 
     Ok(())
 }
@@ -124,13 +130,13 @@ async fn oauth_http_starts_device_authorization_without_secret_bearing_config() 
         .start_device_authorization(&metadata, &registration()?)
         .await?;
 
-    assert_eq!(start.user_code(), "USER_CODE_M2_SENTINEL");
+    assert_eq!(start.user_code(), USER_CODE_SENTINEL);
     assert_eq!(
         start.device_code().expose_secret(),
-        "DEVICE_CODE_M2_SENTINEL"
+        DEVICE_CODE_SENTINEL
     );
     assert_eq!(start.verification_uri(), "https://issuer.example/verify");
-    assert!(!format!("{start:?}").contains("DEVICE_CODE_M2_SENTINEL"));
+    assert!(!format!("{start:?}").contains(DEVICE_CODE_SENTINEL));
     Ok(())
 }
 
@@ -150,7 +156,7 @@ async fn oauth_http_poll_maps_stable_outcomes_and_redacts_raw_bodies() -> Result
             Some(fixture.base_url()),
         )?;
         let outcome = client
-            .poll_device_token(&metadata()?, &registration()?, "DEVICE_CODE_M2_SENTINEL")
+            .poll_device_token(&metadata()?, &registration()?, DEVICE_CODE_SENTINEL)
             .await?;
         match (expected, outcome) {
             ("pending", McpOAuthDevicePollOutcome::Pending { .. }) => {}
@@ -169,12 +175,12 @@ async fn oauth_http_poll_maps_stable_outcomes_and_redacts_raw_bodies() -> Result
         Some(fixture.base_url()),
     )?;
     let outcome = client
-        .poll_device_token(&metadata()?, &registration()?, "DEVICE_CODE_M2_SENTINEL")
+        .poll_device_token(&metadata()?, &registration()?, DEVICE_CODE_SENTINEL)
         .await?;
     let McpOAuthDevicePollOutcome::Authorized { token_material, .. } = outcome else {
         panic!("expected authorized outcome");
     };
-    assert_eq!(token_material.access_token(), "ACCESS_TOKEN_M2_SENTINEL");
+    assert_eq!(token_material.access_token(), ACCESS_TOKEN_SENTINEL);
 
     let malformed = OAuthFixture::spawn(FixtureMode::MalformedJson).await?;
     let client = McpOAuthHttpClient::new_for_test_transport_override(
@@ -184,13 +190,13 @@ async fn oauth_http_poll_maps_stable_outcomes_and_redacts_raw_bodies() -> Result
         Some(malformed.base_url()),
     )?;
     let err = client
-        .poll_device_token(&metadata()?, &registration()?, "DEVICE_CODE_M2_SENTINEL")
+        .poll_device_token(&metadata()?, &registration()?, DEVICE_CODE_SENTINEL)
         .await
         .expect_err("malformed token response must fail");
     let message = err.to_string();
     assert!(message.contains("mcp.authorization.metadata_invalid"));
-    assert!(!message.contains("RAW_BODY_M2_SENTINEL"));
-    assert!(!message.contains("ACCESS_TOKEN_M2_SENTINEL"));
+    assert!(!message.contains(RAW_BODY_SENTINEL));
+    assert!(!message.contains(ACCESS_TOKEN_SENTINEL));
 
     Ok(())
 }
@@ -279,14 +285,14 @@ fn fixture_response(mode: FixtureMode, request: &str, body: &str) -> String {
             FixtureMode::IssuerMismatch => metadata_response("https://other.example", false),
             FixtureMode::HttpEndpointDowngrade => metadata_response("https://issuer.example", true),
             FixtureMode::MalformedJson => {
-                http_response(200, "OK", "{\"RAW_BODY_M2_SENTINEL\":".to_owned())
+                http_response(200, "OK", format!("{{\"{RAW_BODY_SENTINEL}\":"))
             }
             _ => metadata_response("https://issuer.example", false),
         };
     }
 
     if request.starts_with("POST /device") {
-        if body.contains("client_secret") || body.contains("CLIENT_SECRET_M2_SENTINEL") {
+        if body.contains("client_secret") || body.contains(CLIENT_SECRET_SENTINEL) {
             return http_response(
                 400,
                 "Bad Request",
@@ -297,8 +303,8 @@ fn fixture_response(mode: FixtureMode, request: &str, body: &str) -> String {
             200,
             "OK",
             serde_json::json!({
-                "device_code": "DEVICE_CODE_M2_SENTINEL",
-                "user_code": "USER_CODE_M2_SENTINEL",
+                "device_code": DEVICE_CODE_SENTINEL,
+                "user_code": USER_CODE_SENTINEL,
                 "verification_uri": "https://issuer.example/verify",
                 "expires_in": 600,
                 "interval": 5
@@ -314,14 +320,14 @@ fn fixture_response(mode: FixtureMode, request: &str, body: &str) -> String {
             FixtureMode::AccessDenied => oauth_error("access_denied"),
             FixtureMode::ExpiredToken => oauth_error("expired_token"),
             FixtureMode::MalformedJson => {
-                http_response(200, "OK", "{\"RAW_BODY_M2_SENTINEL\":".to_owned())
+                http_response(200, "OK", format!("{{\"{RAW_BODY_SENTINEL}\":"))
             }
             FixtureMode::TokenSuccess | FixtureMode::Valid => http_response(
                 200,
                 "OK",
                 serde_json::json!({
-                    "access_token": "ACCESS_TOKEN_M2_SENTINEL",
-                    "refresh_token": "REFRESH_TOKEN_M2_SENTINEL",
+                    "access_token": ACCESS_TOKEN_SENTINEL,
+                    "refresh_token": REFRESH_TOKEN_SENTINEL,
                     "expires_in": 3600,
                     "token_type": "Bearer"
                 })
