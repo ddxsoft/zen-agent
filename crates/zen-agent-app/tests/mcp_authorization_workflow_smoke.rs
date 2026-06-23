@@ -247,6 +247,20 @@ async fn revoke_persists_local_revocation_before_remote_best_effort() -> Result<
     Ok(())
 }
 
+#[tokio::test]
+async fn refresh_without_protected_token_expires_local_authorization() -> Result<()> {
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test("00000000-0000-0000-0000-000000000746", "mcp.docs_http")?),
+        Arc::new(FakeOAuthWorkflow::default()), Arc::new(FakePublicOAuthStore::default()),
+        Arc::new(FakeAuthorizationStore::default()), Arc::new(FakeTokenStore::default()), Some(oauth_operator_config()),
+    ).await?;
+    app.mcp_authorization().authorize_mcp_server_for_operator("docs_http").await?;
+    let result = app.mcp_authorization().refresh_mcp_authorization_for_operator("docs_http").await?;
+    assert_eq!(result.state, McpAuthorizationState::Expired);
+    assert_eq!(result.reason_code, "mcp.authorization.refresh_failed");
+    Ok(())
+}
+
 async fn test_app(
     trust_policy: Option<zen_agent_domain::ExternalSourceTrustPolicy>,
     workflow: Arc<FakeOAuthWorkflow>,
