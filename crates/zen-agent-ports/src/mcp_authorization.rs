@@ -107,6 +107,7 @@ pub struct McpOAuthDevicePollRequest {
 #[derive(Clone, PartialEq, Eq)]
 pub struct McpOAuthRefreshRequest {
     pub binding: McpOAuthTokenBinding,
+    pub metadata: McpOAuthMetadata,
     pub refresh_token: McpOAuthRefreshToken,
 }
 
@@ -115,6 +116,7 @@ impl std::fmt::Debug for McpOAuthRefreshRequest {
         formatter
             .debug_struct("McpOAuthRefreshRequest")
             .field("binding", &self.binding)
+            .field("metadata", &self.metadata)
             .field("refresh_token", &"REDACTED")
             .finish()
     }
@@ -148,6 +150,7 @@ impl std::fmt::Debug for McpOAuthRefreshOutcome {
 #[derive(Clone, PartialEq, Eq)]
 pub struct McpOAuthRevokeRequest {
     pub binding: McpOAuthTokenBinding,
+    pub metadata: McpOAuthMetadata,
     pub refresh_token: McpOAuthRefreshToken,
 }
 
@@ -156,6 +159,7 @@ impl std::fmt::Debug for McpOAuthRevokeRequest {
         formatter
             .debug_struct("McpOAuthRevokeRequest")
             .field("binding", &self.binding)
+            .field("metadata", &self.metadata)
             .field("refresh_token", &"REDACTED")
             .finish()
     }

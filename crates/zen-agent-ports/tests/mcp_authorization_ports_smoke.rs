@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 use time::{Duration, OffsetDateTime};
 use zen_agent_domain::{
     McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthTokenBinding,
-    McpOAuthTokenBindingInput, McpOAuthTokenMaterial, McpServerId, WorkspaceId,
+    McpOAuthMetadata, McpOAuthMetadataInput, McpOAuthTokenBindingInput, McpOAuthTokenMaterial,
+    McpServerId, WorkspaceId,
 };
 use zen_agent_ports::{
     McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthRefreshToken, McpOAuthTokenStorePort,
@@ -35,6 +36,16 @@ fn binding_with_digests(
 
 fn binding() -> Result<McpOAuthTokenBinding> {
     binding_with_digests(CONFIG_DIGEST.to_owned(), METADATA_DIGEST.to_owned())
+}
+
+fn metadata() -> Result<McpOAuthMetadata> {
+    McpOAuthMetadata::new(McpOAuthMetadataInput {
+        issuer: "https://issuer.example".to_owned(),
+        authorization_endpoint: "https://issuer.example/authorize".to_owned(),
+        device_authorization_endpoint: "https://issuer.example/device".to_owned(),
+        token_endpoint: "https://issuer.example/token".to_owned(),
+        revocation_endpoint: Some("https://issuer.example/revoke".to_owned()),
+    })
 }
 
 #[derive(Default)]
@@ -267,6 +278,7 @@ fn refresh_and_revoke_contracts_keep_secret_material_out_of_public_debug() -> Re
     let binding = binding()?;
     let refresh = McpOAuthRefreshRequest {
         binding: binding.clone(),
+        metadata: metadata()?,
         refresh_token: McpOAuthRefreshToken::new("REFRESH_TOKEN_M3_FINAL_SENTINEL".to_owned()),
     };
     let refreshed = McpOAuthRefreshOutcome::Refreshed {
@@ -278,6 +290,7 @@ fn refresh_and_revoke_contracts_keep_secret_material_out_of_public_debug() -> Re
     };
     let revoke = McpOAuthRevokeRequest {
         binding,
+        metadata: metadata()?,
         refresh_token: McpOAuthRefreshToken::new("REFRESH_TOKEN_M3_FINAL_SENTINEL".to_owned()),
     };
     let remote_failure = McpOAuthRevokeOutcome::RemoteFailed {
