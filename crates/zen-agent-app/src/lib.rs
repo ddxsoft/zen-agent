@@ -88,12 +88,13 @@ pub use learning::snapshot::{
     SkillLifecycleReadinessSnapshot, SkillPackageExportSnapshot, SkillRegistryEntrySnapshot,
     SkillVersionSnapshot,
 };
-pub use mcp::operator::{
-    McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
-};
 pub use mcp::authorization::{
     McpAuthorizationAppService, McpAuthorizationPollOperatorResult,
-    McpAuthorizationStartOperatorResult, McpAuthorizationStatusSnapshot,
+    McpAuthorizationRevokeOperatorResult, McpAuthorizationStartOperatorResult,
+    McpAuthorizationStatusSnapshot,
+};
+pub use mcp::operator::{
+    McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
 };
 pub use mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest};
 pub use mcp::snapshot::{

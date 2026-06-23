@@ -20,8 +20,9 @@ use tonic::transport::Server;
 use zen_agent_adapters::{
     load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, CredentialDefinition,
     FeishuOutboundTransport, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
-    LocalCredentialPool, LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle,
-    LocalRuntimeResolver, McpClientRouter, McpHttpClient, McpHttpServerConfig, McpRoute,
+    InMemoryProtectedSecretBackend, LocalCredentialPool, LocalRuntimeBootstrapper,
+    LocalRuntimeCacheLifecycle, LocalRuntimeResolver, McpClientRouter, McpHttpClient,
+    McpHttpServerConfig, McpOAuthHttpClient, McpOAuthProtectedTokenStore, McpRoute,
     McpServerConfig, McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
     OpenAiCompatibleChatModel, ScriptedFeishuHttpClient, SqliteRuntimeStateStore,
     StaticCompatibilityCatalog, StaticFeishuOutboundSecretResolver, StubChatModel,
@@ -29,7 +30,7 @@ use zen_agent_adapters::{
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
     ChannelIngressRequest, CompatibilityAppService, McpOperatorConfigCatalogInput,
-    McpOperatorConfigErrorInput, McpOperatorConfigInput,
+    McpOperatorConfigErrorInput, McpOperatorConfigInput, McpOperatorOAuthRegistrationSummary,
     ProviderCheckRequest as AppProviderCheckRequest, ProviderCheckRunInput, ProviderCheckRunOutput,
     ProviderCheckRunner, ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
     ServiceShellAppService, ZenAgentApp,
@@ -93,9 +94,9 @@ use zen_agent_proto::control::{
     CheckMcpServerRequest, CheckProviderProfileReply, CheckProviderProfileRequest,
     CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CommitMemoryImportanceReply,
     CommitMemoryImportanceRequest, CreateDelegatedTaskPlanReply, CreateDelegatedTaskPlanRequest,
-    CreateDependencyPreparationProposalReply,
-    CreateDependencyPreparationProposalRequest, CreateFollowUpReply, CreateFollowUpRequest,
-    CreateProviderProfileReply, CreateProviderProfileRequest, CreateRuntimeCachePruneProposalReply,
+    CreateDependencyPreparationProposalReply, CreateDependencyPreparationProposalRequest,
+    CreateFollowUpReply, CreateFollowUpRequest, CreateProviderProfileReply,
+    CreateProviderProfileRequest, CreateRuntimeCachePruneProposalReply,
     CreateRuntimeCachePruneProposalRequest, CreateScheduleIntentReply, CreateScheduleIntentRequest,
     CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
     CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
@@ -115,25 +116,25 @@ use zen_agent_proto::control::{
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsReply,
     GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
-    GetFollowUpReply, GetFollowUpRequest, GetMemoryQualityReply, GetMemoryQualityRequest,
+    GetFollowUpReply, GetFollowUpRequest, GetMcpAuthorizationStatusReply,
+    GetMcpAuthorizationStatusRequest, GetMemoryQualityReply, GetMemoryQualityRequest,
     GetProfileFactReply, GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
     GetReadinessReply, GetReadinessRequest, GetScheduleIntentReply, GetScheduleIntentRequest,
-    GetSessionDiagnosticsReply,
-    GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
-    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
-    GetSkillCandidateReply, GetSkillCandidateRequest, GetStewardshipGoalReply,
-    GetStewardshipGoalRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest,
-    GetTaskGraphReply, GetTaskGraphRequest, GetTaskReply, GetTaskRequest, GetVersionReply,
-    GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
-    GrantDelegationScopeReply, GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest,
-    ImportSkillCandidateReply, ImportSkillCandidateRequest, ImportSkillPackageReply,
-    ImportSkillPackageRequest, InspectDependencyPreparationReply,
-    InspectDependencyPreparationRequest, InspectExecutableSourceLifecycleReply,
-    InspectExecutableSourceLifecycleRequest, InspectMcpServerReply, InspectMcpServerRequest,
-    InspectRemoteCatalogEntryReply, InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply,
-    InspectRemoteRegistryRequest, InspectRuntimeCacheEntryReply, InspectRuntimeCacheEntryRequest,
-    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
-    InterruptSessionRequest,
+    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
+    GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
+    GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
+    GetStewardshipGoalReply, GetStewardshipGoalRequest, GetTaskDiagnosticsReply,
+    GetTaskDiagnosticsRequest, GetTaskGraphReply, GetTaskGraphRequest, GetTaskReply,
+    GetTaskRequest, GetVersionReply, GetVersionRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
+    GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
+    ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
+    InspectDependencyPreparationReply, InspectDependencyPreparationRequest,
+    InspectExecutableSourceLifecycleReply, InspectExecutableSourceLifecycleRequest,
+    InspectMcpServerReply, InspectMcpServerRequest, InspectRemoteCatalogEntryReply,
+    InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply, InspectRemoteRegistryRequest,
+    InspectRuntimeCacheEntryReply, InspectRuntimeCacheEntryRequest, InspectSkillPackageReply,
+    InspectSkillPackageRequest, InterruptSessionReply, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
@@ -150,10 +151,10 @@ use zen_agent_proto::control::{
     ListLearningIntentsRequest, ListManagedRuntimesReply, ListManagedRuntimesRequest,
     ListMcpServersReply, ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
     ListMemoryImportanceReply, ListMemoryImportanceRequest, ListModelsReply, ListModelsRequest,
-    ListProfileFactsReply, ListProfileFactsRequest,
-    ListProviderProfilesReply, ListProviderProfilesRequest, ListRememberedApprovalsReply,
-    ListRememberedApprovalsRequest, ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest,
-    ListRemoteRegistriesReply, ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
+    ListProfileFactsReply, ListProfileFactsRequest, ListProviderProfilesReply,
+    ListProviderProfilesRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
+    ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply,
+    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
     ListRemoteRegistryStagedProposalsRequest, ListRuntimeCacheEntriesReply,
     ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesReply,
     ListRuntimeSourcePoliciesRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
@@ -164,27 +165,26 @@ use zen_agent_proto::control::{
     ListTasksRequest, ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest,
     ListWatchTriggersReply, ListWatchTriggersRequest, LocalEcosystemSnapshot,
     ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpReply,
-    ManualResumeFollowUpRequest, McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
-    McpServerCheckEvidence, McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot,
-    McpToolInvokeOutcomeSnapshot,
+    ManualResumeFollowUpRequest, McpAuthorizationSnapshot, McpResourceReadOutcomeSnapshot,
+    McpRuntimeDiagnosticsSnapshot, McpServerAuthorizationStartSnapshot, McpServerCheckEvidence,
+    McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot, McpToolInvokeOutcomeSnapshot,
     MemoryDepositionDiagnosticsSnapshot as ProtoMemoryDepositionDiagnosticsSnapshot,
     MemoryDepositionHygieneSnapshot as ProtoMemoryDepositionHygieneSnapshot,
     MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
     MemoryImportanceSnapshot as ProtoMemoryImportanceSnapshot,
     MemoryQualityAdapterPathRateSnapshot, MemoryQualityRateSnapshot,
-    MemoryQualitySnapshot as ProtoMemoryQualitySnapshot,
-    MemoryQualityZeroMatchBucketRateSnapshot, MemoryRecallCitationSnapshot,
+    MemoryQualitySnapshot as ProtoMemoryQualitySnapshot, MemoryQualityZeroMatchBucketRateSnapshot,
+    MemoryRecallCitationSnapshot,
     MemoryRecallToolDiagnosticsSnapshot as ProtoMemoryRecallToolDiagnosticsSnapshot,
-    ModelDescriptor, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
-    PollChannelTransportReply, PollChannelTransportRequest, PreviewScheduleReply,
-    PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
-    ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
-    ProviderRouteSummary, ProviderStatusSnapshot,
-    ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
+    ModelDescriptor, OverrideMemoryImportanceReply, OverrideMemoryImportanceRequest,
+    PauseRecurringTriggerReply, PauseRecurringTriggerRequest, PollChannelTransportReply,
+    PollChannelTransportRequest, PreviewScheduleReply, PreviewScheduleRequest,
+    ProfileFactSnapshot as ProtoProfileFactSnapshot, ProviderCheckEvidenceSnapshot,
+    ProviderProfileSnapshot as ProtoProviderProfileSnapshot, ProviderRouteSummary,
+    ProviderStatusSnapshot, ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
-    OverrideMemoryImportanceReply, OverrideMemoryImportanceRequest, RebindChannelThreadRequest,
-    RecallMemoryOnDemandReply, RecallMemoryOnDemandRequest,
+    RebindChannelThreadRequest, RecallMemoryOnDemandReply, RecallMemoryOnDemandRequest,
     RefreshRemoteRegistryReply, RefreshRemoteRegistryRequest, RejectChannelBindingReply,
     RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest, RejectScheduleIntentReply,
     RejectScheduleIntentRequest, RememberedApprovalDecisionSnapshot,
@@ -198,10 +198,11 @@ use zen_agent_proto::control::{
     ReviewDependencyPreparationProposalReply, ReviewDependencyPreparationProposalRequest,
     ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply,
     ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
-    RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeRememberedApprovalReply,
-    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentReply,
-    RouteLearningIntentRequest, RunDependencyPreparationProposalReply,
-    RunDependencyPreparationProposalRequest, RuntimeCacheCleanupEvidenceSnapshot,
+    RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeMcpAuthorizationReply,
+    RevokeMcpAuthorizationRequest, RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
+    RunDependencyPreparationProposalReply, RunDependencyPreparationProposalRequest,
+    RuntimeCacheCleanupEvidenceSnapshot,
     RuntimeCacheEntrySnapshot as ProtoRuntimeCacheEntrySnapshot, RuntimeCachePruneProposalSnapshot,
     RuntimeEventSnapshot, RuntimeSourcePolicyRuleSnapshot, RuntimeSourcePolicySnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
@@ -216,7 +217,8 @@ use zen_agent_proto::control::{
     SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot, SkillPackageInspectSnapshot,
     SkillPackageLinkedFile, SkillPackageSummary, SkillRegistryEntryReply,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
-    SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionReply, StartSessionRequest,
+    SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartMcpAuthorizationReply,
+    StartMcpAuthorizationRequest, StartSessionReply, StartSessionRequest,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressReply,
     SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
     SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
@@ -227,11 +229,11 @@ use zen_agent_proto::control::{
     TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
     TickChannelTransportDeliveryRequest, ToolCallSnapshot, ToolDiagnosticsEntrySnapshot,
     ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot, TranscriptItem,
+    UpsertExternalSourceTrustPolicyReply, UpsertExternalSourceTrustPolicyRequest,
     VerifyRuntimeCacheEntryReply, VerifyRuntimeCacheEntryRequest, ViewSkillPackageFileReply,
     ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
     WatchTaskEventsReply, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
-    UpsertExternalSourceTrustPolicyReply, UpsertExternalSourceTrustPolicyRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -476,6 +478,16 @@ impl ControlPlaneGrpc {
                     allowed_resource_uri_prefixes: mcp.allowed_resource_uri_prefixes.clone(),
                     read_only: mcp.read_only,
                     trust_state: None,
+                    oauth_registration: mcp.oauth_registration.as_ref().map(|oauth| {
+                        McpOperatorOAuthRegistrationSummary {
+                            issuer: oauth.issuer.clone(),
+                            client_id: oauth.client_id.clone(),
+                            scopes: oauth.scopes.clone(),
+                            audience: oauth.audience.clone(),
+                            resource: oauth.resource.clone(),
+                            grant_policy: oauth.grant_policy.clone(),
+                        }
+                    }),
                 })
                 .collect(),
             errors: mcp_report
@@ -488,6 +500,12 @@ impl ControlPlaneGrpc {
                 })
                 .collect(),
         };
+        let mcp_authorization_store = Arc::new(provider_profiles.clone());
+        let mcp_oauth_device_store = Arc::new(provider_profiles.clone());
+        let mcp_oauth_token_store = Arc::new(McpOAuthProtectedTokenStore::new(
+            InMemoryProtectedSecretBackend::default(),
+        ));
+        let mcp_oauth_workflow = Arc::new(McpOAuthHttpClient::new(5, 10, 65536)?);
         let credential_pool = Arc::new(credential_pool_from_config(config, &mcp_report.configs)?);
         let stdio_client = Arc::new(McpStdioClient::new(
             mcp_report
@@ -567,6 +585,10 @@ impl ControlPlaneGrpc {
             .with_mcp_client(mcp_client)
             .with_mcp_operator_store(Arc::new(provider_profiles.clone()))
             .with_mcp_operator_config_catalog(mcp_operator_config_catalog)
+            .with_mcp_authorization_store(mcp_authorization_store)
+            .with_mcp_oauth_device_authorization_store(mcp_oauth_device_store)
+            .with_mcp_oauth_token_store(mcp_oauth_token_store)
+            .with_mcp_oauth_authorization_workflow(mcp_oauth_workflow)
             .with_executable_source_lifecycle_store(Arc::new(provider_profiles.clone()))
             .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog))
             .with_remote_registry_evidence_store(Arc::new(provider_profiles.clone()))
@@ -1394,6 +1416,51 @@ impl ExtensionControl for ControlPlaneGrpc {
             .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(CheckMcpServerReply {
             evidence: Some(map_mcp_server_check_evidence(evidence)),
+        }))
+    }
+
+    async fn start_mcp_authorization(
+        &self,
+        request: tonic::Request<StartMcpAuthorizationRequest>,
+    ) -> Result<tonic::Response<StartMcpAuthorizationReply>, tonic::Status> {
+        let started = self
+            .app
+            .mcp_authorization()
+            .authorize_mcp_server_for_operator(&request.into_inner().server_id)
+            .await
+            .map_err(map_mcp_authorization_error)?;
+        Ok(tonic::Response::new(StartMcpAuthorizationReply {
+            authorization: Some(map_mcp_authorization_start(started)?),
+        }))
+    }
+
+    async fn get_mcp_authorization_status(
+        &self,
+        request: tonic::Request<GetMcpAuthorizationStatusRequest>,
+    ) -> Result<tonic::Response<GetMcpAuthorizationStatusReply>, tonic::Status> {
+        let status = self
+            .app
+            .mcp_authorization()
+            .mcp_authorization_status_for_operator(&request.into_inner().server_id)
+            .await
+            .map_err(map_mcp_authorization_error)?;
+        Ok(tonic::Response::new(GetMcpAuthorizationStatusReply {
+            authorization: Some(map_mcp_authorization_status(status)),
+        }))
+    }
+
+    async fn revoke_mcp_authorization(
+        &self,
+        request: tonic::Request<RevokeMcpAuthorizationRequest>,
+    ) -> Result<tonic::Response<RevokeMcpAuthorizationReply>, tonic::Status> {
+        let revoked = self
+            .app
+            .mcp_authorization()
+            .revoke_mcp_authorization_for_operator(&request.into_inner().server_id)
+            .await
+            .map_err(map_mcp_authorization_error)?;
+        Ok(tonic::Response::new(RevokeMcpAuthorizationReply {
+            authorization: Some(map_mcp_authorization_revoke(revoked)),
         }))
     }
 
@@ -4029,7 +4096,11 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
         }
 
         let review_state = request.review_state.trim().to_ascii_lowercase();
-        let limit = if request.limit == 0 { 20 } else { request.limit };
+        let limit = if request.limit == 0 {
+            20
+        } else {
+            request.limit
+        };
         let records = self
             .app
             .memory()
@@ -5584,6 +5655,23 @@ fn map_app_service_error(error: anyhow::Error) -> tonic::Status {
     internal_error(error)
 }
 
+fn map_mcp_authorization_error(error: anyhow::Error) -> tonic::Status {
+    let message = error.to_string();
+    if message.contains("unknown MCP server") {
+        return tonic::Status::not_found("mcp.authorization.server_not_found");
+    }
+    if message.starts_with("mcp.trust.") || message == "mcp.authorization.metadata_invalid" {
+        return tonic::Status::invalid_argument(message);
+    }
+    if message.starts_with("mcp.authorization.")
+        || message == "credential.setup_needed"
+        || message == "credential.missing"
+    {
+        return tonic::Status::failed_precondition(message);
+    }
+    internal_error(anyhow::anyhow!("mcp.authorization.failed"))
+}
+
 fn map_skill_package_error(error: anyhow::Error) -> tonic::Status {
     let message = error.to_string();
     if message.starts_with("skill package not found") || message == "skill package file not found" {
@@ -6639,9 +6727,7 @@ fn map_memory_recall_citation_snapshot(
     }
 }
 
-fn map_memory_importance_snapshot(
-    record: MemoryImportanceRecord,
-) -> ProtoMemoryImportanceSnapshot {
+fn map_memory_importance_snapshot(record: MemoryImportanceRecord) -> ProtoMemoryImportanceSnapshot {
     ProtoMemoryImportanceSnapshot {
         workspace_id: record.workspace_id,
         memory_id: record.memory_id.0.to_string(),
@@ -7397,6 +7483,97 @@ fn map_mcp_server_operator_snapshot(
         runtime_reason_code: runtime_resolution
             .map(|runtime| runtime.reason_code.as_str().to_owned())
             .unwrap_or_default(),
+        authorization_state: snapshot.authorization_state,
+        authorization_reason_code: snapshot.authorization_reason_code,
+        authorization_expiry: snapshot.authorization_expiry,
+        authorization_redaction_marker: snapshot.authorization_redaction_marker,
+    }
+}
+
+fn map_mcp_authorization_start(
+    started: zen_agent_app::McpAuthorizationStartOperatorResult,
+) -> Result<McpServerAuthorizationStartSnapshot, tonic::Status> {
+    Ok(McpServerAuthorizationStartSnapshot {
+        server_id: started.server_id,
+        job_id: started.job_id.as_str().to_owned(),
+        verification_uri: started.verification_uri,
+        user_code: started.user_code.unwrap_or_default(),
+        expires_at: started
+            .expires_at
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|error| internal_error(anyhow::anyhow!(error)))?,
+        poll_interval_secs: started.poll_interval_secs,
+        state: mcp_device_authorization_job_state(started.state).to_owned(),
+        reason_code: started.reason_code,
+        redaction_marker: "REDACTED".to_owned(),
+    })
+}
+
+fn map_mcp_authorization_status(
+    status: zen_agent_app::McpAuthorizationStatusSnapshot,
+) -> McpAuthorizationSnapshot {
+    let state = status
+        .authorization_state
+        .map(|state| state.as_str().to_owned())
+        .unwrap_or_default();
+    let job_id = status
+        .job
+        .as_ref()
+        .map(|job| job.job_id.as_str().to_owned())
+        .unwrap_or_default();
+    let job_state = status
+        .job
+        .as_ref()
+        .map(|job| mcp_device_authorization_job_state(job.state).to_owned())
+        .unwrap_or_default();
+    let next_action = mcp_authorization_next_action(&status.server_id, &state);
+    McpAuthorizationSnapshot {
+        server_id: status.server_id,
+        state,
+        reason_code: status.reason_code,
+        job_id,
+        job_state,
+        next_action,
+        redaction_marker: status.redaction_marker,
+    }
+}
+
+fn map_mcp_authorization_revoke(
+    revoked: zen_agent_app::McpAuthorizationRevokeOperatorResult,
+) -> McpAuthorizationSnapshot {
+    let state = revoked.state.as_str().to_owned();
+    let next_action = mcp_authorization_next_action(&revoked.server_id, &state);
+    McpAuthorizationSnapshot {
+        server_id: revoked.server_id,
+        state,
+        reason_code: revoked.reason_code,
+        job_id: String::new(),
+        job_state: String::new(),
+        next_action,
+        redaction_marker: revoked.redaction_marker,
+    }
+}
+
+fn mcp_authorization_next_action(server_id: &str, state: &str) -> String {
+    match state {
+        "authorized" => format!("mcp check {server_id}"),
+        "device_pending" => format!("mcp authorization-status {server_id}"),
+        "authorization_required" | "expired" | "denied" | "revoked" | "stale" | "failed" => {
+            format!("mcp authorize {server_id}")
+        }
+        _ => String::new(),
+    }
+}
+
+fn mcp_device_authorization_job_state(
+    state: zen_agent_domain::McpOAuthDeviceAuthorizationJobState,
+) -> &'static str {
+    match state {
+        zen_agent_domain::McpOAuthDeviceAuthorizationJobState::Pending => "pending",
+        zen_agent_domain::McpOAuthDeviceAuthorizationJobState::SlowDown => "slow_down",
+        zen_agent_domain::McpOAuthDeviceAuthorizationJobState::Authorized => "authorized",
+        zen_agent_domain::McpOAuthDeviceAuthorizationJobState::Denied => "denied",
+        zen_agent_domain::McpOAuthDeviceAuthorizationJobState::Expired => "expired",
     }
 }
 

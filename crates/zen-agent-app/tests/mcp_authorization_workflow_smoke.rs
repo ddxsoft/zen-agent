@@ -10,16 +10,16 @@ use zen_agent_app::{
 use zen_agent_domain::{
     McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthDeviceAuthorizationJob,
     McpOAuthDeviceAuthorizationJobId, McpOAuthDeviceAuthorizationJobState, McpOAuthMetadata,
-    McpOAuthMetadataInput, McpOAuthTokenBinding, McpOAuthTokenBindingInput,
-    McpOAuthTokenMaterial, McpServerId, WorkspaceId,
+    McpOAuthMetadataInput, McpOAuthTokenBinding, McpOAuthTokenBindingInput, McpOAuthTokenMaterial,
+    McpServerId, WorkspaceId,
 };
 use zen_agent_ports::{
     McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthAuthorizationWorkflowPort,
     McpOAuthDeviceAuthorizationStart, McpOAuthDeviceAuthorizationStartRequest,
     McpOAuthDeviceAuthorizationStorePort, McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest,
     McpOAuthMetadataDiscoveryRequest, McpOAuthMetadataQuery, McpOAuthMetadataRecord,
-    McpOAuthRefreshOutcome, McpOAuthRefreshRequest, McpOAuthRefreshToken,
-    McpOAuthRevokeOutcome, McpOAuthRevokeRequest, McpOAuthTokenStorePort,
+    McpOAuthRefreshOutcome, McpOAuthRefreshRequest, McpOAuthRefreshToken, McpOAuthRevokeOutcome,
+    McpOAuthRevokeRequest, McpOAuthTokenStorePort,
 };
 
 const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -63,7 +63,7 @@ async fn device_authorization_start_dedupes_and_redacts_public_status() -> Resul
         .await?;
     assert_eq!(
         status.authorization_state,
-        Some(McpAuthorizationState::AuthorizationRequired)
+        Some(McpAuthorizationState::DevicePending)
     );
     assert_eq!(status.redaction_marker, "REDACTED");
     let rendered = format!("{status:?}");
@@ -117,7 +117,9 @@ async fn device_authorization_gates_trust_and_missing_registration_before_networ
         .authorize_mcp_server_for_operator("docs_http")
         .await
         .expect_err("missing registration must block before network");
-    assert!(err.to_string().contains("mcp.authorization.metadata_invalid"));
+    assert!(err
+        .to_string()
+        .contains("mcp.authorization.metadata_invalid"));
     assert_eq!(workflow.metadata_count(), 0);
     Ok(())
 }
@@ -161,7 +163,10 @@ async fn device_authorization_poll_updates_state_and_writes_successful_tokens() 
         .mcp_authorization()
         .poll_mcp_authorization_for_operator(started.job_id)
         .await?;
-    assert_eq!(authorized.state, McpOAuthDeviceAuthorizationJobState::Authorized);
+    assert_eq!(
+        authorized.state,
+        McpOAuthDeviceAuthorizationJobState::Authorized
+    );
 
     assert_eq!(
         token_store
@@ -178,9 +183,7 @@ async fn device_authorization_poll_updates_state_and_writes_successful_tokens() 
         REFRESH_TOKEN_SENTINEL
     );
     assert_eq!(
-        auth_store
-            .latest_state()
-            .expect("stored authorization"),
+        auth_store.latest_state().expect("stored authorization"),
         McpAuthorizationState::Authorized
     );
     assert!(!public_store.rendered().contains(ACCESS_TOKEN_SENTINEL));
@@ -285,7 +288,10 @@ async fn revoke_keeps_local_access_removed_when_remote_revoke_fails() -> Result<
         .await?;
 
     assert_eq!(revoked.state, McpAuthorizationState::Revoked);
-    assert_eq!(auth_store.latest_state(), Some(McpAuthorizationState::Revoked));
+    assert_eq!(
+        auth_store.latest_state(),
+        Some(McpAuthorizationState::Revoked)
+    );
     assert!(token_store.latest_access_token().is_none());
     assert!(token_store.latest_refresh_token().is_none());
     assert_eq!(workflow.revoke_count(), 1);
@@ -295,19 +301,32 @@ async fn revoke_keeps_local_access_removed_when_remote_revoke_fails() -> Result<
 #[tokio::test]
 async fn refresh_without_protected_token_expires_local_authorization() -> Result<()> {
     let app = test_app(
-        Some(http_mcp_trust_policy_for_test("00000000-0000-0000-0000-000000000746", "mcp.docs_http")?),
-        Arc::new(FakeOAuthWorkflow::default()), Arc::new(FakePublicOAuthStore::default()),
-        Arc::new(FakeAuthorizationStore::default()), Arc::new(FakeTokenStore::default()), Some(oauth_operator_config()),
-    ).await?;
-    app.mcp_authorization().authorize_mcp_server_for_operator("docs_http").await?;
-    let result = app.mcp_authorization().refresh_mcp_authorization_for_operator("docs_http").await?;
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000746",
+            "mcp.docs_http",
+        )?),
+        Arc::new(FakeOAuthWorkflow::default()),
+        Arc::new(FakePublicOAuthStore::default()),
+        Arc::new(FakeAuthorizationStore::default()),
+        Arc::new(FakeTokenStore::default()),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    app.mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    let result = app
+        .mcp_authorization()
+        .refresh_mcp_authorization_for_operator("docs_http")
+        .await?;
     assert_eq!(result.state, McpAuthorizationState::Expired);
     assert_eq!(result.reason_code, "mcp.authorization.refresh_failed");
     Ok(())
 }
 
 #[tokio::test]
-async fn authorization_status_prefers_persisted_expired_state_without_provider_call() -> Result<()> {
+async fn authorization_status_prefers_persisted_expired_state_without_provider_call() -> Result<()>
+{
     let workflow = Arc::new(FakeOAuthWorkflow::default());
     let app = test_app(
         Some(http_mcp_trust_policy_for_test(
@@ -333,7 +352,10 @@ async fn authorization_status_prefers_persisted_expired_state_without_provider_c
         .mcp_authorization_status_for_operator("docs_http")
         .await?;
 
-    assert_eq!(status.authorization_state, Some(McpAuthorizationState::Expired));
+    assert_eq!(
+        status.authorization_state,
+        Some(McpAuthorizationState::Expired)
+    );
     assert_eq!(status.reason_code, "mcp.authorization.refresh_failed");
     assert_eq!(workflow.metadata_count(), 1);
     assert_eq!(workflow.start_count(), 1);
@@ -447,11 +469,20 @@ async fn request_preflight_refreshes_once_when_authorization_requires_refresh() 
         .refresh_mcp_authorization_before_request_for_operator("docs_http")
         .await?;
 
-    assert_eq!(preflight.expect("refreshed").state, McpAuthorizationState::Authorized);
-    assert_eq!(workflow.refresh_count(), 1);
-    assert_eq!(auth_store.latest_state(), Some(McpAuthorizationState::Authorized));
     assert_eq!(
-        token_store.latest_access_token().expect("access").expose_secret(),
+        preflight.expect("refreshed").state,
+        McpAuthorizationState::Authorized
+    );
+    assert_eq!(workflow.refresh_count(), 1);
+    assert_eq!(
+        auth_store.latest_state(),
+        Some(McpAuthorizationState::Authorized)
+    );
+    assert_eq!(
+        token_store
+            .latest_access_token()
+            .expect("access")
+            .expose_secret(),
         ACCESS_TOKEN_M3_SENTINEL
     );
     Ok(())
@@ -477,9 +508,9 @@ async fn test_app(
             errors: vec![],
         });
     if let Some(policy) = trust_policy {
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
-            "mcp-authorization-trust",
-        ))
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(
+            &temp_sqlite_database_url("mcp-authorization-trust"),
+        )
         .await?;
         zen_agent_ports::ExternalSourceTrustPolicyStorePort::upsert_trust_policy(&store, policy)
             .await?;

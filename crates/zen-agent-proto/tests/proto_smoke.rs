@@ -17,30 +17,31 @@ use zen_agent_proto::control::{
     DelegatedTaskScopeSnapshot, ExecutableSourceLifecycleEvidence,
     ExecutableSourceLifecycleSnapshot, ExecuteScheduledAutomationRunsReply,
     ExecuteScheduledAutomationRunsRequest, ExplainProfileFactReply, ExplainSkillPackageReply,
-    ExplainSkillPackageRequest, ExternalSourceTrustPolicySnapshot, GetProfileFactReply,
-    GetProviderStatusReply, GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest,
-    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
-    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
-    GetSkillCandidateReply, GetSkillCandidateRequest, GetTaskDiagnosticsReply,
-    GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskReply, GetVersionRequest,
-    HealthCheckRequest, InspectExecutableSourceLifecycleReply,
-    InspectExecutableSourceLifecycleRequest, InspectMcpServerReply, InspectMcpServerRequest,
-    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
-    InterruptSessionRequest, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
-    LearningIntentSourceSnapshot, ListExtensionsReply, ListExtensionsRequest,
-    ListExternalSourceTrustPoliciesReply, ListLearningIntentsReply, ListLearningIntentsRequest,
-    ListManagedRuntimesReply, ListManagedRuntimesRequest, ListMcpServersReply,
-    ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply,
-    ListModelsRequest, ListProfileFactsReply, ListProviderProfilesReply,
-    ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply,
-    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
-    ListRemoteRegistryStagedProposalsRequest, ListScheduledAutomationRunsReply,
-    ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
-    ListSkillPackagesReply, ListSkillPackagesRequest, ListTaskGraphsRequest, ListTasksReply,
-    ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest, ManagedRuntimeStatusSnapshot,
-    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot,
-    MemoryEvidenceProvenanceSnapshot, MemoryRecallCitationSnapshot, ModelDescriptor,
-    PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot,
+    ExplainSkillPackageRequest, ExternalSourceTrustPolicySnapshot, GetMcpAuthorizationStatusReply,
+    GetMcpAuthorizationStatusRequest, GetProfileFactReply, GetProviderStatusReply,
+    GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest, GetSessionDiagnosticsReply,
+    GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptReply, GetSessionTranscriptRequest, GetSkillCandidateReply,
+    GetSkillCandidateRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest,
+    GetTaskGraphRequest, GetTaskReply, GetVersionRequest, HealthCheckRequest,
+    InspectExecutableSourceLifecycleReply, InspectExecutableSourceLifecycleRequest,
+    InspectMcpServerReply, InspectMcpServerRequest, InspectSkillPackageReply,
+    InspectSkillPackageRequest, InterruptSessionReply, InterruptSessionRequest,
+    LearningIntentRouteResultSnapshot, LearningIntentSnapshot, LearningIntentSourceSnapshot,
+    ListExtensionsReply, ListExtensionsRequest, ListExternalSourceTrustPoliciesReply,
+    ListLearningIntentsReply, ListLearningIntentsRequest, ListManagedRuntimesReply,
+    ListManagedRuntimesRequest, ListMcpServersReply, ListMcpServersRequest,
+    ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
+    ListProfileFactsReply, ListProviderProfilesReply, ListRemoteCatalogEntriesReply,
+    ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply, ListRemoteRegistriesRequest,
+    ListRemoteRegistryStagedProposalsReply, ListRemoteRegistryStagedProposalsRequest,
+    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
+    ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
+    ListTaskGraphsRequest, ListTasksReply, ListUpcomingSchedulesReply,
+    ListUpcomingSchedulesRequest, ManagedRuntimeStatusSnapshot, McpAuthorizationSnapshot,
+    McpServerAuthorizationStartSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot,
+    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, MemoryRecallCitationSnapshot,
+    ModelDescriptor, PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot,
     ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot,
     ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot, RejectScheduleIntentReply,
     RejectScheduleIntentRequest, RemoteCatalogEntryOperatorSnapshot,
@@ -49,18 +50,19 @@ use zen_agent_proto::control::{
     RespondApprovalReply, ResumeParentFromTaskGraphRequest, ResumeSessionReply,
     ResumeSessionRequest, ReviewDelegatedTaskPlanRequest, ReviewLearningIntentReply,
     ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply, ReviewRemoteCatalogEntryRequest,
-    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
-    RouteLearningIntentRequest, ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot,
-    SetExecutableSourceLifecycleReply, SetExecutableSourceLifecycleRequest,
-    SetMcpServerEnabledReply, SetMcpServerEnabledRequest, SetSkillPackageStateReply,
-    SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnostics,
-    SkillCandidateContentBlock, SkillCandidateSnapshot, SkillCandidateSource,
-    SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest, SubmitGatewayPromptReply,
-    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
-    SwitchProviderProfileRequest, TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
-    TaskGraphResumeProjectionSnapshot, TaskSnapshot, ViewSkillPackageFileReply,
-    ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
-    WatchTaskEventsReply,
+    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RevokeMcpAuthorizationReply,
+    RevokeMcpAuthorizationRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
+    ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, SetExecutableSourceLifecycleReply,
+    SetExecutableSourceLifecycleRequest, SetMcpServerEnabledReply, SetMcpServerEnabledRequest,
+    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue,
+    SkillAuthoringDiagnostics, SkillCandidateContentBlock, SkillCandidateSnapshot,
+    SkillCandidateSource, SkillPackageExportSnapshot, SkillPackageSummary,
+    StartMcpAuthorizationReply, StartMcpAuthorizationRequest, StartSessionRequest,
+    SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
+    SwitchModelRequest, SwitchProviderProfileRequest, TaskGraphChildDiagnosticsSnapshot,
+    TaskGraphDiagnosticsSnapshot, TaskGraphResumeProjectionSnapshot, TaskSnapshot,
+    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
+    WatchSessionEventsRequest, WatchTaskEventsReply,
 };
 
 #[test]
@@ -316,6 +318,10 @@ fn proto_exposes_mcp_operator_workflow_contract() {
         runtime_version: String::new(),
         runtime_path_label: String::new(),
         runtime_reason_code: String::new(),
+        authorization_state: None,
+        authorization_reason_code: None,
+        authorization_expiry: None,
+        authorization_redaction_marker: None,
     };
     let listed = ListMcpServersReply {
         servers: vec![server.clone()],
@@ -345,6 +351,71 @@ fn proto_exposes_mcp_operator_workflow_contract() {
         checked.evidence.as_ref().expect("evidence").reason_code,
         "mcp.operator.check.succeeded"
     );
+}
+
+#[test]
+fn proto_exposes_mcp_authorization_control_contract() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto.contains("message StartMcpAuthorizationRequest"));
+    assert!(proto.contains("message GetMcpAuthorizationStatusRequest"));
+    assert!(proto.contains("message RevokeMcpAuthorizationRequest"));
+    assert!(proto.contains("rpc StartMcpAuthorization"));
+    assert!(proto.contains("rpc GetMcpAuthorizationStatus"));
+    assert!(proto.contains("rpc RevokeMcpAuthorization"));
+    assert!(!proto.contains("access_token"));
+    assert!(!proto.contains("refresh_token"));
+    assert!(!proto.contains("client_secret"));
+    assert!(!proto.contains("device_code"));
+    assert!(!proto.contains("raw_body"));
+
+    let _client = std::any::type_name::<ExtensionControlClient<tonic::transport::Channel>>();
+    let start_request = StartMcpAuthorizationRequest {
+        server_id: "docs_http".to_owned(),
+    };
+    let status_request = GetMcpAuthorizationStatusRequest {
+        server_id: "docs_http".to_owned(),
+    };
+    let revoke_request = RevokeMcpAuthorizationRequest {
+        server_id: "docs_http".to_owned(),
+    };
+    let start = McpServerAuthorizationStartSnapshot {
+        server_id: "docs_http".to_owned(),
+        job_id: "job-1".to_owned(),
+        verification_uri: "https://issuer.example/device".to_owned(),
+        user_code: "ABCD-EFGH".to_owned(),
+        expires_at: "2026-06-23T00:10:00Z".to_owned(),
+        poll_interval_secs: 5,
+        state: "pending".to_owned(),
+        reason_code: "mcp.authorization.device_pending".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+    };
+    let status = McpAuthorizationSnapshot {
+        server_id: "docs_http".to_owned(),
+        state: "revoked".to_owned(),
+        reason_code: "mcp.authorization.revoked".to_owned(),
+        job_id: String::new(),
+        job_state: String::new(),
+        next_action: "mcp authorize docs_http".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+    };
+    let start_reply = StartMcpAuthorizationReply {
+        authorization: Some(start),
+    };
+    let status_reply = GetMcpAuthorizationStatusReply {
+        authorization: Some(status.clone()),
+    };
+    let revoke_reply = RevokeMcpAuthorizationReply {
+        authorization: Some(status),
+    };
+    let rendered = format!("{start_reply:?}{status_reply:?}{revoke_reply:?}");
+
+    assert_eq!(start_request.server_id, "docs_http");
+    assert_eq!(status_request.server_id, "docs_http");
+    assert_eq!(revoke_request.server_id, "docs_http");
+    assert!(!rendered.contains("ACCESS_TOKEN_M3_GRPC_SENTINEL"));
+    assert!(!rendered.contains("REFRESH_TOKEN_M3_GRPC_SENTINEL"));
+    assert!(!rendered.contains("CLIENT_SECRET_M3_GRPC_SENTINEL"));
+    assert!(!rendered.contains("RAW_BODY_M3_GRPC_SENTINEL"));
 }
 
 #[test]

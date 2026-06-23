@@ -1,6 +1,9 @@
 use anyhow::{anyhow, ensure, Result};
+use async_trait::async_trait;
 use reqwest::Url;
 use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -10,8 +13,10 @@ use zen_agent_domain::{
     McpOAuthRegistration, McpOAuthTokenMaterial, McpServerId, WorkspaceId,
 };
 use zen_agent_ports::{
-    McpOAuthDevicePollOutcome, McpOAuthRefreshOutcome, McpOAuthRefreshToken,
-    McpOAuthRevokeOutcome,
+    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStart,
+    McpOAuthDeviceAuthorizationStartRequest, McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest,
+    McpOAuthMetadataDiscoveryRequest, McpOAuthRefreshOutcome, McpOAuthRefreshRequest,
+    McpOAuthRefreshToken, McpOAuthRevokeOutcome, McpOAuthRevokeRequest,
 };
 
 const METADATA_INVALID: &str = "mcp.authorization.metadata_invalid";
@@ -20,6 +25,7 @@ pub struct McpOAuthHttpClient {
     client: reqwest::Client,
     max_response_bytes: usize,
     transport_origin_override: Option<String>,
+    device_authorizations: Arc<Mutex<HashMap<String, DeviceAuthorizationContext>>>,
 }
 
 impl McpOAuthHttpClient {
@@ -68,6 +74,7 @@ impl McpOAuthHttpClient {
             client,
             max_response_bytes,
             transport_origin_override,
+            device_authorizations: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -260,7 +267,9 @@ impl McpOAuthHttpClient {
         let Ok(token_material) = McpOAuthTokenMaterial::new(
             token.access_token,
             token.refresh_token,
-            token.expires_in.map(|seconds| OffsetDateTime::now_utc() + time::Duration::seconds(seconds)),
+            token
+                .expires_in
+                .map(|seconds| OffsetDateTime::now_utc() + time::Duration::seconds(seconds)),
         ) else {
             return Ok(refresh_failed());
         };
@@ -346,6 +355,196 @@ impl McpOAuthHttpClient {
         rewritten.set_path(parsed.path());
         rewritten.set_query(parsed.query());
         Ok(rewritten.to_string())
+    }
+}
+
+#[async_trait]
+impl McpOAuthAuthorizationWorkflowPort for McpOAuthHttpClient {
+    async fn discover_metadata(
+        &self,
+        request: McpOAuthMetadataDiscoveryRequest,
+    ) -> Result<McpOAuthMetadata> {
+        McpOAuthHttpClient::discover_metadata(self, &request.metadata_url, &request.expected_issuer)
+            .await
+    }
+
+    async fn start_device_authorization(
+        &self,
+        request: McpOAuthDeviceAuthorizationStartRequest,
+    ) -> Result<McpOAuthDeviceAuthorizationStart> {
+        let started = McpOAuthHttpClient::start_device_authorization(
+            self,
+            &request.metadata,
+            &request.registration,
+        )
+        .await?;
+        let now = OffsetDateTime::now_utc();
+        let job = McpOAuthDeviceAuthorizationJob::new_pending(
+            McpOAuthDeviceAuthorizationJobId::new(Uuid::new_v4().to_string())?,
+            request.workspace_id,
+            request.server_id,
+            request.binding,
+            started.verification_uri().to_owned(),
+            now + time::Duration::seconds(i64::try_from(started.expires_in_secs())?),
+            started.interval_secs(),
+            Some(
+                McpOAuthDeviceAuthorizationJobState::Pending
+                    .as_reason_code()
+                    .to_owned(),
+            ),
+            now,
+        )?;
+        self.device_authorizations
+            .lock()
+            .expect("oauth device lock")
+            .insert(
+                job.job_id.as_str().to_owned(),
+                DeviceAuthorizationContext {
+                    metadata: request.metadata,
+                    registration: request.registration,
+                    device_code: started.device_code().expose_secret().to_owned(),
+                    job: job.clone(),
+                },
+            );
+
+        Ok(McpOAuthDeviceAuthorizationStart {
+            job,
+            verification_uri: started.verification_uri().to_owned(),
+            user_code: started.user_code().to_owned(),
+            poll_interval_secs: started.interval_secs(),
+        })
+    }
+
+    async fn poll_device_authorization(
+        &self,
+        request: McpOAuthDevicePollRequest,
+    ) -> Result<McpOAuthDevicePollOutcome> {
+        let context = self
+            .device_authorizations
+            .lock()
+            .expect("oauth device lock")
+            .get(request.job_id.as_str())
+            .cloned()
+            .ok_or_else(|| anyhow!("mcp.authorization.required"))?;
+        let outcome = self
+            .poll_device_token(
+                &context.metadata,
+                &context.registration,
+                &context.device_code,
+            )
+            .await?;
+        map_device_poll_outcome(context.job, outcome)
+    }
+
+    async fn authorization_job_status(
+        &self,
+        job_id: &McpOAuthDeviceAuthorizationJobId,
+    ) -> Result<Option<McpOAuthDeviceAuthorizationJob>> {
+        Ok(self
+            .device_authorizations
+            .lock()
+            .expect("oauth device lock")
+            .get(job_id.as_str())
+            .map(|context| context.job.clone()))
+    }
+
+    async fn refresh_authorization(
+        &self,
+        request: McpOAuthRefreshRequest,
+    ) -> Result<McpOAuthRefreshOutcome> {
+        self.refresh_token(&request.metadata, &request.binding, &request.refresh_token)
+            .await
+    }
+
+    async fn revoke_authorization(
+        &self,
+        request: McpOAuthRevokeRequest,
+    ) -> Result<McpOAuthRevokeOutcome> {
+        self.revoke_token(&request.metadata, &request.binding, &request.refresh_token)
+            .await
+    }
+}
+
+#[derive(Clone)]
+struct DeviceAuthorizationContext {
+    metadata: McpOAuthMetadata,
+    registration: McpOAuthRegistration,
+    device_code: String,
+    job: McpOAuthDeviceAuthorizationJob,
+}
+
+fn map_device_poll_outcome(
+    job: McpOAuthDeviceAuthorizationJob,
+    outcome: McpOAuthDevicePollOutcome,
+) -> Result<McpOAuthDevicePollOutcome> {
+    let now = OffsetDateTime::now_utc();
+    match outcome {
+        McpOAuthDevicePollOutcome::Pending { .. } => Ok(McpOAuthDevicePollOutcome::Pending {
+            job: job.with_state(
+                McpOAuthDeviceAuthorizationJobState::Pending,
+                Some(
+                    McpOAuthDeviceAuthorizationJobState::Pending
+                        .as_reason_code()
+                        .to_owned(),
+                ),
+                None,
+                now,
+            )?,
+        }),
+        McpOAuthDevicePollOutcome::SlowDown {
+            poll_interval_secs, ..
+        } => Ok(McpOAuthDevicePollOutcome::SlowDown {
+            job: job.with_state(
+                McpOAuthDeviceAuthorizationJobState::SlowDown,
+                Some(
+                    McpOAuthDeviceAuthorizationJobState::SlowDown
+                        .as_reason_code()
+                        .to_owned(),
+                ),
+                Some(poll_interval_secs),
+                now,
+            )?,
+            poll_interval_secs,
+        }),
+        McpOAuthDevicePollOutcome::Authorized { token_material, .. } => {
+            Ok(McpOAuthDevicePollOutcome::Authorized {
+                job: job.with_state(
+                    McpOAuthDeviceAuthorizationJobState::Authorized,
+                    Some(
+                        McpOAuthDeviceAuthorizationJobState::Authorized
+                            .as_reason_code()
+                            .to_owned(),
+                    ),
+                    None,
+                    now,
+                )?,
+                token_material,
+            })
+        }
+        McpOAuthDevicePollOutcome::Denied { .. } => Ok(McpOAuthDevicePollOutcome::Denied {
+            job: job.with_state(
+                McpOAuthDeviceAuthorizationJobState::Denied,
+                Some(
+                    McpOAuthDeviceAuthorizationJobState::Denied
+                        .as_reason_code()
+                        .to_owned(),
+                ),
+                None,
+                now,
+            )?,
+        }),
+        McpOAuthDevicePollOutcome::Expired { .. } => Ok(McpOAuthDevicePollOutcome::Expired {
+            job: job.with_state(
+                McpOAuthDeviceAuthorizationJobState::Expired,
+                Some(
+                    McpOAuthDeviceAuthorizationJobState::Expired
+                        .as_reason_code()
+                        .to_owned(),
+                ),
+                None,
+                now,
+            )?,
+        }),
     }
 }
 

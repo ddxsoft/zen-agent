@@ -7,15 +7,23 @@ use std::sync::{
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
-use zen_agent_app::{ChannelBindingReviewRequest, ChannelIngressRequest, RuntimeTestBuilder};
-use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, MemoryArchivistMode,
-    MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
-    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
-    MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryImportanceSignal,
-    MemoryImportanceTag, MemoryScope, ModelMessage,
+use zen_agent_app::{
+    build_bootstrap_workspace, ChannelBindingReviewRequest, ChannelIngressRequest,
+    RuntimeTestBuilder,
 };
-use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
+use zen_agent_domain::{
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
+    McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId, McpOAuthGrantPolicy,
+    McpOAuthMetadata, McpOAuthMetadataInput, McpOAuthRegistration, McpOAuthRegistrationInput,
+    McpServerId, MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds,
+    MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
+    MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState, MemoryId,
+    MemoryImportanceSignal, MemoryImportanceTag, MemoryScope, ModelMessage,
+};
+use zen_agent_ports::{
+    ChatModelCapabilityMetadata, ChatModelPort, McpOAuthDeviceAuthorizationStorePort,
+    McpOAuthMetadataRecord,
+};
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
     compatibility_control_client::CompatibilityControlClient,
@@ -29,33 +37,33 @@ use zen_agent_proto::control::{
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     task_control_client::TaskControlClient, ActivateSkillVersionRequest,
     BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskRequest,
-    CreateDelegatedTaskPlanRequest, DisableProfileFactRequest, ExplainProfileFactRequest,
-    ExplainSkillPackageRequest, ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest,
-    GetMemoryQualityRequest, GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
+    CommitMemoryImportanceRequest, CreateDelegatedTaskPlanRequest, DisableProfileFactRequest,
+    ExplainProfileFactRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
+    GetAggregatedDiagnosticsRequest, GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest,
+    GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
     GetVersionRequest, HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
     InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
-    ListLearningIntentsRequest,
-    ListManagedRuntimesRequest, ListMcpServersRequest, ListMemoryEvidenceRequest,
-    ListMemoryImportanceRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
-    ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
-    ListRemoteRegistryStagedProposalsRequest,
-    ListSkillCandidatesRequest, ListSkillPackagesRequest, ListSkillRegistryEntriesRequest,
-    ListTaskGraphsRequest, ListTasksRequest, PollChannelTransportRequest,
-    CommitMemoryImportanceRequest, OverrideMemoryImportanceRequest, RecallMemoryOnDemandRequest,
+    ListLearningIntentsRequest, ListManagedRuntimesRequest, ListMcpServersRequest,
+    ListMemoryEvidenceRequest, ListMemoryImportanceRequest, ListProfileFactsRequest,
+    ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
+    ListRemoteRegistryStagedProposalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
+    ListSkillRegistryEntriesRequest, ListTaskGraphsRequest, ListTasksRequest,
+    OverrideMemoryImportanceRequest, PollChannelTransportRequest, RecallMemoryOnDemandRequest,
     RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
     ResumeParentFromTaskGraphRequest, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
     ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest,
-    RevokeRememberedApprovalRequest,
+    RevokeMcpAuthorizationRequest, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
-    StartSessionRequest, SubmitChannelIngressRequest, SubmitGatewayPromptRequest,
-    SubmitPromptRequest, TestChannelTransportRequest, TickChannelDeliveryRequest,
-    TickChannelTransportDeliveryRequest, ViewSkillPackageFileRequest, WatchSessionEventsRequest,
-    WatchTaskEventsRequest, UpsertExternalSourceTrustPolicyRequest,
+    StartMcpAuthorizationRequest, StartSessionRequest, SubmitChannelIngressRequest,
+    SubmitGatewayPromptRequest, SubmitPromptRequest, TestChannelTransportRequest,
+    TickChannelDeliveryRequest, TickChannelTransportDeliveryRequest,
+    UpsertExternalSourceTrustPolicyRequest, ViewSkillPackageFileRequest, WatchSessionEventsRequest,
+    WatchTaskEventsRequest,
 };
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -338,6 +346,82 @@ async fn grpc_mcp_operator_lists_http_config_without_eager_connection() -> Resul
             "header:Authorization".to_owned(),
         ]
     );
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_mcp_authorization_controls_are_redacted_and_local_first() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) =
+        spawn_mcp_operator_service_with_oauth_config().await?;
+    let mut extensions = ExtensionControlClient::connect(endpoint.clone()).await?;
+
+    let missing = extensions
+        .start_mcp_authorization(StartMcpAuthorizationRequest {
+            server_id: "missing".to_owned(),
+        })
+        .await
+        .expect_err("missing server");
+    assert_eq!(missing.code(), tonic::Code::NotFound);
+    assert_eq!(missing.message(), "mcp.authorization.server_not_found");
+
+    let inspected = extensions
+        .inspect_mcp_server(InspectMcpServerRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .server
+        .expect("server");
+    seed_pending_oauth_authorization(&config.database_url, &inspected.config_digest).await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    diagnostics
+        .upsert_external_source_trust_policy(UpsertExternalSourceTrustPolicyRequest {
+            source_kind: "mcp".to_owned(),
+            source_id: "mcp.docs_http".to_owned(),
+            allowed_credential_scopes: vec!["mcp".to_owned()],
+            allowed_tool_permission_levels: vec!["read".to_owned()],
+            allowed_transports: vec!["http".to_owned()],
+            allow_network_egress: true,
+            allow_local_process: false,
+            secret_injection_mode: "env_reference_only".to_owned(),
+            diagnostics_visibility: "redacted_summary".to_owned(),
+            readiness_state: "trusted".to_owned(),
+        })
+        .await?;
+
+    let status = extensions
+        .get_mcp_authorization_status(GetMcpAuthorizationStatusRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .authorization
+        .expect("authorization status");
+    assert_eq!(status.state, "device_pending");
+    assert_eq!(status.job_state, "pending");
+    assert_eq!(status.next_action, "mcp authorization-status docs_http");
+    assert_eq!(status.redaction_marker, "REDACTED");
+
+    let revoked = extensions
+        .revoke_mcp_authorization(RevokeMcpAuthorizationRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .authorization
+        .expect("revoked authorization");
+    assert_eq!(revoked.state, "revoked");
+    assert_eq!(revoked.reason_code, "mcp.authorization.revoked");
+    assert_eq!(revoked.next_action, "mcp authorize docs_http");
+    let rendered = format!("{status:?}{revoked:?}");
+    assert!(!rendered.contains("ACCESS_TOKEN_M3_GRPC_SENTINEL"));
+    assert!(!rendered.contains("REFRESH_TOKEN_M3_GRPC_SENTINEL"));
+    assert!(!rendered.contains("DEVICE_CODE_M3_GRPC_SENTINEL"));
+    assert!(!rendered.contains("RAW_BODY_M3_GRPC_SENTINEL"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -2169,12 +2253,14 @@ async fn grpc_memory_quality_round_trip_is_metadata_only() -> Result<()> {
     assert_eq!(snapshot.workspace_id, started.workspace_id);
     assert!(snapshot.active_memory_count >= 1);
     assert_eq!(snapshot.deposition_accepted_count, 1);
-    assert!(snapshot
-        .skipped_deposition_rate
-        .as_ref()
-        .expect("skipped deposition rate")
-        .denominator
-        >= 1);
+    assert!(
+        snapshot
+            .skipped_deposition_rate
+            .as_ref()
+            .expect("skipped deposition rate")
+            .denominator
+            >= 1
+    );
     assert_eq!(snapshot.vector_candidate_readiness, "insufficient");
     assert!(!snapshot.advisory_notes.is_empty());
     let debug = format!("{snapshot:?}");
@@ -5305,6 +5391,111 @@ value_format = "bearer"
 "#,
     )?;
     spawn_service_with_resolved_config(config).await
+}
+
+async fn spawn_mcp_operator_service_with_oauth_config() -> Result<(
+    String,
+    zen_agent_service::config::ResolvedServiceConfig,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root =
+        std::env::temp_dir().join(format!("zen-agent-grpc-mcp-oauth-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.background_scheduler_enabled = false;
+    let mcp_dir = config.workspace_root.join(".zen-agent").join("mcp");
+    std::fs::create_dir_all(&mcp_dir)?;
+    std::fs::write(
+        mcp_dir.join("docs-oauth.toml"),
+        r#"
+server_id = "docs_http"
+display_name = "Docs OAuth HTTP"
+enabled = true
+transport = "http"
+endpoint_url = "https://mcp.example.test/rpc"
+timeout_secs = 8
+connect_timeout_secs = 2
+request_timeout_secs = 2
+max_response_bytes = 65536
+startup_policy = "manual"
+allowed_tool_name_prefixes = ["mcp.docs_http."]
+allowed_resource_uri_prefixes = ["https://mcp.example.test/resources/"]
+read_only = true
+
+[oauth]
+issuer = "https://issuer.example"
+client_id = "zen-agent-cli"
+scopes = ["mcp.read"]
+audience = "https://mcp.example"
+grant_policy = "device_authorization"
+"#,
+    )?;
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_service_with_resolved_config(config.clone()).await?;
+    Ok((endpoint, config, shutdown_tx, server_task))
+}
+
+async fn seed_pending_oauth_authorization(database_url: &str, config_digest: &str) -> Result<()> {
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(database_url).await?;
+    let workspace_id = build_bootstrap_workspace();
+    let server_id = McpServerId::new("docs_http")?;
+    let config_digest = config_digest
+        .strip_prefix("sha256:")
+        .unwrap_or(config_digest)
+        .to_owned();
+    let metadata = McpOAuthMetadata::new(McpOAuthMetadataInput {
+        issuer: "https://issuer.example".to_owned(),
+        authorization_endpoint: "https://issuer.example/authorize".to_owned(),
+        device_authorization_endpoint: "https://issuer.example/device".to_owned(),
+        token_endpoint: "https://issuer.example/token".to_owned(),
+        revocation_endpoint: Some("https://issuer.example/revoke".to_owned()),
+    })?;
+    let registration = McpOAuthRegistration::new(McpOAuthRegistrationInput {
+        issuer: "https://issuer.example".to_owned(),
+        client_id: "zen-agent-cli".to_owned(),
+        scopes: vec!["mcp.read".to_owned()],
+        audience: Some("https://mcp.example".to_owned()),
+        resource: None,
+        grant_policy: McpOAuthGrantPolicy::DeviceAuthorization,
+        metadata_digest: "3333333333333333333333333333333333333333333333333333333333333333"
+            .to_owned(),
+    })?;
+    let binding = registration.to_token_binding(
+        workspace_id.clone(),
+        server_id.clone(),
+        config_digest.clone(),
+    )?;
+    store
+        .upsert_oauth_metadata(McpOAuthMetadataRecord {
+            workspace_id: workspace_id.clone(),
+            server_id: server_id.clone(),
+            registration,
+            config_digest,
+            metadata,
+            updated_at: time::OffsetDateTime::now_utc(),
+        })
+        .await?;
+    let now = time::OffsetDateTime::now_utc();
+    let job = McpOAuthDeviceAuthorizationJob::new_pending(
+        McpOAuthDeviceAuthorizationJobId::new("grpc-oauth-job")?,
+        workspace_id,
+        server_id,
+        binding,
+        "https://issuer.example/device".to_owned(),
+        now + time::Duration::minutes(10),
+        5,
+        Some("mcp.authorization.device_pending".to_owned()),
+        now,
+    )?;
+    store.upsert_device_authorization_job(job).await?;
+    Ok(())
 }
 
 fn write_remote_registry_fixture_index() -> Result<std::path::PathBuf> {

@@ -1169,6 +1169,10 @@ message McpServerOperatorSnapshot {
   string runtime_version = 22;
   string runtime_path_label = 23;
   string runtime_reason_code = 24;
+  optional string authorization_state = 25;
+  optional string authorization_reason_code = 26;
+  optional string authorization_expiry = 27;
+  optional string authorization_redaction_marker = 28;
 }
 
 message ListMcpServersRequest {}
@@ -1201,6 +1205,52 @@ message CheckMcpServerRequest {
 
 message CheckMcpServerReply {
   optional McpServerCheckEvidence evidence = 1;
+}
+
+message StartMcpAuthorizationRequest {
+  string server_id = 1;
+}
+
+message McpServerAuthorizationStartSnapshot {
+  string server_id = 1;
+  string job_id = 2;
+  string verification_uri = 3;
+  string user_code = 4;
+  string expires_at = 5;
+  uint64 poll_interval_secs = 6;
+  string state = 7;
+  string reason_code = 8;
+  string redaction_marker = 9;
+}
+
+message StartMcpAuthorizationReply {
+  optional McpServerAuthorizationStartSnapshot authorization = 1;
+}
+
+message GetMcpAuthorizationStatusRequest {
+  string server_id = 1;
+}
+
+message McpAuthorizationSnapshot {
+  string server_id = 1;
+  string state = 2;
+  string reason_code = 3;
+  string job_id = 4;
+  string job_state = 5;
+  string next_action = 6;
+  string redaction_marker = 7;
+}
+
+message GetMcpAuthorizationStatusReply {
+  optional McpAuthorizationSnapshot authorization = 1;
+}
+
+message RevokeMcpAuthorizationRequest {
+  string server_id = 1;
+}
+
+message RevokeMcpAuthorizationReply {
+  optional McpAuthorizationSnapshot authorization = 1;
 }
 
 message ExecutableSourceDiagnosticsSnapshot {
@@ -3156,6 +3206,9 @@ service ExtensionControl {
   rpc InspectMcpServer(InspectMcpServerRequest) returns (InspectMcpServerReply);
   rpc SetMcpServerEnabled(SetMcpServerEnabledRequest) returns (SetMcpServerEnabledReply);
   rpc CheckMcpServer(CheckMcpServerRequest) returns (CheckMcpServerReply);
+  rpc StartMcpAuthorization(StartMcpAuthorizationRequest) returns (StartMcpAuthorizationReply);
+  rpc GetMcpAuthorizationStatus(GetMcpAuthorizationStatusRequest) returns (GetMcpAuthorizationStatusReply);
+  rpc RevokeMcpAuthorization(RevokeMcpAuthorizationRequest) returns (RevokeMcpAuthorizationReply);
   rpc InspectExecutableSourceLifecycle(InspectExecutableSourceLifecycleRequest) returns (InspectExecutableSourceLifecycleReply);
   rpc SetExecutableSourceLifecycle(SetExecutableSourceLifecycleRequest) returns (SetExecutableSourceLifecycleReply);
   rpc ListRemoteRegistries(ListRemoteRegistriesRequest) returns (ListRemoteRegistriesReply);
