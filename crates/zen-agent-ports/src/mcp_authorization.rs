@@ -3,8 +3,8 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
     McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthDeviceAuthorizationJob,
-    McpOAuthDeviceAuthorizationJobId, McpOAuthMetadata, McpOAuthRegistration, McpOAuthTokenBinding,
-    McpOAuthTokenMaterial, McpServerId, WorkspaceId,
+    McpOAuthDeviceAuthorizationJobId, McpOAuthDeviceAuthorizationJobState, McpOAuthMetadata,
+    McpOAuthRegistration, McpOAuthTokenBinding, McpOAuthTokenMaterial, McpServerId, WorkspaceId,
 };
 
 #[async_trait]
@@ -169,4 +169,57 @@ pub trait McpOAuthAuthorizationWorkflowPort: Send + Sync {
         &self,
         job_id: &McpOAuthDeviceAuthorizationJobId,
     ) -> Result<Option<McpOAuthDeviceAuthorizationJob>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthMetadataRecord {
+    pub workspace_id: WorkspaceId,
+    pub server_id: McpServerId,
+    pub registration: McpOAuthRegistration,
+    pub config_digest: String,
+    pub metadata: McpOAuthMetadata,
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthMetadataQuery {
+    pub workspace_id: WorkspaceId,
+    pub server_id: McpServerId,
+    pub registration: McpOAuthRegistration,
+    pub config_digest: String,
+}
+
+#[async_trait]
+pub trait McpOAuthDeviceAuthorizationStorePort: Send + Sync {
+    async fn upsert_oauth_metadata(&self, record: McpOAuthMetadataRecord) -> Result<()>;
+
+    async fn current_oauth_metadata(
+        &self,
+        query: &McpOAuthMetadataQuery,
+    ) -> Result<Option<McpOAuthMetadataRecord>>;
+
+    async fn upsert_device_authorization_job(
+        &self,
+        job: McpOAuthDeviceAuthorizationJob,
+    ) -> Result<()>;
+
+    async fn current_device_authorization_job(
+        &self,
+        workspace_id: &WorkspaceId,
+        server_id: &McpServerId,
+    ) -> Result<Option<McpOAuthDeviceAuthorizationJob>>;
+
+    async fn device_authorization_job_by_id(
+        &self,
+        job_id: &McpOAuthDeviceAuthorizationJobId,
+    ) -> Result<Option<McpOAuthDeviceAuthorizationJob>>;
+
+    async fn mark_device_authorization_job_state(
+        &self,
+        job_id: &McpOAuthDeviceAuthorizationJobId,
+        state: McpOAuthDeviceAuthorizationJobState,
+        reason_code: Option<String>,
+        poll_interval_secs: Option<u64>,
+        updated_at: OffsetDateTime,
+    ) -> Result<()>;
 }

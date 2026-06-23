@@ -617,6 +617,80 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS mcp_oauth_metadata (
+            workspace_id TEXT NOT NULL,
+            server_id TEXT NOT NULL,
+            issuer TEXT NOT NULL,
+            client_id TEXT NOT NULL,
+            scopes_json TEXT NOT NULL,
+            audience TEXT,
+            resource TEXT,
+            config_digest TEXT NOT NULL,
+            metadata_digest TEXT NOT NULL,
+            authorization_endpoint TEXT NOT NULL,
+            device_authorization_endpoint TEXT NOT NULL,
+            token_endpoint TEXT NOT NULL,
+            revocation_endpoint TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (workspace_id, server_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_mcp_oauth_metadata_binding
+        ON mcp_oauth_metadata(
+            workspace_id,
+            server_id,
+            issuer,
+            client_id,
+            config_digest,
+            metadata_digest
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS mcp_oauth_authorization_jobs (
+            job_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            server_id TEXT NOT NULL,
+            issuer TEXT NOT NULL,
+            client_id TEXT NOT NULL,
+            scopes_json TEXT NOT NULL,
+            audience TEXT,
+            config_digest TEXT NOT NULL,
+            metadata_digest TEXT NOT NULL,
+            state TEXT NOT NULL,
+            verification_uri TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            poll_interval_secs INTEGER NOT NULL,
+            reason_code TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_mcp_oauth_authorization_jobs_current
+        ON mcp_oauth_authorization_jobs(workspace_id, server_id, state, updated_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS mcp_server_check_evidence (
             evidence_id TEXT PRIMARY KEY,
             workspace_id TEXT NOT NULL,

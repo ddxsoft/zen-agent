@@ -11,6 +11,7 @@ mod hook_registry;
 mod learning_store;
 mod maintenance_job_store;
 mod mcp_authorization_store;
+mod mcp_oauth_device_store;
 mod mcp_operator_store;
 mod memory_store;
 mod profile_store;
@@ -32,8 +33,8 @@ mod task_store;
 mod tool_call_store;
 
 use anyhow::Result;
-use sqlx::Row;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::Row;
 use std::str::FromStr;
 use std::time::Duration;
 use time::OffsetDateTime;
@@ -95,9 +96,13 @@ impl SqliteRuntimeStateStore {
                 Ok(serde_json::json!({
                     "inserted_count": status.inserted_count,
                     "ready": status.ready,
-                }).to_string())
+                })
+                .to_string())
             } else {
-                Err(anyhow::anyhow!("unsupported maintenance job type: {}", job.job_type))
+                Err(anyhow::anyhow!(
+                    "unsupported maintenance job type: {}",
+                    job.job_type
+                ))
             };
             let mut finished = job;
             finished.updated_at = now;

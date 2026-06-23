@@ -97,7 +97,8 @@ pub use maintenance_job_store::MaintenanceJobStorePort;
 pub use mcp_authorization::{
     McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthAuthorizationWorkflowPort,
     McpOAuthDeviceAuthorizationStart, McpOAuthDeviceAuthorizationStartRequest,
-    McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest, McpOAuthMetadataDiscoveryRequest,
+    McpOAuthDeviceAuthorizationStorePort, McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest,
+    McpOAuthMetadataDiscoveryRequest, McpOAuthMetadataQuery, McpOAuthMetadataRecord,
     McpOAuthRefreshToken, McpOAuthTokenStorePort,
 };
 pub use mcp_client::{
