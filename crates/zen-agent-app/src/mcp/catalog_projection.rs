@@ -120,6 +120,7 @@ mod tests {
             allowed_resource_uri_prefixes: vec![],
             read_only: true,
             trust_state: None,
+            oauth_registration: None,
         };
         let tools = project_snapshot_tools_for_config(
             &config,

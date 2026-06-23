@@ -217,6 +217,7 @@ pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, Sess
 pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test, CompressionPromptContext,
 };
+pub use zen_agent_domain::McpOperatorOAuthRegistrationSummary;
 
 pub use app::services::memory::build_memory_quality_snapshot_from_rows as build_memory_quality_snapshot_from_rows_for_test;
 pub use stewardship::api::{

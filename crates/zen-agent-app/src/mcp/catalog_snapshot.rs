@@ -241,6 +241,7 @@ mod tests {
             allowed_resource_uri_prefixes: vec![],
             read_only: true,
             trust_state: None,
+            oauth_registration: None,
         };
         let policy = |allow_local_process| {
             ExternalSourceTrustPolicy::new(
@@ -298,6 +299,7 @@ mod tests {
             allowed_resource_uri_prefixes: vec![],
             read_only: true,
             trust_state: None,
+            oauth_registration: None,
         };
         let before = digest_mcp_config(&config);
         config.credential_env_keys = vec!["DOCS_TOKEN_B".to_owned()];

@@ -103,6 +103,7 @@ pub async fn build_http_mcp_operator_service_for_test(
                 ],
                 read_only: true,
                 trust_state: None,
+                oauth_registration: None,
             }],
             errors: vec![],
         })
@@ -163,6 +164,7 @@ pub async fn build_runtime_mcp_operator_service_for_test(
                 allowed_resource_uri_prefixes: vec!["mcp://runtime_docs/".to_owned()],
                 read_only: true,
                 trust_state: None,
+                oauth_registration: None,
             }],
             errors: vec![],
         })

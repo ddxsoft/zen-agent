@@ -1,8 +1,8 @@
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
-    ExternalSourceTrustPolicy, ExternalSourceTrustReadinessState, McpOperatorReasonCode,
-    McpOperatorServerRuntimeState, McpServerOperatorSnapshot, RuntimeResolutionEvidence,
-    SourceTransport,
+    ExternalSourceTrustPolicy, ExternalSourceTrustReadinessState,
+    McpOperatorOAuthRegistrationSummary, McpOperatorReasonCode, McpOperatorServerRuntimeState,
+    McpServerOperatorSnapshot, RuntimeResolutionEvidence, SourceTransport,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,6 +39,7 @@ pub struct McpOperatorConfigInput {
     pub allowed_resource_uri_prefixes: Vec<String>,
     pub read_only: bool,
     pub trust_state: Option<String>,
+    pub oauth_registration: Option<McpOperatorOAuthRegistrationSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +84,7 @@ pub(crate) fn snapshot_for_invalid_mcp_config(
         latest_check: None,
         next_action: None,
         runtime_resolution: None,
+        oauth_registration: None,
     }
 }
 
@@ -113,6 +115,7 @@ pub(crate) fn digest_mcp_config(config: &McpOperatorConfigInput) -> String {
         "allowed_resource_uri_prefixes": config.allowed_resource_uri_prefixes,
         "read_only": config.read_only,
         "trust_state": config.trust_state,
+        "oauth_registration": config.oauth_registration,
     });
     format_sha256(&value.to_string())
 }

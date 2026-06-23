@@ -363,6 +363,105 @@ async fn mcp_operator_http_check_records_missing_credential_category() -> Result
 }
 
 #[tokio::test]
+async fn oauth_registration_is_public_operator_state_and_changes_config_digest() -> Result<()> {
+    let mcp_client = CountingMcpClient::ready("docs_http");
+    let (service, _) = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-oauth-registration-operator")?)
+        .build_mcp_operator_with_config_and_store(
+            mcp_client.clone(),
+            McpOperatorConfigCatalogInput {
+                configs: vec![oauth_http_operator_config("docs_http", "zen-agent-cli")],
+                errors: vec![],
+            },
+            vec![http_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000734",
+                "mcp.docs_http",
+            )?],
+        )
+        .await?;
+
+    let listed = service.extensions().list_mcp_servers_for_operator().await?;
+    let docs = listed
+        .iter()
+        .find(|server| server.server_id == "docs_http")
+        .expect("docs_http listed");
+    assert_eq!(
+        docs.oauth_registration
+            .as_ref()
+            .map(|oauth| oauth.client_id.as_str()),
+        Some("zen-agent-cli")
+    );
+    assert_eq!(mcp_client.initialize_count(), 0);
+
+    let inspected = service
+        .extensions()
+        .inspect_mcp_server_for_operator("docs_http".to_owned())
+        .await?;
+    assert_eq!(
+        inspected
+            .oauth_registration
+            .as_ref()
+            .map(|oauth| oauth.scopes.as_slice()),
+        Some(&["mcp.read".to_owned()][..])
+    );
+    assert_eq!(mcp_client.initialize_count(), 0);
+
+    let (changed, _) = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-oauth-registration-changed")?)
+        .build_mcp_operator_with_config_and_store(
+            CountingMcpClient::ready("docs_http"),
+            McpOperatorConfigCatalogInput {
+                configs: vec![oauth_http_operator_config("docs_http", "changed-client")],
+                errors: vec![],
+            },
+            vec![http_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000735",
+                "mcp.docs_http",
+            )?],
+        )
+        .await?;
+    let changed_snapshot = changed
+        .extensions()
+        .inspect_mcp_server_for_operator("docs_http".to_owned())
+        .await?;
+    assert_ne!(inspected.config_digest, changed_snapshot.config_digest);
+    Ok(())
+}
+
+#[tokio::test]
+async fn oauth_registration_keeps_trust_next_action_precedence() -> Result<()> {
+    let mcp_client = CountingMcpClient::ready("docs_http");
+    let (service, _) = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-oauth-registration-trust-first")?)
+        .build_mcp_operator_with_config_and_store(
+            mcp_client.clone(),
+            McpOperatorConfigCatalogInput {
+                configs: vec![oauth_http_operator_config("docs_http", "zen-agent-cli")],
+                errors: vec![],
+            },
+            vec![],
+        )
+        .await?;
+
+    let evidence = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await?;
+    assert_eq!(evidence.reason_code, "mcp.trust.missing_policy");
+    assert_eq!(mcp_client.initialize_count(), 0);
+
+    let inspected = service
+        .extensions()
+        .inspect_mcp_server_for_operator("docs_http".to_owned())
+        .await?;
+    assert_eq!(
+        inspected.next_action.as_deref(),
+        Some("external-source-trust upsert --source-kind mcp --source-id mcp.docs_http --transport http --allow-network-egress")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_declared_stdio_setup_needed_records_runtime_evidence_without_startup() -> Result<()>
 {
     let mcp_client = CountingMcpClient::ready("runtime_docs");
@@ -672,6 +771,46 @@ fn pilot_config(server_id: &str, tool_name: &str) -> McpOperatorConfigInput {
         allowed_resource_uri_prefixes: vec![],
         read_only: true,
         trust_state: None,
+        oauth_registration: None,
+    }
+}
+
+fn oauth_http_operator_config(server_id: &str, client_id: &str) -> McpOperatorConfigInput {
+    McpOperatorConfigInput {
+        server_id: server_id.to_owned(),
+        display_name: "Docs HTTP".to_owned(),
+        enabled: true,
+        transport: "http".to_owned(),
+        command: None,
+        runtime_kind: None,
+        script_entrypoint: None,
+        runtime_resolution: None,
+        endpoint_url: Some("https://mcp.example.test/rpc".to_owned()),
+        args: vec![],
+        working_dir: None,
+        env_keys: vec![],
+        credential_ref: None,
+        header_ref_names: vec![],
+        credential_env_keys: vec![],
+        timeout_secs: 8,
+        connect_timeout_secs: 3,
+        request_timeout_secs: 8,
+        max_response_bytes: 65536,
+        allow_localhost: false,
+        startup_policy: "manual".to_owned(),
+        allowed_tool_name_prefixes: vec!["search_".to_owned()],
+        allowed_tool_names: vec![],
+        allowed_resource_uri_prefixes: vec!["https://mcp.example.test/resources/".to_owned()],
+        read_only: true,
+        trust_state: None,
+        oauth_registration: Some(zen_agent_app::McpOperatorOAuthRegistrationSummary {
+            issuer: "https://issuer.example".to_owned(),
+            client_id: client_id.to_owned(),
+            scopes: vec!["mcp.read".to_owned()],
+            audience: Some("https://mcp.example".to_owned()),
+            resource: None,
+            grant_policy: "device_authorization".to_owned(),
+        }),
     }
 }
 

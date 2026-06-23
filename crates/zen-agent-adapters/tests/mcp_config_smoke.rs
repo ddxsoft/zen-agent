@@ -178,7 +178,10 @@ value_format = "bearer"
     );
     assert_eq!(config.header_bindings.len(), 1);
     assert_eq!(config.header_bindings[0].name, "Authorization");
-    assert_eq!(config.header_bindings[0].credential_ref, "credential.mcp.docs");
+    assert_eq!(
+        config.header_bindings[0].credential_ref,
+        "credential.mcp.docs"
+    );
     assert_eq!(config.header_bindings[0].value_format, "bearer");
     assert_eq!(config.credential_definitions.len(), 1);
     assert_eq!(
@@ -186,6 +189,123 @@ value_format = "bearer"
         "ZEN_AGENT_MCP_DOCS_TOKEN"
     );
     assert!(!format!("{config:?}").contains("sk-live-secret"));
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_accepts_http_oauth_device_registration() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("docs-oauth.toml"),
+        r#"
+server_id = "docs_http"
+display_name = "Docs HTTP"
+enabled = true
+transport = "http"
+endpoint_url = "https://mcp.example.test/rpc"
+timeout_secs = 8
+startup_policy = "manual"
+read_only = true
+[oauth]
+issuer = "https://issuer.example"
+client_id = "zen-agent-cli"
+scopes = ["mcp.read"]
+audience = "https://mcp.example"
+grant_policy = "device_authorization"
+"#,
+    )?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert_eq!(report.configs.len(), 1);
+    assert!(report.errors.is_empty());
+    let oauth = report.configs[0]
+        .oauth_registration
+        .as_ref()
+        .expect("oauth registration");
+    assert_eq!(oauth.issuer, "https://issuer.example");
+    assert_eq!(oauth.client_id, "zen-agent-cli");
+    assert_eq!(oauth.scopes, vec!["mcp.read".to_owned()]);
+    assert_eq!(oauth.grant_policy, "device_authorization");
+    assert!(!format!("{oauth:?}").contains("CLIENT_SECRET_M2_SENTINEL"));
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_rejects_oauth_registration_outside_http_or_with_secrets() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    for (file_name, transport, extra) in [
+        ("stdio-oauth.toml", "stdio", "command = \"node\"\n"),
+        (
+            "sse-oauth.toml",
+            "sse",
+            "endpoint_url = \"https://mcp.example.test/events\"\n",
+        ),
+        (
+            "client-secret.toml",
+            "http",
+            "endpoint_url = \"https://mcp.example.test/rpc\"\nclient_secret = \"CLIENT_SECRET_M2_SENTINEL\"\n",
+        ),
+        (
+            "endpoint-override.toml",
+            "http",
+            "endpoint_url = \"https://mcp.example.test/rpc\"\ntoken_endpoint = \"https://issuer.example/token\"\n",
+        ),
+    ] {
+        fs::write(
+            mcp_dir.join(file_name),
+            format!(
+                "server_id = \"{}\"\ntransport = \"{transport}\"\n{extra}read_only = true\n[oauth]\nissuer = \"https://issuer.example\"\nclient_id = \"zen-agent-cli\"\nscopes = [\"mcp.read\"]\ngrant_policy = \"device_authorization\"\n",
+                file_name.trim_end_matches(".toml").replace('-', "_")
+            ),
+        )?;
+    }
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert!(report.configs.is_empty());
+    assert_eq!(report.errors.len(), 4);
+    let rendered_errors = format!("{:?}", report.errors);
+    assert!(!rendered_errors.contains("CLIENT_SECRET_M2_SENTINEL"));
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_rejects_invalid_oauth_registration_values() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    for (file_name, oauth) in [
+        (
+            "non-https-issuer.toml",
+            "issuer = \"http://issuer.example\"\nclient_id = \"zen-agent-cli\"\nscopes = [\"mcp.read\"]\ngrant_policy = \"device_authorization\"",
+        ),
+        (
+            "empty-scope.toml",
+            "issuer = \"https://issuer.example\"\nclient_id = \"zen-agent-cli\"\nscopes = [\"\"]\ngrant_policy = \"device_authorization\"",
+        ),
+        (
+            "duplicate-scope.toml",
+            "issuer = \"https://issuer.example\"\nclient_id = \"zen-agent-cli\"\nscopes = [\"mcp.read\", \"mcp.read\"]\ngrant_policy = \"device_authorization\"",
+        ),
+    ] {
+        fs::write(
+            mcp_dir.join(file_name),
+            format!(
+                "server_id = \"{}\"\ntransport = \"http\"\nendpoint_url = \"https://mcp.example.test/rpc\"\nread_only = true\n[oauth]\n{oauth}\n",
+                file_name.trim_end_matches(".toml").replace('-', "_")
+            ),
+        )?;
+    }
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert!(report.configs.is_empty());
+    assert_eq!(report.errors.len(), 3);
     Ok(())
 }
 

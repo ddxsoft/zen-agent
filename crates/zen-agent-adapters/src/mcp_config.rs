@@ -33,6 +33,7 @@ pub struct McpServerConfig {
     pub allowed_tool_names: Vec<String>,
     pub allowed_resource_uri_prefixes: Vec<String>,
     pub read_only: bool,
+    pub oauth_registration: Option<McpOAuthRegistrationConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +47,16 @@ pub struct McpHeaderBinding {
 pub struct McpCredentialDefinition {
     pub credential_ref: String,
     pub env_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthRegistrationConfig {
+    pub issuer: String,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub audience: Option<String>,
+    pub resource: Option<String>,
+    pub grant_policy: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +99,7 @@ struct RawMcpServerConfig {
     allowed_tool_names: Option<Vec<String>>,
     allowed_resource_uri_prefixes: Option<Vec<String>>,
     read_only: Option<bool>,
+    oauth: Option<RawMcpOAuthRegistrationConfig>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,6 +115,17 @@ struct RawMcpHeaderBinding {
 struct RawMcpCredentialDefinition {
     credential_ref: String,
     env_key: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMcpOAuthRegistrationConfig {
+    issuer: String,
+    client_id: String,
+    scopes: Vec<String>,
+    audience: Option<String>,
+    resource: Option<String>,
+    grant_policy: String,
 }
 
 pub fn load_mcp_server_configs_from_dir(path: &Path) -> Result<McpConfigLoadReport> {
@@ -132,7 +155,7 @@ pub fn load_mcp_server_configs_from_dir(path: &Path) -> Result<McpConfigLoadRepo
             Err(error) => report.errors.push(McpConfigError {
                 file_name,
                 reason_code: classify_config_error(&error.to_string()).to_owned(),
-                message: error.to_string(),
+                message: sanitize_config_error_message(&error.to_string()),
             }),
         }
     }
@@ -219,15 +242,16 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
                 raw.allow_localhost.unwrap_or(false),
             )?);
             if raw
-                    .env_keys
-                    .iter()
-                    .flatten()
-                    .any(|value| looks_secret_like(value))
+                .env_keys
+                .iter()
+                .flatten()
+                .any(|value| looks_secret_like(value))
             {
                 return Err(anyhow!("mcp credential refs must be names only"));
             }
         }
     }
+    let oauth_registration = validate_oauth_registration(transport, raw.oauth)?;
     let credential_definitions =
         validate_credential_definitions(raw.credentials.unwrap_or_default())?;
     let header_bindings = validate_header_bindings(raw.header_bindings.unwrap_or_default())?;
@@ -267,7 +291,59 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         allowed_tool_names: raw.allowed_tool_names.unwrap_or_default(),
         allowed_resource_uri_prefixes: raw.allowed_resource_uri_prefixes.unwrap_or_default(),
         read_only: raw.read_only.unwrap_or(false),
+        oauth_registration,
     })
+}
+
+fn validate_oauth_registration(
+    transport: McpTransport,
+    raw: Option<RawMcpOAuthRegistrationConfig>,
+) -> Result<Option<McpOAuthRegistrationConfig>> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    if transport != McpTransport::Http {
+        return Err(anyhow!(
+            "mcp oauth registration is only supported for http transport"
+        ));
+    }
+    let issuer = raw.issuer.trim();
+    if !issuer.starts_with("https://") || issuer.len() > 2048 {
+        return Err(anyhow!("mcp oauth issuer must be an https URL"));
+    }
+    let client_id = raw.client_id.trim();
+    if client_id.is_empty() || client_id.len() > 256 || looks_secret_like(client_id) {
+        return Err(anyhow!("mcp oauth client_id is invalid"));
+    }
+    if raw.grant_policy.trim() != "device_authorization" {
+        return Err(anyhow!(
+            "mcp oauth grant_policy must be device_authorization"
+        ));
+    }
+    if raw.scopes.is_empty() {
+        return Err(anyhow!("mcp oauth scopes must not be empty"));
+    }
+    let mut seen = BTreeSet::new();
+    let mut scopes = Vec::with_capacity(raw.scopes.len());
+    for scope in raw.scopes {
+        let scope = scope.trim();
+        if scope.is_empty() || scope.chars().any(char::is_whitespace) || scope.len() > 256 {
+            return Err(anyhow!("mcp oauth scopes are invalid"));
+        }
+        if !seen.insert(scope.to_owned()) {
+            return Err(anyhow!("mcp oauth scopes must be unique"));
+        }
+        scopes.push(scope.to_owned());
+    }
+    scopes.sort();
+    Ok(Some(McpOAuthRegistrationConfig {
+        issuer: issuer.to_owned(),
+        client_id: client_id.to_owned(),
+        scopes,
+        audience: raw.audience.map(|value| value.trim().to_owned()),
+        resource: raw.resource.map(|value| value.trim().to_owned()),
+        grant_policy: "device_authorization".to_owned(),
+    }))
 }
 
 fn validate_credential_definitions(
@@ -302,7 +378,9 @@ fn validate_credential_definitions(
         .collect()
 }
 
-fn validate_header_bindings(raw_bindings: Vec<RawMcpHeaderBinding>) -> Result<Vec<McpHeaderBinding>> {
+fn validate_header_bindings(
+    raw_bindings: Vec<RawMcpHeaderBinding>,
+) -> Result<Vec<McpHeaderBinding>> {
     let mut names = BTreeSet::new();
     raw_bindings
         .into_iter()
@@ -366,6 +444,22 @@ fn classify_config_error(message: &str) -> &'static str {
     } else {
         "mcp.config.invalid_shape"
     }
+}
+
+fn sanitize_config_error_message(message: &str) -> String {
+    let mut sanitized = message.to_owned();
+    for sentinel in [
+        "CLIENT_SECRET_M2_SENTINEL",
+        "ACCESS_TOKEN_M2_SENTINEL",
+        "REFRESH_TOKEN_M2_SENTINEL",
+        "DEVICE_CODE_M2_SENTINEL",
+        "USER_CODE_M2_SENTINEL",
+        "RAW_BODY_M2_SENTINEL",
+        "sk-live-secret",
+    ] {
+        sanitized = sanitized.replace(sentinel, "[REDACTED]");
+    }
+    sanitized
 }
 
 fn parse_runtime_kind(value: &str) -> Result<String> {

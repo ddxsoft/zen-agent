@@ -854,6 +854,16 @@ pub struct McpServerCheckEvidence {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpOperatorOAuthRegistrationSummary {
+    pub issuer: String,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub audience: Option<String>,
+    pub resource: Option<String>,
+    pub grant_policy: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServerOperatorSnapshot {
     pub server_id: String,
     pub display_name: String,
@@ -875,6 +885,8 @@ pub struct McpServerOperatorSnapshot {
     pub next_action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_resolution: Option<RuntimeResolutionEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_registration: Option<McpOperatorOAuthRegistrationSummary>,
 }
 
 /// Sanitized MCP tool descriptor persisted in catalog snapshots.

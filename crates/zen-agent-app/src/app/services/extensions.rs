@@ -786,6 +786,7 @@ impl ExtensionService {
                 .as_ref()
                 .and_then(|check| check.runtime_resolution.clone())
                 .or_else(|| config.runtime_resolution.clone()),
+            oauth_registration: config.oauth_registration.clone(),
         })
     }
 

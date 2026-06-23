@@ -1284,6 +1284,7 @@ fn mcp_operator_fixture_catalog() -> crate::McpOperatorConfigCatalogInput {
             allowed_resource_uri_prefixes: vec!["mcp://docs/".to_owned()],
             read_only: true,
             trust_state: Some("trusted".to_owned()),
+            oauth_registration: None,
         }],
         errors: vec![crate::McpOperatorConfigErrorInput {
             file_name: "broken.json".to_owned(),

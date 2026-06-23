@@ -144,9 +144,9 @@ pub use mcp::{
     McpOAuthDeviceAuthorizationJobId, McpOAuthDeviceAuthorizationJobState, McpOAuthGrantPolicy,
     McpOAuthMetadata, McpOAuthMetadataInput, McpOAuthRegistration, McpOAuthRegistrationInput,
     McpOAuthTokenBinding, McpOAuthTokenBindingInput, McpOAuthTokenMaterial, McpOperatorAction,
-    McpOperatorReasonCode, McpOperatorServerRuntimeState, McpReadOnlyMode, McpReadinessReasonCode,
-    McpServerCheckEvidence, McpServerEnabledOverride, McpServerId, McpServerOperatorSnapshot,
-    McpServerReadinessState, McpTransport,
+    McpOperatorOAuthRegistrationSummary, McpOperatorReasonCode, McpOperatorServerRuntimeState,
+    McpReadOnlyMode, McpReadinessReasonCode, McpServerCheckEvidence, McpServerEnabledOverride,
+    McpServerId, McpServerOperatorSnapshot, McpServerReadinessState, McpTransport,
 };
 pub use memory::{
     derive_memory_deposition_duplicate_key, evaluate_memory_archivist_threshold,
