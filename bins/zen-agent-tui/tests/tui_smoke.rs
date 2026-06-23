@@ -1309,6 +1309,35 @@ fn tui_renders_mcp_operator_snapshot() {
 }
 
 #[test]
+fn tui_renders_mcp_authorization_status_without_persisting_user_code() {
+    let status = zen_agent_tui::client::McpAuthorizationSnapshot {
+        server_id: "docs".to_owned(),
+        state: "device_pending".to_owned(),
+        reason_code: "mcp.authorization.device_pending".to_owned(),
+        job_id: "job-7".to_owned(),
+        job_state: "pending".to_owned(),
+        next_action: "mcp authorization-status docs".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+    };
+
+    let rendered = zen_agent_tui::ui::render_mcp_authorization_for_test(&status);
+
+    assert!(rendered.contains("mcp.authorization docs state=device_pending"));
+    assert!(rendered.contains("reason=mcp.authorization.device_pending"));
+    assert!(rendered.contains("next_action=mcp authorization-status docs"));
+    for sentinel in [
+        "USER_CODE_M3_SENTINEL",
+        "ACCESS_TOKEN_M3_SENTINEL",
+        "REFRESH_TOKEN_M3_SENTINEL",
+        "CLIENT_SECRET_M3_SENTINEL",
+        "RAW_BODY_M3_SENTINEL",
+    ] {
+        assert!(!rendered.contains(sentinel));
+        assert!(!format!("{status:?}").contains(sentinel));
+    }
+}
+
+#[test]
 fn tui_client_runtime_rendering_remains_service_owned() {
     let client_source = include_str!("../src/client.rs");
 

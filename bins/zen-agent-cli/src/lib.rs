@@ -2606,6 +2606,7 @@ pub fn format_mcp_server_inspect(server: &client::McpServerOperatorSnapshot) -> 
             "  runtime: {runtime}\n",
             "  credential refs: {credential_refs}\n",
             "  latest check: {latest_check}\n",
+            "  authorization: {authorization}\n",
             "  next action: {next_action}\n"
         ),
         id = server.server_id,
@@ -2628,6 +2629,7 @@ pub fn format_mcp_server_inspect(server: &client::McpServerOperatorSnapshot) -> 
         ),
         credential_refs = join_or_none(&server.credential_refs),
         latest_check = latest_check,
+        authorization = format_mcp_authorization_projection(server),
         next_action = empty_as_none(&server.next_action),
     )
 }
@@ -2680,6 +2682,64 @@ pub fn format_mcp_check_evidence(evidence: &client::McpServerCheckEvidenceSnapsh
         degraded_tools = evidence.degraded_tool_count,
         degraded_resources = evidence.degraded_resource_count,
         checked_at = empty_as_none(&evidence.checked_at),
+    )
+}
+
+fn format_mcp_authorization_projection(server: &client::McpServerOperatorSnapshot) -> String {
+    match server.authorization_state.as_deref() {
+        Some(state) => format!(
+            "state:{} reason:{} expiry:{}",
+            state,
+            server.authorization_reason_code.as_deref().unwrap_or("none"),
+            server.authorization_expiry.as_deref().unwrap_or("none"),
+        ),
+        None => "none".to_owned(),
+    }
+}
+
+pub fn format_mcp_authorization_start(
+    authorization: &client::McpServerAuthorizationStartSnapshot,
+) -> String {
+    format!(
+        concat!(
+            "MCP Authorization:\n",
+            "  server: {server}\n",
+            "  verification URI: {verification_uri}\n",
+            "  user code: {user_code}\n",
+            "  expires at: {expires_at}\n",
+            "  poll interval: {poll_interval}s\n",
+            "  job: {job_id}\n",
+            "  state: {state}\n",
+            "  reason: {reason}\n"
+        ),
+        server = authorization.server_id,
+        verification_uri = authorization.verification_uri,
+        user_code = authorization.user_code,
+        expires_at = authorization.expires_at,
+        poll_interval = authorization.poll_interval_secs,
+        job_id = authorization.job_id,
+        state = authorization.state,
+        reason = authorization.reason_code,
+    )
+}
+
+pub fn format_mcp_authorization_status(authorization: &client::McpAuthorizationSnapshot) -> String {
+    format!(
+        concat!(
+            "MCP Authorization:\n",
+            "  server: {server}\n",
+            "  state: {state}\n",
+            "  reason: {reason}\n",
+            "  job: {job_id}\n",
+            "  job state: {job_state}\n",
+            "  next action: {next_action}\n"
+        ),
+        server = authorization.server_id,
+        state = authorization.state,
+        reason = authorization.reason_code,
+        job_id = authorization.job_id,
+        job_state = authorization.job_state,
+        next_action = authorization.next_action,
     )
 }
 
@@ -2997,6 +3057,33 @@ pub async fn run_mcp_check_command(endpoint: String, server_id: String) -> Resul
         .await?
         .ok_or_else(|| anyhow::anyhow!("mcp check evidence not recorded"))?;
     Ok(format_mcp_check_evidence(&evidence))
+}
+
+pub async fn run_mcp_authorize_command(endpoint: String, server_id: String) -> Result<String> {
+    let authorization = client::start_mcp_authorization(endpoint, server_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("mcp authorization start was not recorded"))?;
+    Ok(format_mcp_authorization_start(&authorization))
+}
+
+pub async fn run_mcp_authorization_status_command(
+    endpoint: String,
+    server_id: String,
+) -> Result<String> {
+    let authorization = client::get_mcp_authorization_status(endpoint, server_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("mcp authorization status was not recorded"))?;
+    Ok(format_mcp_authorization_status(&authorization))
+}
+
+pub async fn run_mcp_revoke_authorization_command(
+    endpoint: String,
+    server_id: String,
+) -> Result<String> {
+    let authorization = client::revoke_mcp_authorization(endpoint, server_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("mcp authorization revoke was not recorded"))?;
+    Ok(format_mcp_authorization_status(&authorization))
 }
 
 pub async fn run_registry_list_command(endpoint: String) -> Result<String> {

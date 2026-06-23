@@ -76,6 +76,16 @@ pub async fn run_provider_status_once_for_test(endpoint: String) -> Result<Strin
     Ok(ui::render_provider_status_for_test(&snapshot))
 }
 
+pub async fn run_mcp_authorization_once_for_test(
+    endpoint: String,
+    server_id: String,
+) -> Result<String> {
+    let authorization = client::fetch_mcp_authorization_status(endpoint, server_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("mcp authorization status was not recorded"))?;
+    Ok(ui::render_mcp_authorization_for_test(&authorization))
+}
+
 pub async fn run_external_source_trust_once_for_test(endpoint: String) -> Result<String> {
     let policies = client::fetch_external_source_trust_policies(endpoint).await?;
     Ok(ui::render_external_source_trust_for_test(&policies))

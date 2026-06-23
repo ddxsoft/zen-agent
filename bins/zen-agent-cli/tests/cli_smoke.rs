@@ -397,6 +397,10 @@ fn cli_formats_mcp_operator_list_and_inspect() {
         runtime_version: String::new(),
         runtime_path_label: String::new(),
         runtime_reason_code: String::new(),
+        authorization_state: Some("device_pending".to_owned()),
+        authorization_reason_code: Some("mcp.authorization.device_pending".to_owned()),
+        authorization_expiry: Some("pending".to_owned()),
+        authorization_redaction_marker: Some("REDACTED".to_owned()),
     };
 
     let listed = zen_agent_cli::format_mcp_server_list(std::slice::from_ref(&server));
@@ -413,9 +417,59 @@ fn cli_formats_mcp_operator_list_and_inspect() {
     assert!(inspected.contains("tls: required"));
     assert!(inspected.contains("credential refs: TAVILY_API_KEY"));
     assert!(inspected.contains("latest check: tools=1 resources=2 startup=started"));
+    assert!(inspected.contains(
+        "authorization: state:device_pending reason:mcp.authorization.device_pending expiry:pending"
+    ));
     assert!(inspected.contains("runtime: none"));
     assert!(!inspected.contains("sk-live-secret"));
     assert!(!listed.contains("sk-live-secret"));
+}
+
+#[test]
+fn cli_formats_mcp_authorization_commands_without_final_secret_leakage() {
+    let started = zen_agent_cli::client::McpServerAuthorizationStartSnapshot {
+        server_id: "docs".to_owned(),
+        job_id: "job-7".to_owned(),
+        verification_uri: "https://login.example.test/device".to_owned(),
+        user_code: "USER_CODE_M3_SENTINEL".to_owned(),
+        expires_at: "2026-06-23T09:00:00Z".to_owned(),
+        poll_interval_secs: 5,
+        state: "device_pending".to_owned(),
+        reason_code: "mcp.authorization.device_pending".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+    };
+    let status = zen_agent_cli::client::McpAuthorizationSnapshot {
+        server_id: "docs".to_owned(),
+        state: "device_pending".to_owned(),
+        reason_code: "mcp.authorization.device_pending".to_owned(),
+        job_id: "job-7".to_owned(),
+        job_state: "pending".to_owned(),
+        next_action: "mcp authorization-status docs".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+    };
+
+    let started_rendered = zen_agent_cli::format_mcp_authorization_start(&started);
+    let status_rendered = zen_agent_cli::format_mcp_authorization_status(&status);
+
+    assert!(started_rendered.contains("verification URI: https://login.example.test/device"));
+    assert!(started_rendered.contains("user code: USER_CODE_M3_SENTINEL"));
+    assert!(started_rendered.contains("expires at: 2026-06-23T09:00:00Z"));
+    assert!(started_rendered.contains("poll interval: 5s"));
+    assert!(started_rendered.contains("job: job-7"));
+    assert!(status_rendered.contains("state: device_pending"));
+    assert!(status_rendered.contains("next action: mcp authorization-status docs"));
+    assert!(!status_rendered.contains("USER_CODE_M3_SENTINEL"));
+    for sentinel in [
+        "ACCESS_TOKEN_M3_SENTINEL",
+        "REFRESH_TOKEN_M3_SENTINEL",
+        "CLIENT_SECRET_M3_SENTINEL",
+        "RAW_BODY_M3_SENTINEL",
+    ] {
+        assert!(!started_rendered.contains(sentinel));
+        assert!(!status_rendered.contains(sentinel));
+        assert!(!format!("{started:?}").contains(sentinel));
+        assert!(!format!("{status:?}").contains(sentinel));
+    }
 }
 
 #[test]

@@ -44,7 +44,8 @@ use zen_agent_proto::control::{
     ExplainSkillPackageRequest, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
-    GetAutonomyLevelRequest, GetFollowUpRequest, GetMemoryQualityRequest, GetProfileFactRequest,
+    GetAutonomyLevelRequest, GetFollowUpRequest, GetMcpAuthorizationStatusRequest,
+    GetMemoryQualityRequest, GetProfileFactRequest,
     GetProviderStatusRequest, GetReadinessRequest, GetScheduleIntentRequest,
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetSkillCandidateRequest,
@@ -72,8 +73,10 @@ use zen_agent_proto::control::{
     UpsertExternalSourceTrustPolicyRequest,
     LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
     ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpRequest,
+    McpAuthorizationSnapshot as ProtoMcpAuthorizationSnapshot,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
+    McpServerAuthorizationStartSnapshot as ProtoMcpServerAuthorizationStartSnapshot,
     McpServerCheckEvidence as ProtoMcpServerCheckEvidence,
     McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
     McpServerOperatorSnapshot as ProtoMcpServerOperatorSnapshot,
@@ -106,7 +109,8 @@ use zen_agent_proto::control::{
     ResumeParentFromTaskGraphRequest, ResumeRecurringTriggerRequest, ResumeSessionRequest,
     RetireSkillRegistryEntryRequest, ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest,
     ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest, RevokeDelegationScopeRequest,
-    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    RevokeMcpAuthorizationRequest, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     RunFeishuTransportCheckRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
@@ -115,7 +119,8 @@ use zen_agent_proto::control::{
     SetSkillPackageStateRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
-    SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionRequest,
+    SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartMcpAuthorizationRequest,
+    StartSessionRequest,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressRequest,
     SubmitGatewayPromptRequest, SubmitPromptRequest, SwitchModelRequest,
     SwitchProviderProfileRequest, TaskEventSnapshot as ProtoTaskEventSnapshot,
@@ -1060,6 +1065,34 @@ pub struct McpServerOperatorSnapshot {
     pub runtime_version: String,
     pub runtime_path_label: String,
     pub runtime_reason_code: String,
+    pub authorization_state: Option<String>,
+    pub authorization_reason_code: Option<String>,
+    pub authorization_expiry: Option<String>,
+    pub authorization_redaction_marker: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServerAuthorizationStartSnapshot {
+    pub server_id: String,
+    pub job_id: String,
+    pub verification_uri: String,
+    pub user_code: String,
+    pub expires_at: String,
+    pub poll_interval_secs: u64,
+    pub state: String,
+    pub reason_code: String,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpAuthorizationSnapshot {
+    pub server_id: String,
+    pub state: String,
+    pub reason_code: String,
+    pub job_id: String,
+    pub job_state: String,
+    pub next_action: String,
+    pub redaction_marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2705,6 +2738,42 @@ pub async fn check_mcp_server(
         .into_inner();
 
     Ok(reply.evidence.map(map_mcp_server_check_evidence))
+}
+
+pub async fn start_mcp_authorization(
+    endpoint: String,
+    server_id: String,
+) -> Result<Option<McpServerAuthorizationStartSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .start_mcp_authorization(StartMcpAuthorizationRequest { server_id })
+        .await?
+        .into_inner();
+    Ok(reply.authorization.map(map_mcp_authorization_start))
+}
+
+pub async fn get_mcp_authorization_status(
+    endpoint: String,
+    server_id: String,
+) -> Result<Option<McpAuthorizationSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .get_mcp_authorization_status(GetMcpAuthorizationStatusRequest { server_id })
+        .await?
+        .into_inner();
+    Ok(reply.authorization.map(map_mcp_authorization_status))
+}
+
+pub async fn revoke_mcp_authorization(
+    endpoint: String,
+    server_id: String,
+) -> Result<Option<McpAuthorizationSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .revoke_mcp_authorization(RevokeMcpAuthorizationRequest { server_id })
+        .await?
+        .into_inner();
+    Ok(reply.authorization.map(map_mcp_authorization_status))
 }
 
 pub async fn list_remote_registries(
@@ -6332,6 +6401,38 @@ fn map_mcp_server_operator_snapshot(
         runtime_version: snapshot.runtime_version,
         runtime_path_label: snapshot.runtime_path_label,
         runtime_reason_code: snapshot.runtime_reason_code,
+        authorization_state: snapshot.authorization_state,
+        authorization_reason_code: snapshot.authorization_reason_code,
+        authorization_expiry: snapshot.authorization_expiry,
+        authorization_redaction_marker: snapshot.authorization_redaction_marker,
+    }
+}
+
+fn map_mcp_authorization_start(
+    snapshot: ProtoMcpServerAuthorizationStartSnapshot,
+) -> McpServerAuthorizationStartSnapshot {
+    McpServerAuthorizationStartSnapshot {
+        server_id: snapshot.server_id,
+        job_id: snapshot.job_id,
+        verification_uri: snapshot.verification_uri,
+        user_code: snapshot.user_code,
+        expires_at: snapshot.expires_at,
+        poll_interval_secs: snapshot.poll_interval_secs,
+        state: snapshot.state,
+        reason_code: snapshot.reason_code,
+        redaction_marker: snapshot.redaction_marker,
+    }
+}
+
+fn map_mcp_authorization_status(snapshot: ProtoMcpAuthorizationSnapshot) -> McpAuthorizationSnapshot {
+    McpAuthorizationSnapshot {
+        server_id: snapshot.server_id,
+        state: snapshot.state,
+        reason_code: snapshot.reason_code,
+        job_id: snapshot.job_id,
+        job_state: snapshot.job_state,
+        next_action: snapshot.next_action,
+        redaction_marker: snapshot.redaction_marker,
     }
 }
 

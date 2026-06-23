@@ -33,7 +33,8 @@ use zen_agent_proto::control::{
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FeishuChannelCheckEvidenceSnapshot as ProtoFeishuChannelCheckEvidenceSnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
-    GetAutonomyLevelRequest, GetProviderStatusRequest, GetSessionDiagnosticsRequest,
+    GetAutonomyLevelRequest, GetMcpAuthorizationStatusRequest, GetProviderStatusRequest,
+    GetSessionDiagnosticsRequest,
     GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
     GetSkillCandidateRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetVersionRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, HealthCheckRequest,
@@ -52,6 +53,7 @@ use zen_agent_proto::control::{
     ListTasksRequest, ListUpcomingSchedulesRequest, ListWatchTriggersRequest,
     LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
     ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot,
+    McpAuthorizationSnapshot as ProtoMcpAuthorizationSnapshot,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
     McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
@@ -1054,6 +1056,17 @@ pub struct McpServerOperatorSnapshot {
     pub runtime_version: String,
     pub runtime_path_label: String,
     pub runtime_reason_code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpAuthorizationSnapshot {
+    pub server_id: String,
+    pub state: String,
+    pub reason_code: String,
+    pub job_id: String,
+    pub job_state: String,
+    pub next_action: String,
+    pub redaction_marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2287,6 +2300,18 @@ pub async fn fetch_provider_status(endpoint: String) -> Result<ProviderStatusSna
     Ok(map_provider_status_snapshot(
         reply.status.expect("provider status should exist"),
     ))
+}
+
+pub async fn fetch_mcp_authorization_status(
+    endpoint: String,
+    server_id: String,
+) -> Result<Option<McpAuthorizationSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .get_mcp_authorization_status(GetMcpAuthorizationStatusRequest { server_id })
+        .await?
+        .into_inner();
+    Ok(reply.authorization.map(map_mcp_authorization_status))
 }
 
 pub async fn fetch_provider_profiles(
@@ -4047,6 +4072,18 @@ fn map_executable_source_diagnostics_snapshot(
         latest_runtime_version: source.latest_runtime_version,
         latest_runtime_path_label: source.latest_runtime_path_label,
         latest_runtime_reason_code: source.latest_runtime_reason_code,
+    }
+}
+
+fn map_mcp_authorization_status(snapshot: ProtoMcpAuthorizationSnapshot) -> McpAuthorizationSnapshot {
+    McpAuthorizationSnapshot {
+        server_id: snapshot.server_id,
+        state: snapshot.state,
+        reason_code: snapshot.reason_code,
+        job_id: snapshot.job_id,
+        job_state: snapshot.job_state,
+        next_action: snapshot.next_action,
+        redaction_marker: snapshot.redaction_marker,
     }
 }
 

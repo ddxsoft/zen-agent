@@ -21,7 +21,8 @@ use crate::client::{
     DelegationScopeSnapshot, DependencyPreparationProposalSnapshot, DependencyPreparationRunResult,
     DependencyPreparationSnapshot, DraftFollowUpResumeSnapshot, ExternalSourceTrustPolicySnapshot,
     FeishuCheckSnapshot, FollowUpTaskSnapshot, LearningIntentSnapshot,
-    ManagedRuntimeStatusSnapshot, MemoryEvidenceSnapshot, MemoryRecallCitationSnapshot,
+    ManagedRuntimeStatusSnapshot, McpAuthorizationSnapshot, MemoryEvidenceSnapshot,
+    MemoryRecallCitationSnapshot,
     ProfileFactSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot,
     RuntimeCacheCleanupEvidenceSnapshot, RuntimeCacheEntrySnapshot,
     RuntimeCachePruneProposalSnapshot, RuntimeEventSnapshot, RuntimeSourcePolicySnapshot,
@@ -2232,6 +2233,19 @@ pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> Str
         .map(|cell| cell.symbol())
         .collect::<Vec<_>>()
         .join("")
+}
+
+pub fn render_mcp_authorization_for_test(authorization: &McpAuthorizationSnapshot) -> String {
+    format!(
+        "mcp.authorization {} state={} reason={} job={} job_state={} next_action={} redaction={}\n",
+        authorization.server_id,
+        authorization.state,
+        authorization.reason_code,
+        authorization.job_id,
+        authorization.job_state,
+        authorization.next_action,
+        authorization.redaction_marker,
+    )
 }
 
 pub fn render_managed_runtime_statuses_for_test(

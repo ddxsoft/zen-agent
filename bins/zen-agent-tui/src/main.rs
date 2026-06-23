@@ -11,6 +11,7 @@ enum View {
     ChannelReview,
     AggregatedDiagnostics,
     MemoryEvidence,
+    McpAuthorization,
 }
 
 #[derive(Debug, Parser)]
@@ -33,6 +34,8 @@ struct Cli {
     workspace_id: Option<String>,
     #[arg(long)]
     channel_adapter_id: Option<String>,
+    #[arg(long)]
+    server_id: Option<String>,
     #[arg(long, default_value = "SESSION")]
     scope: String,
     #[arg(long, default_value_t = 20)]
@@ -115,6 +118,14 @@ async fn main() -> Result<()> {
                 24,
             )
             .await?;
+            print!("{rendered}");
+        }
+        View::McpAuthorization => {
+            let server_id = cli.server_id.ok_or_else(|| {
+                anyhow::anyhow!("--server-id is required for --view mcp-authorization")
+            })?;
+            let rendered = zen_agent_tui::run_mcp_authorization_once_for_test(endpoint, server_id)
+                .await?;
             print!("{rendered}");
         }
     }

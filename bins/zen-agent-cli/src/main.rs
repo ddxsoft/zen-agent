@@ -239,6 +239,15 @@ pub(crate) enum McpCommand {
     Check {
         server_id: String,
     },
+    Authorize {
+        server_id: String,
+    },
+    AuthorizationStatus {
+        server_id: String,
+    },
+    RevokeAuthorization {
+        server_id: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1908,6 +1917,23 @@ mod tests {
             }
             other => panic!("unexpected command: {other:?}"),
         }
+
+        for args in [
+            ["mcp", "authorize", "docs"].as_slice(),
+            ["mcp", "authorization-status", "docs"].as_slice(),
+            ["mcp", "revoke-authorization", "docs"].as_slice(),
+        ] {
+            let mut full = vec!["zen-agent-cli"];
+            full.extend_from_slice(args);
+            assert!(matches!(
+                Cli::parse_from(full).command,
+                Command::Mcp {
+                    command: McpCommand::Authorize { .. }
+                        | McpCommand::AuthorizationStatus { .. }
+                        | McpCommand::RevokeAuthorization { .. }
+                }
+            ));
+        }
     }
 
     #[test]
@@ -2068,6 +2094,26 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 print!(
                     "{}",
                     zen_agent_cli::run_mcp_check_command(endpoint, server_id).await?
+                );
+            }
+            McpCommand::Authorize { server_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_mcp_authorize_command(endpoint, server_id).await?
+                );
+            }
+            McpCommand::AuthorizationStatus { server_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_mcp_authorization_status_command(endpoint, server_id)
+                        .await?
+                );
+            }
+            McpCommand::RevokeAuthorization { server_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_mcp_revoke_authorization_command(endpoint, server_id)
+                        .await?
                 );
             }
         },
