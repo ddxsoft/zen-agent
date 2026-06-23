@@ -9,7 +9,10 @@ use zen_agent_domain::{
     McpOAuthDeviceAuthorizationJobState, McpOAuthMetadata, McpOAuthMetadataInput,
     McpOAuthRegistration, McpOAuthTokenMaterial, McpServerId, WorkspaceId,
 };
-use zen_agent_ports::McpOAuthDevicePollOutcome;
+use zen_agent_ports::{
+    McpOAuthDevicePollOutcome, McpOAuthRefreshOutcome, McpOAuthRefreshToken,
+    McpOAuthRevokeOutcome,
+};
 
 const METADATA_INVALID: &str = "mcp.authorization.metadata_invalid";
 
@@ -224,6 +227,76 @@ impl McpOAuthHttpClient {
         }
     }
 
+    pub async fn refresh_token(
+        &self,
+        metadata: &McpOAuthMetadata,
+        binding: &zen_agent_domain::McpOAuthTokenBinding,
+        refresh_token: &McpOAuthRefreshToken,
+    ) -> Result<McpOAuthRefreshOutcome> {
+        let form = vec![
+            ("grant_type", "refresh_token".to_owned()),
+            ("refresh_token", refresh_token.expose_secret().to_owned()),
+            ("client_id", binding.client_id.to_owned()),
+        ];
+        let Ok(url) = self.effective_url(metadata.token_endpoint()) else {
+            return Ok(refresh_failed());
+        };
+        let Ok(response) = self.client.post(url).form(&form).send().await else {
+            return Ok(refresh_failed());
+        };
+        let status = response.status();
+        let Ok(bytes) = self
+            .response_bytes(response, "mcp.authorization.refresh_failed")
+            .await
+        else {
+            return Ok(refresh_failed());
+        };
+        if !status.is_success() {
+            return Ok(refresh_failed());
+        }
+        let Ok(token) = serde_json::from_slice::<TokenSuccessResponse>(&bytes) else {
+            return Ok(refresh_failed());
+        };
+        let Ok(token_material) = McpOAuthTokenMaterial::new(
+            token.access_token,
+            token.refresh_token,
+            token.expires_in.map(|seconds| OffsetDateTime::now_utc() + time::Duration::seconds(seconds)),
+        ) else {
+            return Ok(refresh_failed());
+        };
+        Ok(McpOAuthRefreshOutcome::Refreshed { token_material })
+    }
+
+    pub async fn revoke_token(
+        &self,
+        metadata: &McpOAuthMetadata,
+        binding: &zen_agent_domain::McpOAuthTokenBinding,
+        refresh_token: &McpOAuthRefreshToken,
+    ) -> Result<McpOAuthRevokeOutcome> {
+        let Some(endpoint) = metadata.revocation_endpoint() else {
+            return Ok(McpOAuthRevokeOutcome::NotSupported);
+        };
+        let form = vec![
+            ("token", refresh_token.expose_secret().to_owned()),
+            ("client_id", binding.client_id.to_owned()),
+        ];
+        let Ok(url) = self.effective_url(endpoint) else {
+            return Ok(revoke_remote_failed());
+        };
+        let Ok(response) = self.client.post(url).form(&form).send().await else {
+            return Ok(revoke_remote_failed());
+        };
+        if !response.status().is_success()
+            || self
+                .response_bytes(response, "mcp.authorization.revoke_remote_failed")
+                .await
+                .is_err()
+        {
+            return Ok(revoke_remote_failed());
+        }
+        Ok(McpOAuthRevokeOutcome::Revoked)
+    }
+
     async fn get_json<T: for<'de> Deserialize<'de>>(&self, url: &str, reason: &str) -> Result<T> {
         let url = self.effective_url(url)?;
         let response = self
@@ -273,6 +346,18 @@ impl McpOAuthHttpClient {
         rewritten.set_path(parsed.path());
         rewritten.set_query(parsed.query());
         Ok(rewritten.to_string())
+    }
+}
+
+fn refresh_failed() -> McpOAuthRefreshOutcome {
+    McpOAuthRefreshOutcome::Failed {
+        reason_code: "mcp.authorization.refresh_failed".to_owned(),
+    }
+}
+
+fn revoke_remote_failed() -> McpOAuthRevokeOutcome {
+    McpOAuthRevokeOutcome::RemoteFailed {
+        reason_code: "mcp.authorization.revoke_remote_failed".to_owned(),
     }
 }
 

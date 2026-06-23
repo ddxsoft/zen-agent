@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Result};
+use std::sync::{Arc, Mutex};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -6,8 +7,12 @@ use tokio::{
 use zen_agent_adapters::McpOAuthHttpClient;
 use zen_agent_domain::{
     McpOAuthGrantPolicy, McpOAuthMetadataInput, McpOAuthRegistration, McpOAuthRegistrationInput,
+    McpOAuthTokenBinding, McpServerId, WorkspaceId,
 };
-use zen_agent_ports::McpOAuthDevicePollOutcome;
+use zen_agent_ports::{
+    McpOAuthDevicePollOutcome, McpOAuthRefreshOutcome, McpOAuthRefreshToken,
+    McpOAuthRevokeOutcome,
+};
 
 const METADATA_DIGEST: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 const DEVICE_CODE_SENTINEL: &str = "DEVICE_CODE_M2_FINAL_SENTINEL";
@@ -16,6 +21,104 @@ const ACCESS_TOKEN_SENTINEL: &str = "ACCESS_TOKEN_M2_FINAL_SENTINEL";
 const REFRESH_TOKEN_SENTINEL: &str = "REFRESH_TOKEN_M2_FINAL_SENTINEL";
 const CLIENT_SECRET_SENTINEL: &str = "CLIENT_SECRET_M2_FINAL_SENTINEL";
 const RAW_BODY_SENTINEL: &str = "RAW_BODY_M2_FINAL_SENTINEL";
+const ACCESS_TOKEN_M3_SENTINEL: &str = "ACCESS_TOKEN_M3_SENTINEL";
+const REFRESH_TOKEN_M3_SENTINEL: &str = "REFRESH_TOKEN_M3_SENTINEL";
+const CLIENT_SECRET_M3_SENTINEL: &str = "CLIENT_SECRET_M3_SENTINEL";
+const RAW_BODY_M3_SENTINEL: &str = "RAW_BODY_M3_SENTINEL";
+
+#[tokio::test]
+async fn oauth_http_refresh_posts_only_to_validated_token_endpoint() -> Result<()> {
+    let fixture = OAuthFixture::spawn(FixtureMode::RefreshSuccess).await?;
+    let client = McpOAuthHttpClient::new_for_test_transport_override(
+        2,
+        2,
+        65_536,
+        Some(fixture.base_url()),
+    )?;
+
+    let outcome = client
+        .refresh_token(
+            &metadata()?,
+            &binding()?,
+            &McpOAuthRefreshToken::new(REFRESH_TOKEN_M3_SENTINEL.to_owned()),
+        )
+        .await?;
+    let McpOAuthRefreshOutcome::Refreshed { token_material } = outcome else {
+        panic!("expected refreshed token material");
+    };
+    assert_eq!(token_material.access_token(), ACCESS_TOKEN_M3_SENTINEL);
+    assert_eq!(
+        token_material.refresh_token(),
+        Some("REFRESH_TOKEN_M3_REPLACEMENT_SENTINEL")
+    );
+
+    let requests = fixture.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].0.starts_with("POST /token"));
+    assert!(requests[0].1.contains("grant_type=refresh_token"));
+    assert!(requests[0].1.contains("client_id=zen-agent-cli"));
+    assert!(requests[0].1.contains(REFRESH_TOKEN_M3_SENTINEL));
+    assert!(!requests[0].1.contains(CLIENT_SECRET_M3_SENTINEL));
+    Ok(())
+}
+
+#[tokio::test]
+async fn oauth_http_refresh_and_revoke_return_redacted_stable_failures() -> Result<()> {
+    let invalid = OAuthFixture::spawn(FixtureMode::RefreshInvalid).await?;
+    let client = McpOAuthHttpClient::new_for_test_transport_override(
+        2,
+        2,
+        65_536,
+        Some(invalid.base_url()),
+    )?;
+    let refresh = client
+        .refresh_token(
+            &metadata()?,
+            &binding()?,
+            &McpOAuthRefreshToken::new(REFRESH_TOKEN_M3_SENTINEL.to_owned()),
+        )
+        .await?;
+    assert!(matches!(
+        refresh,
+        McpOAuthRefreshOutcome::Failed { ref reason_code }
+            if reason_code == "mcp.authorization.refresh_failed"
+    ));
+
+    let missing_endpoint = client
+        .revoke_token(
+            &metadata_without_revocation()?,
+            &binding()?,
+            &McpOAuthRefreshToken::new(REFRESH_TOKEN_M3_SENTINEL.to_owned()),
+        )
+        .await?;
+    assert_eq!(missing_endpoint, McpOAuthRevokeOutcome::NotSupported);
+
+    let remote_failure = OAuthFixture::spawn(FixtureMode::RevokeTransportFailure).await?;
+    let client = McpOAuthHttpClient::new_for_test_transport_override(
+        2,
+        2,
+        65_536,
+        Some(remote_failure.base_url()),
+    )?;
+    let revoke = client
+        .revoke_token(
+            &metadata()?,
+            &binding()?,
+            &McpOAuthRefreshToken::new(REFRESH_TOKEN_M3_SENTINEL.to_owned()),
+        )
+        .await?;
+    assert!(matches!(revoke, McpOAuthRevokeOutcome::RemoteFailed { .. }));
+    let rendered = format!("{refresh:?}{revoke:?}");
+    for sentinel in [
+        ACCESS_TOKEN_M3_SENTINEL,
+        REFRESH_TOKEN_M3_SENTINEL,
+        CLIENT_SECRET_M3_SENTINEL,
+        RAW_BODY_M3_SENTINEL,
+    ] {
+        assert!(!rendered.contains(sentinel));
+    }
+    Ok(())
+}
 
 #[tokio::test]
 async fn oauth_http_discovers_https_metadata_and_rejects_invalid_metadata() -> Result<()> {
@@ -219,8 +322,26 @@ fn metadata() -> Result<zen_agent_domain::McpOAuthMetadata> {
         authorization_endpoint: "https://issuer.example/authorize".to_owned(),
         device_authorization_endpoint: "https://issuer.example/device".to_owned(),
         token_endpoint: "https://issuer.example/token".to_owned(),
+        revocation_endpoint: Some("https://issuer.example/revoke".to_owned()),
+    })
+}
+
+fn metadata_without_revocation() -> Result<zen_agent_domain::McpOAuthMetadata> {
+    zen_agent_domain::McpOAuthMetadata::new(McpOAuthMetadataInput {
+        issuer: "https://issuer.example".to_owned(),
+        authorization_endpoint: "https://issuer.example/authorize".to_owned(),
+        device_authorization_endpoint: "https://issuer.example/device".to_owned(),
+        token_endpoint: "https://issuer.example/token".to_owned(),
         revocation_endpoint: None,
     })
+}
+
+fn binding() -> Result<McpOAuthTokenBinding> {
+    registration()?.to_token_binding(
+        WorkspaceId("default".to_owned()),
+        McpServerId::new("docs")?,
+        "1111111111111111111111111111111111111111111111111111111111111111".to_owned(),
+    )
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -232,26 +353,39 @@ enum FixtureMode {
     AuthorizationPending,
     SlowDown,
     TokenSuccess,
+    RefreshSuccess,
+    RefreshInvalid,
+    RevokeTransportFailure,
     AccessDenied,
     ExpiredToken,
 }
 
 struct OAuthFixture {
     base_url: String,
+    requests: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl OAuthFixture {
     async fn spawn(mode: FixtureMode) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let recorded_requests = requests.clone();
         tokio::spawn(async move {
             loop {
                 let Ok((mut socket, _)) = listener.accept().await else {
                     break;
                 };
+                let recorded_requests = recorded_requests.clone();
                 tokio::spawn(async move {
                     let response = match read_http_request(&mut socket).await {
-                        Ok((request, body)) => fixture_response(mode, &request, &body),
+                        Ok((request, body)) => {
+                            recorded_requests
+                                .lock()
+                                .expect("request lock")
+                                .push((request.clone(), body.clone()));
+                            fixture_response(mode, &request, &body)
+                        }
                         Err(error) => http_response(400, "Bad Request", error.to_string()),
                     };
                     let _ = socket.write_all(response.as_bytes()).await;
@@ -260,11 +394,16 @@ impl OAuthFixture {
         });
         Ok(Self {
             base_url: format!("http://{addr}"),
+            requests,
         })
     }
 
     fn base_url(&self) -> String {
         self.base_url.clone()
+    }
+
+    fn requests(&self) -> Vec<(String, String)> {
+        self.requests.lock().expect("request lock").clone()
     }
 }
 
@@ -333,7 +472,25 @@ fn fixture_response(mode: FixtureMode, request: &str, body: &str) -> String {
                 })
                 .to_string(),
             ),
+            FixtureMode::RefreshSuccess => http_response(
+                200,
+                "OK",
+                serde_json::json!({
+                    "access_token": ACCESS_TOKEN_M3_SENTINEL,
+                    "refresh_token": "REFRESH_TOKEN_M3_REPLACEMENT_SENTINEL",
+                    "expires_in": 3600
+                })
+                .to_string(),
+            ),
+            FixtureMode::RefreshInvalid => oauth_error("invalid_grant"),
             _ => http_response(500, "Internal Server Error", "unexpected mode".to_owned()),
+        };
+    }
+
+    if request.starts_with("POST /revoke") {
+        return match mode {
+            FixtureMode::RevokeTransportFailure => String::new(),
+            _ => http_response(200, "OK", "{}".to_owned()),
         };
     }
 
