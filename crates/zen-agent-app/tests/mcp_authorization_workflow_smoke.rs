@@ -1,0 +1,573 @@
+use anyhow::Result;
+use async_trait::async_trait;
+use std::sync::{Arc, Mutex};
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+use zen_agent_app::{
+    http_mcp_trust_policy_for_test, McpOperatorConfigCatalogInput, McpOperatorConfigInput,
+    McpOperatorOAuthRegistrationSummary, RuntimeBuilder,
+};
+use zen_agent_domain::{
+    McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthDeviceAuthorizationJob,
+    McpOAuthDeviceAuthorizationJobId, McpOAuthDeviceAuthorizationJobState, McpOAuthMetadata,
+    McpOAuthMetadataInput, McpOAuthTokenBinding, McpOAuthTokenBindingInput,
+    McpOAuthTokenMaterial, McpServerId, WorkspaceId,
+};
+use zen_agent_ports::{
+    McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthAuthorizationWorkflowPort,
+    McpOAuthDeviceAuthorizationStart, McpOAuthDeviceAuthorizationStartRequest,
+    McpOAuthDeviceAuthorizationStorePort, McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest,
+    McpOAuthMetadataDiscoveryRequest, McpOAuthMetadataQuery, McpOAuthMetadataRecord,
+    McpOAuthRefreshToken, McpOAuthTokenStorePort,
+};
+
+const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const METADATA_DIGEST: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+
+#[tokio::test]
+async fn device_authorization_start_dedupes_and_redacts_public_status() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let public_store = Arc::new(FakePublicOAuthStore::default());
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000741",
+            "mcp.docs_http",
+        )?),
+        workflow.clone(),
+        public_store,
+        auth_store,
+        token_store,
+        Some(oauth_operator_config()),
+    )
+    .await?;
+
+    let started = app
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    assert_eq!(started.user_code.as_deref(), Some("USER_CODE_M2_SENTINEL"));
+    assert_eq!(workflow.start_count(), 1);
+
+    let status = app
+        .mcp_authorization()
+        .mcp_authorization_status_for_operator("docs_http")
+        .await?;
+    let rendered = format!("{status:?}");
+    assert!(!rendered.contains("USER_CODE_M2_SENTINEL"));
+    assert!(!rendered.contains("DEVICE_CODE_M2_SENTINEL"));
+
+    let repeated = app
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    assert_eq!(repeated.user_code, None);
+    assert_eq!(workflow.start_count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn device_authorization_gates_trust_and_missing_registration_before_network() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let app = test_app(
+        None,
+        workflow.clone(),
+        Arc::new(FakePublicOAuthStore::default()),
+        Arc::new(FakeAuthorizationStore::default()),
+        Arc::new(FakeTokenStore::default()),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    let err = app
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await
+        .expect_err("trust must block before network");
+    assert!(err.to_string().contains("mcp.trust.missing_policy"));
+    assert_eq!(workflow.metadata_count(), 0);
+
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000742",
+            "mcp.docs_http",
+        )?),
+        workflow.clone(),
+        Arc::new(FakePublicOAuthStore::default()),
+        Arc::new(FakeAuthorizationStore::default()),
+        Arc::new(FakeTokenStore::default()),
+        Some(non_oauth_operator_config()),
+    )
+    .await?;
+    let err = app
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await
+        .expect_err("missing registration must block before network");
+    assert!(err.to_string().contains("mcp.authorization.metadata_invalid"));
+    assert_eq!(workflow.metadata_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn device_authorization_poll_updates_state_and_writes_successful_tokens() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let public_store = Arc::new(FakePublicOAuthStore::default());
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000743",
+            "mcp.docs_http",
+        )?),
+        workflow,
+        public_store,
+        auth_store.clone(),
+        token_store.clone(),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    let started = app
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+
+    let pending = app
+        .mcp_authorization()
+        .poll_mcp_authorization_for_operator(started.job_id.clone())
+        .await?;
+    assert_eq!(pending.state, McpOAuthDeviceAuthorizationJobState::Pending);
+
+    let slow = app
+        .mcp_authorization()
+        .poll_mcp_authorization_for_operator(started.job_id.clone())
+        .await?;
+    assert_eq!(slow.state, McpOAuthDeviceAuthorizationJobState::SlowDown);
+
+    let authorized = app
+        .mcp_authorization()
+        .poll_mcp_authorization_for_operator(started.job_id)
+        .await?;
+    assert_eq!(authorized.state, McpOAuthDeviceAuthorizationJobState::Authorized);
+
+    assert_eq!(
+        token_store
+            .latest_access_token()
+            .expect("stored token")
+            .expose_secret(),
+        "ACCESS_TOKEN_M2_SENTINEL"
+    );
+    assert_eq!(
+        auth_store
+            .latest_state()
+            .expect("stored authorization"),
+        McpAuthorizationState::Authorized
+    );
+    Ok(())
+}
+
+async fn test_app(
+    trust_policy: Option<zen_agent_domain::ExternalSourceTrustPolicy>,
+    workflow: Arc<FakeOAuthWorkflow>,
+    public_store: Arc<FakePublicOAuthStore>,
+    auth_store: Arc<FakeAuthorizationStore>,
+    token_store: Arc<FakeTokenStore>,
+    config: Option<McpOperatorConfigInput>,
+) -> Result<zen_agent_app::ZenAgentApp> {
+    let mut builder = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(temp_sqlite_database_url("mcp-authorization-workflow"))
+        .with_workspace_root(unique_workspace("mcp-authorization-workflow"))
+        .with_mcp_oauth_authorization_workflow(workflow)
+        .with_mcp_oauth_device_authorization_store(public_store)
+        .with_mcp_authorization_store(auth_store)
+        .with_mcp_oauth_token_store(token_store)
+        .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
+            configs: config.into_iter().collect(),
+            errors: vec![],
+        });
+    if let Some(policy) = trust_policy {
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+            "mcp-authorization-trust",
+        ))
+        .await?;
+        zen_agent_ports::ExternalSourceTrustPolicyStorePort::upsert_trust_policy(&store, policy)
+            .await?;
+        builder = builder.with_external_source_trust_policy_store(Arc::new(store));
+    }
+    builder.build().await
+}
+
+#[derive(Default)]
+struct FakeOAuthWorkflow {
+    metadata_calls: Mutex<u32>,
+    start_calls: Mutex<u32>,
+    poll_calls: Mutex<u32>,
+}
+
+impl FakeOAuthWorkflow {
+    fn metadata_count(&self) -> u32 {
+        *self.metadata_calls.lock().expect("metadata lock")
+    }
+
+    fn start_count(&self) -> u32 {
+        *self.start_calls.lock().expect("start lock")
+    }
+}
+
+#[async_trait]
+impl McpOAuthAuthorizationWorkflowPort for FakeOAuthWorkflow {
+    async fn discover_metadata(
+        &self,
+        _request: McpOAuthMetadataDiscoveryRequest,
+    ) -> Result<McpOAuthMetadata> {
+        *self.metadata_calls.lock().expect("metadata lock") += 1;
+        metadata()
+    }
+
+    async fn start_device_authorization(
+        &self,
+        request: McpOAuthDeviceAuthorizationStartRequest,
+    ) -> Result<McpOAuthDeviceAuthorizationStart> {
+        *self.start_calls.lock().expect("start lock") += 1;
+        let now = OffsetDateTime::now_utc();
+        let job = McpOAuthDeviceAuthorizationJob::new_pending(
+            McpOAuthDeviceAuthorizationJobId::new(Uuid::new_v4().to_string())?,
+            request.workspace_id,
+            request.server_id,
+            request.binding,
+            "https://issuer.example/verify".to_owned(),
+            now + Duration::minutes(10),
+            5,
+            Some("mcp.authorization.device_pending".to_owned()),
+            now,
+        )?;
+        Ok(McpOAuthDeviceAuthorizationStart {
+            job,
+            verification_uri: "https://issuer.example/verify".to_owned(),
+            user_code: "USER_CODE_M2_SENTINEL".to_owned(),
+            poll_interval_secs: 5,
+        })
+    }
+
+    async fn poll_device_authorization(
+        &self,
+        request: McpOAuthDevicePollRequest,
+    ) -> Result<McpOAuthDevicePollOutcome> {
+        let mut calls = self.poll_calls.lock().expect("poll lock");
+        *calls += 1;
+        let now = OffsetDateTime::now_utc();
+        let job = McpOAuthDeviceAuthorizationJob::new_pending(
+            request.job_id,
+            WorkspaceId("default".to_owned()),
+            McpServerId::new("docs_http")?,
+            sample_binding()?,
+            "https://issuer.example/verify".to_owned(),
+            now + Duration::minutes(10),
+            5,
+            None,
+            now,
+        )?;
+        Ok(match *calls {
+            1 => McpOAuthDevicePollOutcome::Pending { job },
+            2 => McpOAuthDevicePollOutcome::SlowDown {
+                job,
+                poll_interval_secs: 10,
+            },
+            _ => McpOAuthDevicePollOutcome::Authorized {
+                job,
+                token_material: McpOAuthTokenMaterial::new(
+                    "ACCESS_TOKEN_M2_SENTINEL".to_owned(),
+                    Some("REFRESH_TOKEN_M2_SENTINEL".to_owned()),
+                    None,
+                )?,
+            },
+        })
+    }
+
+    async fn authorization_job_status(
+        &self,
+        _job_id: &McpOAuthDeviceAuthorizationJobId,
+    ) -> Result<Option<McpOAuthDeviceAuthorizationJob>> {
+        Ok(None)
+    }
+}
+
+#[derive(Default)]
+struct FakePublicOAuthStore {
+    metadata: Mutex<Vec<McpOAuthMetadataRecord>>,
+    jobs: Mutex<Vec<McpOAuthDeviceAuthorizationJob>>,
+}
+
+#[async_trait]
+impl McpOAuthDeviceAuthorizationStorePort for FakePublicOAuthStore {
+    async fn upsert_oauth_metadata(&self, record: McpOAuthMetadataRecord) -> Result<()> {
+        self.metadata.lock().expect("metadata lock").push(record);
+        Ok(())
+    }
+
+    async fn current_oauth_metadata(
+        &self,
+        _query: &McpOAuthMetadataQuery,
+    ) -> Result<Option<McpOAuthMetadataRecord>> {
+        Ok(self.metadata.lock().expect("metadata lock").last().cloned())
+    }
+
+    async fn upsert_device_authorization_job(
+        &self,
+        job: McpOAuthDeviceAuthorizationJob,
+    ) -> Result<()> {
+        self.jobs
+            .lock()
+            .expect("job lock")
+            .retain(|candidate| candidate.job_id != job.job_id);
+        self.jobs.lock().expect("job lock").push(job);
+        Ok(())
+    }
+
+    async fn current_device_authorization_job(
+        &self,
+        workspace_id: &WorkspaceId,
+        server_id: &McpServerId,
+    ) -> Result<Option<McpOAuthDeviceAuthorizationJob>> {
+        Ok(self
+            .jobs
+            .lock()
+            .expect("job lock")
+            .iter()
+            .rev()
+            .find(|job| {
+                job.workspace_id == *workspace_id
+                    && job.server_id == *server_id
+                    && matches!(
+                        job.state,
+                        McpOAuthDeviceAuthorizationJobState::Pending
+                            | McpOAuthDeviceAuthorizationJobState::SlowDown
+                    )
+            })
+            .cloned())
+    }
+
+    async fn device_authorization_job_by_id(
+        &self,
+        job_id: &McpOAuthDeviceAuthorizationJobId,
+    ) -> Result<Option<McpOAuthDeviceAuthorizationJob>> {
+        Ok(self
+            .jobs
+            .lock()
+            .expect("job lock")
+            .iter()
+            .find(|job| &job.job_id == job_id)
+            .cloned())
+    }
+
+    async fn mark_device_authorization_job_state(
+        &self,
+        job_id: &McpOAuthDeviceAuthorizationJobId,
+        state: McpOAuthDeviceAuthorizationJobState,
+        reason_code: Option<String>,
+        poll_interval_secs: Option<u64>,
+        updated_at: OffsetDateTime,
+    ) -> Result<()> {
+        if let Some(job) = self
+            .jobs
+            .lock()
+            .expect("job lock")
+            .iter_mut()
+            .find(|job| &job.job_id == job_id)
+        {
+            *job = job
+                .clone()
+                .with_state(state, reason_code, poll_interval_secs, updated_at)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct FakeAuthorizationStore {
+    records: Mutex<Vec<McpOAuthAuthorizationRecord>>,
+}
+
+impl FakeAuthorizationStore {
+    fn latest_state(&self) -> Option<McpAuthorizationState> {
+        self.records
+            .lock()
+            .expect("auth lock")
+            .last()
+            .map(|record| record.state)
+    }
+}
+
+#[async_trait]
+impl McpAuthorizationStorePort for FakeAuthorizationStore {
+    async fn upsert_authorization(&self, record: McpOAuthAuthorizationRecord) -> Result<()> {
+        self.records.lock().expect("auth lock").push(record);
+        Ok(())
+    }
+
+    async fn current_authorization(
+        &self,
+        binding: &McpOAuthTokenBinding,
+    ) -> Result<Option<McpOAuthAuthorizationRecord>> {
+        Ok(self
+            .records
+            .lock()
+            .expect("auth lock")
+            .iter()
+            .find(|record| record.binding.matches(binding))
+            .cloned())
+    }
+
+    async fn mark_authorization_state(
+        &self,
+        _binding: &McpOAuthTokenBinding,
+        _state: McpAuthorizationState,
+        _reason_code: Option<String>,
+        _updated_at: OffsetDateTime,
+    ) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct FakeTokenStore {
+    tokens: Mutex<Vec<(McpOAuthTokenBinding, McpOAuthTokenMaterial)>>,
+}
+
+impl FakeTokenStore {
+    fn latest_access_token(&self) -> Option<McpOAuthAccessToken> {
+        self.tokens
+            .lock()
+            .expect("token lock")
+            .last()
+            .map(|(_, material)| McpOAuthAccessToken::new(material.access_token().to_owned()))
+    }
+}
+
+#[async_trait]
+impl McpOAuthTokenStorePort for FakeTokenStore {
+    async fn store_tokens(
+        &self,
+        binding: &McpOAuthTokenBinding,
+        material: McpOAuthTokenMaterial,
+    ) -> Result<()> {
+        self.tokens
+            .lock()
+            .expect("token lock")
+            .push((binding.clone(), material));
+        Ok(())
+    }
+
+    async fn resolve_access_token(
+        &self,
+        binding: &McpOAuthTokenBinding,
+    ) -> Result<Option<McpOAuthAccessToken>> {
+        Ok(self
+            .tokens
+            .lock()
+            .expect("token lock")
+            .iter()
+            .find(|(candidate, _)| candidate.matches(binding))
+            .map(|(_, material)| McpOAuthAccessToken::new(material.access_token().to_owned())))
+    }
+
+    async fn take_refresh_token_for_authorization(
+        &self,
+        binding: &McpOAuthTokenBinding,
+    ) -> Result<Option<McpOAuthRefreshToken>> {
+        Ok(self
+            .tokens
+            .lock()
+            .expect("token lock")
+            .iter()
+            .find(|(candidate, _)| candidate.matches(binding))
+            .and_then(|(_, material)| material.refresh_token())
+            .map(|value| McpOAuthRefreshToken::new(value.to_owned())))
+    }
+
+    async fn delete_tokens(&self, binding: &McpOAuthTokenBinding) -> Result<()> {
+        self.tokens
+            .lock()
+            .expect("token lock")
+            .retain(|(candidate, _)| !candidate.matches(binding));
+        Ok(())
+    }
+}
+
+fn oauth_operator_config() -> McpOperatorConfigInput {
+    let mut config = non_oauth_operator_config();
+    config.oauth_registration = Some(McpOperatorOAuthRegistrationSummary {
+        issuer: "https://issuer.example".to_owned(),
+        client_id: "zen-agent-cli".to_owned(),
+        scopes: vec!["mcp.read".to_owned()],
+        audience: Some("https://mcp.example".to_owned()),
+        resource: None,
+        grant_policy: "device_authorization".to_owned(),
+    });
+    config
+}
+
+fn non_oauth_operator_config() -> McpOperatorConfigInput {
+    McpOperatorConfigInput {
+        server_id: "docs_http".to_owned(),
+        display_name: "Docs HTTP".to_owned(),
+        enabled: true,
+        transport: "http".to_owned(),
+        command: None,
+        runtime_kind: None,
+        script_entrypoint: None,
+        runtime_resolution: None,
+        endpoint_url: Some("https://mcp.example.test/rpc".to_owned()),
+        args: vec![],
+        working_dir: None,
+        env_keys: vec![],
+        credential_ref: None,
+        header_ref_names: vec![],
+        credential_env_keys: vec![],
+        timeout_secs: 8,
+        connect_timeout_secs: 3,
+        request_timeout_secs: 8,
+        max_response_bytes: 65536,
+        allow_localhost: false,
+        startup_policy: "manual".to_owned(),
+        allowed_tool_name_prefixes: vec!["search_".to_owned()],
+        allowed_tool_names: vec![],
+        allowed_resource_uri_prefixes: vec!["https://mcp.example.test/resources/".to_owned()],
+        read_only: true,
+        trust_state: None,
+        oauth_registration: None,
+    }
+}
+
+fn metadata() -> Result<McpOAuthMetadata> {
+    McpOAuthMetadata::new(McpOAuthMetadataInput {
+        issuer: "https://issuer.example".to_owned(),
+        authorization_endpoint: "https://issuer.example/authorize".to_owned(),
+        device_authorization_endpoint: "https://issuer.example/device".to_owned(),
+        token_endpoint: "https://issuer.example/token".to_owned(),
+        revocation_endpoint: None,
+    })
+}
+
+fn sample_binding() -> Result<McpOAuthTokenBinding> {
+    McpOAuthTokenBinding::new(McpOAuthTokenBindingInput {
+        workspace_id: WorkspaceId("default".to_owned()),
+        server_id: McpServerId::new("docs_http")?,
+        issuer: "https://issuer.example".to_owned(),
+        client_id: "zen-agent-cli".to_owned(),
+        scopes: vec!["mcp.read".to_owned()],
+        audience: Some("https://mcp.example".to_owned()),
+        config_digest: CONFIG_DIGEST.to_owned(),
+        metadata_digest: METADATA_DIGEST.to_owned(),
+    })
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let path = std::env::temp_dir().join(format!("{name}-{}.sqlite3", Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn unique_workspace(prefix: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("{prefix}-{}", Uuid::new_v4()))
+}

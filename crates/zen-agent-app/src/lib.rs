@@ -91,6 +91,10 @@ pub use learning::snapshot::{
 pub use mcp::operator::{
     McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
 };
+pub use mcp::authorization::{
+    McpAuthorizationAppService, McpAuthorizationPollOperatorResult,
+    McpAuthorizationStartOperatorResult, McpAuthorizationStatusSnapshot,
+};
 pub use mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest};
 pub use mcp::snapshot::{
     McpResourceReadOutcomeSnapshot, McpResourceReadSnapshot, McpRuntimeDiagnosticsSnapshot,

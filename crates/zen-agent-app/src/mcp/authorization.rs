@@ -1,0 +1,363 @@
+use anyhow::{anyhow, Result};
+use sha2::{Digest, Sha256};
+use time::{Duration, OffsetDateTime};
+use zen_agent_domain::{
+    ExternalSourceId, ExternalSourceKind, McpAuthorizationState, McpOAuthAuthorizationRecord,
+    McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId,
+    McpOAuthDeviceAuthorizationJobState, McpOAuthGrantPolicy, McpOAuthRegistration,
+    McpOAuthRegistrationInput, McpOperatorOAuthRegistrationSummary, McpServerId,
+};
+use zen_agent_ports::{
+    McpAuthorizationStorePort,
+    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStartRequest,
+    McpOAuthDeviceAuthorizationStorePort, McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest,
+    McpOAuthMetadataDiscoveryRequest, McpOAuthMetadataRecord,
+    McpOAuthTokenStorePort,
+};
+
+use crate::{
+    app::composition::RuntimeArchitecture,
+    build_bootstrap_workspace,
+    mcp::operator::{digest_mcp_config, remote_trust_block_reason, McpOperatorConfigInput},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpAuthorizationStartOperatorResult {
+    pub server_id: String,
+    pub job_id: McpOAuthDeviceAuthorizationJobId,
+    pub verification_uri: String,
+    pub user_code: Option<String>,
+    pub state: McpOAuthDeviceAuthorizationJobState,
+    pub reason_code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpAuthorizationStatusSnapshot {
+    pub server_id: String,
+    pub job: Option<McpOAuthDeviceAuthorizationJob>,
+    pub reason_code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpAuthorizationPollOperatorResult {
+    pub job_id: McpOAuthDeviceAuthorizationJobId,
+    pub state: McpOAuthDeviceAuthorizationJobState,
+    pub reason_code: String,
+}
+
+pub struct McpAuthorizationAppService<'a> {
+    runtime: &'a RuntimeArchitecture,
+}
+
+impl<'a> McpAuthorizationAppService<'a> {
+    pub(crate) fn new(runtime: &'a RuntimeArchitecture) -> Self {
+        Self { runtime }
+    }
+
+    pub async fn authorize_mcp_server_for_operator(
+        &self,
+        server_id: &str,
+    ) -> Result<McpAuthorizationStartOperatorResult> {
+        let config = self.config(server_id)?;
+        self.ensure_authorization_gates(config).await?;
+        let workspace_id = build_bootstrap_workspace();
+        let server_id = McpServerId::new(config.server_id.clone())?;
+        let store = self.device_store()?;
+        if let Some(job) = store
+            .current_device_authorization_job(&workspace_id, &server_id)
+            .await?
+        {
+            return Ok(McpAuthorizationStartOperatorResult {
+                server_id: config.server_id.clone(),
+                job_id: job.job_id,
+                verification_uri: job.verification_uri,
+                user_code: None,
+                state: job.state,
+                reason_code: job
+                    .reason_code
+                    .unwrap_or_else(|| job.state.as_reason_code().to_owned()),
+            });
+        }
+
+        let summary = config
+            .oauth_registration
+            .as_ref()
+            .ok_or_else(|| anyhow!("mcp.authorization.metadata_invalid"))?;
+        let workflow = self.workflow()?;
+        let metadata = workflow
+            .discover_metadata(McpOAuthMetadataDiscoveryRequest {
+                metadata_url: format!(
+                    "{}/.well-known/oauth-authorization-server",
+                    summary.issuer.trim_end_matches('/')
+                ),
+                expected_issuer: summary.issuer.clone(),
+            })
+            .await
+            .map_err(|_| anyhow!("mcp.authorization.metadata_invalid"))?;
+        let registration = registration_from_summary(summary, metadata_digest(&metadata)?)?;
+        let binding = registration.to_token_binding(
+            workspace_id.clone(),
+            server_id.clone(),
+            config_digest_without_prefix(config),
+        )?;
+        store
+            .upsert_oauth_metadata(McpOAuthMetadataRecord {
+                workspace_id: workspace_id.clone(),
+                server_id: server_id.clone(),
+                registration: registration.clone(),
+                config_digest: binding.config_digest.clone(),
+                metadata: metadata.clone(),
+                updated_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        let started = workflow
+            .start_device_authorization(McpOAuthDeviceAuthorizationStartRequest {
+                workspace_id,
+                server_id,
+                binding,
+                metadata,
+                registration,
+            })
+            .await?;
+        store
+            .upsert_device_authorization_job(started.job.clone())
+            .await?;
+        Ok(McpAuthorizationStartOperatorResult {
+            server_id: config.server_id.clone(),
+            job_id: started.job.job_id,
+            verification_uri: started.verification_uri,
+            user_code: Some(started.user_code),
+            state: McpOAuthDeviceAuthorizationJobState::Pending,
+            reason_code: McpOAuthDeviceAuthorizationJobState::Pending
+                .as_reason_code()
+                .to_owned(),
+        })
+    }
+
+    pub async fn mcp_authorization_status_for_operator(
+        &self,
+        server_id: &str,
+    ) -> Result<McpAuthorizationStatusSnapshot> {
+        let config = self.config(server_id)?;
+        let job = self
+            .device_store()?
+            .current_device_authorization_job(
+                &build_bootstrap_workspace(),
+                &McpServerId::new(config.server_id.clone())?,
+            )
+            .await?;
+        Ok(McpAuthorizationStatusSnapshot {
+            server_id: config.server_id.clone(),
+            job,
+            reason_code: "mcp.authorization.status".to_owned(),
+        })
+    }
+
+    pub async fn poll_mcp_authorization_for_operator(
+        &self,
+        job_id: McpOAuthDeviceAuthorizationJobId,
+    ) -> Result<McpAuthorizationPollOperatorResult> {
+        let current = self
+            .device_store()?
+            .device_authorization_job_by_id(&job_id)
+            .await?
+            .ok_or_else(|| anyhow!("mcp.authorization.required"))?;
+        let outcome = self
+            .workflow()?
+            .poll_device_authorization(McpOAuthDevicePollRequest {
+                job_id: job_id.clone(),
+            })
+            .await?;
+        self.apply_poll_outcome(current, outcome).await
+    }
+
+    async fn apply_poll_outcome(
+        &self,
+        current: McpOAuthDeviceAuthorizationJob,
+        outcome: McpOAuthDevicePollOutcome,
+    ) -> Result<McpAuthorizationPollOperatorResult> {
+        let now = OffsetDateTime::now_utc();
+        let (state, reason_code, poll_interval_secs, token_material) = match outcome {
+            McpOAuthDevicePollOutcome::Pending { .. } => (
+                McpOAuthDeviceAuthorizationJobState::Pending,
+                "mcp.authorization.device_pending".to_owned(),
+                None,
+                None,
+            ),
+            McpOAuthDevicePollOutcome::SlowDown {
+                poll_interval_secs, ..
+            } => (
+                McpOAuthDeviceAuthorizationJobState::SlowDown,
+                "mcp.authorization.device_slow_down".to_owned(),
+                Some(poll_interval_secs),
+                None,
+            ),
+            McpOAuthDevicePollOutcome::Authorized { token_material, .. } => (
+                McpOAuthDeviceAuthorizationJobState::Authorized,
+                "mcp.authorization.authorized".to_owned(),
+                None,
+                Some(token_material),
+            ),
+            McpOAuthDevicePollOutcome::Denied { .. } => (
+                McpOAuthDeviceAuthorizationJobState::Denied,
+                "mcp.authorization.device_denied".to_owned(),
+                None,
+                None,
+            ),
+            McpOAuthDevicePollOutcome::Expired { .. } => (
+                McpOAuthDeviceAuthorizationJobState::Expired,
+                "mcp.authorization.device_expired".to_owned(),
+                None,
+                None,
+            ),
+        };
+        self.device_store()?
+            .mark_device_authorization_job_state(
+                &current.job_id,
+                state,
+                Some(reason_code.clone()),
+                poll_interval_secs,
+                now,
+            )
+            .await?;
+
+        match state {
+            McpOAuthDeviceAuthorizationJobState::Authorized => {
+                let token_material = token_material.expect("authorized token material");
+                self.token_store()?
+                    .store_tokens(&current.binding, token_material)
+                    .await?;
+                self.authorization_store()?
+                    .upsert_authorization(McpOAuthAuthorizationRecord::new(
+                        current.binding.clone(),
+                        McpAuthorizationState::Authorized,
+                        now,
+                        Some(now + Duration::hours(1)),
+                        Some(reason_code.clone()),
+                    )?)
+                    .await?;
+            }
+            McpOAuthDeviceAuthorizationJobState::Denied
+            | McpOAuthDeviceAuthorizationJobState::Expired => {
+                self.token_store()?.delete_tokens(&current.binding).await?;
+                self.authorization_store()?
+                    .upsert_authorization(McpOAuthAuthorizationRecord::new(
+                        current.binding.clone(),
+                        McpAuthorizationState::AuthorizationRequired,
+                        now,
+                        None,
+                        Some(reason_code.clone()),
+                    )?)
+                    .await?;
+            }
+            _ => {}
+        }
+
+        Ok(McpAuthorizationPollOperatorResult {
+            job_id: current.job_id,
+            state,
+            reason_code,
+        })
+    }
+
+    async fn ensure_authorization_gates(&self, config: &McpOperatorConfigInput) -> Result<()> {
+        if !config.enabled || config.transport != "http" || config.oauth_registration.is_none() {
+            return Err(anyhow!("mcp.authorization.metadata_invalid"));
+        }
+        let Some(store) = self
+            .runtime
+            .options()
+            .external_source_trust_policy_store
+            .as_deref()
+        else {
+            return Err(anyhow!("mcp.trust.missing_policy"));
+        };
+        let source_id = ExternalSourceId::new(format!("mcp.{}", config.server_id))?;
+        let Some(policy) = store
+            .get_trust_policy_for_source(ExternalSourceKind::Mcp, &source_id)
+            .await?
+        else {
+            return Err(anyhow!("mcp.trust.missing_policy"));
+        };
+        if let Some(reason) = remote_trust_block_reason(&policy, &config.transport) {
+            return Err(anyhow!(reason));
+        }
+        Ok(())
+    }
+
+    fn config(&self, server_id: &str) -> Result<&McpOperatorConfigInput> {
+        self.runtime
+            .options()
+            .mcp_operator_config_catalog
+            .configs
+            .iter()
+            .find(|config| config.server_id == server_id)
+            .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))
+    }
+
+    fn workflow(&self) -> Result<&dyn McpOAuthAuthorizationWorkflowPort> {
+        self.runtime
+            .options()
+            .mcp_oauth_authorization_workflow
+            .as_deref()
+            .ok_or_else(|| anyhow!("mcp.authorization.workflow_unconfigured"))
+    }
+
+    fn device_store(&self) -> Result<&dyn McpOAuthDeviceAuthorizationStorePort> {
+        self.runtime
+            .options()
+            .mcp_oauth_device_authorization_store
+            .as_deref()
+            .ok_or_else(|| anyhow!("mcp.authorization.store_unconfigured"))
+    }
+
+    fn authorization_store(&self) -> Result<&dyn McpAuthorizationStorePort> {
+        self.runtime
+            .options()
+            .mcp_authorization_store
+            .as_deref()
+            .ok_or_else(|| anyhow!("mcp.authorization.store_unconfigured"))
+    }
+
+    fn token_store(&self) -> Result<&dyn McpOAuthTokenStorePort> {
+        self.runtime
+            .options()
+            .mcp_oauth_token_store
+            .as_deref()
+            .ok_or_else(|| anyhow!("credential.setup_needed"))
+    }
+}
+
+fn registration_from_summary(
+    summary: &McpOperatorOAuthRegistrationSummary,
+    metadata_digest: String,
+) -> Result<McpOAuthRegistration> {
+    McpOAuthRegistration::new(McpOAuthRegistrationInput {
+        issuer: summary.issuer.clone(),
+        client_id: summary.client_id.clone(),
+        scopes: summary.scopes.clone(),
+        audience: summary.audience.clone(),
+        resource: summary.resource.clone(),
+        grant_policy: McpOAuthGrantPolicy::DeviceAuthorization,
+        metadata_digest,
+    })
+}
+
+fn metadata_digest(metadata: &zen_agent_domain::McpOAuthMetadata) -> Result<String> {
+    let value = serde_json::json!({
+        "issuer": metadata.issuer(),
+        "authorization_endpoint": metadata.authorization_endpoint(),
+        "device_authorization_endpoint": metadata.device_authorization_endpoint(),
+        "token_endpoint": metadata.token_endpoint(),
+        "revocation_endpoint": metadata.revocation_endpoint(),
+    });
+    Ok(format!("{:x}", Sha256::digest(value.to_string().as_bytes())))
+}
+
+fn config_digest_without_prefix(config: &McpOperatorConfigInput) -> String {
+    let digest = digest_mcp_config(config);
+    digest
+        .strip_prefix("sha256:")
+        .unwrap_or(digest.as_str())
+        .to_owned()
+}

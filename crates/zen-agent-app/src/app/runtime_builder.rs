@@ -11,13 +11,15 @@ use zen_agent_ports::{
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
     ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
     ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
-    HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
-    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    ProfileFactStorePort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
-    RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
-    SessionStorePort, SkillCandidateStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
+    HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
+    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    McpOAuthTokenStorePort, McpOperatorStorePort, MemoryDepositionStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
+    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -38,6 +40,11 @@ pub struct RuntimeDependencyConfig {
     mcp_client: Option<Arc<dyn McpClientPort>>,
     mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
     mcp_operator_config_catalog: Option<McpOperatorConfigCatalogInput>,
+    mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
+    mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
+    mcp_oauth_device_authorization_store:
+        Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
+    mcp_oauth_authorization_workflow: Option<Arc<dyn McpOAuthAuthorizationWorkflowPort>>,
     executable_source_lifecycle_store: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
     external_source_trust_policy_store: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
     hook_registry: Option<Arc<dyn HookRegistryPort>>,
@@ -97,6 +104,38 @@ impl RuntimeBuilder {
         catalog: McpOperatorConfigCatalogInput,
     ) -> Self {
         self.config.mcp_operator_config_catalog = Some(catalog);
+        self
+    }
+
+    pub fn with_mcp_authorization_store(
+        mut self,
+        store: Arc<dyn McpAuthorizationStorePort>,
+    ) -> Self {
+        self.config.mcp_authorization_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_oauth_token_store(
+        mut self,
+        store: Arc<dyn McpOAuthTokenStorePort>,
+    ) -> Self {
+        self.config.mcp_oauth_token_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_oauth_device_authorization_store(
+        mut self,
+        store: Arc<dyn McpOAuthDeviceAuthorizationStorePort>,
+    ) -> Self {
+        self.config.mcp_oauth_device_authorization_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_oauth_authorization_workflow(
+        mut self,
+        workflow: Arc<dyn McpOAuthAuthorizationWorkflowPort>,
+    ) -> Self {
+        self.config.mcp_oauth_authorization_workflow = Some(workflow);
         self
     }
 
@@ -295,6 +334,12 @@ impl RuntimeBuilder {
                 .config
                 .mcp_operator_config_catalog
                 .unwrap_or_default(),
+            mcp_authorization_store: self.config.mcp_authorization_store,
+            mcp_oauth_token_store: self.config.mcp_oauth_token_store,
+            mcp_oauth_device_authorization_store: self
+                .config
+                .mcp_oauth_device_authorization_store,
+            mcp_oauth_authorization_workflow: self.config.mcp_oauth_authorization_workflow,
             executable_source_lifecycle_store: self.config.executable_source_lifecycle_store,
             external_source_trust_policy_store: self.config.external_source_trust_policy_store,
             hook_registry: self.config.hook_registry,

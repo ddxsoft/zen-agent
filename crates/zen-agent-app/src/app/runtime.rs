@@ -7,6 +7,7 @@ use crate::{
     channel::service::ChannelAppService,
     extensions::service::ExtensionsAppService,
     learning::service::LearningAppService,
+    mcp::authorization::McpAuthorizationAppService,
     memory::service::MemoryAppService,
     session::service::{SessionAppService, SessionEventWatchRunner},
     stewardship::service::StewardshipAppService,
@@ -87,6 +88,10 @@ impl ZenAgentApp {
 
     pub fn extensions(&self) -> ExtensionsAppService<'_> {
         ExtensionsAppService::new(self.architecture())
+    }
+
+    pub fn mcp_authorization(&self) -> McpAuthorizationAppService<'_> {
+        McpAuthorizationAppService::new(self.architecture())
     }
 
     pub fn diagnostics(&self) -> DiagnosticsAppService<'_> {
