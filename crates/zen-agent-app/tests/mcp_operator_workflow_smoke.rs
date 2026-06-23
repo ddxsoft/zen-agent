@@ -675,6 +675,97 @@ async fn authorization_refresh_before_tool_invoke_runs_once_before_mcp_call() ->
 }
 
 #[tokio::test]
+async fn oauth_http_mcp_e2e_authorize_check_catalog_and_bounded_invoke() -> Result<()> {
+    let mcp_client = CountingMcpClient::ready("docs_http");
+    let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let device_store = Arc::new(FakePublicOAuthStore::default());
+    let service = build_oauth_operator_app(
+        mcp_client.clone(),
+        workflow.clone(),
+        auth_store.clone(),
+        token_store,
+        device_store.clone(),
+    )
+    .await?;
+
+    service
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    let job_id = device_store.latest_job_id().expect("device job");
+    service
+        .mcp_authorization()
+        .poll_mcp_authorization_for_operator(job_id)
+        .await?;
+
+    let status = service
+        .mcp_authorization()
+        .mcp_authorization_status_for_operator("docs_http")
+        .await?;
+    assert_eq!(status.authorization_state, Some(McpAuthorizationState::Authorized));
+    assert_eq!(status.redaction_marker, "REDACTED");
+
+    let check = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await?;
+    assert_eq!(check.reason_code, "mcp.operator.check.succeeded");
+    assert!(workflow.refresh_count() <= 1);
+
+    let catalog = service
+        .extensions()
+        .current_mcp_catalog_snapshot_for_operator("docs_http".to_owned())
+        .await?
+        .expect("current catalog snapshot");
+    assert_eq!(catalog.tools.len(), 1);
+    assert_eq!(catalog.tools[0].name, "search_docs_0");
+    assert!(catalog.tools[0].read_only);
+    assert_eq!(catalog.resources.len(), 1);
+    assert!(catalog.resources[0]
+        .uri
+        .starts_with("https://mcp.example.test/resources/"));
+
+    auth_store.mark_latest_for_test(
+        McpAuthorizationState::RefreshRequired,
+        Some("mcp.authorization.refresh_required".to_owned()),
+    );
+    let session = service.session().start_session().await?;
+    let reply = service
+        .session()
+        .submit_prompt(
+            session.session_id,
+            "tool:mcp.docs_http.search_docs_0 {\"query\":\"e2e\"}".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(workflow.refresh_count(), 1);
+    assert_eq!(mcp_client.initialize_count(), 1);
+    assert_eq!(mcp_client.invoke_count(), 1);
+    assert_eq!(
+        auth_store.latest_state(),
+        Some(McpAuthorizationState::Authorized)
+    );
+
+    let public_output = format!("{status:?}{check:?}{catalog:?}{reply:?}");
+    for secret in [
+        "ACCESS_TOKEN_OPERATOR_INITIAL",
+        "REFRESH_TOKEN_OPERATOR_INITIAL",
+        "ACCESS_TOKEN_OPERATOR_REFRESHED",
+        "REFRESH_TOKEN_OPERATOR_REFRESHED",
+        "OPERATOR-CODE",
+        "DEVICE-CODE-M4",
+        "CLIENT-SECRET-M4",
+        "RAW-PROVIDER-BODY-M4",
+    ] {
+        assert!(!public_output.contains(secret), "public output leaked {secret}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn authorization_state_projects_into_operator_snapshots_without_refresh() -> Result<()> {
     let mcp_client = CountingMcpClient::ready("docs_http");
     let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
