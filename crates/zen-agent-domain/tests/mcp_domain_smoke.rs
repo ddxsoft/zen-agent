@@ -318,6 +318,10 @@ fn mcp_operator_snapshot_includes_latest_check() {
         allowed_resource_uri_prefixes: vec!["file:///".to_owned()],
         latest_check: None,
         next_action: None,
+        authorization_state: None,
+        authorization_reason_code: None,
+        authorization_expiry: None,
+        authorization_redaction_marker: None,
         runtime_resolution: None,
         oauth_registration: None,
     };
@@ -390,6 +394,10 @@ fn mcp_check_and_operator_snapshot_carry_redacted_runtime_evidence() {
         allowed_resource_uri_prefixes: vec![],
         latest_check: Some(latest_check),
         next_action: Some("check".to_owned()),
+        authorization_state: None,
+        authorization_reason_code: None,
+        authorization_expiry: None,
+        authorization_redaction_marker: None,
         runtime_resolution: Some(runtime_resolution),
         oauth_registration: None,
     };

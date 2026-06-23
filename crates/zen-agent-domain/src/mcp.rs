@@ -964,6 +964,14 @@ pub struct McpServerOperatorSnapshot {
     pub latest_check: Option<McpServerCheckEvidence>,
     pub next_action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_reason_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_expiry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_redaction_marker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_resolution: Option<RuntimeResolutionEvidence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_registration: Option<McpOperatorOAuthRegistrationSummary>,

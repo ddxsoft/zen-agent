@@ -83,6 +83,10 @@ pub(crate) fn snapshot_for_invalid_mcp_config(
         allowed_resource_uri_prefixes: vec![],
         latest_check: None,
         next_action: None,
+        authorization_state: None,
+        authorization_reason_code: None,
+        authorization_expiry: None,
+        authorization_redaction_marker: None,
         runtime_resolution: None,
         oauth_registration: None,
     }

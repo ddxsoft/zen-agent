@@ -450,6 +450,10 @@ impl RuntimeServices {
             mcp_client: options.mcp_client.clone(),
             mcp_operator_store: options.mcp_operator_store.clone(),
             mcp_operator_config_catalog: options.mcp_operator_config_catalog.clone(),
+            mcp_authorization_store: options.mcp_authorization_store.clone(),
+            mcp_oauth_device_authorization_store: options
+                .mcp_oauth_device_authorization_store
+                .clone(),
             external_source_trust_policy: options.external_source_trust_policy_store.clone(),
             remote_registry_catalog: options.remote_registry_catalog.clone(),
             remote_registry_evidence: options.remote_registry_evidence_store.clone(),

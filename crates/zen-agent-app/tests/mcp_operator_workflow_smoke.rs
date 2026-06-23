@@ -675,6 +675,71 @@ async fn authorization_refresh_before_tool_invoke_runs_once_before_mcp_call() ->
 }
 
 #[tokio::test]
+async fn authorization_state_projects_into_operator_snapshots_without_refresh() -> Result<()> {
+    let mcp_client = CountingMcpClient::ready("docs_http");
+    let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let device_store = Arc::new(FakePublicOAuthStore::default());
+    let service = build_oauth_operator_app(
+        mcp_client,
+        workflow.clone(),
+        auth_store.clone(),
+        token_store,
+        device_store.clone(),
+    )
+    .await?;
+
+    service
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    let job_id = device_store.latest_job_id().expect("device job");
+    service
+        .mcp_authorization()
+        .poll_mcp_authorization_for_operator(job_id)
+        .await?;
+    service
+        .mcp_authorization()
+        .revoke_mcp_authorization_for_operator("docs_http")
+        .await?;
+
+    let inspected = service
+        .extensions()
+        .inspect_mcp_server_for_operator("docs_http".to_owned())
+        .await?;
+
+    assert_eq!(inspected.authorization_state.as_deref(), Some("revoked"));
+    assert_eq!(
+        inspected.authorization_reason_code.as_deref(),
+        Some("mcp.authorization.revoked")
+    );
+    assert_eq!(inspected.authorization_expiry.as_deref(), Some("no_expiry"));
+    assert_eq!(
+        inspected.authorization_redaction_marker.as_deref(),
+        Some("REDACTED")
+    );
+    assert_eq!(
+        inspected.next_action.as_deref(),
+        Some("mcp authorize docs_http")
+    );
+    assert_eq!(workflow.refresh_count(), 0);
+
+    let listed = service.extensions().list_mcp_servers_for_operator().await?;
+    let docs = listed
+        .iter()
+        .find(|server| server.server_id == "docs_http")
+        .expect("docs_http listed");
+    assert_eq!(docs.authorization_state.as_deref(), Some("revoked"));
+    assert_eq!(
+        docs.authorization_reason_code.as_deref(),
+        Some("mcp.authorization.revoked")
+    );
+    assert_eq!(workflow.refresh_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_declared_stdio_setup_needed_records_runtime_evidence_without_startup() -> Result<()>
 {
     let mcp_client = CountingMcpClient::ready("runtime_docs");

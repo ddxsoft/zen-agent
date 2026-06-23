@@ -15,19 +15,20 @@ use zen_agent_domain::{
     DependencyPreparationSnapshot, DependencyReadinessState, ExecutableSourceLifecycleAction,
     ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleReasonCode,
     ExecutableSourceLifecycleSnapshot, ExternalSourceId, ExternalSourceKind, InstallReviewDecision,
-    LocalExecutableSourceSnapshot, ManagedRuntimeKind, McpCatalogSnapshot, McpConnectionState,
-    McpOperatorReasonCode, McpOperatorServerRuntimeState, McpReadinessReasonCode,
-    McpServerCheckEvidence, McpServerEnabledOverride, McpServerOperatorSnapshot,
-    RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence, RuntimeBootstrapEvidence,
-    RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode,
-    RuntimeCachePruneProposal, RuntimeResolutionEvidence, RuntimeResolutionState,
-    SkillAuthoringDiagnostics, SkillPackageRuntimeState, SkillPackageStateRecord, SourceTransport,
-    ToolSpec, WorkspaceId,
+    LocalExecutableSourceSnapshot, ManagedRuntimeKind, McpAuthorizationLifecycleSnapshot,
+    McpCatalogSnapshot, McpConnectionState, McpOperatorReasonCode, McpOperatorServerRuntimeState,
+    McpReadinessReasonCode, McpServerCheckEvidence, McpServerEnabledOverride, McpServerId,
+    McpServerOperatorSnapshot, RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence,
+    RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot,
+    RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal, RuntimeResolutionEvidence,
+    RuntimeResolutionState, SkillAuthoringDiagnostics, SkillPackageRuntimeState,
+    SkillPackageStateRecord, SourceTransport, ToolSpec, WorkspaceId,
 };
 use zen_agent_ports::{
     ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExtensionCatalogPort,
-    ExternalSourceTrustPolicyStorePort, McpClientPort, McpInitializeRequest,
-    McpListResourcesRequest, McpListToolsRequest, McpOperatorStorePort, McpReadResourceRequest,
+    ExternalSourceTrustPolicyStorePort, McpAuthorizationStorePort, McpClientPort,
+    McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest,
+    McpOAuthDeviceAuthorizationStorePort, McpOperatorStorePort, McpReadResourceRequest,
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryRefreshRequest,
     RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery, RuntimeBootstrapPort,
     RuntimeBootstrapRequest, RuntimeCacheCleanupApplyRequest, RuntimeCacheLifecycleInspectRequest,
@@ -162,6 +163,8 @@ pub(crate) struct ExtensionServiceDeps {
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
     pub mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
+    pub mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
+    pub mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
     pub external_source_trust_policy: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
     pub remote_registry_catalog: Option<Arc<dyn RemoteRegistryCatalogPort>>,
     pub remote_registry_evidence: Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
@@ -755,7 +758,11 @@ impl ExtensionService {
                 .map(|check| check.reason_code.clone())
                 .unwrap_or_else(|| McpOperatorReasonCode::ConfigReady.as_str().to_owned())
         };
-        let next_action = mcp_operator_next_action(config, enabled, &reason_code);
+        let authorization = self.mcp_authorization_lifecycle_for_config(config).await?;
+        let next_action = authorization
+            .as_ref()
+            .and_then(|authorization| authorization.next_action.clone())
+            .unwrap_or_else(|| mcp_operator_next_action(config, enabled, &reason_code));
         Ok(McpServerOperatorSnapshot {
             server_id: config.server_id.clone(),
             display_name: config.display_name.clone(),
@@ -782,12 +789,63 @@ impl ExtensionService {
             allowed_resource_uri_prefixes: config.allowed_resource_uri_prefixes.clone(),
             latest_check: latest_check.clone(),
             next_action: Some(next_action),
+            authorization_state: authorization
+                .as_ref()
+                .map(|authorization| authorization.state.as_str().to_owned()),
+            authorization_reason_code: authorization
+                .as_ref()
+                .and_then(|authorization| authorization.reason_code.clone()),
+            authorization_expiry: authorization
+                .as_ref()
+                .map(|authorization| authorization.expiry.as_str().to_owned()),
+            authorization_redaction_marker: authorization
+                .as_ref()
+                .map(|authorization| authorization.redaction_marker.clone()),
             runtime_resolution: latest_check
                 .as_ref()
                 .and_then(|check| check.runtime_resolution.clone())
                 .or_else(|| config.runtime_resolution.clone()),
             oauth_registration: config.oauth_registration.clone(),
         })
+    }
+
+    async fn mcp_authorization_lifecycle_for_config(
+        &self,
+        config: &McpOperatorConfigInput,
+    ) -> Result<Option<McpAuthorizationLifecycleSnapshot>> {
+        if config.transport != "http" || config.oauth_registration.is_none() {
+            return Ok(None);
+        }
+        let (Some(device_store), Some(authorization_store)) = (
+            self.deps.mcp_oauth_device_authorization_store.as_deref(),
+            self.deps.mcp_authorization_store.as_deref(),
+        ) else {
+            return Ok(None);
+        };
+        let workspace_id = build_bootstrap_workspace();
+        let server_id = McpServerId::new(config.server_id.clone())?;
+        let Some(metadata_record) = device_store
+            .current_oauth_metadata_for_server(
+                &workspace_id,
+                &server_id,
+                &config_digest_without_prefix(config),
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let binding = metadata_record.registration.to_token_binding(
+            workspace_id,
+            server_id,
+            metadata_record.config_digest.clone(),
+        )?;
+        let Some(record) = authorization_store.current_authorization(&binding).await? else {
+            return Ok(None);
+        };
+        Ok(Some(McpAuthorizationLifecycleSnapshot::from_record(
+            &record,
+            OffsetDateTime::now_utc(),
+        )))
     }
 
     pub(crate) async fn record_mcp_authorization_blocked_check(
@@ -2187,6 +2245,14 @@ impl McpCatalogRegistryReader for ExtensionService {
 
 fn operator_workspace_id() -> WorkspaceId {
     build_bootstrap_workspace()
+}
+
+fn config_digest_without_prefix(config: &McpOperatorConfigInput) -> String {
+    let digest = digest_mcp_config(config);
+    digest
+        .strip_prefix("sha256:")
+        .unwrap_or(digest.as_str())
+        .to_owned()
 }
 
 fn authoring_diagnostics_by_skill_name(
