@@ -305,6 +305,15 @@ pub trait McpOAuthDeviceAuthorizationStorePort: Send + Sync {
         query: &McpOAuthMetadataQuery,
     ) -> Result<Option<McpOAuthMetadataRecord>>;
 
+    async fn current_oauth_metadata_for_server(
+        &self,
+        _workspace_id: &WorkspaceId,
+        _server_id: &McpServerId,
+        _config_digest: &str,
+    ) -> Result<Option<McpOAuthMetadataRecord>> {
+        Ok(None)
+    }
+
     async fn upsert_device_authorization_job(
         &self,
         job: McpOAuthDeviceAuthorizationJob,

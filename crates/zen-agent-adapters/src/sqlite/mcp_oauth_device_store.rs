@@ -105,6 +105,30 @@ impl McpOAuthDeviceAuthorizationStorePort for SqliteRuntimeStateStore {
         row.map(map_metadata_row).transpose()
     }
 
+    async fn current_oauth_metadata_for_server(
+        &self,
+        workspace_id: &WorkspaceId,
+        server_id: &McpServerId,
+        config_digest: &str,
+    ) -> Result<Option<McpOAuthMetadataRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT *
+            FROM mcp_oauth_metadata
+            WHERE workspace_id = ?1
+              AND server_id = ?2
+              AND config_digest = ?3
+            "#,
+        )
+        .bind(&workspace_id.0)
+        .bind(server_id.as_str())
+        .bind(config_digest)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(map_metadata_row).transpose()
+    }
+
     async fn upsert_device_authorization_job(
         &self,
         job: McpOAuthDeviceAuthorizationJob,

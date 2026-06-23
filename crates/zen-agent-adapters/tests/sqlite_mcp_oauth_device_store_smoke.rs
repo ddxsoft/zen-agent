@@ -54,6 +54,33 @@ async fn sqlite_oauth_metadata_round_trips_by_exact_binding_inputs() -> Result<(
 }
 
 #[tokio::test]
+async fn sqlite_oauth_metadata_reads_cached_record_by_server_and_config_digest() -> Result<()> {
+    let db_url = temp_sqlite_database_url("mcp-oauth-device-cached-metadata");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let record = metadata_record("default", "docs", CONFIG_DIGEST)?;
+    store.upsert_oauth_metadata(record.clone()).await?;
+
+    let cached = store
+        .current_oauth_metadata_for_server(
+            &WorkspaceId("default".to_owned()),
+            &McpServerId::new("docs")?,
+            CONFIG_DIGEST,
+        )
+        .await?
+        .expect("cached metadata");
+    assert_eq!(cached.metadata, record.metadata);
+    assert!(store
+        .current_oauth_metadata_for_server(
+            &WorkspaceId("default".to_owned()),
+            &McpServerId::new("docs")?,
+            CHANGED_CONFIG_DIGEST,
+        )
+        .await?
+        .is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn sqlite_oauth_device_jobs_are_redacted_and_track_public_state() -> Result<()> {
     let db_url = temp_sqlite_database_url("mcp-oauth-device-job");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
