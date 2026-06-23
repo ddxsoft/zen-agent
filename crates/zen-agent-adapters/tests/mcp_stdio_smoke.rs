@@ -195,6 +195,64 @@ async fn fake_mcp_server_invokes_tool_with_bounded_output() -> Result<()> {
 }
 
 #[tokio::test]
+async fn pilot_fixtures_expose_tavily_and_brave_read_only_tools_with_bounded_output() -> Result<()> {
+    for (server_id, tool_name) in [
+        ("tavily", "tavily-search"),
+        ("brave_search", "brave_web_search"),
+    ] {
+        let client = McpStdioClient::fake_for_test_with_runtime(
+            server_id,
+            vec![McpToolDescriptor {
+                name: tool_name.to_owned(),
+                description: "Pilot web search".to_owned(),
+                input_schema_json: serde_json::json!({
+                    "type": "object",
+                    "required": ["query"],
+                    "properties": { "query": { "type": "string" } }
+                })
+                .to_string(),
+                read_only: true,
+            }],
+            Vec::new(),
+            Vec::new(),
+            vec![FakeMcpToolOutput {
+                raw_tool_name: tool_name.to_owned(),
+                output_json: serde_json::json!({
+                    "result": "fixture result fixture result fixture result"
+                })
+                .to_string(),
+            }],
+        );
+        client
+            .initialize(McpInitializeRequest {
+                server_id: server_id.to_owned(),
+            })
+            .await?;
+        let tools = client
+            .list_tools(McpListToolsRequest {
+                server_id: server_id.to_owned(),
+            })
+            .await?;
+        assert_eq!(tools[0].name, tool_name);
+        assert!(tools[0].read_only);
+
+        let result = client
+            .invoke_tool(McpInvokeToolRequest {
+                server_id: server_id.to_owned(),
+                raw_tool_name: tool_name.to_owned(),
+                input_json: serde_json::json!({ "query": "zen agent" }).to_string(),
+                max_result_bytes: 32,
+            })
+            .await?;
+        assert!(result.truncated);
+        assert!(result.original_bytes > 32);
+        let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+        assert!(output["content_prefix"].as_str().expect("content prefix").len() <= 32);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn mcp_stdio_initialize_reports_bounded_startup_failure() -> Result<()> {
     let client = McpStdioClient::new(vec![McpStdioServerConfig {
         server_id: "bad".to_owned(),

@@ -1,0 +1,42 @@
+# Zen Agent v0.9.0 MCP Operator Guide
+
+## Scope
+
+v0.9.0 exposes only checked, trusted, exact-allowlisted, read-only MCP tools. A server is not model-visible merely because it is configured or reachable.
+
+Supported pilot identities are Tavily (`tavily-search`) and Brave (`brave_web_search`). CI uses offline stdio fixtures; it never contacts their hosted services.
+
+## Configure and trust
+
+Create one `.zen-agent/mcp/<server>.toml` configuration. Keep credentials as references only: use `[[credentials]]` for named credential sources, `env_keys`, `credential_ref`, `credential_env_keys`, and `[[header_bindings]]` for HTTP header injection. These fields may name a secret source but must never contain a secret value. Use an exact `allowed_tool_names` list and `read_only = true`. Prefix-only allowlists (`allowed_tool_name_prefixes`) are not model-visible authorization.
+
+For stdio, trust requires `transport=stdio`, MCP credential scope, read permission, `allow_local_process=true`, `secret_injection_mode=env_reference_only`, and redacted diagnostics. HTTP additionally requires `allow_network_egress=true`.
+
+Use the operator-provided next action, or upsert trust explicitly:
+
+```text
+zen external-source-trust upsert --source-kind mcp --source-id mcp.<server-id> --transport stdio --allow-local-process --credential-scope mcp --permission read
+```
+
+## Check, inspect, and invoke
+
+1. Run `zen mcp check <server-id>`.
+2. Inspect with `zen mcp inspect <server-id>`; a successful check records a redacted evidence record and a sanitized catalog snapshot in the `mcp_catalog_snapshots` table.
+3. Only an enabled server with current config digest, current trust/tool-policy revision, trusted state, and exact allowlisted read-only descriptor is projected as `mcp.<server-id>.<tool>`.
+4. Invoke through the normal session tool path. Existing policy, approval, budget, and output-compaction controls still apply.
+
+Changing trust policy, exact tool allowlist, credential environment binding, or other catalog config invalidates visibility immediately. Run an explicit check again to create a new current snapshot.
+
+`max_response_bytes` is measured in bytes end-to-end: adapter responses and tool invocation output use the configured per-server bound.
+
+## Failure and rollback
+
+Stable operator reasons include `mcp.trust.missing_policy`, `mcp.trust.transport_denied`, `mcp.operator.credential.missing`, `mcp.operator.transport.unauthorized`, and `mcp.operator.check.succeeded`. A failed check never replaces a prior snapshot.
+
+Rollback is forward-only: disable the server or revoke/replace trust. The SQLite snapshot table is additive and is not dropped. Existing snapshots become unusable when their config or policy key is no longer current.
+
+## Optional live verification
+
+Live Tavily/Brave verification is manual only and requires `ZEN_AGENT_LIVE_MCP=1` plus user-provisioned credentials. It is not a CI requirement and must not be used to claim release verification without separately recorded evidence.
+
+`readOnlyHint` and `read_only = true` are admission controls, not proof that a remote service has no side effects.

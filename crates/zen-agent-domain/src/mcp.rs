@@ -350,3 +350,45 @@ pub struct McpServerOperatorSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_resolution: Option<RuntimeResolutionEvidence>,
 }
+
+/// Sanitized MCP tool descriptor persisted in catalog snapshots.
+/// Must not contain secret values, raw server payloads, or mutable tool output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpCatalogSanitizedToolDescriptor {
+    pub name: String,
+    pub description: String,
+    pub input_schema_json: String,
+    pub read_only: bool,
+}
+
+/// Sanitized MCP resource descriptor persisted in catalog snapshots.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpCatalogSanitizedResourceDescriptor {
+    pub uri: String,
+    pub name: String,
+    pub content_type: Option<String>,
+}
+
+/// Bounded catalog snapshot keyed by workspace, server, config digest, and policy revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpCatalogSnapshot {
+    pub workspace_id: String,
+    pub server_id: String,
+    pub config_digest: String,
+    pub policy_revision: String,
+    pub tools: Vec<McpCatalogSanitizedToolDescriptor>,
+    pub resources: Vec<McpCatalogSanitizedResourceDescriptor>,
+    pub tool_count: u32,
+    pub resource_count: u32,
+    pub degraded_tool_count: u32,
+    pub degraded_resource_count: u32,
+    pub captured_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpCatalogSnapshotQuery {
+    pub workspace_id: String,
+    pub server_id: String,
+    pub config_digest: String,
+    pub policy_revision: String,
+}

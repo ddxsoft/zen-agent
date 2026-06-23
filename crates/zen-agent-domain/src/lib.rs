@@ -138,9 +138,11 @@ pub use managed_runtime::{
     RuntimeSourcePolicyState, RuntimeVersionRequirement,
 };
 pub use mcp::{
-    McpConnectionState, McpOperatorAction, McpOperatorReasonCode, McpOperatorServerRuntimeState,
-    McpReadOnlyMode, McpReadinessReasonCode, McpServerCheckEvidence, McpServerEnabledOverride,
-    McpServerId, McpServerOperatorSnapshot, McpServerReadinessState, McpTransport,
+    McpCatalogSanitizedResourceDescriptor, McpCatalogSanitizedToolDescriptor, McpCatalogSnapshot,
+    McpCatalogSnapshotQuery, McpConnectionState, McpOperatorAction, McpOperatorReasonCode,
+    McpOperatorServerRuntimeState, McpReadOnlyMode, McpReadinessReasonCode, McpServerCheckEvidence,
+    McpServerEnabledOverride, McpServerId, McpServerOperatorSnapshot, McpServerReadinessState,
+    McpTransport,
 };
 pub use memory::{
     derive_memory_deposition_duplicate_key, evaluate_memory_archivist_threshold,

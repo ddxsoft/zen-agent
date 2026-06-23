@@ -3,9 +3,10 @@ use std::{collections::BTreeMap, ops::Deref, path::PathBuf, sync::Arc};
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ChatCompletionRequest, LlmCompactionPolicy, ManagedRuntimeConfig, ManagedRuntimeKind,
-    ManagedRuntimeReasonCode, MemoryDepositionPolicy, ModelMessage, RuntimeResolutionEvidence,
-    RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode,
+    ChatCompletionRequest, ExternalSourceTrustPolicy, LlmCompactionPolicy, ManagedRuntimeConfig,
+    ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryDepositionPolicy, ModelMessage,
+    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
+    RuntimeSideEffectMode,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -18,10 +19,11 @@ use crate::{
     RuntimeBuilder, ZenAgentApp,
 };
 use zen_agent_ports::{
-    ExtensionCatalogPort, McpClientPort, RuntimeResolveRequest, RuntimeResolverPort,
-    SkillPackageStateStorePort,
+    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, McpClientPort, RuntimeResolveRequest,
+    RuntimeResolverPort, SkillPackageStateStorePort,
 };
 
+use super::mcp::stdio_mcp_trust_policy_for_test;
 use super::RuntimeTestContext;
 
 /// Construction configuration for test-owned `RuntimeTestContext` fixtures.
@@ -554,6 +556,12 @@ Use this fixture only for runtime setup-needed smoke tests.
     pub async fn build_mcp_operator(self) -> Result<ZenAgentApp> {
         let (database_url, workspace_root) = self.fixture_locations();
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        store
+            .upsert_trust_policy(stdio_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000730",
+                "mcp.docs",
+            )?)
+            .await?;
         let mcp_client = fake_docs_mcp_client().await?;
         RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url)
@@ -564,6 +572,40 @@ Use this fixture only for runtime setup-needed smoke tests.
             .with_mcp_operator_config_catalog(mcp_operator_fixture_catalog())
             .build()
             .await
+    }
+
+    pub async fn build_mcp_operator_with_config(
+        self,
+        mcp_client: Arc<dyn McpClientPort>,
+        catalog: crate::McpOperatorConfigCatalogInput,
+        trust_policies: Vec<ExternalSourceTrustPolicy>,
+    ) -> Result<ZenAgentApp> {
+        self.build_mcp_operator_with_config_and_store(mcp_client, catalog, trust_policies)
+            .await
+            .map(|(app, _)| app)
+    }
+
+    pub async fn build_mcp_operator_with_config_and_store(
+        self,
+        mcp_client: Arc<dyn McpClientPort>,
+        catalog: crate::McpOperatorConfigCatalogInput,
+        trust_policies: Vec<ExternalSourceTrustPolicy>,
+    ) -> Result<(ZenAgentApp, zen_agent_adapters::SqliteRuntimeStateStore)> {
+        let (database_url, workspace_root) = self.fixture_locations();
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        for policy in trust_policies {
+            store.upsert_trust_policy(policy).await?;
+        }
+        let app = RuntimeBuilder::sqlite_defaults()
+            .with_database_url(database_url)
+            .with_workspace_root(workspace_root)
+            .with_mcp_client(mcp_client)
+            .with_external_source_trust_policy_store(Arc::new(store.clone()))
+            .with_mcp_operator_store(Arc::new(store.clone()))
+            .with_mcp_operator_config_catalog(catalog)
+            .build()
+            .await?;
+        Ok((app, store))
     }
 
     pub async fn build_http_mcp_operator(
@@ -1201,7 +1243,13 @@ async fn fake_docs_mcp_client() -> Result<Arc<dyn McpClientPort>> {
             vec![tool],
             vec![resource],
             vec![],
-            vec![],
+            vec![zen_agent_adapters::FakeMcpToolOutput {
+                raw_tool_name: "search_docs".to_owned(),
+                output_json: serde_json::json!({
+                    "matches": [{ "title": "Docs", "snippet": "MCP fake output" }]
+                })
+                .to_string(),
+            }],
         ),
     );
     Ok(client)
@@ -1228,10 +1276,11 @@ fn mcp_operator_fixture_catalog() -> crate::McpOperatorConfigCatalogInput {
             timeout_secs: 10,
             connect_timeout_secs: 10,
             request_timeout_secs: 10,
-            max_response_bytes: 0,
+            max_response_bytes: 65536,
             allow_localhost: false,
             startup_policy: "manual".to_owned(),
             allowed_tool_name_prefixes: vec!["mcp.docs.".to_owned()],
+            allowed_tool_names: vec!["search_docs".to_owned()],
             allowed_resource_uri_prefixes: vec!["mcp://docs/".to_owned()],
             read_only: true,
             trust_state: Some("trusted".to_owned()),

@@ -14,12 +14,12 @@ use crate::app::{
 use crate::readiness::snapshot::{ReadinessRequest, ReadinessSnapshot};
 use crate::readiness::workflow::{
     build_basic_readiness_snapshot, build_credential_readiness_check,
-    build_mcp_credential_readiness_check,
-    build_hook_lifecycle_readiness_check, build_memory_deposition_readiness_check,
-    build_path_readiness_check, build_provider_readiness_check, build_readiness_snapshot,
-    build_shell_readiness_check, BasicReadinessInput, CredentialReadinessInput,
-    CredentialReadinessReferenceInput, HookReadinessInput, MemoryDepositionReadinessInput,
-    PathReadinessInput, ReadinessBuildInput, ShellReadinessInput,
+    build_hook_lifecycle_readiness_check, build_mcp_credential_readiness_check,
+    build_memory_deposition_readiness_check, build_path_readiness_check,
+    build_provider_readiness_check, build_readiness_snapshot, build_shell_readiness_check,
+    BasicReadinessInput, CredentialReadinessInput, CredentialReadinessReferenceInput,
+    HookReadinessInput, MemoryDepositionReadinessInput, PathReadinessInput, ReadinessBuildInput,
+    ShellReadinessInput,
 };
 
 #[derive(Clone)]
@@ -238,9 +238,7 @@ impl ReadinessService {
         let Some(pool) = self.deps.options.credential_pool.as_ref() else {
             return Ok(CredentialReadinessInput::default());
         };
-        let snapshot = pool
-            .readiness_snapshot(query)
-            .await?;
+        let snapshot = pool.readiness_snapshot(query).await?;
         Ok(CredentialReadinessInput {
             total_count: snapshot.total_count,
             configured_count: snapshot.configured_count,

@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use zen_agent_adapters::{
     BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, NativeAndLegacyToolExecutor,
@@ -339,11 +339,36 @@ where
 {
     std::fs::create_dir_all(&workspace_root)?;
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let tool_executor = match runtime_options.mcp_client.clone() {
+        Some(mcp_client) => {
+            NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client_and_transport_and_result_bound_maps(
+                mcp_client,
+                runtime_options
+                    .mcp_operator_config_catalog
+                    .configs
+                    .iter()
+                    .map(|config| (config.server_id.clone(), config.transport.clone()))
+                    .collect::<BTreeMap<_, _>>(),
+                runtime_options
+                    .mcp_operator_config_catalog
+                    .configs
+                    .iter()
+                    .map(|config| {
+                        (
+                            config.server_id.clone(),
+                            usize::try_from(config.max_response_bytes).unwrap_or(64 * 1024),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+            )
+        }
+        None => NativeAndLegacyToolExecutor::for_p4_m3(),
+    };
     build_sqlite_runtime_architecture_with_tooling(
         store,
         workspace_root,
         StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
-        NativeAndLegacyToolExecutor::for_p4_m3(),
+        tool_executor,
         chat_model,
         extension_catalog,
         session_tool_budget_limit,

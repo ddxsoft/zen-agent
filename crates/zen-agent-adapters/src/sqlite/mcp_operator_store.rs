@@ -1,7 +1,10 @@
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sqlx::Row;
-use zen_agent_domain::{McpServerCheckEvidence, McpServerEnabledOverride, WorkspaceId};
+use zen_agent_domain::{
+    McpCatalogSnapshot, McpCatalogSnapshotQuery, McpServerCheckEvidence, McpServerEnabledOverride,
+    WorkspaceId,
+};
 use zen_agent_ports::McpOperatorStorePort;
 
 use super::SqliteRuntimeStateStore;
@@ -170,6 +173,124 @@ impl McpOperatorStorePort for SqliteRuntimeStateStore {
 
         row.map(map_check_evidence_row).transpose()
     }
+
+    async fn replace_catalog_snapshot(&self, snapshot: McpCatalogSnapshot) -> Result<()> {
+        validate_catalog_snapshot_for_storage(&snapshot)?;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            r#"
+            DELETE FROM mcp_catalog_snapshots
+            WHERE workspace_id = ?1 AND server_id = ?2
+            "#,
+        )
+        .bind(&snapshot.workspace_id)
+        .bind(&snapshot.server_id)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO mcp_catalog_snapshots (
+                workspace_id,
+                server_id,
+                config_digest,
+                policy_revision,
+                tools_json,
+                resources_json,
+                tool_count,
+                resource_count,
+                degraded_tool_count,
+                degraded_resource_count,
+                captured_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "#,
+        )
+        .bind(&snapshot.workspace_id)
+        .bind(&snapshot.server_id)
+        .bind(&snapshot.config_digest)
+        .bind(&snapshot.policy_revision)
+        .bind(serde_json::to_string(&snapshot.tools)?)
+        .bind(serde_json::to_string(&snapshot.resources)?)
+        .bind(snapshot.tool_count as i64)
+        .bind(snapshot.resource_count as i64)
+        .bind(snapshot.degraded_tool_count as i64)
+        .bind(snapshot.degraded_resource_count as i64)
+        .bind(&snapshot.captured_at)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn current_catalog_snapshot(
+        &self,
+        query: McpCatalogSnapshotQuery,
+    ) -> Result<Option<McpCatalogSnapshot>> {
+        let row = sqlx::query(
+            r#"
+            SELECT
+                workspace_id,
+                server_id,
+                config_digest,
+                policy_revision,
+                tools_json,
+                resources_json,
+                tool_count,
+                resource_count,
+                degraded_tool_count,
+                degraded_resource_count,
+                captured_at
+            FROM mcp_catalog_snapshots
+            WHERE workspace_id = ?1
+              AND server_id = ?2
+              AND config_digest = ?3
+              AND policy_revision = ?4
+            "#,
+        )
+        .bind(query.workspace_id)
+        .bind(query.server_id)
+        .bind(query.config_digest)
+        .bind(query.policy_revision)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(map_catalog_snapshot_row).transpose()
+    }
+}
+
+fn validate_catalog_snapshot_for_storage(snapshot: &McpCatalogSnapshot) -> Result<()> {
+    let mut values = snapshot
+        .tools
+        .iter()
+        .flat_map(|tool| {
+            [
+                tool.name.as_str(),
+                tool.description.as_str(),
+                tool.input_schema_json.as_str(),
+            ]
+        })
+        .chain(snapshot.resources.iter().flat_map(|resource| {
+            [
+                resource.uri.as_str(),
+                resource.name.as_str(),
+                resource.content_type.as_deref().unwrap_or_default(),
+            ]
+        }));
+    if values.any(contains_secret_like_value) {
+        return Err(anyhow!(
+            "refusing to persist secret-like content in MCP catalog snapshot"
+        ));
+    }
+    Ok(())
+}
+
+fn contains_secret_like_value(value: &str) -> bool {
+    let value = value.to_ascii_lowercase();
+    ["sk-", "bearer ", "api_key=", "access_token="]
+        .iter()
+        .any(|marker| value.contains(marker))
 }
 
 fn map_enabled_override_row(row: sqlx::sqlite::SqliteRow) -> McpServerEnabledOverride {
@@ -180,6 +301,22 @@ fn map_enabled_override_row(row: sqlx::sqlite::SqliteRow) -> McpServerEnabledOve
         disabled_reason: row.get("disabled_reason"),
         updated_at: row.get("updated_at"),
     }
+}
+
+fn map_catalog_snapshot_row(row: sqlx::sqlite::SqliteRow) -> Result<McpCatalogSnapshot> {
+    Ok(McpCatalogSnapshot {
+        workspace_id: row.get("workspace_id"),
+        server_id: row.get("server_id"),
+        config_digest: row.get("config_digest"),
+        policy_revision: row.get("policy_revision"),
+        tools: serde_json::from_str(row.get::<&str, _>("tools_json"))?,
+        resources: serde_json::from_str(row.get::<&str, _>("resources_json"))?,
+        tool_count: row.get::<i64, _>("tool_count") as u32,
+        resource_count: row.get::<i64, _>("resource_count") as u32,
+        degraded_tool_count: row.get::<i64, _>("degraded_tool_count") as u32,
+        degraded_resource_count: row.get::<i64, _>("degraded_resource_count") as u32,
+        captured_at: row.get("captured_at"),
+    })
 }
 
 fn map_check_evidence_row(row: sqlx::sqlite::SqliteRow) -> Result<McpServerCheckEvidence> {

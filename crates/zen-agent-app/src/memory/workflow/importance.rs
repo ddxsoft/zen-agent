@@ -33,10 +33,7 @@ pub(crate) fn apply_importance_rerank(
             .copied()
         {
             tag.recall_boost()
-        } else if let Some(signal) = legacy_by_memory_id
-            .get(&result.record.memory_id)
-            .copied()
-        {
+        } else if let Some(signal) = legacy_by_memory_id.get(&result.record.memory_id).copied() {
             signal.recall_boost()
         } else {
             continue;

@@ -14,6 +14,7 @@ const DEFAULT_MCP_TOOL_MAX_RESULT_BYTES: usize = 64 * 1024;
 pub struct McpToolExecutor {
     mcp_client: Arc<dyn McpClientPort>,
     transports_by_server_id: Arc<BTreeMap<String, String>>,
+    max_result_bytes_by_server_id: Arc<BTreeMap<String, usize>>,
 }
 
 impl McpToolExecutor {
@@ -21,6 +22,7 @@ impl McpToolExecutor {
         Self {
             mcp_client,
             transports_by_server_id: Arc::new(BTreeMap::new()),
+            max_result_bytes_by_server_id: Arc::new(BTreeMap::new()),
         }
     }
 
@@ -31,6 +33,19 @@ impl McpToolExecutor {
         Self {
             mcp_client,
             transports_by_server_id: Arc::new(transports_by_server_id),
+            max_result_bytes_by_server_id: Arc::new(BTreeMap::new()),
+        }
+    }
+
+    pub fn new_with_transport_and_result_bound_maps(
+        mcp_client: Arc<dyn McpClientPort>,
+        transports_by_server_id: BTreeMap<String, String>,
+        max_result_bytes_by_server_id: BTreeMap<String, usize>,
+    ) -> Self {
+        Self {
+            mcp_client,
+            transports_by_server_id: Arc::new(transports_by_server_id),
+            max_result_bytes_by_server_id: Arc::new(max_result_bytes_by_server_id),
         }
     }
 }
@@ -73,13 +88,18 @@ impl ToolExecutorPort for McpToolExecutor {
             .cloned()
             .unwrap_or_else(|| "stdio".to_owned());
         let input_bytes = request.input_json.len();
+        let max_result_bytes = self
+            .max_result_bytes_by_server_id
+            .get(&server_id)
+            .copied()
+            .unwrap_or(DEFAULT_MCP_TOOL_MAX_RESULT_BYTES);
         let result = self
             .mcp_client
             .invoke_tool(McpInvokeToolRequest {
                 server_id: server_id.clone(),
                 raw_tool_name: raw_tool_name.clone(),
                 input_json: request.input_json,
-                max_result_bytes: DEFAULT_MCP_TOOL_MAX_RESULT_BYTES,
+                max_result_bytes,
             })
             .await?;
         let output_json = serde_json::json!({

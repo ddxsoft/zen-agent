@@ -472,6 +472,7 @@ impl ControlPlaneGrpc {
                     allow_localhost: mcp.allow_localhost,
                     startup_policy: mcp.startup_policy.clone(),
                     allowed_tool_name_prefixes: mcp.allowed_tool_name_prefixes.clone(),
+                    allowed_tool_names: mcp.allowed_tool_names.clone(),
                     allowed_resource_uri_prefixes: mcp.allowed_resource_uri_prefixes.clone(),
                     read_only: mcp.read_only,
                     trust_state: None,

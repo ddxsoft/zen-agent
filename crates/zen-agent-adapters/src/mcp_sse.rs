@@ -118,7 +118,7 @@ impl McpSseClient {
             return Err(anyhow!("MCP SSE request failed with status {status}"));
         }
         let body = response.text().await?;
-        if body.len() as u64 > config.max_response_bytes.max(1) * 1024 {
+        if body.len() as u64 > config.max_response_bytes {
             return Err(anyhow!("MCP SSE response exceeds configured bound"));
         }
         let response_json: serde_json::Value = serde_json::from_str(&body)

@@ -1,10 +1,12 @@
 use anyhow::{anyhow, Result};
+use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
-use std::sync::Arc;
-use zen_agent_adapters::{CredentialDefinition, LocalCredentialPool, McpHeaderBinding, McpHttpClient, McpHttpServerConfig};
+use zen_agent_adapters::{
+    CredentialDefinition, LocalCredentialPool, McpHeaderBinding, McpHttpClient, McpHttpServerConfig,
+};
 use zen_agent_domain::{CredentialKind, CredentialReference, CredentialScope};
 use zen_agent_ports::{
     McpClientPort, McpInitializeRequest, McpInvokeToolRequest, McpListResourcesRequest,
@@ -15,21 +17,26 @@ use zen_agent_ports::{
 async fn mcp_http_client_initializes_lists_reads_invokes_and_closes() -> Result<()> {
     std::env::set_var("ZEN_AGENT_TEST_HTTP_BEARER", "sk-live-secret");
     let fixture = HttpMcpFixture::spawn(FixtureMode::RequireBearer).await?;
-    let client = McpHttpClient::new(vec![McpHttpServerConfig {
-        server_id: "docs_http".to_owned(),
-        endpoint_url: fixture.endpoint_url(),
-        header_bindings: vec![McpHeaderBinding {
-            name: "Authorization".to_owned(),
-            credential_ref: "credential.mcp.docs".to_owned(),
-            value_format: "bearer".to_owned(),
+    let client = McpHttpClient::new(
+        vec![McpHttpServerConfig {
+            server_id: "docs_http".to_owned(),
+            endpoint_url: fixture.endpoint_url(),
+            header_bindings: vec![McpHeaderBinding {
+                name: "Authorization".to_owned(),
+                credential_ref: "credential.mcp.docs".to_owned(),
+                value_format: "bearer".to_owned(),
+            }],
+            connect_timeout_secs: 2,
+            request_timeout_secs: 2,
+            max_response_bytes: 65_536,
         }],
-        connect_timeout_secs: 2,
-        request_timeout_secs: 2,
-        max_response_bytes: 64,
-    }], Arc::new(LocalCredentialPool::new(vec![CredentialDefinition::env(
-        CredentialReference::new("credential.mcp.docs")?, CredentialScope::Mcp,
-        CredentialKind::ApiKey, "ZEN_AGENT_TEST_HTTP_BEARER",
-    )])))?;
+        Arc::new(LocalCredentialPool::new(vec![CredentialDefinition::env(
+            CredentialReference::new("credential.mcp.docs")?,
+            CredentialScope::Mcp,
+            CredentialKind::ApiKey,
+            "ZEN_AGENT_TEST_HTTP_BEARER",
+        )])),
+    )?;
 
     let status = client
         .initialize(McpInitializeRequest {
@@ -81,14 +88,17 @@ async fn mcp_http_client_initializes_lists_reads_invokes_and_closes() -> Result<
 #[tokio::test]
 async fn mcp_http_client_classifies_unauthorized_without_secret_values() -> Result<()> {
     let fixture = HttpMcpFixture::spawn(FixtureMode::Unauthorized).await?;
-    let client = McpHttpClient::new(vec![McpHttpServerConfig {
-        server_id: "docs_http".to_owned(),
-        endpoint_url: fixture.endpoint_url(),
-        header_bindings: vec![],
-        connect_timeout_secs: 2,
-        request_timeout_secs: 2,
-        max_response_bytes: 64,
-    }], Arc::new(LocalCredentialPool::empty()))?;
+    let client = McpHttpClient::new(
+        vec![McpHttpServerConfig {
+            server_id: "docs_http".to_owned(),
+            endpoint_url: fixture.endpoint_url(),
+            header_bindings: vec![],
+            connect_timeout_secs: 2,
+            request_timeout_secs: 2,
+            max_response_bytes: 64,
+        }],
+        Arc::new(LocalCredentialPool::empty()),
+    )?;
 
     let error = client
         .initialize(McpInitializeRequest {
@@ -97,7 +107,10 @@ async fn mcp_http_client_classifies_unauthorized_without_secret_values() -> Resu
         .await
         .expect_err("unauthorized response should fail");
     let message = error.to_string();
-    assert!(message.contains("mcp.operator.transport.unauthorized"), "{message}");
+    assert!(
+        message.contains("mcp.operator.transport.unauthorized"),
+        "{message}"
+    );
     assert!(!message.contains("sk-live-secret"));
     assert!(!message.contains("Bearer"));
     Ok(())
@@ -106,14 +119,17 @@ async fn mcp_http_client_classifies_unauthorized_without_secret_values() -> Resu
 #[tokio::test]
 async fn mcp_http_client_classifies_protocol_shape_invalid() -> Result<()> {
     let fixture = HttpMcpFixture::spawn(FixtureMode::ProtocolInvalid).await?;
-    let client = McpHttpClient::new(vec![McpHttpServerConfig {
-        server_id: "docs_http".to_owned(),
-        endpoint_url: fixture.endpoint_url(),
-        header_bindings: vec![],
-        connect_timeout_secs: 2,
-        request_timeout_secs: 2,
-        max_response_bytes: 64,
-    }], Arc::new(LocalCredentialPool::empty()))?;
+    let client = McpHttpClient::new(
+        vec![McpHttpServerConfig {
+            server_id: "docs_http".to_owned(),
+            endpoint_url: fixture.endpoint_url(),
+            header_bindings: vec![],
+            connect_timeout_secs: 2,
+            request_timeout_secs: 2,
+            max_response_bytes: 64,
+        }],
+        Arc::new(LocalCredentialPool::empty()),
+    )?;
 
     let error = client
         .initialize(McpInitializeRequest {
@@ -149,16 +165,32 @@ async fn mcp_http_client_blocks_unknown_server() -> Result<()> {
 async fn mcp_http_client_injects_raw_api_key_header() -> Result<()> {
     std::env::set_var("ZEN_AGENT_TEST_HTTP_API_KEY", "sk-live-secret");
     let fixture = HttpMcpFixture::spawn(FixtureMode::RequireRawApiKey).await?;
-    let client = McpHttpClient::new(vec![McpHttpServerConfig {
-        server_id: "docs_http".to_owned(), endpoint_url: fixture.endpoint_url(),
-        header_bindings: vec![McpHeaderBinding { name: "X-API-Key".to_owned(), credential_ref: "credential.mcp.docs".to_owned(), value_format: "raw".to_owned() }],
-        connect_timeout_secs: 2, request_timeout_secs: 2, max_response_bytes: 64,
-    }], Arc::new(LocalCredentialPool::new(vec![CredentialDefinition::env(
-        CredentialReference::new("credential.mcp.docs")?, CredentialScope::Mcp,
-        CredentialKind::ApiKey, "ZEN_AGENT_TEST_HTTP_API_KEY",
-    )])))?;
+    let client = McpHttpClient::new(
+        vec![McpHttpServerConfig {
+            server_id: "docs_http".to_owned(),
+            endpoint_url: fixture.endpoint_url(),
+            header_bindings: vec![McpHeaderBinding {
+                name: "X-API-Key".to_owned(),
+                credential_ref: "credential.mcp.docs".to_owned(),
+                value_format: "raw".to_owned(),
+            }],
+            connect_timeout_secs: 2,
+            request_timeout_secs: 2,
+            max_response_bytes: 65_536,
+        }],
+        Arc::new(LocalCredentialPool::new(vec![CredentialDefinition::env(
+            CredentialReference::new("credential.mcp.docs")?,
+            CredentialScope::Mcp,
+            CredentialKind::ApiKey,
+            "ZEN_AGENT_TEST_HTTP_API_KEY",
+        )])),
+    )?;
 
-    client.initialize(McpInitializeRequest { server_id: "docs_http".to_owned() }).await?;
+    client
+        .initialize(McpInitializeRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await?;
     std::env::remove_var("ZEN_AGENT_TEST_HTTP_API_KEY");
     Ok(())
 }
@@ -166,18 +198,38 @@ async fn mcp_http_client_injects_raw_api_key_header() -> Result<()> {
 #[tokio::test]
 async fn mcp_http_client_fails_before_connection_when_credential_is_missing() -> Result<()> {
     std::env::remove_var("ZEN_AGENT_TEST_HTTP_MISSING");
-    let client = McpHttpClient::new(vec![McpHttpServerConfig {
-        server_id: "docs_http".to_owned(), endpoint_url: "http://127.0.0.1:9/rpc".to_owned(),
-        header_bindings: vec![McpHeaderBinding { name: "Authorization".to_owned(), credential_ref: "credential.mcp.missing".to_owned(), value_format: "bearer".to_owned() }],
-        connect_timeout_secs: 1, request_timeout_secs: 1, max_response_bytes: 64,
-    }], Arc::new(LocalCredentialPool::new(vec![CredentialDefinition::env(
-        CredentialReference::new("credential.mcp.missing")?, CredentialScope::Mcp,
-        CredentialKind::ApiKey, "ZEN_AGENT_TEST_HTTP_MISSING",
-    )])))?;
+    let client = McpHttpClient::new(
+        vec![McpHttpServerConfig {
+            server_id: "docs_http".to_owned(),
+            endpoint_url: "http://127.0.0.1:9/rpc".to_owned(),
+            header_bindings: vec![McpHeaderBinding {
+                name: "Authorization".to_owned(),
+                credential_ref: "credential.mcp.missing".to_owned(),
+                value_format: "bearer".to_owned(),
+            }],
+            connect_timeout_secs: 1,
+            request_timeout_secs: 1,
+            max_response_bytes: 64,
+        }],
+        Arc::new(LocalCredentialPool::new(vec![CredentialDefinition::env(
+            CredentialReference::new("credential.mcp.missing")?,
+            CredentialScope::Mcp,
+            CredentialKind::ApiKey,
+            "ZEN_AGENT_TEST_HTTP_MISSING",
+        )])),
+    )?;
 
-    let error = client.initialize(McpInitializeRequest { server_id: "docs_http".to_owned() }).await.expect_err("missing credential must fail");
+    let error = client
+        .initialize(McpInitializeRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await
+        .expect_err("missing credential must fail");
     let message = error.to_string();
-    assert!(message.contains("mcp.operator.credential.missing"), "{message}");
+    assert!(
+        message.contains("mcp.operator.credential.missing"),
+        "{message}"
+    );
     assert!(!message.contains("sk-live-secret"), "{message}");
     assert!(!message.contains("Bearer sk-live-secret"), "{message}");
     Ok(())
@@ -224,7 +276,9 @@ impl HttpMcpFixture {
     }
 }
 
-async fn read_http_json_rpc_request(socket: &mut tokio::net::TcpStream) -> Result<(String, serde_json::Value)> {
+async fn read_http_json_rpc_request(
+    socket: &mut tokio::net::TcpStream,
+) -> Result<(String, serde_json::Value)> {
     let mut buffer = vec![0; 8192];
     let read = socket.read(&mut buffer).await?;
     let request = String::from_utf8_lossy(&buffer[..read]);
@@ -245,10 +299,18 @@ fn fixture_response(mode: FixtureMode, headers: String, request: serde_json::Val
             "OK",
             serde_json::json!({"jsonrpc":"2.0","id":1}).to_string(),
         ),
-        FixtureMode::RequireBearer if !headers.to_ascii_lowercase().contains("authorization: bearer ") => {
+        FixtureMode::RequireBearer
+            if !headers
+                .to_ascii_lowercase()
+                .contains("authorization: bearer ") =>
+        {
             http_response(401, "Unauthorized", "missing bearer header".to_owned())
         }
-        FixtureMode::RequireRawApiKey if !headers.to_ascii_lowercase().contains("x-api-key: sk-live-secret") => {
+        FixtureMode::RequireRawApiKey
+            if !headers
+                .to_ascii_lowercase()
+                .contains("x-api-key: sk-live-secret") =>
+        {
             http_response(401, "Unauthorized", "missing raw API key header".to_owned())
         }
         FixtureMode::RequireBearer | FixtureMode::RequireRawApiKey => {

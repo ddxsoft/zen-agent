@@ -35,6 +35,7 @@ pub struct McpOperatorConfigInput {
     pub allow_localhost: bool,
     pub startup_policy: String,
     pub allowed_tool_name_prefixes: Vec<String>,
+    pub allowed_tool_names: Vec<String>,
     pub allowed_resource_uri_prefixes: Vec<String>,
     pub read_only: bool,
     pub trust_state: Option<String>,
@@ -100,6 +101,7 @@ pub(crate) fn digest_mcp_config(config: &McpOperatorConfigInput) -> String {
         "env_keys": config.env_keys,
         "credential_ref": config.credential_ref,
         "header_ref_names": config.header_ref_names,
+        "credential_env_keys": config.credential_env_keys,
         "timeout_secs": config.timeout_secs,
         "connect_timeout_secs": config.connect_timeout_secs,
         "request_timeout_secs": config.request_timeout_secs,
@@ -107,6 +109,7 @@ pub(crate) fn digest_mcp_config(config: &McpOperatorConfigInput) -> String {
         "allow_localhost": config.allow_localhost,
         "startup_policy": config.startup_policy,
         "allowed_tool_name_prefixes": config.allowed_tool_name_prefixes,
+        "allowed_tool_names": config.allowed_tool_names,
         "allowed_resource_uri_prefixes": config.allowed_resource_uri_prefixes,
         "read_only": config.read_only,
         "trust_state": config.trust_state,
@@ -217,7 +220,11 @@ pub(crate) fn mcp_operator_next_action(
         return command;
     }
     if reason_code == McpOperatorReasonCode::CredentialMissing.as_str() {
-        let env_key = config.credential_env_keys.first().map(String::as_str).unwrap_or("the configured MCP credential environment variable");
+        let env_key = config
+            .credential_env_keys
+            .first()
+            .map(String::as_str)
+            .unwrap_or("the configured MCP credential environment variable");
         return format!("Set {env_key}, then run mcp check.");
     }
     "check".to_owned()
@@ -227,7 +234,9 @@ pub(crate) fn classify_mcp_operator_transport_error(
     error: &anyhow::Error,
 ) -> (McpOperatorReasonCode, String) {
     let message = error.to_string().to_ascii_lowercase();
-    if message.contains("mcp.operator.credential.missing") || message.contains("credential.disabled") {
+    if message.contains("mcp.operator.credential.missing")
+        || message.contains("credential.disabled")
+    {
         (
             McpOperatorReasonCode::CredentialMissing,
             "credential_missing".to_owned(),

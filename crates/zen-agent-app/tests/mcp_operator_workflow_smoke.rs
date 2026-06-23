@@ -5,12 +5,16 @@ use std::sync::{
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use zen_agent_app::{http_mcp_trust_policy_for_test, RuntimeTestBuilder};
+use zen_agent_adapters::{FakeMcpToolOutput, McpClientRouter, McpRoute, McpStdioClient};
+use zen_agent_app::{
+    http_mcp_trust_policy_for_test, stdio_mcp_trust_policy_for_test, McpOperatorConfigCatalogInput,
+    McpOperatorConfigInput, RuntimeTestBuilder,
+};
 use zen_agent_domain::{ManagedRuntimeKind, RuntimeResolutionState};
 use zen_agent_ports::{
-    McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
-    McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
-    McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
+    ExternalSourceTrustPolicyStorePort, McpClientPort, McpConnectionStatus, McpInitializeRequest,
+    McpInvokeToolRequest, McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest,
+    McpReadResourceRequest, McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
 };
 
 #[tokio::test]
@@ -76,6 +80,111 @@ async fn mcp_operator_lists_toggles_and_checks_server_without_eager_startup() ->
     );
     assert_eq!(inspected.runtime_state, "ready");
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn tavily_and_brave_pilot_flow_projects_checked_tools_and_invalidates_on_trust_change(
+) -> Result<()> {
+    let tavily_client: Arc<dyn McpClientPort> =
+        Arc::new(McpStdioClient::fake_for_test_with_runtime(
+            "tavily",
+            vec![pilot_tool("tavily-search")],
+            Vec::new(),
+            Vec::new(),
+            vec![pilot_output("tavily-search")],
+        ));
+    let brave_client: Arc<dyn McpClientPort> =
+        Arc::new(McpStdioClient::fake_for_test_with_runtime(
+            "brave_search",
+            vec![pilot_tool("brave_web_search")],
+            Vec::new(),
+            Vec::new(),
+            vec![pilot_output("brave_web_search")],
+        ));
+    let client: Arc<dyn McpClientPort> = Arc::new(McpClientRouter::new(vec![
+        McpRoute::new("tavily", "stdio", tavily_client),
+        McpRoute::new("brave_search", "stdio", brave_client),
+    ])?);
+
+    let (service, trust_store) = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-tavily-brave-pilot")?)
+        .build_mcp_operator_with_config_and_store(
+            client,
+            McpOperatorConfigCatalogInput {
+                configs: vec![
+                    pilot_config("tavily", "tavily-search"),
+                    pilot_config("brave_search", "brave_web_search"),
+                ],
+                errors: vec![],
+            },
+            vec![
+                stdio_mcp_trust_policy_for_test(
+                    "00000000-0000-0000-0000-000000000731",
+                    "mcp.tavily",
+                )?,
+                stdio_mcp_trust_policy_for_test(
+                    "00000000-0000-0000-0000-000000000732",
+                    "mcp.brave_search",
+                )?,
+            ],
+        )
+        .await?;
+
+    for server_id in ["tavily", "brave_search"] {
+        let evidence = service
+            .diagnostics()
+            .check_mcp_server_for_operator(server_id)
+            .await?;
+        assert_eq!(evidence.reason_code, "mcp.operator.check.succeeded");
+    }
+
+    let visible = service.list_visible_tools_for_model().await?;
+    assert!(visible
+        .iter()
+        .any(|tool| tool.name == "mcp.tavily.tavily-search"));
+    assert!(visible
+        .iter()
+        .any(|tool| tool.name == "mcp.brave_search.brave_web_search"));
+
+    let session = service.session().start_session().await?;
+    let reply = service
+        .session()
+        .submit_prompt(
+            session.session_id,
+            "tool:mcp.brave_search.brave_web_search {\"query\":\"zen agent\"}".to_owned(),
+        )
+        .await?;
+    let calls = service.task().list_task_tool_calls(reply.task_id).await?;
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    let output: serde_json::Value = serde_json::from_str(
+        calls[0]
+            .output_json
+            .as_deref()
+            .expect("bounded pilot output"),
+    )?;
+    assert!(output["truncated"].as_bool().expect("truncation flag"));
+    let bounded: serde_json::Value =
+        serde_json::from_str(output["output_json"].as_str().expect("bounded MCP output"))?;
+    assert!(
+        bounded["content_prefix"]
+            .as_str()
+            .expect("bounded content prefix")
+            .len()
+            <= 32
+    );
+
+    trust_store
+        .upsert_trust_policy(stdio_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000733",
+            "mcp.tavily",
+        )?)
+        .await?;
+    assert!(service
+        .list_visible_tools_for_model()
+        .await?
+        .iter()
+        .all(|tool| tool.name != "mcp.tavily.tavily-search"));
     Ok(())
 }
 
@@ -238,7 +347,10 @@ async fn mcp_operator_http_check_records_missing_credential_category() -> Result
 
     assert_eq!(evidence.runtime_state, "degraded");
     assert_eq!(evidence.reason_code, "mcp.operator.credential.missing");
-    assert_eq!(evidence.transport_error_category.as_deref(), Some("credential_missing"));
+    assert_eq!(
+        evidence.transport_error_category.as_deref(),
+        Some("credential_missing")
+    );
     let inspected = service
         .extensions()
         .inspect_mcp_server_for_operator("docs_http".to_owned())
@@ -276,12 +388,124 @@ async fn runtime_declared_stdio_setup_needed_records_runtime_evidence_without_st
     Ok(())
 }
 
+#[tokio::test]
+async fn catalog_snapshot_persists_after_successful_check() -> Result<()> {
+    let service = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-catalog-snapshot-check")?)
+        .build_mcp_operator()
+        .await?;
+
+    assert!(service
+        .extensions()
+        .current_mcp_catalog_snapshot_for_operator("docs".to_owned())
+        .await?
+        .is_none());
+
+    let evidence = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs")
+        .await?;
+    assert_eq!(evidence.reason_code, "mcp.operator.check.succeeded");
+
+    let snapshot = service
+        .extensions()
+        .current_mcp_catalog_snapshot_for_operator("docs".to_owned())
+        .await?
+        .expect("catalog snapshot");
+    assert_eq!(snapshot.server_id, "docs");
+    assert_eq!(snapshot.tool_count, 1);
+    assert_eq!(snapshot.tools[0].name, "search_docs");
+    assert_eq!(snapshot.tools[0].read_only, true);
+    assert_eq!(snapshot.resources.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn catalog_snapshot_rejects_unsafe_tools_and_keeps_prior_snapshot_on_failed_check(
+) -> Result<()> {
+    let mcp_client = CountingMcpClient::with_catalog(
+        "docs_http",
+        vec![
+            McpToolDescriptor {
+                name: "bad name".to_owned(),
+                description: "Bad".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: true,
+            },
+            McpToolDescriptor {
+                name: "write_docs".to_owned(),
+                description: "Write".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: false,
+            },
+            McpToolDescriptor {
+                name: "search_docs_0".to_owned(),
+                description: "Search".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: true,
+            },
+        ],
+        vec![McpResourceDescriptor {
+            uri: "https://mcp.example.test/resources/readme-0".to_owned(),
+            name: "Readme".to_owned(),
+            content_type: Some("text/markdown".to_owned()),
+        }],
+    );
+    let service = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-catalog-sanitize")?)
+        .build_http_mcp_operator(
+            mcp_client.clone(),
+            Some(http_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000725",
+                "mcp.docs_http",
+            )?),
+        )
+        .await?;
+
+    let first = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await?;
+    assert_eq!(first.reason_code, "mcp.operator.check.succeeded");
+    let snapshot = service
+        .extensions()
+        .current_mcp_catalog_snapshot_for_operator("docs_http".to_owned())
+        .await?
+        .expect("sanitized snapshot");
+    assert_eq!(snapshot.tool_count, 1);
+    assert_eq!(snapshot.degraded_tool_count, 2);
+    assert_eq!(snapshot.tools[0].name, "search_docs_0");
+
+    let failing = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-catalog-failed-check")?)
+        .build_http_mcp_operator(
+            CountingMcpClient::initialize_error("docs_http", "MCP HTTP unauthorized"),
+            Some(http_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000726",
+                "mcp.docs_http",
+            )?),
+        )
+        .await?;
+    let _ = failing
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await?;
+
+    let unchanged = service
+        .extensions()
+        .current_mcp_catalog_snapshot_for_operator("docs_http".to_owned())
+        .await?
+        .expect("prior snapshot remains");
+    assert_eq!(unchanged.tools[0].name, snapshot.tools[0].name);
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 struct CountingMcpClient {
     server_id: String,
     initialize_count: Arc<AtomicUsize>,
-    tool_count: usize,
-    resource_count: usize,
+    tools: Vec<McpToolDescriptor>,
+    resources: Vec<McpResourceDescriptor>,
     initialize_error: Option<String>,
 }
 
@@ -295,11 +519,36 @@ impl CountingMcpClient {
         tool_count: usize,
         resource_count: usize,
     ) -> Arc<Self> {
+        Self::with_catalog(
+            server_id,
+            (0..tool_count)
+                .map(|index| McpToolDescriptor {
+                    name: format!("search_docs_{index}"),
+                    description: "Search docs".to_owned(),
+                    input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                    read_only: true,
+                })
+                .collect(),
+            (0..resource_count)
+                .map(|index| McpResourceDescriptor {
+                    uri: format!("https://mcp.example.test/resources/readme-{index}"),
+                    name: "Readme".to_owned(),
+                    content_type: Some("text/markdown".to_owned()),
+                })
+                .collect(),
+        )
+    }
+
+    fn with_catalog(
+        server_id: impl Into<String>,
+        tools: Vec<McpToolDescriptor>,
+        resources: Vec<McpResourceDescriptor>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             server_id: server_id.into(),
             initialize_count: Arc::new(AtomicUsize::new(0)),
-            tool_count,
-            resource_count,
+            tools,
+            resources,
             initialize_error: None,
         })
     }
@@ -308,8 +557,8 @@ impl CountingMcpClient {
         Arc::new(Self {
             server_id: server_id.into(),
             initialize_count: Arc::new(AtomicUsize::new(0)),
-            tool_count: 0,
-            resource_count: 0,
+            tools: Vec::new(),
+            resources: Vec::new(),
             initialize_error: Some(message.into()),
         })
     }
@@ -340,14 +589,7 @@ impl McpClientPort for CountingMcpClient {
         if request.server_id != self.server_id {
             return Err(anyhow!("unknown MCP server: {}", request.server_id));
         }
-        Ok((0..self.tool_count)
-            .map(|index| McpToolDescriptor {
-                name: format!("search_docs_{index}"),
-                description: "Search docs".to_owned(),
-                input_schema_json: "{}".to_owned(),
-                read_only: true,
-            })
-            .collect())
+        Ok(self.tools.clone())
     }
 
     async fn list_resources(
@@ -357,13 +599,7 @@ impl McpClientPort for CountingMcpClient {
         if request.server_id != self.server_id {
             return Err(anyhow!("unknown MCP server: {}", request.server_id));
         }
-        Ok((0..self.resource_count)
-            .map(|index| McpResourceDescriptor {
-                uri: format!("https://mcp.example.test/resources/readme-{index}"),
-                name: "Readme".to_owned(),
-                content_type: Some("text/markdown".to_owned()),
-            })
-            .collect())
+        Ok(self.resources.clone())
     }
 
     async fn read_resource(
@@ -406,4 +642,59 @@ impl McpClientPort for CountingMcpClient {
 
 fn unique_workspace(prefix: &str) -> Result<std::path::PathBuf> {
     Ok(std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4())))
+}
+
+fn pilot_config(server_id: &str, tool_name: &str) -> McpOperatorConfigInput {
+    McpOperatorConfigInput {
+        server_id: server_id.to_owned(),
+        display_name: server_id.to_owned(),
+        enabled: true,
+        transport: "stdio".to_owned(),
+        command: Some("fixture-mcp".to_owned()),
+        runtime_kind: None,
+        script_entrypoint: None,
+        runtime_resolution: None,
+        endpoint_url: None,
+        args: vec![],
+        working_dir: None,
+        env_keys: vec![],
+        credential_ref: Some(format!("credential.mcp.{server_id}")),
+        header_ref_names: vec![],
+        credential_env_keys: vec![format!("{}_API_KEY", server_id.to_ascii_uppercase())],
+        timeout_secs: 5,
+        connect_timeout_secs: 2,
+        request_timeout_secs: 2,
+        max_response_bytes: 32,
+        allow_localhost: false,
+        startup_policy: "manual".to_owned(),
+        allowed_tool_name_prefixes: vec![server_id.to_owned()],
+        allowed_tool_names: vec![tool_name.to_owned()],
+        allowed_resource_uri_prefixes: vec![],
+        read_only: true,
+        trust_state: None,
+    }
+}
+
+fn pilot_tool(name: &str) -> McpToolDescriptor {
+    McpToolDescriptor {
+        name: name.to_owned(),
+        description: "Offline pilot web search".to_owned(),
+        input_schema_json: serde_json::json!({
+            "type": "object",
+            "required": ["query"],
+            "properties": { "query": { "type": "string" } }
+        })
+        .to_string(),
+        read_only: true,
+    }
+}
+
+fn pilot_output(raw_tool_name: &str) -> FakeMcpToolOutput {
+    FakeMcpToolOutput {
+        raw_tool_name: raw_tool_name.to_owned(),
+        output_json: serde_json::json!({
+            "result": "offline pilot result ".repeat(5_000)
+        })
+        .to_string(),
+    }
 }

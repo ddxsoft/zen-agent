@@ -728,6 +728,79 @@ async fn runtime_setup_needed_mcp_catalog_tool_is_not_model_visible() -> Result<
 }
 
 #[tokio::test]
+async fn mcp_snapshot_projects_exact_allowlisted_current_tools() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(std::env::temp_dir().join(format!(
+            "zen-agent-mcp-snapshot-registry-{}",
+            uuid::Uuid::new_v4()
+        )))
+        .build_mcp_operator()
+        .await?;
+
+    assert!(service
+        .list_visible_tools_for_model()
+        .await?
+        .iter()
+        .all(|tool| !tool.name.starts_with("mcp.docs.")));
+
+    service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs")
+        .await?;
+
+    let visible = service.list_visible_tools_for_model().await?;
+    let tool = visible
+        .iter()
+        .find(|tool| tool.name == "mcp.docs.search_docs")
+        .expect("snapshot projected mcp tool");
+    assert_eq!(tool.backend, ToolBackend::Mcp);
+    assert_eq!(tool.permission_level, ToolPermissionLevel::Read);
+
+    let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
+    assert!(diagnostics
+        .tools
+        .iter()
+        .any(|tool| { tool.name == "mcp.docs.search_docs" && tool.model_visible }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn current_mcp_snapshot_tool_executes_through_the_runtime_mcp_client() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(std::env::temp_dir().join(format!(
+            "zen-agent-mcp-snapshot-execute-{}",
+            uuid::Uuid::new_v4()
+        )))
+        .build_mcp_operator()
+        .await?;
+
+    service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs")
+        .await?;
+    let session = service.session().start_session().await?;
+
+    let reply = service
+        .session()
+        .submit_prompt(
+            session.session_id,
+            "tool:mcp.docs.search_docs {\"query\":\"runtime snapshot\"}".to_owned(),
+        )
+        .await?;
+    let calls = service.task().list_task_tool_calls(reply.task_id).await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].tool_name, "mcp.docs.search_docs");
+    assert!(calls[0]
+        .output_json
+        .as_deref()
+        .expect("MCP tool output")
+        .contains("MCP fake output"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_mcp_diagnostics_reports_conflicted_tools_without_model_visibility() -> Result<()> {
     let docs = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
         server_id: "shared".to_owned(),

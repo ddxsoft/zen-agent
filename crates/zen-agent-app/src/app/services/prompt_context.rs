@@ -564,8 +564,8 @@ mod tests {
         MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
         MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
         MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState,
-        MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryRecallAdapterPath,
-        MemoryImportanceRecord, MemoryImportanceReviewState, MemoryRecallDiagnostics,
+        MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryImportanceRecord,
+        MemoryImportanceReviewState, MemoryRecallAdapterPath, MemoryRecallDiagnostics,
         MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult, MemoryRecallScoreBreakdown,
         MemoryRecord, ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope,
         ProfileFactState, SessionId, SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId,
@@ -1071,10 +1071,7 @@ mod tests {
             Ok(Vec::new())
         }
 
-        async fn count_committed_memory_importance_tags(
-            &self,
-            _workspace_id: &str,
-        ) -> Result<u32> {
+        async fn count_committed_memory_importance_tags(&self, _workspace_id: &str) -> Result<u32> {
             Ok(0)
         }
 

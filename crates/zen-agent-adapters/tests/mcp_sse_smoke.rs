@@ -16,7 +16,7 @@ async fn mcp_sse_client_initializes_from_event_stream_and_lists_catalog() -> Res
         header_ref_names: vec!["Authorization".to_owned()],
         connect_timeout_secs: 2,
         request_timeout_secs: 2,
-        max_response_bytes: 64,
+        max_response_bytes: 65_536,
     }])?;
 
     let status = client
@@ -45,7 +45,7 @@ async fn mcp_sse_client_classifies_malformed_event_stream() -> Result<()> {
         header_ref_names: vec![],
         connect_timeout_secs: 2,
         request_timeout_secs: 2,
-        max_response_bytes: 64,
+        max_response_bytes: 65_536,
     }])?;
 
     let error = client
@@ -68,7 +68,7 @@ async fn mcp_sse_client_close_resets_status() -> Result<()> {
         header_ref_names: vec![],
         connect_timeout_secs: 2,
         request_timeout_secs: 2,
-        max_response_bytes: 64,
+        max_response_bytes: 65_536,
     }])?;
 
     client

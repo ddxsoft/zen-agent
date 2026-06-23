@@ -1,7 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, McpServerOperatorSnapshot,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, McpCatalogSnapshot,
+    McpServerOperatorSnapshot,
 };
 
 use crate::{
@@ -35,6 +36,10 @@ pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
         server_id: String,
         disabled_reason: Option<String>,
     ) -> Result<McpServerOperatorSnapshot>;
+    async fn current_mcp_catalog_snapshot_for_operator(
+        &self,
+        server_id: String,
+    ) -> Result<Option<McpCatalogSnapshot>>;
     async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot>;
     async fn refresh_remote_registry(
         &self,
@@ -171,6 +176,15 @@ impl<'a> ExtensionsAppService<'a> {
     ) -> Result<McpServerOperatorSnapshot> {
         self.runtime
             .disable_mcp_server_for_operator(server_id, disabled_reason)
+            .await
+    }
+
+    pub async fn current_mcp_catalog_snapshot_for_operator(
+        &self,
+        server_id: String,
+    ) -> Result<Option<McpCatalogSnapshot>> {
+        self.runtime
+            .current_mcp_catalog_snapshot_for_operator(server_id)
             .await
     }
 

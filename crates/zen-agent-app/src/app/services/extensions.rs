@@ -15,7 +15,7 @@ use zen_agent_domain::{
     DependencyPreparationSnapshot, DependencyReadinessState, ExecutableSourceLifecycleAction,
     ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleReasonCode,
     ExecutableSourceLifecycleSnapshot, ExternalSourceId, ExternalSourceKind, InstallReviewDecision,
-    LocalExecutableSourceSnapshot, ManagedRuntimeKind, McpConnectionState,
+    LocalExecutableSourceSnapshot, ManagedRuntimeKind, McpCatalogSnapshot, McpConnectionState,
     McpOperatorReasonCode, McpOperatorServerRuntimeState, McpReadinessReasonCode,
     McpServerCheckEvidence, McpServerEnabledOverride, McpServerOperatorSnapshot,
     RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence, RuntimeBootstrapEvidence,
@@ -37,7 +37,9 @@ use zen_agent_ports::{
 };
 
 use crate::{
-    app::contracts::{ReadinessExtensionReader, ToolDiagnosticsEvidenceReader},
+    app::contracts::{
+        McpCatalogRegistryReader, ReadinessExtensionReader, ToolDiagnosticsEvidenceReader,
+    },
     build_bootstrap_workspace,
     extensions::{
         lifecycle::{
@@ -71,11 +73,17 @@ use crate::{
         build_external_source_trust_readiness_input, build_trust_readiness_source,
         ExternalSourceTrustRequirement,
     },
+    mcp::catalog_projection::{
+        project_snapshot_tools_for_config, resolve_snapshot_projection_conflicts,
+        McpSnapshotRegistryProjection,
+    },
+    mcp::catalog_snapshot::{catalog_snapshot_query_for_config, sanitize_mcp_catalog_for_snapshot},
     mcp::operator::{
         classify_mcp_operator_transport_error, digest_mcp_config, endpoint_summary, error_message,
-        is_remote_mcp_transport, mcp_credential_refs, network_egress_posture,
-        mcp_operator_next_action, remote_trust_block_reason, runtime_state_for_network, snapshot_for_invalid_mcp_config,
-        tls_policy, McpOperatorConfigCatalogInput, McpOperatorConfigInput,
+        is_remote_mcp_transport, mcp_credential_refs, mcp_operator_next_action,
+        network_egress_posture, remote_trust_block_reason, runtime_state_for_network,
+        snapshot_for_invalid_mcp_config, tls_policy, McpOperatorConfigCatalogInput,
+        McpOperatorConfigInput,
     },
     mcp::{
         diagnostics::McpRuntimeDiagnosticsInput, resource_read::ReadMcpResourceRequest,
@@ -442,6 +450,10 @@ impl ExtensionService {
             transport_error_category,
             tool_count,
             resource_count,
+            degraded_tool_count,
+            degraded_resource_count,
+            catalog_tools,
+            catalog_resources,
         ) = match init_result {
             Ok(status) => {
                 let tools = mcp_client
@@ -455,15 +467,22 @@ impl ExtensionService {
                     })
                     .await;
                 match (tools, resources) {
-                    (Ok(tools), Ok(resources)) => (
-                        McpOperatorServerRuntimeState::Ready,
-                        McpOperatorReasonCode::CheckSucceeded.as_str().to_owned(),
-                        status.message,
-                        "initialized".to_owned(),
-                        None,
-                        tools.len() as u32,
-                        resources.len() as u32,
-                    ),
+                    (Ok(tools), Ok(resources)) => {
+                        let sanitized = sanitize_mcp_catalog_for_snapshot(tools, resources);
+                        (
+                            McpOperatorServerRuntimeState::Ready,
+                            McpOperatorReasonCode::CheckSucceeded.as_str().to_owned(),
+                            status.message,
+                            "initialized".to_owned(),
+                            None,
+                            sanitized.tools.len() as u32,
+                            sanitized.resources.len() as u32,
+                            sanitized.degraded_tool_count,
+                            sanitized.degraded_resource_count,
+                            Some(sanitized.tools),
+                            Some(sanitized.resources),
+                        )
+                    }
                     (tools, resources) => (
                         McpOperatorServerRuntimeState::Degraded,
                         McpOperatorReasonCode::CatalogDegraded.as_str().to_owned(),
@@ -476,6 +495,10 @@ impl ExtensionService {
                         None,
                         0,
                         0,
+                        0,
+                        0,
+                        None,
+                        None,
                     ),
                 }
             }
@@ -490,6 +513,10 @@ impl ExtensionService {
                     Some(transport_error_category),
                     0,
                     0,
+                    0,
+                    0,
+                    None,
+                    None,
                 )
             }
         };
@@ -498,21 +525,148 @@ impl ExtensionService {
             .build_mcp_check_evidence(
                 config,
                 runtime_state,
-                reason_code,
+                reason_code.clone(),
                 message,
                 startup_result,
                 timeout_ms,
                 transport_error_category,
                 tool_count,
                 resource_count,
-                0,
-                0,
+                degraded_resource_count,
+                degraded_tool_count,
             )
             .await?;
         store
             .record_mcp_server_check_evidence(evidence.clone())
             .await?;
+
+        if runtime_state == McpOperatorServerRuntimeState::Ready
+            && reason_code == McpOperatorReasonCode::CheckSucceeded.as_str()
+        {
+            if let (Some(tools), Some(resources)) = (catalog_tools, catalog_resources) {
+                let trust_policy = self.mcp_trust_policy_for_config(config).await?;
+                let snapshot = McpCatalogSnapshot {
+                    workspace_id: workspace_id.0.clone(),
+                    server_id: config.server_id.clone(),
+                    config_digest: digest_mcp_config(config),
+                    policy_revision: catalog_snapshot_query_for_config(
+                        config,
+                        &workspace_id.0,
+                        trust_policy.as_ref(),
+                    )
+                    .policy_revision,
+                    tools,
+                    resources,
+                    tool_count,
+                    resource_count,
+                    degraded_tool_count,
+                    degraded_resource_count,
+                    captured_at: evidence.checked_at.clone(),
+                };
+                store.replace_catalog_snapshot(snapshot).await?;
+            }
+        }
+
         Ok(evidence)
+    }
+
+    pub(crate) async fn current_mcp_catalog_snapshot_for_operator(
+        &self,
+        server_id: &str,
+    ) -> Result<Option<McpCatalogSnapshot>> {
+        let config = self
+            .mcp_operator_config(server_id)
+            .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))?;
+        let store = self.mcp_operator_store()?;
+        let workspace_id = build_bootstrap_workspace();
+        let trust_policy = self.mcp_trust_policy_for_config(config).await?;
+        let query =
+            catalog_snapshot_query_for_config(config, &workspace_id.0, trust_policy.as_ref());
+        store.current_catalog_snapshot(query).await
+    }
+
+    pub(crate) async fn project_current_mcp_registry_tools(
+        &self,
+    ) -> Result<McpSnapshotRegistryProjection> {
+        let Some(store) = self.deps.mcp_operator_store.as_ref() else {
+            return Ok(McpSnapshotRegistryProjection {
+                tools: Vec::new(),
+                conflicts: Vec::new(),
+            });
+        };
+        let workspace_id = build_bootstrap_workspace();
+        let mut tools = Vec::new();
+        let mut owners_by_tool = BTreeMap::<String, Vec<String>>::new();
+
+        for config in &self.deps.mcp_operator_config_catalog.configs {
+            if !self
+                .mcp_server_effective_enabled(&workspace_id, config)
+                .await?
+            {
+                continue;
+            }
+            if self.mcp_check_trust_block_reason(config).await?.is_some() {
+                continue;
+            }
+            if config.transport == "stdio" && config.runtime_kind.is_some() {
+                let ready = config
+                    .runtime_resolution
+                    .as_ref()
+                    .is_some_and(|evidence| evidence.state == RuntimeResolutionState::Ready);
+                if !ready {
+                    continue;
+                }
+            }
+            let trust_policy = self.mcp_trust_policy_for_config(config).await?;
+            let query =
+                catalog_snapshot_query_for_config(config, &workspace_id.0, trust_policy.as_ref());
+            let Some(snapshot) = store.current_catalog_snapshot(query).await? else {
+                continue;
+            };
+            let trust_state = trust_policy
+                .as_ref()
+                .map(|policy| policy.readiness_state.as_str())
+                .or(config.trust_state.as_deref());
+            let server_tools =
+                project_snapshot_tools_for_config(config, &snapshot.tools, trust_state)?;
+            for tool in server_tools {
+                owners_by_tool
+                    .entry(tool.name.clone())
+                    .or_default()
+                    .push(config.server_id.clone());
+                tools.push(tool);
+            }
+        }
+
+        Ok(resolve_snapshot_projection_conflicts(tools, owners_by_tool))
+    }
+
+    async fn mcp_server_effective_enabled(
+        &self,
+        workspace_id: &WorkspaceId,
+        config: &McpOperatorConfigInput,
+    ) -> Result<bool> {
+        let store = self.mcp_operator_store()?;
+        let override_record = store
+            .get_mcp_server_enabled_override(workspace_id, &config.server_id)
+            .await?;
+        Ok(override_record
+            .as_ref()
+            .map(|record| record.enabled)
+            .unwrap_or(config.enabled))
+    }
+
+    async fn mcp_trust_policy_for_config(
+        &self,
+        config: &McpOperatorConfigInput,
+    ) -> Result<Option<zen_agent_domain::ExternalSourceTrustPolicy>> {
+        let Some(store) = self.deps.external_source_trust_policy.as_deref() else {
+            return Ok(None);
+        };
+        let source_id = ExternalSourceId::new(format!("mcp.{}", config.server_id))?;
+        store
+            .get_trust_policy_for_source(ExternalSourceKind::Mcp, &source_id)
+            .await
     }
 
     fn mcp_operator_config(&self, server_id: &str) -> Option<&McpOperatorConfigInput> {
@@ -1986,6 +2140,18 @@ impl ToolDiagnosticsEvidenceReader for ExtensionService {
         Vec<ExecutableSourceLifecycleEvidence>,
     )> {
         ExtensionService::inspect_tool_diagnostics_evidence(self, mcp_evidence).await
+    }
+}
+
+#[async_trait]
+impl McpCatalogRegistryReader for ExtensionService {
+    fn mcp_catalog_projection_enabled(&self) -> bool {
+        self.deps.mcp_operator_store.is_some()
+            && !self.deps.mcp_operator_config_catalog.configs.is_empty()
+    }
+
+    async fn project_current_mcp_registry_tools(&self) -> Result<McpSnapshotRegistryProjection> {
+        ExtensionService::project_current_mcp_registry_tools(self).await
     }
 }
 

@@ -35,6 +35,27 @@ pub fn http_mcp_trust_policy_for_test(
     )
 }
 
+pub fn stdio_mcp_trust_policy_for_test(
+    policy_id: &str,
+    source_id: &str,
+) -> Result<ExternalSourceTrustPolicy> {
+    ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test(policy_id)?,
+        ExternalSourceKind::Mcp,
+        ExternalSourceId::new(source_id)?,
+        vec![CredentialScope::Mcp],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Stdio],
+        false,
+        true,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        None,
+        Some("redact.mcp".to_owned()),
+        ExternalSourceTrustReadinessState::Trusted,
+    )
+}
+
 pub async fn build_http_mcp_operator_service_for_test(
     workspace_root: PathBuf,
     mcp_client: Arc<dyn McpClientPort>,
@@ -76,6 +97,7 @@ pub async fn build_http_mcp_operator_service_for_test(
                 allow_localhost: false,
                 startup_policy: "manual".to_owned(),
                 allowed_tool_name_prefixes: vec!["mcp.docs_http.".to_owned()],
+                allowed_tool_names: vec!["search_docs_0".to_owned(), "search_docs_1".to_owned()],
                 allowed_resource_uri_prefixes: vec![
                     "https://mcp.example.test/resources/".to_owned()
                 ],
@@ -137,6 +159,7 @@ pub async fn build_runtime_mcp_operator_service_for_test(
                 allow_localhost: false,
                 startup_policy: "manual".to_owned(),
                 allowed_tool_name_prefixes: vec!["mcp.runtime_docs.".to_owned()],
+                allowed_tool_names: vec!["search_docs_0".to_owned()],
                 allowed_resource_uri_prefixes: vec!["mcp://runtime_docs/".to_owned()],
                 read_only: true,
                 trust_state: None,

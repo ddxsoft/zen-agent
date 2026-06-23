@@ -2810,6 +2810,79 @@ fn v0_8_5_boundary_audit_keeps_memory_quality_loop_advisory_and_metadata_only() 
     assert!(!source.contains("production llm-assisted archivist ready"));
 }
 
+#[test]
+fn v0_9_0_release_closure_links_mcp_runtime_limits_and_operator_docs() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.0/2026-06-22-zen-agent-v0.9.0-mcp-runtime-closure-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.0/2026-06-22-zen-agent-v0.9.0-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.0/2026-06-23-zen-agent-v0.9.0-release-closure.md",
+    );
+    let operator = read_workspace_file("docs/operations/2026-06-23-zen-agent-mcp-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-23-zen-agent-v0.9.0-known-limitations.md");
+    let m4_evidence = read_workspace_file(
+        "docs/plans/v0.9.0/2026-06-23-zen-agent-v0.9.0-m4-implementation-evidence.md",
+    );
+
+    for milestone in ["V0.9.0-M1", "V0.9.0-M2", "V0.9.0-M3", "V0.9.0-M4"] {
+        assert!(closure.contains(milestone));
+    }
+    assert!(closure.contains("mcp_catalog_snapshots"));
+    assert!(closure.contains("allowed_tool_names"));
+    assert!(closure.contains("readOnlyHint"));
+
+    assert!(operator.contains("[[credentials]]"));
+    assert!(operator.contains("[[header_bindings]]"));
+    assert!(operator.contains("external-source-trust upsert"));
+    assert!(operator.contains("allowed_tool_names"));
+    assert!(operator.contains("tavily-search"));
+    assert!(operator.contains("brave_web_search"));
+    assert!(operator.contains("readOnlyHint"));
+    assert!(operator.contains("ZEN_AGENT_LIVE_MCP"));
+    assert!(operator.contains("mcp_catalog_snapshots"));
+
+    assert!(limitations.contains("no OAuth"));
+    assert!(limitations.contains("no write"));
+    assert!(limitations.contains("no full SSE"));
+    assert!(limitations.contains("no remote marketplace"));
+    assert!(limitations.contains("allowed_tool_name_prefixes"));
+    assert!(limitations.contains("readOnlyHint"));
+
+    assert!(design.contains("allowed_tool_names"));
+    assert!(milestones.contains("M4"));
+    assert!(m4_evidence.contains("M4"));
+}
+
+#[test]
+fn v0_9_0_boundary_audit_keeps_mcp_read_only_and_deferred_capabilities() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.0/2026-06-23-zen-agent-v0.9.0-release-closure.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-23-zen-agent-v0.9.0-known-limitations.md");
+    let operator = read_workspace_file("docs/operations/2026-06-23-zen-agent-mcp-operator-guide.md");
+    let source = format!(
+        "{}\n{}\n{}\n",
+        closure.to_ascii_lowercase(),
+        limitations.to_ascii_lowercase(),
+        operator.to_ascii_lowercase()
+    );
+
+    assert!(source.contains("oauth") || source.contains("no oauth"));
+    assert!(source.contains("write"));
+    assert!(source.contains("sse"));
+    assert!(source.contains("marketplace") || source.contains("auto-discovery"));
+    assert!(source.contains("thin client") || source.contains("thin surfaces"));
+    assert!(source.contains("readonlyhint") || source.contains("read only hint"));
+    assert!(!source.contains("oauth ready"));
+    assert!(!source.contains("marketplace ready"));
+    assert!(!source.contains("write tool ready"));
+}
+
 #[tokio::test]
 async fn v0_8_5_release_validation_covers_memory_quality_loop_operator_surfaces() -> Result<()> {
     let temp = tempfile::tempdir()?;

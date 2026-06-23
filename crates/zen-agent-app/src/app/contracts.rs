@@ -776,6 +776,15 @@ pub(crate) trait ToolDiagnosticsEvidenceReader: Send + Sync {
 }
 
 #[async_trait]
+pub(crate) trait McpCatalogRegistryReader: Send + Sync {
+    fn mcp_catalog_projection_enabled(&self) -> bool;
+
+    async fn project_current_mcp_registry_tools(
+        &self,
+    ) -> Result<crate::mcp::catalog_projection::McpSnapshotRegistryProjection>;
+}
+
+#[async_trait]
 pub(crate) trait ChannelSessionResolver: Send + Sync {
     async fn create_channel_session(&self) -> Result<SessionRecord>;
 

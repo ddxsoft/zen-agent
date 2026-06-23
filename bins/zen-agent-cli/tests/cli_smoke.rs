@@ -343,8 +343,8 @@ fn cli_formats_trust_policy_list_without_secret_values() {
 #[test]
 fn cli_formats_mcp_operator_list_and_inspect() {
     let server = zen_agent_cli::client::McpServerOperatorSnapshot {
-        server_id: "docs".to_owned(),
-        display_name: "Docs".to_owned(),
+        server_id: "tavily".to_owned(),
+        display_name: "Tavily".to_owned(),
         enabled: true,
         transport: "http".to_owned(),
         endpoint_summary: "https://mcp.example.test".to_owned(),
@@ -352,22 +352,22 @@ fn cli_formats_mcp_operator_list_and_inspect() {
         tls_policy: "required".to_owned(),
         runtime_state: "ready".to_owned(),
         reason_code: "mcp.operator.check.succeeded".to_owned(),
-        config_digest: "sha256:docs".to_owned(),
+        config_digest: "sha256:tavily".to_owned(),
         startup_policy: "manual".to_owned(),
         read_only: true,
-        credential_refs: vec!["DOCS_TOKEN".to_owned()],
+        credential_refs: vec!["TAVILY_API_KEY".to_owned()],
         trust_state: "trusted".to_owned(),
-        allowed_tool_name_prefixes: vec!["mcp.docs.".to_owned()],
-        allowed_resource_uri_prefixes: vec!["mcp://docs/".to_owned()],
+        allowed_tool_name_prefixes: vec!["mcp.tavily.".to_owned()],
+        allowed_resource_uri_prefixes: vec!["mcp://tavily/".to_owned()],
         latest_check: Some(zen_agent_cli::client::McpServerCheckEvidenceSnapshot {
             evidence_id: "evidence-1".to_owned(),
             workspace_id: "default".to_owned(),
-            server_id: "docs".to_owned(),
-            config_digest: "sha256:docs".to_owned(),
+            server_id: "tavily".to_owned(),
+            config_digest: "sha256:tavily".to_owned(),
             runtime_state: "ready".to_owned(),
             reason_code: "mcp.operator.check.succeeded".to_owned(),
             message: "server check succeeded".to_owned(),
-            credential_refs: vec!["DOCS_TOKEN".to_owned()],
+            credential_refs: vec!["TAVILY_API_KEY".to_owned()],
             trust_state: "trusted".to_owned(),
             startup_result: "started".to_owned(),
             timeout_ms: 1000,
@@ -403,18 +403,19 @@ fn cli_formats_mcp_operator_list_and_inspect() {
     let inspected = zen_agent_cli::format_mcp_server_inspect(&server);
 
     assert!(listed.contains("server  transport  enabled  state  reason  latest_check"));
-    assert!(listed.contains("docs  http  true  ready"));
+    assert!(listed.contains("tavily  http  true  ready"));
     assert!(listed.contains("mcp.operator.check.succeeded"));
     assert!(inspected.contains("MCP Server:"));
-    assert!(inspected.contains("id: docs"));
+    assert!(inspected.contains("id: tavily"));
     assert!(inspected.contains("transport: http"));
     assert!(inspected.contains("endpoint: https://mcp.example.test"));
     assert!(inspected.contains("network: allowed"));
     assert!(inspected.contains("tls: required"));
-    assert!(inspected.contains("credential refs: DOCS_TOKEN"));
+    assert!(inspected.contains("credential refs: TAVILY_API_KEY"));
     assert!(inspected.contains("latest check: tools=1 resources=2 startup=started"));
     assert!(inspected.contains("runtime: none"));
     assert!(!inspected.contains("sk-live-secret"));
+    assert!(!listed.contains("sk-live-secret"));
 }
 
 #[test]

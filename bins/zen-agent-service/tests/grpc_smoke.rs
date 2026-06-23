@@ -280,6 +280,7 @@ async fn grpc_mcp_operator_lists_inspects_and_checks_disabled_server() -> Result
     assert_eq!(docs.display_name, "Docs");
     assert!(!docs.enabled);
     assert_eq!(docs.credential_refs, vec!["DOCS_TOKEN"]);
+    assert!(!format!("{docs:?}").contains("sk-live-secret"));
 
     let inspected = client
         .inspect_mcp_server(InspectMcpServerRequest {
@@ -303,6 +304,7 @@ async fn grpc_mcp_operator_lists_inspects_and_checks_disabled_server() -> Result
     assert_eq!(checked.runtime_state, "disabled");
     assert_eq!(checked.reason_code, "mcp.operator.config.disabled");
     assert_eq!(checked.redaction_marker, "credential_refs_only");
+    assert!(!format!("{checked:?}").contains("sk-live-secret"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

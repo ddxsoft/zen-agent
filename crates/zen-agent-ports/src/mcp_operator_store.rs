@@ -1,6 +1,9 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{McpServerCheckEvidence, McpServerEnabledOverride, WorkspaceId};
+use zen_agent_domain::{
+    McpCatalogSnapshot, McpCatalogSnapshotQuery, McpServerCheckEvidence,
+    McpServerEnabledOverride, WorkspaceId,
+};
 
 #[async_trait]
 pub trait McpOperatorStorePort: Send + Sync {
@@ -25,4 +28,11 @@ pub trait McpOperatorStorePort: Send + Sync {
         workspace_id: &WorkspaceId,
         server_id: &str,
     ) -> Result<Option<McpServerCheckEvidence>>;
+
+    async fn replace_catalog_snapshot(&self, snapshot: McpCatalogSnapshot) -> Result<()>;
+
+    async fn current_catalog_snapshot(
+        &self,
+        query: McpCatalogSnapshotQuery,
+    ) -> Result<Option<McpCatalogSnapshot>>;
 }

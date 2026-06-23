@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -10,7 +10,7 @@ use zen_agent_domain::{
     PersonalBudgetLimit, PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
     SandboxProfileSelectedPayload, TaskId, ToolCallCompletedPayload, ToolCallId,
     ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
-    ToolRuntimeContractKind, ToolRuntimeOutcome,
+    ToolRuntimeContractKind, ToolRuntimeOutcome, ToolSource, ToolSpec,
 };
 use zen_agent_ports::{
     BudgetLedgerPort, BudgetUsageQuery, PolicyEvaluatorPort, SandboxProfileCatalogPort,
@@ -22,9 +22,9 @@ use zen_agent_ports::{
 use crate::{
     app::{
         contracts::{
-            ApprovalCommands, MemoryRecallToolRuntime, ReadinessToolReader, RuntimeEventJournal,
-            RuntimeSideEffects, SessionToolEcosystemDiagnosticsInput,
-            ToolDiagnosticsEvidenceReader, ToolRuntime,
+            ApprovalCommands, McpCatalogRegistryReader, MemoryRecallToolRuntime,
+            ReadinessToolReader, RuntimeEventJournal, RuntimeSideEffects,
+            SessionToolEcosystemDiagnosticsInput, ToolDiagnosticsEvidenceReader, ToolRuntime,
         },
         core_types::{
             ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
@@ -87,6 +87,7 @@ pub(crate) struct ToolServiceDeps {
     pub journal: Arc<dyn RuntimeEventJournal>,
     pub approvals: Arc<dyn ApprovalCommands>,
     pub diagnostics_evidence: Arc<dyn ToolDiagnosticsEvidenceReader>,
+    pub mcp_catalog_registry: Option<Arc<dyn McpCatalogRegistryReader>>,
     pub side_effects: Option<Arc<dyn RuntimeSideEffects>>,
 }
 
@@ -121,16 +122,55 @@ impl ToolService {
             &self.deps.journal,
             &self.deps.approvals,
             &self.deps.diagnostics_evidence,
+            &self.deps.mcp_catalog_registry,
             &self.deps.side_effects,
         );
-        16
+        17
+    }
+
+    async fn list_registry_tools_merged(&self) -> Result<Vec<zen_agent_domain::ToolSpec>> {
+        Ok(self.merged_registry_tools_and_conflicts().await?.0)
+    }
+
+    async fn list_registry_conflicts_merged(&self) -> Result<Vec<ToolRegistryConflict>> {
+        Ok(self.merged_registry_tools_and_conflicts().await?.1)
+    }
+
+    async fn merged_registry_tools_and_conflicts(
+        &self,
+    ) -> Result<(Vec<ToolSpec>, Vec<ToolRegistryConflict>)> {
+        let registry_tools = self.deps.registry.list_tools(ToolSpecQuery::all()).await?;
+        let conflicts = self.deps.registry.list_conflicts().await?;
+        let Some(reader) = self.deps.mcp_catalog_registry.as_ref() else {
+            return Ok((registry_tools, conflicts));
+        };
+        if !reader.mcp_catalog_projection_enabled() {
+            return Ok((registry_tools, conflicts));
+        }
+        let mut registry_tools = registry_tools;
+        registry_tools.retain(|tool| tool.source != ToolSource::Mcp);
+        let projection = reader.project_current_mcp_registry_tools().await?;
+        Ok(merge_registry_tools_with_snapshot(
+            registry_tools,
+            conflicts,
+            projection,
+        ))
+    }
+
+    async fn resolve_registered_tool(&self, tool_name: &str) -> Result<Option<ToolSpec>> {
+        Ok(self
+            .list_registry_tools_merged()
+            .await?
+            .into_iter()
+            .find(|tool| tool.name == tool_name))
     }
 
     pub(crate) async fn list_registered_tools(
         &self,
         query: ToolSpecQuery,
     ) -> Result<Vec<zen_agent_domain::ToolSpec>> {
-        self.deps.registry.list_tools(query).await
+        let tools = self.list_registry_tools_merged().await?;
+        Ok(filter_tools_by_query(tools, query))
     }
 
     pub(crate) async fn list_visible_tools_for_model(
@@ -146,7 +186,7 @@ impl ToolService {
         &self,
         mode: PromptExecutionMode,
     ) -> Result<VisibleToolResolution> {
-        let registered_tools = self.deps.registry.list_tools(ToolSpecQuery::all()).await?;
+        let registered_tools = self.list_registry_tools_merged().await?;
         Ok(resolve_visible_tools(
             registered_tools,
             VisibleToolResolverContext {
@@ -164,7 +204,7 @@ impl ToolService {
     }
 
     pub(crate) async fn list_registry_conflicts(&self) -> Result<Vec<ToolRegistryConflict>> {
-        self.deps.registry.list_conflicts().await
+        self.list_registry_conflicts_merged().await
     }
 
     pub(crate) async fn inspect_tool_diagnostics(&self) -> Result<ToolDiagnosticsSnapshot> {
@@ -360,9 +400,7 @@ impl ToolService {
         completion_mode: String,
     ) -> Result<ToolCallExecutionOutcome> {
         let registered_tool = self
-            .deps
-            .registry
-            .get_tool(&tool_prompt.requested_tool_name)
+            .resolve_registered_tool(&tool_prompt.requested_tool_name)
             .await?;
         let tool_metadata = tool_metadata_for_event(registered_tool.as_ref());
         let policy_decision = self
@@ -539,9 +577,7 @@ impl ToolService {
         }
 
         let Some(tool_spec) = self
-            .deps
-            .registry
-            .get_tool(&tool_prompt.requested_tool_name)
+            .resolve_registered_tool(&tool_prompt.requested_tool_name)
             .await?
         else {
             let transition = self.mark_tool_failed(
@@ -1073,6 +1109,79 @@ impl ToolService {
     }
 }
 
+fn merge_registry_tools_with_snapshot(
+    mut registry_tools: Vec<ToolSpec>,
+    mut conflicts: Vec<ToolRegistryConflict>,
+    projection: crate::mcp::catalog_projection::McpSnapshotRegistryProjection,
+) -> (Vec<ToolSpec>, Vec<ToolRegistryConflict>) {
+    let registry_names = registry_tools
+        .iter()
+        .map(|tool| tool.name.clone())
+        .collect::<BTreeSet<_>>();
+    let snapshot_names = projection
+        .tools
+        .iter()
+        .map(|tool| tool.name.clone())
+        .collect::<BTreeSet<_>>();
+    let cross_conflicts = registry_names
+        .intersection(&snapshot_names)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    for tool_name in &cross_conflicts {
+        let mut source_names = registry_tools
+            .iter()
+            .filter(|tool| tool.name == *tool_name)
+            .map(|tool| tool.source.as_str().to_owned())
+            .collect::<BTreeSet<_>>();
+        source_names.insert("mcp:catalog_snapshot".to_owned());
+        conflicts.push(ToolRegistryConflict {
+            tool_name: tool_name.clone(),
+            source_names: source_names.into_iter().collect(),
+            reason: "mcp.catalog.registry_conflict".to_owned(),
+        });
+    }
+    registry_tools.retain(|tool| !cross_conflicts.contains(&tool.name));
+    registry_tools.extend(
+        projection
+            .tools
+            .into_iter()
+            .filter(|tool| !cross_conflicts.contains(&tool.name)),
+    );
+    conflicts.extend(projection.conflicts);
+    (registry_tools, conflicts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::ToolInputSchema;
+
+    #[test]
+    fn registry_and_snapshot_name_collision_hides_both_tools() {
+        let registry_tool = ToolSpec::native(
+            "mcp.docs.search_docs",
+            "Unexpected registry tool",
+            ToolInputSchema::object(Vec::new()),
+        );
+        let mut snapshot_tool = registry_tool.clone();
+        snapshot_tool.source = ToolSource::Mcp;
+        snapshot_tool.backend = zen_agent_domain::ToolBackend::Mcp;
+        let (tools, conflicts) = merge_registry_tools_with_snapshot(
+            vec![registry_tool],
+            Vec::new(),
+            crate::mcp::catalog_projection::McpSnapshotRegistryProjection {
+                tools: vec![snapshot_tool],
+                conflicts: Vec::new(),
+            },
+        );
+
+        assert!(tools.is_empty());
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].tool_name, "mcp.docs.search_docs");
+        assert_eq!(conflicts[0].reason, "mcp.catalog.registry_conflict");
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct MemoryRecallToolArguments {
     query_text: String,
@@ -1250,4 +1359,44 @@ impl ToolEventMetadata {
             default_compaction_rule: tool.default_compaction_rule.clone(),
         }
     }
+}
+
+fn filter_tools_by_query(
+    tools: Vec<zen_agent_domain::ToolSpec>,
+    query: ToolSpecQuery,
+) -> Vec<zen_agent_domain::ToolSpec> {
+    tools
+        .into_iter()
+        .filter(|tool| !query.high_frequency_only || tool.is_high_frequency)
+        .filter(|tool| {
+            query
+                .toolset
+                .as_deref()
+                .is_none_or(|toolset| tool.toolset == toolset)
+        })
+        .filter(|tool| {
+            query
+                .category
+                .as_ref()
+                .is_none_or(|category| &tool.category == category)
+        })
+        .filter(|tool| {
+            query
+                .scope
+                .as_ref()
+                .is_none_or(|scope| &tool.scope == scope)
+        })
+        .filter(|tool| {
+            query
+                .availability
+                .as_ref()
+                .is_none_or(|availability| &tool.availability == availability)
+        })
+        .filter(|tool| {
+            query
+                .backend
+                .as_ref()
+                .is_none_or(|backend| &tool.backend == backend)
+        })
+        .collect()
 }

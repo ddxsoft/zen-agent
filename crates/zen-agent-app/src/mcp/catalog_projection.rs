@@ -1,0 +1,161 @@
+use std::collections::BTreeMap;
+
+use anyhow::Result;
+use zen_agent_adapters::{normalize_mcp_catalog, McpCatalogInput};
+use zen_agent_domain::ToolSpec;
+use zen_agent_ports::{McpToolDescriptor, ToolRegistryConflict};
+
+use super::operator::McpOperatorConfigInput;
+
+pub(crate) struct McpSnapshotRegistryProjection {
+    pub tools: Vec<ToolSpec>,
+    pub conflicts: Vec<ToolRegistryConflict>,
+}
+
+pub(crate) fn project_snapshot_tools_for_config(
+    config: &McpOperatorConfigInput,
+    snapshot_tools: &[zen_agent_domain::McpCatalogSanitizedToolDescriptor],
+    trust_state: Option<&str>,
+) -> Result<Vec<ToolSpec>> {
+    if trust_state != Some("trusted") {
+        return Ok(Vec::new());
+    }
+    let allowed = config
+        .allowed_tool_names
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    let tools = snapshot_tools
+        .iter()
+        .filter(|tool| tool.read_only && allowed.contains(tool.name.as_str()))
+        .map(|tool| McpToolDescriptor {
+            name: tool.name.clone(),
+            description: tool.description.clone(),
+            input_schema_json: tool.input_schema_json.clone(),
+            read_only: tool.read_only,
+        })
+        .collect::<Vec<_>>();
+    if tools.is_empty() {
+        return Ok(Vec::new());
+    }
+    let catalog = normalize_mcp_catalog(McpCatalogInput {
+        server_id: config.server_id.clone(),
+        display_name: config.display_name.clone(),
+        transport: config.transport.clone(),
+        enabled: true,
+        connection_state: "ready".to_owned(),
+        trust_state: trust_state.map(str::to_owned),
+        credential_refs: Vec::new(),
+        tools,
+        resources: Vec::new(),
+    })?;
+    Ok(catalog.source.tools)
+}
+
+pub(crate) fn resolve_snapshot_projection_conflicts(
+    tools: Vec<ToolSpec>,
+    owners_by_tool: BTreeMap<String, Vec<String>>,
+) -> McpSnapshotRegistryProjection {
+    let conflicted_names = owners_by_tool
+        .iter()
+        .filter_map(|(tool_name, owners)| {
+            if owners.len() > 1 {
+                Some(tool_name.clone())
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    let conflicts = conflicted_names
+        .iter()
+        .map(|tool_name| ToolRegistryConflict {
+            tool_name: tool_name.clone(),
+            source_names: owners_by_tool
+                .get(tool_name)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|server_id| format!("mcp:{server_id}"))
+                .collect(),
+            reason: "mcp.catalog.conflict".to_owned(),
+        })
+        .collect::<Vec<_>>();
+    let tools = tools
+        .into_iter()
+        .filter(|tool| !conflicted_names.contains(&tool.name))
+        .collect();
+    McpSnapshotRegistryProjection { tools, conflicts }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_allowlist_required_for_projection() -> Result<()> {
+        let config = McpOperatorConfigInput {
+            server_id: "docs".to_owned(),
+            display_name: "Docs".to_owned(),
+            enabled: true,
+            transport: "stdio".to_owned(),
+            command: None,
+            runtime_kind: None,
+            script_entrypoint: None,
+            runtime_resolution: None,
+            endpoint_url: None,
+            args: vec![],
+            working_dir: None,
+            env_keys: vec![],
+            credential_ref: None,
+            header_ref_names: vec![],
+            credential_env_keys: vec![],
+            timeout_secs: 1,
+            connect_timeout_secs: 1,
+            request_timeout_secs: 1,
+            max_response_bytes: 1024,
+            allow_localhost: false,
+            startup_policy: "manual".to_owned(),
+            allowed_tool_name_prefixes: vec!["search".to_owned()],
+            allowed_tool_names: vec!["search_docs".to_owned()],
+            allowed_resource_uri_prefixes: vec![],
+            read_only: true,
+            trust_state: None,
+        };
+        let tools = project_snapshot_tools_for_config(
+            &config,
+            &[zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+                name: "search_docs".to_owned(),
+                description: "Search".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: true,
+            }],
+            None,
+        )?;
+        assert!(tools.is_empty());
+
+        let tools = project_snapshot_tools_for_config(
+            &config,
+            &[zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+                name: "search_docs".to_owned(),
+                description: "Search".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: true,
+            }],
+            Some("trusted"),
+        )?;
+        assert_eq!(tools[0].name, "mcp.docs.search_docs");
+
+        let prefix_only = project_snapshot_tools_for_config(
+            &config,
+            &[zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+                name: "search_other".to_owned(),
+                description: "Search".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: true,
+            }],
+            Some("trusted"),
+        )?;
+        assert!(prefix_only.is_empty());
+        Ok(())
+    }
+}

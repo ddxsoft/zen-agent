@@ -241,7 +241,8 @@ impl<'a> MemoryAppService<'a> {
         workspace_id: &str,
         limit: u32,
     ) -> Result<Vec<MemoryImportanceRecord>> {
-        self.list_latest_memory_importance(workspace_id, limit).await
+        self.list_latest_memory_importance(workspace_id, limit)
+            .await
     }
 
     pub async fn list_latest_memory_importance(

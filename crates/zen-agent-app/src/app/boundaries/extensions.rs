@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, McpServerOperatorSnapshot,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, McpCatalogSnapshot,
+    McpServerOperatorSnapshot,
 };
 
 use crate::{
@@ -50,6 +51,13 @@ impl ExtensionsRuntimeBoundary for RuntimeArchitecture {
     ) -> anyhow::Result<McpServerOperatorSnapshot> {
         RuntimeArchitecture::disable_mcp_server_for_operator(self, &server_id, disabled_reason)
             .await
+    }
+
+    async fn current_mcp_catalog_snapshot_for_operator(
+        &self,
+        server_id: String,
+    ) -> anyhow::Result<Option<McpCatalogSnapshot>> {
+        RuntimeArchitecture::current_mcp_catalog_snapshot_for_operator(self, &server_id).await
     }
 
     async fn list_extensions(&self) -> anyhow::Result<ExtensionsCatalogSnapshot> {

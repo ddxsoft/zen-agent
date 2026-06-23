@@ -663,6 +663,36 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS mcp_catalog_snapshots (
+            workspace_id TEXT NOT NULL,
+            server_id TEXT NOT NULL,
+            config_digest TEXT NOT NULL,
+            policy_revision TEXT NOT NULL,
+            tools_json TEXT NOT NULL,
+            resources_json TEXT NOT NULL,
+            tool_count INTEGER NOT NULL,
+            resource_count INTEGER NOT NULL,
+            degraded_tool_count INTEGER NOT NULL,
+            degraded_resource_count INTEGER NOT NULL,
+            captured_at TEXT NOT NULL,
+            PRIMARY KEY (workspace_id, server_id, config_digest, policy_revision)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_mcp_catalog_snapshots_server
+        ON mcp_catalog_snapshots(workspace_id, server_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS executable_source_lifecycle_evidence (
             evidence_id TEXT PRIMARY KEY,
             workspace_id TEXT NOT NULL,

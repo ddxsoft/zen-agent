@@ -8,15 +8,15 @@ use zen_agent_domain::{
     AssistantTurnCompletedPayload, CompressionLayer, ExecutableSourceLifecycleEvidence,
     ExecutableSourceLifecycleSnapshot, ExperienceRecord, FeishuChannelConfig, FollowUpTask,
     GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
-    LlmCompactionPolicy, McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
-    PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
-    SkillContextAttachedPayload, SkillContextBlock, SkillVersionId, StewardshipGoal,
-    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
-    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord, WatchTrigger,
+    LlmCompactionPolicy, McpCatalogSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot,
+    MemoryDepositionPolicy, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
+    MemoryFailureCategory, ModelToolCall, PersonalBudgetLimit, ProviderErrorClassifiedPayload,
+    ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SessionId, SkillContextAttachedPayload, SkillContextBlock,
+    SkillVersionId, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId,
+    TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, WatchTrigger,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -481,6 +481,7 @@ impl RuntimeServices {
             journal: session.clone(),
             approvals: task.clone(),
             diagnostics_evidence: extensions.clone(),
+            mcp_catalog_registry: Some(extensions.clone()),
             side_effects: Some(side_effects.clone()),
         }));
         let turn = Arc::new(TurnService::new(TurnServiceDeps {
@@ -2192,6 +2193,16 @@ impl RuntimeArchitecture {
         self.services
             .extensions
             .check_mcp_server_for_operator(server_id)
+            .await
+    }
+
+    pub(crate) async fn current_mcp_catalog_snapshot_for_operator(
+        &self,
+        server_id: &str,
+    ) -> anyhow::Result<Option<McpCatalogSnapshot>> {
+        self.services
+            .extensions
+            .current_mcp_catalog_snapshot_for_operator(server_id)
             .await
     }
 

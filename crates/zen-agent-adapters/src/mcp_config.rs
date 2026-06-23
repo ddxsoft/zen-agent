@@ -30,6 +30,7 @@ pub struct McpServerConfig {
     pub allow_localhost: bool,
     pub startup_policy: String,
     pub allowed_tool_name_prefixes: Vec<String>,
+    pub allowed_tool_names: Vec<String>,
     pub allowed_resource_uri_prefixes: Vec<String>,
     pub read_only: bool,
 }
@@ -84,6 +85,7 @@ struct RawMcpServerConfig {
     allow_localhost: Option<bool>,
     startup_policy: Option<String>,
     allowed_tool_name_prefixes: Option<Vec<String>>,
+    allowed_tool_names: Option<Vec<String>>,
     allowed_resource_uri_prefixes: Option<Vec<String>>,
     read_only: Option<bool>,
 }
@@ -262,6 +264,7 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         allow_localhost: raw.allow_localhost.unwrap_or(false),
         startup_policy: raw.startup_policy.unwrap_or_else(|| "manual".to_owned()),
         allowed_tool_name_prefixes: raw.allowed_tool_name_prefixes.unwrap_or_default(),
+        allowed_tool_names: raw.allowed_tool_names.unwrap_or_default(),
         allowed_resource_uri_prefixes: raw.allowed_resource_uri_prefixes.unwrap_or_default(),
         read_only: raw.read_only.unwrap_or(false),
     })

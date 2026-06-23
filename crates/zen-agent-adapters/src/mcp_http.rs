@@ -8,18 +8,17 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use zen_agent_domain::McpConnectionState;
 use zen_agent_ports::{
-    CredentialPoolPort,
-    McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
-    McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
-    McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
+    CredentialPoolPort, McpClientPort, McpConnectionStatus, McpInitializeRequest,
+    McpInvokeToolRequest, McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest,
+    McpReadResourceRequest, McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
 };
 
+use crate::mcp_auth::resolve_mcp_request_headers;
 use crate::mcp_protocol::{
     build_mcp_json_rpc_request, extract_mcp_json_rpc_result, map_mcp_resource_read_result,
     map_mcp_resources_list_result, map_mcp_tool_call_result, map_mcp_tools_list_result,
 };
 use crate::McpHeaderBinding;
-use crate::mcp_auth::resolve_mcp_request_headers;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpHttpServerConfig {
@@ -106,7 +105,9 @@ impl McpHttpClient {
         params: serde_json::Value,
     ) -> Result<serde_json::Value> {
         let config = self.config(server_id)?;
-        let headers = resolve_mcp_request_headers(self.credential_pool.as_ref(), &config.header_bindings).await?;
+        let headers =
+            resolve_mcp_request_headers(self.credential_pool.as_ref(), &config.header_bindings)
+                .await?;
         let response = self
             .client
             .post(&config.endpoint_url)
@@ -122,13 +123,12 @@ impl McpHttpClient {
             return Err(anyhow!("MCP HTTP request failed with status {status}"));
         }
         let body = response.text().await?;
-        if body.len() as u64 > config.max_response_bytes.max(1) * 1024 {
+        if body.len() as u64 > config.max_response_bytes {
             return Err(anyhow!("MCP HTTP response exceeds configured bound"));
         }
         let response_json: serde_json::Value = serde_json::from_str(&body)
             .map_err(|error| anyhow!("MCP HTTP protocol_invalid: {error}"))?;
-        extract_mcp_json_rpc_result(response_json)
-            .map_err(|_| anyhow!("MCP HTTP protocol invalid"))
+        extract_mcp_json_rpc_result(response_json).map_err(|_| anyhow!("MCP HTTP protocol invalid"))
     }
 
     fn ensure_ready(&self, server_id: &str) -> Result<()> {

@@ -6,10 +6,10 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
     BackgroundJobCompletedPayload, BackgroundJobId, BackgroundJobLifecycleState,
-    BackgroundJobRecord, ContextSignalEmittedPayload,
-    LearningIntentReviewState, MemoryArchivistMode, MemoryDepositionCandidate,
-    MemoryDepositionPolicy, MemoryDepositionRunSummary, MemoryDepositionSkipReason,
-    MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
+    BackgroundJobRecord, ContextSignalEmittedPayload, LearningIntentReviewState,
+    MemoryArchivistMode, MemoryDepositionCandidate, MemoryDepositionPolicy,
+    MemoryDepositionRunSummary, MemoryDepositionSkipReason, MemoryDepositionState,
+    MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryId, MemoryImportanceRecord,
     MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
     MemoryImportanceTag, MemoryQualityMetrics, MemoryQualitySnapshot, MemoryRecord,
@@ -166,8 +166,7 @@ impl MemoryService {
                     now,
                     MemoryQualityMetrics::default(),
                 )?;
-                degraded.degraded_reason =
-                    Some(format!("memory_quality_rollup_failed: {error}"));
+                degraded.degraded_reason = Some(format!("memory_quality_rollup_failed: {error}"));
                 Ok(degraded)
             }
         }
@@ -723,7 +722,11 @@ impl MemoryService {
         let pending = self
             .deps
             .learning_intents
-            .list_learning_intents(workspace_id, Some(LearningIntentReviewState::PendingReview), 50)
+            .list_learning_intents(
+                workspace_id,
+                Some(LearningIntentReviewState::PendingReview),
+                50,
+            )
             .await?;
         let memory_content =
             normalize_deposition_match_text(&format!("{} {}", memory.title, memory.content));
@@ -1360,7 +1363,8 @@ impl MemoryDiagnosticsReader for MemoryService {
                 .deps
                 .deposition_policy
                 .thresholds
-                .context_pressure_basis_points as u32,
+                .context_pressure_basis_points
+                as u32,
             latest_threshold_outcome: latest_memory_archivist_threshold_outcome(&journal_events),
             latest_run_trigger: latest_run.as_ref().map(|run| run.trigger.clone()),
             latest_run_source_sequence_start: latest_run
@@ -1586,14 +1590,13 @@ impl MemoryDiagnosticsReader for MemoryService {
     }
 }
 
-fn latest_memory_archivist_threshold_outcome(
-    events: &[RuntimeEventRecord],
-) -> Option<String> {
+fn latest_memory_archivist_threshold_outcome(events: &[RuntimeEventRecord]) -> Option<String> {
     events.iter().rev().find_map(|event| {
         if event.event_kind != RuntimeEventKind::BackgroundJobCompleted {
             return None;
         }
-        let payload = serde_json::from_str::<BackgroundJobCompletedPayload>(&event.payload_json).ok()?;
+        let payload =
+            serde_json::from_str::<BackgroundJobCompletedPayload>(&event.payload_json).ok()?;
         let output = serde_json::from_str::<serde_json::Value>(&payload.output_json).ok()?;
         (output["status"].as_str() == Some("threshold_evaluated"))
             .then(|| output["outcome"].as_str().map(str::to_owned))
@@ -1708,13 +1711,7 @@ pub fn build_memory_quality_snapshot_from_rows(
         metrics.selected_memory_counts.push(row.selected_count);
     }
 
-    MemoryQualitySnapshot::new(
-        workspace_id.to_owned(),
-        7,
-        30,
-        generated_at,
-        metrics,
-    )
+    MemoryQualitySnapshot::new(workspace_id.to_owned(), 7, 30, generated_at, metrics)
 }
 
 fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {

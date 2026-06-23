@@ -9,15 +9,14 @@ use serde_json::json;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
-    evaluate_memory_archivist_threshold, ApprovalResolvedPayload, AssistantTurnCompletedPayload,
-    BackgroundJobCompletedPayload,
-    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
-    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, LearningIntentReviewState,
-    ContextSignalEmittedPayload, MemoryArchivistMode, MemoryArchivistPreset,
-    MemoryArchivistThresholdInput, MemoryDepositionDegradedReason, MemoryDepositionPolicy,
-    MemoryDepositionRunSummary,
+    evaluate_memory_archivist_threshold, ApprovalRememberedDecisionAppliedPayload,
+    ApprovalRememberedDecisionRejectedPayload, ApprovalRequestId, ApprovalRequestRecord,
+    ApprovalRequestState, ApprovalRequiredPayload, ApprovalResolvedPayload,
+    AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobId,
+    BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobScheduledPayload,
+    BackgroundJobStartedPayload, ContextSignalEmittedPayload, LearningIntentReviewState,
+    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholdInput,
+    MemoryDepositionDegradedReason, MemoryDepositionPolicy, MemoryDepositionRunSummary,
     MemoryDepositionSkipReason, MemoryDepositionState, MemoryRecord, MemoryScope,
     RememberedApprovalDecision, RuntimeEventKind, RuntimeEventRecord, TaskCreatedPayload,
     TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
@@ -1079,8 +1078,8 @@ impl TaskService {
             if event.event_kind != RuntimeEventKind::ContextSignalEmitted {
                 return None;
             }
-            let signal = serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json)
-                .ok()?;
+            let signal =
+                serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok()?;
             (signal.max_context_units > 0).then(|| {
                 signal
                     .used_context_units
@@ -1217,7 +1216,10 @@ impl TaskService {
             self.deps.memory_deposition_policy.max_candidates
         };
         let max_preview_chars = if trigger == "threshold" {
-            self.deps.memory_deposition_policy.thresholds.max_preview_chars
+            self.deps
+                .memory_deposition_policy
+                .thresholds
+                .max_preview_chars
         } else {
             self.deps.memory_deposition_policy.max_preview_chars
         };
@@ -1233,11 +1235,8 @@ impl TaskService {
         let mut skipped_count = 0;
         let mut duplicate_count = 0;
         for proposal in proposals {
-            let mut candidate = build_memory_deposition_candidate(
-                proposal,
-                max_preview_chars as usize,
-                now,
-            )?;
+            let mut candidate =
+                build_memory_deposition_candidate(proposal, max_preview_chars as usize, now)?;
 
             if candidate.state == MemoryDepositionState::Proposed
                 && self

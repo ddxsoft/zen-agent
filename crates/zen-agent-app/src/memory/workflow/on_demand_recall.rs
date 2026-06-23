@@ -3,13 +3,14 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    MemoryRecallCitationPayload, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallZeroMatchBucket,
-    MemoryScope, SessionId,
+    MemoryRecallCitationPayload, MemoryRecallOutcome, MemoryRecallQuery,
+    MemoryRecallZeroMatchBucket, MemoryScope, SessionId,
 };
 
 use crate::memory::diagnostics::{
-    build_memory_recall_citations, memory_records_rendered_chars, render_memory_recall_summary,
-    render_memory_recall_score_breakdown, select_memory_recall_results_for_prompt,
+    build_memory_recall_citations, memory_records_rendered_chars,
+    render_memory_recall_score_breakdown, render_memory_recall_summary,
+    select_memory_recall_results_for_prompt,
 };
 
 pub const MAX_ON_DEMAND_QUERY_CHARS: usize = 512;
@@ -109,12 +110,12 @@ pub fn project_on_demand_recall_results(
     limit: usize,
     char_budget: usize,
 ) -> MemoryOnDemandRecallProjection {
-    let mut selected = select_memory_recall_results_for_prompt(std::mem::take(&mut outcome.results), char_budget);
+    let mut selected =
+        select_memory_recall_results_for_prompt(std::mem::take(&mut outcome.results), char_budget);
     selected.truncate(limit);
     outcome.diagnostics.selected_count = selected.len() as u32;
     if selected.is_empty() && outcome.diagnostics.post_min_score_count > 0 {
-        outcome.diagnostics.zero_match_bucket =
-            Some(MemoryRecallZeroMatchBucket::BudgetExhausted);
+        outcome.diagnostics.zero_match_bucket = Some(MemoryRecallZeroMatchBucket::BudgetExhausted);
     }
     let rendered_chars = memory_records_rendered_chars(&selected);
     let top_result_breakdown = render_memory_recall_score_breakdown(selected.first());

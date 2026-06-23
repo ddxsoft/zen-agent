@@ -31,11 +31,11 @@ pub use app::services::memory::MemoryQualityStoreCounts;
 pub use app::test_support::{
     build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
     build_skill_package_catalog_service_for_test, http_mcp_trust_policy_for_test,
-    AutonomyAuditWriteFailingTestAppService, FaultInjectingAutonomyStore,
-    FaultInjectingMemoryStore, FaultInjectingProfileFactStore, MemoryAwareRecordingApp,
-    MemoryAwareZenAgentApp, ProfileRecallFailingTestAppService, ProjectionReadSpyRuntimeEventStore,
-    ProjectionReadTestAppService, RecallFailingTestAppService, RuntimeTestBuilder,
-    RuntimeTestContext, SkillPackageCatalogService, WriteFailingTestAppService,
+    stdio_mcp_trust_policy_for_test, AutonomyAuditWriteFailingTestAppService,
+    FaultInjectingAutonomyStore, FaultInjectingMemoryStore, FaultInjectingProfileFactStore,
+    MemoryAwareRecordingApp, MemoryAwareZenAgentApp, ProfileRecallFailingTestAppService,
+    ProjectionReadSpyRuntimeEventStore, ProjectionReadTestAppService, RecallFailingTestAppService,
+    RuntimeTestBuilder, RuntimeTestContext, SkillPackageCatalogService, WriteFailingTestAppService,
 };
 pub use app::wiring::{
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,
@@ -135,7 +135,6 @@ pub use readiness::workflow::{
     build_basic_readiness_snapshot as build_basic_readiness_snapshot_for_test,
     build_coder_mutation_tools_readiness_check as build_coder_mutation_tools_readiness_check_for_test,
     build_credential_readiness_check as build_credential_readiness_check_for_test,
-    build_mcp_credential_readiness_check as build_mcp_credential_readiness_check_for_test,
     build_external_source_trust_readiness_check as build_external_source_trust_readiness_check_for_test,
     build_feishu_channel_readiness_check as build_feishu_channel_readiness_check_for_test,
     build_hook_lifecycle_readiness_check as build_hook_lifecycle_readiness_check_for_test,
@@ -144,6 +143,7 @@ pub use readiness::workflow::{
     build_local_executable_sources_readiness_check as build_local_executable_sources_readiness_check_for_test,
     build_local_plugin_executable_readiness_check as build_local_plugin_executable_readiness_check_for_test,
     build_managed_runtime_readiness_check as build_managed_runtime_readiness_check_for_test,
+    build_mcp_credential_readiness_check as build_mcp_credential_readiness_check_for_test,
     build_mcp_server_static_readiness_input as build_mcp_server_static_readiness_input_for_test,
     build_mcp_static_readiness_check as build_mcp_static_readiness_check_for_test,
     build_path_readiness_check as build_path_readiness_check_for_test,
