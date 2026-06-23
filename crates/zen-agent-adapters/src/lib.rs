@@ -5,6 +5,7 @@ mod dependency_preparation;
 mod extensions;
 mod llm;
 mod managed_runtime;
+mod mcp_oauth_token_store;
 mod mcp_catalog;
 mod mcp_client_router;
 mod mcp_config;
@@ -44,6 +45,10 @@ pub use managed_runtime::{
 };
 pub use mcp_catalog::{
     normalize_mcp_catalog, McpCatalogInput, NormalizedMcpCatalog, NormalizedMcpResource,
+};
+pub use mcp_oauth_token_store::{
+    InMemoryProtectedSecretBackend, KeyringProtectedSecretBackend, McpOAuthProtectedTokenStore,
+    ProtectedSecretBackend,
 };
 pub use mcp_client_router::{McpClientRouter, McpRoute};
 pub use mcp_config::{
