@@ -883,6 +883,35 @@ async fn authorization_state_projects_into_operator_snapshots_without_refresh() 
 }
 
 #[tokio::test]
+async fn oauth_passive_operator_surfaces_do_not_refresh_authorization() -> Result<()> {
+    let mcp_client = CountingMcpClient::ready("docs_http");
+    let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let device_store = Arc::new(FakePublicOAuthStore::default());
+    let service = build_oauth_operator_app(
+        mcp_client,
+        workflow.clone(),
+        auth_store,
+        token_store,
+        device_store,
+    )
+    .await?;
+
+    let _ = service.extensions().list_mcp_servers_for_operator().await?;
+    let _ = service
+        .extensions()
+        .inspect_mcp_server_for_operator("docs_http".to_owned())
+        .await?;
+    let _ = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+
+    assert_eq!(workflow.refresh_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn authorization_state_projects_into_readiness_without_refresh() -> Result<()> {
     let workspace = unique_workspace("mcp-oauth-readiness-projection")?;
     write_oauth_http_mcp_config(&workspace)?;
