@@ -35,7 +35,9 @@ pub struct McpAuthorizationStartOperatorResult {
 pub struct McpAuthorizationStatusSnapshot {
     pub server_id: String,
     pub job: Option<McpOAuthDeviceAuthorizationJob>,
+    pub authorization_state: Option<McpAuthorizationState>,
     pub reason_code: String,
+    pub redaction_marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,10 +148,21 @@ impl<'a> McpAuthorizationAppService<'a> {
                 &McpServerId::new(config.server_id.clone())?,
             )
             .await?;
+        let authorization_state = job.as_ref().map(|job| match job.state {
+            McpOAuthDeviceAuthorizationJobState::Pending
+            | McpOAuthDeviceAuthorizationJobState::SlowDown => {
+                McpAuthorizationState::AuthorizationRequired
+            }
+            McpOAuthDeviceAuthorizationJobState::Authorized => McpAuthorizationState::Authorized,
+            McpOAuthDeviceAuthorizationJobState::Denied => McpAuthorizationState::Denied,
+            McpOAuthDeviceAuthorizationJobState::Expired => McpAuthorizationState::Expired,
+        });
         Ok(McpAuthorizationStatusSnapshot {
             server_id: config.server_id.clone(),
             job,
+            authorization_state,
             reason_code: "mcp.authorization.status".to_owned(),
+            redaction_marker: "REDACTED".to_owned(),
         })
     }
 

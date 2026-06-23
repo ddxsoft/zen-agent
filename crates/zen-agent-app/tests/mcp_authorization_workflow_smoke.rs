@@ -58,6 +58,11 @@ async fn device_authorization_start_dedupes_and_redacts_public_status() -> Resul
         .mcp_authorization()
         .mcp_authorization_status_for_operator("docs_http")
         .await?;
+    assert_eq!(
+        status.authorization_state,
+        Some(McpAuthorizationState::AuthorizationRequired)
+    );
+    assert_eq!(status.redaction_marker, "REDACTED");
     let rendered = format!("{status:?}");
     assert!(!rendered.contains(USER_CODE_SENTINEL));
     assert!(!rendered.contains(DEVICE_CODE_SENTINEL));
