@@ -1,5 +1,4 @@
 use std::{path::PathBuf, sync::Arc};
-
 use anyhow::anyhow;
 use async_trait::async_trait;
 use uuid::Uuid;
@@ -37,7 +36,6 @@ use zen_agent_ports::{
     ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
     ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
 };
-
 use crate::{
     app::{
         contracts::{
@@ -135,7 +133,6 @@ use crate::{
     task::workflow::tool_calls::ParsedToolPrompt,
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
-
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
@@ -158,7 +155,6 @@ pub(crate) struct RuntimeOptions {
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
     pub memory_deposition_policy: MemoryDepositionPolicy,
 }
-
 impl std::fmt::Debug for RuntimeOptions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -167,7 +163,6 @@ impl std::fmt::Debug for RuntimeOptions {
             .finish()
     }
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeOptionsSnapshot {
     pub credential_pool_configured: bool,
@@ -178,7 +173,6 @@ pub struct RuntimeOptionsSnapshot {
     pub llm_compaction_enabled: bool,
     pub memory_deposition_enabled: bool,
 }
-
 impl RuntimeOptions {
     pub(crate) fn snapshot(&self) -> RuntimeOptionsSnapshot {
         RuntimeOptionsSnapshot {
@@ -192,17 +186,14 @@ impl RuntimeOptions {
         }
     }
 }
-
 pub trait TaskGraphRuntimeStore:
     TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort
 {
 }
-
 impl<T> TaskGraphRuntimeStore for T where
     T: TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort
 {
 }
-
 #[derive(Clone)]
 pub(crate) struct RuntimeDependencyHandles {
     pub sessions: Arc<dyn SessionStorePort>,
@@ -237,7 +228,6 @@ pub(crate) struct RuntimeDependencyHandles {
     pub stewardship: Arc<dyn StewardshipStorePort>,
     pub autonomy: Arc<dyn AutonomyStorePort>,
 }
-
 #[derive(Clone)]
 pub(crate) struct RuntimeServices {
     pub session: Arc<SessionService>,
@@ -255,17 +245,14 @@ pub(crate) struct RuntimeServices {
     pub readiness: Arc<ReadinessService>,
     pub diagnostics: Arc<DiagnosticsService>,
 }
-
 #[derive(Clone)]
 struct RuntimeSideEffectBridgeDeps {
     hook_lifecycle_observer: Option<Arc<dyn HookLifecycleObserverPort>>,
 }
-
 #[derive(Clone)]
 struct RuntimeSideEffectBridge {
     deps: RuntimeSideEffectBridgeDeps,
 }
-
 impl RuntimeSideEffectBridge {
     fn new(deps: RuntimeSideEffectBridgeDeps) -> Self {
         Self { deps }
@@ -312,12 +299,10 @@ impl RuntimeSideEffects for RuntimeSideEffectBridge {
 
     async fn on_prompt_completed(&self) {}
 }
-
 #[derive(Clone)]
 struct RuntimeReadinessSessionReader {
     session: Arc<SessionService>,
 }
-
 #[async_trait]
 impl ReadinessSessionReader for RuntimeReadinessSessionReader {
     async fn resolve_readiness_session(
@@ -344,7 +329,6 @@ impl ReadinessSessionReader for RuntimeReadinessSessionReader {
         })
     }
 }
-
 #[derive(Clone)]
 struct RuntimeReadinessSkillReader {
     extensions: Arc<ExtensionService>,
