@@ -319,6 +319,7 @@ fn mcp_operator_snapshot_includes_latest_check() {
         latest_check: None,
         next_action: None,
         runtime_resolution: None,
+        oauth_registration: None,
     };
 
     assert_eq!(snapshot.server_id, "docs");
@@ -390,6 +391,7 @@ fn mcp_check_and_operator_snapshot_carry_redacted_runtime_evidence() {
         latest_check: Some(latest_check),
         next_action: Some("check".to_owned()),
         runtime_resolution: Some(runtime_resolution),
+        oauth_registration: None,
     };
 
     let rendered = format!("{snapshot:?}");
