@@ -19,7 +19,7 @@ use zen_agent_ports::{
     McpOAuthDeviceAuthorizationStorePort, McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest,
     McpOAuthMetadataDiscoveryRequest, McpOAuthMetadataQuery, McpOAuthMetadataRecord,
     McpOAuthRefreshOutcome, McpOAuthRefreshRequest, McpOAuthRefreshToken,
-    McpOAuthTokenStorePort,
+    McpOAuthRevokeOutcome, McpOAuthRevokeRequest, McpOAuthTokenStorePort,
 };
 
 const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -251,6 +251,48 @@ async fn revoke_persists_local_revocation_before_remote_best_effort() -> Result<
 }
 
 #[tokio::test]
+async fn revoke_keeps_local_access_removed_when_remote_revoke_fails() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    workflow.set_revoke_failure();
+    let public_store = Arc::new(FakePublicOAuthStore::default());
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000749",
+            "mcp.docs_http",
+        )?),
+        workflow.clone(),
+        public_store,
+        auth_store.clone(),
+        token_store.clone(),
+        Some(oauth_operator_config()),
+    )
+    .await?;
+    let started = app
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await?;
+    for _ in 0..3 {
+        app.mcp_authorization()
+            .poll_mcp_authorization_for_operator(started.job_id.clone())
+            .await?;
+    }
+
+    let revoked = app
+        .mcp_authorization()
+        .revoke_mcp_authorization_for_operator("docs_http")
+        .await?;
+
+    assert_eq!(revoked.state, McpAuthorizationState::Revoked);
+    assert_eq!(auth_store.latest_state(), Some(McpAuthorizationState::Revoked));
+    assert!(token_store.latest_access_token().is_none());
+    assert!(token_store.latest_refresh_token().is_none());
+    assert_eq!(workflow.revoke_count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn refresh_without_protected_token_expires_local_authorization() -> Result<()> {
     let app = test_app(
         Some(http_mcp_trust_policy_for_test("00000000-0000-0000-0000-000000000746", "mcp.docs_http")?),
@@ -400,6 +442,8 @@ struct FakeOAuthWorkflow {
     poll_calls: Mutex<u32>,
     refresh_calls: Mutex<u32>,
     refresh_outcome: Mutex<Option<McpOAuthRefreshOutcome>>,
+    revoke_calls: Mutex<u32>,
+    revoke_fails: Mutex<bool>,
 }
 
 impl FakeOAuthWorkflow {
@@ -421,6 +465,14 @@ impl FakeOAuthWorkflow {
 
     fn set_refresh_outcome(&self, outcome: McpOAuthRefreshOutcome) {
         *self.refresh_outcome.lock().expect("refresh outcome lock") = Some(outcome);
+    }
+
+    fn revoke_count(&self) -> u32 {
+        *self.revoke_calls.lock().expect("revoke lock")
+    }
+
+    fn set_revoke_failure(&self) {
+        *self.revoke_fails.lock().expect("revoke failure lock") = true;
     }
 }
 
@@ -514,6 +566,17 @@ impl McpOAuthAuthorizationWorkflowPort for FakeOAuthWorkflow {
             .unwrap_or(McpOAuthRefreshOutcome::Failed {
                 reason_code: "mcp.authorization.refresh_failed".to_owned(),
             }))
+    }
+
+    async fn revoke_authorization(
+        &self,
+        _request: McpOAuthRevokeRequest,
+    ) -> Result<McpOAuthRevokeOutcome> {
+        *self.revoke_calls.lock().expect("revoke lock") += 1;
+        if *self.revoke_fails.lock().expect("revoke failure lock") {
+            return Err(anyhow::anyhow!("remote revoke failed"));
+        }
+        Ok(McpOAuthRevokeOutcome::NotSupported)
     }
 }
 
