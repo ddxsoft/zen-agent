@@ -46,6 +46,7 @@ pub struct RemoteRegistryStagedProposalQuery {
 
 #[async_trait]
 pub trait RemoteRegistryCatalogPort: Send + Sync {
+    // This port remains for skill/package registry refreshes; it is not an MCP candidate store.
     async fn refresh_registry_catalog(
         &self,
         request: RemoteRegistryRefreshRequest,

@@ -1,7 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, RememberedApprovalDecision, SessionId, TaskId,
+    ApprovalRequestId, ApprovalRequestRecord, McpApprovalBindingDigest,
+    McpApprovalConsumeOutcome, RememberedApprovalDecision, SessionId, TaskId,
 };
 
 #[async_trait]
@@ -52,4 +53,13 @@ pub trait ApprovalRequestStorePort: Send + Sync {
         profile_id: &str,
         remembered_approval_id: &str,
     ) -> Result<bool>;
+
+    /// Atomically consumes an approved, unexpired MCP mutation approval once.
+    /// It accepts no bearer token or raw tool payload.
+    async fn consume_mcp_approval_if_pending(
+        &self,
+        approval_request_id: &ApprovalRequestId,
+        binding_digest: &McpApprovalBindingDigest,
+        now: time::OffsetDateTime,
+    ) -> Result<McpApprovalConsumeOutcome>;
 }

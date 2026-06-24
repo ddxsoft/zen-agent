@@ -1,7 +1,125 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{ToolBackend, ToolCategory, ToolInputSchema, ToolScope, ToolSpec};
-use zen_agent_ports::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_domain::{
+    ApprovalRequestId, ApprovalRequestRecord, McpApprovalBindingDigest, McpApprovalConsumeOutcome,
+    McpRegistryCandidate, McpRegistryCandidateId, McpRegistryCandidateInput,
+    McpRegistryCandidateState, McpRegistryDraft, McpRegistryDraftInput, McpServerId,
+    McpTransport, RememberedApprovalDecision, SessionId, TaskId, ToolBackend, ToolCategory,
+    ToolInputSchema, ToolScope, ToolSpec, WorkspaceId,
+};
+use zen_agent_ports::{
+    ApprovalRequestStorePort, McpConfigStorePort, McpRegistryStorePort, ToolRegistryConflict,
+    ToolRegistryPort, ToolSpecQuery,
+};
+
+#[derive(Default)]
+struct FakeMcpRegistryStore;
+
+#[async_trait]
+impl McpRegistryStorePort for FakeMcpRegistryStore {
+    async fn create_candidate(&self, candidate: McpRegistryCandidate) -> Result<McpRegistryCandidate> {
+        Ok(candidate)
+    }
+
+    async fn get_candidate(&self, _candidate_id: &McpRegistryCandidateId) -> Result<Option<McpRegistryCandidate>> {
+        Ok(None)
+    }
+
+    async fn save_draft(&self, draft: McpRegistryDraft) -> Result<McpRegistryDraft> {
+        Ok(draft)
+    }
+
+    async fn get_draft(&self, _candidate_id: &McpRegistryCandidateId, _draft_digest: &str) -> Result<Option<McpRegistryDraft>> {
+        Ok(None)
+    }
+}
+
+struct FakeApprovalStore;
+
+#[async_trait]
+impl ApprovalRequestStorePort for FakeApprovalStore {
+    async fn create_approval_request(&self, _approval: ApprovalRequestRecord) -> Result<ApprovalRequestRecord> { unimplemented!() }
+    async fn get_approval_request(&self, _approval_request_id: &ApprovalRequestId) -> Result<Option<ApprovalRequestRecord>> { Ok(None) }
+    async fn update_approval_request(&self, _approval: ApprovalRequestRecord) -> Result<ApprovalRequestRecord> { unimplemented!() }
+    async fn get_latest_approval_for_task(&self, _task_id: &TaskId) -> Result<Option<ApprovalRequestRecord>> { Ok(None) }
+    async fn get_latest_approval_for_session(&self, _session_id: &SessionId) -> Result<Option<ApprovalRequestRecord>> { Ok(None) }
+    async fn remember_approval_decision(&self, _decision: RememberedApprovalDecision) -> Result<RememberedApprovalDecision> { unimplemented!() }
+    async fn find_remembered_approval_decision(&self, _profile_id: &str, _pattern_key: &str) -> Result<Vec<RememberedApprovalDecision>> { Ok(Vec::new()) }
+    async fn list_remembered_approval_decisions(&self, _profile_id: &str) -> Result<Vec<RememberedApprovalDecision>> { Ok(Vec::new()) }
+    async fn revoke_remembered_approval_decision(&self, _profile_id: &str, _remembered_approval_id: &str) -> Result<bool> { Ok(false) }
+    async fn consume_mcp_approval_if_pending(
+        &self,
+        _approval_request_id: &ApprovalRequestId,
+        _binding_digest: &McpApprovalBindingDigest,
+        _now: OffsetDateTime,
+    ) -> Result<McpApprovalConsumeOutcome> {
+        Ok(McpApprovalConsumeOutcome::BindingMismatch)
+    }
+}
+
+fn mcp_candidate() -> McpRegistryCandidate {
+    McpRegistryCandidate::new(McpRegistryCandidateInput {
+        registry_id: "official-registry".to_owned(),
+        server_package_id: "docs-server".to_owned(),
+        version: "1.2.3".to_owned(),
+        manifest_digest: format!("sha256:{}", "a".repeat(64)),
+        artifact_digest: None,
+        publisher_key_id: "publisher-docs".to_owned(),
+        registry_key_id: "registry-root-1".to_owned(),
+        state: McpRegistryCandidateState::Validated,
+    })
+    .expect("candidate")
+}
+
+#[tokio::test]
+async fn mcp_registry_port_exposes_candidate_and_immutable_draft_operations() -> Result<()> {
+    let store = FakeMcpRegistryStore;
+    let candidate = store.create_candidate(mcp_candidate()).await?;
+    let draft = McpRegistryDraft::new(McpRegistryDraftInput {
+        candidate,
+        transport: McpTransport::Stdio,
+        endpoint_or_command: "zen-docs-mcp".to_owned(),
+        args: vec!["--read-only".to_owned()],
+        allowed_tool_names: vec!["mcp.docs-server.search".to_owned()],
+        trust_policy_digest: format!("sha256:{}", "b".repeat(64)),
+        artifact_reference: "oci://example.invalid/docs@sha256:artifact".to_owned(),
+        oauth_registration_id: None,
+        expires_at: None,
+    })?;
+
+    assert_eq!(store.save_draft(draft.clone()).await?.digest(), draft.digest());
+    assert!(store.get_draft(draft.candidate().candidate_id(), draft.digest()).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_approval_store_consumption_requires_exact_pending_binding() -> Result<()> {
+    let store = FakeApprovalStore;
+    let binding = zen_agent_domain::McpApprovalBinding::new(zen_agent_domain::McpApprovalBindingInput {
+        workspace_id: WorkspaceId("workspace-a".to_owned()),
+        server_id: McpServerId::new("docs-server")?,
+        raw_tool_name: "search".to_owned(),
+        canonical_input_digest: format!("sha256:{}", "a".repeat(64)),
+        grant_revision: "grant-1".to_owned(),
+        policy_revision: "policy-1".to_owned(),
+        config_digest: format!("sha256:{}", "b".repeat(64)),
+        catalog_snapshot_digest: format!("sha256:{}", "c".repeat(64)),
+        trust_digest: format!("sha256:{}", "d".repeat(64)),
+        descriptor_digest: format!("sha256:{}", "e".repeat(64)),
+        expires_at: OffsetDateTime::now_utc(),
+    })?;
+    let outcome = store.consume_mcp_approval_if_pending(
+        &ApprovalRequestId(Uuid::new_v4()),
+        binding.digest(),
+        OffsetDateTime::now_utc(),
+    ).await?;
+    assert_eq!(outcome, McpApprovalConsumeOutcome::BindingMismatch);
+    Ok(())
+}
+
+fn _requires_config_store_port<T: McpConfigStorePort>() {}
 
 #[derive(Debug, Default)]
 struct FakeToolRegistry;
