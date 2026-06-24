@@ -2,6 +2,7 @@ use anyhow::Result;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
+use std::sync::Arc;
 use uuid::Uuid;
 use zen_agent_app::MemoryOnDemandRecallInput;
 use zen_agent_domain::{
@@ -869,6 +870,54 @@ async fn mcp_snapshot_projects_exact_allowlisted_current_tools() -> Result<()> {
 }
 
 #[tokio::test]
+async fn mcp_catalog_projects_mutation_tools_as_hidden_until_granted() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(std::env::temp_dir().join(format!(
+            "zen-agent-mcp-mutation-snapshot-{}",
+            uuid::Uuid::new_v4()
+        )))
+        .build_mcp_operator_with_config(
+            mutation_mcp_client("patcher"),
+            mutation_mcp_operator_catalog("patcher", "stdio"),
+            vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000731",
+                "mcp.patcher",
+            )?],
+        )
+        .await?;
+
+    service
+        .diagnostics()
+        .check_mcp_server_for_operator("patcher")
+        .await?;
+
+    let registered = service.list_registered_tools(ToolSpecQuery::all()).await?;
+    let projected = registered
+        .iter()
+        .find(|tool| tool.name == "mcp.patcher.apply_patch")
+        .expect("mutation mcp tool registered");
+    assert_eq!(projected.source.as_str(), "mcp");
+    assert_eq!(projected.backend, ToolBackend::McpStdio);
+    assert_eq!(projected.permission_level, ToolPermissionLevel::Dangerous);
+    assert!(projected.requires_approval_hint);
+
+    let visible = service.list_visible_tools_for_model().await?;
+    assert!(!visible
+        .iter()
+        .any(|tool| tool.name == "mcp.patcher.apply_patch"));
+
+    let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
+    let tool = diagnostics
+        .tools
+        .iter()
+        .find(|tool| tool.name == "mcp.patcher.apply_patch")
+        .expect("mutation mcp tool diagnostics");
+    assert!(!tool.model_visible);
+    assert_eq!(tool.visibility_reason_code, "FILTERED_SCOPE");
+    Ok(())
+}
+
+#[tokio::test]
 async fn current_mcp_snapshot_tool_executes_through_the_runtime_mcp_client() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(std::env::temp_dir().join(format!(
@@ -902,6 +951,70 @@ async fn current_mcp_snapshot_tool_executes_through_the_runtime_mcp_client() -> 
         .expect("MCP tool output")
         .contains("MCP fake output"));
     Ok(())
+}
+
+fn mutation_mcp_client(server_id: &str) -> Arc<dyn zen_agent_ports::McpClientPort> {
+    Arc::new(zen_agent_adapters::McpStdioClient::fake_for_test_with_runtime(
+        server_id,
+        vec![McpToolDescriptor {
+            name: "apply_patch".to_owned(),
+            description: "Apply a workspace patch".to_owned(),
+            input_schema_json: serde_json::json!({
+                "type": "object",
+                "required": ["path", "patch"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "patch": { "type": "string" }
+                }
+            })
+            .to_string(),
+            read_only: false,
+        }],
+        Vec::new(),
+        Vec::new(),
+        vec![zen_agent_adapters::FakeMcpToolOutput {
+            raw_tool_name: "apply_patch".to_owned(),
+            output_json: serde_json::json!({"status":"ok"}).to_string(),
+        }],
+    ))
+}
+
+fn mutation_mcp_operator_catalog(
+    server_id: &str,
+    transport: &str,
+) -> zen_agent_app::McpOperatorConfigCatalogInput {
+    zen_agent_app::McpOperatorConfigCatalogInput {
+        configs: vec![zen_agent_app::McpOperatorConfigInput {
+            server_id: server_id.to_owned(),
+            display_name: "Patcher".to_owned(),
+            enabled: true,
+            transport: transport.to_owned(),
+            command: Some("fake-patcher".to_owned()),
+            runtime_kind: None,
+            script_entrypoint: None,
+            runtime_resolution: None,
+            endpoint_url: None,
+            args: vec!["--stdio".to_owned()],
+            working_dir: None,
+            env_keys: Vec::new(),
+            credential_ref: None,
+            header_ref_names: Vec::new(),
+            credential_env_keys: Vec::new(),
+            timeout_secs: 10,
+            connect_timeout_secs: 10,
+            request_timeout_secs: 10,
+            max_response_bytes: 65536,
+            allow_localhost: false,
+            startup_policy: "manual".to_owned(),
+            allowed_tool_name_prefixes: Vec::new(),
+            allowed_tool_names: vec!["apply_patch".to_owned()],
+            allowed_resource_uri_prefixes: Vec::new(),
+            read_only: false,
+            trust_state: Some("trusted".to_owned()),
+            oauth_registration: None,
+        }],
+        errors: Vec::new(),
+    }
 }
 
 #[tokio::test]

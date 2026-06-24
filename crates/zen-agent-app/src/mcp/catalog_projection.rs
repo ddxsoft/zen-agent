@@ -25,9 +25,13 @@ pub(crate) fn project_snapshot_tools_for_config(
         .iter()
         .map(String::as_str)
         .collect::<std::collections::BTreeSet<_>>();
+    let allow_mutation_projection = config.transport == "stdio";
     let tools = snapshot_tools
         .iter()
-        .filter(|tool| tool.read_only && allowed.contains(tool.name.as_str()))
+        .filter(|tool| {
+            allowed.contains(tool.name.as_str())
+                && (tool.read_only || allow_mutation_projection)
+        })
         .map(|tool| McpToolDescriptor {
             name: tool.name.clone(),
             description: tool.description.clone(),

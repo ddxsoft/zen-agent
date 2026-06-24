@@ -88,9 +88,6 @@ pub fn catalog_snapshot_query_for_config(
 }
 
 fn sanitize_tool_descriptor(tool: McpToolDescriptor) -> Option<McpCatalogSanitizedToolDescriptor> {
-    if !tool.read_only {
-        return None;
-    }
     let name = tool.name.trim();
     if !is_valid_tool_name(name) {
         return None;
@@ -109,7 +106,7 @@ fn sanitize_tool_descriptor(tool: McpToolDescriptor) -> Option<McpCatalogSanitiz
         name: name.to_owned(),
         description,
         input_schema_json,
-        read_only: true,
+        read_only: tool.read_only,
     })
 }
 
@@ -183,7 +180,7 @@ mod tests {
     };
 
     #[test]
-    fn sanitize_rejects_non_read_only_and_control_characters() {
+    fn sanitize_preserves_read_only_flag_and_rejects_control_characters() {
         let batch = sanitize_mcp_catalog_for_snapshot(
             vec![
                 McpToolDescriptor {
@@ -207,9 +204,12 @@ mod tests {
             ],
             vec![],
         );
-        assert_eq!(batch.tools.len(), 1);
-        assert_eq!(batch.degraded_tool_count, 2);
-        assert_eq!(batch.tools[0].name, "search_docs");
+        assert_eq!(batch.tools.len(), 2);
+        assert_eq!(batch.degraded_tool_count, 1);
+        assert_eq!(batch.tools[0].name, "write_docs");
+        assert!(!batch.tools[0].read_only);
+        assert_eq!(batch.tools[1].name, "search_docs");
+        assert!(batch.tools[1].read_only);
     }
 
     #[test]

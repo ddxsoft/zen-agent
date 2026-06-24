@@ -10,7 +10,7 @@ use zen_agent_domain::{
     PersonalBudgetLimit, PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
     SandboxProfileSelectedPayload, TaskId, ToolCallCompletedPayload, ToolCallId,
     ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
-    ToolRuntimeContractKind, ToolRuntimeOutcome, ToolSource, ToolSpec,
+    ToolPermissionLevel, ToolRuntimeContractKind, ToolRuntimeOutcome, ToolSource, ToolSpec,
 };
 use zen_agent_ports::{
     BudgetLedgerPort, BudgetUsageQuery, PolicyEvaluatorPort, SandboxProfileCatalogPort,
@@ -403,16 +403,28 @@ impl ToolService {
             .resolve_registered_tool(&tool_prompt.requested_tool_name)
             .await?;
         let tool_metadata = tool_metadata_for_event(registered_tool.as_ref());
+        let mut policy_request = zen_agent_domain::ToolPolicyRequest::for_tool(
+            session.workspace_id.clone(),
+            session.session_id.0.to_string(),
+            executing_task.task_id.0.to_string(),
+            tool_prompt.requested_tool_name.clone(),
+            1,
+        );
+        if let Some(tool) = registered_tool.as_ref().filter(|tool| tool.source == ToolSource::Mcp)
+        {
+            policy_request.mcp_risk_class = Some(
+                if tool.permission_level == ToolPermissionLevel::Read {
+                    "read_only"
+                } else {
+                    "write_workspace"
+                }
+                .to_owned(),
+            );
+        }
         let policy_decision = self
             .deps
             .policy
-            .evaluate_tool_request(zen_agent_domain::ToolPolicyRequest::for_tool(
-                session.workspace_id.clone(),
-                session.session_id.0.to_string(),
-                executing_task.task_id.0.to_string(),
-                tool_prompt.requested_tool_name.clone(),
-                1,
-            ))
+            .evaluate_tool_request(policy_request)
             .await?;
         let mut next_sequence_no = sequence_start;
         self.deps
