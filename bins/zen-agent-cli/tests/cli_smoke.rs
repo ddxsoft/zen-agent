@@ -473,6 +473,22 @@ fn cli_formats_mcp_authorization_commands_without_final_secret_leakage() {
 }
 
 #[test]
+fn mcp_registry_apply_renders_digest_and_next_action() {
+    let rendered = zen_agent_cli::format_mcp_registry_apply(
+        &zen_agent_cli::client::McpRegistryApplySnapshot {
+            state: "applied_pending_check".to_owned(),
+            reason_code: "mcp.registry.applied_pending_check".to_owned(),
+            config_revision: Some("sha256:reviewed-draft".to_owned()),
+            next_action: "mcp check".to_owned(),
+            redaction_marker: "REDACTED".to_owned(),
+        },
+    );
+    assert!(rendered.contains("sha256:reviewed-draft"));
+    assert!(rendered.contains("next_action: mcp check"));
+    assert!(!rendered.contains("canonical_payload"));
+}
+
+#[test]
 fn cli_formats_mcp_runtime_evidence_from_service_snapshot_without_path_scan() {
     let evidence = zen_agent_cli::client::McpServerCheckEvidenceSnapshot {
         evidence_id: "evidence-runtime".to_owned(),

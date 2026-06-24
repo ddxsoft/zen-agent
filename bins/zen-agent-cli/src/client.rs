@@ -163,6 +163,15 @@ pub struct ControlPlaneStatusSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpRegistryApplySnapshot {
+    pub state: String,
+    pub reason_code: String,
+    pub config_revision: Option<String>,
+    pub next_action: String,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedRuntimeStatusSnapshot {
     pub runtime_kind: String,
     pub enabled: bool,

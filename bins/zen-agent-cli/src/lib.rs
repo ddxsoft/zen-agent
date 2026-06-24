@@ -2685,6 +2685,17 @@ pub fn format_mcp_check_evidence(evidence: &client::McpServerCheckEvidenceSnapsh
     )
 }
 
+pub fn format_mcp_registry_apply(snapshot: &client::McpRegistryApplySnapshot) -> String {
+    format!(
+        "state: {}\nreason_code: {}\nconfig_revision: {}\nnext_action: {}\nredaction_marker: {}",
+        snapshot.state,
+        snapshot.reason_code,
+        snapshot.config_revision.as_deref().unwrap_or_default(),
+        snapshot.next_action,
+        snapshot.redaction_marker,
+    )
+}
+
 fn format_mcp_authorization_projection(server: &client::McpServerOperatorSnapshot) -> String {
     match server.authorization_state.as_deref() {
         Some(state) => format!(
