@@ -199,8 +199,8 @@ fn cli_parser_accepts_external_source_trust_upsert_command() {
 
 #[test]
 fn cli_formats_memory_quality_metadata_without_content() {
-    let rendered =
-        zen_agent_cli::format_memory_quality_snapshot(&zen_agent_cli::client::MemoryQualitySnapshot {
+    let rendered = zen_agent_cli::format_memory_quality_snapshot(
+        &zen_agent_cli::client::MemoryQualitySnapshot {
             workspace_id: "workspace-1".to_owned(),
             active_memory_count: 2,
             archived_memory_count: 0,
@@ -217,7 +217,8 @@ fn cli_formats_memory_quality_metadata_without_content() {
             vector_candidate_readiness: "insufficient".to_owned(),
             advisory_notes: vec!["metadata only".to_owned()],
             degraded_reason: None,
-        });
+        },
+    );
 
     assert!(rendered.contains("memory quality: workspace=workspace-1"));
     assert!(rendered.contains("recall_zero_match_rate=25.00%"));
@@ -485,7 +486,14 @@ fn mcp_registry_apply_renders_digest_and_next_action() {
     );
     assert!(rendered.contains("sha256:reviewed-draft"));
     assert!(rendered.contains("next_action: mcp check"));
-    assert!(!rendered.contains("canonical_payload"));
+    for forbidden in [
+        "canonical_payload",
+        "registry-bearer-secret",
+        "approval-token-secret",
+        "raw-sensitive-input",
+    ] {
+        assert!(!rendered.contains(forbidden));
+    }
 }
 
 #[test]

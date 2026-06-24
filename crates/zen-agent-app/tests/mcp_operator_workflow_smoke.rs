@@ -20,8 +20,8 @@ use zen_agent_domain::{
     ManagedRuntimeKind, McpAuthorizationState, McpOAuthAuthorizationRecord,
     McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId,
     McpOAuthDeviceAuthorizationJobState, McpOAuthMetadata, McpOAuthMetadataInput,
-    McpOAuthTokenBinding, McpOAuthTokenMaterial, McpServerId, McpTransport,
-    RuntimeResolutionState, WorkspaceId,
+    McpOAuthTokenBinding, McpOAuthTokenMaterial, McpServerId, McpTransport, RuntimeResolutionState,
+    WorkspaceId,
 };
 
 #[tokio::test]
@@ -52,6 +52,48 @@ async fn mcp_registry_approve_creates_immutable_draft_without_enabling_config() 
         .await?
         .iter()
         .any(|tool| tool.name.starts_with("mcp.")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_registry_approve_without_apply_cannot_check_or_execute_tool() -> Result<()> {
+    let service = RuntimeTestBuilder::sqlite().build_app().await?;
+    let candidate_id = discover_mcp_registry_candidate(&service, b"mcp-github-binary-v1").await?;
+
+    service
+        .extensions()
+        .approve_mcp_registry_candidate(mcp_registry_approval_request(candidate_id))
+        .await?;
+
+    let check_error = service
+        .diagnostics()
+        .check_mcp_server_for_operator("github")
+        .await
+        .expect_err("approved registry draft must not create a checkable server");
+    assert!(check_error
+        .to_string()
+        .contains("unknown MCP server: github"));
+    assert!(!service
+        .list_visible_tools_for_model()
+        .await?
+        .iter()
+        .any(|tool| tool.name == "mcp.github.search"));
+
+    let session = service.session().start_session().await?;
+    let execution_error = service
+        .session()
+        .submit_prompt(
+            session.session_id,
+            "tool:mcp.github.search {\"query\":\"raw-sensitive-input\"}".to_owned(),
+        )
+        .await
+        .expect_err("approved registry draft must not expose executable tool");
+    assert!(
+        execution_error
+            .to_string()
+            .contains("unsupported tool: mcp.github.search"),
+        "{execution_error}"
+    );
     Ok(())
 }
 
@@ -134,7 +176,10 @@ async fn mcp_registry_apply_requires_matching_draft_and_config_revision() -> Res
             expected_config_revision: None,
         })
         .await?;
-    assert_eq!(conflict.reason_code, "mcp.registry.config_revision_conflict");
+    assert_eq!(
+        conflict.reason_code,
+        "mcp.registry.config_revision_conflict"
+    );
     Ok(())
 }
 
@@ -167,9 +212,15 @@ async fn discover_mcp_registry_candidate(
                     .verifying_key()
                     .as_bytes()
                     .to_vec(),
-                [("publisher-primary".to_owned(), SigningKey::from_bytes(&[9_u8; 32]).verifying_key().as_bytes().to_vec())]
-                    .into_iter()
-                    .collect(),
+                [(
+                    "publisher-primary".to_owned(),
+                    SigningKey::from_bytes(&[9_u8; 32])
+                        .verifying_key()
+                        .as_bytes()
+                        .to_vec(),
+                )]
+                .into_iter()
+                .collect(),
             ),
             index_url: "https://registry.example/mcp/index.json".to_owned(),
             index_bytes: signed_mcp_registry_index(artifact),
@@ -874,7 +925,10 @@ async fn oauth_http_mcp_e2e_authorize_check_catalog_and_bounded_invoke() -> Resu
         .mcp_authorization()
         .mcp_authorization_status_for_operator("docs_http")
         .await?;
-    assert_eq!(status.authorization_state, Some(McpAuthorizationState::Authorized));
+    assert_eq!(
+        status.authorization_state,
+        Some(McpAuthorizationState::Authorized)
+    );
     assert_eq!(status.redaction_marker, "REDACTED");
 
     let check = service
@@ -930,13 +984,17 @@ async fn oauth_http_mcp_e2e_authorize_check_catalog_and_bounded_invoke() -> Resu
         "CLIENT-SECRET-M4",
         "RAW-PROVIDER-BODY-M4",
     ] {
-        assert!(!public_output.contains(secret), "public output leaked {secret}");
+        assert!(
+            !public_output.contains(secret),
+            "public output leaked {secret}"
+        );
     }
     Ok(())
 }
 
 #[tokio::test]
-async fn oauth_http_mcp_e2e_failure_revoked_blocks_check_and_invoke_before_transport() -> Result<()> {
+async fn oauth_http_mcp_e2e_failure_revoked_blocks_check_and_invoke_before_transport() -> Result<()>
+{
     let mcp_client = CountingMcpClient::ready("docs_http");
     let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
     let auth_store = Arc::new(FakeAuthorizationStore::default());

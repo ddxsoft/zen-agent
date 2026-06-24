@@ -1,5 +1,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use ed25519_dalek::{Signer, SigningKey};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc, Mutex, MutexGuard,
@@ -15,10 +17,10 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
     McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId, McpOAuthGrantPolicy,
     McpOAuthMetadata, McpOAuthMetadataInput, McpOAuthRegistration, McpOAuthRegistrationInput,
-    McpServerId, MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds,
-    MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
-    MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState, MemoryId,
-    MemoryImportanceSignal, MemoryImportanceTag, MemoryScope, ModelMessage,
+    McpServerId, McpTransport, MemoryArchivistMode, MemoryArchivistPreset,
+    MemoryArchivistThresholds, MemoryArchivistTrigger, MemoryDepositionCandidate,
+    MemoryDepositionKind, MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState,
+    MemoryId, MemoryImportanceSignal, MemoryImportanceTag, MemoryScope, ModelMessage,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, McpOAuthDeviceAuthorizationStorePort,
@@ -36,11 +38,11 @@ use zen_agent_proto::control::{
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     task_control_client::TaskControlClient, ActivateSkillVersionRequest,
-    BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskRequest,
-    CommitMemoryImportanceRequest, CreateDelegatedTaskPlanRequest, DisableProfileFactRequest,
-    ExplainProfileFactRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
-    GetAggregatedDiagnosticsRequest, GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest,
-    GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
+    ApplyMcpRegistryDraftRequest, BootstrapManagedRuntimeRequest, CancelChildTaskRequest,
+    CancelTaskRequest, CommitMemoryImportanceRequest, CreateDelegatedTaskPlanRequest,
+    DisableProfileFactRequest, ExplainProfileFactRequest, ExplainSkillPackageRequest,
+    ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest, GetMcpAuthorizationStatusRequest,
+    GetMemoryQualityRequest, GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
     GetVersionRequest, HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
@@ -221,6 +223,98 @@ async fn grpc_list_extensions_returns_gateway_plugin_and_skill_catalog() -> Resu
         .expect("workspace skill");
     assert_eq!(workspace.source, "Profile");
     assert_eq!(workspace.format, "LegacyJsonDescriptor");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_registry_apply_maps_redacted_cas_conflict() -> Result<()> {
+    let temp_root =
+        std::env::temp_dir().join(format!("zen-agent-grpc-mcp-registry-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let db_url = format!(
+        "sqlite://{}",
+        temp_root
+            .join("mcp-registry.sqlite3")
+            .to_string_lossy()
+            .replace('\\', "/")
+    );
+    let setup_app = RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_app()
+        .await?;
+    let discovered = setup_app
+        .extensions()
+        .discover_mcp_registry(zen_agent_app::McpRegistryDiscoverRequest {
+            allowlist: grpc_mcp_registry_allowlist(),
+            index_url: "https://registry.example/mcp/index.json".to_owned(),
+            index_bytes: grpc_signed_mcp_registry_index(b"mcp-github-binary-v1"),
+        })
+        .await?;
+    let candidate_id = discovered.candidates[0].candidate_id.clone();
+    let approved = setup_app
+        .extensions()
+        .approve_mcp_registry_candidate(zen_agent_app::McpRegistryApproveRequest {
+            candidate_id: candidate_id.clone(),
+            transport: McpTransport::Stdio,
+            endpoint_or_command: "mcp-github".to_owned(),
+            args: vec!["--read-only".to_owned()],
+            allowed_tool_names: vec!["mcp.github.search".to_owned()],
+            trust_policy_digest: format!("sha256:{}", "a".repeat(64)),
+            artifact_reference: "oci://registry.example/mcp-github@sha256:immutable".to_owned(),
+            oauth_registration_id: None,
+            expires_at: None,
+        })
+        .await?;
+    setup_app
+        .extensions()
+        .apply_mcp_registry_draft(zen_agent_app::McpRegistryApplyRequest {
+            workspace_id: "default".to_owned(),
+            candidate_id: candidate_id.clone(),
+            draft_digest: approved.draft_digest.clone(),
+            expected_config_revision: None,
+        })
+        .await?;
+
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.background_scheduler_enabled = false;
+    config.database_url = db_url;
+    let (endpoint, shutdown_tx, server_task) = spawn_service_with_resolved_config(config).await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+
+    let reply = client
+        .apply_mcp_registry_draft(ApplyMcpRegistryDraftRequest {
+            workspace_id: "default".to_owned(),
+            candidate_id,
+            draft_digest: approved.draft_digest,
+            expected_config_revision: None,
+        })
+        .await?
+        .into_inner();
+
+    let apply = reply.apply.expect("apply snapshot");
+    assert_eq!(apply.state, "not_applied");
+    assert_eq!(apply.reason_code, "mcp.registry.config_revision_conflict");
+    assert_eq!(apply.next_action, "review");
+    assert_eq!(apply.redaction_marker, "REDACTED");
+    let rendered = format!("{apply:?}");
+    for forbidden in [
+        "registry-bearer-secret",
+        "approval-token-secret",
+        "raw-sensitive-input",
+        "canonical_payload",
+        "signature",
+    ] {
+        assert!(!rendered.contains(forbidden));
+    }
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -5821,6 +5915,62 @@ fn seed_default_skill_descriptors(layout: &zen_agent_core::LocalProfileLayout) -
 }"#,
     )?;
     Ok(())
+}
+
+fn grpc_mcp_registry_allowlist() -> zen_agent_adapters::McpRegistryIndexAllowlist {
+    zen_agent_adapters::McpRegistryIndexAllowlist::new(
+        "mcp-registry",
+        "https://registry.example/mcp/index.json",
+        "root-primary",
+        SigningKey::from_bytes(&[7_u8; 32])
+            .verifying_key()
+            .as_bytes()
+            .to_vec(),
+        [(
+            "publisher-primary".to_owned(),
+            SigningKey::from_bytes(&[9_u8; 32])
+                .verifying_key()
+                .as_bytes()
+                .to_vec(),
+        )]
+        .into_iter()
+        .collect(),
+    )
+}
+
+fn grpc_signed_mcp_registry_index(artifact: &[u8]) -> Vec<u8> {
+    let manifest = br#"{\"command\":\"mcp-github\",\"env\":{\"AUTHORIZATION\":\"Bearer registry-bearer-secret\"},\"input\":\"raw-sensitive-input\"}"#;
+    let digest = |bytes: &[u8]| {
+        use sha2::{Digest, Sha256};
+        format!("sha256:{:x}", Sha256::digest(bytes))
+    };
+    let payload = serde_json::json!({
+        "registry_id": "mcp-registry",
+        "publisher_keys": [{
+            "key_id": "publisher-primary",
+            "public_key": BASE64.encode(SigningKey::from_bytes(&[9_u8; 32]).verifying_key().as_bytes()),
+        }],
+        "entries": [{
+            "server_package_id": "github",
+            "version": "1.0.0",
+            "publisher_key_id": "publisher-primary",
+            "manifest": BASE64.encode(manifest),
+            "manifest_digest": digest(manifest),
+            "transport": "stdio",
+            "artifact_reference": "mcp-github-v1",
+            "artifact": BASE64.encode(artifact),
+            "artifact_digest": digest(artifact),
+        }],
+    });
+    let canonical = serde_json::to_vec(&payload).expect("registry payload");
+    let signature = SigningKey::from_bytes(&[7_u8; 32]).sign(&canonical);
+    serde_json::to_vec(&serde_json::json!({
+        "registry_id": "mcp-registry",
+        "root_key_id": "root-primary",
+        "canonical_payload": BASE64.encode(canonical),
+        "signature": BASE64.encode(signature.to_bytes()),
+    }))
+    .expect("signed registry envelope")
 }
 
 fn seed_grpc_executable_skill(profile_dir: &std::path::Path) -> Result<()> {

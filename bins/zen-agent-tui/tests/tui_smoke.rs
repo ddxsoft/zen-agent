@@ -13,7 +13,14 @@ fn mcp_registry_apply_renders_digest_and_next_action() {
     );
     assert!(rendered.contains("sha256:reviewed-draft"));
     assert!(rendered.contains("next_action=mcp check"));
-    assert!(!rendered.contains("canonical_payload"));
+    for forbidden in [
+        "canonical_payload",
+        "registry-bearer-secret",
+        "approval-token-secret",
+        "raw-sensitive-input",
+    ] {
+        assert!(!rendered.contains(forbidden));
+    }
 }
 use std::path::PathBuf;
 use tokio::net::TcpListener;
@@ -993,13 +1000,8 @@ async fn tui_fetches_service_owned_bounded_recall_diagnostics() -> Result<()> {
         &workspace_root,
     )
     .await?;
-    let rendered = zen_agent_tui::run_session_diagnostics_once_for_test(
-        endpoint,
-        session_id,
-        140,
-        80,
-    )
-    .await?;
+    let rendered =
+        zen_agent_tui::run_session_diagnostics_once_for_test(endpoint, session_id, 140, 80).await?;
 
     assert!(rendered.contains("memory:"));
     assert!(rendered.contains("recall"));

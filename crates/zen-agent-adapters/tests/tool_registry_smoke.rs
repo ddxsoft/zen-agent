@@ -77,6 +77,35 @@ fn mcp_registry_discovery_rejects_manifest_or_artifact_digest_mismatch() {
     }
 }
 
+#[test]
+fn mcp_registry_discovery_redacts_sensitive_fixture_values() {
+    let fixture = signed_sensitive_mcp_registry_fixture();
+
+    let outcome = verify_signed_mcp_registry_index(
+        &mcp_registry_allowlist(),
+        "https://registry.example/mcp/index.json",
+        &fixture,
+    );
+
+    assert_eq!(outcome.status(), McpRegistryVerificationStatus::Verified);
+    assert_eq!(outcome.candidates().len(), 1);
+    let rendered_evidence = serde_json::to_string(outcome.evidence()).expect("evidence json");
+    let rendered_candidate =
+        serde_json::to_string(outcome.candidate().expect("candidate")).expect("candidate json");
+    let debug_outcome = format!("{outcome:?}");
+    for forbidden in [
+        "registry-bearer-secret",
+        "approval-token-secret",
+        "raw-sensitive-input",
+        "canonical_payload",
+        "signature",
+    ] {
+        assert!(!rendered_evidence.contains(forbidden));
+        assert!(!rendered_candidate.contains(forbidden));
+        assert!(!debug_outcome.contains(forbidden));
+    }
+}
+
 fn mcp_registry_allowlist() -> McpRegistryIndexAllowlist {
     let root = SigningKey::from_bytes(&[7_u8; 32]);
     McpRegistryIndexAllowlist::new(
@@ -94,6 +123,38 @@ fn mcp_registry_allowlist() -> McpRegistryIndexAllowlist {
         .into_iter()
         .collect(),
     )
+}
+
+fn signed_sensitive_mcp_registry_fixture() -> Vec<u8> {
+    let manifest = br#"{\"command\":\"mcp-github\",\"env\":{\"AUTHORIZATION\":\"Bearer registry-bearer-secret\"},\"input\":\"raw-sensitive-input\"}"#;
+    let artifact = b"approval-token-secret";
+    let payload = json!({
+        "registry_id": "mcp-registry",
+        "publisher_keys": [{
+            "key_id": "publisher-primary",
+            "public_key": BASE64.encode(SigningKey::from_bytes(&[9_u8; 32]).verifying_key().as_bytes()),
+        }],
+        "entries": [{
+            "server_package_id": "github",
+            "version": "1.0.0",
+            "publisher_key_id": "publisher-primary",
+            "manifest": BASE64.encode(manifest),
+            "manifest_digest": sha256_prefixed(manifest),
+            "transport": "stdio",
+            "artifact_reference": "mcp-github-v1",
+            "artifact": BASE64.encode(artifact),
+            "artifact_digest": sha256_prefixed(artifact),
+        }],
+    });
+    let canonical_payload = serde_json::to_vec(&payload).expect("canonical payload");
+    let signature = SigningKey::from_bytes(&[7_u8; 32]).sign(&canonical_payload);
+    serde_json::to_vec(&json!({
+        "registry_id": "mcp-registry",
+        "root_key_id": "root-primary",
+        "canonical_payload": BASE64.encode(canonical_payload),
+        "signature": BASE64.encode(signature.to_bytes()),
+    }))
+    .expect("signed index envelope")
 }
 
 fn signed_mcp_registry_fixture(
