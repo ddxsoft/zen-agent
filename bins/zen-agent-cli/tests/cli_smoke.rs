@@ -497,6 +497,43 @@ fn mcp_registry_apply_renders_digest_and_next_action() {
 }
 
 #[test]
+fn mcp_mutation_approval_never_renders_replayable_token() {
+    let approval = zen_agent_cli::client::ApprovalRequestSnapshot {
+        approval_request_id: "approval-m4".to_owned(),
+        task_id: "task-m4".to_owned(),
+        approval_state: "PENDING".to_owned(),
+        requested_action: serde_json::json!({
+            "kind": "policy_tool_approval",
+            "tool_name": "mcp.patcher.apply_patch",
+            "mcp_mutation": true,
+            "mcp_approval_binding_digest": "sha256:binding-summary",
+            "mcp_preview_summary_json": "{\"path\":\"src/lib.rs\"}",
+            "approval_token": "APPROVAL_TOKEN_M4_SENTINEL",
+            "raw_input": "RAW_INPUT_M4_SENTINEL"
+        })
+        .to_string(),
+        reason: "mcp.tool.mutation_grant_verified".to_owned(),
+        resolution_note: String::new(),
+        command: None,
+        path: None,
+        workspace_root: None,
+        sandbox_profile_name: "WORKSPACE_WRITE".to_owned(),
+        estimated_tool_units: 1,
+        risk_reason: "write_workspace".to_owned(),
+        pattern_key: String::new(),
+        operator_explanation: String::new(),
+        remembered_decision_state: String::new(),
+    };
+    let rendered = zen_agent_cli::format_mcp_mutation_approval(&approval);
+    assert!(rendered.contains("approval-m4"));
+    assert!(rendered.contains("mcp.patcher.apply_patch"));
+    assert!(rendered.contains("sha256:binding-summary"));
+    assert!(rendered.contains("src/lib.rs"));
+    assert!(!rendered.contains("APPROVAL_TOKEN_M4_SENTINEL"));
+    assert!(!rendered.contains("RAW_INPUT_M4_SENTINEL"));
+}
+
+#[test]
 fn cli_formats_mcp_runtime_evidence_from_service_snapshot_without_path_scan() {
     let evidence = zen_agent_cli::client::McpServerCheckEvidenceSnapshot {
         evidence_id: "evidence-runtime".to_owned(),

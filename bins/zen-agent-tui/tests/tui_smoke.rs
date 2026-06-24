@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 #[test]
-fn mcp_registry_apply_renders_digest_and_next_action() {
+fn mcp_registry_apply_renders_redacted_draft_state() {
     let rendered = zen_agent_tui::ui::render_mcp_registry_apply_for_test(
         &zen_agent_tui::client::McpRegistryApplySnapshot {
             state: "applied_pending_check".to_owned(),

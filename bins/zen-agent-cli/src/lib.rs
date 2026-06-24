@@ -2696,6 +2696,33 @@ pub fn format_mcp_registry_apply(snapshot: &client::McpRegistryApplySnapshot) ->
     )
 }
 
+pub fn format_mcp_mutation_approval(snapshot: &client::ApprovalRequestSnapshot) -> String {
+    let action = serde_json::from_str::<serde_json::Value>(&snapshot.requested_action)
+        .unwrap_or(serde_json::Value::Null);
+    let tool_name = action
+        .get("tool_name")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let binding_digest = action
+        .get("mcp_approval_binding_digest")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let preview = action
+        .get("mcp_preview_summary_json")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("REDACTED");
+    format!(
+        "approval_request_id: {}\nstate: {}\ntool_name: {}\nbinding_digest: {}\npreview: {}\nsandbox: {}\nrisk: {}",
+        snapshot.approval_request_id,
+        snapshot.approval_state,
+        tool_name,
+        binding_digest,
+        preview,
+        snapshot.sandbox_profile_name,
+        snapshot.risk_reason,
+    )
+}
+
 pub async fn run_mcp_registry_apply_command(
     endpoint: String,
     workspace_id: String,
