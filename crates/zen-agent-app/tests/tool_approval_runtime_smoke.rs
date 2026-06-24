@@ -1102,6 +1102,207 @@ async fn mcp_mutation_request_creates_single_use_approval_without_remembered_dec
     Ok(())
 }
 
+const MCP_M3_ACCESS_TOKEN_SENTINEL: &str = "ACCESS_TOKEN_M3_SENTINEL";
+const MCP_M3_REFRESH_TOKEN_SENTINEL: &str = "REFRESH_TOKEN_M3_SENTINEL";
+const MCP_M3_CLIENT_SECRET_SENTINEL: &str = "CLIENT_SECRET_M3_SENTINEL";
+const MCP_M3_RAW_BODY_SENTINEL: &str = "RAW_BODY_M3_SENTINEL";
+
+fn assert_mcp_mutation_audit_redacted(blob: &str) {
+    for sentinel in [
+        MCP_M3_ACCESS_TOKEN_SENTINEL,
+        MCP_M3_REFRESH_TOKEN_SENTINEL,
+        MCP_M3_CLIENT_SECRET_SENTINEL,
+        MCP_M3_RAW_BODY_SENTINEL,
+    ] {
+        assert!(
+            !blob.contains(sentinel),
+            "audit leak detected for sentinel {sentinel}: {blob}"
+        );
+    }
+
+    let audit = if let Ok(payload) = serde_json::from_str::<serde_json::Value>(blob) {
+        if let Some(output) = payload.get("output_json").and_then(|value| value.as_str()) {
+            serde_json::from_str(output).expect("audit output_json payload")
+        } else {
+            payload
+        }
+    } else {
+        serde_json::from_str(blob).expect("audit json payload")
+    };
+
+    assert_eq!(audit["contract_kind"], "mcp_mutation_outcome");
+    assert!(
+        audit.get("output_json").is_none(),
+        "raw MCP payload must not appear in audit evidence: {audit}"
+    );
+    assert!(
+        audit.get("access_token").is_none(),
+        "credential material must not appear in audit evidence: {audit}"
+    );
+}
+
+fn assert_mcp_mutation_audit_fields(audit: &serde_json::Value) {
+    assert_eq!(audit["contract_kind"], "mcp_mutation_outcome");
+    assert!(audit["approval_request_id"].as_str().is_some());
+    assert!(audit["approval_binding_digest"]
+        .as_str()
+        .expect("binding digest")
+        .starts_with("sha256:"));
+    assert_eq!(audit["risk_class"], "write_workspace");
+    assert!(audit["scope_summary"].as_str().is_some());
+    assert!(audit["result_category"].as_str().is_some());
+    assert!(audit.get("rollback_hint").is_some());
+}
+
+#[tokio::test]
+async fn mcp_mutation_audit_is_redacted_and_records_binding_digest() -> Result<()> {
+    let workspace = unique_workspace("mcp-mutation-audit-success")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_mcp_operator_with_config(
+            mutation_mcp_client_with_secret_output("patcher"),
+            mutation_mcp_operator_catalog("patcher", "stdio"),
+            vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000743",
+                "mcp.patcher",
+            )?],
+        )
+        .await?;
+    service
+        .diagnostics()
+        .check_mcp_server_for_operator("patcher")
+        .await?;
+
+    let started = service.session().start_session().await?;
+    let waiting = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            format!(
+                "tool:mcp.patcher.apply_patch {{\"path\":\"src/lib.rs\",\"patch\":\"@@ -1 +1 @@\",\"token\":\"{MCP_M3_ACCESS_TOKEN_SENTINEL}\",\"client_secret\":\"{MCP_M3_CLIENT_SECRET_SENTINEL}\",\"rollback_hint\":\"restore workspace snapshot\"}}"
+            ),
+        )
+        .await?;
+    let approval_id = waiting.approval_request_id.clone().expect("approval id");
+    let approval = service
+        .task()
+        .get_approval_request(approval_id.clone())
+        .await?
+        .expect("approval");
+    let action: serde_json::Value = serde_json::from_str(&approval.requested_action)?;
+    let binding_digest = action["mcp_approval_binding_digest"]
+        .as_str()
+        .expect("binding digest")
+        .to_owned();
+
+    let approved = service
+        .task()
+        .respond_approval(approval_id.clone(), "approve".to_owned(), "ok".to_owned())
+        .await?;
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(approved.task_id.clone())
+        .await?;
+    let success_output: serde_json::Value =
+        serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap())?;
+    assert_mcp_mutation_audit_fields(&success_output);
+    assert_eq!(success_output["approval_request_id"], approval_id);
+    assert_eq!(success_output["approval_binding_digest"], binding_digest);
+    assert_eq!(success_output["result_category"], "succeeded");
+    assert_mcp_mutation_audit_redacted(&tool_calls[0].output_json.as_deref().unwrap());
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    let completed = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ToolCallCompleted"
+                && event.payload_json.contains("mcp.patcher.apply_patch")
+                && event.payload_json.contains("SUCCEEDED")
+        })
+        .expect("successful tool completion event");
+    assert_mcp_mutation_audit_redacted(&completed.payload_json);
+    let payload: serde_json::Value = serde_json::from_str(&completed.payload_json)?;
+    let event_output: serde_json::Value =
+        serde_json::from_str(payload["output_json"].as_str().unwrap())?;
+    assert_mcp_mutation_audit_fields(&event_output);
+    assert_eq!(event_output["approval_binding_digest"], binding_digest);
+
+    let failure_workspace = unique_workspace("mcp-mutation-audit-failure")?;
+    let failure_service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(failure_workspace)
+        .build_mcp_operator_with_config(
+            mutation_mcp_client("patcher"),
+            mutation_mcp_operator_catalog("patcher", "stdio"),
+            vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000744",
+                "mcp.patcher",
+            )?],
+        )
+        .await?;
+    failure_service
+        .diagnostics()
+        .check_mcp_server_for_operator("patcher")
+        .await?;
+    let failure_started = failure_service.session().start_session().await?;
+    let failure_waiting = failure_service
+        .session()
+        .submit_prompt(
+            failure_started.session_id.clone(),
+            format!(
+                "tool:mcp.patcher.apply_patch {{\"path\":\"../outside.txt\",\"patch\":\"@@ -1 +1 @@\",\"authorization\":\"Bearer {MCP_M3_REFRESH_TOKEN_SENTINEL}\",\"raw_body\":\"{MCP_M3_RAW_BODY_SENTINEL}\"}}"
+            ),
+        )
+        .await?;
+    let failure_approval_id = failure_waiting
+        .approval_request_id
+        .clone()
+        .expect("approval id");
+    let failure_task_id = failure_waiting.task_id.clone();
+    let failure_error = failure_service
+        .task()
+        .respond_approval(
+            failure_approval_id.clone(),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await
+        .expect_err("workspace escape should fail after approval");
+    assert!(failure_error
+        .to_string()
+        .contains("mcp.tool.path_out_of_scope"));
+
+    let failure_calls = failure_service
+        .task()
+        .list_task_tool_calls(failure_task_id.clone())
+        .await?;
+    let failure_output: serde_json::Value =
+        serde_json::from_str(failure_calls[0].output_json.as_deref().unwrap())?;
+    assert_mcp_mutation_audit_fields(&failure_output);
+    assert_eq!(failure_output["approval_request_id"], failure_approval_id);
+    assert_eq!(failure_output["result_category"], "failed");
+    assert_mcp_mutation_audit_redacted(&failure_calls[0].output_json.as_deref().unwrap());
+
+    let failure_events = failure_service
+        .session()
+        .list_runtime_events_after(failure_started.session_id, 0)
+        .await?;
+    let failure_event = failure_events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ToolCallCompleted"
+                && event.payload_json.contains("mcp.patcher.apply_patch")
+                && event.payload_json.contains("FAILED")
+        })
+        .expect("failed tool completion event");
+    assert_mcp_mutation_audit_redacted(&failure_event.payload_json);
+    Ok(())
+}
+
 #[tokio::test]
 async fn mcp_mutation_approval_is_atomically_single_use() -> Result<()> {
     let workspace = unique_workspace("mcp-mutation-single-use")?;
@@ -1206,6 +1407,25 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
 }
 
 fn mutation_mcp_client(server_id: &str) -> Arc<dyn McpClientPort> {
+    mutation_mcp_client_with_output(
+        server_id,
+        serde_json::json!({"status":"ok"}).to_string(),
+    )
+}
+
+fn mutation_mcp_client_with_secret_output(server_id: &str) -> Arc<dyn McpClientPort> {
+    mutation_mcp_client_with_output(
+        server_id,
+        serde_json::json!({
+            "status": "ok",
+            "access_token": MCP_M3_ACCESS_TOKEN_SENTINEL,
+            "raw_body": MCP_M3_RAW_BODY_SENTINEL,
+        })
+        .to_string(),
+    )
+}
+
+fn mutation_mcp_client_with_output(server_id: &str, output_json: String) -> Arc<dyn McpClientPort> {
     Arc::new(McpStdioClient::fake_for_test_with_runtime(
         server_id,
         vec![McpToolDescriptor {
@@ -1226,7 +1446,7 @@ fn mutation_mcp_client(server_id: &str) -> Arc<dyn McpClientPort> {
         Vec::new(),
         vec![FakeMcpToolOutput {
             raw_tool_name: "apply_patch".to_owned(),
-            output_json: serde_json::json!({"status":"ok"}).to_string(),
+            output_json,
         }],
     ))
 }

@@ -39,6 +39,10 @@ use crate::{
             ToolTaskTransitionIntent,
         },
     },
+    autonomy::workflow::audit::{
+        extract_mcp_mutation_scope_summary, mcp_mutation_risk_class, McpMutationAuditInput,
+        project_mcp_mutation_failure_output, project_mcp_mutation_success_output,
+    },
     ecosystem::{
         snapshot::{
             EcosystemSourceProjectionInput, EcosystemToolProjectionInput, LocalEcosystemBuildInput,
@@ -567,6 +571,7 @@ impl ToolService {
                                 ..policy_decision
                             },
                             next_sequence_no,
+                            None,
                         )
                         .await?;
                     Ok(self.tool_execution_result_to_call_outcome(outcome))
@@ -586,6 +591,7 @@ impl ToolService {
                 tool_prompt,
                 policy_decision,
                 next_sequence_no,
+                None,
             )
             .await?;
         Ok(self.tool_execution_result_to_call_outcome(outcome))
@@ -598,6 +604,7 @@ impl ToolService {
         tool_prompt: ParsedToolPrompt,
         policy_decision: zen_agent_domain::PolicyDecision,
         sequence_start: i64,
+        mcp_mutation_audit: Option<McpMutationExecutionAuditContext>,
     ) -> Result<RegisteredToolExecutionResult> {
         let mut next_sequence_no = sequence_start;
         let mut pending_task_transitions = Vec::new();
@@ -725,6 +732,21 @@ impl ToolService {
             )
             .await?;
 
+        let mcp_mutation_audit_base = if is_mcp_mutation_tool(&tool_spec) {
+            mcp_mutation_audit
+                .as_ref()
+                .map(|audit| {
+                    build_mcp_mutation_audit_input(
+                        &tool_spec,
+                        &tool_call.tool_name,
+                        audit,
+                    )
+                })
+                .transpose()?
+        } else {
+            None
+        };
+
         let execution_result = if tool_call.tool_name == "memory.recall_on_demand" {
             Ok(self
                 .execute_memory_recall_tool(
@@ -750,14 +772,23 @@ impl ToolService {
                 })
                 .await
         };
-        let execution = match execution_result {
+        let mut execution = match execution_result {
             Ok(execution) => execution,
             Err(error) => {
+                let error_text = error.to_string();
+                let output_json = match &mcp_mutation_audit_base {
+                    Some(base) => project_mcp_mutation_failure_output(
+                        base.clone(),
+                        mcp_mutation_reason_code(&error_text),
+                        &error_text,
+                    )?,
+                    None => tool_failed_output_json(error_text.clone()),
+                };
                 self.complete_failed_tool_call(
                     &session.session_id,
                     &waiting_task,
                     tool_call,
-                    tool_failed_output_json(error.to_string()),
+                    output_json,
                     &mut next_sequence_no,
                 )
                 .await?;
@@ -769,22 +800,35 @@ impl ToolService {
                     &mut next_sequence_no,
                 ));
                 return Ok(RegisteredToolExecutionResult::Failed(
-                    self.tool_failure_outcome(error.to_string(), transitions),
+                    self.tool_failure_outcome(error_text, transitions),
                 ));
             }
         };
 
+        if let Some(base) = &mcp_mutation_audit_base {
+            execution.output_json =
+                project_mcp_mutation_success_output(&execution.output_json, base.clone())?;
+        }
+
         if let Some(error_message) =
             tool_execution_failure_message(&tool_call.tool_name, &execution)
         {
+            let failure_output = match &mcp_mutation_audit_base {
+                Some(base) => project_mcp_mutation_failure_output(
+                    base.clone(),
+                    mcp_mutation_reason_code(&error_message),
+                    &error_message,
+                )?,
+                None => tool_failed_output_json_with_evidence(
+                    error_message.clone(),
+                    &execution.output_json,
+                ),
+            };
             self.complete_failed_tool_call(
                 &session.session_id,
                 &waiting_task,
                 tool_call,
-                tool_failed_output_json_with_evidence(
-                    error_message.clone(),
-                    &execution.output_json,
-                ),
+                failure_output,
                 &mut next_sequence_no,
             )
             .await?;
@@ -1164,8 +1208,74 @@ struct McpMutationApprovalMetadata {
     expires_at: String,
 }
 
+#[derive(Debug, Clone)]
+struct McpMutationExecutionAuditContext {
+    approval_request_id: String,
+    approval_binding_digest: String,
+    preview_summary_json: String,
+    input_digest: String,
+    rollback_hint: Option<String>,
+}
+
 fn is_mcp_mutation_tool(tool: &ToolSpec) -> bool {
     tool.source == ToolSource::Mcp && tool.permission_level != ToolPermissionLevel::Read
+}
+
+fn enrich_mcp_mutation_audit_context(
+    mut context: McpMutationExecutionAuditContext,
+    input_json: &str,
+) -> Result<McpMutationExecutionAuditContext> {
+    if let Some(digest) = serde_json::from_str::<serde_json::Value>(input_json)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("mcp_preview")
+                .and_then(|item| item.get("input_digest"))
+                .and_then(|item| item.as_str())
+                .map(str::to_owned)
+        })
+    {
+        context.input_digest = digest;
+    }
+    let sanitized = redact_mcp_mutation_input(input_json)?;
+    let preview = build_mcp_mutation_preview(&serde_json::to_string(&sanitized)?)?;
+    context.preview_summary_json = preview.summary_json;
+    context.rollback_hint = preview.rollback_hint;
+    Ok(context)
+}
+
+fn build_mcp_mutation_audit_input(
+    tool_spec: &ToolSpec,
+    tool_name: &str,
+    audit: &McpMutationExecutionAuditContext,
+) -> Result<McpMutationAuditInput> {
+    Ok(McpMutationAuditInput {
+        approval_request_id: Some(audit.approval_request_id.clone()),
+        approval_binding_digest: audit.approval_binding_digest.clone(),
+        risk_class: mcp_mutation_risk_class(tool_spec.permission_level.clone()).to_owned(),
+        scope_summary: extract_mcp_mutation_scope_summary(&audit.preview_summary_json),
+        result_category: String::new(),
+        rollback_hint: audit.rollback_hint.clone(),
+        normalized_tool_name: tool_name.to_owned(),
+        server_id: None,
+        input_digest: if audit.input_digest.is_empty() {
+            None
+        } else {
+            Some(audit.input_digest.clone())
+        },
+        reason_code: None,
+        message: None,
+        original_bytes: None,
+        returned_bytes: None,
+        truncated: None,
+    })
+}
+
+fn mcp_mutation_reason_code(error: &str) -> &str {
+    error
+        .split_whitespace()
+        .find(|token| token.starts_with("mcp.tool."))
+        .unwrap_or("tool_failed")
 }
 
 fn build_mcp_mutation_approval_metadata(
@@ -1486,6 +1596,25 @@ impl ToolRuntime for ToolService {
             risk_reason: None,
             approval_pattern_key: None,
         };
+        let mcp_mutation_audit = input
+            .mcp_approval_binding_digest
+            .as_ref()
+            .map(|binding_digest| {
+                enrich_mcp_mutation_audit_context(
+                    McpMutationExecutionAuditContext {
+                        approval_request_id: input
+                            .approval_request_id
+                            .clone()
+                            .expect("mcp mutation approval id"),
+                        approval_binding_digest: binding_digest.clone(),
+                        preview_summary_json: String::new(),
+                        input_digest: String::new(),
+                        rollback_hint: None,
+                    },
+                    &input.input_json,
+                )
+            })
+            .transpose()?;
         self.execute_allowed_tool_request(
             input.session,
             input.task,
@@ -1496,6 +1625,7 @@ impl ToolRuntime for ToolService {
             },
             policy_decision,
             input.sequence_start,
+            mcp_mutation_audit,
         )
         .await
     }
