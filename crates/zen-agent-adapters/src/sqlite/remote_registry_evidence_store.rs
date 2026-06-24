@@ -1,3 +1,4 @@
+// Refresh evidence is for skill/package registries and is never an MCP candidate payload.
 use anyhow::Result;
 use async_trait::async_trait;
 use sqlx::Row;

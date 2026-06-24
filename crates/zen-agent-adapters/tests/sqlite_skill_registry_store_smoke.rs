@@ -1,13 +1,109 @@
 use anyhow::Result;
+use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
+    McpRegistryCandidate, McpRegistryCandidateInput, McpRegistryCandidateState,
+    McpRegistryDraft, McpRegistryDraftInput, McpTransport,
     SkillCandidateId, SkillContextBlock, SkillFilesystemProvenance, SkillFilesystemProvenanceKind,
     SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
     SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
 };
-use zen_agent_ports::SkillRegistryStorePort;
+use zen_agent_ports::{McpRegistryStorePort, SkillRegistryStorePort};
+
+fn mcp_registry_candidate() -> McpRegistryCandidate {
+    McpRegistryCandidate::new(McpRegistryCandidateInput {
+        registry_id: "official-registry".to_owned(),
+        server_package_id: "docs-server".to_owned(),
+        version: "1.2.3".to_owned(),
+        manifest_digest: format!("sha256:{}", "a".repeat(64)),
+        artifact_digest: Some(format!("sha256:{}", "b".repeat(64))),
+        publisher_key_id: "publisher-docs".to_owned(),
+        registry_key_id: "registry-root-1".to_owned(),
+        state: McpRegistryCandidateState::Validated,
+    })
+    .expect("candidate")
+}
+
+fn mcp_registry_draft(candidate: McpRegistryCandidate) -> McpRegistryDraft {
+    McpRegistryDraft::new(McpRegistryDraftInput {
+        candidate,
+        transport: McpTransport::Stdio,
+        endpoint_or_command: "zen-docs-mcp".to_owned(),
+        args: vec!["--read-only".to_owned()],
+        allowed_tool_names: vec!["mcp.docs-server.search".to_owned()],
+        trust_policy_digest: format!("sha256:{}", "c".repeat(64)),
+        artifact_reference: "oci://example.invalid/docs@sha256:artifact".to_owned(),
+        oauth_registration_id: None,
+        expires_at: None,
+    })
+    .expect("draft")
+}
+
+#[tokio::test]
+async fn sqlite_mcp_registry_store_roundtrips_redacted_candidate_and_draft() -> Result<()> {
+    let db_url = temp_sqlite_database_url("mcp-registry");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let candidate = mcp_registry_candidate();
+    let draft = mcp_registry_draft(candidate.clone());
+
+    store.create_candidate(candidate.clone()).await?;
+    store.save_draft(draft.clone()).await?;
+
+    assert_eq!(
+        store
+            .get_candidate(candidate.candidate_id())
+            .await?
+            .expect("candidate")
+            .manifest_digest(),
+        candidate.manifest_digest()
+    );
+    assert_eq!(
+        store
+            .get_draft(candidate.candidate_id(), draft.digest())
+            .await?
+            .expect("draft")
+            .digest(),
+        draft.digest()
+    );
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let candidate_json: String = sqlx::query(
+        "SELECT redacted_metadata_json FROM mcp_registry_candidates WHERE candidate_id = ?1",
+    )
+    .bind(candidate.candidate_id().as_str())
+    .fetch_one(&pool)
+    .await?
+    .get("redacted_metadata_json");
+    assert!(!candidate_json.contains("registry-bearer-secret"));
+    assert!(!candidate_json.contains("approval-token-secret"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_mcp_registry_store_does_not_share_skill_registry_review_tables() -> Result<()> {
+    let db_url = temp_sqlite_database_url("mcp-registry-isolation");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let candidate = mcp_registry_candidate();
+    store.create_candidate(candidate).await?;
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let table_names = sqlx::query("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .fetch_all(&pool)
+        .await?
+        .into_iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect::<Vec<_>>();
+    assert!(table_names.iter().any(|name| name == "mcp_registry_candidates"));
+    assert!(table_names.iter().any(|name| name == "mcp_registry_drafts"));
+    let review_rows: i64 = sqlx::query("SELECT COUNT(*) AS count FROM remote_registry_install_reviews")
+        .fetch_one(&pool)
+        .await?
+        .get("count");
+    assert_eq!(review_rows, 0);
+    Ok(())
+}
 
 #[tokio::test]
 async fn sqlite_skill_registry_store_versions_activation_and_rollback() -> Result<()> {

@@ -1,3 +1,4 @@
+// Skill/package review persistence is intentionally separate from governed MCP candidates.
 use anyhow::Result;
 use async_trait::async_trait;
 use sqlx::Row;

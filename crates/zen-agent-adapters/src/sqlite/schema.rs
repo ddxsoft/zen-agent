@@ -949,6 +949,69 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS mcp_registry_candidates (
+            candidate_id TEXT PRIMARY KEY,
+            registry_id TEXT NOT NULL,
+            server_package_id TEXT NOT NULL,
+            version TEXT NOT NULL,
+            manifest_digest TEXT NOT NULL,
+            artifact_digest TEXT,
+            publisher_key_id TEXT NOT NULL,
+            registry_key_id TEXT NOT NULL,
+            state TEXT NOT NULL,
+            redacted_metadata_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_registry_candidates_identity
+        ON mcp_registry_candidates(registry_id, server_package_id, version, manifest_digest);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS mcp_registry_drafts (
+            draft_digest TEXT PRIMARY KEY,
+            candidate_id TEXT NOT NULL,
+            state TEXT NOT NULL,
+            redacted_draft_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT,
+            FOREIGN KEY(candidate_id) REFERENCES mcp_registry_candidates(candidate_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_mcp_registry_drafts_candidate
+        ON mcp_registry_drafts(candidate_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS mcp_workspace_config_revisions (
+            workspace_id TEXT PRIMARY KEY,
+            revision TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS budget_charges (
             budget_charge_id TEXT PRIMARY KEY,
             workspace_id TEXT NOT NULL,
