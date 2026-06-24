@@ -1253,6 +1253,25 @@ message RevokeMcpAuthorizationReply {
   optional McpAuthorizationSnapshot authorization = 1;
 }
 
+message ApplyMcpRegistryDraftRequest {
+  string workspace_id = 1;
+  string candidate_id = 2;
+  string draft_digest = 3;
+  optional string expected_config_revision = 4;
+}
+
+message McpRegistryApplySnapshot {
+  string state = 1;
+  string reason_code = 2;
+  optional string config_revision = 3;
+  string next_action = 4;
+  string redaction_marker = 5;
+}
+
+message ApplyMcpRegistryDraftReply {
+  optional McpRegistryApplySnapshot apply = 1;
+}
+
 message ExecutableSourceDiagnosticsSnapshot {
   string source_kind = 1;
   string source_id = 2;
@@ -3209,6 +3228,7 @@ service ExtensionControl {
   rpc StartMcpAuthorization(StartMcpAuthorizationRequest) returns (StartMcpAuthorizationReply);
   rpc GetMcpAuthorizationStatus(GetMcpAuthorizationStatusRequest) returns (GetMcpAuthorizationStatusReply);
   rpc RevokeMcpAuthorization(RevokeMcpAuthorizationRequest) returns (RevokeMcpAuthorizationReply);
+  rpc ApplyMcpRegistryDraft(ApplyMcpRegistryDraftRequest) returns (ApplyMcpRegistryDraftReply);
   rpc InspectExecutableSourceLifecycle(InspectExecutableSourceLifecycleRequest) returns (InspectExecutableSourceLifecycleReply);
   rpc SetExecutableSourceLifecycle(SetExecutableSourceLifecycleRequest) returns (SetExecutableSourceLifecycleReply);
   rpc ListRemoteRegistries(ListRemoteRegistriesRequest) returns (ListRemoteRegistriesReply);

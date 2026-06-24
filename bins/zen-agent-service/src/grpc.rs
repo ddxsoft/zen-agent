@@ -79,7 +79,8 @@ use zen_agent_proto::control::{
     task_control_server::{TaskControl, TaskControlServer},
     ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
-    ApplyRuntimeCacheCleanupReply, ApplyRuntimeCacheCleanupRequest, ApprovalRequestSnapshot,
+    ApplyMcpRegistryDraftReply, ApplyMcpRegistryDraftRequest, ApplyRuntimeCacheCleanupReply,
+    ApplyRuntimeCacheCleanupRequest, ApprovalRequestSnapshot,
     ApproveChannelBindingReply, ApproveChannelBindingRequest, ApproveRemoteRegistryReviewRequest,
     ApproveScheduleIntentReply, ApproveScheduleIntentRequest,
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
@@ -165,7 +166,8 @@ use zen_agent_proto::control::{
     ListTasksRequest, ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest,
     ListWatchTriggersReply, ListWatchTriggersRequest, LocalEcosystemSnapshot,
     ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpReply,
-    ManualResumeFollowUpRequest, McpAuthorizationSnapshot, McpResourceReadOutcomeSnapshot,
+    ManualResumeFollowUpRequest, McpAuthorizationSnapshot, McpRegistryApplySnapshot,
+    McpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot, McpServerAuthorizationStartSnapshot, McpServerCheckEvidence,
     McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot, McpToolInvokeOutcomeSnapshot,
     MemoryDepositionDiagnosticsSnapshot as ProtoMemoryDepositionDiagnosticsSnapshot,
@@ -1461,6 +1463,33 @@ impl ExtensionControl for ControlPlaneGrpc {
             .map_err(map_mcp_authorization_error)?;
         Ok(tonic::Response::new(RevokeMcpAuthorizationReply {
             authorization: Some(map_mcp_authorization_revoke(revoked)),
+        }))
+    }
+
+    async fn apply_mcp_registry_draft(
+        &self,
+        request: tonic::Request<ApplyMcpRegistryDraftRequest>,
+    ) -> Result<tonic::Response<ApplyMcpRegistryDraftReply>, tonic::Status> {
+        let request = request.into_inner();
+        let applied = self
+            .app
+            .extensions()
+            .apply_mcp_registry_draft(zen_agent_app::McpRegistryApplyRequest {
+                workspace_id: request.workspace_id,
+                candidate_id: request.candidate_id,
+                draft_digest: request.draft_digest,
+                expected_config_revision: request.expected_config_revision,
+            })
+            .await
+            .map_err(map_app_service_error)?;
+        Ok(tonic::Response::new(ApplyMcpRegistryDraftReply {
+            apply: Some(McpRegistryApplySnapshot {
+                state: applied.state,
+                reason_code: applied.reason_code,
+                config_revision: applied.config_revision,
+                next_action: applied.next_action,
+                redaction_marker: applied.redaction_marker,
+            }),
         }))
     }
 
