@@ -91,7 +91,7 @@ async fn mcp_registry_approve_without_apply_cannot_check_or_execute_tool() -> Re
     assert!(
         execution_error
             .to_string()
-            .contains("unsupported tool: mcp.github.search"),
+            .contains("policy rejected tool: mcp.github.search"),
         "{execution_error}"
     );
     Ok(())
@@ -180,6 +180,59 @@ async fn mcp_registry_apply_requires_matching_draft_and_config_revision() -> Res
         conflict.reason_code,
         "mcp.registry.config_revision_conflict"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_registry_apply_reloads_pinned_draft_before_explicit_check() -> Result<()> {
+    let client: Arc<dyn McpClientPort> = Arc::new(McpStdioClient::fake_for_test_with_runtime(
+        "github",
+        vec![pilot_tool("search")],
+        Vec::new(),
+        Vec::new(),
+        vec![pilot_output("search")],
+    ));
+    let service = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-registry-reload")?)
+        .build_mcp_operator_with_config(
+            client,
+            McpOperatorConfigCatalogInput::default(),
+            vec![stdio_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000745",
+                "mcp.github",
+            )?],
+        )
+        .await?;
+    let candidate_id = discover_mcp_registry_candidate(&service, b"mcp-github-binary-v1").await?;
+    let approved = service
+        .extensions()
+        .approve_mcp_registry_candidate(mcp_registry_approval_request(candidate_id.clone()))
+        .await?;
+    let applied = service
+        .extensions()
+        .apply_mcp_registry_draft(zen_agent_app::McpRegistryApplyRequest {
+            workspace_id: "default".to_owned(),
+            candidate_id,
+            draft_digest: approved.draft_digest,
+            expected_config_revision: None,
+        })
+        .await?;
+    assert_eq!(applied.state, "applied_pending_check");
+    assert!(service
+        .list_visible_tools_for_model()
+        .await?
+        .iter()
+        .all(|tool| !tool.name.starts_with("mcp.github.")));
+    let check = service
+        .diagnostics()
+        .check_mcp_server_for_operator("github")
+        .await?;
+    assert_eq!(check.reason_code, "mcp.operator.check.succeeded");
+    assert!(service
+        .list_visible_tools_for_model()
+        .await?
+        .iter()
+        .any(|tool| tool.name == "mcp.github.search"));
     Ok(())
 }
 
@@ -1384,7 +1437,7 @@ async fn catalog_snapshot_persists_after_successful_check() -> Result<()> {
 }
 
 #[tokio::test]
-async fn catalog_snapshot_rejects_unsafe_tools_and_keeps_prior_snapshot_on_failed_check(
+async fn catalog_snapshot_preserves_mutation_metadata_and_keeps_prior_snapshot_on_failed_check(
 ) -> Result<()> {
     let mcp_client = CountingMcpClient::with_catalog(
         "docs_http",
@@ -1435,9 +1488,12 @@ async fn catalog_snapshot_rejects_unsafe_tools_and_keeps_prior_snapshot_on_faile
         .current_mcp_catalog_snapshot_for_operator("docs_http".to_owned())
         .await?
         .expect("sanitized snapshot");
-    assert_eq!(snapshot.tool_count, 1);
-    assert_eq!(snapshot.degraded_tool_count, 2);
-    assert_eq!(snapshot.tools[0].name, "search_docs_0");
+    assert_eq!(snapshot.tool_count, 2);
+    assert_eq!(snapshot.degraded_tool_count, 1);
+    assert_eq!(snapshot.tools[0].name, "write_docs");
+    assert!(!snapshot.tools[0].read_only);
+    assert_eq!(snapshot.tools[1].name, "search_docs_0");
+    assert!(snapshot.tools[1].read_only);
 
     let failing = RuntimeTestBuilder::sqlite()
         .with_workspace_root(unique_workspace("mcp-catalog-failed-check")?)
@@ -1459,7 +1515,7 @@ async fn catalog_snapshot_rejects_unsafe_tools_and_keeps_prior_snapshot_on_faile
         .current_mcp_catalog_snapshot_for_operator("docs_http".to_owned())
         .await?
         .expect("prior snapshot remains");
-    assert_eq!(unchanged.tools[0].name, snapshot.tools[0].name);
+    assert_eq!(unchanged.tools, snapshot.tools);
     Ok(())
 }
 

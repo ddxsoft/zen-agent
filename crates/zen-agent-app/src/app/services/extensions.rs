@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, RwLock},
 };
 
 use anyhow::{anyhow, ensure, Result};
@@ -227,7 +227,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
     pub mcp_registry_store: Option<Arc<dyn McpRegistryStorePort>>,
     pub mcp_config_store: Option<Arc<dyn McpConfigStorePort>>,
-    pub mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
+    pub mcp_operator_config_catalog: Arc<RwLock<McpOperatorConfigCatalogInput>>,
     pub mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     pub mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
     pub external_source_trust_policy: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
@@ -253,12 +253,12 @@ impl ExtensionService {
     }
 
     pub(crate) fn dependency_count(&self) -> usize {
+        let mcp_catalog = self.mcp_operator_config_catalog();
         let optional_count = [
             self.deps.mcp_client.is_some(),
             self.deps.mcp_operator_store.is_some(),
             self.deps.mcp_registry_store.is_some(),
-            !self.deps.mcp_operator_config_catalog.configs.is_empty()
-                || !self.deps.mcp_operator_config_catalog.errors.is_empty(),
+            !mcp_catalog.configs.is_empty() || !mcp_catalog.errors.is_empty(),
             self.deps.external_source_trust_policy.is_some(),
             self.deps.remote_registry_catalog.is_some(),
             self.deps.remote_registry_evidence.is_some(),
@@ -439,18 +439,22 @@ impl ExtensionService {
             return Ok(mcp_registry_apply_rejected("mcp.registry.draft_digest_mismatch"));
         };
         let workspace_id = WorkspaceId(request.workspace_id);
+        let reloaded_config = mcp_operator_config_from_registry_draft(&draft)?;
         match self.mcp_config_store()?.compare_and_swap_draft(McpCompareAndSwapDraftRequest {
             workspace_id,
             expected_revision: request.expected_config_revision,
             draft,
         }).await? {
-            McpCompareAndSwapDraftOutcome::Applied(revision) => Ok(McpRegistryApplySnapshot {
-                state: "applied_pending_check".to_owned(),
-                reason_code: "mcp.registry.applied_pending_check".to_owned(),
-                config_revision: Some(revision.revision),
-                next_action: "mcp check".to_owned(),
-                redaction_marker: "REDACTED".to_owned(),
-            }),
+            McpCompareAndSwapDraftOutcome::Applied(revision) => {
+                self.reload_mcp_operator_config(reloaded_config);
+                Ok(McpRegistryApplySnapshot {
+                    state: "applied_pending_check".to_owned(),
+                    reason_code: "mcp.registry.applied_pending_check".to_owned(),
+                    config_revision: Some(revision.revision),
+                    next_action: "mcp check".to_owned(),
+                    redaction_marker: "REDACTED".to_owned(),
+                })
+            }
             McpCompareAndSwapDraftOutcome::RevisionConflict(_) => Ok(mcp_registry_apply_rejected("mcp.registry.config_revision_conflict")),
         }
     }
@@ -489,11 +493,12 @@ impl ExtensionService {
     pub(crate) async fn list_mcp_servers_for_operator(
         &self,
     ) -> Result<Vec<McpServerOperatorSnapshot>> {
+        let catalog = self.mcp_operator_config_catalog();
         let mut snapshots = Vec::new();
-        for config in &self.deps.mcp_operator_config_catalog.configs {
+        for config in &catalog.configs {
             snapshots.push(self.snapshot_for_mcp_config(config).await?);
         }
-        for error in &self.deps.mcp_operator_config_catalog.errors {
+        for error in &catalog.errors {
             snapshots.push(snapshot_for_invalid_mcp_config(error));
         }
         snapshots.sort_by(|left, right| left.server_id.cmp(&right.server_id));
@@ -506,11 +511,10 @@ impl ExtensionService {
     ) -> Result<McpServerOperatorSnapshot> {
         let server_id = server_id.as_ref();
         if let Some(config) = self.mcp_operator_config(server_id) {
-            return self.snapshot_for_mcp_config(config).await;
+            return self.snapshot_for_mcp_config(&config).await;
         }
         if let Some(error) = self
-            .deps
-            .mcp_operator_config_catalog
+            .mcp_operator_config_catalog()
             .errors
             .iter()
             .find(|error| error.file_name == server_id)
@@ -557,7 +561,7 @@ impl ExtensionService {
         if !effective_enabled {
             let evidence = self
                 .build_mcp_check_evidence(
-                    config,
+                    &config,
                     McpOperatorServerRuntimeState::Disabled,
                     McpOperatorReasonCode::ConfigDisabled.as_str().to_owned(),
                     "MCP server is disabled by configuration or operator override".to_owned(),
@@ -577,10 +581,10 @@ impl ExtensionService {
         }
 
         if is_remote_mcp_transport(&config.transport) {
-            if let Some(reason_code) = self.mcp_check_trust_block_reason(config).await? {
+            if let Some(reason_code) = self.mcp_check_trust_block_reason(&config).await? {
                 let evidence = self
                     .build_mcp_check_evidence(
-                        config,
+                        &config,
                         McpOperatorServerRuntimeState::Blocked,
                         reason_code,
                         "MCP remote check is blocked by trust policy".to_owned(),
@@ -608,7 +612,7 @@ impl ExtensionService {
             {
                 let evidence = self
                     .build_mcp_check_evidence(
-                        config,
+                        &config,
                         McpOperatorServerRuntimeState::Blocked,
                         McpOperatorReasonCode::RuntimeSetupNeeded
                             .as_str()
@@ -722,7 +726,7 @@ impl ExtensionService {
 
         let evidence = self
             .build_mcp_check_evidence(
-                config,
+                &config,
                 runtime_state,
                 reason_code.clone(),
                 message,
@@ -743,13 +747,13 @@ impl ExtensionService {
             && reason_code == McpOperatorReasonCode::CheckSucceeded.as_str()
         {
             if let (Some(tools), Some(resources)) = (catalog_tools, catalog_resources) {
-                let trust_policy = self.mcp_trust_policy_for_config(config).await?;
+                let trust_policy = self.mcp_trust_policy_for_config(&config).await?;
                 let snapshot = McpCatalogSnapshot {
                     workspace_id: workspace_id.0.clone(),
                     server_id: config.server_id.clone(),
-                    config_digest: digest_mcp_config(config),
+                    config_digest: digest_mcp_config(&config),
                     policy_revision: catalog_snapshot_query_for_config(
-                        config,
+                        &config,
                         &workspace_id.0,
                         trust_policy.as_ref(),
                     )
@@ -778,9 +782,9 @@ impl ExtensionService {
             .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))?;
         let store = self.mcp_operator_store()?;
         let workspace_id = build_bootstrap_workspace();
-        let trust_policy = self.mcp_trust_policy_for_config(config).await?;
+        let trust_policy = self.mcp_trust_policy_for_config(&config).await?;
         let query =
-            catalog_snapshot_query_for_config(config, &workspace_id.0, trust_policy.as_ref());
+            catalog_snapshot_query_for_config(&config, &workspace_id.0, trust_policy.as_ref());
         store.current_catalog_snapshot(query).await
     }
 
@@ -797,7 +801,7 @@ impl ExtensionService {
         let mut tools = Vec::new();
         let mut owners_by_tool = BTreeMap::<String, Vec<String>>::new();
 
-        for config in &self.deps.mcp_operator_config_catalog.configs {
+        for config in &self.mcp_operator_config_catalog().configs {
             if !self
                 .mcp_server_effective_enabled(&workspace_id, config)
                 .await?
@@ -868,12 +872,33 @@ impl ExtensionService {
             .await
     }
 
-    fn mcp_operator_config(&self, server_id: &str) -> Option<&McpOperatorConfigInput> {
+    fn mcp_operator_config_catalog(&self) -> McpOperatorConfigCatalogInput {
         self.deps
             .mcp_operator_config_catalog
+            .read()
+            .expect("mcp operator config catalog lock")
+            .clone()
+    }
+
+    fn reload_mcp_operator_config(&self, config: McpOperatorConfigInput) {
+        let mut catalog = self
+            .deps
+            .mcp_operator_config_catalog
+            .write()
+            .expect("mcp operator config catalog lock");
+        catalog.configs.retain(|existing| existing.server_id != config.server_id);
+        catalog.configs.push(config);
+    }
+
+    fn mcp_operator_config(&self, server_id: &str) -> Option<McpOperatorConfigInput> {
+        self.deps
+            .mcp_operator_config_catalog
+            .read()
+            .expect("mcp operator config catalog lock")
             .configs
             .iter()
             .find(|config| config.server_id == server_id)
+            .cloned()
     }
 
     fn mcp_operator_store(&self) -> Result<&dyn McpOperatorStorePort> {
@@ -977,7 +1002,7 @@ impl ExtensionService {
             transport: config.transport.clone(),
             endpoint_summary: endpoint_summary(config.endpoint_url.as_deref()),
             network_egress_posture: network_egress_posture(
-                config,
+                &config,
                 runtime_state_for_network(&runtime_state),
             ),
             tls_policy: tls_policy(config.endpoint_url.as_deref()),
@@ -1126,7 +1151,7 @@ impl ExtensionService {
             .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))?;
         let evidence = self
             .build_mcp_check_evidence(
-                config,
+                &config,
                 McpOperatorServerRuntimeState::Blocked,
                 reason_code.into(),
                 "MCP OAuth authorization refresh failed before check".to_owned(),
@@ -1833,7 +1858,7 @@ impl ExtensionService {
         let executable_sources = self.deps.catalog.list_local_executable_sources().await?;
         let workspace_id = build_bootstrap_workspace();
         if let Some(store) = self.deps.mcp_operator_store.as_ref() {
-            for config in &self.deps.mcp_operator_config_catalog.configs {
+            for config in &self.mcp_operator_config_catalog().configs {
                 if let Some(evidence) = store
                     .latest_mcp_server_check_evidence(&workspace_id, &config.server_id)
                     .await?
@@ -2524,12 +2549,60 @@ impl ToolDiagnosticsEvidenceReader for ExtensionService {
 impl McpCatalogRegistryReader for ExtensionService {
     fn mcp_catalog_projection_enabled(&self) -> bool {
         self.deps.mcp_operator_store.is_some()
-            && !self.deps.mcp_operator_config_catalog.configs.is_empty()
+            && !self.mcp_operator_config_catalog().configs.is_empty()
     }
 
     async fn project_current_mcp_registry_tools(&self) -> Result<McpSnapshotRegistryProjection> {
         ExtensionService::project_current_mcp_registry_tools(self).await
     }
+}
+
+fn mcp_operator_config_from_registry_draft(draft: &McpRegistryDraft) -> Result<McpOperatorConfigInput> {
+    let server_id = draft.candidate().server_package_id().to_owned();
+    let raw_tool_prefix = format!("mcp.{server_id}.");
+    let allowed_tool_names = draft
+        .allowed_tool_names()
+        .iter()
+        .map(|tool_name| {
+            tool_name
+                .strip_prefix(&raw_tool_prefix)
+                .filter(|raw_tool_name| !raw_tool_name.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| anyhow!("mcp.registry.draft_tool_name_mismatch"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let transport = draft.transport().as_str().to_owned();
+    let is_stdio = transport == "stdio";
+
+    Ok(McpOperatorConfigInput {
+        server_id: server_id.clone(),
+        display_name: server_id,
+        enabled: true,
+        transport,
+        command: is_stdio.then(|| draft.endpoint_or_command().to_owned()),
+        runtime_kind: None,
+        script_entrypoint: None,
+        runtime_resolution: None,
+        endpoint_url: (!is_stdio).then(|| draft.endpoint_or_command().to_owned()),
+        args: draft.args().to_vec(),
+        working_dir: None,
+        env_keys: vec![],
+        credential_ref: None,
+        header_ref_names: vec![],
+        credential_env_keys: vec![],
+        timeout_secs: 30,
+        connect_timeout_secs: 10,
+        request_timeout_secs: 30,
+        max_response_bytes: 65_536,
+        allow_localhost: false,
+        startup_policy: "manual".to_owned(),
+        allowed_tool_name_prefixes: vec![],
+        allowed_tool_names,
+        allowed_resource_uri_prefixes: vec![],
+        read_only: true,
+        trust_state: None,
+        oauth_registration: None,
+    })
 }
 
 fn operator_workspace_id() -> WorkspaceId {

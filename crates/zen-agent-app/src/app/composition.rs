@@ -437,7 +437,9 @@ impl RuntimeServices {
             mcp_operator_store: options.mcp_operator_store.clone(),
             mcp_registry_store: options.mcp_registry_store.clone(),
             mcp_config_store: options.mcp_config_store.clone(),
-            mcp_operator_config_catalog: options.mcp_operator_config_catalog.clone(),
+            mcp_operator_config_catalog: Arc::new(std::sync::RwLock::new(
+                options.mcp_operator_config_catalog.clone(),
+            )),
             mcp_authorization_store: options.mcp_authorization_store.clone(),
             mcp_oauth_device_authorization_store: options
                 .mcp_oauth_device_authorization_store
