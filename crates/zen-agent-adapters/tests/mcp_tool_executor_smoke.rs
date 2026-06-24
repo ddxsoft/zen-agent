@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use zen_agent_adapters::{FakeMcpToolOutput, McpStdioClient, McpToolExecutor};
-use zen_agent_domain::ToolBackend;
+use zen_agent_adapters::{
+    build_mcp_mutation_preview, FakeMcpToolOutput, McpStdioClient, McpToolExecutor,
+};
+use zen_agent_domain::{SandboxProfile, ToolBackend};
 use zen_agent_ports::{
     McpClientPort, McpInitializeRequest, McpToolDescriptor, ToolExecutionContext,
     ToolExecutionRequest, ToolExecutorPort,
@@ -116,5 +118,83 @@ async fn mcp_tool_executor_rejects_malformed_normalized_names() -> Result<()> {
         .expect_err("malformed name should fail");
 
     assert!(error.to_string().contains("malformed MCP tool name"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_tool_executor_rejects_mutation_without_canonical_preview() -> Result<()> {
+    let mcp = Arc::new(McpStdioClient::fake_for_test_with_runtime(
+        "patcher",
+        vec![McpToolDescriptor {
+            name: "apply_patch".to_owned(),
+            description: "Apply patch".to_owned(),
+            input_schema_json: serde_json::json!({ "type": "object" }).to_string(),
+            read_only: false,
+        }],
+        Vec::new(),
+        Vec::new(),
+        vec![FakeMcpToolOutput {
+            raw_tool_name: "apply_patch".to_owned(),
+            output_json: serde_json::json!({ "status": "ok" }).to_string(),
+        }],
+    ));
+    mcp.initialize(McpInitializeRequest {
+        server_id: "patcher".to_owned(),
+    })
+    .await?;
+    let executor = McpToolExecutor::new(mcp);
+    let mut context = ToolExecutionContext::test_default();
+    context.sandbox_profile = SandboxProfile::filesystem_write();
+
+    let error = executor
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "mcp.patcher.apply_patch".to_owned(),
+            input_json: serde_json::json!({
+                "path": "src/lib.rs",
+                "patch": "@@ -1 +1 @@"
+            })
+            .to_string(),
+            context,
+            backend: Some(ToolBackend::McpStdio),
+        })
+        .await
+        .expect_err("mutation without preview should fail");
+
+    assert!(error.to_string().contains("mcp.tool.preview_insufficient"));
+    Ok(())
+}
+
+#[test]
+fn mcp_mutation_preview_digest_is_canonical_and_redacted() -> Result<()> {
+    let first = build_mcp_mutation_preview(
+        &serde_json::json!({
+            "path": "src/lib.rs",
+            "patch": "@@ -1 +1 @@",
+            "token": "ACCESS_TOKEN_M3_SENTINEL",
+            "nested": {
+                "password": "PASSWORD_M3_SENTINEL",
+                "safe": "kept"
+            }
+        })
+        .to_string(),
+    )?;
+    let second = build_mcp_mutation_preview(
+        &serde_json::json!({
+            "nested": {
+                "safe": "kept",
+                "password": "PASSWORD_M3_SENTINEL"
+            },
+            "token": "ACCESS_TOKEN_M3_SENTINEL",
+            "patch": "@@ -1 +1 @@",
+            "path": "src/lib.rs"
+        })
+        .to_string(),
+    )?;
+
+    assert_eq!(first.input_digest, second.input_digest);
+    assert_eq!(first.summary_json, second.summary_json);
+    assert!(first.summary_json.contains("src/lib.rs"));
+    assert!(!first.summary_json.contains("ACCESS_TOKEN_M3_SENTINEL"));
+    assert!(!first.summary_json.contains("PASSWORD_M3_SENTINEL"));
     Ok(())
 }

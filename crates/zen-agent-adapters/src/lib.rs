@@ -80,7 +80,7 @@ pub use policy::{
 };
 pub use sqlite::SqliteRuntimeStateStore;
 pub use tools::{
-    apply_native_fs_edit, apply_native_fs_patch,
+    apply_native_fs_edit, apply_native_fs_patch, build_mcp_mutation_preview,
     classify_glob_pattern as classify_glob_pattern_for_test, classify_shell_command,
     classify_shell_command as classify_shell_command_for_test, classify_workspace_path,
     classify_workspace_path as classify_workspace_path_for_test,
@@ -89,8 +89,8 @@ pub use tools::{
     preview_native_fs_edit, preview_native_fs_patch, query_native_git_diff, query_native_git_log,
     query_native_git_show, query_native_git_status, BuiltinToolOutputCompactor,
     CompositeToolRegistry, LegacyCompatToolRegistry, LegacyToolCompatibilityExecutor,
-    LocalPluginExecutableToolExecutor, LocalSkillExecutableToolExecutor, McpToolExecutor,
-    NativeAndLegacyToolExecutor, NativeFsEditApplyContext, NativeFsEditInput,
+    LocalPluginExecutableToolExecutor, LocalSkillExecutableToolExecutor, McpMutationPreview,
+    McpToolExecutor, NativeAndLegacyToolExecutor, NativeFsEditApplyContext, NativeFsEditInput,
     NativeFsPatchApplyContext, NativeFsPatchInput, NativeGitDiffInput, NativeGitLogInput,
     NativeGitShowInput, NativeGitStatusInput, NativeToolExecutor, ParsedNativeFsPatch,
     PathSafetyClassification, ReadonlyGitQueryRecord, ShellCommandClassification,

@@ -2,13 +2,22 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use zen_agent_domain::ToolBackend;
+use sha2::{Digest, Sha256};
+use zen_agent_domain::{SandboxCapability, ToolBackend};
 use zen_agent_ports::{
     McpClientPort, McpInvokeToolRequest, ToolExecutionRequest, ToolExecutionResult,
     ToolExecutorPort,
 };
 
 const DEFAULT_MCP_TOOL_MAX_RESULT_BYTES: usize = 64 * 1024;
+const MCP_PREVIEW_FIELD: &str = "mcp_preview";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpMutationPreview {
+    pub input_digest: String,
+    pub summary_json: String,
+    pub rollback_hint: Option<String>,
+}
 
 #[derive(Clone)]
 pub struct McpToolExecutor {
@@ -71,6 +80,111 @@ fn parse_normalized_mcp_tool_name(tool_name: &str) -> Result<(String, String)> {
     Ok((server_id.to_owned(), raw_tool_name.to_owned()))
 }
 
+pub fn build_mcp_mutation_preview(input_json: &str) -> Result<McpMutationPreview> {
+    let input = mutation_input_without_preview(input_json)?;
+    let canonical_input = canonical_json(&input)?;
+    let input_digest = format!("sha256:{:x}", Sha256::digest(canonical_input.as_bytes()));
+    let redacted = redact_secret_like_fields(&input);
+    let summary_json = canonical_json(&redacted)?;
+    let rollback_hint = input
+        .get("rollback_hint")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    Ok(McpMutationPreview {
+        input_digest,
+        summary_json,
+        rollback_hint,
+    })
+}
+
+fn validate_mcp_mutation_preview(input_json: &str) -> Result<(McpMutationPreview, String)> {
+    let mut input = parse_json_object(input_json)?;
+    let provided = input
+        .remove(MCP_PREVIEW_FIELD)
+        .ok_or_else(|| anyhow!("mcp.tool.preview_insufficient"))?;
+    let provided_digest = provided
+        .get("input_digest")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| anyhow!("mcp.tool.preview_insufficient"))?;
+    let cleaned_input = serde_json::Value::Object(input);
+    let cleaned_input_json = canonical_json(&cleaned_input)?;
+    let preview = build_mcp_mutation_preview(&cleaned_input_json)?;
+    if provided_digest != preview.input_digest {
+        return Err(anyhow!("mcp.tool.preview_insufficient"));
+    }
+    Ok((preview, cleaned_input_json))
+}
+
+fn mutation_input_without_preview(input_json: &str) -> Result<serde_json::Value> {
+    let mut input = parse_json_object(input_json)?;
+    input.remove(MCP_PREVIEW_FIELD);
+    Ok(serde_json::Value::Object(input))
+}
+
+fn parse_json_object(input_json: &str) -> Result<serde_json::Map<String, serde_json::Value>> {
+    let value: serde_json::Value =
+        serde_json::from_str(input_json).map_err(|_| anyhow!("mcp.tool.preview_insufficient"))?;
+    match value {
+        serde_json::Value::Object(input) => Ok(input),
+        _ => Err(anyhow!("mcp.tool.preview_insufficient")),
+    }
+}
+
+fn canonical_json(value: &serde_json::Value) -> Result<String> {
+    Ok(serde_json::to_string(&canonicalize_value(value))?)
+}
+
+fn canonicalize_value(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut sorted = serde_json::Map::new();
+            let mut keys = map.keys().collect::<Vec<_>>();
+            keys.sort();
+            for key in keys {
+                sorted.insert(key.clone(), canonicalize_value(&map[key]));
+            }
+            serde_json::Value::Object(sorted)
+        }
+        serde_json::Value::Array(values) => {
+            serde_json::Value::Array(values.iter().map(canonicalize_value).collect::<Vec<_>>())
+        }
+        other => other.clone(),
+    }
+}
+
+fn redact_secret_like_fields(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut redacted = serde_json::Map::new();
+            for (key, value) in map {
+                if is_secret_like_key(key) {
+                    redacted.insert(
+                        key.clone(),
+                        serde_json::Value::String("[redacted]".to_owned()),
+                    );
+                } else {
+                    redacted.insert(key.clone(), redact_secret_like_fields(value));
+                }
+            }
+            serde_json::Value::Object(redacted)
+        }
+        serde_json::Value::Array(values) => serde_json::Value::Array(
+            values
+                .iter()
+                .map(redact_secret_like_fields)
+                .collect::<Vec<_>>(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn is_secret_like_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    ["token", "secret", "password", "authorization", "raw_body"]
+        .iter()
+        .any(|needle| key.contains(needle))
+}
+
 #[async_trait]
 impl ToolExecutorPort for McpToolExecutor {
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
@@ -88,6 +202,16 @@ impl ToolExecutorPort for McpToolExecutor {
             .cloned()
             .unwrap_or_else(|| "stdio".to_owned());
         let input_bytes = request.input_json.len();
+        let is_mutation = request
+            .context
+            .sandbox_profile
+            .allows(SandboxCapability::FilesystemWrite);
+        let (preview, input_json) = if is_mutation {
+            let (preview, input_json) = validate_mcp_mutation_preview(&request.input_json)?;
+            (Some(preview), input_json)
+        } else {
+            (None, request.input_json)
+        };
         let max_result_bytes = self
             .max_result_bytes_by_server_id
             .get(&server_id)
@@ -98,7 +222,7 @@ impl ToolExecutorPort for McpToolExecutor {
             .invoke_tool(McpInvokeToolRequest {
                 server_id: server_id.clone(),
                 raw_tool_name: raw_tool_name.clone(),
-                input_json: request.input_json,
+                input_json,
                 max_result_bytes,
             })
             .await?;
@@ -113,6 +237,11 @@ impl ToolExecutorPort for McpToolExecutor {
             "original_bytes": result.original_bytes,
             "returned_bytes": result.returned_bytes,
             "truncated": result.truncated,
+            "mcp_preview": preview.as_ref().map(|preview| serde_json::json!({
+                "input_digest": preview.input_digest,
+                "summary_json": preview.summary_json,
+                "rollback_hint": preview.rollback_hint,
+            })),
             "output_json": result.output_json
         })
         .to_string();
