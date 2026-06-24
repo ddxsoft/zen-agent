@@ -184,7 +184,8 @@ async fn mcp_registry_apply_requires_matching_draft_and_config_revision() -> Res
 }
 
 #[tokio::test]
-async fn mcp_registry_apply_reloads_pinned_draft_before_explicit_check() -> Result<()> {
+async fn mcp_registry_e2e_approved_pinned_candidate_reaches_current_catalog_only_after_check(
+) -> Result<()> {
     let client: Arc<dyn McpClientPort> = Arc::new(McpStdioClient::fake_for_test_with_runtime(
         "github",
         vec![pilot_tool("search")],
@@ -204,10 +205,22 @@ async fn mcp_registry_apply_reloads_pinned_draft_before_explicit_check() -> Resu
         )
         .await?;
     let candidate_id = discover_mcp_registry_candidate(&service, b"mcp-github-binary-v1").await?;
+    let inspected = service
+        .extensions()
+        .inspect_mcp_registry_candidate(candidate_id.clone())
+        .await?;
+    assert_eq!(inspected.state, "discovered");
+    assert_eq!(inspected.next_action, "approve");
+    let inspected_json = serde_json::to_string(&inspected)?;
+    for forbidden in ["mcp-github-binary-v1", "canonical_payload", "signature"] {
+        assert!(!inspected_json.contains(forbidden));
+    }
     let approved = service
         .extensions()
         .approve_mcp_registry_candidate(mcp_registry_approval_request(candidate_id.clone()))
         .await?;
+    assert_eq!(approved.state, "approved_not_applied");
+    assert!(approved.draft_digest.starts_with("sha256:"));
     let applied = service
         .extensions()
         .apply_mcp_registry_draft(zen_agent_app::McpRegistryApplyRequest {
@@ -228,11 +241,89 @@ async fn mcp_registry_apply_reloads_pinned_draft_before_explicit_check() -> Resu
         .check_mcp_server_for_operator("github")
         .await?;
     assert_eq!(check.reason_code, "mcp.operator.check.succeeded");
-    assert!(service
-        .list_visible_tools_for_model()
+    let snapshot = service
+        .extensions()
+        .current_mcp_catalog_snapshot_for_operator("github".to_owned())
         .await?
+        .expect("current catalog after explicit check");
+    assert_eq!(snapshot.server_id, "github");
+    assert_eq!(snapshot.tools.len(), 1);
+    assert_eq!(snapshot.tools[0].name, "search");
+    let visible = service
+        .list_visible_tools_for_model()
+        .await?;
+    assert!(visible
         .iter()
         .any(|tool| tool.name == "mcp.github.search"));
+    assert_eq!(
+        visible
+            .iter()
+            .filter(|tool| tool.name.starts_with("mcp.github."))
+            .count(),
+        1
+    );
+
+    let session = service.session().start_session().await?;
+    let completed = service
+        .session()
+        .submit_prompt(
+            session.session_id,
+            "tool:mcp.github.search {\"query\":\"governed expansion\"}".to_owned(),
+        )
+        .await?;
+    assert_eq!(completed.task_lifecycle_state, "COMPLETED");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_registry_e2e_stale_or_revoked_candidate_cannot_reenter_active_path() -> Result<()> {
+    let stale_service = RuntimeTestBuilder::sqlite().build_app().await?;
+    let stale_candidate =
+        discover_mcp_registry_candidate(&stale_service, b"mcp-github-binary-v1").await?;
+    stale_service
+        .extensions()
+        .approve_mcp_registry_candidate(mcp_registry_approval_request(stale_candidate.clone()))
+        .await?;
+    let replacement =
+        discover_mcp_registry_candidate(&stale_service, b"mcp-github-binary-v2").await?;
+    assert_ne!(replacement, stale_candidate);
+    let stale = stale_service
+        .extensions()
+        .inspect_mcp_registry_candidate(stale_candidate)
+        .await?;
+    assert_eq!(stale.state, "stale");
+    assert_eq!(stale.next_action, "rediscover");
+
+    let revoked_service = RuntimeTestBuilder::sqlite().build_app().await?;
+    let revoked_candidate =
+        discover_mcp_registry_candidate(&revoked_service, b"mcp-github-binary-v1").await?;
+    let approved = revoked_service
+        .extensions()
+        .approve_mcp_registry_candidate(mcp_registry_approval_request(
+            revoked_candidate.clone(),
+        ))
+        .await?;
+    let revoked = revoked_service
+        .extensions()
+        .revoke_mcp_registry_candidate(revoked_candidate.clone())
+        .await?;
+    assert_eq!(revoked.state, "revoked");
+    assert_eq!(revoked.next_action, "rediscover");
+    assert!(revoked_service
+        .extensions()
+        .inspect_mcp_registry_draft(revoked_candidate.clone(), approved.draft_digest.clone())
+        .await?
+        .is_none());
+    let apply = revoked_service
+        .extensions()
+        .apply_mcp_registry_draft(zen_agent_app::McpRegistryApplyRequest {
+            workspace_id: "default".to_owned(),
+            candidate_id: revoked_candidate,
+            draft_digest: approved.draft_digest,
+            expected_config_revision: None,
+        })
+        .await?;
+    assert_eq!(apply.state, "not_applied");
     Ok(())
 }
 
