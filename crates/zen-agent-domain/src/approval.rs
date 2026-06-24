@@ -84,6 +84,18 @@ impl McpApprovalBinding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpApprovalConsumeOutcome { Consumed, AlreadyConsumed, Expired, BindingMismatch, NotEligible }
 
+impl McpApprovalConsumeOutcome {
+    pub fn as_reason_code(self) -> &'static str {
+        match self {
+            Self::Consumed => "mcp.tool.approval_consumed",
+            Self::AlreadyConsumed => "mcp.tool.approval_replayed",
+            Self::Expired => "mcp.tool.approval_expired",
+            Self::BindingMismatch => "mcp.tool.binding_stale",
+            Self::NotEligible => "mcp.tool.approval_not_eligible",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ApprovalRequestId(pub Uuid);
 

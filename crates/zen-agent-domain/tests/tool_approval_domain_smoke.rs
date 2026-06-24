@@ -58,6 +58,12 @@ fn mcp_approval_binding_disallows_remembered_approval() {
 }
 
 #[test]
+fn mcp_approval_reason_codes_are_stable() {
+    assert_eq!(zen_agent_domain::McpApprovalConsumeOutcome::AlreadyConsumed.as_reason_code(), "mcp.tool.approval_replayed");
+    assert_eq!(zen_agent_domain::McpApprovalConsumeOutcome::BindingMismatch.as_reason_code(), "mcp.tool.binding_stale");
+}
+
+#[test]
 fn tool_and_approval_lifecycle_contracts_hold() {
     assert!(ToolCallLifecycleState::Requested.can_transition_to(ToolCallLifecycleState::Running));
     assert!(ToolCallLifecycleState::Running.can_transition_to(ToolCallLifecycleState::Succeeded));

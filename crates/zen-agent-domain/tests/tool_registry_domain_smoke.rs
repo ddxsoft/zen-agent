@@ -88,6 +88,14 @@ fn mcp_tool_grant_rejects_external_writes_and_requires_stdio_sandbox() {
 }
 
 #[test]
+fn mcp_registry_reason_codes_are_stable() {
+    assert_eq!(zen_agent_domain::McpRegistryReasonCode::SignatureInvalid.as_str(), "mcp.registry.signature_invalid");
+    assert_eq!(zen_agent_domain::McpRegistryReasonCode::DigestMismatch.as_str(), "mcp.registry.digest_mismatch");
+    assert_eq!(zen_agent_domain::McpRegistryReasonCode::DraftDigestMismatch.as_str(), "mcp.registry.draft_digest_mismatch");
+    assert_eq!(zen_agent_domain::McpRegistryReasonCode::ConfigRevisionConflict.as_str(), "mcp.registry.config_revision_conflict");
+}
+
+#[test]
 fn tool_spec_freezes_name_mode_and_schema_contract() {
     let spec = ToolSpec::native(
         "native.echo",
