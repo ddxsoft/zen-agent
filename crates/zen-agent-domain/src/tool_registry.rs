@@ -1,4 +1,63 @@
+use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
+
+use crate::McpServerId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpToolRiskClass {
+    ReadOnly,
+    WriteWorkspace,
+    VcsMutation,
+    WriteExternal,
+}
+
+impl McpToolRiskClass {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read_only",
+            Self::WriteWorkspace => "write_workspace",
+            Self::VcsMutation => "vcs_mutation",
+            Self::WriteExternal => "write_external",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpToolGrant {
+    server_id: McpServerId,
+    normalized_tool_name: String,
+    risk_class: McpToolRiskClass,
+    sandbox_profile: Option<String>,
+}
+
+impl McpToolGrant {
+    pub fn new(
+        server_id: McpServerId,
+        normalized_tool_name: String,
+        risk_class: McpToolRiskClass,
+        sandbox_profile: Option<String>,
+    ) -> Result<Self> {
+        ensure!(risk_class != McpToolRiskClass::WriteExternal, "write_external is never grantable");
+        let normalized_tool_name = normalized_tool_name.trim().to_owned();
+        let expected_prefix = format!("mcp.{}.", server_id.as_str());
+        ensure!(
+            normalized_tool_name.starts_with(&expected_prefix)
+                && normalized_tool_name.len() <= 256
+                && !normalized_tool_name.chars().any(char::is_whitespace),
+            "normalized_tool_name must be an exact normalized MCP tool name"
+        );
+        let sandbox_profile = sandbox_profile.map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
+        if matches!(risk_class, McpToolRiskClass::WriteWorkspace | McpToolRiskClass::VcsMutation) {
+            ensure!(sandbox_profile.is_some(), "sandboxed stdio grant requires a sandbox profile");
+        }
+        Ok(Self { server_id, normalized_tool_name, risk_class, sandbox_profile })
+    }
+
+    pub fn server_id(&self) -> &McpServerId { &self.server_id }
+    pub fn normalized_tool_name(&self) -> &str { &self.normalized_tool_name }
+    pub fn risk_class(&self) -> McpToolRiskClass { self.risk_class }
+    pub fn sandbox_profile(&self) -> Option<&str> { self.sandbox_profile.as_deref() }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToolExecutionMode {

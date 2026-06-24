@@ -37,7 +37,8 @@ mod transcript;
 
 pub use approval::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    RememberedApprovalDecision,
+    McpApprovalBinding, McpApprovalBindingDigest, McpApprovalBindingInput,
+    McpApprovalConsumeOutcome, RememberedApprovalDecision,
 };
 pub use autonomy::{
     AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventId, AutonomyAuditEventKind,
@@ -147,6 +148,8 @@ pub use mcp::{
     McpOAuthTokenBinding, McpOAuthTokenBindingInput, McpOAuthTokenMaterial, McpOperatorAction,
     McpOperatorOAuthRegistrationSummary, McpOperatorReasonCode, McpOperatorServerRuntimeState,
     McpReadOnlyMode, McpReadinessReasonCode, McpServerCheckEvidence, McpServerEnabledOverride,
+    McpRegistryCandidate, McpRegistryCandidateId, McpRegistryCandidateInput,
+    McpRegistryCandidateState, McpRegistryDraft, McpRegistryDraftInput, McpRegistryReasonCode,
     McpServerId, McpServerOperatorSnapshot, McpServerReadinessState, McpTransport,
 };
 pub use memory::{
@@ -237,7 +240,7 @@ pub use tool_call::{
 };
 pub use tool_registry::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, ToolAvailability,
-    ToolBackend, ToolCategory, ToolExecutionMode, ToolInputField, ToolInputSchema,
+    McpToolGrant, McpToolRiskClass, ToolBackend, ToolCategory, ToolExecutionMode, ToolInputField, ToolInputSchema,
     ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
 };
 pub use transcript::{TranscriptItem, TranscriptItemRole};

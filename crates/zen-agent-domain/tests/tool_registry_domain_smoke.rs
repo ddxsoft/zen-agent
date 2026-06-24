@@ -1,9 +1,91 @@
 use zen_agent_domain::{
-    ManagedRuntimeKind, ManagedRuntimeReasonCode, RuntimeResolutionEvidence,
+    McpRegistryCandidate, McpRegistryCandidateInput, McpRegistryCandidateState,
+    McpRegistryDraft, McpRegistryDraftInput, McpServerId, McpToolGrant, McpToolRiskClass,
+    McpTransport, ManagedRuntimeKind, ManagedRuntimeReasonCode, RuntimeResolutionEvidence,
     RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode, ToolAvailability,
     ToolBackend, ToolCategory, ToolExecutionMode, ToolInputSchema, ToolPermissionLevel, ToolScope,
     ToolSource, ToolSpec,
 };
+
+fn mcp_registry_candidate() -> McpRegistryCandidate {
+    McpRegistryCandidate::new(McpRegistryCandidateInput {
+        registry_id: "official-registry".to_owned(),
+        server_package_id: "docs-server".to_owned(),
+        version: "1.2.3".to_owned(),
+        manifest_digest: format!("sha256:{}", "a".repeat(64)),
+        artifact_digest: Some(format!("sha256:{}", "b".repeat(64))),
+        publisher_key_id: "publisher-docs".to_owned(),
+        registry_key_id: "registry-root-1".to_owned(),
+        state: McpRegistryCandidateState::Validated,
+    })
+    .expect("valid candidate")
+}
+
+#[test]
+fn mcp_registry_candidate_requires_sha256_manifest_digest() {
+    let mut input = McpRegistryCandidateInput {
+        registry_id: "official-registry".to_owned(),
+        server_package_id: "docs-server".to_owned(),
+        version: "1.2.3".to_owned(),
+        manifest_digest: format!("sha256:{}", "a".repeat(64)),
+        artifact_digest: None,
+        publisher_key_id: "publisher-docs".to_owned(),
+        registry_key_id: "registry-root-1".to_owned(),
+        state: McpRegistryCandidateState::Validated,
+    };
+    assert!(McpRegistryCandidate::new(input.clone()).is_ok());
+
+    input.registry_id.clear();
+    assert!(McpRegistryCandidate::new(input.clone()).is_err());
+    input.registry_id = "official-registry".to_owned();
+    input.version.clear();
+    assert!(McpRegistryCandidate::new(input.clone()).is_err());
+    input.version = "1.2.3".to_owned();
+    input.manifest_digest = "not-a-sha256-digest".to_owned();
+    assert!(McpRegistryCandidate::new(input).is_err());
+}
+
+#[test]
+fn mcp_registry_draft_digest_changes_when_allowed_tool_name_changes() {
+    let candidate = mcp_registry_candidate();
+    let build_draft = |allowed_tool_names: Vec<String>| {
+        McpRegistryDraft::new(McpRegistryDraftInput {
+            candidate: candidate.clone(),
+            transport: McpTransport::Stdio,
+            endpoint_or_command: "zen-docs-mcp".to_owned(),
+            args: vec!["--read-only".to_owned()],
+            allowed_tool_names,
+            trust_policy_digest: format!("sha256:{}", "c".repeat(64)),
+            artifact_reference: "oci://example.invalid/docs@sha256:artifact".to_owned(),
+            oauth_registration_id: None,
+            expires_at: None,
+        })
+        .expect("valid immutable draft")
+    };
+
+    let first = build_draft(vec!["mcp.docs-server.search".to_owned()]);
+    let changed = build_draft(vec!["mcp.docs-server.read".to_owned()]);
+    assert_ne!(first.digest(), changed.digest());
+}
+
+#[test]
+fn mcp_tool_grant_rejects_external_writes_and_requires_stdio_sandbox() {
+    let server_id = McpServerId::new("docs-server").expect("server id");
+    assert!(McpToolGrant::new(
+        server_id.clone(),
+        "mcp.docs-server.write".to_owned(),
+        McpToolRiskClass::WriteExternal,
+        None,
+    )
+    .is_err());
+    assert!(McpToolGrant::new(
+        server_id,
+        "mcp.docs-server.write".to_owned(),
+        McpToolRiskClass::WriteWorkspace,
+        None,
+    )
+    .is_err());
+}
 
 #[test]
 fn tool_spec_freezes_name_mode_and_schema_contract() {

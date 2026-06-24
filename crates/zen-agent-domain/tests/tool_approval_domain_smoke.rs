@@ -5,11 +5,57 @@ use zen_agent_domain::{
     LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerPolicy,
     LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
     LlmCompactionFallbackPolicy, LlmCompactionMode, LlmCompactionPolicy,
-    LlmCompactionValidationFailure, McpConnectionState, McpReadOnlyMode, McpServerId, McpTransport,
+    LlmCompactionValidationFailure, McpApprovalBinding, McpApprovalBindingInput,
+    McpConnectionState, McpReadOnlyMode, McpServerId, McpTransport,
     NormalizedProviderError, ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId,
     ToolBackend, ToolCallLifecycleState, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
     ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome, ToolSource,
 };
+
+#[test]
+fn mcp_approval_binding_digest_changes_for_each_security_input() {
+    let build = |suffix: &str, field: &str| {
+        McpApprovalBinding::new(McpApprovalBindingInput {
+            workspace_id: zen_agent_domain::WorkspaceId(format!("workspace-{suffix}")),
+            server_id: McpServerId::new("docs-server").expect("server id"),
+            raw_tool_name: format!("search_{suffix}"),
+            canonical_input_digest: format!("sha256:{}", "a".repeat(64)),
+            grant_revision: if field == "grant" { "grant-2" } else { "grant-1" }.to_owned(),
+            policy_revision: if field == "policy" { "policy-2" } else { "policy-1" }.to_owned(),
+            config_digest: format!("sha256:{}", if field == "config" { "b" } else { "c" }.repeat(64)),
+            catalog_snapshot_digest: format!("sha256:{}", if field == "catalog" { "d" } else { "e" }.repeat(64)),
+            trust_digest: format!("sha256:{}", if field == "trust" { "f" } else { "0" }.repeat(64)),
+            descriptor_digest: format!("sha256:{}", if field == "descriptor" { "1" } else { "2" }.repeat(64)),
+            expires_at: OffsetDateTime::UNIX_EPOCH + time::Duration::hours(if field == "expiry" { 2 } else { 1 }),
+        })
+        .expect("valid binding")
+    };
+
+    let baseline = build("baseline", "none");
+    for field in ["workspace", "tool", "grant", "policy", "config", "catalog", "trust", "descriptor", "expiry"] {
+        assert_ne!(baseline.digest(), build(field, field).digest(), "{field} must bind approval");
+    }
+}
+
+#[test]
+fn mcp_approval_binding_disallows_remembered_approval() {
+    let binding = McpApprovalBinding::new(McpApprovalBindingInput {
+        workspace_id: zen_agent_domain::WorkspaceId("workspace-a".to_owned()),
+        server_id: McpServerId::new("docs-server").expect("server id"),
+        raw_tool_name: "search".to_owned(),
+        canonical_input_digest: format!("sha256:{}", "a".repeat(64)),
+        grant_revision: "grant-1".to_owned(),
+        policy_revision: "policy-1".to_owned(),
+        config_digest: format!("sha256:{}", "b".repeat(64)),
+        catalog_snapshot_digest: format!("sha256:{}", "c".repeat(64)),
+        trust_digest: format!("sha256:{}", "d".repeat(64)),
+        descriptor_digest: format!("sha256:{}", "e".repeat(64)),
+        expires_at: OffsetDateTime::UNIX_EPOCH + time::Duration::hours(1),
+    })
+    .expect("binding");
+
+    assert!(!binding.allows_remembered_approval());
+}
 
 #[test]
 fn tool_and_approval_lifecycle_contracts_hold() {
