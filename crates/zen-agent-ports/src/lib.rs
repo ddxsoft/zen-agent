@@ -22,6 +22,7 @@ mod maintenance_job_store;
 mod mcp_authorization;
 mod mcp_client;
 mod mcp_config_store;
+mod mcp_tool_grant_store;
 mod mcp_operator_store;
 mod mcp_registry;
 mod memory_store;
@@ -113,6 +114,7 @@ pub use mcp_config_store::{
     McpCompareAndSwapDraftOutcome, McpCompareAndSwapDraftRequest, McpConfigStorePort,
     McpWorkspaceConfigRevision,
 };
+pub use mcp_tool_grant_store::McpToolGrantStorePort;
 pub use mcp_operator_store::McpOperatorStorePort;
 pub use mcp_registry::McpRegistryStorePort;
 pub use memory_store::{

@@ -1039,6 +1039,20 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS mcp_tool_grants (
+            server_id TEXT NOT NULL,
+            normalized_tool_name TEXT NOT NULL,
+            grant_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(server_id, normalized_tool_name)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS budget_charges (
             budget_charge_id TEXT PRIMARY KEY,
             workspace_id TEXT NOT NULL,

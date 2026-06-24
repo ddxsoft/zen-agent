@@ -1040,18 +1040,104 @@ async fn active_skill_version_does_not_create_remembered_approval_or_bypass_poli
 }
 
 #[tokio::test]
-async fn mcp_mutation_request_creates_single_use_approval_without_remembered_decision() -> Result<()>
-{
-    let workspace = unique_workspace("mcp-mutation-approval")?;
+async fn mcp_mutation_without_exact_local_grant_is_rejected_before_approval() -> Result<()> {
+    let workspace = unique_workspace("mcp-mutation-grant-missing")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
         .build_mcp_operator_with_config(
             mutation_mcp_client("patcher"),
             mutation_mcp_operator_catalog("patcher", "stdio"),
             vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000746",
+                "mcp.patcher",
+            )?],
+        )
+        .await?;
+    service
+        .diagnostics()
+        .check_mcp_server_for_operator("patcher")
+        .await?;
+
+    let started = service.session().start_session().await?;
+    let rejected = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:mcp.patcher.apply_patch {\"path\":\"src/lib.rs\",\"patch\":\"@@ -1 +1 @@\"}"
+                .to_owned(),
+        )
+        .await
+        .expect_err("mutation without an exact local grant must be rejected");
+    assert!(rejected.to_string().contains("policy rejected tool"));
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    assert!(events.iter().any(|event| {
+        event.event_kind == "PolicyDecisionRecorded"
+            && event.payload_json.contains("mcp.tool.grant_missing")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_mutation_with_expired_local_grant_is_rejected_before_approval() -> Result<()> {
+    let workspace = unique_workspace("mcp-mutation-grant-expired")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_mcp_operator_with_config_and_grants(
+            mutation_mcp_client("patcher"),
+            mutation_mcp_operator_catalog("patcher", "stdio"),
+            vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000747",
+                "mcp.patcher",
+            )?],
+            vec![mutation_mcp_grant(Some(
+                OffsetDateTime::now_utc() - Duration::minutes(1),
+            ))?],
+        )
+        .await?;
+    service
+        .diagnostics()
+        .check_mcp_server_for_operator("patcher")
+        .await?;
+
+    let started = service.session().start_session().await?;
+    let rejected = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:mcp.patcher.apply_patch {\"path\":\"src/lib.rs\",\"patch\":\"@@ -1 +1 @@\"}"
+                .to_owned(),
+        )
+        .await
+        .expect_err("expired grant must be rejected");
+    assert!(rejected.to_string().contains("policy rejected tool"));
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    assert!(events.iter().any(|event| {
+        event.event_kind == "PolicyDecisionRecorded"
+            && event.payload_json.contains("mcp.tool.grant_expired")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_mutation_request_creates_single_use_approval_without_remembered_decision() -> Result<()>
+{
+    let workspace = unique_workspace("mcp-mutation-approval")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_mcp_operator_with_config_and_grants(
+            mutation_mcp_client("patcher"),
+            mutation_mcp_operator_catalog("patcher", "stdio"),
+            vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
                 "00000000-0000-0000-0000-000000000741",
                 "mcp.patcher",
             )?],
+            vec![mutation_mcp_grant(None)?],
         )
         .await?;
     service
@@ -1159,13 +1245,14 @@ async fn mcp_mutation_audit_is_redacted_and_records_binding_digest() -> Result<(
     let workspace = unique_workspace("mcp-mutation-audit-success")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
-        .build_mcp_operator_with_config(
+        .build_mcp_operator_with_config_and_grants(
             mutation_mcp_client_with_secret_output("patcher"),
             mutation_mcp_operator_catalog("patcher", "stdio"),
             vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
                 "00000000-0000-0000-0000-000000000743",
                 "mcp.patcher",
             )?],
+            vec![mutation_mcp_grant(None)?],
         )
         .await?;
     service
@@ -1235,13 +1322,14 @@ async fn mcp_mutation_audit_is_redacted_and_records_binding_digest() -> Result<(
     let failure_workspace = unique_workspace("mcp-mutation-audit-failure")?;
     let failure_service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(failure_workspace)
-        .build_mcp_operator_with_config(
+        .build_mcp_operator_with_config_and_grants(
             mutation_mcp_client("patcher"),
             mutation_mcp_operator_catalog("patcher", "stdio"),
             vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
                 "00000000-0000-0000-0000-000000000744",
                 "mcp.patcher",
             )?],
+            vec![mutation_mcp_grant(None)?],
         )
         .await?;
     failure_service
@@ -1308,13 +1396,14 @@ async fn mcp_mutation_approval_is_atomically_single_use() -> Result<()> {
     let workspace = unique_workspace("mcp-mutation-single-use")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
-        .build_mcp_operator_with_config(
+        .build_mcp_operator_with_config_and_grants(
             mutation_mcp_client("patcher"),
             mutation_mcp_operator_catalog("patcher", "stdio"),
             vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
                 "00000000-0000-0000-0000-000000000742",
                 "mcp.patcher",
             )?],
+            vec![mutation_mcp_grant(None)?],
         )
         .await?;
     service
@@ -1404,6 +1493,25 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
     Ok(root)
+}
+
+fn mutation_mcp_grant(expires_at: Option<OffsetDateTime>) -> Result<zen_agent_domain::McpToolGrant> {
+    let expires_at = expires_at
+        .unwrap_or_else(|| OffsetDateTime::now_utc() + Duration::hours(1))
+        .format(&time::format_description::well_known::Rfc3339)?;
+    zen_agent_domain::McpToolGrant::mutation(
+        zen_agent_domain::McpServerId::new("patcher")?,
+        "mcp.patcher.apply_patch".to_owned(),
+        zen_agent_domain::McpToolRiskClass::WriteWorkspace,
+        Some("WORKSPACE_WRITE".to_owned()),
+        ".",
+        "no_external_access",
+        65_536,
+        65_536,
+        "single_use",
+        Some(expires_at),
+        "static-personal-policy:v0.9.2-m3",
+    )
 }
 
 fn mutation_mcp_client(server_id: &str) -> Arc<dyn McpClientPort> {

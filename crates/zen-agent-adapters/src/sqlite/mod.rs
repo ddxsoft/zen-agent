@@ -15,6 +15,7 @@ mod mcp_config_store;
 mod mcp_oauth_device_store;
 mod mcp_operator_store;
 mod mcp_registry_store;
+mod mcp_tool_grant_store;
 mod memory_store;
 mod profile_store;
 mod provider_check_store;

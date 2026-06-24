@@ -13,7 +13,7 @@ use zen_agent_ports::{
     ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
     HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
     McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
-    McpConfigStorePort, McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, MemoryDepositionStorePort,
+    McpConfigStorePort, McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort,
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
@@ -41,6 +41,7 @@ pub struct RuntimeDependencyConfig {
     mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
     mcp_registry_store: Option<Arc<dyn McpRegistryStorePort>>,
     mcp_config_store: Option<Arc<dyn McpConfigStorePort>>,
+    mcp_tool_grant_store: Option<Arc<dyn McpToolGrantStorePort>>,
     mcp_operator_config_catalog: Option<McpOperatorConfigCatalogInput>,
     mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
@@ -107,6 +108,11 @@ impl RuntimeBuilder {
 
     pub fn with_mcp_config_store(mut self, store: Arc<dyn McpConfigStorePort>) -> Self {
         self.config.mcp_config_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_tool_grant_store(mut self, store: Arc<dyn McpToolGrantStorePort>) -> Self {
+        self.config.mcp_tool_grant_store = Some(store);
         self
     }
 
@@ -340,6 +346,7 @@ impl RuntimeBuilder {
             mcp_operator_store: self.config.mcp_operator_store,
             mcp_registry_store: self.config.mcp_registry_store,
             mcp_config_store: self.config.mcp_config_store,
+            mcp_tool_grant_store: self.config.mcp_tool_grant_store,
             mcp_operator_config_catalog: self
                 .config
                 .mcp_operator_config_catalog
@@ -461,6 +468,9 @@ where
     }
     if runtime_options.mcp_config_store.is_none() {
         runtime_options.mcp_config_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.mcp_tool_grant_store.is_none() {
+        runtime_options.mcp_tool_grant_store = Some(Arc::new(store.clone()));
     }
     Ok(build_runtime_architecture(
         &store,

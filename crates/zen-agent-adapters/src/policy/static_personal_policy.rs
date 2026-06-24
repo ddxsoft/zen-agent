@@ -68,7 +68,13 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                 )
             }
             tool_name if tool_name.starts_with("mcp.") => {
-                PolicyDecision::deny(&request.tool_name, "mcp.tool.grant_missing")
+                PolicyDecision::deny(
+                    &request.tool_name,
+                    request
+                        .mcp_grant_reason
+                        .as_deref()
+                        .unwrap_or("mcp.tool.grant_missing"),
+                )
             }
             tool_name if tool_name.starts_with("skill.") => {
                 PolicyDecision::require_approval_with_sandbox(

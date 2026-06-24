@@ -10,7 +10,7 @@ use zen_agent_adapters::build_mcp_mutation_preview;
 use zen_agent_domain::{
     ApprovalRequestId, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload,
     LocalEcosystemSnapshot, McpApprovalBinding, McpApprovalBindingDigest, McpApprovalBindingInput,
-    McpApprovalConsumeOutcome, McpServerId, ModelMessage, PersonalBudgetLimit,
+    McpApprovalConsumeOutcome, McpServerId, McpToolRiskClass, ModelMessage, PersonalBudgetLimit,
     PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
     SandboxProfileSelectedPayload, TaskId, ToolCallCompletedPayload, ToolCallId,
     ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
@@ -18,7 +18,7 @@ use zen_agent_domain::{
     WorkspaceId,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, PolicyEvaluatorPort,
+    ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, McpToolGrantStorePort, PolicyEvaluatorPort,
     SandboxProfileCatalogPort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest,
     ToolExecutionResult, ToolExecutorPort, ToolOutputCompactorPort, ToolRegistryConflict,
     ToolRegistryPort, ToolSpecQuery,
@@ -90,6 +90,7 @@ pub(crate) struct ToolServiceDeps {
     pub budget: Arc<dyn BudgetLedgerPort>,
     pub output_compactor: Arc<dyn ToolOutputCompactorPort>,
     pub approval_requests: Arc<dyn ApprovalRequestStorePort>,
+    pub mcp_tool_grants: Option<Arc<dyn McpToolGrantStorePort>>,
     pub workspace_root: PathBuf,
     pub local_approval_profile_id: String,
     pub session_tool_budget_limit: PersonalBudgetLimit,
@@ -433,8 +434,16 @@ impl ToolService {
                 }
                 .to_owned(),
             );
-            policy_request.mcp_grant_verified = tool.permission_level != ToolPermissionLevel::Read
-                && tool.backend == zen_agent_domain::ToolBackend::McpStdio;
+            if tool.permission_level != ToolPermissionLevel::Read {
+                let (verified, reason) = self
+                    .resolve_mcp_mutation_grant(
+                        &tool_prompt.requested_tool_name,
+                        &tool_prompt.input_json,
+                    )
+                    .await?;
+                policy_request.mcp_grant_verified = verified;
+                policy_request.mcp_grant_reason = reason;
+            }
         }
         let policy_decision = self
             .deps
@@ -595,6 +604,49 @@ impl ToolService {
             )
             .await?;
         Ok(self.tool_execution_result_to_call_outcome(outcome))
+    }
+
+    async fn resolve_mcp_mutation_grant(
+        &self,
+        normalized_tool_name: &str,
+        input_json: &str,
+    ) -> Result<(bool, Option<String>)> {
+        let Some(store) = self.deps.mcp_tool_grants.as_deref() else {
+            return Ok((false, Some("mcp.tool.grant_missing".to_owned())));
+        };
+        let (server_id, _) = parse_normalized_mcp_tool_name(normalized_tool_name)?;
+        let server_id = McpServerId::new(server_id)?;
+        let Some(grant) = store
+            .get_mcp_tool_grant(&server_id, normalized_tool_name)
+            .await?
+        else {
+            return Ok((false, Some("mcp.tool.grant_missing".to_owned())));
+        };
+        if !matches!(grant.risk_class(), McpToolRiskClass::WriteWorkspace | McpToolRiskClass::VcsMutation)
+            || grant.approval_mode() != Some("single_use")
+            || grant.policy_revision().is_none()
+            || grant.sandbox_profile().is_none()
+            || grant.workspace_scope().is_none()
+            || grant.network_scope().is_none()
+        {
+            return Ok((false, Some("mcp.tool.grant_invalid".to_owned())));
+        }
+        if grant
+            .max_input_bytes()
+            .is_some_and(|limit| input_json.len() > limit)
+        {
+            return Ok((false, Some("mcp.tool.input_too_large".to_owned())));
+        }
+        if let Some(expires_at) = grant.expires_at() {
+            let expires_at = OffsetDateTime::parse(
+                expires_at,
+                &time::format_description::well_known::Rfc3339,
+            )?;
+            if expires_at <= OffsetDateTime::now_utc() {
+                return Ok((false, Some("mcp.tool.grant_expired".to_owned())));
+            }
+        }
+        Ok((true, None))
     }
 
     async fn execute_allowed_tool_request(

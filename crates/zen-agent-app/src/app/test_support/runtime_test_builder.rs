@@ -19,8 +19,9 @@ use crate::{
     RuntimeBuilder, ZenAgentApp,
 };
 use zen_agent_ports::{
-    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, McpClientPort, RuntimeResolveRequest,
-    RuntimeResolverPort, SkillPackageStateStorePort,
+    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, McpClientPort,
+    McpToolGrantStorePort, RuntimeResolveRequest, RuntimeResolverPort,
+    SkillPackageStateStorePort,
 };
 
 use super::mcp::stdio_mcp_trust_policy_for_test;
@@ -583,6 +584,22 @@ Use this fixture only for runtime setup-needed smoke tests.
         self.build_mcp_operator_with_config_and_store(mcp_client, catalog, trust_policies)
             .await
             .map(|(app, _)| app)
+    }
+
+    pub async fn build_mcp_operator_with_config_and_grants(
+        self,
+        mcp_client: Arc<dyn McpClientPort>,
+        catalog: crate::McpOperatorConfigCatalogInput,
+        trust_policies: Vec<ExternalSourceTrustPolicy>,
+        grants: Vec<zen_agent_domain::McpToolGrant>,
+    ) -> Result<ZenAgentApp> {
+        let (app, store) = self
+            .build_mcp_operator_with_config_and_store(mcp_client, catalog, trust_policies)
+            .await?;
+        for grant in grants {
+            store.upsert_mcp_tool_grant(grant).await?;
+        }
+        Ok(app)
     }
 
     pub async fn build_mcp_operator_with_config_and_store(

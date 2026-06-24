@@ -6,12 +6,47 @@ use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
     McpApprovalBinding, McpApprovalBindingInput, McpApprovalConsumeOutcome, McpServerId,
+    McpToolGrant, McpToolRiskClass,
     SessionId, SessionLifecycleState, SessionRecord, TaskId, TaskLifecycleState, TaskRecord,
     ToolCallId, ToolCallLifecycleState, ToolCallRecord,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, SessionStorePort, TaskStorePort, ToolCallStorePort,
+    ApprovalRequestStorePort, McpToolGrantStorePort, SessionStorePort, TaskStorePort,
+    ToolCallStorePort,
 };
+
+#[tokio::test]
+async fn sqlite_mcp_tool_grant_round_trips_exact_tool_and_expiry() -> Result<()> {
+    let db_url = temp_sqlite_database_url("mcp-tool-grant");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let server_id = McpServerId::new("patcher")?;
+    let grant = McpToolGrant::mutation(
+        server_id.clone(),
+        "mcp.patcher.apply_patch".to_owned(),
+        McpToolRiskClass::WriteWorkspace,
+        Some("WORKSPACE_WRITE".to_owned()),
+        ".",
+        "no_external_access",
+        4096,
+        8192,
+        "single_use",
+        Some("2030-01-01T00:00:00Z".to_owned()),
+        "policy-v1",
+    )?;
+    store.upsert_mcp_tool_grant(grant.clone()).await?;
+
+    assert_eq!(
+        store
+            .get_mcp_tool_grant(&server_id, "mcp.patcher.apply_patch")
+            .await?,
+        Some(grant)
+    );
+    assert!(store
+        .get_mcp_tool_grant(&server_id, "mcp.patcher.other")
+        .await?
+        .is_none());
+    Ok(())
+}
 
 #[tokio::test]
 async fn sqlite_store_persists_tool_calls_and_approval_requests_across_reopen() -> Result<()> {

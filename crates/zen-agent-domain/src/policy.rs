@@ -125,6 +125,8 @@ pub struct ToolPolicyRequest {
     pub mcp_risk_class: Option<String>,
     #[serde(default)]
     pub mcp_grant_verified: bool,
+    #[serde(default)]
+    pub mcp_grant_reason: Option<String>,
 }
 
 impl ToolPolicyRequest {
@@ -143,6 +145,7 @@ impl ToolPolicyRequest {
             estimated_tool_units,
             mcp_risk_class: None,
             mcp_grant_verified: false,
+            mcp_grant_reason: None,
         }
     }
 
