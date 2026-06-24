@@ -2696,6 +2696,25 @@ pub fn format_mcp_registry_apply(snapshot: &client::McpRegistryApplySnapshot) ->
     )
 }
 
+pub async fn run_mcp_registry_apply_command(
+    endpoint: String,
+    workspace_id: String,
+    candidate_id: String,
+    draft_digest: String,
+    expected_config_revision: Option<String>,
+) -> Result<String> {
+    let snapshot = client::apply_mcp_registry_draft(
+        endpoint,
+        workspace_id,
+        candidate_id,
+        draft_digest,
+        expected_config_revision,
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("mcp registry apply returned no snapshot"))?;
+    Ok(format_mcp_registry_apply(&snapshot))
+}
+
 fn format_mcp_authorization_projection(server: &client::McpServerOperatorSnapshot) -> String {
     match server.authorization_state.as_deref() {
         Some(state) => format!(

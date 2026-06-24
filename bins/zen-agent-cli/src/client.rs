@@ -13,7 +13,7 @@ use zen_agent_proto::control::{
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
-    ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
+    ActivateScheduleIntentRequest, ActivateSkillVersionRequest, ApplyMcpRegistryDraftRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot, ApproveChannelBindingRequest,
     ApproveRemoteRegistryReviewRequest, ApproveScheduleIntentRequest,
@@ -2784,6 +2784,32 @@ pub async fn revoke_mcp_authorization(
         .await?
         .into_inner();
     Ok(reply.authorization.map(map_mcp_authorization_status))
+}
+
+pub async fn apply_mcp_registry_draft(
+    endpoint: String,
+    workspace_id: String,
+    candidate_id: String,
+    draft_digest: String,
+    expected_config_revision: Option<String>,
+) -> Result<Option<McpRegistryApplySnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .apply_mcp_registry_draft(ApplyMcpRegistryDraftRequest {
+            workspace_id,
+            candidate_id,
+            draft_digest,
+            expected_config_revision,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.apply.map(|apply| McpRegistryApplySnapshot {
+        state: apply.state,
+        reason_code: apply.reason_code,
+        config_revision: apply.config_revision,
+        next_action: apply.next_action,
+        redaction_marker: apply.redaction_marker,
+    }))
 }
 
 pub async fn list_remote_registries(

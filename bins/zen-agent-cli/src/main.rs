@@ -250,6 +250,13 @@ pub(crate) enum McpCommand {
     RevokeAuthorization {
         server_id: String,
     },
+    RegistryApply {
+        workspace_id: String,
+        candidate_id: String,
+        draft_digest: String,
+        #[arg(long)]
+        expected_config_revision: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -2117,6 +2124,9 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     zen_agent_cli::run_mcp_revoke_authorization_command(endpoint, server_id)
                         .await?
                 );
+            }
+            McpCommand::RegistryApply { workspace_id, candidate_id, draft_digest, expected_config_revision } => {
+                print!("{}", zen_agent_cli::run_mcp_registry_apply_command(endpoint, workspace_id, candidate_id, draft_digest, expected_config_revision).await?);
             }
         },
         Command::Registry { command } => match command {
