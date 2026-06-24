@@ -37,8 +37,10 @@ pub use dependency_preparation::LocalDependencyPreparationInspector;
 pub use extensions::{
     local_plugin_executable_tool_spec_from_manifest,
     local_skill_executable_tool_spec_from_manifest, normalize_remote_registry_index,
-    FileRemoteRegistryCatalog, FilesystemSkillCatalog, HttpRemoteRegistryCatalog,
-    NormalizedRemoteRegistryIndex, StaticExtensionCatalog,
+    verify_signed_mcp_registry_index, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
+    HttpRemoteRegistryCatalog, McpRegistryIndexAllowlist, McpRegistryVerificationEvidence,
+    McpRegistryVerificationOutcome, McpRegistryVerificationStatus, NormalizedRemoteRegistryIndex,
+    StaticExtensionCatalog,
 };
 pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};
 pub use managed_runtime::{

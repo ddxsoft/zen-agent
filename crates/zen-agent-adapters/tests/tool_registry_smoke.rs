@@ -1,8 +1,13 @@
 use anyhow::Result;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use ed25519_dalek::{Signer, SigningKey};
+use serde_json::{json, Value};
 use zen_agent_adapters::{
     local_plugin_executable_registry_source_from_snapshot,
-    local_skill_executable_registry_source_from_snapshot, CompositeToolRegistry,
-    LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry, ToolRegistrySource,
+    local_skill_executable_registry_source_from_snapshot, verify_signed_mcp_registry_index,
+    CompositeToolRegistry, LegacyCompatToolRegistry, McpRegistryIndexAllowlist,
+    McpRegistryVerificationStatus, StaticNativeToolRegistry, StaticToolRegistry,
+    ToolRegistrySource,
 };
 use zen_agent_domain::{
     CoderToolKind, ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
@@ -13,6 +18,125 @@ use zen_agent_domain::{
     ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
 };
 use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
+
+#[test]
+fn mcp_registry_discovery_rejects_invalid_signature() {
+    let fixture = signed_mcp_registry_fixture("publisher-primary", None, None);
+    let mut envelope: Value = serde_json::from_slice(&fixture).expect("fixture envelope");
+    envelope["signature"] = json!(BASE64.encode([0_u8; 64]));
+
+    let outcome = verify_signed_mcp_registry_index(
+        &mcp_registry_allowlist(),
+        "https://registry.example/mcp/index.json",
+        &serde_json::to_vec(&envelope).expect("invalid signature envelope"),
+    );
+
+    assert_eq!(outcome.status(), McpRegistryVerificationStatus::Rejected);
+    assert_eq!(outcome.reason_code(), "mcp.registry.signature_invalid");
+    assert!(outcome.candidate().is_none());
+}
+
+#[test]
+fn mcp_registry_discovery_rejects_unknown_publisher_key() {
+    let fixture = signed_mcp_registry_fixture("publisher-unknown", None, None);
+
+    let outcome = verify_signed_mcp_registry_index(
+        &mcp_registry_allowlist(),
+        "https://registry.example/mcp/index.json",
+        &fixture,
+    );
+
+    assert_eq!(outcome.status(), McpRegistryVerificationStatus::Rejected);
+    assert_eq!(outcome.reason_code(), "mcp.registry.publisher_key_unknown");
+    assert!(outcome.candidate().is_none());
+}
+
+#[test]
+fn mcp_registry_discovery_rejects_manifest_or_artifact_digest_mismatch() {
+    for fixture in [
+        signed_mcp_registry_fixture(
+            "publisher-primary",
+            Some("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+            None,
+        ),
+        signed_mcp_registry_fixture(
+            "publisher-primary",
+            None,
+            Some("sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+        ),
+    ] {
+        let outcome = verify_signed_mcp_registry_index(
+            &mcp_registry_allowlist(),
+            "https://registry.example/mcp/index.json",
+            &fixture,
+        );
+
+        assert_eq!(outcome.status(), McpRegistryVerificationStatus::Rejected);
+        assert_eq!(outcome.reason_code(), "mcp.registry.digest_mismatch");
+        assert!(outcome.candidate().is_none());
+    }
+}
+
+fn mcp_registry_allowlist() -> McpRegistryIndexAllowlist {
+    let root = SigningKey::from_bytes(&[7_u8; 32]);
+    McpRegistryIndexAllowlist::new(
+        "mcp-registry",
+        "https://registry.example/mcp/index.json",
+        "root-primary",
+        root.verifying_key().as_bytes().to_vec(),
+        [(
+            "publisher-primary".to_owned(),
+            SigningKey::from_bytes(&[9_u8; 32])
+                .verifying_key()
+                .as_bytes()
+                .to_vec(),
+        )]
+        .into_iter()
+        .collect(),
+    )
+}
+
+fn signed_mcp_registry_fixture(
+    publisher_key_id: &str,
+    manifest_digest_override: Option<&str>,
+    artifact_digest_override: Option<&str>,
+) -> Vec<u8> {
+    let manifest = br#"{\"command\":\"mcp-github\",\"tools\":[\"issues.read\"]}"#;
+    let artifact = b"mcp-github-binary-v1";
+    let payload = json!({
+        "registry_id": "mcp-registry",
+        "publisher_keys": [{
+            "key_id": publisher_key_id,
+            "public_key": BASE64.encode(SigningKey::from_bytes(&[9_u8; 32]).verifying_key().as_bytes()),
+        }],
+        "entries": [{
+            "server_package_id": "github",
+            "version": "1.0.0",
+            "publisher_key_id": publisher_key_id,
+            "manifest": BASE64.encode(manifest),
+            "manifest_digest": manifest_digest_override.unwrap_or(&sha256_prefixed(manifest)),
+            "transport": "stdio",
+            "artifact_reference": "mcp-github-v1",
+            "artifact": BASE64.encode(artifact),
+            "artifact_digest": artifact_digest_override.unwrap_or(&sha256_prefixed(artifact)),
+        }],
+    });
+    let canonical_payload = serde_json::to_vec(&payload).expect("canonical payload");
+    let signature = SigningKey::from_bytes(&[7_u8; 32]).sign(&canonical_payload);
+    serde_json::to_vec(&json!({
+        "registry_id": "mcp-registry",
+        "root_key_id": "root-primary",
+        "canonical_payload": BASE64.encode(canonical_payload),
+        "signature": BASE64.encode(signature.to_bytes()),
+    }))
+    .expect("signed index envelope")
+}
+
+fn sha256_prefixed(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
 
 #[tokio::test]
 async fn static_registry_lists_canonical_p4_m3_tools() -> Result<()> {

@@ -788,14 +788,19 @@ pub struct McpRegistryCandidate {
 impl McpRegistryCandidate {
     pub fn new(input: McpRegistryCandidateInput) -> Result<Self> {
         let registry_id = ensure_mcp_registry_label("registry_id", &input.registry_id)?;
-        let server_package_id = ensure_mcp_registry_label("server_package_id", &input.server_package_id)?;
+        let server_package_id =
+            ensure_mcp_registry_label("server_package_id", &input.server_package_id)?;
         let version = input.version.trim().to_owned();
-        ensure!(!version.is_empty() && version.len() <= 128, "version must be 1-128 characters");
+        ensure!(
+            !version.is_empty() && version.len() <= 128,
+            "version must be 1-128 characters"
+        );
         ensure_prefixed_sha256_digest("manifest_digest", &input.manifest_digest)?;
         if let Some(artifact_digest) = &input.artifact_digest {
             ensure_prefixed_sha256_digest("artifact_digest", artifact_digest)?;
         }
-        let publisher_key_id = ensure_mcp_registry_label("publisher_key_id", &input.publisher_key_id)?;
+        let publisher_key_id =
+            ensure_mcp_registry_label("publisher_key_id", &input.publisher_key_id)?;
         let registry_key_id = ensure_mcp_registry_label("registry_key_id", &input.registry_key_id)?;
         let candidate_id = McpRegistryCandidateId(digest_mcp_registry_parts(&[
             &registry_id,
@@ -817,15 +822,33 @@ impl McpRegistryCandidate {
         })
     }
 
-    pub fn candidate_id(&self) -> &McpRegistryCandidateId { &self.candidate_id }
-    pub fn registry_id(&self) -> &str { &self.registry_id }
-    pub fn server_package_id(&self) -> &str { &self.server_package_id }
-    pub fn version(&self) -> &str { &self.version }
-    pub fn manifest_digest(&self) -> &str { &self.manifest_digest }
-    pub fn artifact_digest(&self) -> Option<&str> { self.artifact_digest.as_deref() }
-    pub fn publisher_key_id(&self) -> &str { &self.publisher_key_id }
-    pub fn registry_key_id(&self) -> &str { &self.registry_key_id }
-    pub fn state(&self) -> McpRegistryCandidateState { self.state }
+    pub fn candidate_id(&self) -> &McpRegistryCandidateId {
+        &self.candidate_id
+    }
+    pub fn registry_id(&self) -> &str {
+        &self.registry_id
+    }
+    pub fn server_package_id(&self) -> &str {
+        &self.server_package_id
+    }
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+    pub fn manifest_digest(&self) -> &str {
+        &self.manifest_digest
+    }
+    pub fn artifact_digest(&self) -> Option<&str> {
+        self.artifact_digest.as_deref()
+    }
+    pub fn publisher_key_id(&self) -> &str {
+        &self.publisher_key_id
+    }
+    pub fn registry_key_id(&self) -> &str {
+        &self.registry_key_id
+    }
+    pub fn state(&self) -> McpRegistryCandidateState {
+        self.state
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -858,50 +881,119 @@ pub struct McpRegistryDraft {
 impl McpRegistryDraft {
     pub fn new(input: McpRegistryDraftInput) -> Result<Self> {
         let endpoint_or_command = input.endpoint_or_command.trim().to_owned();
-        ensure!(!endpoint_or_command.is_empty() && endpoint_or_command.len() <= 2048, "endpoint_or_command must be 1-2048 characters");
+        ensure!(
+            !endpoint_or_command.is_empty() && endpoint_or_command.len() <= 2048,
+            "endpoint_or_command must be 1-2048 characters"
+        );
         ensure_prefixed_sha256_digest("trust_policy_digest", &input.trust_policy_digest)?;
         let artifact_reference = input.artifact_reference.trim().to_owned();
-        ensure!(!artifact_reference.is_empty() && artifact_reference.len() <= 2048, "artifact_reference must be 1-2048 characters");
-        ensure!(!input.allowed_tool_names.is_empty(), "allowed_tool_names must not be empty");
+        ensure!(
+            !artifact_reference.is_empty() && artifact_reference.len() <= 2048,
+            "artifact_reference must be 1-2048 characters"
+        );
+        ensure!(
+            !input.allowed_tool_names.is_empty(),
+            "allowed_tool_names must not be empty"
+        );
         let mut allowed_tool_names = input.allowed_tool_names;
         for tool_name in &allowed_tool_names {
-            ensure!(tool_name.starts_with("mcp.") && tool_name.len() <= 256 && !tool_name.chars().any(char::is_whitespace), "allowed tool name must be an exact normalized MCP name");
+            ensure!(
+                tool_name.starts_with("mcp.")
+                    && tool_name.len() <= 256
+                    && !tool_name.chars().any(char::is_whitespace),
+                "allowed tool name must be an exact normalized MCP name"
+            );
         }
         allowed_tool_names.sort();
         allowed_tool_names.dedup();
         let args = input.args;
-        ensure!(args.iter().all(|arg| !arg.contains('\0') && arg.len() <= 2048), "args must be bounded and contain no NUL bytes");
-        let oauth_registration_id = input.oauth_registration_id.map(|value| ensure_mcp_registry_label("oauth_registration_id", &value)).transpose()?;
+        ensure!(
+            args.iter()
+                .all(|arg| !arg.contains('\0') && arg.len() <= 2048),
+            "args must be bounded and contain no NUL bytes"
+        );
+        let oauth_registration_id = input
+            .oauth_registration_id
+            .map(|value| ensure_mcp_registry_label("oauth_registration_id", &value))
+            .transpose()?;
         let expires_at = input.expires_at;
         let mut parts = vec![
-            input.candidate.candidate_id.as_str(), input.candidate.registry_id(), input.candidate.server_package_id(),
-            input.candidate.version(), input.candidate.manifest_digest(), input.transport.as_str(), &endpoint_or_command,
-            &input.trust_policy_digest, &artifact_reference,
+            input.candidate.candidate_id.as_str(),
+            input.candidate.registry_id(),
+            input.candidate.server_package_id(),
+            input.candidate.version(),
+            input.candidate.manifest_digest(),
+            input.transport.as_str(),
+            &endpoint_or_command,
+            &input.trust_policy_digest,
+            &artifact_reference,
         ];
-        for arg in &args { parts.push(arg); }
-        for tool_name in &allowed_tool_names { parts.push(tool_name); }
-        if let Some(oauth_registration_id) = &oauth_registration_id { parts.push(oauth_registration_id); }
+        for arg in &args {
+            parts.push(arg);
+        }
+        for tool_name in &allowed_tool_names {
+            parts.push(tool_name);
+        }
+        if let Some(oauth_registration_id) = &oauth_registration_id {
+            parts.push(oauth_registration_id);
+        }
         let expires_at_string = expires_at.map(|value| value.unix_timestamp().to_string());
-        if let Some(expires_at) = &expires_at_string { parts.push(expires_at); }
+        if let Some(expires_at) = &expires_at_string {
+            parts.push(expires_at);
+        }
         let draft_digest = digest_mcp_registry_parts(&parts);
 
-        Ok(Self { candidate: input.candidate, transport: input.transport, endpoint_or_command, args, allowed_tool_names, trust_policy_digest: input.trust_policy_digest, artifact_reference, oauth_registration_id, expires_at, draft_digest })
+        Ok(Self {
+            candidate: input.candidate,
+            transport: input.transport,
+            endpoint_or_command,
+            args,
+            allowed_tool_names,
+            trust_policy_digest: input.trust_policy_digest,
+            artifact_reference,
+            oauth_registration_id,
+            expires_at,
+            draft_digest,
+        })
     }
 
-    pub fn candidate(&self) -> &McpRegistryCandidate { &self.candidate }
-    pub fn transport(&self) -> McpTransport { self.transport }
-    pub fn endpoint_or_command(&self) -> &str { &self.endpoint_or_command }
-    pub fn args(&self) -> &[String] { &self.args }
-    pub fn allowed_tool_names(&self) -> &[String] { &self.allowed_tool_names }
-    pub fn trust_policy_digest(&self) -> &str { &self.trust_policy_digest }
-    pub fn artifact_reference(&self) -> &str { &self.artifact_reference }
-    pub fn oauth_registration_id(&self) -> Option<&str> { self.oauth_registration_id.as_deref() }
-    pub fn expires_at(&self) -> Option<OffsetDateTime> { self.expires_at }
-    pub fn digest(&self) -> &str { &self.draft_digest }
+    pub fn candidate(&self) -> &McpRegistryCandidate {
+        &self.candidate
+    }
+    pub fn transport(&self) -> McpTransport {
+        self.transport
+    }
+    pub fn endpoint_or_command(&self) -> &str {
+        &self.endpoint_or_command
+    }
+    pub fn args(&self) -> &[String] {
+        &self.args
+    }
+    pub fn allowed_tool_names(&self) -> &[String] {
+        &self.allowed_tool_names
+    }
+    pub fn trust_policy_digest(&self) -> &str {
+        &self.trust_policy_digest
+    }
+    pub fn artifact_reference(&self) -> &str {
+        &self.artifact_reference
+    }
+    pub fn oauth_registration_id(&self) -> Option<&str> {
+        self.oauth_registration_id.as_deref()
+    }
+    pub fn expires_at(&self) -> Option<OffsetDateTime> {
+        self.expires_at
+    }
+    pub fn digest(&self) -> &str {
+        &self.draft_digest
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpRegistryReasonCode {
+    RegistryNotAllowed,
+    RegistryKeyUnknown,
+    PublisherKeyUnknown,
     SignatureInvalid,
     DigestMismatch,
     DraftDigestMismatch,
@@ -911,6 +1003,9 @@ pub enum McpRegistryReasonCode {
 impl McpRegistryReasonCode {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::RegistryNotAllowed => "mcp.registry.not_allowlisted",
+            Self::RegistryKeyUnknown => "mcp.registry.registry_key_unknown",
+            Self::PublisherKeyUnknown => "mcp.registry.publisher_key_unknown",
             Self::SignatureInvalid => "mcp.registry.signature_invalid",
             Self::DigestMismatch => "mcp.registry.digest_mismatch",
             Self::DraftDigestMismatch => "mcp.registry.draft_digest_mismatch",
