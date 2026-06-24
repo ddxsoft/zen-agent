@@ -40,6 +40,14 @@ pub struct McpApprovalBindingDigest(String);
 
 impl McpApprovalBindingDigest { pub fn as_str(&self) -> &str { &self.0 } }
 
+impl McpApprovalBindingDigest {
+    pub fn parse(value: impl Into<String>) -> anyhow::Result<Self> {
+        let value = value.into();
+        ensure_binding_digest("mcp_approval_binding_digest", &value)?;
+        Ok(Self(value))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpApprovalBinding {
     workspace_id: WorkspaceId,

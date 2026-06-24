@@ -1102,6 +1102,56 @@ async fn mcp_mutation_request_creates_single_use_approval_without_remembered_dec
     Ok(())
 }
 
+#[tokio::test]
+async fn mcp_mutation_approval_is_atomically_single_use() -> Result<()> {
+    let workspace = unique_workspace("mcp-mutation-single-use")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_mcp_operator_with_config(
+            mutation_mcp_client("patcher"),
+            mutation_mcp_operator_catalog("patcher", "stdio"),
+            vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000742",
+                "mcp.patcher",
+            )?],
+        )
+        .await?;
+    service
+        .diagnostics()
+        .check_mcp_server_for_operator("patcher")
+        .await?;
+
+    let started = service.session().start_session().await?;
+    let waiting = service
+        .session()
+        .submit_prompt(
+            started.session_id,
+            "tool:mcp.patcher.apply_patch {\"path\":\"src/lib.rs\",\"patch\":\"@@ -1 +1 @@\"}"
+                .to_owned(),
+        )
+        .await?;
+    let approval_id = waiting.approval_request_id.expect("approval id");
+
+    let approved = service
+        .task()
+        .respond_approval(approval_id.clone(), "approve".to_owned(), "ok".to_owned())
+        .await?;
+    assert_eq!(approved.approval_state, "APPROVED");
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+
+    let replay = service
+        .task()
+        .respond_approval(approval_id, "approve".to_owned(), "again".to_owned())
+        .await
+        .expect_err("second use should be rejected");
+    let replay = replay.to_string();
+    assert!(
+        replay.contains("mcp.tool.approval_replayed"),
+        "unexpected replay error: {replay}"
+    );
+    Ok(())
+}
+
 async fn seed_and_activate_lifecycle_skill_for_test(
     app: &zen_agent_app::ZenAgentApp,
     session_id: &str,

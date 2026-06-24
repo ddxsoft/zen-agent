@@ -473,6 +473,7 @@ impl RuntimeServices {
             sandbox_profiles: handles.sandbox_profiles.clone(),
             budget: handles.budget.clone(),
             output_compactor: handles.tool_output_compactor.clone(),
+            approval_requests: handles.approvals.clone(),
             workspace_root: workspace_root.clone(),
             local_approval_profile_id: "local".to_owned(),
             session_tool_budget_limit: session_tool_budget_limit.clone(),

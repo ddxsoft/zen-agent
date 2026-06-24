@@ -15,13 +15,13 @@ use zen_agent_domain::{
     AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobId,
     BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobScheduledPayload,
     BackgroundJobStartedPayload, ContextSignalEmittedPayload, LearningIntentReviewState,
-    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholdInput,
-    MemoryDepositionDegradedReason, MemoryDepositionPolicy, MemoryDepositionRunSummary,
-    MemoryDepositionSkipReason, MemoryDepositionState, MemoryRecord, MemoryScope,
-    RememberedApprovalDecision, RuntimeEventKind, RuntimeEventRecord, TaskCreatedPayload,
-    TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
-    ToolRuntimeContractKind, ToolRuntimeOutcome,
+    McpApprovalBindingDigest, McpApprovalConsumeOutcome, MemoryArchivistMode,
+    MemoryArchivistPreset, MemoryArchivistThresholdInput, MemoryDepositionDegradedReason,
+    MemoryDepositionPolicy, MemoryDepositionRunSummary, MemoryDepositionSkipReason,
+    MemoryDepositionState, MemoryRecord, MemoryScope, RememberedApprovalDecision, RuntimeEventKind,
+    RuntimeEventRecord, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
+    ToolCallCompletedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, LearningIntentStorePort,
@@ -262,10 +262,6 @@ impl TaskService {
         else {
             return Err(anyhow!("approval request not found"));
         };
-        if approval.approval_state != ApprovalRequestState::Pending {
-            return Err(anyhow!("approval request already resolved"));
-        }
-
         let task = self
             .deps
             .tasks
@@ -274,6 +270,55 @@ impl TaskService {
             .ok_or_else(|| anyhow!("task not found for approval request"))?;
         let session_id = approval.session_id.clone();
         let mut next_sequence_no = self.deps.journal.list(&session_id).await?.len() as i64 + 1;
+        if approval.approval_state != ApprovalRequestState::Pending {
+            let normalized_decision = input.decision.to_ascii_lowercase();
+            let policy_tool_action = parse_policy_tool_approval_action(&approval.requested_action)?
+                .filter(|action| action.mcp_approval_binding_digest.is_some())
+                .map(|action| ApprovalPolicyToolAction {
+                    tool_name: action.tool_name,
+                    input_json: action.input_json,
+                    estimated_tool_units: action.estimated_tool_units,
+                    sandbox_profile_name: action.sandbox_profile_name,
+                    completion_mode: action.completion_mode,
+                    provider_tool_call_id: action.provider_tool_call_id,
+                    mcp_approval_binding_digest: action.mcp_approval_binding_digest,
+                });
+            if approval.approval_state == ApprovalRequestState::Approved
+                && normalized_decision == "approve"
+                && policy_tool_action.is_some()
+            {
+                if let Some(binding_digest) = policy_tool_action
+                    .as_ref()
+                    .and_then(|action| action.mcp_approval_binding_digest.as_deref())
+                {
+                    let binding_digest =
+                        McpApprovalBindingDigest::parse(binding_digest.to_owned())?;
+                    let outcome = self
+                        .deps
+                        .approvals
+                        .consume_mcp_approval_if_pending(
+                            &approval.approval_request_id,
+                            &binding_digest,
+                            OffsetDateTime::now_utc(),
+                        )
+                        .await?;
+                    if outcome != McpApprovalConsumeOutcome::Consumed {
+                        return Err(anyhow!(outcome.as_reason_code()));
+                    }
+                }
+                return Ok(ApprovalResponseResolution {
+                    approval_request_id: approval.approval_request_id.0.to_string(),
+                    approval_state: approval.approval_state.as_str().to_owned(),
+                    task,
+                    session_id,
+                    requested_action: approval.requested_action,
+                    resolution_note: approval.resolution_note.unwrap_or_default(),
+                    policy_tool_action,
+                    next_sequence_no,
+                });
+            }
+            return Err(anyhow!("approval request already resolved"));
+        }
 
         let now = OffsetDateTime::now_utc();
         let normalized_decision = input.decision.to_ascii_lowercase();
@@ -330,6 +375,7 @@ impl TaskService {
                 sandbox_profile_name: action.sandbox_profile_name,
                 completion_mode: action.completion_mode,
                 provider_tool_call_id: action.provider_tool_call_id,
+                mcp_approval_binding_digest: action.mcp_approval_binding_digest,
             });
 
         Ok(ApprovalResponseResolution {

@@ -12,6 +12,7 @@ pub(crate) struct PolicyToolApprovalAction {
     pub(crate) sandbox_profile_name: String,
     pub(crate) completion_mode: String,
     pub(crate) provider_tool_call_id: Option<String>,
+    pub(crate) mcp_approval_binding_digest: Option<String>,
 }
 
 pub(crate) fn build_approval_request_snapshot(
@@ -65,6 +66,10 @@ pub(crate) fn parse_policy_tool_approval_action(
         .get("provider_tool_call_id")
         .and_then(|item| item.as_str())
         .map(ToOwned::to_owned);
+    let mcp_approval_binding_digest = value
+        .get("mcp_approval_binding_digest")
+        .and_then(|item| item.as_str())
+        .map(ToOwned::to_owned);
 
     Ok(Some(PolicyToolApprovalAction {
         tool_name: tool_name.to_owned(),
@@ -73,6 +78,7 @@ pub(crate) fn parse_policy_tool_approval_action(
         sandbox_profile_name: sandbox_profile_name.to_owned(),
         completion_mode: completion_mode.to_owned(),
         provider_tool_call_id,
+        mcp_approval_binding_digest,
     }))
 }
 

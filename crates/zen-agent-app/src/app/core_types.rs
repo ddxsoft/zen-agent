@@ -368,6 +368,7 @@ pub(crate) struct ExecuteToolCallInput {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovedToolContinuationInput {
+    pub approval_request_id: Option<String>,
     pub session: SessionRecord,
     pub task: TaskRecord,
     pub tool_name: String,
@@ -376,6 +377,7 @@ pub(crate) struct ApprovedToolContinuationInput {
     pub sandbox_profile_name: String,
     pub estimated_tool_units: u32,
     pub sequence_start: i64,
+    pub mcp_approval_binding_digest: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -431,6 +433,7 @@ pub(crate) struct ApprovalPolicyToolAction {
     pub sandbox_profile_name: String,
     pub completion_mode: String,
     pub provider_tool_call_id: Option<String>,
+    pub mcp_approval_binding_digest: Option<String>,
 }
 
 #[derive(Debug, Clone)]

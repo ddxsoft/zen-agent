@@ -149,6 +149,7 @@ impl ApprovedToolContinuationService {
         let session = runtime.load_approved_tool_session(&session_id).await?;
         let mut outcome = runtime
             .execute_approved_tool_call(ApprovedToolContinuationInput {
+                approval_request_id: Some(resolution.approval_request_id.clone()),
                 session: session.clone(),
                 task: preparation.task,
                 tool_name: action.tool_name,
@@ -157,6 +158,7 @@ impl ApprovedToolContinuationService {
                 sandbox_profile_name: action.sandbox_profile_name,
                 estimated_tool_units: action.estimated_tool_units,
                 sequence_start: next_sequence_no,
+                mcp_approval_binding_digest: action.mcp_approval_binding_digest,
             })
             .await?;
         runtime

@@ -8,8 +8,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::build_mcp_mutation_preview;
 use zen_agent_domain::{
-    BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, LocalEcosystemSnapshot,
-    McpApprovalBinding, McpApprovalBindingInput, McpServerId, ModelMessage, PersonalBudgetLimit,
+    ApprovalRequestId, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload,
+    LocalEcosystemSnapshot, McpApprovalBinding, McpApprovalBindingDigest, McpApprovalBindingInput,
+    McpApprovalConsumeOutcome, McpServerId, ModelMessage, PersonalBudgetLimit,
     PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
     SandboxProfileSelectedPayload, TaskId, ToolCallCompletedPayload, ToolCallId,
     ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
@@ -17,10 +18,10 @@ use zen_agent_domain::{
     WorkspaceId,
 };
 use zen_agent_ports::{
-    BudgetLedgerPort, BudgetUsageQuery, PolicyEvaluatorPort, SandboxProfileCatalogPort,
-    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult,
-    ToolExecutorPort, ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort,
-    ToolSpecQuery,
+    ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, PolicyEvaluatorPort,
+    SandboxProfileCatalogPort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest,
+    ToolExecutionResult, ToolExecutorPort, ToolOutputCompactorPort, ToolRegistryConflict,
+    ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
@@ -84,6 +85,7 @@ pub(crate) struct ToolServiceDeps {
     pub sandbox_profiles: Arc<dyn SandboxProfileCatalogPort>,
     pub budget: Arc<dyn BudgetLedgerPort>,
     pub output_compactor: Arc<dyn ToolOutputCompactorPort>,
+    pub approval_requests: Arc<dyn ApprovalRequestStorePort>,
     pub workspace_root: PathBuf,
     pub local_approval_profile_id: String,
     pub session_tool_budget_limit: PersonalBudgetLimit,
@@ -119,6 +121,7 @@ impl ToolService {
             &self.deps.sandbox_profiles,
             &self.deps.budget,
             &self.deps.output_compactor,
+            &self.deps.approval_requests,
             &self.deps.workspace_root,
             &self.deps.local_approval_profile_id,
             &self.deps.session_tool_budget_limit,
@@ -129,7 +132,7 @@ impl ToolService {
             &self.deps.mcp_catalog_registry,
             &self.deps.side_effects,
         );
-        17
+        18
     }
 
     async fn list_registry_tools_merged(&self) -> Result<Vec<zen_agent_domain::ToolSpec>> {
@@ -1454,6 +1457,26 @@ impl ToolRuntime for ToolService {
         &self,
         input: ApprovedToolContinuationInput,
     ) -> Result<RegisteredToolExecutionResult> {
+        if let Some(binding_digest) = input.mcp_approval_binding_digest.as_deref() {
+            let approval_request_id = input
+                .approval_request_id
+                .as_deref()
+                .ok_or_else(|| anyhow!("mcp.tool.approval_not_eligible"))?;
+            let approval_request_id = ApprovalRequestId(Uuid::parse_str(approval_request_id)?);
+            let binding_digest = McpApprovalBindingDigest::parse(binding_digest.to_owned())?;
+            let outcome = self
+                .deps
+                .approval_requests
+                .consume_mcp_approval_if_pending(
+                    &approval_request_id,
+                    &binding_digest,
+                    OffsetDateTime::now_utc(),
+                )
+                .await?;
+            if outcome != McpApprovalConsumeOutcome::Consumed {
+                return Err(anyhow!(outcome.as_reason_code()));
+            }
+        }
         let policy_decision = zen_agent_domain::PolicyDecision {
             tool_name: input.tool_name.clone(),
             outcome: PolicyDecisionOutcome::Allow,
