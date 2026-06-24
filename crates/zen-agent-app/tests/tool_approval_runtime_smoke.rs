@@ -1241,7 +1241,7 @@ fn assert_mcp_mutation_audit_fields(audit: &serde_json::Value) {
 }
 
 #[tokio::test]
-async fn mcp_mutation_audit_is_redacted_and_records_binding_digest() -> Result<()> {
+async fn mcp_mutation_e2e_stdio_grant_preview_single_use_execute_and_audit() -> Result<()> {
     let workspace = unique_workspace("mcp-mutation-audit-success")?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
@@ -1277,6 +1277,13 @@ async fn mcp_mutation_audit_is_redacted_and_records_binding_digest() -> Result<(
         .await?
         .expect("approval");
     let action: serde_json::Value = serde_json::from_str(&approval.requested_action)?;
+    assert_eq!(approval.approval_pattern_key, None);
+    assert_eq!(action["tool_name"], "mcp.patcher.apply_patch");
+    assert_eq!(action["mcp_mutation"], true);
+    assert!(action["mcp_preview_summary_json"]
+        .as_str()
+        .expect("redacted preview")
+        .contains("src/lib.rs"));
     let binding_digest = action["mcp_approval_binding_digest"]
         .as_str()
         .expect("binding digest")
@@ -1287,6 +1294,7 @@ async fn mcp_mutation_audit_is_redacted_and_records_binding_digest() -> Result<(
         .respond_approval(approval_id.clone(), "approve".to_owned(), "ok".to_owned())
         .await?;
     assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    assert!(service.task().list_remembered_approvals().await?.is_empty());
 
     let tool_calls = service
         .task()
@@ -1318,6 +1326,25 @@ async fn mcp_mutation_audit_is_redacted_and_records_binding_digest() -> Result<(
         serde_json::from_str(payload["output_json"].as_str().unwrap())?;
     assert_mcp_mutation_audit_fields(&event_output);
     assert_eq!(event_output["approval_binding_digest"], binding_digest);
+    let transcript = service
+        .session()
+        .get_session_transcript(started.session_id.clone())
+        .await?;
+    let transcript_text = transcript
+        .items
+        .iter()
+        .filter(|item| item.role != "user")
+        .map(|item| item.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for sentinel in [
+        MCP_M3_ACCESS_TOKEN_SENTINEL,
+        MCP_M3_REFRESH_TOKEN_SENTINEL,
+        MCP_M3_CLIENT_SECRET_SENTINEL,
+        MCP_M3_RAW_BODY_SENTINEL,
+    ] {
+        assert!(!transcript_text.contains(sentinel));
+    }
 
     let failure_workspace = unique_workspace("mcp-mutation-audit-failure")?;
     let failure_service = zen_agent_app::RuntimeTestBuilder::sqlite()
