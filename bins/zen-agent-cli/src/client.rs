@@ -1275,6 +1275,7 @@ pub struct ExternalSourceTrustUpsertRequest {
     pub source_id: String,
     pub transport: String,
     pub allow_network_egress: bool,
+    pub allow_local_process: bool,
     pub credential_scope: String,
     pub permission: String,
 }
@@ -5064,7 +5065,7 @@ pub async fn upsert_external_source_trust_policy(
             allowed_tool_permission_levels: vec![request.permission],
             allowed_transports: vec![request.transport],
             allow_network_egress: request.allow_network_egress,
-            allow_local_process: false,
+            allow_local_process: request.allow_local_process,
             secret_injection_mode: "env_reference_only".to_owned(),
             diagnostics_visibility: "redacted_summary".to_owned(),
             readiness_state: "trusted".to_owned(),

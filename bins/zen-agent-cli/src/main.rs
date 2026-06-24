@@ -215,6 +215,8 @@ pub(crate) enum ExternalSourceTrustCommand {
         transport: String,
         #[arg(long)]
         allow_network_egress: bool,
+        #[arg(long)]
+        allow_local_process: bool,
         #[arg(long, default_value = "mcp")]
         credential_scope: String,
         #[arg(long, default_value = "read")]
@@ -2516,6 +2518,7 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 source_id,
                 transport,
                 allow_network_egress,
+                allow_local_process,
                 credential_scope,
                 permission,
             } => print!(
@@ -2527,6 +2530,7 @@ async fn run_cli(cli: Cli) -> Result<()> {
                         source_id,
                         transport,
                         allow_network_egress,
+                        allow_local_process,
                         credential_scope,
                         permission,
                     },
