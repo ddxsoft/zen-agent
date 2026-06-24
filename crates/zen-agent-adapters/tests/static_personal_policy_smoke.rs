@@ -38,7 +38,9 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
         .evaluate_tool_request(test_request("unknown.tool"))
         .await?;
     let mcp = evaluator
-        .evaluate_tool_request(test_request("mcp.docs.search_docs"))
+        .evaluate_tool_request(
+            test_request("mcp.docs.search_docs").with_mcp_risk_class("read_only"),
+        )
         .await?;
 
     assert_eq!(native.outcome, PolicyDecisionOutcome::Allow);
@@ -61,6 +63,34 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     assert_eq!(fs_patch.sandbox_profile_name, "WORKSPACE_WRITE");
     assert_eq!(git_status.sandbox_profile_name, "WORKSPACE_READ");
     assert_eq!(shell.sandbox_profile_name, "WORKSPACE_SHELL");
+    Ok(())
+}
+
+#[tokio::test]
+async fn static_personal_policy_requires_mcp_risk_metadata_for_allow() -> Result<()> {
+    let evaluator = StaticPersonalPolicyEvaluator::for_p4_m4();
+
+    let missing = evaluator
+        .evaluate_tool_request(test_request("mcp.docs.apply_patch"))
+        .await?;
+    assert_eq!(missing.outcome, PolicyDecisionOutcome::Deny);
+    assert_eq!(missing.reason, "mcp.tool.grant_missing");
+
+    let mutation = evaluator
+        .evaluate_tool_request(
+            test_request("mcp.docs.apply_patch").with_mcp_risk_class("write_workspace"),
+        )
+        .await?;
+    assert_eq!(mutation.outcome, PolicyDecisionOutcome::Deny);
+    assert_eq!(mutation.reason, "mcp.tool.grant_missing");
+
+    let read_only = evaluator
+        .evaluate_tool_request(
+            test_request("mcp.docs.search_docs").with_mcp_risk_class("read_only"),
+        )
+        .await?;
+    assert_eq!(read_only.outcome, PolicyDecisionOutcome::Allow);
+    assert_eq!(read_only.sandbox_profile_name, "NO_EXTERNAL_ACCESS");
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 use zen_agent_domain::{
-    BudgetScope, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode,
-    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome, SandboxCapability,
-    SandboxProfile, ToolPolicyRequest,
+    BudgetScope, McpServerId, McpToolGrant, McpToolRiskClass, PersonalBudgetLimit, PolicyDecision,
+    PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind, PromptGuardVerdict,
+    PromptGuardVerdictOutcome, SandboxCapability, SandboxProfile, ToolPolicyRequest,
 };
 
 #[test]
@@ -66,6 +66,67 @@ fn policy_decision_can_explain_approval_pattern_and_risk() {
         .as_deref()
         .unwrap()
         .contains("native.shell.run"));
+}
+
+#[test]
+fn mcp_tool_grant_requires_exact_tool_scope_and_sandbox_for_mutation() -> anyhow::Result<()> {
+    let server_id = McpServerId::new("patcher")?;
+    let grant = McpToolGrant::new(
+        server_id.clone(),
+        "mcp.patcher.apply_patch".to_owned(),
+        McpToolRiskClass::WriteWorkspace,
+        Some("WORKSPACE_WRITE".to_owned()),
+    )?;
+
+    assert_eq!(grant.normalized_tool_name(), "mcp.patcher.apply_patch");
+    assert_eq!(grant.risk_class(), McpToolRiskClass::WriteWorkspace);
+
+    let prefix_only = McpToolGrant::new(
+        server_id.clone(),
+        "mcp.patcher".to_owned(),
+        McpToolRiskClass::WriteWorkspace,
+        Some("WORKSPACE_WRITE".to_owned()),
+    );
+    assert!(prefix_only.is_err());
+
+    let no_sandbox = McpToolGrant::new(
+        server_id,
+        "mcp.patcher.apply_patch".to_owned(),
+        McpToolRiskClass::WriteWorkspace,
+        None,
+    );
+    assert!(no_sandbox.is_err());
+    Ok(())
+}
+
+#[test]
+fn mcp_tool_grant_rejects_external_and_unknown_risk_classes() -> anyhow::Result<()> {
+    let server_id = McpServerId::new("patcher")?;
+
+    let external = McpToolGrant::new(
+        server_id.clone(),
+        "mcp.patcher.apply_patch".to_owned(),
+        McpToolRiskClass::WriteExternal,
+        Some("WORKSPACE_WRITE".to_owned()),
+    );
+    assert!(external.is_err());
+
+    let unknown = McpToolGrant::mutation(
+        server_id,
+        "mcp.patcher.apply_patch".to_owned(),
+        McpToolRiskClass::Unknown,
+        Some("WORKSPACE_WRITE".to_owned()),
+        "workspace",
+        "none",
+        4096,
+        16384,
+        "single_use",
+        Some("2026-06-24T00:00:00Z".to_owned()),
+        "policy-v1",
+    );
+    assert!(unknown.is_err());
+    assert_eq!(McpToolRiskClass::Unknown.as_str(), "unknown");
+    Ok(())
 }
 
 #[test]

@@ -46,8 +46,18 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
             "legacy.echo" => {
                 PolicyDecision::require_approval(&request.tool_name, "legacy compatibility tool")
             }
+            tool_name
+                if tool_name.starts_with("mcp.")
+                    && request.mcp_risk_class.as_deref() == Some("read_only") =>
+            {
+                PolicyDecision::allow_with_sandbox(
+                    &request.tool_name,
+                    "read-only MCP tool",
+                    "NO_EXTERNAL_ACCESS",
+                )
+            }
             tool_name if tool_name.starts_with("mcp.") => {
-                PolicyDecision::allow(&request.tool_name, "read-only MCP stdio tool")
+                PolicyDecision::deny(&request.tool_name, "mcp.tool.grant_missing")
             }
             tool_name if tool_name.starts_with("skill.") => {
                 PolicyDecision::require_approval_with_sandbox(

@@ -121,6 +121,8 @@ pub struct ToolPolicyRequest {
     pub task_id: String,
     pub tool_name: String,
     pub estimated_tool_units: u32,
+    #[serde(default)]
+    pub mcp_risk_class: Option<String>,
 }
 
 impl ToolPolicyRequest {
@@ -137,11 +139,17 @@ impl ToolPolicyRequest {
             task_id: task_id.into(),
             tool_name: tool_name.into(),
             estimated_tool_units,
+            mcp_risk_class: None,
         }
     }
 
     pub fn test_tool(tool_name: &str) -> Self {
         Self::for_tool("workspace-1", "session-1", "task-1", tool_name, 1)
+    }
+
+    pub fn with_mcp_risk_class(mut self, risk_class: impl Into<String>) -> Self {
+        self.mcp_risk_class = Some(risk_class.into());
+        self
     }
 }
 

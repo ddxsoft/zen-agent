@@ -5,6 +5,7 @@ use crate::McpServerId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpToolRiskClass {
+    Unknown,
     ReadOnly,
     WriteWorkspace,
     VcsMutation,
@@ -14,6 +15,7 @@ pub enum McpToolRiskClass {
 impl McpToolRiskClass {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Unknown => "unknown",
             Self::ReadOnly => "read_only",
             Self::WriteWorkspace => "write_workspace",
             Self::VcsMutation => "vcs_mutation",
@@ -28,6 +30,13 @@ pub struct McpToolGrant {
     normalized_tool_name: String,
     risk_class: McpToolRiskClass,
     sandbox_profile: Option<String>,
+    workspace_scope: Option<String>,
+    network_scope: Option<String>,
+    max_input_bytes: Option<usize>,
+    max_output_bytes: Option<usize>,
+    approval_mode: Option<String>,
+    expires_at: Option<String>,
+    policy_revision: Option<String>,
 }
 
 impl McpToolGrant {
@@ -37,7 +46,13 @@ impl McpToolGrant {
         risk_class: McpToolRiskClass,
         sandbox_profile: Option<String>,
     ) -> Result<Self> {
-        ensure!(risk_class != McpToolRiskClass::WriteExternal, "write_external is never grantable");
+        ensure!(
+            !matches!(
+                risk_class,
+                McpToolRiskClass::Unknown | McpToolRiskClass::WriteExternal
+            ),
+            "unknown and write_external are never grantable"
+        );
         let normalized_tool_name = normalized_tool_name.trim().to_owned();
         let expected_prefix = format!("mcp.{}.", server_id.as_str());
         ensure!(
@@ -46,17 +61,118 @@ impl McpToolGrant {
                 && !normalized_tool_name.chars().any(char::is_whitespace),
             "normalized_tool_name must be an exact normalized MCP tool name"
         );
-        let sandbox_profile = sandbox_profile.map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
-        if matches!(risk_class, McpToolRiskClass::WriteWorkspace | McpToolRiskClass::VcsMutation) {
-            ensure!(sandbox_profile.is_some(), "sandboxed stdio grant requires a sandbox profile");
+        let sandbox_profile = sandbox_profile
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        if matches!(
+            risk_class,
+            McpToolRiskClass::WriteWorkspace | McpToolRiskClass::VcsMutation
+        ) {
+            ensure!(
+                sandbox_profile.is_some(),
+                "sandboxed stdio grant requires a sandbox profile"
+            );
         }
-        Ok(Self { server_id, normalized_tool_name, risk_class, sandbox_profile })
+        Ok(Self {
+            server_id,
+            normalized_tool_name,
+            risk_class,
+            sandbox_profile,
+            workspace_scope: None,
+            network_scope: None,
+            max_input_bytes: None,
+            max_output_bytes: None,
+            approval_mode: None,
+            expires_at: None,
+            policy_revision: None,
+        })
     }
 
-    pub fn server_id(&self) -> &McpServerId { &self.server_id }
-    pub fn normalized_tool_name(&self) -> &str { &self.normalized_tool_name }
-    pub fn risk_class(&self) -> McpToolRiskClass { self.risk_class }
-    pub fn sandbox_profile(&self) -> Option<&str> { self.sandbox_profile.as_deref() }
+    #[allow(clippy::too_many_arguments)]
+    pub fn mutation(
+        server_id: McpServerId,
+        normalized_tool_name: String,
+        risk_class: McpToolRiskClass,
+        sandbox_profile: Option<String>,
+        workspace_scope: impl Into<String>,
+        network_scope: impl Into<String>,
+        max_input_bytes: usize,
+        max_output_bytes: usize,
+        approval_mode: impl Into<String>,
+        expires_at: Option<String>,
+        policy_revision: impl Into<String>,
+    ) -> Result<Self> {
+        ensure!(
+            matches!(
+                risk_class,
+                McpToolRiskClass::WriteWorkspace | McpToolRiskClass::VcsMutation
+            ),
+            "mutation grant requires a grantable mutation risk class"
+        );
+        ensure!(max_input_bytes > 0, "max_input_bytes must be positive");
+        ensure!(max_output_bytes > 0, "max_output_bytes must be positive");
+
+        let workspace_scope = workspace_scope.into().trim().to_owned();
+        let network_scope = network_scope.into().trim().to_owned();
+        let approval_mode = approval_mode.into().trim().to_owned();
+        let policy_revision = policy_revision.into().trim().to_owned();
+        ensure!(
+            !workspace_scope.is_empty(),
+            "workspace_scope must not be empty"
+        );
+        ensure!(!network_scope.is_empty(), "network_scope must not be empty");
+        ensure!(!approval_mode.is_empty(), "approval_mode must not be empty");
+        ensure!(
+            !policy_revision.is_empty(),
+            "policy_revision must not be empty"
+        );
+
+        let mut grant = Self::new(server_id, normalized_tool_name, risk_class, sandbox_profile)?;
+        grant.workspace_scope = Some(workspace_scope);
+        grant.network_scope = Some(network_scope);
+        grant.max_input_bytes = Some(max_input_bytes);
+        grant.max_output_bytes = Some(max_output_bytes);
+        grant.approval_mode = Some(approval_mode);
+        grant.expires_at = expires_at
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        grant.policy_revision = Some(policy_revision);
+        Ok(grant)
+    }
+
+    pub fn server_id(&self) -> &McpServerId {
+        &self.server_id
+    }
+    pub fn normalized_tool_name(&self) -> &str {
+        &self.normalized_tool_name
+    }
+    pub fn risk_class(&self) -> McpToolRiskClass {
+        self.risk_class
+    }
+    pub fn sandbox_profile(&self) -> Option<&str> {
+        self.sandbox_profile.as_deref()
+    }
+    pub fn workspace_scope(&self) -> Option<&str> {
+        self.workspace_scope.as_deref()
+    }
+    pub fn network_scope(&self) -> Option<&str> {
+        self.network_scope.as_deref()
+    }
+    pub fn max_input_bytes(&self) -> Option<usize> {
+        self.max_input_bytes
+    }
+    pub fn max_output_bytes(&self) -> Option<usize> {
+        self.max_output_bytes
+    }
+    pub fn approval_mode(&self) -> Option<&str> {
+        self.approval_mode.as_deref()
+    }
+    pub fn expires_at(&self) -> Option<&str> {
+        self.expires_at.as_deref()
+    }
+    pub fn policy_revision(&self) -> Option<&str> {
+        self.policy_revision.as_deref()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
