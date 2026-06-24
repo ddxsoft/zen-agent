@@ -9,7 +9,7 @@ use crate::{
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         service::ExtensionsRuntimeBoundary,
         snapshot::{
-            ExtensionsCatalogSnapshot, McpRegistryApproveRequest, McpRegistryCandidateSnapshot,
+            ExtensionsCatalogSnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot, McpRegistryApproveRequest, McpRegistryCandidateSnapshot,
             McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot, McpRegistryDraftSnapshot,
             RemoteCatalogEntryOperatorSnapshot,
             RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
@@ -50,6 +50,10 @@ impl ExtensionsRuntimeBoundary for RuntimeArchitecture {
 
     async fn inspect_mcp_registry_draft(&self, candidate_id: String, draft_digest: String) -> anyhow::Result<Option<McpRegistryDraftSnapshot>> {
         RuntimeArchitecture::inspect_mcp_registry_draft(self, candidate_id, draft_digest).await
+    }
+
+    async fn apply_mcp_registry_draft(&self, request: McpRegistryApplyRequest) -> anyhow::Result<McpRegistryApplySnapshot> {
+        RuntimeArchitecture::apply_mcp_registry_draft(self, request).await
     }
 
     async fn list_mcp_servers_for_operator(

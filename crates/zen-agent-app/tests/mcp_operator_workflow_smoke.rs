@@ -99,6 +99,45 @@ async fn mcp_registry_rediscovery_marks_changed_candidate_stale() -> Result<()> 
     Ok(())
 }
 
+#[tokio::test]
+async fn mcp_registry_apply_requires_matching_draft_and_config_revision() -> Result<()> {
+    let service = RuntimeTestBuilder::sqlite().build_app().await?;
+    let candidate_id = discover_mcp_registry_candidate(&service, b"mcp-github-binary-v1").await?;
+    let approved = service
+        .extensions()
+        .approve_mcp_registry_candidate(mcp_registry_approval_request(candidate_id.clone()))
+        .await?;
+
+    let applied = service
+        .extensions()
+        .apply_mcp_registry_draft(zen_agent_app::McpRegistryApplyRequest {
+            workspace_id: "default".to_owned(),
+            candidate_id: candidate_id.clone(),
+            draft_digest: approved.draft_digest.clone(),
+            expected_config_revision: None,
+        })
+        .await?;
+    assert_eq!(applied.state, "applied_pending_check");
+    assert_eq!(applied.next_action, "mcp check");
+    assert!(!service
+        .list_visible_tools_for_model()
+        .await?
+        .iter()
+        .any(|tool| tool.name.starts_with("mcp.")));
+
+    let conflict = service
+        .extensions()
+        .apply_mcp_registry_draft(zen_agent_app::McpRegistryApplyRequest {
+            workspace_id: "default".to_owned(),
+            candidate_id,
+            draft_digest: approved.draft_digest,
+            expected_config_revision: None,
+        })
+        .await?;
+    assert_eq!(conflict.reason_code, "mcp.registry.config_revision_conflict");
+    Ok(())
+}
+
 fn mcp_registry_approval_request(candidate_id: String) -> zen_agent_app::McpRegistryApproveRequest {
     zen_agent_app::McpRegistryApproveRequest {
         candidate_id,

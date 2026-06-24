@@ -25,7 +25,7 @@ use zen_agent_ports::{
     ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
     FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
     HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort,
-    McpAuthorizationStorePort, McpClientPort, McpOAuthAuthorizationWorkflowPort,
+    McpAuthorizationStorePort, McpClientPort, McpConfigStorePort, McpOAuthAuthorizationWorkflowPort,
     McpOAuthDeviceAuthorizationStorePort, McpOAuthTokenStorePort, McpOperatorStorePort,
     McpRegistryStorePort, MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort,
     PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
@@ -139,6 +139,7 @@ pub(crate) struct RuntimeOptions {
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
     pub mcp_registry_store: Option<Arc<dyn McpRegistryStorePort>>,
+    pub mcp_config_store: Option<Arc<dyn McpConfigStorePort>>,
     pub mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
     pub mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     pub mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
@@ -435,6 +436,7 @@ impl RuntimeServices {
             mcp_client: options.mcp_client.clone(),
             mcp_operator_store: options.mcp_operator_store.clone(),
             mcp_registry_store: options.mcp_registry_store.clone(),
+            mcp_config_store: options.mcp_config_store.clone(),
             mcp_operator_config_catalog: options.mcp_operator_config_catalog.clone(),
             mcp_authorization_store: options.mcp_authorization_store.clone(),
             mcp_oauth_device_authorization_store: options
@@ -2161,6 +2163,10 @@ impl RuntimeArchitecture {
 
     pub(crate) async fn inspect_mcp_registry_draft(&self, candidate_id: String, draft_digest: String) -> anyhow::Result<Option<crate::McpRegistryDraftSnapshot>> {
         self.services.extensions.inspect_mcp_registry_draft(candidate_id, draft_digest).await
+    }
+
+    pub(crate) async fn apply_mcp_registry_draft(&self, request: crate::McpRegistryApplyRequest) -> anyhow::Result<crate::McpRegistryApplySnapshot> {
+        self.services.extensions.apply_mcp_registry_draft(request).await
     }
 
     pub(crate) async fn load_skill_index_entries(

@@ -33,6 +33,7 @@ use zen_agent_ports::{
     ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExtensionCatalogPort,
     ExternalSourceTrustPolicyStorePort, McpAuthorizationStorePort, McpClientPort,
     McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest,
+    McpConfigStorePort, McpCompareAndSwapDraftOutcome, McpCompareAndSwapDraftRequest,
     McpOAuthDeviceAuthorizationStorePort, McpOperatorStorePort, McpReadResourceRequest,
     McpRegistryStorePort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
     RemoteRegistryRefreshRequest, RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery,
@@ -55,7 +56,7 @@ use crate::{
             ExecutableSourceRollbackEvidenceRequest,
         },
         snapshot::{
-            ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryApproveRequest,
+            ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot, McpRegistryApproveRequest,
             McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot,
             McpRegistryDraftSnapshot, PluginSnapshot,
             RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
@@ -183,6 +184,16 @@ fn snapshot_mcp_registry_draft(draft: &McpRegistryDraft) -> McpRegistryDraftSnap
     }
 }
 
+fn mcp_registry_apply_rejected(reason_code: &str) -> McpRegistryApplySnapshot {
+    McpRegistryApplySnapshot {
+        state: "not_applied".to_owned(),
+        reason_code: reason_code.to_owned(),
+        config_revision: None,
+        next_action: "review".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+    }
+}
+
 fn summarize_registry_index_url(index_url: &str) -> String {
     if let Some(rest) = index_url.strip_prefix("https://") {
         return format!(
@@ -215,6 +226,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
     pub mcp_registry_store: Option<Arc<dyn McpRegistryStorePort>>,
+    pub mcp_config_store: Option<Arc<dyn McpConfigStorePort>>,
     pub mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
     pub mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     pub mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
@@ -413,6 +425,34 @@ impl ExtensionService {
         let Some(candidate) = store.get_candidate(&candidate_id).await? else { return Ok(None) };
         if candidate.state() != McpRegistryCandidateState::Approved { return Ok(None) }
         Ok(store.get_draft(&candidate_id, &draft_digest).await?.as_ref().map(snapshot_mcp_registry_draft))
+    }
+
+    pub(crate) async fn apply_mcp_registry_draft(&self, request: McpRegistryApplyRequest) -> Result<McpRegistryApplySnapshot> {
+        let candidate_id = McpRegistryCandidateId::parse(request.candidate_id)?;
+        let registry_store = self.mcp_registry_store()?;
+        let candidate = registry_store.get_candidate(&candidate_id).await?
+            .ok_or_else(|| anyhow!("mcp registry candidate not found"))?;
+        if candidate.state() != McpRegistryCandidateState::Approved {
+            return Ok(mcp_registry_apply_rejected("mcp.registry.draft_digest_mismatch"));
+        }
+        let Some(draft) = registry_store.get_draft(&candidate_id, &request.draft_digest).await? else {
+            return Ok(mcp_registry_apply_rejected("mcp.registry.draft_digest_mismatch"));
+        };
+        let workspace_id = WorkspaceId(request.workspace_id);
+        match self.mcp_config_store()?.compare_and_swap_draft(McpCompareAndSwapDraftRequest {
+            workspace_id,
+            expected_revision: request.expected_config_revision,
+            draft,
+        }).await? {
+            McpCompareAndSwapDraftOutcome::Applied(revision) => Ok(McpRegistryApplySnapshot {
+                state: "applied_pending_check".to_owned(),
+                reason_code: "mcp.registry.applied_pending_check".to_owned(),
+                config_revision: Some(revision.revision),
+                next_action: "mcp check".to_owned(),
+                redaction_marker: "REDACTED".to_owned(),
+            }),
+            McpCompareAndSwapDraftOutcome::RevisionConflict(_) => Ok(mcp_registry_apply_rejected("mcp.registry.config_revision_conflict")),
+        }
     }
 
     pub(crate) async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {
@@ -848,6 +888,10 @@ impl ExtensionService {
             .mcp_registry_store
             .as_deref()
             .ok_or_else(|| anyhow!("MCP registry store is not configured"))
+    }
+
+    fn mcp_config_store(&self) -> Result<&dyn McpConfigStorePort> {
+        self.deps.mcp_config_store.as_deref().ok_or_else(|| anyhow!("MCP config store is not configured"))
     }
 
     async fn mcp_check_trust_block_reason(

@@ -84,6 +84,23 @@ pub struct McpRegistryDraftSnapshot {
     pub redaction_marker: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpRegistryApplyRequest {
+    pub workspace_id: String,
+    pub candidate_id: String,
+    pub draft_digest: String,
+    pub expected_config_revision: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpRegistryApplySnapshot {
+    pub state: String,
+    pub reason_code: String,
+    pub config_revision: Option<String>,
+    pub next_action: String,
+    pub redaction_marker: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RemoteRegistryRefreshSnapshot {
     pub evidence_id: String,

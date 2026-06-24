@@ -9,7 +9,7 @@ use crate::{
     extensions::{
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         snapshot::{
-            ExtensionsCatalogSnapshot, McpRegistryApproveRequest, McpRegistryCandidateSnapshot,
+            ExtensionsCatalogSnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot, McpRegistryApproveRequest, McpRegistryCandidateSnapshot,
             McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot, McpRegistryDraftSnapshot,
             RemoteCatalogEntryOperatorSnapshot,
             RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
@@ -45,6 +45,7 @@ pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
         candidate_id: String,
         draft_digest: String,
     ) -> Result<Option<McpRegistryDraftSnapshot>>;
+    async fn apply_mcp_registry_draft(&self, request: McpRegistryApplyRequest) -> Result<McpRegistryApplySnapshot>;
     async fn list_mcp_servers_for_operator(&self) -> Result<Vec<McpServerOperatorSnapshot>>;
     async fn inspect_mcp_server_for_operator(
         &self,
@@ -210,6 +211,10 @@ impl<'a> ExtensionsAppService<'a> {
         self.runtime
             .inspect_mcp_registry_draft(candidate_id, draft_digest)
             .await
+    }
+
+    pub async fn apply_mcp_registry_draft(&self, request: McpRegistryApplyRequest) -> Result<McpRegistryApplySnapshot> {
+        self.runtime.apply_mcp_registry_draft(request).await
     }
 
     pub async fn list_mcp_servers_for_operator(&self) -> Result<Vec<McpServerOperatorSnapshot>> {
