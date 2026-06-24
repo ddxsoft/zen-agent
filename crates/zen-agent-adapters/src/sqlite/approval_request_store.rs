@@ -4,7 +4,7 @@ use sqlx::Row;
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    RememberedApprovalDecision, SessionId, TaskId,
+    McpApprovalBindingDigest, McpApprovalConsumeOutcome, RememberedApprovalDecision, SessionId, TaskId,
 };
 use zen_agent_ports::ApprovalRequestStorePort;
 
@@ -247,6 +247,28 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         .await?;
 
         Ok(result.rows_affected() > 0)
+    }
+
+    async fn consume_mcp_approval_if_pending(
+        &self,
+        approval_request_id: &ApprovalRequestId,
+        binding_digest: &McpApprovalBindingDigest,
+        now: time::OffsetDateTime,
+    ) -> Result<McpApprovalConsumeOutcome> {
+        let now = format_timestamp(now)?;
+        let result = sqlx::query(
+            "UPDATE approval_requests SET mcp_approval_consumed_at = ?1, updated_at = ?1 WHERE approval_request_id = ?2 AND approval_state = 'APPROVED' AND mcp_mutation = 1 AND mcp_approval_binding_digest = ?3 AND mcp_approval_consumed_at IS NULL AND mcp_approval_expires_at > ?1",
+        ).bind(&now).bind(approval_request_id.0.to_string()).bind(binding_digest.as_str())
+         .execute(&self.pool).await?;
+        if result.rows_affected() == 1 { return Ok(McpApprovalConsumeOutcome::Consumed); }
+        let row = sqlx::query("SELECT approval_state, mcp_mutation, mcp_approval_binding_digest, mcp_approval_expires_at, mcp_approval_consumed_at FROM approval_requests WHERE approval_request_id = ?1")
+            .bind(approval_request_id.0.to_string()).fetch_optional(&self.pool).await?;
+        let Some(row) = row else { return Ok(McpApprovalConsumeOutcome::NotEligible); };
+        if row.get::<Option<i64>, _>("mcp_mutation") != Some(1) || row.get::<&str, _>("approval_state") != "APPROVED" { return Ok(McpApprovalConsumeOutcome::NotEligible); }
+        if row.get::<Option<String>, _>("mcp_approval_binding_digest").as_deref() != Some(binding_digest.as_str()) { return Ok(McpApprovalConsumeOutcome::BindingMismatch); }
+        if row.get::<Option<String>, _>("mcp_approval_consumed_at").is_some() { return Ok(McpApprovalConsumeOutcome::AlreadyConsumed); }
+        let expired = row.get::<Option<String>, _>("mcp_approval_expires_at").as_deref().map(parse_timestamp).transpose()?.map(|value| value <= time::OffsetDateTime::now_utc()).unwrap_or(true);
+        Ok(if expired { McpApprovalConsumeOutcome::Expired } else { McpApprovalConsumeOutcome::NotEligible })
     }
 }
 

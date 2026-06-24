@@ -5,6 +5,7 @@ use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
+    McpApprovalBinding, McpApprovalBindingInput, McpApprovalConsumeOutcome, McpServerId,
     SessionId, SessionLifecycleState, SessionRecord, TaskId, TaskLifecycleState, TaskRecord,
     ToolCallId, ToolCallLifecycleState, ToolCallRecord,
 };
@@ -40,6 +41,39 @@ async fn sqlite_store_persists_tool_calls_and_approval_requests_across_reopen() 
         loaded_approval.unwrap().approval_state,
         ApprovalRequestState::Pending
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_mcp_approval_consumes_matching_binding_once() -> Result<()> {
+    let db_url = temp_sqlite_database_url("mcp-approval-consume");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let task = make_waiting_approval_task(session.session_id.clone());
+    let mut approval = make_pending_approval_request(&task);
+    approval.approval_state = ApprovalRequestState::Approved;
+    store.create_session(session).await?;
+    store.create_task(task).await?;
+    store.create_approval_request(approval.clone()).await?;
+    let binding = McpApprovalBinding::new(McpApprovalBindingInput {
+        workspace_id: zen_agent_domain::WorkspaceId("workspace-a".to_owned()),
+        server_id: McpServerId::new("docs-server")?, raw_tool_name: "write".to_owned(),
+        canonical_input_digest: format!("sha256:{}", "a".repeat(64)), grant_revision: "g1".to_owned(), policy_revision: "p1".to_owned(),
+        config_digest: format!("sha256:{}", "b".repeat(64)), catalog_snapshot_digest: format!("sha256:{}", "c".repeat(64)), trust_digest: format!("sha256:{}", "d".repeat(64)), descriptor_digest: format!("sha256:{}", "e".repeat(64)),
+        expires_at: OffsetDateTime::now_utc() + time::Duration::minutes(5),
+    })?;
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    sqlx::query("UPDATE approval_requests SET mcp_mutation = 1, mcp_approval_binding_digest = ?1, mcp_approval_expires_at = ?2 WHERE approval_request_id = ?3")
+        .bind(binding.digest().as_str()).bind((OffsetDateTime::now_utc() + time::Duration::minutes(5)).format(&time::format_description::well_known::Rfc3339)?)
+        .bind(approval.approval_request_id.0.to_string()).execute(&pool).await?;
+    let now = OffsetDateTime::now_utc();
+    let (first, second) = tokio::join!(
+        store.consume_mcp_approval_if_pending(&approval.approval_request_id, binding.digest(), now),
+        store.consume_mcp_approval_if_pending(&approval.approval_request_id, binding.digest(), now),
+    );
+    let outcomes = [first?, second?];
+    assert!(outcomes.contains(&McpApprovalConsumeOutcome::Consumed));
+    assert!(outcomes.contains(&McpApprovalConsumeOutcome::AlreadyConsumed));
     Ok(())
 }
 
