@@ -1,4 +1,13 @@
 use anyhow::Result;
+use std::sync::Arc;
+use zen_agent_adapters::{
+    build_mcp_mutation_preview, FakeMcpToolOutput, McpStdioClient, McpToolExecutor,
+};
+use zen_agent_domain::{SandboxProfile, ToolBackend};
+use zen_agent_ports::{
+    McpClientPort, McpInitializeRequest, McpToolDescriptor, ToolExecutionContext,
+    ToolExecutionRequest, ToolExecutorPort,
+};
 
 #[tokio::test]
 async fn native_tool_executes_after_policy_budget_and_sandbox_checks() -> Result<()> {
@@ -159,6 +168,71 @@ async fn native_fs_read_workspace_boundary_failure_fails_task_without_successful
     assert!(tool_calls
         .iter()
         .all(|call| call.lifecycle_state != "COMPLETED"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_mutation_rejects_http_write_and_sandbox_scope_escape() -> Result<()> {
+    let mcp = Arc::new(McpStdioClient::fake_for_test_with_runtime(
+        "patcher",
+        vec![McpToolDescriptor {
+            name: "apply_patch".to_owned(),
+            description: "Apply patch".to_owned(),
+            input_schema_json: serde_json::json!({ "type": "object" }).to_string(),
+            read_only: false,
+        }],
+        Vec::new(),
+        Vec::new(),
+        vec![FakeMcpToolOutput {
+            raw_tool_name: "apply_patch".to_owned(),
+            output_json: serde_json::json!({ "status": "ok" }).to_string(),
+        }],
+    ));
+    mcp.initialize(McpInitializeRequest {
+        server_id: "patcher".to_owned(),
+    })
+    .await?;
+    let workspace = unique_workspace("mcp-mutation-scope")?;
+    let mut context = ToolExecutionContext::test_default();
+    context.workspace_root = workspace;
+    context.sandbox_profile = SandboxProfile::filesystem_write();
+
+    let http_executor = McpToolExecutor::new_with_transport_map(
+        mcp.clone(),
+        [("patcher".to_owned(), "http".to_owned())].into(),
+    );
+    let http_error = http_executor
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "mcp.patcher.apply_patch".to_owned(),
+            input_json: mutation_input_with_preview(serde_json::json!({
+                "path": "src/lib.rs",
+                "patch": "@@ -1 +1 @@"
+            }))?,
+            context: context.clone(),
+            backend: Some(ToolBackend::Mcp),
+        })
+        .await
+        .expect_err("HTTP mutation transport should be denied");
+    assert!(http_error
+        .to_string()
+        .contains("mcp.tool.http_write_denied"));
+
+    let stdio_executor = McpToolExecutor::new(mcp);
+    let scope_error = stdio_executor
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "mcp.patcher.apply_patch".to_owned(),
+            input_json: mutation_input_with_preview(serde_json::json!({
+                "path": "../outside.txt",
+                "patch": "@@ -1 +1 @@"
+            }))?,
+            context,
+            backend: Some(ToolBackend::McpStdio),
+        })
+        .await
+        .expect_err("workspace escape should be denied");
+    assert!(scope_error
+        .to_string()
+        .contains("mcp.tool.path_out_of_scope"));
     Ok(())
 }
 
@@ -378,4 +452,14 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
     Ok(root)
+}
+
+fn mutation_input_with_preview(mut input: serde_json::Value) -> Result<String> {
+    let preview = build_mcp_mutation_preview(&input.to_string())?;
+    let object = input.as_object_mut().expect("mutation input object");
+    object.insert(
+        "mcp_preview".to_owned(),
+        serde_json::json!({ "input_digest": preview.input_digest }),
+    );
+    Ok(input.to_string())
 }

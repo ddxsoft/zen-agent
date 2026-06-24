@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -115,6 +119,97 @@ fn validate_mcp_mutation_preview(input_json: &str) -> Result<(McpMutationPreview
     Ok((preview, cleaned_input_json))
 }
 
+fn enforce_mcp_mutation_transport(backend: Option<ToolBackend>, transport: &str) -> Result<()> {
+    if !matches!(backend, Some(ToolBackend::McpStdio)) || transport != "stdio" {
+        return Err(anyhow!("mcp.tool.http_write_denied"));
+    }
+    Ok(())
+}
+
+fn enforce_mcp_mutation_workspace_scope(input_json: &str, workspace_root: &Path) -> Result<()> {
+    let input: serde_json::Value =
+        serde_json::from_str(input_json).map_err(|_| anyhow!("mcp.tool.path_out_of_scope"))?;
+    let workspace_root = normalize_lexical_path(workspace_root);
+    enforce_workspace_scope_in_value(&input, &workspace_root)
+}
+
+fn enforce_workspace_scope_in_value(
+    value: &serde_json::Value,
+    workspace_root: &Path,
+) -> Result<()> {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, value) in map {
+                if is_workspace_path_key(key) {
+                    enforce_workspace_path_value(value, workspace_root)?;
+                }
+                enforce_workspace_scope_in_value(value, workspace_root)?;
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                enforce_workspace_scope_in_value(value, workspace_root)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn enforce_workspace_path_value(value: &serde_json::Value, workspace_root: &Path) -> Result<()> {
+    match value {
+        serde_json::Value::String(path) => enforce_workspace_path(path, workspace_root),
+        serde_json::Value::Array(values) => {
+            for value in values {
+                enforce_workspace_path_value(value, workspace_root)?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Object(map) => {
+            for value in map.values() {
+                enforce_workspace_path_value(value, workspace_root)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn enforce_workspace_path(path: &str, workspace_root: &Path) -> Result<()> {
+    let path = Path::new(path);
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        workspace_root.join(path)
+    };
+    let normalized = normalize_lexical_path(&candidate);
+    if !normalized.starts_with(workspace_root) {
+        return Err(anyhow!("mcp.tool.path_out_of_scope"));
+    }
+    Ok(())
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::RootDir => normalized.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+    normalized
+}
+
+fn is_workspace_path_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    key == "path" || key == "paths" || key.ends_with("_path") || key.ends_with("_paths")
+}
+
 fn mutation_input_without_preview(input_json: &str) -> Result<serde_json::Value> {
     let mut input = parse_json_object(input_json)?;
     input.remove(MCP_PREVIEW_FIELD);
@@ -207,7 +302,9 @@ impl ToolExecutorPort for McpToolExecutor {
             .sandbox_profile
             .allows(SandboxCapability::FilesystemWrite);
         let (preview, input_json) = if is_mutation {
+            enforce_mcp_mutation_transport(request.backend, &transport)?;
             let (preview, input_json) = validate_mcp_mutation_preview(&request.input_json)?;
+            enforce_mcp_mutation_workspace_scope(&input_json, &request.context.workspace_root)?;
             (Some(preview), input_json)
         } else {
             (None, request.input_json)
