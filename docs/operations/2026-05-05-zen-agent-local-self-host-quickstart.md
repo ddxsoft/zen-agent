@@ -9,6 +9,7 @@ See also:
 - [2026-05-07-zen-agent-v0.3-operator-guide.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-07-zen-agent-v0.3-operator-guide.md)
 - [2026-05-07-zen-agent-v0.3-known-limitations.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-07-zen-agent-v0.3-known-limitations.md)
 - [2026-05-05-zen-agent-install-configuration-and-usage-guide.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-05-zen-agent-install-configuration-and-usage-guide.md)
+- [2026-06-22-zen-agent-wezterm-split-pane-tui-guide.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-06-22-zen-agent-wezterm-split-pane-tui-guide.md)
 
 ## 1. Build binaries
 
