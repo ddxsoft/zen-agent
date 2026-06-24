@@ -9,8 +9,9 @@ use crate::{
     extensions::{
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         snapshot::{
-            ExtensionsCatalogSnapshot, McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest,
-            McpRegistryDiscoverSnapshot, RemoteCatalogEntryOperatorSnapshot,
+            ExtensionsCatalogSnapshot, McpRegistryApproveRequest, McpRegistryCandidateSnapshot,
+            McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot, McpRegistryDraftSnapshot,
+            RemoteCatalogEntryOperatorSnapshot,
             RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
             RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
             SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot,
@@ -31,6 +32,19 @@ pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
         &self,
         candidate_id: String,
     ) -> Result<McpRegistryCandidateSnapshot>;
+    async fn approve_mcp_registry_candidate(
+        &self,
+        request: McpRegistryApproveRequest,
+    ) -> Result<McpRegistryDraftSnapshot>;
+    async fn revoke_mcp_registry_candidate(
+        &self,
+        candidate_id: String,
+    ) -> Result<McpRegistryCandidateSnapshot>;
+    async fn inspect_mcp_registry_draft(
+        &self,
+        candidate_id: String,
+        draft_digest: String,
+    ) -> Result<Option<McpRegistryDraftSnapshot>>;
     async fn list_mcp_servers_for_operator(&self) -> Result<Vec<McpServerOperatorSnapshot>>;
     async fn inspect_mcp_server_for_operator(
         &self,
@@ -171,6 +185,30 @@ impl<'a> ExtensionsAppService<'a> {
     ) -> Result<McpRegistryCandidateSnapshot> {
         self.runtime
             .inspect_mcp_registry_candidate(candidate_id)
+            .await
+    }
+
+    pub async fn approve_mcp_registry_candidate(
+        &self,
+        request: McpRegistryApproveRequest,
+    ) -> Result<McpRegistryDraftSnapshot> {
+        self.runtime.approve_mcp_registry_candidate(request).await
+    }
+
+    pub async fn revoke_mcp_registry_candidate(
+        &self,
+        candidate_id: String,
+    ) -> Result<McpRegistryCandidateSnapshot> {
+        self.runtime.revoke_mcp_registry_candidate(candidate_id).await
+    }
+
+    pub async fn inspect_mcp_registry_draft(
+        &self,
+        candidate_id: String,
+        draft_digest: String,
+    ) -> Result<Option<McpRegistryDraftSnapshot>> {
+        self.runtime
+            .inspect_mcp_registry_draft(candidate_id, draft_digest)
             .await
     }
 

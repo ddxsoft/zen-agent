@@ -5,6 +5,9 @@ use std::sync::{
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use ed25519_dalek::{Signer, SigningKey};
+use serde_json::json;
 use time::OffsetDateTime;
 use zen_agent_adapters::{
     FakeMcpToolOutput, McpClientRouter, McpRoute, McpStdioClient, SqliteRuntimeStateStore,
@@ -17,8 +20,136 @@ use zen_agent_domain::{
     ManagedRuntimeKind, McpAuthorizationState, McpOAuthAuthorizationRecord,
     McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId,
     McpOAuthDeviceAuthorizationJobState, McpOAuthMetadata, McpOAuthMetadataInput,
-    McpOAuthTokenBinding, McpOAuthTokenMaterial, McpServerId, RuntimeResolutionState, WorkspaceId,
+    McpOAuthTokenBinding, McpOAuthTokenMaterial, McpServerId, McpTransport,
+    RuntimeResolutionState, WorkspaceId,
 };
+
+#[tokio::test]
+async fn mcp_registry_approve_creates_immutable_draft_without_enabling_config() -> Result<()> {
+    let service = RuntimeTestBuilder::sqlite().build_app().await?;
+    let candidate_id = discover_mcp_registry_candidate(&service, b"mcp-github-binary-v1").await?;
+
+    let approved = service
+        .extensions()
+        .approve_mcp_registry_candidate(zen_agent_app::McpRegistryApproveRequest {
+            candidate_id,
+            transport: McpTransport::Stdio,
+            endpoint_or_command: "mcp-github".to_owned(),
+            args: vec!["--read-only".to_owned()],
+            allowed_tool_names: vec!["mcp.github.search".to_owned()],
+            trust_policy_digest: format!("sha256:{}", "a".repeat(64)),
+            artifact_reference: "oci://registry.example/mcp-github@sha256:immutable".to_owned(),
+            oauth_registration_id: None,
+            expires_at: None,
+        })
+        .await?;
+
+    assert_eq!(approved.state, "approved_not_applied");
+    assert!(approved.draft_digest.starts_with("sha256:"));
+    assert_eq!(approved.next_action, "apply");
+    assert!(!service
+        .list_visible_tools_for_model()
+        .await?
+        .iter()
+        .any(|tool| tool.name.starts_with("mcp.")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_registry_revoke_approval_prevents_apply() -> Result<()> {
+    let service = RuntimeTestBuilder::sqlite().build_app().await?;
+    let candidate_id = discover_mcp_registry_candidate(&service, b"mcp-github-binary-v1").await?;
+    let approved = service
+        .extensions()
+        .approve_mcp_registry_candidate(mcp_registry_approval_request(candidate_id.clone()))
+        .await?;
+
+    let revoked = service
+        .extensions()
+        .revoke_mcp_registry_candidate(candidate_id)
+        .await?;
+    assert_eq!(revoked.state, "revoked");
+    assert_eq!(revoked.next_action, "rediscover");
+    assert!(service
+        .extensions()
+        .inspect_mcp_registry_draft(revoked.candidate_id, approved.draft_digest)
+        .await?
+        .is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_registry_rediscovery_marks_changed_candidate_stale() -> Result<()> {
+    let service = RuntimeTestBuilder::sqlite().build_app().await?;
+    let original_id = discover_mcp_registry_candidate(&service, b"mcp-github-binary-v1").await?;
+    service
+        .extensions()
+        .approve_mcp_registry_candidate(mcp_registry_approval_request(original_id.clone()))
+        .await?;
+
+    let changed_id = discover_mcp_registry_candidate(&service, b"mcp-github-binary-v2").await?;
+    let original = service
+        .extensions()
+        .inspect_mcp_registry_candidate(original_id)
+        .await?;
+
+    assert_ne!(changed_id, original.candidate_id);
+    assert_eq!(original.state, "stale");
+    assert_eq!(original.next_action, "rediscover");
+    Ok(())
+}
+
+fn mcp_registry_approval_request(candidate_id: String) -> zen_agent_app::McpRegistryApproveRequest {
+    zen_agent_app::McpRegistryApproveRequest {
+        candidate_id,
+        transport: McpTransport::Stdio,
+        endpoint_or_command: "mcp-github".to_owned(),
+        args: vec!["--read-only".to_owned()],
+        allowed_tool_names: vec!["mcp.github.search".to_owned()],
+        trust_policy_digest: format!("sha256:{}", "a".repeat(64)),
+        artifact_reference: "oci://registry.example/mcp-github@sha256:immutable".to_owned(),
+        oauth_registration_id: None,
+        expires_at: None,
+    }
+}
+
+async fn discover_mcp_registry_candidate(
+    service: &zen_agent_app::ZenAgentApp,
+    artifact: &[u8],
+) -> Result<String> {
+    let discovered = service
+        .extensions()
+        .discover_mcp_registry(zen_agent_app::McpRegistryDiscoverRequest {
+            allowlist: zen_agent_adapters::McpRegistryIndexAllowlist::new(
+                "mcp-registry",
+                "https://registry.example/mcp/index.json",
+                "root-primary",
+                SigningKey::from_bytes(&[7_u8; 32])
+                    .verifying_key()
+                    .as_bytes()
+                    .to_vec(),
+                [("publisher-primary".to_owned(), SigningKey::from_bytes(&[9_u8; 32]).verifying_key().as_bytes().to_vec())]
+                    .into_iter()
+                    .collect(),
+            ),
+            index_url: "https://registry.example/mcp/index.json".to_owned(),
+            index_bytes: signed_mcp_registry_index(artifact),
+        })
+        .await?;
+    Ok(discovered.candidates[0].candidate_id.clone())
+}
+
+fn signed_mcp_registry_index(artifact: &[u8]) -> Vec<u8> {
+    let manifest = br#"{\"command\":\"mcp-github\"}"#;
+    let digest = |bytes: &[u8]| {
+        use sha2::{Digest, Sha256};
+        format!("sha256:{:x}", Sha256::digest(bytes))
+    };
+    let payload = json!({"registry_id":"mcp-registry","publisher_keys":[{"key_id":"publisher-primary","public_key":BASE64.encode(SigningKey::from_bytes(&[9_u8;32]).verifying_key().as_bytes())}],"entries":[{"server_package_id":"github","version":"1.0.0","publisher_key_id":"publisher-primary","manifest":BASE64.encode(manifest),"manifest_digest":digest(manifest),"transport":"stdio","artifact_reference":"mcp-github-v1","artifact":BASE64.encode(artifact),"artifact_digest":digest(artifact)}]});
+    let canonical = serde_json::to_vec(&payload).expect("payload");
+    let signature = SigningKey::from_bytes(&[7_u8; 32]).sign(&canonical);
+    serde_json::to_vec(&json!({"registry_id":"mcp-registry","root_key_id":"root-primary","canonical_payload":BASE64.encode(canonical),"signature":BASE64.encode(signature.to_bytes())})).expect("envelope")
+}
 use zen_agent_ports::{
     ExternalSourceTrustPolicyStorePort, McpAuthorizationStorePort, McpClientPort,
     McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest, McpInvokeToolResult,

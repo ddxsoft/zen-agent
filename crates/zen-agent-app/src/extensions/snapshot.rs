@@ -61,6 +61,29 @@ pub struct McpRegistryDiscoverSnapshot {
     pub reason_code: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpRegistryApproveRequest {
+    pub candidate_id: String,
+    pub transport: zen_agent_domain::McpTransport,
+    pub endpoint_or_command: String,
+    pub args: Vec<String>,
+    pub allowed_tool_names: Vec<String>,
+    pub trust_policy_digest: String,
+    pub artifact_reference: String,
+    pub oauth_registration_id: Option<String>,
+    pub expires_at: Option<time::OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpRegistryDraftSnapshot {
+    pub candidate_id: String,
+    pub draft_digest: String,
+    pub state: String,
+    pub reason_code: String,
+    pub next_action: String,
+    pub redaction_marker: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RemoteRegistryRefreshSnapshot {
     pub evidence_id: String,

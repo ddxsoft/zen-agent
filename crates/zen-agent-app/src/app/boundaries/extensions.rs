@@ -9,8 +9,9 @@ use crate::{
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         service::ExtensionsRuntimeBoundary,
         snapshot::{
-            ExtensionsCatalogSnapshot, McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest,
-            McpRegistryDiscoverSnapshot, RemoteCatalogEntryOperatorSnapshot,
+            ExtensionsCatalogSnapshot, McpRegistryApproveRequest, McpRegistryCandidateSnapshot,
+            McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot, McpRegistryDraftSnapshot,
+            RemoteCatalogEntryOperatorSnapshot,
             RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
             RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
             SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot,
@@ -37,6 +38,18 @@ impl ExtensionsRuntimeBoundary for RuntimeArchitecture {
         candidate_id: String,
     ) -> anyhow::Result<McpRegistryCandidateSnapshot> {
         RuntimeArchitecture::inspect_mcp_registry_candidate(self, candidate_id).await
+    }
+
+    async fn approve_mcp_registry_candidate(&self, request: McpRegistryApproveRequest) -> anyhow::Result<McpRegistryDraftSnapshot> {
+        RuntimeArchitecture::approve_mcp_registry_candidate(self, request).await
+    }
+
+    async fn revoke_mcp_registry_candidate(&self, candidate_id: String) -> anyhow::Result<McpRegistryCandidateSnapshot> {
+        RuntimeArchitecture::revoke_mcp_registry_candidate(self, candidate_id).await
+    }
+
+    async fn inspect_mcp_registry_draft(&self, candidate_id: String, draft_digest: String) -> anyhow::Result<Option<McpRegistryDraftSnapshot>> {
+        RuntimeArchitecture::inspect_mcp_registry_draft(self, candidate_id, draft_digest).await
     }
 
     async fn list_mcp_servers_for_operator(

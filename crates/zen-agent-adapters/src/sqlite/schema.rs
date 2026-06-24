@@ -991,12 +991,17 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .await?;
     sqlx::query(
         r#"
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_registry_candidates_identity
-        ON mcp_registry_candidates(registry_id, server_package_id, version, manifest_digest);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_registry_candidates_identity_v2
+        ON mcp_registry_candidates(
+            registry_id, server_package_id, version, manifest_digest, artifact_digest, publisher_key_id
+        );
         "#,
     )
     .execute(pool)
     .await?;
+    sqlx::query("DROP INDEX IF EXISTS idx_mcp_registry_candidates_identity")
+        .execute(pool)
+        .await?;
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS mcp_registry_drafts (

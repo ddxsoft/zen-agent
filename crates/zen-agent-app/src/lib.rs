@@ -68,8 +68,9 @@ pub use compatibility::{
 };
 pub use extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;
 pub use extensions::snapshot::{
-    ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryCandidateSnapshot,
-    McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot, PluginSnapshot,
+    ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryApproveRequest,
+    McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot,
+    McpRegistryDraftSnapshot, PluginSnapshot,
     RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
     RemoteRegistryRefreshSnapshot, RemoteRegistrySourceOperatorSnapshot,
     RemoteRegistryStagedProposalSnapshot, SkillPackageReadinessPackageSnapshot,

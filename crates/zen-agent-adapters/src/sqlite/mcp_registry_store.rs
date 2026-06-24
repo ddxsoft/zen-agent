@@ -84,6 +84,33 @@ impl McpRegistryStorePort for SqliteRuntimeStateStore {
         row.map(map_candidate_row).transpose()
     }
 
+    async fn update_candidate(&self, candidate: McpRegistryCandidate) -> Result<McpRegistryCandidate> {
+        sqlx::query("UPDATE mcp_registry_candidates SET state = ?1, updated_at = ?2 WHERE candidate_id = ?3")
+            .bind(candidate.state().as_str())
+            .bind(format_timestamp(OffsetDateTime::now_utc())?)
+            .bind(candidate.candidate_id().as_str())
+            .execute(&self.pool)
+            .await?;
+        self.get_candidate(candidate.candidate_id())
+            .await?
+            .ok_or_else(|| anyhow!("MCP candidate missing after update"))
+    }
+
+    async fn mark_superseded_candidates_stale(
+        &self,
+        candidate: &McpRegistryCandidate,
+    ) -> Result<()> {
+        sqlx::query("UPDATE mcp_registry_candidates SET state = 'stale', updated_at = ?1 WHERE registry_id = ?2 AND server_package_id = ?3 AND version = ?4 AND candidate_id <> ?5 AND state IN ('validated', 'approved')")
+            .bind(format_timestamp(OffsetDateTime::now_utc())?)
+            .bind(candidate.registry_id())
+            .bind(candidate.server_package_id())
+            .bind(candidate.version())
+            .bind(candidate.candidate_id().as_str())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     async fn save_draft(&self, draft: McpRegistryDraft) -> Result<McpRegistryDraft> {
         self.create_candidate(draft.candidate().clone()).await?;
         let now = format_timestamp(OffsetDateTime::now_utc())?;
@@ -151,6 +178,9 @@ impl McpRegistryStorePort for SqliteRuntimeStateStore {
 fn map_candidate_row(row: sqlx::sqlite::SqliteRow) -> Result<McpRegistryCandidate> {
     let state = match row.get::<&str, _>("state") {
         "validated" => McpRegistryCandidateState::Validated,
+        "approved" => McpRegistryCandidateState::Approved,
+        "revoked" => McpRegistryCandidateState::Revoked,
+        "stale" => McpRegistryCandidateState::Stale,
         "disabled" => McpRegistryCandidateState::Disabled,
         other => return Err(anyhow!("unknown MCP candidate state: {other}")),
     };

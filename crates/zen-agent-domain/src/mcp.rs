@@ -754,6 +754,9 @@ impl McpRegistryCandidateId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpRegistryCandidateState {
     Validated,
+    Approved,
+    Revoked,
+    Stale,
     Disabled,
 }
 
@@ -761,6 +764,9 @@ impl McpRegistryCandidateState {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Validated => "validated",
+            Self::Approved => "approved",
+            Self::Revoked => "revoked",
+            Self::Stale => "stale",
             Self::Disabled => "disabled",
         }
     }
@@ -808,11 +814,15 @@ impl McpRegistryCandidate {
         let publisher_key_id =
             ensure_mcp_registry_label("publisher_key_id", &input.publisher_key_id)?;
         let registry_key_id = ensure_mcp_registry_label("registry_key_id", &input.registry_key_id)?;
+        let artifact_digest = input.artifact_digest.clone().unwrap_or_default();
         let candidate_id = McpRegistryCandidateId(digest_mcp_registry_parts(&[
             &registry_id,
             &server_package_id,
             &version,
             &input.manifest_digest,
+            &artifact_digest,
+            &publisher_key_id,
+            &registry_key_id,
         ]));
 
         Ok(Self {
@@ -854,6 +864,11 @@ impl McpRegistryCandidate {
     }
     pub fn state(&self) -> McpRegistryCandidateState {
         self.state
+    }
+
+    pub fn with_state(mut self, state: McpRegistryCandidateState) -> Self {
+        self.state = state;
+        self
     }
 }
 

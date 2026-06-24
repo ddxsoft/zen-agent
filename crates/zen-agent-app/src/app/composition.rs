@@ -2151,6 +2151,18 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn approve_mcp_registry_candidate(&self, request: crate::McpRegistryApproveRequest) -> anyhow::Result<crate::McpRegistryDraftSnapshot> {
+        self.services.extensions.approve_mcp_registry_candidate(request).await
+    }
+
+    pub(crate) async fn revoke_mcp_registry_candidate(&self, candidate_id: String) -> anyhow::Result<crate::McpRegistryCandidateSnapshot> {
+        self.services.extensions.revoke_mcp_registry_candidate(candidate_id).await
+    }
+
+    pub(crate) async fn inspect_mcp_registry_draft(&self, candidate_id: String, draft_digest: String) -> anyhow::Result<Option<crate::McpRegistryDraftSnapshot>> {
+        self.services.extensions.inspect_mcp_registry_draft(candidate_id, draft_digest).await
+    }
+
     pub(crate) async fn load_skill_index_entries(
         &self,
     ) -> Vec<crate::session::workflow::skill_context::SkillIndexEntry> {

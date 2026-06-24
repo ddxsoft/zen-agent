@@ -46,6 +46,27 @@ fn mcp_registry_candidate_requires_sha256_manifest_digest() {
 }
 
 #[test]
+fn mcp_registry_candidate_identity_includes_publisher_and_artifact_digests() {
+    let candidate = mcp_registry_candidate();
+    let mut changed = McpRegistryCandidateInput {
+        registry_id: candidate.registry_id().to_owned(),
+        server_package_id: candidate.server_package_id().to_owned(),
+        version: candidate.version().to_owned(),
+        manifest_digest: candidate.manifest_digest().to_owned(),
+        artifact_digest: Some(format!("sha256:{}", "c".repeat(64))),
+        publisher_key_id: candidate.publisher_key_id().to_owned(),
+        registry_key_id: candidate.registry_key_id().to_owned(),
+        state: McpRegistryCandidateState::Validated,
+    };
+    let changed_artifact = McpRegistryCandidate::new(changed.clone()).expect("artifact change");
+    changed.publisher_key_id = "publisher-other".to_owned();
+    let changed_publisher = McpRegistryCandidate::new(changed).expect("publisher change");
+
+    assert_ne!(candidate.candidate_id(), changed_artifact.candidate_id());
+    assert_ne!(candidate.candidate_id(), changed_publisher.candidate_id());
+}
+
+#[test]
 fn mcp_registry_draft_digest_changes_when_allowed_tool_name_changes() {
     let candidate = mcp_registry_candidate();
     let build_draft = |allowed_tool_names: Vec<String>| {
