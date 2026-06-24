@@ -1,0 +1,8 @@
+{
+  "terminal.integrated.env.windows": {
+    "CARGO_TARGET_DIR": "E:\\taiyi-soft\\zen-agent\\target"
+  },
+  "rust-analyzer.cargo.extraEnv": {
+    "CARGO_TARGET_DIR": "E:\\taiyi-soft\\zen-agent\\target"
+  }
+}

@@ -1,3 +1,11 @@
+[build]
+# Keep all Cargo artifacts on E: (project drive). Prevents Cursor sandbox / %TEMP%
+# on C: from accumulating cargo-target under cursor-sandbox-cache.
+target-dir = "E:/taiyi-soft/zen-agent/target"
+
+[env]
+CARGO_TARGET_DIR = { value = "E:/taiyi-soft/zen-agent/target", force = true }
+
 [alias]
 xtest = "test --workspace"
 xcheck = "check --workspace"

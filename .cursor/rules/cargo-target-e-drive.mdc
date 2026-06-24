@@ -1,0 +1,45 @@
+---
+description: Force Cargo build artifacts onto E: drive; avoid C: cursor-sandbox-cache bloat
+alwaysApply: true
+---
+
+# Cargo target directory (E: drive)
+
+This repository stores Cargo artifacts on **E:**, not under `%TEMP%` / `cursor-sandbox-cache` on **C:**.
+
+## Required for every `cargo` shell command
+
+Before any `cargo` invocation (test, check, build, run, fmt, clippy), set the target directory and clear sandbox-injected overrides:
+
+```powershell
+Remove-Item Env:\CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+$env:CARGO_TARGET_DIR = 'E:\taiyi-soft\zen-agent\target'
+cargo <subcommand> ...
+```
+
+One-liner form:
+
+```powershell
+Remove-Item Env:\CARGO_TARGET_DIR -ErrorAction SilentlyContinue; $env:CARGO_TARGET_DIR='E:\taiyi-soft\zen-agent\target'; cargo test -p zen-agent-app -q
+```
+
+## Project configuration (already set)
+
+- `.cargo/config.toml` — `[build] target-dir` and `[env] CARGO_TARGET_DIR` with `force = true`
+- `.vscode/settings.json` — terminal / rust-analyzer `CARGO_TARGET_DIR`
+- `.cursor/sandbox.json` — `additionalReadwritePaths` includes `target/`
+
+## Do not
+
+- Run bare `cargo` without unsetting/re-setting `CARGO_TARGET_DIR` in Agent/sandbox shells.
+- Rely on `%TEMP%\cursor-sandbox-cache\*\cargo-target` (fills C: disk).
+
+## Serialized regression posture
+
+```powershell
+Remove-Item Env:\CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+$env:CARGO_TARGET_DIR = 'E:\taiyi-soft\zen-agent\target'
+$env:CARGO_BUILD_JOBS = '1'
+$env:NO_PROXY = '*'
+cargo test -q -j 1
+```

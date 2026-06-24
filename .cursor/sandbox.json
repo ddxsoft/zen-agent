@@ -1,0 +1,6 @@
+{
+  "enableSharedBuildCache": true,
+  "additionalReadwritePaths": [
+    "E:/taiyi-soft/zen-agent/target"
+  ]
+}
