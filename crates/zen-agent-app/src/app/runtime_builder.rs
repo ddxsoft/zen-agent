@@ -42,8 +42,7 @@ pub struct RuntimeDependencyConfig {
     mcp_operator_config_catalog: Option<McpOperatorConfigCatalogInput>,
     mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
-    mcp_oauth_device_authorization_store:
-        Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
+    mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
     mcp_oauth_authorization_workflow: Option<Arc<dyn McpOAuthAuthorizationWorkflowPort>>,
     executable_source_lifecycle_store: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
     external_source_trust_policy_store: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
@@ -115,10 +114,7 @@ impl RuntimeBuilder {
         self
     }
 
-    pub fn with_mcp_oauth_token_store(
-        mut self,
-        store: Arc<dyn McpOAuthTokenStorePort>,
-    ) -> Self {
+    pub fn with_mcp_oauth_token_store(mut self, store: Arc<dyn McpOAuthTokenStorePort>) -> Self {
         self.config.mcp_oauth_token_store = Some(store);
         self
     }
@@ -336,9 +332,7 @@ impl RuntimeBuilder {
                 .unwrap_or_default(),
             mcp_authorization_store: self.config.mcp_authorization_store,
             mcp_oauth_token_store: self.config.mcp_oauth_token_store,
-            mcp_oauth_device_authorization_store: self
-                .config
-                .mcp_oauth_device_authorization_store,
+            mcp_oauth_device_authorization_store: self.config.mcp_oauth_device_authorization_store,
             mcp_oauth_authorization_workflow: self.config.mcp_oauth_authorization_workflow,
             executable_source_lifecycle_store: self.config.executable_source_lifecycle_store,
             external_source_trust_policy_store: self.config.external_source_trust_policy_store,

@@ -1051,15 +1051,11 @@ pub fn evaluate_memory_archivist_threshold(
     input: MemoryArchivistThresholdInput,
 ) -> MemoryArchivistThresholdEvaluation {
     let thresholds = &policy.thresholds;
-    let outcome = if !policy.enabled
-        || !policy.preset.allows_threshold()
-        || !thresholds.enabled
-    {
+    let outcome = if !policy.enabled || !policy.preset.allows_threshold() || !thresholds.enabled {
         MemoryArchivistThresholdOutcome::Disabled
     } else if thresholds.turn_count > 0 && input.turn_count >= thresholds.turn_count {
         MemoryArchivistThresholdOutcome::TurnCount
-    } else if thresholds.tool_call_count > 0
-        && input.tool_call_count >= thresholds.tool_call_count
+    } else if thresholds.tool_call_count > 0 && input.tool_call_count >= thresholds.tool_call_count
     {
         MemoryArchivistThresholdOutcome::ToolCallCount
     } else if thresholds.context_pressure_basis_points > 0 {

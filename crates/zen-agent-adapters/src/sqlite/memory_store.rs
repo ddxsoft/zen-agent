@@ -1214,7 +1214,9 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
         .fetch_all(&self.pool)
         .await?;
 
-        rows.into_iter().map(map_memory_importance_record_row).collect()
+        rows.into_iter()
+            .map(map_memory_importance_record_row)
+            .collect()
     }
 
     async fn list_accepted_workspace_tool_rule_memory_ids(
@@ -1364,8 +1366,9 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
             match row.get::<&str, _>("state") {
                 "proposed" => counts.proposed_count = count,
                 "accepted" => {
-                    counts.accepted_write_count =
-                        row.get::<Option<i64>, _>("accepted_write_count").unwrap_or(0) as u32;
+                    counts.accepted_write_count = row
+                        .get::<Option<i64>, _>("accepted_write_count")
+                        .unwrap_or(0) as u32;
                 }
                 "rejected" => counts.rejected_count = count,
                 "skipped" => counts.skipped_count = count,

@@ -91,10 +91,7 @@ impl CredentialDefinition {
         }
     }
 
-    pub fn mcp_oauth(
-        credential_ref: CredentialReference,
-        binding: McpOAuthTokenBinding,
-    ) -> Self {
+    pub fn mcp_oauth(credential_ref: CredentialReference, binding: McpOAuthTokenBinding) -> Self {
         Self {
             credential_ref,
             kind: CredentialKind::BearerToken,
@@ -191,7 +188,10 @@ impl LocalCredentialPool {
         };
 
         let Some(record) = authorization_store.current_authorization(binding).await? else {
-            bail!("mcp.authorization.binding_stale: {}", credential_ref.as_str());
+            bail!(
+                "mcp.authorization.binding_stale: {}",
+                credential_ref.as_str()
+            );
         };
         if record.state != McpAuthorizationState::Authorized
             && record.state != McpAuthorizationState::RefreshRequired
@@ -226,11 +226,17 @@ impl CredentialPoolPort for LocalCredentialPool {
             .iter()
             .find(|definition| definition.credential_ref == credential_ref)
         else {
-            bail!("mcp.operator.credential.missing: {}", credential_ref.as_str());
+            bail!(
+                "mcp.operator.credential.missing: {}",
+                credential_ref.as_str()
+            );
         };
 
         if definition.scope != CredentialScope::Mcp {
-            bail!("mcp.operator.credential.missing: {}", credential_ref.as_str());
+            bail!(
+                "mcp.operator.credential.missing: {}",
+                credential_ref.as_str()
+            );
         }
         if definition.disabled {
             bail!("credential.disabled: {}", credential_ref.as_str());
@@ -239,16 +245,28 @@ impl CredentialPoolPort for LocalCredentialPool {
             return self.resolve_mcp_oauth_secret(definition).await;
         }
         if definition.source != CredentialSource::Env {
-            bail!("mcp.operator.credential.missing: {}", credential_ref.as_str());
+            bail!(
+                "mcp.operator.credential.missing: {}",
+                credential_ref.as_str()
+            );
         }
         let Some(env_key) = definition.env_key.as_deref() else {
-            bail!("mcp.operator.credential.missing: {}", credential_ref.as_str());
+            bail!(
+                "mcp.operator.credential.missing: {}",
+                credential_ref.as_str()
+            );
         };
         let Some(value) = std::env::var_os(env_key).filter(|value| !value.is_empty()) else {
-            bail!("mcp.operator.credential.missing: {}", credential_ref.as_str());
+            bail!(
+                "mcp.operator.credential.missing: {}",
+                credential_ref.as_str()
+            );
         };
         let Some(value) = value.into_string().ok() else {
-            bail!("mcp.operator.credential.missing: {}", credential_ref.as_str());
+            bail!(
+                "mcp.operator.credential.missing: {}",
+                credential_ref.as_str()
+            );
         };
 
         Ok(ResolvedCredentialSecret::new(value))

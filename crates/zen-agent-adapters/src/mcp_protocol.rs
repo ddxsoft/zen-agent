@@ -24,7 +24,9 @@ pub fn decode_mcp_stdio_message(message: &[u8]) -> Result<serde_json::Value> {
         return Err(anyhow!("MCP message exceeds {} bytes", MAX_MCP_FRAME_BYTES));
     }
     if !message.ends_with(b"\n") || message[..message.len().saturating_sub(1)].contains(&b'\n') {
-        return Err(anyhow!("MCP stdio message must contain exactly one trailing newline"));
+        return Err(anyhow!(
+            "MCP stdio message must contain exactly one trailing newline"
+        ));
     }
     Ok(serde_json::from_slice(&message[..message.len() - 1])?)
 }
@@ -42,7 +44,10 @@ pub fn build_mcp_json_rpc_request(
     })
 }
 
-pub fn build_mcp_json_rpc_notification(method: &str, params: serde_json::Value) -> serde_json::Value {
+pub fn build_mcp_json_rpc_notification(
+    method: &str,
+    params: serde_json::Value,
+) -> serde_json::Value {
     serde_json::json!({
         "jsonrpc": "2.0",
         "method": method,

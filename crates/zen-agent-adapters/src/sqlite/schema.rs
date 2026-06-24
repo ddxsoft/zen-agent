@@ -946,10 +946,28 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     ensure_column(pool, "approval_requests", "safety_context_json", "TEXT").await?;
     ensure_column(pool, "approval_requests", "approval_pattern_key", "TEXT").await?;
     ensure_column(pool, "approval_requests", "operator_explanation", "TEXT").await?;
-    ensure_column(pool, "approval_requests", "mcp_approval_binding_digest", "TEXT").await?;
+    ensure_column(
+        pool,
+        "approval_requests",
+        "mcp_approval_binding_digest",
+        "TEXT",
+    )
+    .await?;
     ensure_column(pool, "approval_requests", "mcp_approval_expires_at", "TEXT").await?;
-    ensure_column(pool, "approval_requests", "mcp_approval_consumed_at", "TEXT").await?;
-    ensure_column(pool, "approval_requests", "mcp_mutation", "INTEGER NOT NULL DEFAULT 0").await?;
+    ensure_column(
+        pool,
+        "approval_requests",
+        "mcp_approval_consumed_at",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "approval_requests",
+        "mcp_mutation",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
 
     sqlx::query(
         r#"

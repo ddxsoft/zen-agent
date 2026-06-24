@@ -28,7 +28,11 @@ impl fmt::Debug for InMemoryProtectedSecretBackend {
             .debug_struct("InMemoryProtectedSecretBackend")
             .field(
                 "secret_count",
-                &self.secrets.lock().map(|secrets| secrets.len()).unwrap_or(0),
+                &self
+                    .secrets
+                    .lock()
+                    .map(|secrets| secrets.len())
+                    .unwrap_or(0),
             )
             .finish()
     }
