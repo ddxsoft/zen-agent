@@ -61,5 +61,10 @@ pub trait ApprovalRequestStorePort: Send + Sync {
         approval_request_id: &ApprovalRequestId,
         binding_digest: &McpApprovalBindingDigest,
         now: time::OffsetDateTime,
-    ) -> Result<McpApprovalConsumeOutcome>;
+    ) -> Result<McpApprovalConsumeOutcome> {
+        let _ = (approval_request_id, binding_digest, now);
+        Err(anyhow::anyhow!(
+            "MCP approval consumption is not supported by this approval store"
+        ))
+    }
 }

@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, McpApprovalBindingDigest, McpApprovalConsumeOutcome,
+    ApprovalRequestId, ApprovalRequestRecord,
     McpRegistryCandidate, McpRegistryCandidateId, McpRegistryCandidateInput,
     McpRegistryCandidateState, McpRegistryDraft, McpRegistryDraftInput, McpServerId,
     McpTransport, RememberedApprovalDecision, SessionId, TaskId, ToolBackend, ToolCategory,
@@ -49,14 +49,6 @@ impl ApprovalRequestStorePort for FakeApprovalStore {
     async fn find_remembered_approval_decision(&self, _profile_id: &str, _pattern_key: &str) -> Result<Vec<RememberedApprovalDecision>> { Ok(Vec::new()) }
     async fn list_remembered_approval_decisions(&self, _profile_id: &str) -> Result<Vec<RememberedApprovalDecision>> { Ok(Vec::new()) }
     async fn revoke_remembered_approval_decision(&self, _profile_id: &str, _remembered_approval_id: &str) -> Result<bool> { Ok(false) }
-    async fn consume_mcp_approval_if_pending(
-        &self,
-        _approval_request_id: &ApprovalRequestId,
-        _binding_digest: &McpApprovalBindingDigest,
-        _now: OffsetDateTime,
-    ) -> Result<McpApprovalConsumeOutcome> {
-        Ok(McpApprovalConsumeOutcome::BindingMismatch)
-    }
 }
 
 fn mcp_candidate() -> McpRegistryCandidate {
@@ -110,12 +102,12 @@ async fn mcp_approval_store_consumption_requires_exact_pending_binding() -> Resu
         descriptor_digest: format!("sha256:{}", "e".repeat(64)),
         expires_at: OffsetDateTime::now_utc(),
     })?;
-    let outcome = store.consume_mcp_approval_if_pending(
+    let result = store.consume_mcp_approval_if_pending(
         &ApprovalRequestId(Uuid::new_v4()),
         binding.digest(),
         OffsetDateTime::now_utc(),
-    ).await?;
-    assert_eq!(outcome, McpApprovalConsumeOutcome::BindingMismatch);
+    ).await;
+    assert!(result.is_err(), "stores without MCP support must fail closed");
     Ok(())
 }
 
