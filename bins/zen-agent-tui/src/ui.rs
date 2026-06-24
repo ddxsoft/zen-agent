@@ -2248,6 +2248,19 @@ pub fn render_mcp_authorization_for_test(authorization: &McpAuthorizationSnapsho
     )
 }
 
+pub fn render_mcp_registry_apply_for_test(
+    snapshot: &crate::client::McpRegistryApplySnapshot,
+) -> String {
+    format!(
+        "mcp_registry_apply: state={} reason_code={} config_revision={} next_action={} redaction_marker={}",
+        snapshot.state,
+        snapshot.reason_code,
+        snapshot.config_revision.as_deref().unwrap_or_default(),
+        snapshot.next_action,
+        snapshot.redaction_marker,
+    )
+}
+
 pub fn render_managed_runtime_statuses_for_test(
     snapshots: &[ManagedRuntimeStatusSnapshot],
 ) -> String {

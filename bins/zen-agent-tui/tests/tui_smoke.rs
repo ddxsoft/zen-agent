@@ -1,4 +1,20 @@
 use anyhow::Result;
+
+#[test]
+fn mcp_registry_apply_renders_digest_and_next_action() {
+    let rendered = zen_agent_tui::ui::render_mcp_registry_apply_for_test(
+        &zen_agent_tui::client::McpRegistryApplySnapshot {
+            state: "applied_pending_check".to_owned(),
+            reason_code: "mcp.registry.applied_pending_check".to_owned(),
+            config_revision: Some("sha256:reviewed-draft".to_owned()),
+            next_action: "mcp check".to_owned(),
+            redaction_marker: "REDACTED".to_owned(),
+        },
+    );
+    assert!(rendered.contains("sha256:reviewed-draft"));
+    assert!(rendered.contains("next_action=mcp check"));
+    assert!(!rendered.contains("canonical_payload"));
+}
 use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
