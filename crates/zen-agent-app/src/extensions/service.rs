@@ -9,7 +9,8 @@ use crate::{
     extensions::{
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         snapshot::{
-            ExtensionsCatalogSnapshot, RemoteCatalogEntryOperatorSnapshot,
+            ExtensionsCatalogSnapshot, McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest,
+            McpRegistryDiscoverSnapshot, RemoteCatalogEntryOperatorSnapshot,
             RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
             RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
             SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot,
@@ -22,6 +23,14 @@ use crate::{
 
 #[async_trait]
 pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
+    async fn discover_mcp_registry(
+        &self,
+        request: McpRegistryDiscoverRequest,
+    ) -> Result<McpRegistryDiscoverSnapshot>;
+    async fn inspect_mcp_registry_candidate(
+        &self,
+        candidate_id: String,
+    ) -> Result<McpRegistryCandidateSnapshot>;
     async fn list_mcp_servers_for_operator(&self) -> Result<Vec<McpServerOperatorSnapshot>>;
     async fn inspect_mcp_server_for_operator(
         &self,
@@ -147,6 +156,22 @@ pub struct ExtensionsAppService<'a> {
 impl<'a> ExtensionsAppService<'a> {
     pub(crate) fn new(runtime: &'a dyn ExtensionsRuntimeBoundary) -> Self {
         Self { runtime }
+    }
+
+    pub async fn discover_mcp_registry(
+        &self,
+        request: McpRegistryDiscoverRequest,
+    ) -> Result<McpRegistryDiscoverSnapshot> {
+        self.runtime.discover_mcp_registry(request).await
+    }
+
+    pub async fn inspect_mcp_registry_candidate(
+        &self,
+        candidate_id: String,
+    ) -> Result<McpRegistryCandidateSnapshot> {
+        self.runtime
+            .inspect_mcp_registry_candidate(candidate_id)
+            .await
     }
 
     pub async fn list_mcp_servers_for_operator(&self) -> Result<Vec<McpServerOperatorSnapshot>> {

@@ -13,7 +13,7 @@ use zen_agent_ports::{
     ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
     HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
     McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
-    McpOAuthTokenStorePort, McpOperatorStorePort, MemoryDepositionStorePort,
+    McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, MemoryDepositionStorePort,
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
@@ -39,6 +39,7 @@ pub struct RuntimeDependencyConfig {
     credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     mcp_client: Option<Arc<dyn McpClientPort>>,
     mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
+    mcp_registry_store: Option<Arc<dyn McpRegistryStorePort>>,
     mcp_operator_config_catalog: Option<McpOperatorConfigCatalogInput>,
     mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
@@ -95,6 +96,11 @@ impl RuntimeBuilder {
 
     pub fn with_mcp_operator_store(mut self, store: Arc<dyn McpOperatorStorePort>) -> Self {
         self.config.mcp_operator_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_registry_store(mut self, store: Arc<dyn McpRegistryStorePort>) -> Self {
+        self.config.mcp_registry_store = Some(store);
         self
     }
 
@@ -326,6 +332,7 @@ impl RuntimeBuilder {
             credential_pool: self.config.credential_pool,
             mcp_client: self.config.mcp_client,
             mcp_operator_store: self.config.mcp_operator_store,
+            mcp_registry_store: self.config.mcp_registry_store,
             mcp_operator_config_catalog: self
                 .config
                 .mcp_operator_config_catalog
@@ -441,6 +448,9 @@ where
     }
     if runtime_options.mcp_operator_store.is_none() {
         runtime_options.mcp_operator_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.mcp_registry_store.is_none() {
+        runtime_options.mcp_registry_store = Some(Arc::new(store.clone()));
     }
     Ok(build_runtime_architecture(
         &store,

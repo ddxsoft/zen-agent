@@ -740,6 +740,12 @@ fn digest_mcp_registry_parts(parts: &[&str]) -> String {
 pub struct McpRegistryCandidateId(String);
 
 impl McpRegistryCandidateId {
+    pub fn parse(value: impl Into<String>) -> Result<Self> {
+        let value = value.into();
+        ensure_prefixed_sha256_digest("candidate_id", &value)?;
+        Ok(Self(value))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

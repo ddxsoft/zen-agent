@@ -1,4 +1,7 @@
 use anyhow::Result;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use ed25519_dalek::{Signer, SigningKey};
+use serde_json::json;
 use uuid::Uuid;
 use zen_agent_app::MemoryOnDemandRecallInput;
 use zen_agent_domain::{
@@ -8,6 +11,107 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::McpToolDescriptor;
 use zen_agent_ports::ToolSpecQuery;
+
+#[tokio::test]
+async fn mcp_registry_discover_creates_only_verified_candidate() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+
+    let snapshot = service
+        .extensions()
+        .discover_mcp_registry(zen_agent_app::McpRegistryDiscoverRequest {
+            allowlist: mcp_registry_allowlist(),
+            index_url: "https://registry.example/mcp/index.json".to_owned(),
+            index_bytes: signed_mcp_registry_fixture(),
+        })
+        .await?;
+
+    assert_eq!(snapshot.candidates.len(), 1);
+    assert_eq!(snapshot.candidates[0].state, "discovered");
+    let rejected = service
+        .extensions()
+        .discover_mcp_registry(zen_agent_app::McpRegistryDiscoverRequest {
+            allowlist: mcp_registry_allowlist(),
+            index_url: "https://registry.example/mcp/index.json".to_owned(),
+            index_bytes: b"not a signed registry index".to_vec(),
+        })
+        .await?;
+    assert!(rejected.candidates.is_empty());
+    assert_eq!(rejected.reason_code, "mcp.registry.signature_invalid");
+    assert_eq!(
+        service
+            .list_visible_tools_for_model()
+            .await?
+            .iter()
+            .filter(|tool| tool.name.starts_with("mcp."))
+            .count(),
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_registry_inspect_returns_redacted_candidate_metadata() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let discovered = service
+        .extensions()
+        .discover_mcp_registry(zen_agent_app::McpRegistryDiscoverRequest {
+            allowlist: mcp_registry_allowlist(),
+            index_url: "https://registry.example/mcp/index.json".to_owned(),
+            index_bytes: signed_mcp_registry_fixture(),
+        })
+        .await?;
+
+    let snapshot = service
+        .extensions()
+        .inspect_mcp_registry_candidate(discovered.candidates[0].candidate_id.clone())
+        .await?;
+    let rendered = serde_json::to_string(&snapshot)?;
+    assert_eq!(snapshot.state, "discovered");
+    assert_eq!(snapshot.publisher_key_id, "publisher-primary");
+    assert_eq!(snapshot.next_action, "approve");
+    for forbidden in ["mcp-github-binary-v1", "canonical_payload", "signature"] {
+        assert!(!rendered.contains(forbidden));
+    }
+    Ok(())
+}
+
+fn mcp_registry_allowlist() -> zen_agent_adapters::McpRegistryIndexAllowlist {
+    zen_agent_adapters::McpRegistryIndexAllowlist::new(
+        "mcp-registry",
+        "https://registry.example/mcp/index.json",
+        "root-primary",
+        SigningKey::from_bytes(&[7_u8; 32])
+            .verifying_key()
+            .as_bytes()
+            .to_vec(),
+        [(
+            "publisher-primary".to_owned(),
+            SigningKey::from_bytes(&[9_u8; 32])
+                .verifying_key()
+                .as_bytes()
+                .to_vec(),
+        )]
+        .into_iter()
+        .collect(),
+    )
+}
+
+fn signed_mcp_registry_fixture() -> Vec<u8> {
+    let manifest = br#"{\"command\":\"mcp-github\"}"#;
+    let artifact = b"mcp-github-binary-v1";
+    let digest = |bytes: &[u8]| {
+        use sha2::{Digest, Sha256};
+        format!("sha256:{:x}", Sha256::digest(bytes))
+    };
+    let payload = json!({"registry_id":"mcp-registry","publisher_keys":[{"key_id":"publisher-primary","public_key":BASE64.encode(SigningKey::from_bytes(&[9_u8;32]).verifying_key().as_bytes())}],"entries":[{"server_package_id":"github","version":"1.0.0","publisher_key_id":"publisher-primary","manifest":BASE64.encode(manifest),"manifest_digest":digest(manifest),"transport":"stdio","artifact_reference":"mcp-github-v1","artifact":BASE64.encode(artifact),"artifact_digest":digest(artifact)}]});
+    let canonical = serde_json::to_vec(&payload).expect("payload");
+    let signature = SigningKey::from_bytes(&[7_u8; 32]).sign(&canonical);
+    serde_json::to_vec(&json!({"registry_id":"mcp-registry","root_key_id":"root-primary","canonical_payload":BASE64.encode(canonical),"signature":BASE64.encode(signature.to_bytes())})).expect("envelope")
+}
 
 #[tokio::test]
 async fn memory_recall_on_demand_is_registered_visible_and_requires_approval() -> Result<()> {

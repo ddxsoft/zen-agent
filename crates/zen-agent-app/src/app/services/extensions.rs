@@ -8,7 +8,10 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_adapters::LocalDependencyPreparationInspector;
+use zen_agent_adapters::{
+    verify_signed_mcp_registry_index, LocalDependencyPreparationInspector,
+    McpRegistryVerificationStatus,
+};
 use zen_agent_domain::{
     CredentialScope, DependencyPreparationDeclaration, DependencyPreparationProposal,
     DependencyPreparationReasonCode, DependencyPreparationReviewDecision,
@@ -18,24 +21,25 @@ use zen_agent_domain::{
     LocalExecutableSourceSnapshot, ManagedRuntimeKind, McpAuthorizationLifecycleSnapshot,
     McpCatalogSnapshot, McpConnectionState, McpOperatorOAuthRegistrationSummary,
     McpOperatorReasonCode, McpOperatorServerRuntimeState, McpReadinessReasonCode,
-    McpServerCheckEvidence, McpServerEnabledOverride, McpServerId, McpServerOperatorSnapshot,
-    RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence, RuntimeBootstrapEvidence,
-    RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode,
-    RuntimeCachePruneProposal, RuntimeResolutionEvidence, RuntimeResolutionState,
-    SkillAuthoringDiagnostics, SkillPackageRuntimeState, SkillPackageStateRecord, SourceTransport,
-    ToolSpec, WorkspaceId,
+    McpRegistryCandidate, McpRegistryCandidateId, McpServerCheckEvidence, McpServerEnabledOverride,
+    McpServerId, McpServerOperatorSnapshot, RemoteCatalogEntryManifestSnapshot,
+    RemoteRegistryRefreshEvidence, RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence,
+    RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal,
+    RuntimeResolutionEvidence, RuntimeResolutionState, SkillAuthoringDiagnostics,
+    SkillPackageRuntimeState, SkillPackageStateRecord, SourceTransport, ToolSpec, WorkspaceId,
 };
 use zen_agent_ports::{
     ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExtensionCatalogPort,
     ExternalSourceTrustPolicyStorePort, McpAuthorizationStorePort, McpClientPort,
     McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest,
     McpOAuthDeviceAuthorizationStorePort, McpOperatorStorePort, McpReadResourceRequest,
-    RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryRefreshRequest,
-    RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery, RuntimeBootstrapPort,
-    RuntimeBootstrapRequest, RuntimeCacheCleanupApplyRequest, RuntimeCacheLifecycleInspectRequest,
-    RuntimeCacheLifecycleListRequest, RuntimeCacheLifecyclePort,
-    RuntimeCacheLifecycleVerifyRequest, RuntimeCachePruneProposalRequest, RuntimeResolveRequest,
-    RuntimeResolverPort, SkillPackageStateStorePort, SkillRegistryStorePort, ToolRegistryPort,
+    McpRegistryStorePort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
+    RemoteRegistryRefreshRequest, RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery,
+    RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeCacheCleanupApplyRequest,
+    RuntimeCacheLifecycleInspectRequest, RuntimeCacheLifecycleListRequest,
+    RuntimeCacheLifecyclePort, RuntimeCacheLifecycleVerifyRequest,
+    RuntimeCachePruneProposalRequest, RuntimeResolveRequest, RuntimeResolverPort,
+    SkillPackageStateStorePort, SkillRegistryStorePort, ToolRegistryPort,
 };
 
 use crate::{
@@ -50,7 +54,8 @@ use crate::{
             ExecutableSourceRollbackEvidenceRequest,
         },
         snapshot::{
-            ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot,
+            ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryCandidateSnapshot,
+            McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot, PluginSnapshot,
             RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
             RemoteRegistryRefreshSnapshot, RemoteRegistrySourceOperatorSnapshot,
             RemoteRegistryStagedProposalSnapshot, SkillAuthoringDiagnosticsSnapshot,
@@ -132,6 +137,33 @@ use crate::{
 
 const MAX_SKILL_PACKAGE_VIEW_BYTES: u64 = 16_384;
 
+fn snapshot_mcp_registry_candidate(
+    candidate: &McpRegistryCandidate,
+) -> McpRegistryCandidateSnapshot {
+    let (state, reason_code, next_action) = match candidate.state() {
+        zen_agent_domain::McpRegistryCandidateState::Validated => {
+            ("discovered", "mcp.registry.discovered", "approve")
+        }
+        zen_agent_domain::McpRegistryCandidateState::Disabled => {
+            ("revoked", "mcp.registry.revoked", "rediscover")
+        }
+    };
+    McpRegistryCandidateSnapshot {
+        candidate_id: candidate.candidate_id().as_str().to_owned(),
+        registry_id: candidate.registry_id().to_owned(),
+        server_package_id: candidate.server_package_id().to_owned(),
+        version: candidate.version().to_owned(),
+        state: state.to_owned(),
+        manifest_digest: candidate.manifest_digest().to_owned(),
+        artifact_digest: candidate.artifact_digest().map(str::to_owned),
+        publisher_key_id: candidate.publisher_key_id().to_owned(),
+        registry_key_id: candidate.registry_key_id().to_owned(),
+        reason_code: reason_code.to_owned(),
+        next_action: next_action.to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+    }
+}
+
 fn summarize_registry_index_url(index_url: &str) -> String {
     if let Some(rest) = index_url.strip_prefix("https://") {
         return format!(
@@ -163,6 +195,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub workspace_root: PathBuf,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
+    pub mcp_registry_store: Option<Arc<dyn McpRegistryStorePort>>,
     pub mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
     pub mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     pub mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
@@ -192,6 +225,7 @@ impl ExtensionService {
         let optional_count = [
             self.deps.mcp_client.is_some(),
             self.deps.mcp_operator_store.is_some(),
+            self.deps.mcp_registry_store.is_some(),
             !self.deps.mcp_operator_config_catalog.configs.is_empty()
                 || !self.deps.mcp_operator_config_catalog.errors.is_empty(),
             self.deps.external_source_trust_policy.is_some(),
@@ -258,6 +292,48 @@ impl ExtensionService {
                 })
                 .collect(),
         })
+    }
+
+    pub(crate) async fn discover_mcp_registry(
+        &self,
+        request: McpRegistryDiscoverRequest,
+    ) -> Result<McpRegistryDiscoverSnapshot> {
+        let outcome = verify_signed_mcp_registry_index(
+            &request.allowlist,
+            &request.index_url,
+            &request.index_bytes,
+        );
+        if outcome.status() != McpRegistryVerificationStatus::Verified {
+            return Ok(McpRegistryDiscoverSnapshot {
+                candidates: Vec::new(),
+                reason_code: outcome.reason_code().to_owned(),
+            });
+        }
+
+        let store = self.mcp_registry_store()?;
+        let mut candidates = Vec::with_capacity(outcome.candidates().len());
+        for candidate in outcome.candidates() {
+            candidates.push(snapshot_mcp_registry_candidate(
+                &store.create_candidate(candidate.clone()).await?,
+            ));
+        }
+        Ok(McpRegistryDiscoverSnapshot {
+            candidates,
+            reason_code: "mcp.registry.discovered".to_owned(),
+        })
+    }
+
+    pub(crate) async fn inspect_mcp_registry_candidate(
+        &self,
+        candidate_id: String,
+    ) -> Result<McpRegistryCandidateSnapshot> {
+        let candidate_id = McpRegistryCandidateId::parse(candidate_id)?;
+        let candidate = self
+            .mcp_registry_store()?
+            .get_candidate(&candidate_id)
+            .await?
+            .ok_or_else(|| anyhow!("mcp registry candidate not found"))?;
+        Ok(snapshot_mcp_registry_candidate(&candidate))
     }
 
     pub(crate) async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {
@@ -686,6 +762,13 @@ impl ExtensionService {
             .mcp_operator_store
             .as_deref()
             .ok_or_else(|| anyhow!("MCP operator store is not configured"))
+    }
+
+    fn mcp_registry_store(&self) -> Result<&dyn McpRegistryStorePort> {
+        self.deps
+            .mcp_registry_store
+            .as_deref()
+            .ok_or_else(|| anyhow!("MCP registry store is not configured"))
     }
 
     async fn mcp_check_trust_block_reason(

@@ -27,10 +27,10 @@ use zen_agent_ports::{
     HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort,
     McpAuthorizationStorePort, McpClientPort, McpOAuthAuthorizationWorkflowPort,
     McpOAuthDeviceAuthorizationStorePort, McpOAuthTokenStorePort, McpOperatorStorePort,
-    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
-    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    McpRegistryStorePort, MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort,
+    PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
+    RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
     SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
     TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
     ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
@@ -138,6 +138,7 @@ pub(crate) struct RuntimeOptions {
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
+    pub mcp_registry_store: Option<Arc<dyn McpRegistryStorePort>>,
     pub mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
     pub mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     pub mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
@@ -433,6 +434,7 @@ impl RuntimeServices {
             workspace_root: workspace_root.clone(),
             mcp_client: options.mcp_client.clone(),
             mcp_operator_store: options.mcp_operator_store.clone(),
+            mcp_registry_store: options.mcp_registry_store.clone(),
             mcp_operator_config_catalog: options.mcp_operator_config_catalog.clone(),
             mcp_authorization_store: options.mcp_authorization_store.clone(),
             mcp_oauth_device_authorization_store: options
@@ -2127,6 +2129,26 @@ impl RuntimeArchitecture {
 
     pub(crate) async fn list_extensions(&self) -> anyhow::Result<ExtensionsCatalogSnapshot> {
         self.services.extensions.list_extensions().await
+    }
+
+    pub(crate) async fn discover_mcp_registry(
+        &self,
+        request: crate::McpRegistryDiscoverRequest,
+    ) -> anyhow::Result<crate::McpRegistryDiscoverSnapshot> {
+        self.services
+            .extensions
+            .discover_mcp_registry(request)
+            .await
+    }
+
+    pub(crate) async fn inspect_mcp_registry_candidate(
+        &self,
+        candidate_id: String,
+    ) -> anyhow::Result<crate::McpRegistryCandidateSnapshot> {
+        self.services
+            .extensions
+            .inspect_mcp_registry_candidate(candidate_id)
+            .await
     }
 
     pub(crate) async fn load_skill_index_entries(

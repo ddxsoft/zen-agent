@@ -32,6 +32,35 @@ pub struct ExtensionsCatalogSnapshot {
     pub skills: Vec<SkillSnapshot>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpRegistryDiscoverRequest {
+    pub allowlist: zen_agent_adapters::McpRegistryIndexAllowlist,
+    pub index_url: String,
+    pub index_bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpRegistryCandidateSnapshot {
+    pub candidate_id: String,
+    pub registry_id: String,
+    pub server_package_id: String,
+    pub version: String,
+    pub state: String,
+    pub manifest_digest: String,
+    pub artifact_digest: Option<String>,
+    pub publisher_key_id: String,
+    pub registry_key_id: String,
+    pub reason_code: String,
+    pub next_action: String,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpRegistryDiscoverSnapshot {
+    pub candidates: Vec<McpRegistryCandidateSnapshot>,
+    pub reason_code: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RemoteRegistryRefreshSnapshot {
     pub evidence_id: String,
