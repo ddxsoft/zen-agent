@@ -123,6 +123,8 @@ pub struct ToolPolicyRequest {
     pub estimated_tool_units: u32,
     #[serde(default)]
     pub mcp_risk_class: Option<String>,
+    #[serde(default)]
+    pub mcp_grant_verified: bool,
 }
 
 impl ToolPolicyRequest {
@@ -140,6 +142,7 @@ impl ToolPolicyRequest {
             tool_name: tool_name.into(),
             estimated_tool_units,
             mcp_risk_class: None,
+            mcp_grant_verified: false,
         }
     }
 
@@ -149,6 +152,11 @@ impl ToolPolicyRequest {
 
     pub fn with_mcp_risk_class(mut self, risk_class: impl Into<String>) -> Self {
         self.mcp_risk_class = Some(risk_class.into());
+        self
+    }
+
+    pub fn with_mcp_grant_verified(mut self, verified: bool) -> Self {
+        self.mcp_grant_verified = verified;
         self
     }
 }

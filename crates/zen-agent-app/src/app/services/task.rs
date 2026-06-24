@@ -1693,11 +1693,18 @@ impl ApprovalCommands for TaskService {
             &input.policy_decision.sandbox_profile_name,
             &input.input_json,
         );
-        let remembered = self
-            .deps
-            .approvals
-            .find_remembered_approval_decision(&self.deps.local_approval_profile_id, &pattern_key)
-            .await?;
+        let is_mcp_mutation = input.mcp_approval_binding_digest.is_some();
+        let remembered = if is_mcp_mutation {
+            Vec::new()
+        } else {
+            self.deps
+                .approvals
+                .find_remembered_approval_decision(
+                    &self.deps.local_approval_profile_id,
+                    &pattern_key,
+                )
+                .await?
+        };
         let mut next_sequence_no = input.sequence_start;
         if remembered.len() == 1 && remembered[0].decision == "APPROVED" {
             self.deps
@@ -1740,6 +1747,29 @@ impl ApprovalCommands for TaskService {
         }
 
         let now = OffsetDateTime::now_utc();
+        let mut requested_action = serde_json::json!({
+            "kind": "policy_tool_approval",
+            "tool_name": input.tool_name,
+            "input_json": input.input_json,
+            "estimated_tool_units": input.policy_decision.estimated_tool_units,
+            "sandbox_profile_name": input.policy_decision.sandbox_profile_name,
+            "completion_mode": input.completion_mode,
+            "provider_tool_call_id": input.provider_tool_call_id,
+        });
+        if is_mcp_mutation {
+            requested_action["mcp_mutation"] = serde_json::Value::Bool(true);
+            requested_action["mcp_approval_binding_digest"] = serde_json::Value::String(
+                input.mcp_approval_binding_digest.clone().expect("binding"),
+            );
+            requested_action["mcp_preview_summary_json"] = serde_json::Value::String(
+                input.mcp_preview_summary_json.clone().unwrap_or_default(),
+            );
+            requested_action["mcp_input_digest"] =
+                serde_json::Value::String(input.mcp_input_digest.clone().unwrap_or_default());
+            requested_action["mcp_approval_expires_at"] = serde_json::Value::String(
+                input.mcp_approval_expires_at.clone().unwrap_or_default(),
+            );
+        }
         let approval = self
             .deps
             .approvals
@@ -1747,16 +1777,7 @@ impl ApprovalCommands for TaskService {
                 approval_request_id: ApprovalRequestId(Uuid::new_v4()),
                 task_id: input.task.task_id.clone(),
                 session_id: input.session.session_id.clone(),
-                requested_action: serde_json::json!({
-                    "kind": "policy_tool_approval",
-                    "tool_name": input.tool_name,
-                    "input_json": input.input_json,
-                    "estimated_tool_units": input.policy_decision.estimated_tool_units,
-                    "sandbox_profile_name": input.policy_decision.sandbox_profile_name,
-                    "completion_mode": input.completion_mode,
-                    "provider_tool_call_id": input.provider_tool_call_id,
-                })
-                .to_string(),
+                requested_action: requested_action.to_string(),
                 reason: input.policy_decision.reason.clone(),
                 safety_context: Some(build_policy_approval_safety_context(
                     &self.deps.local_approval_profile_id,
@@ -1765,7 +1786,11 @@ impl ApprovalCommands for TaskService {
                     &input.input_json,
                     &input.policy_decision,
                 )),
-                approval_pattern_key: Some(pattern_key),
+                approval_pattern_key: if is_mcp_mutation {
+                    None
+                } else {
+                    Some(pattern_key)
+                },
                 operator_explanation: Some(build_operator_explanation(
                     &input.tool_name,
                     &input.policy_decision.sandbox_profile_name,

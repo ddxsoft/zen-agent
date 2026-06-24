@@ -388,6 +388,10 @@ pub(crate) struct PolicyToolApprovalRequest {
     pub policy_decision: PolicyDecision,
     pub sequence_start: i64,
     pub completion_mode: String,
+    pub mcp_approval_binding_digest: Option<String>,
+    pub mcp_preview_summary_json: Option<String>,
+    pub mcp_input_digest: Option<String>,
+    pub mcp_approval_expires_at: Option<String>,
 }
 
 #[derive(Debug, Clone)]

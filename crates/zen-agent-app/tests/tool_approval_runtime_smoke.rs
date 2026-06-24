@@ -1,11 +1,12 @@
 use anyhow::Result;
+use std::sync::Arc;
 use time::{Duration, OffsetDateTime};
-use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_adapters::{FakeMcpToolOutput, McpStdioClient, SqliteRuntimeStateStore};
 use zen_agent_app::{
     ActivateScheduleIntentRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
     ExecuteScheduledAutomationRunsRequest, GrantDelegationScopeRequest,
 };
-use zen_agent_ports::StewardshipStorePort;
+use zen_agent_ports::{McpClientPort, McpToolDescriptor, StewardshipStorePort};
 
 #[tokio::test]
 async fn tool_prompt_persists_policy_gated_approval_before_tool_activity() -> Result<()> {
@@ -1038,6 +1039,69 @@ async fn active_skill_version_does_not_create_remembered_approval_or_bypass_poli
     Ok(())
 }
 
+#[tokio::test]
+async fn mcp_mutation_request_creates_single_use_approval_without_remembered_decision() -> Result<()>
+{
+    let workspace = unique_workspace("mcp-mutation-approval")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_mcp_operator_with_config(
+            mutation_mcp_client("patcher"),
+            mutation_mcp_operator_catalog("patcher", "stdio"),
+            vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000741",
+                "mcp.patcher",
+            )?],
+        )
+        .await?;
+    service
+        .diagnostics()
+        .check_mcp_server_for_operator("patcher")
+        .await?;
+
+    let started = service.session().start_session().await?;
+    let waiting = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:mcp.patcher.apply_patch {\"path\":\"src/lib.rs\",\"patch\":\"@@ -1 +1 @@\",\"token\":\"ACCESS_TOKEN_M3_SENTINEL\"}".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(waiting.approval_request_state.as_deref(), Some("PENDING"));
+
+    let approval = service
+        .task()
+        .get_approval_request(waiting.approval_request_id.expect("approval id"))
+        .await?
+        .expect("approval");
+    let action: serde_json::Value = serde_json::from_str(&approval.requested_action)?;
+
+    assert_eq!(approval.approval_pattern_key, None);
+    assert_eq!(action["kind"], "policy_tool_approval");
+    assert_eq!(action["tool_name"], "mcp.patcher.apply_patch");
+    assert_eq!(action["mcp_mutation"], true);
+    assert!(action["mcp_approval_binding_digest"]
+        .as_str()
+        .expect("binding digest")
+        .starts_with("sha256:"));
+    assert!(action["mcp_approval_expires_at"].as_str().is_some());
+    assert!(action["mcp_input_digest"]
+        .as_str()
+        .expect("input digest")
+        .starts_with("sha256:"));
+    assert!(action["mcp_preview_summary_json"]
+        .as_str()
+        .expect("preview")
+        .contains("src/lib.rs"));
+    assert!(!approval
+        .requested_action
+        .contains("ACCESS_TOKEN_M3_SENTINEL"));
+    assert!(service.task().list_remembered_approvals().await?.is_empty());
+    Ok(())
+}
+
 async fn seed_and_activate_lifecycle_skill_for_test(
     app: &zen_agent_app::ZenAgentApp,
     session_id: &str,
@@ -1089,6 +1153,70 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
     Ok(root)
+}
+
+fn mutation_mcp_client(server_id: &str) -> Arc<dyn McpClientPort> {
+    Arc::new(McpStdioClient::fake_for_test_with_runtime(
+        server_id,
+        vec![McpToolDescriptor {
+            name: "apply_patch".to_owned(),
+            description: "Apply a workspace patch".to_owned(),
+            input_schema_json: serde_json::json!({
+                "type": "object",
+                "required": ["path", "patch"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "patch": { "type": "string" }
+                }
+            })
+            .to_string(),
+            read_only: false,
+        }],
+        Vec::new(),
+        Vec::new(),
+        vec![FakeMcpToolOutput {
+            raw_tool_name: "apply_patch".to_owned(),
+            output_json: serde_json::json!({"status":"ok"}).to_string(),
+        }],
+    ))
+}
+
+fn mutation_mcp_operator_catalog(
+    server_id: &str,
+    transport: &str,
+) -> zen_agent_app::McpOperatorConfigCatalogInput {
+    zen_agent_app::McpOperatorConfigCatalogInput {
+        configs: vec![zen_agent_app::McpOperatorConfigInput {
+            server_id: server_id.to_owned(),
+            display_name: "Patcher".to_owned(),
+            enabled: true,
+            transport: transport.to_owned(),
+            command: Some("fake-patcher".to_owned()),
+            runtime_kind: None,
+            script_entrypoint: None,
+            runtime_resolution: None,
+            endpoint_url: None,
+            args: vec!["--stdio".to_owned()],
+            working_dir: None,
+            env_keys: Vec::new(),
+            credential_ref: None,
+            header_ref_names: Vec::new(),
+            credential_env_keys: Vec::new(),
+            timeout_secs: 10,
+            connect_timeout_secs: 10,
+            request_timeout_secs: 10,
+            max_response_bytes: 65536,
+            allow_localhost: false,
+            startup_policy: "manual".to_owned(),
+            allowed_tool_name_prefixes: Vec::new(),
+            allowed_tool_names: vec!["apply_patch".to_owned()],
+            allowed_resource_uri_prefixes: Vec::new(),
+            read_only: false,
+            trust_state: Some("trusted".to_owned()),
+            oauth_registration: None,
+        }],
+        errors: Vec::new(),
+    }
 }
 
 #[tokio::test]

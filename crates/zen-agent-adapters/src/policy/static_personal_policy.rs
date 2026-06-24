@@ -56,6 +56,17 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                     "NO_EXTERNAL_ACCESS",
                 )
             }
+            tool_name
+                if tool_name.starts_with("mcp.")
+                    && request.mcp_risk_class.as_deref() == Some("write_workspace")
+                    && request.mcp_grant_verified =>
+            {
+                PolicyDecision::require_approval_with_sandbox(
+                    &request.tool_name,
+                    "mcp.tool.mutation_grant_verified",
+                    "WORKSPACE_WRITE",
+                )
+            }
             tool_name if tool_name.starts_with("mcp.") => {
                 PolicyDecision::deny(&request.tool_name, "mcp.tool.grant_missing")
             }

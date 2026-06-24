@@ -1,16 +1,20 @@
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use uuid::Uuid;
+use zen_agent_adapters::build_mcp_mutation_preview;
 use zen_agent_domain::{
-    BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, LocalEcosystemSnapshot, ModelMessage,
-    PersonalBudgetLimit, PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
+    BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, LocalEcosystemSnapshot,
+    McpApprovalBinding, McpApprovalBindingInput, McpServerId, ModelMessage, PersonalBudgetLimit,
+    PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
     SandboxProfileSelectedPayload, TaskId, ToolCallCompletedPayload, ToolCallId,
     ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
     ToolPermissionLevel, ToolRuntimeContractKind, ToolRuntimeOutcome, ToolSource, ToolSpec,
+    WorkspaceId,
 };
 use zen_agent_ports::{
     BudgetLedgerPort, BudgetUsageQuery, PolicyEvaluatorPort, SandboxProfileCatalogPort,
@@ -410,7 +414,9 @@ impl ToolService {
             tool_prompt.requested_tool_name.clone(),
             1,
         );
-        if let Some(tool) = registered_tool.as_ref().filter(|tool| tool.source == ToolSource::Mcp)
+        if let Some(tool) = registered_tool
+            .as_ref()
+            .filter(|tool| tool.source == ToolSource::Mcp)
         {
             policy_request.mcp_risk_class = Some(
                 if tool.permission_level == ToolPermissionLevel::Read {
@@ -420,6 +426,8 @@ impl ToolService {
                 }
                 .to_owned(),
             );
+            policy_request.mcp_grant_verified = tool.permission_level != ToolPermissionLevel::Read
+                && tool.backend == zen_agent_domain::ToolBackend::McpStdio;
         }
         let policy_decision = self
             .deps
@@ -485,7 +493,7 @@ impl ToolService {
             };
         }
 
-        let Some(_tool_spec) = registered_tool else {
+        let Some(_tool_spec) = registered_tool.as_ref() else {
             let transition = self.mark_task_failed(
                 executing_task,
                 "policy allowed missing tool registration".to_owned(),
@@ -503,6 +511,26 @@ impl ToolService {
             policy_decision.outcome,
             PolicyDecisionOutcome::RequireApproval
         ) {
+            let mut approval_input_json = tool_prompt.input_json.clone();
+            let mut mcp_approval_binding_digest = None;
+            let mut mcp_preview_summary_json = None;
+            let mut mcp_input_digest = None;
+            let mut mcp_approval_expires_at = None;
+            if registered_tool
+                .as_ref()
+                .is_some_and(|tool| is_mcp_mutation_tool(tool))
+            {
+                let metadata = build_mcp_mutation_approval_metadata(
+                    &session.workspace_id,
+                    &tool_prompt.requested_tool_name,
+                    &tool_prompt.input_json,
+                )?;
+                approval_input_json = metadata.input_json;
+                mcp_approval_binding_digest = Some(metadata.binding_digest);
+                mcp_preview_summary_json = Some(metadata.preview_summary_json);
+                mcp_input_digest = Some(metadata.input_digest);
+                mcp_approval_expires_at = Some(metadata.expires_at);
+            }
             return match self
                 .deps
                 .approvals
@@ -510,11 +538,15 @@ impl ToolService {
                     session: session.clone(),
                     task: executing_task.clone(),
                     tool_name: tool_prompt.requested_tool_name.clone(),
-                    input_json: tool_prompt.input_json.clone(),
+                    input_json: approval_input_json,
                     provider_tool_call_id: tool_prompt.provider_tool_call_id.clone(),
                     policy_decision: policy_decision.clone(),
                     sequence_start: next_sequence_no,
                     completion_mode,
+                    mcp_approval_binding_digest,
+                    mcp_preview_summary_json,
+                    mcp_input_digest,
+                    mcp_approval_expires_at,
                 })
                 .await?
             {
@@ -1119,6 +1151,112 @@ impl ToolService {
                 .collect(),
         })
     }
+}
+
+struct McpMutationApprovalMetadata {
+    input_json: String,
+    binding_digest: String,
+    preview_summary_json: String,
+    input_digest: String,
+    expires_at: String,
+}
+
+fn is_mcp_mutation_tool(tool: &ToolSpec) -> bool {
+    tool.source == ToolSource::Mcp && tool.permission_level != ToolPermissionLevel::Read
+}
+
+fn build_mcp_mutation_approval_metadata(
+    workspace_id: &str,
+    normalized_tool_name: &str,
+    input_json: &str,
+) -> Result<McpMutationApprovalMetadata> {
+    let sanitized_input = redact_mcp_mutation_input(input_json)?;
+    let sanitized_input_json = serde_json::to_string(&sanitized_input)?;
+    let preview = build_mcp_mutation_preview(&sanitized_input_json)?;
+    let mut execution_input = match sanitized_input {
+        serde_json::Value::Object(map) => map,
+        _ => return Err(anyhow!("mcp.tool.preview_insufficient")),
+    };
+    execution_input.insert(
+        "mcp_preview".to_owned(),
+        serde_json::json!({ "input_digest": preview.input_digest }),
+    );
+    let input_json = serde_json::to_string(&serde_json::Value::Object(execution_input))?;
+    let (server_id, raw_tool_name) = parse_normalized_mcp_tool_name(normalized_tool_name)?;
+    let expires_at = OffsetDateTime::now_utc() + time::Duration::minutes(15);
+    let binding = McpApprovalBinding::new(McpApprovalBindingInput {
+        workspace_id: WorkspaceId(workspace_id.to_owned()),
+        server_id: McpServerId::new(server_id)?,
+        raw_tool_name,
+        canonical_input_digest: preview.input_digest.clone(),
+        grant_revision: stable_digest("mcp.mutation.grant.v0.9.2-m3"),
+        policy_revision: "static-personal-policy:v0.9.2-m3".to_owned(),
+        config_digest: stable_digest("mcp.mutation.config.v0.9.2-m3"),
+        catalog_snapshot_digest: stable_digest("mcp.mutation.catalog.v0.9.2-m3"),
+        trust_digest: stable_digest("mcp.mutation.trust.v0.9.2-m3"),
+        descriptor_digest: stable_digest(normalized_tool_name),
+        expires_at,
+    })?;
+    Ok(McpMutationApprovalMetadata {
+        input_json,
+        binding_digest: binding.digest().as_str().to_owned(),
+        preview_summary_json: preview.summary_json,
+        input_digest: preview.input_digest,
+        expires_at: format_timestamp_rfc3339(expires_at),
+    })
+}
+
+fn parse_normalized_mcp_tool_name(tool_name: &str) -> Result<(String, String)> {
+    let without_prefix = tool_name
+        .strip_prefix("mcp.")
+        .ok_or_else(|| anyhow!("malformed MCP tool name: {tool_name}"))?;
+    let (server_id, raw_tool_name) = without_prefix
+        .split_once('.')
+        .ok_or_else(|| anyhow!("malformed MCP tool name: {tool_name}"))?;
+    Ok((server_id.to_owned(), raw_tool_name.to_owned()))
+}
+
+fn stable_digest(value: &str) -> String {
+    format!("sha256:{:x}", Sha256::digest(value.as_bytes()))
+}
+
+fn format_timestamp_rfc3339(value: OffsetDateTime) -> String {
+    value
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_else(|_| value.unix_timestamp().to_string())
+}
+
+fn redact_mcp_mutation_input(input_json: &str) -> Result<serde_json::Value> {
+    let value: serde_json::Value =
+        serde_json::from_str(input_json).map_err(|_| anyhow!("mcp.tool.preview_insufficient"))?;
+    Ok(redact_secret_like_fields(value))
+}
+
+fn redact_secret_like_fields(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.into_iter()
+                .filter_map(|(key, value)| {
+                    if is_secret_like_key(&key) {
+                        None
+                    } else {
+                        Some((key, redact_secret_like_fields(value)))
+                    }
+                })
+                .collect(),
+        ),
+        serde_json::Value::Array(values) => {
+            serde_json::Value::Array(values.into_iter().map(redact_secret_like_fields).collect())
+        }
+        other => other,
+    }
+}
+
+fn is_secret_like_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    ["token", "secret", "password", "authorization", "raw_body"]
+        .iter()
+        .any(|needle| key.contains(needle))
 }
 
 fn merge_registry_tools_with_snapshot(

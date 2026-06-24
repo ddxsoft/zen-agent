@@ -33,9 +33,12 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
                 resolution_note,
                 created_at,
                 updated_at,
-                resolved_at
+                resolved_at,
+                mcp_mutation,
+                mcp_approval_binding_digest,
+                mcp_approval_expires_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
             "#,
         )
         .bind(approval.approval_request_id.0.to_string())
@@ -57,6 +60,15 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         .bind(format_timestamp(approval.created_at)?)
         .bind(format_timestamp(approval.updated_at)?)
         .bind(approval.resolved_at.map(format_timestamp).transpose()?)
+        .bind(mcp_mutation_flag(&approval.requested_action))
+        .bind(mcp_action_string(
+            &approval.requested_action,
+            "mcp_approval_binding_digest",
+        ))
+        .bind(mcp_action_string(
+            &approval.requested_action,
+            "mcp_approval_expires_at",
+        ))
         .execute(&self.pool)
         .await?;
 
@@ -300,6 +312,31 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
             McpApprovalConsumeOutcome::NotEligible
         })
     }
+}
+
+fn mcp_mutation_flag(requested_action: &str) -> Option<i64> {
+    Some(
+        serde_json::from_str::<serde_json::Value>(requested_action)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("mcp_mutation")
+                    .and_then(|item| item.as_bool())
+                    .map(|value| if value { 1 } else { 0 })
+            })
+            .unwrap_or(0),
+    )
+}
+
+fn mcp_action_string(requested_action: &str, key: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(requested_action)
+        .ok()
+        .and_then(|value| {
+            value
+                .get(key)
+                .and_then(|item| item.as_str())
+                .map(ToOwned::to_owned)
+        })
 }
 
 fn map_approval_request_row(row: sqlx::sqlite::SqliteRow) -> Result<ApprovalRequestRecord> {
