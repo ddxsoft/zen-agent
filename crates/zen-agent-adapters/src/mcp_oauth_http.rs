@@ -15,7 +15,9 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStart,
     McpOAuthDeviceAuthorizationStartRequest, McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest,
-    McpOAuthMetadataDiscoveryRequest, McpOAuthRefreshOutcome, McpOAuthRefreshRequest,
+    McpOAuthMetadataDiscoveryRequest, McpOAuthPkceAuthorizationUrlRequest,
+    McpOAuthPkceAuthorizationUrlStart, McpOAuthPkceTokenExchangeOutcome,
+    McpOAuthPkceTokenExchangeRequest, McpOAuthRefreshOutcome, McpOAuthRefreshRequest,
     McpOAuthRefreshToken, McpOAuthRevokeOutcome, McpOAuthRevokeRequest,
 };
 
@@ -234,6 +236,83 @@ impl McpOAuthHttpClient {
         }
     }
 
+    pub fn build_pkce_authorization_url(
+        &self,
+        metadata: &McpOAuthMetadata,
+        registration: &McpOAuthRegistration,
+        redirect_uri: &str,
+        state: &str,
+        nonce: &str,
+        code_challenge: &str,
+    ) -> Result<String> {
+        let mut url = Url::parse(metadata.authorization_endpoint())
+            .map_err(|_| anyhow!("mcp.authorization.metadata_invalid"))?;
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("response_type", "code");
+            query.append_pair("client_id", registration.client_id());
+            query.append_pair("redirect_uri", redirect_uri);
+            query.append_pair("scope", &registration.scopes().join(" "));
+            query.append_pair("state", state);
+            query.append_pair("nonce", nonce);
+            query.append_pair("code_challenge", code_challenge);
+            query.append_pair("code_challenge_method", "S256");
+            if let Some(audience) = registration.audience() {
+                query.append_pair("audience", audience);
+            }
+            if let Some(resource) = registration.resource() {
+                query.append_pair("resource", resource);
+            }
+        }
+        Ok(url.to_string())
+    }
+
+    pub async fn exchange_pkce_token(
+        &self,
+        metadata: &McpOAuthMetadata,
+        binding: &zen_agent_domain::McpOAuthTokenBinding,
+        authorization_code: &str,
+        redirect_uri: &str,
+        code_verifier: &str,
+    ) -> Result<McpOAuthPkceTokenExchangeOutcome> {
+        let form = vec![
+            ("grant_type", "authorization_code".to_owned()),
+            ("code", authorization_code.to_owned()),
+            ("redirect_uri", redirect_uri.to_owned()),
+            ("client_id", binding.client_id.to_owned()),
+            ("code_verifier", code_verifier.to_owned()),
+        ];
+        let Ok(url) = self.effective_url(metadata.token_endpoint()) else {
+            return Ok(pkce_code_exchange_failed());
+        };
+        let Ok(response) = self.client.post(url).form(&form).send().await else {
+            return Ok(pkce_code_exchange_failed());
+        };
+        let status = response.status();
+        let Ok(bytes) = self
+            .response_bytes(response, "mcp.authorization.code_exchange_failed")
+            .await
+        else {
+            return Ok(pkce_code_exchange_failed());
+        };
+        if !status.is_success() {
+            return Ok(pkce_code_exchange_failed());
+        }
+        let Ok(token) = serde_json::from_slice::<TokenSuccessResponse>(&bytes) else {
+            return Ok(pkce_code_exchange_failed());
+        };
+        let Ok(token_material) = McpOAuthTokenMaterial::new(
+            token.access_token,
+            token.refresh_token,
+            token
+                .expires_in
+                .map(|seconds| OffsetDateTime::now_utc() + time::Duration::seconds(seconds)),
+        ) else {
+            return Ok(pkce_code_exchange_failed());
+        };
+        Ok(McpOAuthPkceTokenExchangeOutcome::Authorized { token_material })
+    }
+
     pub async fn refresh_token(
         &self,
         metadata: &McpOAuthMetadata,
@@ -436,6 +515,38 @@ impl McpOAuthAuthorizationWorkflowPort for McpOAuthHttpClient {
         map_device_poll_outcome(context.job, outcome)
     }
 
+    async fn start_pkce_authorization(
+        &self,
+        request: McpOAuthPkceAuthorizationUrlRequest,
+    ) -> Result<McpOAuthPkceAuthorizationUrlStart> {
+        Ok(McpOAuthPkceAuthorizationUrlStart {
+            authorization_url: self.build_pkce_authorization_url(
+                &request.metadata,
+                &request.registration,
+                &request.redirect_uri,
+                &request.state,
+                &request.nonce,
+                &request.code_challenge,
+            )?,
+            expires_at: OffsetDateTime::now_utc() + time::Duration::minutes(10),
+            redaction_marker: "REDACTED".to_owned(),
+        })
+    }
+
+    async fn exchange_pkce_authorization_code(
+        &self,
+        request: McpOAuthPkceTokenExchangeRequest,
+    ) -> Result<McpOAuthPkceTokenExchangeOutcome> {
+        self.exchange_pkce_token(
+            &request.metadata,
+            &request.binding,
+            &request.authorization_code,
+            &request.redirect_uri,
+            &request.code_verifier,
+        )
+        .await
+    }
+
     async fn authorization_job_status(
         &self,
         job_id: &McpOAuthDeviceAuthorizationJobId,
@@ -557,6 +668,12 @@ fn refresh_failed() -> McpOAuthRefreshOutcome {
 fn revoke_remote_failed() -> McpOAuthRevokeOutcome {
     McpOAuthRevokeOutcome::RemoteFailed {
         reason_code: "mcp.authorization.revoke_remote_failed".to_owned(),
+    }
+}
+
+fn pkce_code_exchange_failed() -> McpOAuthPkceTokenExchangeOutcome {
+    McpOAuthPkceTokenExchangeOutcome::Failed {
+        reason_code: "mcp.authorization.code_exchange_failed".to_owned(),
     }
 }
 

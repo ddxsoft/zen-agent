@@ -10,8 +10,9 @@ use zen_agent_domain::{
     McpOAuthTokenBinding, McpServerId, WorkspaceId,
 };
 use zen_agent_ports::{
-    McpOAuthDevicePollOutcome, McpOAuthRefreshOutcome, McpOAuthRefreshToken,
-    McpOAuthRevokeOutcome,
+    McpOAuthDevicePollOutcome, McpOAuthPkceAuthorizationUrlRequest,
+    McpOAuthPkceTokenExchangeOutcome, McpOAuthPkceTokenExchangeRequest, McpOAuthRefreshOutcome,
+    McpOAuthRefreshToken, McpOAuthRevokeOutcome,
 };
 
 const METADATA_DIGEST: &str = "3333333333333333333333333333333333333333333333333333333333333333";
@@ -25,6 +26,11 @@ const ACCESS_TOKEN_M3_SENTINEL: &str = "ACCESS_TOKEN_M3_SENTINEL";
 const REFRESH_TOKEN_M3_SENTINEL: &str = "REFRESH_TOKEN_M3_SENTINEL";
 const CLIENT_SECRET_M3_SENTINEL: &str = "CLIENT_SECRET_M3_SENTINEL";
 const RAW_BODY_M3_SENTINEL: &str = "RAW_BODY_M3_SENTINEL";
+const PKCE_VERIFIER_SENTINEL: &str = "PKCE_VERIFIER_M3_SENTINEL";
+const PKCE_CODE_SENTINEL: &str = "PKCE_CODE_M3_SENTINEL";
+const PKCE_STATE_SENTINEL: &str = "PKCE_STATE_M3_SENTINEL";
+const PKCE_NONCE_SENTINEL: &str = "PKCE_NONCE_M3_SENTINEL";
+const PKCE_CHALLENGE_SENTINEL: &str = "PKCE_CHALLENGE_M3_SENTINEL";
 
 #[tokio::test]
 async fn oauth_http_refresh_posts_only_to_validated_token_endpoint() -> Result<()> {
@@ -304,6 +310,124 @@ async fn oauth_http_poll_maps_stable_outcomes_and_redacts_raw_bodies() -> Result
     Ok(())
 }
 
+#[tokio::test]
+async fn pkce_authorization_url_uses_s256_challenge_and_redacts_verifier() -> Result<()> {
+    let client = McpOAuthHttpClient::new(2, 2, 65_536)?;
+    let start = zen_agent_ports::McpOAuthAuthorizationWorkflowPort::start_pkce_authorization(
+        &client,
+        McpOAuthPkceAuthorizationUrlRequest {
+            metadata: metadata()?,
+            registration: pkce_registration()?,
+            redirect_uri: "http://127.0.0.1:49152/callback".to_owned(),
+            state: PKCE_STATE_SENTINEL.to_owned(),
+            nonce: PKCE_NONCE_SENTINEL.to_owned(),
+            code_challenge: PKCE_CHALLENGE_SENTINEL.to_owned(),
+        },
+    )
+    .await?;
+
+    let url = reqwest::Url::parse(&start.authorization_url)?;
+    let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!(url.as_str().split('?').next(), Some("https://issuer.example/authorize"));
+    assert_eq!(query.get("response_type"), Some(&"code".to_owned()));
+    assert_eq!(query.get("client_id"), Some(&"zen-agent-cli".to_owned()));
+    assert_eq!(
+        query.get("redirect_uri"),
+        Some(&"http://127.0.0.1:49152/callback".to_owned())
+    );
+    assert_eq!(query.get("scope"), Some(&"mcp.read".to_owned()));
+    assert_eq!(query.get("state"), Some(&PKCE_STATE_SENTINEL.to_owned()));
+    assert_eq!(query.get("nonce"), Some(&PKCE_NONCE_SENTINEL.to_owned()));
+    assert_eq!(
+        query.get("code_challenge"),
+        Some(&PKCE_CHALLENGE_SENTINEL.to_owned())
+    );
+    assert_eq!(query.get("code_challenge_method"), Some(&"S256".to_owned()));
+    assert_eq!(query.get("audience"), Some(&"https://mcp.example".to_owned()));
+    assert_eq!(start.redaction_marker, "REDACTED");
+    let rendered = format!("{start:?}");
+    assert!(!rendered.contains(PKCE_VERIFIER_SENTINEL));
+    assert!(!rendered.contains(PKCE_CODE_SENTINEL));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pkce_token_exchange_posts_authorization_code_and_verifier() -> Result<()> {
+    let fixture = OAuthFixture::spawn(FixtureMode::PkceTokenSuccess).await?;
+    let client = McpOAuthHttpClient::new_for_test_transport_override(
+        2,
+        2,
+        65_536,
+        Some(fixture.base_url()),
+    )?;
+
+    let outcome = zen_agent_ports::McpOAuthAuthorizationWorkflowPort::exchange_pkce_authorization_code(
+        &client,
+        McpOAuthPkceTokenExchangeRequest {
+            binding: binding()?,
+            metadata: metadata()?,
+            authorization_code: PKCE_CODE_SENTINEL.to_owned(),
+            redirect_uri: "http://127.0.0.1:49152/callback".to_owned(),
+            code_verifier: PKCE_VERIFIER_SENTINEL.to_owned(),
+        },
+    )
+    .await?;
+
+    let McpOAuthPkceTokenExchangeOutcome::Authorized { token_material } = outcome else {
+        panic!("expected pkce token material");
+    };
+    assert_eq!(token_material.access_token(), ACCESS_TOKEN_SENTINEL);
+    let requests = fixture.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].0.starts_with("POST /token"));
+    assert!(requests[0].1.contains("grant_type=authorization_code"));
+    assert!(requests[0].1.contains(PKCE_CODE_SENTINEL));
+    assert!(requests[0].1.contains(PKCE_VERIFIER_SENTINEL));
+    assert!(requests[0].1.contains("client_id=zen-agent-cli"));
+    assert!(requests[0].1.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A49152%2Fcallback"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pkce_token_exchange_maps_error_and_malformed_response_to_stable_reason() -> Result<()> {
+    for mode in [FixtureMode::PkceInvalidGrant, FixtureMode::MalformedJson] {
+        let fixture = OAuthFixture::spawn(mode).await?;
+        let client = McpOAuthHttpClient::new_for_test_transport_override(
+            2,
+            2,
+            65_536,
+            Some(fixture.base_url()),
+        )?;
+        let outcome = zen_agent_ports::McpOAuthAuthorizationWorkflowPort::exchange_pkce_authorization_code(
+            &client,
+            McpOAuthPkceTokenExchangeRequest {
+                binding: binding()?,
+                metadata: metadata()?,
+                authorization_code: PKCE_CODE_SENTINEL.to_owned(),
+                redirect_uri: "http://127.0.0.1:49152/callback".to_owned(),
+                code_verifier: PKCE_VERIFIER_SENTINEL.to_owned(),
+            },
+        )
+        .await?;
+        assert!(matches!(
+            outcome,
+            McpOAuthPkceTokenExchangeOutcome::Failed { ref reason_code }
+                if reason_code == "mcp.authorization.code_exchange_failed"
+        ));
+        let rendered = format!("{outcome:?}");
+        for sentinel in [
+            PKCE_CODE_SENTINEL,
+            PKCE_VERIFIER_SENTINEL,
+            RAW_BODY_SENTINEL,
+            ACCESS_TOKEN_SENTINEL,
+            REFRESH_TOKEN_SENTINEL,
+        ] {
+            assert!(!rendered.contains(sentinel));
+        }
+    }
+    Ok(())
+}
+
 fn registration() -> Result<McpOAuthRegistration> {
     McpOAuthRegistration::new(McpOAuthRegistrationInput {
         issuer: "https://issuer.example".to_owned(),
@@ -314,6 +438,20 @@ fn registration() -> Result<McpOAuthRegistration> {
         grant_policy: McpOAuthGrantPolicy::DeviceAuthorization,
         metadata_digest: METADATA_DIGEST.to_owned(),
     })
+}
+
+fn pkce_registration() -> Result<McpOAuthRegistration> {
+    let mut input = McpOAuthRegistrationInput {
+        issuer: "https://issuer.example".to_owned(),
+        client_id: "zen-agent-cli".to_owned(),
+        scopes: vec!["mcp.read".to_owned()],
+        audience: Some("https://mcp.example".to_owned()),
+        resource: None,
+        grant_policy: McpOAuthGrantPolicy::AuthorizationCodePkce,
+        metadata_digest: METADATA_DIGEST.to_owned(),
+    };
+    input.scopes.sort();
+    McpOAuthRegistration::new(input)
 }
 
 fn metadata() -> Result<zen_agent_domain::McpOAuthMetadata> {
@@ -358,6 +496,8 @@ enum FixtureMode {
     RevokeTransportFailure,
     AccessDenied,
     ExpiredToken,
+    PkceTokenSuccess,
+    PkceInvalidGrant,
 }
 
 struct OAuthFixture {
@@ -483,6 +623,26 @@ fn fixture_response(mode: FixtureMode, request: &str, body: &str) -> String {
                 .to_string(),
             ),
             FixtureMode::RefreshInvalid => oauth_error("invalid_grant"),
+            FixtureMode::PkceTokenSuccess => {
+                if !body.contains("grant_type=authorization_code")
+                    || !body.contains(PKCE_CODE_SENTINEL)
+                    || !body.contains(PKCE_VERIFIER_SENTINEL)
+                {
+                    return oauth_error("invalid_request");
+                }
+                http_response(
+                    200,
+                    "OK",
+                    serde_json::json!({
+                        "access_token": ACCESS_TOKEN_SENTINEL,
+                        "refresh_token": REFRESH_TOKEN_SENTINEL,
+                        "expires_in": 3600,
+                        "token_type": "Bearer"
+                    })
+                    .to_string(),
+                )
+            }
+            FixtureMode::PkceInvalidGrant => oauth_error("invalid_grant"),
             _ => http_response(500, "Internal Server Error", "unexpected mode".to_owned()),
         };
     }

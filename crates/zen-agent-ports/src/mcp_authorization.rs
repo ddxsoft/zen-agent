@@ -106,6 +106,70 @@ pub struct McpOAuthDevicePollRequest {
     pub job_id: McpOAuthDeviceAuthorizationJobId,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthPkceAuthorizationUrlRequest {
+    pub metadata: McpOAuthMetadata,
+    pub registration: McpOAuthRegistration,
+    pub redirect_uri: String,
+    pub state: String,
+    pub nonce: String,
+    pub code_challenge: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthPkceAuthorizationUrlStart {
+    pub authorization_url: String,
+    pub expires_at: OffsetDateTime,
+    pub redaction_marker: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct McpOAuthPkceTokenExchangeRequest {
+    pub binding: McpOAuthTokenBinding,
+    pub metadata: McpOAuthMetadata,
+    pub authorization_code: String,
+    pub redirect_uri: String,
+    pub code_verifier: String,
+}
+
+impl std::fmt::Debug for McpOAuthPkceTokenExchangeRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("McpOAuthPkceTokenExchangeRequest")
+            .field("binding", &self.binding)
+            .field("metadata", &self.metadata)
+            .field("authorization_code", &"REDACTED")
+            .field("redirect_uri", &self.redirect_uri)
+            .field("code_verifier", &"REDACTED")
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum McpOAuthPkceTokenExchangeOutcome {
+    Authorized {
+        token_material: McpOAuthTokenMaterial,
+    },
+    Failed {
+        reason_code: String,
+    },
+}
+
+impl std::fmt::Debug for McpOAuthPkceTokenExchangeOutcome {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Authorized { .. } => formatter
+                .debug_struct("Authorized")
+                .field("token_material", &"REDACTED")
+                .finish(),
+            Self::Failed { reason_code } => formatter
+                .debug_struct("Failed")
+                .field("reason_code", reason_code)
+                .finish(),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct McpOAuthRefreshRequest {
     pub binding: McpOAuthTokenBinding,
@@ -257,6 +321,22 @@ pub trait McpOAuthAuthorizationWorkflowPort: Send + Sync {
         &self,
         request: McpOAuthDevicePollRequest,
     ) -> Result<McpOAuthDevicePollOutcome>;
+
+    async fn start_pkce_authorization(
+        &self,
+        _request: McpOAuthPkceAuthorizationUrlRequest,
+    ) -> Result<McpOAuthPkceAuthorizationUrlStart> {
+        anyhow::bail!("mcp.authorization.workflow_unconfigured")
+    }
+
+    async fn exchange_pkce_authorization_code(
+        &self,
+        _request: McpOAuthPkceTokenExchangeRequest,
+    ) -> Result<McpOAuthPkceTokenExchangeOutcome> {
+        Ok(McpOAuthPkceTokenExchangeOutcome::Failed {
+            reason_code: "mcp.authorization.code_exchange_failed".to_owned(),
+        })
+    }
 
     async fn authorization_job_status(
         &self,
