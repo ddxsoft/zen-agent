@@ -27,6 +27,17 @@ impl McpRegistryStorePort for FakeMcpRegistryStore {
         Ok(None)
     }
 
+    async fn update_candidate(&self, candidate: McpRegistryCandidate) -> Result<McpRegistryCandidate> {
+        Ok(candidate)
+    }
+
+    async fn mark_superseded_candidates_stale(
+        &self,
+        _candidate: &McpRegistryCandidate,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     async fn save_draft(&self, draft: McpRegistryDraft) -> Result<McpRegistryDraft> {
         Ok(draft)
     }
