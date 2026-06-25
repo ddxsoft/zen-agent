@@ -535,7 +535,10 @@ async fn tavily_and_brave_pilot_flow_projects_checked_tools_and_invalidates_on_t
             "tool:mcp.brave_search.brave_web_search {\"query\":\"zen agent\"}".to_owned(),
         )
         .await?;
-    let calls = service.task().list_task_tool_calls(reply.task_id).await?;
+    let calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
     let output: serde_json::Value = serde_json::from_str(
         calls[0]
@@ -688,6 +691,142 @@ async fn mcp_sse_check_refreshes_catalog_only_after_trust_and_auth() -> Result<(
     assert!(!serialized.contains("ACCESS_TOKEN_M2_SENTINEL"));
     assert!(!serialized.contains("RAW_SSE_EVENT_M2_SENTINEL"));
     assert!(!serialized.contains("Bearer"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_sse_read_only_invoke_uses_existing_policy_and_redacted_audit_path() -> Result<()> {
+    let mcp_client = CountingMcpClient::ready("docs_sse");
+    let service = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-sse-readonly-invoke")?)
+        .build_sse_mcp_operator(
+            mcp_client.clone(),
+            Some(sse_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000743",
+                "mcp.docs_sse",
+            )?),
+        )
+        .await?;
+
+    service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_sse")
+        .await?;
+
+    let session = service.session().start_session().await?;
+    let reply = service
+        .session()
+        .submit_prompt(
+            session.session_id,
+            "tool:mcp.docs_sse.search_docs_0 {\"query\":\"sse docs\"}".to_owned(),
+        )
+        .await?;
+    let calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(mcp_client.initialize_count(), 1);
+    assert_eq!(mcp_client.invoke_count(), 1);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].tool_name, "mcp.docs_sse.search_docs_0");
+
+    let public_output = format!("{reply:?}{calls:?}");
+    for secret in [
+        "ACCESS_TOKEN_M2_SENTINEL",
+        "RAW_SSE_EVENT_M2_SENTINEL",
+        "Bearer",
+    ] {
+        assert!(
+            !public_output.contains(secret),
+            "public output leaked {secret}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_sse_catalog_becomes_stale_after_config_or_authorization_drift() -> Result<()> {
+    let database_url = {
+        let path = std::env::temp_dir().join(format!(
+            "zen-agent-mcp-sse-stale-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+    };
+    let workspace_root = unique_workspace("mcp-sse-stale-workspace")?;
+    let original_client = CountingMcpClient::ready("docs_sse");
+    let (original, _) = RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url.clone())
+        .with_workspace_root(workspace_root.clone())
+        .build_mcp_operator_with_config_and_store(
+            original_client,
+            McpOperatorConfigCatalogInput {
+                configs: vec![sse_operator_config(
+                    "docs_sse",
+                    vec!["search_docs_0".to_owned()],
+                )],
+                errors: vec![],
+            },
+            vec![sse_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000744",
+                "mcp.docs_sse",
+            )?],
+        )
+        .await?;
+
+    original
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_sse")
+        .await?;
+    assert!(original
+        .extensions()
+        .current_mcp_catalog_snapshot_for_operator("docs_sse".to_owned())
+        .await?
+        .is_some());
+
+    let drifted_client = CountingMcpClient::ready("docs_sse");
+    let (drifted, _) = RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url)
+        .with_workspace_root(workspace_root)
+        .build_mcp_operator_with_config_and_store(
+            drifted_client.clone(),
+            McpOperatorConfigCatalogInput {
+                configs: vec![sse_operator_config(
+                    "docs_sse",
+                    vec!["search_docs_1".to_owned()],
+                )],
+                errors: vec![],
+            },
+            vec![sse_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000744",
+                "mcp.docs_sse",
+            )?],
+        )
+        .await?;
+
+    assert!(drifted
+        .extensions()
+        .current_mcp_catalog_snapshot_for_operator("docs_sse".to_owned())
+        .await?
+        .is_none());
+    assert!(!drifted
+        .list_visible_tools_for_model()
+        .await?
+        .iter()
+        .any(|tool| tool.name == "mcp.docs_sse.search_docs_0"));
+
+    let session = drifted.session().start_session().await?;
+    let _invoke = drifted
+        .session()
+        .submit_prompt(
+            session.session_id,
+            "tool:mcp.docs_sse.search_docs_0 {\"query\":\"stale\"}".to_owned(),
+        )
+        .await
+        .expect_err("stale SSE catalog must block invoke before transport");
+    assert_eq!(drifted_client.invoke_count(), 0);
     Ok(())
 }
 
@@ -2375,6 +2514,38 @@ fn oauth_http_operator_config(server_id: &str, client_id: &str) -> McpOperatorCo
             resource: None,
             grant_policy: "device_authorization".to_owned(),
         }),
+    }
+}
+
+fn sse_operator_config(server_id: &str, allowed_tool_names: Vec<String>) -> McpOperatorConfigInput {
+    McpOperatorConfigInput {
+        server_id: server_id.to_owned(),
+        display_name: "Docs SSE".to_owned(),
+        enabled: true,
+        transport: "sse".to_owned(),
+        command: None,
+        runtime_kind: None,
+        script_entrypoint: None,
+        runtime_resolution: None,
+        endpoint_url: Some("https://mcp.example.test/events".to_owned()),
+        args: vec![],
+        working_dir: None,
+        env_keys: vec![],
+        credential_ref: Some("credential.mcp.docs".to_owned()),
+        header_ref_names: vec!["Authorization".to_owned()],
+        credential_env_keys: vec!["ZEN_AGENT_MCP_DOCS_TOKEN".to_owned()],
+        timeout_secs: 8,
+        connect_timeout_secs: 3,
+        request_timeout_secs: 8,
+        max_response_bytes: 65536,
+        allow_localhost: false,
+        startup_policy: "manual".to_owned(),
+        allowed_tool_name_prefixes: vec!["search_".to_owned()],
+        allowed_tool_names,
+        allowed_resource_uri_prefixes: vec!["https://mcp.example.test/resources/".to_owned()],
+        read_only: true,
+        trust_state: None,
+        oauth_registration: None,
     }
 }
 
