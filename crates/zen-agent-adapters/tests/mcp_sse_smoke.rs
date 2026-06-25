@@ -1,23 +1,25 @@
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
 use anyhow::{anyhow, Result};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
 use zen_agent_adapters::{McpSseClient, McpSseServerConfig};
-use zen_agent_ports::{McpClientPort, McpInitializeRequest, McpListToolsRequest};
+use zen_agent_ports::{
+    McpClientPort, McpInitializeRequest, McpInvokeToolRequest, McpListToolsRequest,
+};
+
+const RAW_SSE_SENTINEL: &str = "RAW_SSE_EVENT_M2_SENTINEL";
+const TOKEN_SENTINEL: &str = "ACCESS_TOKEN_M2_SENTINEL";
 
 #[tokio::test]
-async fn mcp_sse_client_initializes_from_event_stream_and_lists_catalog() -> Result<()> {
+async fn mcp_sse_client_negotiates_endpoint_and_correlates_list_tools() -> Result<()> {
     let fixture = SseMcpFixture::spawn(FixtureMode::Success).await?;
-    let client = McpSseClient::new(vec![McpSseServerConfig {
-        server_id: "docs_sse".to_owned(),
-        endpoint_url: fixture.endpoint_url(),
-        credential_ref: Some("credential.mcp.docs".to_owned()),
-        header_ref_names: vec!["Authorization".to_owned()],
-        connect_timeout_secs: 2,
-        request_timeout_secs: 2,
-        max_response_bytes: 65_536,
-    }])?;
+    let client = sse_client(&fixture, 65_536)?;
 
     let status = client
         .initialize(McpInitializeRequest {
@@ -31,45 +33,70 @@ async fn mcp_sse_client_initializes_from_event_stream_and_lists_catalog() -> Res
             server_id: "docs_sse".to_owned(),
         })
         .await?;
+    assert_eq!(tools.len(), 1);
     assert_eq!(tools[0].name, "search_docs");
+    assert!(tools[0].read_only);
+    assert_eq!(fixture.get_count(), 1);
+    assert_eq!(fixture.post_count(), 1);
     Ok(())
 }
 
 #[tokio::test]
-async fn mcp_sse_client_classifies_malformed_event_stream() -> Result<()> {
-    let fixture = SseMcpFixture::spawn(FixtureMode::Malformed).await?;
-    let client = McpSseClient::new(vec![McpSseServerConfig {
-        server_id: "docs_sse".to_owned(),
-        endpoint_url: fixture.endpoint_url(),
-        credential_ref: None,
-        header_ref_names: vec![],
-        connect_timeout_secs: 2,
-        request_timeout_secs: 2,
-        max_response_bytes: 65_536,
-    }])?;
+async fn mcp_sse_client_rejects_unmatched_response_id_without_raw_event_leak() -> Result<()> {
+    let fixture = SseMcpFixture::spawn(FixtureMode::UnmatchedResponse).await?;
+    let client = sse_client(&fixture, 65_536)?;
 
-    let error = client
+    client
         .initialize(McpInitializeRequest {
             server_id: "docs_sse".to_owned(),
         })
+        .await?;
+
+    let error = client
+        .list_tools(McpListToolsRequest {
+            server_id: "docs_sse".to_owned(),
+        })
         .await
-        .expect_err("malformed SSE should fail");
-    assert!(error.to_string().contains("protocol_invalid"));
+        .expect_err("unmatched response id should fail");
+    let message = error.to_string();
+    assert!(message.contains("mcp.sse.response_unmatched"));
+    assert!(!message.contains(RAW_SSE_SENTINEL));
+    assert!(!message.contains(TOKEN_SENTINEL));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_sse_client_bounds_malformed_timeout_closed_and_oversized_events() -> Result<()> {
+    let cases = [
+        (FixtureMode::Malformed, "mcp.sse.event_malformed", 65_536),
+        (FixtureMode::Delayed, "mcp.sse.request_timeout", 65_536),
+        (FixtureMode::Closed, "mcp.sse.stream_closed", 65_536),
+        (FixtureMode::Oversized, "mcp.sse.event_too_large", 64),
+    ];
+    for (mode, reason, max_response_bytes) in cases {
+        let fixture = SseMcpFixture::spawn(mode).await?;
+        let client = sse_client(&fixture, max_response_bytes)?;
+        let error = client
+            .initialize(McpInitializeRequest {
+                server_id: "docs_sse".to_owned(),
+            })
+            .await
+            .expect_err("bounded SSE failure should fail");
+        let message = error.to_string();
+        assert!(
+            message.contains(reason),
+            "expected {reason}, got {message}"
+        );
+        assert!(!message.contains(RAW_SSE_SENTINEL));
+        assert!(!message.contains(TOKEN_SENTINEL));
+    }
     Ok(())
 }
 
 #[tokio::test]
 async fn mcp_sse_client_close_resets_status() -> Result<()> {
     let fixture = SseMcpFixture::spawn(FixtureMode::Success).await?;
-    let client = McpSseClient::new(vec![McpSseServerConfig {
-        server_id: "docs_sse".to_owned(),
-        endpoint_url: fixture.endpoint_url(),
-        credential_ref: None,
-        header_ref_names: vec![],
-        connect_timeout_secs: 2,
-        request_timeout_secs: 2,
-        max_response_bytes: 65_536,
-    }])?;
+    let client = sse_client(&fixture, 65_536)?;
 
     client
         .initialize(McpInitializeRequest {
@@ -82,30 +109,88 @@ async fn mcp_sse_client_close_resets_status() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn mcp_sse_client_invokes_read_only_tool_with_correlated_response() -> Result<()> {
+    let fixture = SseMcpFixture::spawn(FixtureMode::Success).await?;
+    let client = sse_client(&fixture, 65_536)?;
+
+    client
+        .initialize(McpInitializeRequest {
+            server_id: "docs_sse".to_owned(),
+        })
+        .await?;
+    let output = client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs_sse".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: r#"{"query":"public docs"}"#.to_owned(),
+            max_result_bytes: 1024,
+        })
+        .await?;
+
+    assert_eq!(output.server_id, "docs_sse");
+    assert_eq!(output.raw_tool_name, "search_docs");
+    assert!(output.output_json.contains("docs result"));
+    assert_eq!(fixture.post_count(), 1);
+    Ok(())
+}
+
+fn sse_client(fixture: &SseMcpFixture, max_response_bytes: u64) -> Result<McpSseClient> {
+    McpSseClient::new(vec![McpSseServerConfig {
+        server_id: "docs_sse".to_owned(),
+        endpoint_url: fixture.endpoint_url(),
+        credential_ref: Some("credential.mcp.docs".to_owned()),
+        header_ref_names: vec!["Authorization".to_owned()],
+        connect_timeout_secs: 1,
+        request_timeout_secs: 1,
+        max_response_bytes,
+    }])
+}
+
 #[derive(Debug, Clone, Copy)]
 enum FixtureMode {
     Success,
     Malformed,
+    Oversized,
+    UnmatchedResponse,
+    Closed,
+    Delayed,
 }
 
 struct SseMcpFixture {
     endpoint_url: String,
+    get_count: Arc<AtomicUsize>,
+    post_count: Arc<AtomicUsize>,
 }
 
 impl SseMcpFixture {
     async fn spawn(mode: FixtureMode) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
+        let get_count = Arc::new(AtomicUsize::new(0));
+        let post_count = Arc::new(AtomicUsize::new(0));
+        let server_get_count = Arc::clone(&get_count);
+        let server_post_count = Arc::clone(&post_count);
         tokio::spawn(async move {
             loop {
                 let Ok((mut socket, _)) = listener.accept().await else {
                     break;
                 };
-                let mode = mode;
+                let server_get_count = Arc::clone(&server_get_count);
+                let server_post_count = Arc::clone(&server_post_count);
                 tokio::spawn(async move {
                     let response = match read_http_request(&mut socket).await {
-                        Ok((method, _body)) if method == "GET" => sse_response(mode),
-                        Ok((_, body)) => json_rpc_response(body),
+                        Ok((method, path, _body)) if method == "GET" && path == "/events" => {
+                            server_get_count.fetch_add(1, Ordering::SeqCst);
+                            sse_endpoint_response(mode)
+                        }
+                        Ok((method, path, body))
+                            if method == "POST" && path.starts_with("/message?session=") =>
+                        {
+                            server_post_count.fetch_add(1, Ordering::SeqCst);
+                            sse_json_rpc_response(mode, body).await
+                        }
+                        Ok(_) => http_response(404, "Not Found", "text/plain", String::new()),
                         Err(error) => {
                             http_response(400, "Bad Request", "application/json", error.to_string())
                         }
@@ -116,47 +201,85 @@ impl SseMcpFixture {
         });
         Ok(Self {
             endpoint_url: format!("http://{addr}/events"),
+            get_count,
+            post_count,
         })
     }
 
     fn endpoint_url(&self) -> String {
         self.endpoint_url.clone()
     }
+
+    fn get_count(&self) -> usize {
+        self.get_count.load(Ordering::SeqCst)
+    }
+
+    fn post_count(&self) -> usize {
+        self.post_count.load(Ordering::SeqCst)
+    }
 }
 
-async fn read_http_request(socket: &mut tokio::net::TcpStream) -> Result<(String, String)> {
+async fn read_http_request(socket: &mut tokio::net::TcpStream) -> Result<(String, String, String)> {
     let mut buffer = vec![0; 8192];
     let read = socket.read(&mut buffer).await?;
     let request = String::from_utf8_lossy(&buffer[..read]);
-    let method = request
-        .split_whitespace()
+    let mut parts = request.split_whitespace();
+    let method = parts
         .next()
         .ok_or_else(|| anyhow!("missing HTTP method"))?
+        .to_owned();
+    let path = parts
+        .next()
+        .ok_or_else(|| anyhow!("missing HTTP path"))?
         .to_owned();
     let body = request
         .split_once("\r\n\r\n")
         .map(|(_, body)| body.trim_matches(char::from(0)).to_owned())
         .unwrap_or_default();
-    Ok((method, body))
+    Ok((method, path, body))
 }
 
-fn sse_response(mode: FixtureMode) -> String {
-    let body = match mode {
-        FixtureMode::Success => {
-            "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\"}}\n\n"
-        }
-        FixtureMode::Malformed => "event: message\n\n",
-    };
-    http_response(200, "OK", "text/event-stream", body.to_owned())
+fn sse_endpoint_response(mode: FixtureMode) -> String {
+    match mode {
+        FixtureMode::Closed => http_response(200, "OK", "text/event-stream", String::new()),
+        FixtureMode::Malformed => http_response(
+            200,
+            "OK",
+            "text/event-stream",
+            format!("event: message\ndata: {RAW_SSE_SENTINEL}\n\n"),
+        ),
+        FixtureMode::Oversized => http_response(
+            200,
+            "OK",
+            "text/event-stream",
+            format!("event: endpoint\ndata: {}\n\n", "x".repeat(512)),
+        ),
+        _ => http_response(
+            200,
+            "OK",
+            "text/event-stream",
+            "event: endpoint\ndata: /message?session=session-1\n\n".to_owned(),
+        ),
+    }
 }
 
-fn json_rpc_response(body: String) -> String {
+async fn sse_json_rpc_response(mode: FixtureMode, body: String) -> String {
+    if matches!(mode, FixtureMode::Delayed) {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
     let request: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    let request_id = request.get("id").and_then(|value| value.as_u64()).unwrap_or(1);
+    let response_id = if matches!(mode, FixtureMode::UnmatchedResponse) {
+        request_id + 1
+    } else {
+        request_id
+    };
     let method = request
         .get("method")
         .and_then(|value| value.as_str())
         .unwrap_or_default();
     let result = match method {
+        "initialize" => serde_json::json!({"protocolVersion":"2024-11-05"}),
         "tools/list" => serde_json::json!({"tools":[{
             "name":"search_docs",
             "description":"Search docs",
@@ -164,15 +287,20 @@ fn json_rpc_response(body: String) -> String {
             "annotations":{"readOnlyHint":true}
         }]}),
         "resources/list" => serde_json::json!({"resources":[]}),
-        "resources/read" => serde_json::json!({"contents":[{"text":"abcdef"}]}),
-        "tools/call" => serde_json::json!({"content":[{"type":"text","text":"abcdef"}]}),
-        _ => serde_json::json!({"tools":[]}),
+        "resources/read" => serde_json::json!({"contents":[{"text":"docs resource"}]}),
+        "tools/call" => serde_json::json!({"content":[{"type":"text","text":"docs result"}]}),
+        _ => serde_json::json!({}),
     };
+    let response = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": response_id,
+        "result": result
+    });
     http_response(
         200,
         "OK",
-        "application/json",
-        serde_json::json!({"jsonrpc":"2.0","id":1,"result":result}).to_string(),
+        "text/event-stream",
+        format!("event: message\ndata: {response}\n\n"),
     )
 }
 
