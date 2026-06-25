@@ -2904,6 +2904,92 @@ fn v0_9_1_release_closure_links_oauth_operator_limits_and_rollback() {
     }
 }
 
+#[test]
+fn v0_9_2_release_closure_links_governed_expansion_operator_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.2/2026-06-24-zen-agent-v0.9.2-governed-expansion-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.2/2026-06-24-zen-agent-v0.9.2-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.2/2026-06-24-zen-agent-v0.9.2-release-closure.md",
+    );
+    let operator = read_workspace_file(
+        "docs/operations/2026-06-24-zen-agent-v0.9.2-operator-guide.md",
+    );
+    let limitations = read_workspace_file(
+        "docs/operations/2026-06-24-zen-agent-v0.9.2-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-06-24-zen-agent-v0.9.2-rollback-boundary.md",
+    );
+    let source = format!("{design}\n{milestones}\n{closure}\n{operator}\n{limitations}\n{rollback}");
+
+    for milestone in ["V0.9.2-M1", "V0.9.2-M2", "V0.9.2-M3", "V0.9.2-M4"] {
+        assert!(source.contains(milestone));
+    }
+    for command in [
+        "mcp registry discover",
+        "mcp registry inspect",
+        "mcp registry approve",
+        "mcp registry revoke-approval",
+        "mcp registry apply",
+        "mcp check",
+        "respond-approval",
+    ] {
+        assert!(operator.contains(command), "missing operator command {command}");
+    }
+    for contract in [
+        "approved_not_applied",
+        "applied_pending_check",
+        "draft_digest",
+        "expected_config_revision",
+        "single-use approval",
+        "mcp.tool.grant_missing",
+        "mcp.tool.grant_expired",
+        "REDACTED",
+    ] {
+        assert!(source.contains(contract), "missing contract {contract}");
+    }
+    assert!(closure.contains("2026-06-24-zen-agent-v0.9.2-m4-governed-expansion-e2e-release-closure-implementation-plan.md"));
+    assert!(closure.contains("2026-06-24-zen-agent-v0.9.2-m4-implementation-evidence.md"));
+}
+
+#[test]
+fn v0_9_2_boundary_audit_keeps_registry_and_mutation_governance_explicit_and_redacted() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.2/2026-06-24-zen-agent-v0.9.2-release-closure.md",
+    );
+    let limitations = read_workspace_file(
+        "docs/operations/2026-06-24-zen-agent-v0.9.2-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-06-24-zen-agent-v0.9.2-rollback-boundary.md",
+    );
+    let source = format!("{closure}\n{limitations}\n{rollback}");
+    for non_goal in [
+        "silent install",
+        "latest",
+        "semver range",
+        "background registry refresh",
+        "PKCE",
+        "SSE",
+        "HTTP/SSE mutation",
+        "write_external",
+        "full native git integration",
+        "automatic rollback",
+        "remembered approval",
+        "batch approval",
+    ] {
+        assert!(source.contains(non_goal), "missing non-goal {non_goal}");
+    }
+    assert!(source.contains("retain redacted audit evidence"));
+    assert!(!source.contains("registry auto-trust is supported"));
+    assert!(!source.contains("remote writes are guaranteed safe"));
+    assert!(!source.contains("mutation approvals are reusable"));
+}
+
 #[tokio::test]
 async fn v0_8_5_release_validation_covers_memory_quality_loop_operator_surfaces() -> Result<()> {
     let temp = tempfile::tempdir()?;
