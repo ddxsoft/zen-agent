@@ -13,8 +13,9 @@ use zen_agent_adapters::{
     FakeMcpToolOutput, McpClientRouter, McpRoute, McpStdioClient, SqliteRuntimeStateStore,
 };
 use zen_agent_app::{
-    http_mcp_trust_policy_for_test, stdio_mcp_trust_policy_for_test, McpOperatorConfigCatalogInput,
-    McpOperatorConfigInput, RuntimeBuilder, RuntimeTestBuilder,
+    http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test,
+    stdio_mcp_trust_policy_for_test, McpOperatorConfigCatalogInput, McpOperatorConfigInput,
+    RuntimeBuilder, RuntimeTestBuilder,
 };
 use zen_agent_domain::{
     ManagedRuntimeKind, McpAuthorizationState, McpOAuthAuthorizationRecord,
@@ -621,6 +622,72 @@ async fn mcp_operator_http_check_runs_when_trust_allows_transport_and_network() 
     assert_eq!(evidence.transport, "http");
     assert_eq!(evidence.network_egress_posture, "allowed");
     assert_eq!(mcp_client.initialize_count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_sse_check_refreshes_catalog_only_after_trust_and_auth() -> Result<()> {
+    let blocked_client = CountingMcpClient::ready("docs_sse");
+    let blocked = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-sse-check-missing-trust")?)
+        .build_sse_mcp_operator(blocked_client.clone(), None)
+        .await?;
+
+    let blocked_evidence = blocked
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_sse")
+        .await?;
+
+    assert_eq!(blocked_evidence.runtime_state, "blocked");
+    assert_eq!(blocked_evidence.reason_code, "mcp.trust.missing_policy");
+    assert_eq!(blocked_evidence.transport, "sse");
+    assert_eq!(blocked_evidence.network_egress_posture, "denied");
+    assert_eq!(blocked_client.initialize_count(), 0);
+    assert!(blocked
+        .extensions()
+        .current_mcp_catalog_snapshot_for_operator("docs_sse".to_owned())
+        .await?
+        .is_none());
+
+    let trusted_client = CountingMcpClient::ready_with_catalog("docs_sse", 1, 1);
+    let trusted = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-sse-check-trusted")?)
+        .build_sse_mcp_operator(
+            trusted_client.clone(),
+            Some(sse_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000741",
+                "mcp.docs_sse",
+            )?),
+        )
+        .await?;
+
+    let evidence = trusted
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_sse")
+        .await?;
+
+    assert_eq!(evidence.runtime_state, "ready");
+    assert_eq!(evidence.reason_code, "mcp.operator.check.succeeded");
+    assert_eq!(evidence.transport, "sse");
+    assert_eq!(evidence.network_egress_posture, "allowed");
+    assert_eq!(evidence.tool_count, 1);
+    assert_eq!(evidence.resource_count, 1);
+    assert_eq!(trusted_client.initialize_count(), 1);
+
+    let snapshot = trusted
+        .extensions()
+        .current_mcp_catalog_snapshot_for_operator("docs_sse".to_owned())
+        .await?
+        .expect("sse catalog snapshot");
+    assert_eq!(snapshot.server_id, "docs_sse");
+    assert_eq!(snapshot.tools.len(), 1);
+    assert_eq!(snapshot.tools[0].name, "search_docs_0");
+    assert!(snapshot.tools[0].read_only);
+
+    let serialized = serde_json::to_string(&evidence)?;
+    assert!(!serialized.contains("ACCESS_TOKEN_M2_SENTINEL"));
+    assert!(!serialized.contains("RAW_SSE_EVENT_M2_SENTINEL"));
+    assert!(!serialized.contains("Bearer"));
     Ok(())
 }
 

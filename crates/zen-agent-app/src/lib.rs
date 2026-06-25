@@ -30,7 +30,8 @@ pub use app::runtime_builder::{RuntimeBuilder, RuntimeDependencyConfig};
 pub use app::services::memory::MemoryQualityStoreCounts;
 pub use app::test_support::{
     build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
-    build_skill_package_catalog_service_for_test, http_mcp_trust_policy_for_test,
+    build_skill_package_catalog_service_for_test, build_sse_mcp_operator_service_for_test,
+    http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test,
     stdio_mcp_trust_policy_for_test, AutonomyAuditWriteFailingTestAppService,
     FaultInjectingAutonomyStore, FaultInjectingMemoryStore, FaultInjectingProfileFactStore,
     MemoryAwareRecordingApp, MemoryAwareZenAgentApp, ProfileRecallFailingTestAppService,

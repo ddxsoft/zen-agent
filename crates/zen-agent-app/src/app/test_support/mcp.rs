@@ -35,6 +35,27 @@ pub fn http_mcp_trust_policy_for_test(
     )
 }
 
+pub fn sse_mcp_trust_policy_for_test(
+    policy_id: &str,
+    source_id: &str,
+) -> Result<ExternalSourceTrustPolicy> {
+    ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test(policy_id)?,
+        ExternalSourceKind::Mcp,
+        ExternalSourceId::new(source_id)?,
+        vec![CredentialScope::Mcp],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Sse],
+        true,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        None,
+        Some("redact.mcp".to_owned()),
+        ExternalSourceTrustReadinessState::Trusted,
+    )
+}
+
 pub fn stdio_mcp_trust_policy_for_test(
     policy_id: &str,
     source_id: &str,
@@ -97,6 +118,61 @@ pub async fn build_http_mcp_operator_service_for_test(
                 allow_localhost: false,
                 startup_policy: "manual".to_owned(),
                 allowed_tool_name_prefixes: vec!["mcp.docs_http.".to_owned()],
+                allowed_tool_names: vec!["search_docs_0".to_owned(), "search_docs_1".to_owned()],
+                allowed_resource_uri_prefixes: vec![
+                    "https://mcp.example.test/resources/".to_owned()
+                ],
+                read_only: true,
+                trust_state: None,
+                oauth_registration: None,
+            }],
+            errors: vec![],
+        })
+        .build()
+        .await
+}
+
+pub async fn build_sse_mcp_operator_service_for_test(
+    workspace_root: PathBuf,
+    mcp_client: Arc<dyn McpClientPort>,
+    trust_policy: Option<ExternalSourceTrustPolicy>,
+) -> Result<ZenAgentApp> {
+    std::fs::create_dir_all(&workspace_root)?;
+    let database_url = temp_db_url("mcp-sse-operator");
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    if let Some(policy) = trust_policy {
+        store.upsert_trust_policy(policy).await?;
+    }
+    RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .with_workspace_root(workspace_root)
+        .with_mcp_client(mcp_client)
+        .with_mcp_operator_store(Arc::new(store.clone()))
+        .with_external_source_trust_policy_store(Arc::new(store.clone()))
+        .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
+            configs: vec![McpOperatorConfigInput {
+                server_id: "docs_sse".to_owned(),
+                display_name: "Docs SSE".to_owned(),
+                enabled: true,
+                transport: "sse".to_owned(),
+                command: None,
+                runtime_kind: None,
+                script_entrypoint: None,
+                runtime_resolution: None,
+                endpoint_url: Some("https://mcp.example.test/events".to_owned()),
+                args: vec![],
+                working_dir: None,
+                env_keys: vec![],
+                credential_ref: Some("credential.mcp.docs".to_owned()),
+                header_ref_names: vec!["Authorization".to_owned()],
+                credential_env_keys: vec!["ZEN_AGENT_MCP_DOCS_TOKEN".to_owned()],
+                timeout_secs: 8,
+                connect_timeout_secs: 2,
+                request_timeout_secs: 2,
+                max_response_bytes: 65536,
+                allow_localhost: false,
+                startup_policy: "manual".to_owned(),
+                allowed_tool_name_prefixes: vec!["mcp.docs_sse.".to_owned()],
                 allowed_tool_names: vec!["search_docs_0".to_owned(), "search_docs_1".to_owned()],
                 allowed_resource_uri_prefixes: vec![
                     "https://mcp.example.test/resources/".to_owned()

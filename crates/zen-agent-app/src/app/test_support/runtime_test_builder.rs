@@ -635,6 +635,16 @@ Use this fixture only for runtime setup-needed smoke tests.
             .await
     }
 
+    pub async fn build_sse_mcp_operator(
+        self,
+        mcp_client: std::sync::Arc<dyn zen_agent_ports::McpClientPort>,
+        trust_policy: Option<zen_agent_domain::ExternalSourceTrustPolicy>,
+    ) -> Result<ZenAgentApp> {
+        let (_, workspace_root) = self.fixture_locations();
+        super::build_sse_mcp_operator_service_for_test(workspace_root, mcp_client, trust_policy)
+            .await
+    }
+
     pub async fn build_runtime_mcp_operator(
         self,
         mcp_client: std::sync::Arc<dyn zen_agent_ports::McpClientPort>,
