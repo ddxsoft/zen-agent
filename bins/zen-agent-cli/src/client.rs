@@ -1091,6 +1091,11 @@ pub struct McpServerAuthorizationStartSnapshot {
     pub state: String,
     pub reason_code: String,
     pub redaction_marker: String,
+    pub grant_type: String,
+    pub authorization_url: String,
+    pub redirect_uri: String,
+    pub callback_address: String,
+    pub binding_digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1102,6 +1107,8 @@ pub struct McpAuthorizationSnapshot {
     pub job_state: String,
     pub next_action: String,
     pub redaction_marker: String,
+    pub grant_type: String,
+    pub binding_digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2753,12 +2760,13 @@ pub async fn check_mcp_server(
 pub async fn start_mcp_authorization(
     endpoint: String,
     server_id: String,
+    pkce: bool,
 ) -> Result<Option<McpServerAuthorizationStartSnapshot>> {
     let mut extensions = ExtensionControlClient::connect(endpoint).await?;
     let reply = extensions
         .start_mcp_authorization(StartMcpAuthorizationRequest {
             server_id,
-            grant_intent: 0,
+            grant_intent: if pkce { 2 } else { 0 },
         })
         .await?
         .into_inner();
@@ -6460,6 +6468,11 @@ fn map_mcp_authorization_start(
         state: snapshot.state,
         reason_code: snapshot.reason_code,
         redaction_marker: snapshot.redaction_marker,
+        grant_type: snapshot.grant_type,
+        authorization_url: snapshot.authorization_url,
+        redirect_uri: snapshot.redirect_uri,
+        callback_address: snapshot.callback_address,
+        binding_digest: snapshot.binding_digest,
     }
 }
 
@@ -6472,6 +6485,8 @@ fn map_mcp_authorization_status(snapshot: ProtoMcpAuthorizationSnapshot) -> McpA
         job_state: snapshot.job_state,
         next_action: snapshot.next_action,
         redaction_marker: snapshot.redaction_marker,
+        grant_type: snapshot.grant_type,
+        binding_digest: snapshot.binding_digest,
     }
 }
 

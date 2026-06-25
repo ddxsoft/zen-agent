@@ -242,6 +242,8 @@ pub(crate) enum McpCommand {
         server_id: String,
     },
     Authorize {
+        #[arg(long)]
+        pkce: bool,
         server_id: String,
     },
     AuthorizationStatus {
@@ -1943,6 +1945,17 @@ mod tests {
                 }
             ));
         }
+
+        let cli = Cli::parse_from(["zen-agent-cli", "mcp", "authorize", "--pkce", "docs"]);
+        match cli.command {
+            Command::Mcp {
+                command: McpCommand::Authorize { pkce, server_id },
+            } => {
+                assert!(pkce);
+                assert_eq!(server_id, "docs");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 
     #[test]
@@ -2105,10 +2118,10 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     zen_agent_cli::run_mcp_check_command(endpoint, server_id).await?
                 );
             }
-            McpCommand::Authorize { server_id } => {
+            McpCommand::Authorize { pkce, server_id } => {
                 print!(
                     "{}",
-                    zen_agent_cli::run_mcp_authorize_command(endpoint, server_id).await?
+                    zen_agent_cli::run_mcp_authorize_command(endpoint, server_id, pkce).await?
                 );
             }
             McpCommand::AuthorizationStatus { server_id } => {

@@ -438,6 +438,11 @@ fn cli_formats_mcp_authorization_commands_without_final_secret_leakage() {
         state: "device_pending".to_owned(),
         reason_code: "mcp.authorization.device_pending".to_owned(),
         redaction_marker: "REDACTED".to_owned(),
+        grant_type: "device_authorization".to_owned(),
+        authorization_url: String::new(),
+        redirect_uri: String::new(),
+        callback_address: String::new(),
+        binding_digest: String::new(),
     };
     let status = zen_agent_cli::client::McpAuthorizationSnapshot {
         server_id: "docs".to_owned(),
@@ -447,6 +452,8 @@ fn cli_formats_mcp_authorization_commands_without_final_secret_leakage() {
         job_state: "pending".to_owned(),
         next_action: "mcp authorization-status docs".to_owned(),
         redaction_marker: "REDACTED".to_owned(),
+        grant_type: "device_authorization".to_owned(),
+        binding_digest: String::new(),
     };
 
     let started_rendered = zen_agent_cli::format_mcp_authorization_start(&started);
@@ -470,6 +477,57 @@ fn cli_formats_mcp_authorization_commands_without_final_secret_leakage() {
         assert!(!status_rendered.contains(sentinel));
         assert!(!format!("{started:?}").contains(sentinel));
         assert!(!format!("{status:?}").contains(sentinel));
+    }
+}
+
+#[test]
+fn cli_formats_mcp_pkce_authorization_without_secret_material() {
+    let started = zen_agent_cli::client::McpServerAuthorizationStartSnapshot {
+        server_id: "docs".to_owned(),
+        job_id: "pkce-job-7".to_owned(),
+        verification_uri: String::new(),
+        user_code: String::new(),
+        expires_at: "2026-06-25T09:00:00Z".to_owned(),
+        poll_interval_secs: 0,
+        state: "pending".to_owned(),
+        reason_code: "mcp.authorization.pkce_required".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+        grant_type: "authorization_code_pkce".to_owned(),
+        authorization_url: "https://issuer.example/authorize?response_type=code".to_owned(),
+        redirect_uri: "http://127.0.0.1:49152/callback".to_owned(),
+        callback_address: "127.0.0.1:49152".to_owned(),
+        binding_digest: "sha256:abc".to_owned(),
+    };
+    let status = zen_agent_cli::client::McpAuthorizationSnapshot {
+        server_id: "docs".to_owned(),
+        state: "device_pending".to_owned(),
+        reason_code: "mcp.authorization.pkce_required".to_owned(),
+        job_id: "pkce-job-7".to_owned(),
+        job_state: "pending".to_owned(),
+        next_action: "mcp authorization-status docs".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+        grant_type: "authorization_code_pkce".to_owned(),
+        binding_digest: "sha256:abc".to_owned(),
+    };
+
+    let started_rendered = zen_agent_cli::format_mcp_authorization_start(&started);
+    let status_rendered = zen_agent_cli::format_mcp_authorization_status(&status);
+
+    assert!(started_rendered.contains("grant: authorization_code_pkce"));
+    assert!(started_rendered.contains("authorization URL: https://issuer.example/authorize"));
+    assert!(started_rendered.contains("redirect URI: http://127.0.0.1:49152/callback"));
+    assert!(status_rendered.contains("grant: authorization_code_pkce"));
+    assert!(status_rendered.contains("binding: sha256:abc"));
+    for sentinel in [
+        "PKCE_VERIFIER_SENTINEL",
+        "PKCE_CODE_SENTINEL",
+        "PKCE_STATE_SENTINEL",
+        "PKCE_NONCE_SENTINEL",
+        "ACCESS_TOKEN_SENTINEL",
+        "REFRESH_TOKEN_SENTINEL",
+    ] {
+        assert!(!started_rendered.contains(sentinel));
+        assert!(!status_rendered.contains(sentinel));
     }
 }
 

@@ -2761,6 +2761,8 @@ pub fn format_mcp_authorization_start(
         concat!(
             "MCP Authorization:\n",
             "  server: {server}\n",
+            "  grant: {grant}\n",
+            "{pkce_fields}",
             "  verification URI: {verification_uri}\n",
             "  user code: {user_code}\n",
             "  expires at: {expires_at}\n",
@@ -2770,6 +2772,8 @@ pub fn format_mcp_authorization_start(
             "  reason: {reason}\n"
         ),
         server = authorization.server_id,
+        grant = empty_or(&authorization.grant_type, "device_authorization"),
+        pkce_fields = format_pkce_authorization_start_fields(authorization),
         verification_uri = authorization.verification_uri,
         user_code = authorization.user_code,
         expires_at = authorization.expires_at,
@@ -2785,18 +2789,37 @@ pub fn format_mcp_authorization_status(authorization: &client::McpAuthorizationS
         concat!(
             "MCP Authorization:\n",
             "  server: {server}\n",
+            "  grant: {grant}\n",
             "  state: {state}\n",
             "  reason: {reason}\n",
             "  job: {job_id}\n",
             "  job state: {job_state}\n",
+            "  binding: {binding}\n",
             "  next action: {next_action}\n"
         ),
         server = authorization.server_id,
+        grant = empty_or(&authorization.grant_type, "device_authorization"),
         state = authorization.state,
         reason = authorization.reason_code,
         job_id = authorization.job_id,
         job_state = authorization.job_state,
+        binding = empty_as_none(&authorization.binding_digest),
         next_action = authorization.next_action,
+    )
+}
+
+fn format_pkce_authorization_start_fields(
+    authorization: &client::McpServerAuthorizationStartSnapshot,
+) -> String {
+    if authorization.grant_type != "authorization_code_pkce" {
+        return String::new();
+    }
+    format!(
+        "  authorization URL: {}\n  redirect URI: {}\n  callback: {}\n  binding: {}\n",
+        authorization.authorization_url,
+        authorization.redirect_uri,
+        authorization.callback_address,
+        empty_as_none(&authorization.binding_digest)
     )
 }
 
@@ -3116,8 +3139,12 @@ pub async fn run_mcp_check_command(endpoint: String, server_id: String) -> Resul
     Ok(format_mcp_check_evidence(&evidence))
 }
 
-pub async fn run_mcp_authorize_command(endpoint: String, server_id: String) -> Result<String> {
-    let authorization = client::start_mcp_authorization(endpoint, server_id)
+pub async fn run_mcp_authorize_command(
+    endpoint: String,
+    server_id: String,
+    pkce: bool,
+) -> Result<String> {
+    let authorization = client::start_mcp_authorization(endpoint, server_id, pkce)
         .await?
         .ok_or_else(|| anyhow::anyhow!("mcp authorization start was not recorded"))?;
     Ok(format_mcp_authorization_start(&authorization))
