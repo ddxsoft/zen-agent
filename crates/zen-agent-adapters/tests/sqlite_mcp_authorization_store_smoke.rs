@@ -3,10 +3,12 @@ use sqlx::{Column, Row};
 use time::{Duration, OffsetDateTime};
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthTokenBinding,
-    McpOAuthTokenBindingInput, McpServerId, WorkspaceId,
+    McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthPkceAuthorizationJob,
+    McpOAuthPkceAuthorizationJobId, McpOAuthPkceAuthorizationJobInput,
+    McpOAuthPkceAuthorizationJobState, McpOAuthTokenBinding, McpOAuthTokenBindingInput,
+    McpPkceAuthorizationReasonCode, McpServerId, WorkspaceId,
 };
-use zen_agent_ports::McpAuthorizationStorePort;
+use zen_agent_ports::{McpAuthorizationStorePort, McpOAuthPkceAuthorizationStorePort};
 
 const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const CHANGED_CONFIG_DIGEST: &str =
@@ -272,6 +274,93 @@ async fn sqlite_authorization_schema_is_additive_to_existing_mcp_catalog_databas
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_pkce_authorization_job_round_trips_redacted_current_state() -> Result<()> {
+    let db_url = temp_sqlite_database_url("mcp-pkce-authorization");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = OffsetDateTime::now_utc();
+    let job = sample_pkce_job("pkce-sql-job", now)?;
+
+    store.upsert_pkce_authorization_job(job.clone()).await?;
+
+    let current = store
+        .current_pkce_authorization_job(
+            &WorkspaceId("default".to_owned()),
+            &McpServerId::new("docs")?,
+        )
+        .await?
+        .expect("current pkce job");
+    assert_eq!(current.job_id, job.job_id);
+    assert_eq!(current.state, McpOAuthPkceAuthorizationJobState::Pending);
+    assert_eq!(current.state_digest, hex_digest('a'));
+    assert_eq!(current.nonce_digest, hex_digest('b'));
+    assert_eq!(current.code_challenge_digest, hex_digest('c'));
+
+    store
+        .mark_pkce_authorization_job_state(
+            &job.job_id,
+            McpOAuthPkceAuthorizationJobState::Expired,
+            Some(McpPkceAuthorizationReasonCode::CallbackTimeout.as_str().to_owned()),
+            now + Duration::minutes(11),
+        )
+        .await?;
+
+    assert!(store
+        .current_pkce_authorization_job(
+            &WorkspaceId("default".to_owned()),
+            &McpServerId::new("docs")?,
+        )
+        .await?
+        .is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_pkce_authorization_jobs_never_persist_secret_material() -> Result<()> {
+    let db_url = temp_sqlite_database_url("mcp-pkce-authorization-redaction");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store
+        .upsert_pkce_authorization_job(sample_pkce_job(
+            "pkce-redacted-job",
+            OffsetDateTime::now_utc(),
+        )?)
+        .await?;
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let rows = sqlx::query("SELECT * FROM mcp_oauth_pkce_authorization_jobs")
+        .fetch_all(&pool)
+        .await?;
+    assert_eq!(rows.len(), 1);
+
+    let mut rendered = String::new();
+    for row in rows {
+        for column in row.columns() {
+            let name = column.name();
+            assert!(
+                !name.contains("token")
+                    && !name.contains("verifier")
+                    && !name.contains("authorization_code")
+                    && !name.contains("raw")
+                    && !name.contains("callback_query"),
+                "forbidden PKCE secret/flow column persisted: {name}"
+            );
+            if let Ok(value) = row.try_get::<String, _>(name) {
+                rendered.push_str(&value);
+            }
+        }
+    }
+    for forbidden in [
+        "CODE_VERIFIER_SENTINEL",
+        "AUTHORIZATION_CODE_SENTINEL",
+        "RAW_CALLBACK_SENTINEL",
+        "ACCESS_TOKEN_SENTINEL",
+        "REFRESH_TOKEN_SENTINEL",
+    ] {
+        assert!(!rendered.contains(forbidden));
+    }
+    Ok(())
+}
+
 fn sample_binding(
     workspace_id: &str,
     server_id: &str,
@@ -288,6 +377,27 @@ fn sample_binding(
         config_digest: config_digest.to_owned(),
         metadata_digest: metadata_digest.to_owned(),
     })
+}
+
+fn sample_pkce_job(job_id: &str, now: OffsetDateTime) -> Result<McpOAuthPkceAuthorizationJob> {
+    McpOAuthPkceAuthorizationJob::new_pending(McpOAuthPkceAuthorizationJobInput {
+        job_id: McpOAuthPkceAuthorizationJobId::new(job_id)?,
+        workspace_id: WorkspaceId("default".to_owned()),
+        server_id: McpServerId::new("docs")?,
+        binding: sample_binding("default", "docs", CONFIG_DIGEST, METADATA_DIGEST)?,
+        redirect_uri: "http://127.0.0.1:49152/oauth/callback".to_owned(),
+        callback_address: "127.0.0.1:49152".to_owned(),
+        state_digest: hex_digest('a'),
+        nonce_digest: hex_digest('b'),
+        code_challenge_digest: hex_digest('c'),
+        expires_at: now + Duration::minutes(10),
+        reason_code: Some(McpPkceAuthorizationReasonCode::PkceRequired.as_str().to_owned()),
+        now,
+    })
+}
+
+fn hex_digest(ch: char) -> String {
+    std::iter::repeat(ch).take(64).collect()
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {
