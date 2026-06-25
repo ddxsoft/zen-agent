@@ -11,6 +11,7 @@ mod mcp_client_router;
 mod mcp_config;
 mod mcp_http;
 mod mcp_oauth_http;
+mod mcp_pkce_callback;
 mod mcp_oauth_token_store;
 mod mcp_protocol;
 mod mcp_sse;
@@ -58,6 +59,7 @@ pub use mcp_http::{McpHttpClient, McpHttpServerConfig};
 pub use mcp_oauth_http::{
     McpOAuthDeviceCode, McpOAuthHttpClient, McpOAuthHttpDeviceAuthorizationStart,
 };
+pub use mcp_pkce_callback::{McpPkceCallback, McpPkceLoopbackCallbackListener};
 pub use mcp_oauth_token_store::{
     InMemoryProtectedSecretBackend, KeyringProtectedSecretBackend, McpOAuthProtectedTokenStore,
     ProtectedSecretBackend,
