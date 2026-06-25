@@ -73,6 +73,13 @@ impl<'a> McpAuthorizationAppService<'a> {
     ) -> Result<McpAuthorizationStartOperatorResult> {
         let config = self.config(server_id)?;
         self.ensure_authorization_gates(config).await?;
+        let summary = config
+            .oauth_registration
+            .as_ref()
+            .ok_or_else(|| anyhow!("mcp.authorization.metadata_invalid"))?;
+        if summary.grant_policy.trim() == "authorization_code_pkce" {
+            return Err(anyhow!("mcp.authorization.pkce_required"));
+        }
         let workspace_id = build_bootstrap_workspace();
         let server_id = McpServerId::new(config.server_id.clone())?;
         let store = self.device_store()?;
@@ -94,10 +101,6 @@ impl<'a> McpAuthorizationAppService<'a> {
             });
         }
 
-        let summary = config
-            .oauth_registration
-            .as_ref()
-            .ok_or_else(|| anyhow!("mcp.authorization.metadata_invalid"))?;
         let workflow = self.workflow()?;
         let metadata = workflow
             .discover_metadata(McpOAuthMetadataDiscoveryRequest {
@@ -560,7 +563,7 @@ fn registration_from_summary(
         scopes: summary.scopes.clone(),
         audience: summary.audience.clone(),
         resource: summary.resource.clone(),
-        grant_policy: McpOAuthGrantPolicy::DeviceAuthorization,
+        grant_policy: McpOAuthGrantPolicy::try_from(summary.grant_policy.as_str())?,
         metadata_digest,
     })
 }

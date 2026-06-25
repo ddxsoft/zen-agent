@@ -234,6 +234,43 @@ grant_policy = "device_authorization"
 }
 
 #[test]
+fn mcp_config_loader_accepts_http_oauth_pkce_registration() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("docs-pkce.toml"),
+        r#"
+server_id = "docs_pkce"
+display_name = "Docs PKCE"
+enabled = true
+transport = "http"
+endpoint_url = "https://mcp.example.test/rpc"
+timeout_secs = 8
+startup_policy = "manual"
+read_only = true
+[oauth]
+issuer = "https://issuer.example"
+client_id = "zen-agent-cli"
+scopes = ["mcp.read"]
+audience = "https://mcp.example"
+grant_policy = "authorization_code_pkce"
+"#,
+    )?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert_eq!(report.configs.len(), 1);
+    assert!(report.errors.is_empty());
+    let oauth = report.configs[0]
+        .oauth_registration
+        .as_ref()
+        .expect("oauth registration");
+    assert_eq!(oauth.grant_policy, "authorization_code_pkce");
+    Ok(())
+}
+
+#[test]
 fn mcp_config_loader_rejects_oauth_registration_outside_http_or_with_secrets() -> Result<()> {
     let dir = tempdir()?;
     let mcp_dir = dir.path().join(".zen-agent").join("mcp");

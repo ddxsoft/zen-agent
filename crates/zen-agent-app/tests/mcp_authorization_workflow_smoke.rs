@@ -125,6 +125,35 @@ async fn device_authorization_gates_trust_and_missing_registration_before_networ
 }
 
 #[tokio::test]
+async fn pkce_required_policy_rejects_device_authorization_entrypoint_before_network() -> Result<()>
+{
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000742",
+            "mcp.docs_http",
+        )?),
+        workflow.clone(),
+        Arc::new(FakePublicOAuthStore::default()),
+        Arc::new(FakeAuthorizationStore::default()),
+        Arc::new(FakeTokenStore::default()),
+        Some(pkce_oauth_operator_config()),
+    )
+    .await?;
+
+    let err = app
+        .mcp_authorization()
+        .authorize_mcp_server_for_operator("docs_http")
+        .await
+        .expect_err("pkce policy must require explicit pkce authorization");
+
+    assert!(err.to_string().contains("mcp.authorization.pkce_required"));
+    assert_eq!(workflow.metadata_count(), 0);
+    assert_eq!(workflow.start_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn device_authorization_poll_updates_state_and_writes_successful_tokens() -> Result<()> {
     let workflow = Arc::new(FakeOAuthWorkflow::default());
     let public_store = Arc::new(FakePublicOAuthStore::default());
@@ -915,6 +944,16 @@ fn oauth_operator_config() -> McpOperatorConfigInput {
         resource: None,
         grant_policy: "device_authorization".to_owned(),
     });
+    config
+}
+
+fn pkce_oauth_operator_config() -> McpOperatorConfigInput {
+    let mut config = oauth_operator_config();
+    config
+        .oauth_registration
+        .as_mut()
+        .expect("oauth registration")
+        .grant_policy = "authorization_code_pkce".to_owned();
     config
 }
 

@@ -34,6 +34,20 @@ fn metadata_input() -> McpOAuthMetadataInput {
     }
 }
 
+#[test]
+fn oauth_grant_policy_accepts_device_and_authorization_code_pkce() -> anyhow::Result<()> {
+    assert_eq!(
+        McpOAuthGrantPolicy::try_from("device_authorization")?.as_str(),
+        "device_authorization"
+    );
+    assert_eq!(
+        McpOAuthGrantPolicy::try_from("authorization_code_pkce")?.as_str(),
+        "authorization_code_pkce"
+    );
+    assert!(McpOAuthGrantPolicy::try_from("implicit").is_err());
+    Ok(())
+}
+
 fn binding() -> anyhow::Result<McpOAuthTokenBinding> {
     McpOAuthTokenBinding::new(McpOAuthTokenBindingInput {
         workspace_id: WorkspaceId("default".to_owned()),

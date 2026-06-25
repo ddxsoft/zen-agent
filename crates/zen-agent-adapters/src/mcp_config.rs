@@ -315,9 +315,13 @@ fn validate_oauth_registration(
     if client_id.is_empty() || client_id.len() > 256 || looks_secret_like(client_id) {
         return Err(anyhow!("mcp oauth client_id is invalid"));
     }
-    if raw.grant_policy.trim() != "device_authorization" {
+    let grant_policy = raw.grant_policy.trim();
+    if !matches!(
+        grant_policy,
+        "device_authorization" | "authorization_code_pkce"
+    ) {
         return Err(anyhow!(
-            "mcp oauth grant_policy must be device_authorization"
+            "mcp oauth grant_policy must be device_authorization or authorization_code_pkce"
         ));
     }
     if raw.scopes.is_empty() {
@@ -342,7 +346,7 @@ fn validate_oauth_registration(
         scopes,
         audience: raw.audience.map(|value| value.trim().to_owned()),
         resource: raw.resource.map(|value| value.trim().to_owned()),
-        grant_policy: "device_authorization".to_owned(),
+        grant_policy: grant_policy.to_owned(),
     }))
 }
 

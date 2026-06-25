@@ -590,6 +590,28 @@ pub struct McpOAuthTokenMaterial {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpOAuthGrantPolicy {
     DeviceAuthorization,
+    AuthorizationCodePkce,
+}
+
+impl McpOAuthGrantPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DeviceAuthorization => "device_authorization",
+            Self::AuthorizationCodePkce => "authorization_code_pkce",
+        }
+    }
+}
+
+impl TryFrom<&str> for McpOAuthGrantPolicy {
+    type Error = anyhow::Error;
+
+    fn try_from(value: &str) -> Result<Self> {
+        match value.trim() {
+            "device_authorization" => Ok(Self::DeviceAuthorization),
+            "authorization_code_pkce" => Ok(Self::AuthorizationCodePkce),
+            _ => Err(anyhow!("mcp oauth grant_policy is invalid")),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
