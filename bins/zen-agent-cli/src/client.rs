@@ -2756,7 +2756,10 @@ pub async fn start_mcp_authorization(
 ) -> Result<Option<McpServerAuthorizationStartSnapshot>> {
     let mut extensions = ExtensionControlClient::connect(endpoint).await?;
     let reply = extensions
-        .start_mcp_authorization(StartMcpAuthorizationRequest { server_id })
+        .start_mcp_authorization(StartMcpAuthorizationRequest {
+            server_id,
+            grant_intent: 0,
+        })
         .await?
         .into_inner();
     Ok(reply.authorization.map(map_mcp_authorization_start))

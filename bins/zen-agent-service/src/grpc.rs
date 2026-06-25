@@ -166,7 +166,8 @@ use zen_agent_proto::control::{
     ListTasksRequest, ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest,
     ListWatchTriggersReply, ListWatchTriggersRequest, LocalEcosystemSnapshot,
     ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpReply,
-    ManualResumeFollowUpRequest, McpAuthorizationSnapshot, McpRegistryApplySnapshot,
+    ManualResumeFollowUpRequest, McpAuthorizationGrantIntent, McpAuthorizationSnapshot,
+    McpRegistryApplySnapshot,
     McpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot, McpServerAuthorizationStartSnapshot, McpServerCheckEvidence,
     McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot, McpToolInvokeOutcomeSnapshot,
@@ -504,6 +505,7 @@ impl ControlPlaneGrpc {
         };
         let mcp_authorization_store = Arc::new(provider_profiles.clone());
         let mcp_oauth_device_store = Arc::new(provider_profiles.clone());
+        let mcp_oauth_pkce_store = Arc::new(provider_profiles.clone());
         let mcp_oauth_token_store = Arc::new(McpOAuthProtectedTokenStore::new(
             InMemoryProtectedSecretBackend::default(),
         ));
@@ -589,6 +591,7 @@ impl ControlPlaneGrpc {
             .with_mcp_operator_config_catalog(mcp_operator_config_catalog)
             .with_mcp_authorization_store(mcp_authorization_store)
             .with_mcp_oauth_device_authorization_store(mcp_oauth_device_store)
+            .with_mcp_oauth_pkce_authorization_store(mcp_oauth_pkce_store)
             .with_mcp_oauth_token_store(mcp_oauth_token_store)
             .with_mcp_oauth_authorization_workflow(mcp_oauth_workflow)
             .with_executable_source_lifecycle_store(Arc::new(provider_profiles.clone()))
@@ -1425,14 +1428,29 @@ impl ExtensionControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<StartMcpAuthorizationRequest>,
     ) -> Result<tonic::Response<StartMcpAuthorizationReply>, tonic::Status> {
-        let started = self
-            .app
-            .mcp_authorization()
-            .authorize_mcp_server_for_operator(&request.into_inner().server_id)
-            .await
-            .map_err(map_mcp_authorization_error)?;
+        let request = request.into_inner();
+        let grant_intent = McpAuthorizationGrantIntent::try_from(request.grant_intent)
+            .unwrap_or(McpAuthorizationGrantIntent::Unspecified);
+        let authorization = match grant_intent {
+            McpAuthorizationGrantIntent::AuthorizationCodePkce => {
+                map_mcp_pkce_authorization_start(
+                    self.app
+                        .mcp_authorization()
+                        .authorize_mcp_server_with_pkce_for_operator(&request.server_id)
+                        .await
+                        .map_err(map_mcp_authorization_error)?,
+                )?
+            }
+            _ => map_mcp_authorization_start(
+                self.app
+                    .mcp_authorization()
+                    .authorize_mcp_server_for_operator(&request.server_id)
+                    .await
+                    .map_err(map_mcp_authorization_error)?,
+            )?,
+        };
         Ok(tonic::Response::new(StartMcpAuthorizationReply {
-            authorization: Some(map_mcp_authorization_start(started)?),
+            authorization: Some(authorization),
         }))
     }
 
@@ -7535,6 +7553,35 @@ fn map_mcp_authorization_start(
         state: mcp_device_authorization_job_state(started.state).to_owned(),
         reason_code: started.reason_code,
         redaction_marker: "REDACTED".to_owned(),
+        grant_type: "device_authorization".to_owned(),
+        authorization_url: String::new(),
+        redirect_uri: String::new(),
+        callback_address: String::new(),
+        binding_digest: String::new(),
+    })
+}
+
+fn map_mcp_pkce_authorization_start(
+    started: zen_agent_app::McpPkceAuthorizationStartOperatorResult,
+) -> Result<McpServerAuthorizationStartSnapshot, tonic::Status> {
+    Ok(McpServerAuthorizationStartSnapshot {
+        server_id: started.server_id,
+        job_id: started.job_id.as_str().to_owned(),
+        verification_uri: String::new(),
+        user_code: String::new(),
+        expires_at: started
+            .expires_at
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|error| internal_error(anyhow::anyhow!(error)))?,
+        poll_interval_secs: 0,
+        state: mcp_pkce_authorization_job_state(started.state).to_owned(),
+        reason_code: started.reason_code,
+        redaction_marker: started.redaction_marker,
+        grant_type: started.grant_type.as_str().to_owned(),
+        authorization_url: started.authorization_url,
+        redirect_uri: started.redirect_uri,
+        callback_address: started.callback_address,
+        binding_digest: started.binding_digest,
     })
 }
 
@@ -7549,13 +7596,26 @@ fn map_mcp_authorization_status(
         .job
         .as_ref()
         .map(|job| job.job_id.as_str().to_owned())
+        .or_else(|| {
+            status
+                .pkce_job
+                .as_ref()
+                .map(|job| job.job_id.as_str().to_owned())
+        })
         .unwrap_or_default();
     let job_state = status
         .job
         .as_ref()
         .map(|job| mcp_device_authorization_job_state(job.state).to_owned())
+        .or_else(|| {
+            status
+                .pkce_job
+                .as_ref()
+                .map(|job| mcp_pkce_authorization_job_state(job.state).to_owned())
+        })
         .unwrap_or_default();
-    let next_action = mcp_authorization_next_action(&status.server_id, &state);
+    let grant_type = status.grant_type.unwrap_or_default();
+    let next_action = mcp_authorization_next_action(&status.server_id, &state, &grant_type);
     McpAuthorizationSnapshot {
         server_id: status.server_id,
         state,
@@ -7564,6 +7624,8 @@ fn map_mcp_authorization_status(
         job_state,
         next_action,
         redaction_marker: status.redaction_marker,
+        grant_type,
+        binding_digest: status.binding_digest.unwrap_or_default(),
     }
 }
 
@@ -7571,7 +7633,7 @@ fn map_mcp_authorization_revoke(
     revoked: zen_agent_app::McpAuthorizationRevokeOperatorResult,
 ) -> McpAuthorizationSnapshot {
     let state = revoked.state.as_str().to_owned();
-    let next_action = mcp_authorization_next_action(&revoked.server_id, &state);
+    let next_action = mcp_authorization_next_action(&revoked.server_id, &state, "");
     McpAuthorizationSnapshot {
         server_id: revoked.server_id,
         state,
@@ -7580,15 +7642,21 @@ fn map_mcp_authorization_revoke(
         job_state: String::new(),
         next_action,
         redaction_marker: revoked.redaction_marker,
+        grant_type: String::new(),
+        binding_digest: String::new(),
     }
 }
 
-fn mcp_authorization_next_action(server_id: &str, state: &str) -> String {
+fn mcp_authorization_next_action(server_id: &str, state: &str, grant_type: &str) -> String {
     match state {
         "authorized" => format!("mcp check {server_id}"),
         "device_pending" => format!("mcp authorization-status {server_id}"),
         "authorization_required" | "expired" | "denied" | "revoked" | "stale" | "failed" => {
-            format!("mcp authorize {server_id}")
+            if grant_type == "authorization_code_pkce" {
+                format!("mcp authorize --pkce {server_id}")
+            } else {
+                format!("mcp authorize {server_id}")
+            }
         }
         _ => String::new(),
     }
@@ -7603,6 +7671,18 @@ fn mcp_device_authorization_job_state(
         zen_agent_domain::McpOAuthDeviceAuthorizationJobState::Authorized => "authorized",
         zen_agent_domain::McpOAuthDeviceAuthorizationJobState::Denied => "denied",
         zen_agent_domain::McpOAuthDeviceAuthorizationJobState::Expired => "expired",
+    }
+}
+
+fn mcp_pkce_authorization_job_state(
+    state: zen_agent_domain::McpOAuthPkceAuthorizationJobState,
+) -> &'static str {
+    match state {
+        zen_agent_domain::McpOAuthPkceAuthorizationJobState::Pending => "pending",
+        zen_agent_domain::McpOAuthPkceAuthorizationJobState::Authorized => "authorized",
+        zen_agent_domain::McpOAuthPkceAuthorizationJobState::Denied => "denied",
+        zen_agent_domain::McpOAuthPkceAuthorizationJobState::Expired => "expired",
+        zen_agent_domain::McpOAuthPkceAuthorizationJobState::Failed => "failed",
     }
 }
 

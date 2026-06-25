@@ -58,7 +58,8 @@ use zen_agent_proto::control::{
     RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
     ResumeParentFromTaskGraphRequest, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
     ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest,
-    RevokeMcpAuthorizationRequest, RevokeRememberedApprovalRequest,
+    McpAuthorizationGrantIntent, McpServerAuthorizationStartSnapshot, RevokeMcpAuthorizationRequest,
+    RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
     StartMcpAuthorizationRequest, StartSessionRequest, SubmitChannelIngressRequest,
@@ -455,6 +456,7 @@ async fn grpc_mcp_authorization_controls_are_redacted_and_local_first() -> Resul
     let missing = extensions
         .start_mcp_authorization(StartMcpAuthorizationRequest {
             server_id: "missing".to_owned(),
+            grant_intent: 0,
         })
         .await
         .expect_err("missing server");
@@ -516,6 +518,68 @@ async fn grpc_mcp_authorization_controls_are_redacted_and_local_first() -> Resul
     assert!(!rendered.contains("REFRESH_TOKEN_M3_GRPC_SENTINEL"));
     assert!(!rendered.contains("DEVICE_CODE_M3_GRPC_SENTINEL"));
     assert!(!rendered.contains("RAW_BODY_M3_GRPC_SENTINEL"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_mcp_pkce_authorization_surface_is_additive_and_redacted() -> Result<()> {
+    let (endpoint, _config, shutdown_tx, server_task) =
+        spawn_mcp_operator_service_with_oauth_config().await?;
+    let mut extensions = ExtensionControlClient::connect(endpoint.clone()).await?;
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    diagnostics
+        .upsert_external_source_trust_policy(UpsertExternalSourceTrustPolicyRequest {
+            source_kind: "mcp".to_owned(),
+            source_id: "mcp.docs_http".to_owned(),
+            allowed_credential_scopes: vec!["mcp".to_owned()],
+            allowed_tool_permission_levels: vec!["read".to_owned()],
+            allowed_transports: vec!["http".to_owned()],
+            allow_network_egress: true,
+            allow_local_process: false,
+            secret_injection_mode: "env_reference_only".to_owned(),
+            diagnostics_visibility: "redacted_summary".to_owned(),
+            readiness_state: "trusted".to_owned(),
+        })
+        .await?;
+
+    let err = extensions
+        .start_mcp_authorization(StartMcpAuthorizationRequest {
+            server_id: "docs_http".to_owned(),
+            grant_intent: McpAuthorizationGrantIntent::AuthorizationCodePkce as i32,
+        })
+        .await
+        .expect_err("device-policy config must reject explicit pkce intent");
+    assert_ne!(err.code(), tonic::Code::Ok);
+    assert_eq!(err.message(), "mcp.authorization.pkce_required");
+
+    let snapshot = McpServerAuthorizationStartSnapshot {
+        server_id: "docs_http".to_owned(),
+        job_id: "pkce-job".to_owned(),
+        verification_uri: String::new(),
+        user_code: String::new(),
+        expires_at: "2026-06-25T00:10:00Z".to_owned(),
+        poll_interval_secs: 0,
+        state: "pending".to_owned(),
+        reason_code: "mcp.authorization.pkce_required".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+        grant_type: "authorization_code_pkce".to_owned(),
+        authorization_url: "https://issuer.example/authorize?response_type=code".to_owned(),
+        redirect_uri: "http://127.0.0.1:49152/callback".to_owned(),
+        callback_address: "127.0.0.1:49152".to_owned(),
+        binding_digest: "sha256:abc".to_owned(),
+    };
+    let rendered = format!("{snapshot:?}");
+    for sentinel in [
+        "PKCE_VERIFIER_M3_GRPC_SENTINEL",
+        "PKCE_CODE_M3_GRPC_SENTINEL",
+        "ACCESS_TOKEN_M3_GRPC_SENTINEL",
+        "REFRESH_TOKEN_M3_GRPC_SENTINEL",
+    ] {
+        assert!(!rendered.contains(sentinel));
+    }
 
     let _ = shutdown_tx.send(());
     server_task.await??;

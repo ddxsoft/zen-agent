@@ -39,6 +39,7 @@ use zen_agent_proto::control::{
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
     ListTaskGraphsRequest, ListTasksReply, ListUpcomingSchedulesReply,
     ListUpcomingSchedulesRequest, ManagedRuntimeStatusSnapshot, McpAuthorizationSnapshot,
+    McpAuthorizationGrantIntent,
     McpServerAuthorizationStartSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot,
     MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, MemoryRecallCitationSnapshot,
     ModelDescriptor, PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot,
@@ -357,6 +358,8 @@ fn proto_exposes_mcp_operator_workflow_contract() {
 fn proto_exposes_mcp_authorization_control_contract() {
     let proto = include_str!("../proto/zen_agent/control_plane.proto");
     assert!(proto.contains("message StartMcpAuthorizationRequest"));
+    assert!(proto.contains("enum McpAuthorizationGrantIntent"));
+    assert!(proto.contains("AUTHORIZATION_CODE_PKCE"));
     assert!(proto.contains("message GetMcpAuthorizationStatusRequest"));
     assert!(proto.contains("message RevokeMcpAuthorizationRequest"));
     assert!(proto.contains("rpc StartMcpAuthorization"));
@@ -371,6 +374,7 @@ fn proto_exposes_mcp_authorization_control_contract() {
     let _client = std::any::type_name::<ExtensionControlClient<tonic::transport::Channel>>();
     let start_request = StartMcpAuthorizationRequest {
         server_id: "docs_http".to_owned(),
+        grant_intent: McpAuthorizationGrantIntent::DeviceAuthorization as i32,
     };
     let status_request = GetMcpAuthorizationStatusRequest {
         server_id: "docs_http".to_owned(),
@@ -388,6 +392,11 @@ fn proto_exposes_mcp_authorization_control_contract() {
         state: "pending".to_owned(),
         reason_code: "mcp.authorization.device_pending".to_owned(),
         redaction_marker: "REDACTED".to_owned(),
+        grant_type: "device_authorization".to_owned(),
+        authorization_url: String::new(),
+        redirect_uri: String::new(),
+        callback_address: String::new(),
+        binding_digest: String::new(),
     };
     let status = McpAuthorizationSnapshot {
         server_id: "docs_http".to_owned(),
@@ -397,6 +406,8 @@ fn proto_exposes_mcp_authorization_control_contract() {
         job_state: String::new(),
         next_action: "mcp authorize docs_http".to_owned(),
         redaction_marker: "REDACTED".to_owned(),
+        grant_type: "device_authorization".to_owned(),
+        binding_digest: String::new(),
     };
     let start_reply = StartMcpAuthorizationReply {
         authorization: Some(start),

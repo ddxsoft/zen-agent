@@ -1207,8 +1207,15 @@ message CheckMcpServerReply {
   optional McpServerCheckEvidence evidence = 1;
 }
 
+enum McpAuthorizationGrantIntent {
+  MCP_AUTHORIZATION_GRANT_INTENT_UNSPECIFIED = 0;
+  MCP_AUTHORIZATION_GRANT_INTENT_DEVICE_AUTHORIZATION = 1;
+  MCP_AUTHORIZATION_GRANT_INTENT_AUTHORIZATION_CODE_PKCE = 2;
+}
+
 message StartMcpAuthorizationRequest {
   string server_id = 1;
+  McpAuthorizationGrantIntent grant_intent = 2;
 }
 
 message McpServerAuthorizationStartSnapshot {
@@ -1221,6 +1228,11 @@ message McpServerAuthorizationStartSnapshot {
   string state = 7;
   string reason_code = 8;
   string redaction_marker = 9;
+  string grant_type = 10;
+  string authorization_url = 11;
+  string redirect_uri = 12;
+  string callback_address = 13;
+  string binding_digest = 14;
 }
 
 message StartMcpAuthorizationReply {
@@ -1239,6 +1251,8 @@ message McpAuthorizationSnapshot {
   string job_state = 5;
   string next_action = 6;
   string redaction_marker = 7;
+  string grant_type = 8;
+  string binding_digest = 9;
 }
 
 message GetMcpAuthorizationStatusReply {
