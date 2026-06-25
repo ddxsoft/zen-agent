@@ -918,6 +918,80 @@ async fn mcp_catalog_projects_mutation_tools_as_hidden_until_granted() -> Result
 }
 
 #[tokio::test]
+async fn mcp_sse_read_only_tool_requires_exact_allowlist() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(std::env::temp_dir().join(format!(
+            "zen-agent-mcp-sse-snapshot-{}",
+            uuid::Uuid::new_v4()
+        )))
+        .build_mcp_operator_with_config(
+            Arc::new(zen_agent_adapters::McpStdioClient::fake_for_test(
+                "docs_sse",
+                vec![
+                    McpToolDescriptor {
+                        name: "search_docs_0".to_owned(),
+                        description: "Search docs".to_owned(),
+                        input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                        read_only: true,
+                    },
+                    McpToolDescriptor {
+                        name: "search_docs_prefix_only".to_owned(),
+                        description: "Prefix-only search".to_owned(),
+                        input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                        read_only: true,
+                    },
+                    McpToolDescriptor {
+                        name: "write_docs".to_owned(),
+                        description: "Write docs".to_owned(),
+                        input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                        read_only: false,
+                    },
+                ],
+                Vec::new(),
+            )),
+            sse_read_only_mcp_operator_catalog("docs_sse"),
+            vec![zen_agent_app::sse_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000742",
+                "mcp.docs_sse",
+            )?],
+        )
+        .await?;
+
+    service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_sse")
+        .await?;
+
+    let visible = service.list_visible_tools_for_model().await?;
+    assert!(visible
+        .iter()
+        .any(|tool| tool.name == "mcp.docs_sse.search_docs_0"));
+    assert!(!visible
+        .iter()
+        .any(|tool| tool.name == "mcp.docs_sse.search_docs_prefix_only"));
+    assert!(!visible
+        .iter()
+        .any(|tool| tool.name == "mcp.docs_sse.write_docs"));
+
+    let registered = service.list_registered_tools(ToolSpecQuery::all()).await?;
+    let projected = registered
+        .iter()
+        .find(|tool| tool.name == "mcp.docs_sse.search_docs_0")
+        .expect("sse read-only mcp tool registered");
+    assert_eq!(projected.backend, ToolBackend::Mcp);
+    assert_eq!(projected.permission_level, ToolPermissionLevel::Read);
+    assert_eq!(projected.required_sandbox_capabilities, vec!["mcp_sse"]);
+
+    assert!(!registered
+        .iter()
+        .any(|tool| tool.name == "mcp.docs_sse.search_docs_prefix_only"));
+    assert!(!registered
+        .iter()
+        .any(|tool| tool.name == "mcp.docs_sse.write_docs"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn current_mcp_snapshot_tool_executes_through_the_runtime_mcp_client() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(std::env::temp_dir().join(format!(
@@ -1010,6 +1084,43 @@ fn mutation_mcp_operator_catalog(
             allowed_tool_names: vec!["apply_patch".to_owned()],
             allowed_resource_uri_prefixes: Vec::new(),
             read_only: false,
+            trust_state: Some("trusted".to_owned()),
+            oauth_registration: None,
+        }],
+        errors: Vec::new(),
+    }
+}
+
+fn sse_read_only_mcp_operator_catalog(
+    server_id: &str,
+) -> zen_agent_app::McpOperatorConfigCatalogInput {
+    zen_agent_app::McpOperatorConfigCatalogInput {
+        configs: vec![zen_agent_app::McpOperatorConfigInput {
+            server_id: server_id.to_owned(),
+            display_name: "Docs SSE".to_owned(),
+            enabled: true,
+            transport: "sse".to_owned(),
+            command: None,
+            runtime_kind: None,
+            script_entrypoint: None,
+            runtime_resolution: None,
+            endpoint_url: Some("https://mcp.example.test/events".to_owned()),
+            args: Vec::new(),
+            working_dir: None,
+            env_keys: Vec::new(),
+            credential_ref: Some("credential.mcp.docs".to_owned()),
+            header_ref_names: vec!["Authorization".to_owned()],
+            credential_env_keys: vec!["ZEN_AGENT_MCP_DOCS_TOKEN".to_owned()],
+            timeout_secs: 10,
+            connect_timeout_secs: 10,
+            request_timeout_secs: 10,
+            max_response_bytes: 65536,
+            allow_localhost: false,
+            startup_policy: "manual".to_owned(),
+            allowed_tool_name_prefixes: vec!["search_docs".to_owned()],
+            allowed_tool_names: vec!["search_docs_0".to_owned(), "write_docs".to_owned()],
+            allowed_resource_uri_prefixes: Vec::new(),
+            read_only: true,
             trust_state: Some("trusted".to_owned()),
             oauth_registration: None,
         }],
