@@ -6,6 +6,7 @@ use std::{
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+use reqwest::Url;
 use zen_agent_domain::McpConnectionState;
 use zen_agent_ports::{
     McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
@@ -33,7 +34,20 @@ pub struct McpSseServerConfig {
 pub struct McpSseClient {
     configs: Arc<BTreeMap<String, McpSseServerConfig>>,
     statuses: Arc<Mutex<BTreeMap<String, McpConnectionStatus>>>,
+    sessions: Arc<Mutex<BTreeMap<String, McpSseSession>>>,
     client: reqwest::Client,
+}
+
+#[derive(Debug, Clone)]
+struct McpSseSession {
+    request_endpoint_url: String,
+    next_request_id: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedSseEvent {
+    event_type: String,
+    data: String,
 }
 
 impl McpSseClient {
@@ -60,6 +74,7 @@ impl McpSseClient {
                     .collect(),
             ),
             statuses: Arc::new(Mutex::new(BTreeMap::new())),
+            sessions: Arc::new(Mutex::new(BTreeMap::new())),
             client,
         })
     }
@@ -107,24 +122,41 @@ impl McpSseClient {
         params: serde_json::Value,
     ) -> Result<serde_json::Value> {
         let config = self.config(server_id)?;
+        let (request_endpoint_url, request_id) = {
+            let mut sessions = self.sessions.lock().expect("mcp sse session mutex");
+            let session = sessions
+                .get_mut(server_id)
+                .ok_or_else(|| anyhow!("mcp.sse.session_missing"))?;
+            let request_id = session.next_request_id;
+            session.next_request_id += 1;
+            (session.request_endpoint_url.clone(), request_id)
+        };
         let response = self
             .client
-            .post(&config.endpoint_url)
-            .json(&build_mcp_json_rpc_request(1, method, params))
+            .post(&request_endpoint_url)
+            .json(&build_mcp_json_rpc_request(request_id, method, params))
             .send()
-            .await?;
+            .await
+            .map_err(map_reqwest_error)?;
         let status = response.status();
         if !status.is_success() {
-            return Err(anyhow!("MCP SSE request failed with status {status}"));
+            return Err(anyhow!("mcp.sse.stream_closed"));
         }
-        let body = response.text().await?;
-        if body.len() as u64 > config.max_response_bytes {
-            return Err(anyhow!("MCP SSE response exceeds configured bound"));
+        let body = response.text().await.map_err(map_reqwest_error)?;
+        let event = parse_first_sse_event(&body, config.max_response_bytes)?;
+        if event.event_type != "message" {
+            return Err(anyhow!("mcp.sse.event_malformed"));
         }
-        let response_json: serde_json::Value = serde_json::from_str(&body)
-            .map_err(|error| anyhow!("MCP SSE protocol_invalid: {error}"))?;
-        extract_mcp_json_rpc_result(response_json)
-            .map_err(|error| anyhow!("MCP SSE {}: {error}", classify_sse_mcp_error(&error)))
+        let response_json: serde_json::Value =
+            serde_json::from_str(&event.data).map_err(|_| anyhow!("mcp.sse.event_malformed"))?;
+        let response_id = response_json
+            .get("id")
+            .and_then(|value| value.as_u64())
+            .ok_or_else(|| anyhow!("mcp.sse.response_unmatched"))?;
+        if response_id != request_id {
+            return Err(anyhow!("mcp.sse.response_unmatched"));
+        }
+        extract_mcp_json_rpc_result(response_json).map_err(|_| anyhow!("mcp.sse.event_malformed"))
     }
 }
 
@@ -133,28 +165,40 @@ impl McpClientPort for McpSseClient {
     async fn initialize(&self, request: McpInitializeRequest) -> Result<McpConnectionStatus> {
         let result = async {
             let config = self.config(&request.server_id)?;
+            validate_sse_endpoint(config)?;
             let response = self
                 .client
                 .get(&config.endpoint_url)
                 .header(reqwest::header::ACCEPT, "text/event-stream")
                 .send()
-                .await?;
+                .await
+                .map_err(map_reqwest_error)?;
             if !response.status().is_success() {
-                return Err(anyhow!(
-                    "MCP SSE stream failed with status {}",
-                    response.status()
-                ));
+                return Err(anyhow!("mcp.sse.stream_closed"));
             }
             if let Some(content_type) = response.headers().get(reqwest::header::CONTENT_TYPE) {
                 let content_type = content_type.to_str().unwrap_or_default();
                 if !content_type.starts_with("text/event-stream") {
-                    return Err(anyhow!("MCP SSE protocol_invalid content type"));
+                    return Err(anyhow!("mcp.sse.event_malformed"));
                 }
             }
-            let body = response.text().await?;
-            let event = parse_first_sse_json_rpc_event(&body)
-                .map_err(|error| anyhow!("MCP SSE protocol_invalid: {error}"))?;
-            extract_mcp_json_rpc_result(event)
+            let body = response.text().await.map_err(map_reqwest_error)?;
+            let event = parse_first_sse_event(&body, config.max_response_bytes)?;
+            if event.event_type != "endpoint" {
+                return Err(anyhow!("mcp.sse.session_missing"));
+            }
+            let request_endpoint_url = resolve_request_endpoint(&config.endpoint_url, &event.data)?;
+            self.sessions
+                .lock()
+                .expect("mcp sse session mutex")
+                .insert(
+                    request.server_id.clone(),
+                    McpSseSession {
+                        request_endpoint_url,
+                        next_request_id: 1,
+                    },
+                );
+            Ok(())
         }
         .await;
 
@@ -169,14 +213,14 @@ impl McpClientPort for McpSseClient {
                 Ok(status)
             }
             Err(error) => {
-                let category = classify_sse_mcp_error(&error);
+                let reason = classify_sse_mcp_error(&error);
                 let status = McpConnectionStatus {
                     server_id: request.server_id,
                     state: McpConnectionState::Degraded.as_str().to_owned(),
-                    message: format!("MCP SSE {category}"),
+                    message: reason.to_owned(),
                 };
                 self.set_status(status);
-                Err(anyhow!("MCP SSE {category}: {error}"))
+                Err(anyhow!("{reason}"))
             }
         }
     }
@@ -238,38 +282,112 @@ impl McpClientPort for McpSseClient {
             .lock()
             .expect("mcp sse status mutex")
             .remove(server_id);
+        self.sessions
+            .lock()
+            .expect("mcp sse session mutex")
+            .remove(server_id);
         Ok(())
     }
 }
 
-fn parse_first_sse_json_rpc_event(body: &str) -> Result<serde_json::Value> {
-    let data = body
+fn validate_sse_endpoint(config: &McpSseServerConfig) -> Result<()> {
+    let url = Url::parse(&config.endpoint_url).map_err(|_| anyhow!("mcp.sse.endpoint_untrusted"))?;
+    let scheme = url.scheme();
+    let is_loopback = url.host_str().is_some_and(|host| {
+        matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]")
+    });
+    if scheme == "https" || (scheme == "http" && is_loopback) {
+        Ok(())
+    } else {
+        Err(anyhow!("mcp.sse.endpoint_untrusted"))
+    }
+}
+
+fn parse_first_sse_event(body: &str, max_response_bytes: u64) -> Result<ParsedSseEvent> {
+    if body.is_empty() {
+        return Err(anyhow!("mcp.sse.stream_closed"));
+    }
+    if body.len() as u64 > max_response_bytes {
+        return Err(anyhow!("mcp.sse.event_too_large"));
+    }
+    let first = body.split("\n\n").next().unwrap_or_default();
+    if first.trim().is_empty() {
+        return Err(anyhow!("mcp.sse.stream_closed"));
+    }
+    let event_type = first
+        .lines()
+        .find_map(|line| line.strip_prefix("event:"))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("message")
+        .to_owned();
+    let data = first
         .lines()
         .filter_map(|line| line.strip_prefix("data:"))
         .map(str::trim)
         .collect::<Vec<_>>()
         .join("\n");
     if data.is_empty() {
-        return Err(anyhow!("missing SSE data event"));
+        return Err(anyhow!("mcp.sse.event_malformed"));
     }
-    Ok(serde_json::from_str(&data)?)
+    if data.len() as u64 > max_response_bytes {
+        return Err(anyhow!("mcp.sse.event_too_large"));
+    }
+    Ok(ParsedSseEvent { event_type, data })
+}
+
+fn resolve_request_endpoint(base_url: &str, endpoint: &str) -> Result<String> {
+    let base = Url::parse(base_url).map_err(|_| anyhow!("mcp.sse.endpoint_untrusted"))?;
+    let endpoint = endpoint.trim();
+    let resolved = if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
+        Url::parse(endpoint).map_err(|_| anyhow!("mcp.sse.session_missing"))?
+    } else {
+        base.join(endpoint)
+            .map_err(|_| anyhow!("mcp.sse.session_missing"))?
+    };
+    if resolved.scheme() != base.scheme()
+        || resolved.host_str() != base.host_str()
+        || resolved.port_or_known_default() != base.port_or_known_default()
+    {
+        return Err(anyhow!("mcp.sse.endpoint_untrusted"));
+    }
+    Ok(resolved.to_string())
+}
+
+fn map_reqwest_error(error: reqwest::Error) -> anyhow::Error {
+    if error.is_timeout() {
+        anyhow!("mcp.sse.request_timeout")
+    } else {
+        anyhow!("mcp.sse.stream_closed")
+    }
 }
 
 fn classify_sse_mcp_error(error: &anyhow::Error) -> &'static str {
     let message = error.to_string().to_ascii_lowercase();
-    if message.contains("401") || message.contains("unauthorized") {
-        "unauthorized"
-    } else if message.contains("timeout") {
-        "timeout"
-    } else if message.contains("tls") || message.contains("certificate") {
-        "tls_failed"
-    } else if message.contains("missing sse")
-        || message.contains("missing mcp json-rpc result")
-        || message.contains("protocol")
+    if message.contains("mcp.sse.endpoint_untrusted") {
+        "mcp.sse.endpoint_untrusted"
+    } else if message.contains("mcp.sse.session_missing") {
+        "mcp.sse.session_missing"
+    } else if message.contains("mcp.sse.event_too_large") {
+        "mcp.sse.event_too_large"
+    } else if message.contains("mcp.sse.response_unmatched") {
+        "mcp.sse.response_unmatched"
+    } else if message.contains("mcp.sse.request_timeout") || message.contains("timeout") {
+        "mcp.sse.request_timeout"
+    } else if message.contains("mcp.sse.stream_closed") {
+        "mcp.sse.stream_closed"
+    } else if message.contains("mcp.sse.event_malformed")
         || message.contains("json")
+        || message.contains("protocol")
     {
-        "protocol_invalid"
+        "mcp.sse.event_malformed"
+    } else if message.contains("401") || message.contains("unauthorized") {
+        "mcp.sse.negotiation_failed"
+    } else if message.contains("timeout") {
+        "mcp.sse.request_timeout"
+    } else if message.contains("tls") || message.contains("certificate") {
+        "mcp.sse.negotiation_failed"
     } else {
-        "connect_failed"
+        "mcp.sse.negotiation_failed"
     }
 }
