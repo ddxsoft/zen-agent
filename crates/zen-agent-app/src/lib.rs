@@ -95,7 +95,8 @@ pub use learning::snapshot::{
 pub use mcp::authorization::{
     McpAuthorizationAppService, McpAuthorizationPollOperatorResult,
     McpAuthorizationRevokeOperatorResult, McpAuthorizationStartOperatorResult,
-    McpAuthorizationStatusSnapshot,
+    McpAuthorizationStatusSnapshot, McpPkceAuthorizationStartOperatorResult,
+    McpPkceCallbackInput,
 };
 pub use mcp::operator::{
     McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,

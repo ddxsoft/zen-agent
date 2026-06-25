@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use anyhow::anyhow;
 use async_trait::async_trait;
 use uuid::Uuid;
@@ -26,7 +26,8 @@ use zen_agent_ports::{
     FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
     HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort,
     McpAuthorizationStorePort, McpClientPort, McpConfigStorePort, McpOAuthAuthorizationWorkflowPort,
-    McpOAuthDeviceAuthorizationStorePort, McpOAuthTokenStorePort, McpOperatorStorePort,
+    McpOAuthDeviceAuthorizationStorePort, McpOAuthPkceAuthorizationStorePort,
+    McpOAuthTokenStorePort, McpOperatorStorePort,
     McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort,
     PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
@@ -133,6 +134,17 @@ use crate::{
     task::workflow::tool_calls::ParsedToolPrompt,
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct McpPkceAuthorizationSecretMaterial {
+    pub server_id: String,
+    pub state: String,
+    pub nonce: String,
+    pub code_verifier: String,
+}
+
+pub(crate) type McpPkceAuthorizationSecretStore =
+    Arc<tokio::sync::Mutex<HashMap<String, McpPkceAuthorizationSecretMaterial>>>;
+
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
@@ -145,6 +157,8 @@ pub(crate) struct RuntimeOptions {
     pub mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     pub mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
     pub mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
+    pub mcp_oauth_pkce_authorization_store: Option<Arc<dyn McpOAuthPkceAuthorizationStorePort>>,
+    pub mcp_oauth_pkce_authorization_secrets: McpPkceAuthorizationSecretStore,
     pub mcp_oauth_authorization_workflow: Option<Arc<dyn McpOAuthAuthorizationWorkflowPort>>,
     pub executable_source_lifecycle_store: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
     pub external_source_trust_policy_store: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,

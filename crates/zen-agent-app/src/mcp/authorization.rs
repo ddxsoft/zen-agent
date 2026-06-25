@@ -1,22 +1,28 @@
 use anyhow::{anyhow, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
 use zen_agent_domain::{
     ExternalSourceId, ExternalSourceKind, McpAuthorizationState, McpOAuthAuthorizationRecord,
     McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId,
-    McpOAuthDeviceAuthorizationJobState, McpOAuthGrantPolicy, McpOAuthRegistration,
-    McpOAuthRegistrationInput, McpOperatorOAuthRegistrationSummary, McpServerId,
+    McpOAuthDeviceAuthorizationJobState, McpOAuthGrantPolicy, McpOAuthGrantType,
+    McpOAuthPkceAuthorizationJob, McpOAuthPkceAuthorizationJobId,
+    McpOAuthPkceAuthorizationJobInput, McpOAuthPkceAuthorizationJobState, McpOAuthRegistration,
+    McpOAuthRegistrationInput, McpOperatorOAuthRegistrationSummary,
+    McpPkceAuthorizationReasonCode, McpServerId,
 };
 use zen_agent_ports::{
     McpAuthorizationStorePort, McpOAuthAuthorizationWorkflowPort,
     McpOAuthDeviceAuthorizationStartRequest, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest, McpOAuthMetadataDiscoveryRequest,
-    McpOAuthMetadataRecord, McpOAuthRefreshOutcome, McpOAuthRefreshRequest, McpOAuthRevokeRequest,
-    McpOAuthTokenStorePort,
+    McpOAuthMetadataRecord, McpOAuthPkceAuthorizationStorePort,
+    McpOAuthPkceAuthorizationUrlRequest, McpOAuthPkceTokenExchangeOutcome,
+    McpOAuthPkceTokenExchangeRequest, McpOAuthRefreshOutcome, McpOAuthRefreshRequest,
+    McpOAuthRevokeRequest, McpOAuthTokenStorePort,
 };
 
 use crate::{
-    app::composition::RuntimeArchitecture,
+    app::composition::{McpPkceAuthorizationSecretMaterial, RuntimeArchitecture},
     build_bootstrap_workspace,
     mcp::operator::{digest_mcp_config, remote_trust_block_reason, McpOperatorConfigInput},
 };
@@ -37,9 +43,12 @@ pub struct McpAuthorizationStartOperatorResult {
 pub struct McpAuthorizationStatusSnapshot {
     pub server_id: String,
     pub job: Option<McpOAuthDeviceAuthorizationJob>,
+    pub pkce_job: Option<McpOAuthPkceAuthorizationJob>,
     pub authorization_state: Option<McpAuthorizationState>,
     pub reason_code: String,
     pub redaction_marker: String,
+    pub grant_type: Option<String>,
+    pub binding_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +66,28 @@ pub struct McpAuthorizationRevokeOperatorResult {
     pub redaction_marker: String,
 }
 pub type McpAuthorizationRefreshOperatorResult = McpAuthorizationRevokeOperatorResult;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpPkceAuthorizationStartOperatorResult {
+    pub server_id: String,
+    pub job_id: McpOAuthPkceAuthorizationJobId,
+    pub authorization_url: String,
+    pub redirect_uri: String,
+    pub callback_address: String,
+    pub expires_at: OffsetDateTime,
+    pub state: McpOAuthPkceAuthorizationJobState,
+    pub reason_code: String,
+    pub grant_type: McpOAuthGrantType,
+    pub redaction_marker: String,
+    pub binding_digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpPkceCallbackInput {
+    pub authorization_code: String,
+    pub state: String,
+    pub redirect_uri: String,
+}
 
 pub struct McpAuthorizationAppService<'a> {
     runtime: &'a RuntimeArchitecture,
@@ -169,6 +200,26 @@ impl<'a> McpAuthorizationAppService<'a> {
                 &config_digest_without_prefix(config),
             )
             .await?;
+        let pkce_job = if config
+            .oauth_registration
+            .as_ref()
+            .map(|summary| summary.grant_policy.trim() == "authorization_code_pkce")
+            .unwrap_or(false)
+        {
+            match self
+                .runtime
+                .options()
+                .mcp_oauth_pkce_authorization_store
+                .as_deref()
+            {
+                Some(store) => store
+                    .current_pkce_authorization_job(&workspace_id, &server)
+                    .await?,
+                None => None,
+            }
+        } else {
+            None
+        };
         let authorization = match metadata_record.as_ref() {
             Some(metadata_record) => {
                 let binding = metadata_record.registration.to_token_binding(
@@ -189,6 +240,19 @@ impl<'a> McpAuthorizationAppService<'a> {
             .as_ref()
             .map(|record| record.state)
             .or_else(|| {
+                pkce_job.as_ref().map(|job| match job.state {
+                    McpOAuthPkceAuthorizationJobState::Pending => {
+                        McpAuthorizationState::DevicePending
+                    }
+                    McpOAuthPkceAuthorizationJobState::Authorized => {
+                        McpAuthorizationState::Authorized
+                    }
+                    McpOAuthPkceAuthorizationJobState::Denied => McpAuthorizationState::Denied,
+                    McpOAuthPkceAuthorizationJobState::Expired => McpAuthorizationState::Expired,
+                    McpOAuthPkceAuthorizationJobState::Failed => McpAuthorizationState::Failed,
+                })
+            })
+            .or_else(|| {
                 job.as_ref().map(|job| match job.state {
                     McpOAuthDeviceAuthorizationJobState::Pending
                     | McpOAuthDeviceAuthorizationJobState::SlowDown => {
@@ -204,6 +268,7 @@ impl<'a> McpAuthorizationAppService<'a> {
         let reason_code = authorization
             .as_ref()
             .and_then(|record| record.reason_code.clone())
+            .or_else(|| pkce_job.as_ref().and_then(|job| job.reason_code.clone()))
             .or_else(|| {
                 job.as_ref().map(|job| {
                     job.reason_code
@@ -215,10 +280,230 @@ impl<'a> McpAuthorizationAppService<'a> {
         Ok(McpAuthorizationStatusSnapshot {
             server_id: config.server_id.clone(),
             job,
+            pkce_job: pkce_job.clone(),
             authorization_state,
             reason_code,
             redaction_marker: "REDACTED".to_owned(),
+            grant_type: Some(
+                pkce_job
+                    .as_ref()
+                    .map(|job| job.grant_type().as_str())
+                    .unwrap_or_else(|| McpOAuthGrantType::DeviceAuthorization.as_str())
+                    .to_owned(),
+            ),
+            binding_digest: authorization
+                .as_ref()
+                .map(|record| binding_digest(&record.binding))
+                .or_else(|| pkce_job.as_ref().map(|job| binding_digest(&job.binding))),
         })
+    }
+
+    pub async fn authorize_mcp_server_with_pkce_for_operator(
+        &self,
+        server_id: &str,
+    ) -> Result<McpPkceAuthorizationStartOperatorResult> {
+        let config = self.config(server_id)?;
+        self.ensure_authorization_gates(config).await?;
+        let summary = config
+            .oauth_registration
+            .as_ref()
+            .ok_or_else(|| anyhow!("mcp.authorization.metadata_invalid"))?;
+        if summary.grant_policy.trim() != "authorization_code_pkce" {
+            return Err(anyhow!("mcp.authorization.pkce_required"));
+        }
+
+        let workspace_id = build_bootstrap_workspace();
+        let server_id = McpServerId::new(config.server_id.clone())?;
+        let workflow = self.workflow()?;
+        let metadata = workflow
+            .discover_metadata(McpOAuthMetadataDiscoveryRequest {
+                metadata_url: format!(
+                    "{}/.well-known/oauth-authorization-server",
+                    summary.issuer.trim_end_matches('/')
+                ),
+                expected_issuer: summary.issuer.clone(),
+            })
+            .await
+            .map_err(|_| anyhow!("mcp.authorization.metadata_invalid"))?;
+        let registration = registration_from_summary(summary, metadata_digest(&metadata)?)?;
+        let binding = registration.to_token_binding(
+            workspace_id.clone(),
+            server_id.clone(),
+            config_digest_without_prefix(config),
+        )?;
+        self.device_store()?
+            .upsert_oauth_metadata(McpOAuthMetadataRecord {
+                workspace_id: workspace_id.clone(),
+                server_id: server_id.clone(),
+                registration: registration.clone(),
+                config_digest: binding.config_digest.clone(),
+                metadata: metadata.clone(),
+                updated_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+
+        let callback_address = "127.0.0.1:49152".to_owned();
+        let redirect_uri = format!("http://{callback_address}/callback");
+        let state = random_pkce_secret("state");
+        let nonce = random_pkce_secret("nonce");
+        let code_verifier = random_pkce_secret("verifier");
+        let code_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
+        let started = workflow
+            .start_pkce_authorization(McpOAuthPkceAuthorizationUrlRequest {
+                metadata,
+                registration,
+                redirect_uri: redirect_uri.clone(),
+                state: state.clone(),
+                nonce: nonce.clone(),
+                code_challenge: code_challenge.clone(),
+            })
+            .await?;
+        let now = OffsetDateTime::now_utc();
+        let job_id = McpOAuthPkceAuthorizationJobId::new(uuid::Uuid::new_v4().to_string())?;
+        let expires_at = now + Duration::minutes(10);
+        let job = McpOAuthPkceAuthorizationJob::new_pending(McpOAuthPkceAuthorizationJobInput {
+            job_id: job_id.clone(),
+            workspace_id,
+            server_id,
+            binding: binding.clone(),
+            redirect_uri: redirect_uri.clone(),
+            callback_address: callback_address.clone(),
+            state_digest: sha256_hex(&state),
+            nonce_digest: sha256_hex(&nonce),
+            code_challenge_digest: sha256_hex(&code_challenge),
+            expires_at,
+            reason_code: Some(McpPkceAuthorizationReasonCode::PkceRequired.as_str().to_owned()),
+            now,
+        })?;
+        self.pkce_store()?
+            .upsert_pkce_authorization_job(job.clone())
+            .await?;
+        self.runtime
+            .options()
+            .mcp_oauth_pkce_authorization_secrets
+            .lock()
+            .await
+            .insert(
+                job_id.as_str().to_owned(),
+                McpPkceAuthorizationSecretMaterial {
+                    server_id: job.server_id.as_str().to_owned(),
+                    state,
+                    nonce,
+                    code_verifier,
+                },
+            );
+
+        Ok(McpPkceAuthorizationStartOperatorResult {
+            server_id: config.server_id.clone(),
+            job_id,
+            authorization_url: started.authorization_url,
+            redirect_uri,
+            callback_address,
+            expires_at,
+            state: McpOAuthPkceAuthorizationJobState::Pending,
+            reason_code: McpPkceAuthorizationReasonCode::PkceRequired.as_str().to_owned(),
+            grant_type: McpOAuthGrantType::AuthorizationCodePkce,
+            redaction_marker: "REDACTED".to_owned(),
+            binding_digest: binding_digest(&binding),
+        })
+    }
+
+    pub async fn complete_mcp_pkce_authorization_for_operator(
+        &self,
+        job_id: McpOAuthPkceAuthorizationJobId,
+        callback: McpPkceCallbackInput,
+    ) -> Result<McpAuthorizationRevokeOperatorResult> {
+        let secrets = self
+            .runtime
+            .options()
+            .mcp_oauth_pkce_authorization_secrets
+            .lock()
+            .await
+            .remove(job_id.as_str())
+            .ok_or_else(|| anyhow!(McpPkceAuthorizationReasonCode::JobReplayed.as_str()))?;
+        if sha256_hex(&callback.state) != sha256_hex(&secrets.state) {
+            return Err(anyhow!(McpPkceAuthorizationReasonCode::StateMismatch.as_str()));
+        }
+        let workspace_id = build_bootstrap_workspace();
+        let current = self
+            .pkce_store()?
+            .current_pkce_authorization_job(&workspace_id, &McpServerId::new(secrets.server_id)?)
+            .await?;
+        let job = current.ok_or_else(|| anyhow!("mcp.authorization.required"))?;
+        if sha256_hex(&secrets.nonce) != job.nonce_digest {
+            return Err(anyhow!(McpPkceAuthorizationReasonCode::NonceMismatch.as_str()));
+        }
+        if job.job_id != job_id || job.state != McpOAuthPkceAuthorizationJobState::Pending {
+            return Err(anyhow!(McpPkceAuthorizationReasonCode::JobReplayed.as_str()));
+        }
+        if job.expires_at <= OffsetDateTime::now_utc() {
+            return Err(anyhow!(McpPkceAuthorizationReasonCode::CallbackTimeout.as_str()));
+        }
+        if callback.redirect_uri != job.redirect_uri {
+            return Err(anyhow!(McpPkceAuthorizationReasonCode::RedirectUriInvalid.as_str()));
+        }
+
+        let metadata_record = self
+            .device_store()?
+            .current_oauth_metadata_for_server(
+                &job.workspace_id,
+                &job.server_id,
+                &job.binding.config_digest,
+            )
+            .await?
+            .ok_or_else(|| anyhow!("mcp.authorization.metadata_invalid"))?;
+        let outcome = self
+            .workflow()?
+            .exchange_pkce_authorization_code(McpOAuthPkceTokenExchangeRequest {
+                binding: job.binding.clone(),
+                metadata: metadata_record.metadata,
+                authorization_code: callback.authorization_code,
+                redirect_uri: job.redirect_uri.clone(),
+                code_verifier: secrets.code_verifier,
+            })
+            .await?;
+        let now = OffsetDateTime::now_utc();
+        match outcome {
+            McpOAuthPkceTokenExchangeOutcome::Authorized { token_material } => {
+                self.token_store()?
+                    .store_tokens(&job.binding, token_material)
+                    .await?;
+                self.authorization_store()?
+                    .upsert_authorization(McpOAuthAuthorizationRecord::new(
+                        job.binding.clone(),
+                        McpAuthorizationState::Authorized,
+                        now,
+                        Some(now + Duration::hours(1)),
+                        Some("mcp.authorization.authorized".to_owned()),
+                    )?)
+                    .await?;
+                self.pkce_store()?
+                    .mark_pkce_authorization_job_state(
+                        &job.job_id,
+                        McpOAuthPkceAuthorizationJobState::Authorized,
+                        Some("mcp.authorization.authorized".to_owned()),
+                        now,
+                    )
+                    .await?;
+                Ok(McpAuthorizationRevokeOperatorResult {
+                    server_id: job.server_id.as_str().to_owned(),
+                    state: McpAuthorizationState::Authorized,
+                    reason_code: "mcp.authorization.authorized".to_owned(),
+                    redaction_marker: "REDACTED".to_owned(),
+                })
+            }
+            McpOAuthPkceTokenExchangeOutcome::Failed { reason_code } => {
+                self.pkce_store()?
+                    .mark_pkce_authorization_job_state(
+                        &job.job_id,
+                        McpOAuthPkceAuthorizationJobState::Failed,
+                        Some(reason_code.clone()),
+                        now,
+                    )
+                    .await?;
+                Err(anyhow!(reason_code))
+            }
+        }
     }
 
     pub async fn poll_mcp_authorization_for_operator(
@@ -536,6 +821,14 @@ impl<'a> McpAuthorizationAppService<'a> {
             .ok_or_else(|| anyhow!("mcp.authorization.store_unconfigured"))
     }
 
+    fn pkce_store(&self) -> Result<&dyn McpOAuthPkceAuthorizationStorePort> {
+        self.runtime
+            .options()
+            .mcp_oauth_pkce_authorization_store
+            .as_deref()
+            .ok_or_else(|| anyhow!("mcp.authorization.store_unconfigured"))
+    }
+
     fn authorization_store(&self) -> Result<&dyn McpAuthorizationStorePort> {
         self.runtime
             .options()
@@ -566,6 +859,18 @@ fn registration_from_summary(
         grant_policy: McpOAuthGrantPolicy::try_from(summary.grant_policy.as_str())?,
         metadata_digest,
     })
+}
+
+fn random_pkce_secret(label: &str) -> String {
+    format!("{label}-{}", uuid::Uuid::new_v4().simple())
+}
+
+fn sha256_hex(value: &str) -> String {
+    format!("{:x}", Sha256::digest(value.as_bytes()))
+}
+
+fn binding_digest(binding: &zen_agent_domain::McpOAuthTokenBinding) -> String {
+    format!("sha256:{}", sha256_hex(&format!("{binding:?}")))
 }
 
 fn metadata_digest(metadata: &zen_agent_domain::McpOAuthMetadata) -> Result<String> {

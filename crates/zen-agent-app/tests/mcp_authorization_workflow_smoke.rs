@@ -5,21 +5,24 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_app::{
     http_mcp_trust_policy_for_test, McpOperatorConfigCatalogInput, McpOperatorConfigInput,
-    McpOperatorOAuthRegistrationSummary, RuntimeBuilder,
+    McpOperatorOAuthRegistrationSummary, McpPkceCallbackInput, RuntimeBuilder,
 };
 use zen_agent_domain::{
     McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthDeviceAuthorizationJob,
     McpOAuthDeviceAuthorizationJobId, McpOAuthDeviceAuthorizationJobState, McpOAuthMetadata,
-    McpOAuthMetadataInput, McpOAuthTokenBinding, McpOAuthTokenBindingInput, McpOAuthTokenMaterial,
-    McpServerId, WorkspaceId,
+    McpOAuthMetadataInput, McpOAuthPkceAuthorizationJob, McpOAuthPkceAuthorizationJobId,
+    McpOAuthPkceAuthorizationJobState, McpOAuthTokenBinding, McpOAuthTokenBindingInput,
+    McpOAuthTokenMaterial, McpServerId, WorkspaceId,
 };
 use zen_agent_ports::{
     McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthAuthorizationWorkflowPort,
     McpOAuthDeviceAuthorizationStart, McpOAuthDeviceAuthorizationStartRequest,
     McpOAuthDeviceAuthorizationStorePort, McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest,
     McpOAuthMetadataDiscoveryRequest, McpOAuthMetadataQuery, McpOAuthMetadataRecord,
-    McpOAuthRefreshOutcome, McpOAuthRefreshRequest, McpOAuthRefreshToken, McpOAuthRevokeOutcome,
-    McpOAuthRevokeRequest, McpOAuthTokenStorePort,
+    McpOAuthPkceAuthorizationStorePort, McpOAuthPkceAuthorizationUrlRequest,
+    McpOAuthPkceAuthorizationUrlStart, McpOAuthPkceTokenExchangeOutcome,
+    McpOAuthPkceTokenExchangeRequest, McpOAuthRefreshOutcome, McpOAuthRefreshRequest,
+    McpOAuthRefreshToken, McpOAuthRevokeOutcome, McpOAuthRevokeRequest, McpOAuthTokenStorePort,
 };
 
 const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -30,6 +33,9 @@ const ACCESS_TOKEN_SENTINEL: &str = "ACCESS_TOKEN_M2_FINAL_SENTINEL";
 const REFRESH_TOKEN_SENTINEL: &str = "REFRESH_TOKEN_M2_FINAL_SENTINEL";
 const ACCESS_TOKEN_M3_SENTINEL: &str = "ACCESS_TOKEN_M3_REFRESH_SENTINEL";
 const REFRESH_TOKEN_M3_SENTINEL: &str = "REFRESH_TOKEN_M3_REFRESH_SENTINEL";
+const PKCE_CODE_SENTINEL: &str = "PKCE_CODE_M3_APP_SENTINEL";
+const PKCE_STATE_SENTINEL: &str = "PKCE_STATE_M3_APP_SENTINEL";
+const PKCE_VERIFIER_SENTINEL: &str = "PKCE_VERIFIER_M3_APP_SENTINEL";
 
 #[tokio::test]
 async fn device_authorization_start_dedupes_and_redacts_public_status() -> Result<()> {
@@ -517,6 +523,166 @@ async fn request_preflight_refreshes_once_when_authorization_requires_refresh() 
     Ok(())
 }
 
+#[tokio::test]
+async fn pkce_authorization_start_creates_redacted_loopback_job() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let public_store = Arc::new(FakePublicOAuthStore::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000755",
+            "mcp.docs_http",
+        )?),
+        workflow.clone(),
+        public_store.clone(),
+        Arc::new(FakeAuthorizationStore::default()),
+        Arc::new(FakeTokenStore::default()),
+        Some(pkce_oauth_operator_config()),
+    )
+    .await?;
+
+    let started = app
+        .mcp_authorization()
+        .authorize_mcp_server_with_pkce_for_operator("docs_http")
+        .await?;
+
+    assert_eq!(started.grant_type.as_str(), "authorization_code_pkce");
+    assert!(started.authorization_url.contains("response_type=code"));
+    assert!(started.redirect_uri.starts_with("http://127.0.0.1:"));
+    assert_eq!(started.redaction_marker, "REDACTED");
+    assert_eq!(workflow.metadata_count(), 1);
+    assert_eq!(workflow.pkce_start_count(), 1);
+    let status = app
+        .mcp_authorization()
+        .mcp_authorization_status_for_operator("docs_http")
+        .await?;
+    assert_eq!(status.grant_type.as_deref(), Some("authorization_code_pkce"));
+    assert_eq!(
+        status
+            .pkce_job
+            .as_ref()
+            .expect("pkce job")
+            .state,
+        McpOAuthPkceAuthorizationJobState::Pending
+    );
+    assert!(status
+        .binding_digest
+        .as_deref()
+        .unwrap_or_default()
+        .starts_with("sha256:"));
+    let rendered = format!("{started:?}{}", public_store.rendered());
+    for sentinel in [
+        PKCE_CODE_SENTINEL,
+        PKCE_STATE_SENTINEL,
+        PKCE_VERIFIER_SENTINEL,
+        ACCESS_TOKEN_SENTINEL,
+        REFRESH_TOKEN_SENTINEL,
+    ] {
+        assert!(!rendered.contains(sentinel));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn pkce_callback_success_writes_tokens_and_marks_authorized() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let public_store = Arc::new(FakePublicOAuthStore::default());
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000756",
+            "mcp.docs_http",
+        )?),
+        workflow.clone(),
+        public_store.clone(),
+        auth_store.clone(),
+        token_store.clone(),
+        Some(pkce_oauth_operator_config()),
+    )
+    .await?;
+
+    let started = app
+        .mcp_authorization()
+        .authorize_mcp_server_with_pkce_for_operator("docs_http")
+        .await?;
+    let state = workflow.latest_pkce_state().expect("pkce state");
+    let completed = app
+        .mcp_authorization()
+        .complete_mcp_pkce_authorization_for_operator(
+            started.job_id,
+            McpPkceCallbackInput {
+                authorization_code: PKCE_CODE_SENTINEL.to_owned(),
+                state,
+                redirect_uri: started.redirect_uri,
+            },
+        )
+        .await?;
+
+    assert_eq!(completed.state, McpAuthorizationState::Authorized);
+    assert_eq!(auth_store.latest_state(), Some(McpAuthorizationState::Authorized));
+    assert_eq!(
+        token_store
+            .latest_access_token()
+            .expect("access")
+            .expose_secret(),
+        ACCESS_TOKEN_SENTINEL
+    );
+    assert_eq!(public_store.latest_pkce_state(), Some(McpOAuthPkceAuthorizationJobState::Authorized));
+    assert_eq!(workflow.pkce_exchange_count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn pkce_callback_rejects_state_mismatch_and_replayed_job() -> Result<()> {
+    let workflow = Arc::new(FakeOAuthWorkflow::default());
+    let app = test_app(
+        Some(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000757",
+            "mcp.docs_http",
+        )?),
+        workflow,
+        Arc::new(FakePublicOAuthStore::default()),
+        Arc::new(FakeAuthorizationStore::default()),
+        Arc::new(FakeTokenStore::default()),
+        Some(pkce_oauth_operator_config()),
+    )
+    .await?;
+    let started = app
+        .mcp_authorization()
+        .authorize_mcp_server_with_pkce_for_operator("docs_http")
+        .await?;
+    let job_id = started.job_id.clone();
+
+    let err = app
+        .mcp_authorization()
+        .complete_mcp_pkce_authorization_for_operator(
+            started.job_id,
+            McpPkceCallbackInput {
+                authorization_code: PKCE_CODE_SENTINEL.to_owned(),
+                state: "wrong-state".to_owned(),
+                redirect_uri: started.redirect_uri.clone(),
+            },
+        )
+        .await
+        .expect_err("wrong state must fail");
+    assert!(err.to_string().contains("mcp.authorization.state_mismatch"));
+
+    let replay = app
+        .mcp_authorization()
+        .complete_mcp_pkce_authorization_for_operator(
+            job_id,
+            McpPkceCallbackInput {
+                authorization_code: PKCE_CODE_SENTINEL.to_owned(),
+                state: PKCE_STATE_SENTINEL.to_owned(),
+                redirect_uri: started.redirect_uri,
+            },
+        )
+        .await
+        .expect_err("consumed job secret must replay-fail");
+    assert!(replay.to_string().contains("mcp.authorization.job_replayed"));
+    Ok(())
+}
+
 async fn test_app(
     trust_policy: Option<zen_agent_domain::ExternalSourceTrustPolicy>,
     workflow: Arc<FakeOAuthWorkflow>,
@@ -529,7 +695,8 @@ async fn test_app(
         .with_database_url(temp_sqlite_database_url("mcp-authorization-workflow"))
         .with_workspace_root(unique_workspace("mcp-authorization-workflow"))
         .with_mcp_oauth_authorization_workflow(workflow)
-        .with_mcp_oauth_device_authorization_store(public_store)
+        .with_mcp_oauth_device_authorization_store(public_store.clone())
+        .with_mcp_oauth_pkce_authorization_store(public_store)
         .with_mcp_authorization_store(auth_store)
         .with_mcp_oauth_token_store(token_store)
         .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
@@ -557,6 +724,9 @@ struct FakeOAuthWorkflow {
     refresh_outcome: Mutex<Option<McpOAuthRefreshOutcome>>,
     revoke_calls: Mutex<u32>,
     revoke_fails: Mutex<bool>,
+    pkce_start_calls: Mutex<u32>,
+    pkce_exchange_calls: Mutex<u32>,
+    latest_pkce_state: Mutex<Option<String>>,
 }
 
 impl FakeOAuthWorkflow {
@@ -586,6 +756,24 @@ impl FakeOAuthWorkflow {
 
     fn set_revoke_failure(&self) {
         *self.revoke_fails.lock().expect("revoke failure lock") = true;
+    }
+
+    fn pkce_start_count(&self) -> u32 {
+        *self.pkce_start_calls.lock().expect("pkce start lock")
+    }
+
+    fn pkce_exchange_count(&self) -> u32 {
+        *self
+            .pkce_exchange_calls
+            .lock()
+            .expect("pkce exchange lock")
+    }
+
+    fn latest_pkce_state(&self) -> Option<String> {
+        self.latest_pkce_state
+            .lock()
+            .expect("pkce state lock")
+            .clone()
     }
 }
 
@@ -666,6 +854,45 @@ impl McpOAuthAuthorizationWorkflowPort for FakeOAuthWorkflow {
         Ok(None)
     }
 
+    async fn start_pkce_authorization(
+        &self,
+        request: McpOAuthPkceAuthorizationUrlRequest,
+    ) -> Result<McpOAuthPkceAuthorizationUrlStart> {
+        *self.pkce_start_calls.lock().expect("pkce start lock") += 1;
+        *self.latest_pkce_state.lock().expect("pkce state lock") = Some(request.state.clone());
+        Ok(McpOAuthPkceAuthorizationUrlStart {
+            authorization_url: format!(
+                "{}?response_type=code&client_id={}&state={}&code_challenge={}&code_challenge_method=S256",
+                request.metadata.authorization_endpoint(),
+                request.registration.client_id(),
+                request.state,
+                request.code_challenge,
+            ),
+            expires_at: OffsetDateTime::now_utc() + Duration::minutes(10),
+            redaction_marker: "REDACTED".to_owned(),
+        })
+    }
+
+    async fn exchange_pkce_authorization_code(
+        &self,
+        request: McpOAuthPkceTokenExchangeRequest,
+    ) -> Result<McpOAuthPkceTokenExchangeOutcome> {
+        *self
+            .pkce_exchange_calls
+            .lock()
+            .expect("pkce exchange lock") += 1;
+        let rendered = format!("{request:?}");
+        assert!(!rendered.contains(PKCE_CODE_SENTINEL));
+        assert!(!rendered.contains(PKCE_VERIFIER_SENTINEL));
+        Ok(McpOAuthPkceTokenExchangeOutcome::Authorized {
+            token_material: McpOAuthTokenMaterial::new(
+                ACCESS_TOKEN_SENTINEL.to_owned(),
+                Some(REFRESH_TOKEN_SENTINEL.to_owned()),
+                None,
+            )?,
+        })
+    }
+
     async fn refresh_authorization(
         &self,
         _request: McpOAuthRefreshRequest,
@@ -697,6 +924,7 @@ impl McpOAuthAuthorizationWorkflowPort for FakeOAuthWorkflow {
 struct FakePublicOAuthStore {
     metadata: Mutex<Vec<McpOAuthMetadataRecord>>,
     jobs: Mutex<Vec<McpOAuthDeviceAuthorizationJob>>,
+    pkce_jobs: Mutex<Vec<McpOAuthPkceAuthorizationJob>>,
 }
 
 #[async_trait]
@@ -800,6 +1028,59 @@ impl FakePublicOAuthStore {
             self.metadata.lock().expect("metadata lock"),
             self.jobs.lock().expect("job lock"),
         )
+    }
+
+    fn latest_pkce_state(&self) -> Option<McpOAuthPkceAuthorizationJobState> {
+        self.pkce_jobs
+            .lock()
+            .expect("pkce job lock")
+            .last()
+            .map(|job| job.state)
+    }
+}
+
+#[async_trait]
+impl McpOAuthPkceAuthorizationStorePort for FakePublicOAuthStore {
+    async fn upsert_pkce_authorization_job(
+        &self,
+        job: McpOAuthPkceAuthorizationJob,
+    ) -> Result<()> {
+        self.pkce_jobs.lock().expect("pkce job lock").push(job);
+        Ok(())
+    }
+
+    async fn current_pkce_authorization_job(
+        &self,
+        workspace_id: &WorkspaceId,
+        server_id: &McpServerId,
+    ) -> Result<Option<McpOAuthPkceAuthorizationJob>> {
+        Ok(self
+            .pkce_jobs
+            .lock()
+            .expect("pkce job lock")
+            .iter()
+            .rev()
+            .find(|job| job.workspace_id == *workspace_id && job.server_id == *server_id)
+            .cloned())
+    }
+
+    async fn mark_pkce_authorization_job_state(
+        &self,
+        job_id: &McpOAuthPkceAuthorizationJobId,
+        state: McpOAuthPkceAuthorizationJobState,
+        reason_code: Option<String>,
+        updated_at: OffsetDateTime,
+    ) -> Result<()> {
+        if let Some(job) = self
+            .pkce_jobs
+            .lock()
+            .expect("pkce job lock")
+            .iter_mut()
+            .find(|job| &job.job_id == job_id)
+        {
+            *job = job.clone().with_state(state, reason_code, updated_at);
+        }
+        Ok(())
     }
 }
 

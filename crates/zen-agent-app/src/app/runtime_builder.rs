@@ -12,8 +12,9 @@ use zen_agent_ports::{
     ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
     ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
     HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
-    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
-    McpConfigStorePort, McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort,
+    McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    McpOAuthPkceAuthorizationStorePort, McpOAuthTokenStorePort, McpOperatorStorePort,
+    McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort,
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
@@ -46,6 +47,7 @@ pub struct RuntimeDependencyConfig {
     mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
     mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
+    mcp_oauth_pkce_authorization_store: Option<Arc<dyn McpOAuthPkceAuthorizationStorePort>>,
     mcp_oauth_authorization_workflow: Option<Arc<dyn McpOAuthAuthorizationWorkflowPort>>,
     executable_source_lifecycle_store: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
     external_source_trust_policy_store: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
@@ -142,6 +144,14 @@ impl RuntimeBuilder {
         store: Arc<dyn McpOAuthDeviceAuthorizationStorePort>,
     ) -> Self {
         self.config.mcp_oauth_device_authorization_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_oauth_pkce_authorization_store(
+        mut self,
+        store: Arc<dyn McpOAuthPkceAuthorizationStorePort>,
+    ) -> Self {
+        self.config.mcp_oauth_pkce_authorization_store = Some(store);
         self
     }
 
@@ -354,6 +364,7 @@ impl RuntimeBuilder {
             mcp_authorization_store: self.config.mcp_authorization_store,
             mcp_oauth_token_store: self.config.mcp_oauth_token_store,
             mcp_oauth_device_authorization_store: self.config.mcp_oauth_device_authorization_store,
+            mcp_oauth_pkce_authorization_store: self.config.mcp_oauth_pkce_authorization_store,
             mcp_oauth_authorization_workflow: self.config.mcp_oauth_authorization_workflow,
             executable_source_lifecycle_store: self.config.executable_source_lifecycle_store,
             external_source_trust_policy_store: self.config.external_source_trust_policy_store,
