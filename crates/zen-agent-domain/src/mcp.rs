@@ -345,6 +345,241 @@ impl McpOAuthAuthorizationRecord {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpOAuthGrantType {
+    DeviceAuthorization,
+    AuthorizationCodePkce,
+}
+
+impl McpOAuthGrantType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DeviceAuthorization => "device_authorization",
+            Self::AuthorizationCodePkce => "authorization_code_pkce",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpSseSessionState {
+    NotStarted,
+    Checking,
+    Ready,
+    Degraded,
+    Closed,
+}
+
+impl McpSseSessionState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotStarted => "not_started",
+            Self::Checking => "checking",
+            Self::Ready => "ready",
+            Self::Degraded => "degraded",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpSseReasonCode {
+    EndpointUntrusted,
+    NegotiationFailed,
+    SessionMissing,
+    EventMalformed,
+    RequestTimeout,
+    ResponseUnmatched,
+    StreamClosed,
+    EventTooLarge,
+    ReconnectRequired,
+}
+
+impl McpSseReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::EndpointUntrusted => "mcp.sse.endpoint_untrusted",
+            Self::NegotiationFailed => "mcp.sse.negotiation_failed",
+            Self::SessionMissing => "mcp.sse.session_missing",
+            Self::EventMalformed => "mcp.sse.event_malformed",
+            Self::RequestTimeout => "mcp.sse.request_timeout",
+            Self::ResponseUnmatched => "mcp.sse.response_unmatched",
+            Self::StreamClosed => "mcp.sse.stream_closed",
+            Self::EventTooLarge => "mcp.sse.event_too_large",
+            Self::ReconnectRequired => "mcp.sse.reconnect_required",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpPkceAuthorizationReasonCode {
+    PkceRequired,
+    CallbackBindFailed,
+    CallbackTimeout,
+    StateMismatch,
+    NonceMismatch,
+    CodeExchangeFailed,
+    RedirectUriInvalid,
+    JobReplayed,
+    BindingStale,
+}
+
+impl McpPkceAuthorizationReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PkceRequired => "mcp.authorization.pkce_required",
+            Self::CallbackBindFailed => "mcp.authorization.callback_bind_failed",
+            Self::CallbackTimeout => "mcp.authorization.callback_timeout",
+            Self::StateMismatch => "mcp.authorization.state_mismatch",
+            Self::NonceMismatch => "mcp.authorization.nonce_mismatch",
+            Self::CodeExchangeFailed => "mcp.authorization.code_exchange_failed",
+            Self::RedirectUriInvalid => "mcp.authorization.redirect_uri_invalid",
+            Self::JobReplayed => "mcp.authorization.job_replayed",
+            Self::BindingStale => "mcp.authorization.binding_stale",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpOAuthPkceAuthorizationJobId(String);
+
+impl McpOAuthPkceAuthorizationJobId {
+    pub fn new(value: impl Into<String>) -> Result<Self> {
+        let value = value.into();
+        ensure!(
+            !value.trim().is_empty() && value.len() <= 128,
+            "mcp oauth pkce authorization job id must be 1-128 characters"
+        );
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpOAuthPkceAuthorizationJobState {
+    Pending,
+    Authorized,
+    Denied,
+    Expired,
+    Failed,
+}
+
+impl McpOAuthPkceAuthorizationJobState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Authorized => "authorized",
+            Self::Denied => "denied",
+            Self::Expired => "expired",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthPkceAuthorizationJobInput {
+    pub job_id: McpOAuthPkceAuthorizationJobId,
+    pub workspace_id: crate::WorkspaceId,
+    pub server_id: McpServerId,
+    pub binding: McpOAuthTokenBinding,
+    pub redirect_uri: String,
+    pub callback_address: String,
+    pub state_digest: String,
+    pub nonce_digest: String,
+    pub code_challenge_digest: String,
+    pub expires_at: OffsetDateTime,
+    pub reason_code: Option<String>,
+    pub now: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpOAuthPkceAuthorizationJob {
+    pub job_id: McpOAuthPkceAuthorizationJobId,
+    pub workspace_id: crate::WorkspaceId,
+    pub server_id: McpServerId,
+    pub binding: McpOAuthTokenBinding,
+    pub state: McpOAuthPkceAuthorizationJobState,
+    pub redirect_uri: String,
+    pub callback_address: String,
+    pub state_digest: String,
+    pub nonce_digest: String,
+    pub code_challenge_digest: String,
+    pub expires_at: OffsetDateTime,
+    pub reason_code: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl McpOAuthPkceAuthorizationJob {
+    pub fn new_pending(input: McpOAuthPkceAuthorizationJobInput) -> Result<Self> {
+        ensure_loopback_callback(&input.redirect_uri, &input.callback_address)?;
+        ensure_sha256_digest("state_digest", &input.state_digest)?;
+        ensure_sha256_digest("nonce_digest", &input.nonce_digest)?;
+        ensure_sha256_digest("code_challenge_digest", &input.code_challenge_digest)?;
+        ensure!(
+            input.expires_at > input.now,
+            "mcp oauth pkce authorization job expiry must be after creation"
+        );
+
+        Ok(Self {
+            job_id: input.job_id,
+            workspace_id: input.workspace_id,
+            server_id: input.server_id,
+            binding: input.binding,
+            state: McpOAuthPkceAuthorizationJobState::Pending,
+            redirect_uri: input.redirect_uri,
+            callback_address: input.callback_address,
+            state_digest: input.state_digest,
+            nonce_digest: input.nonce_digest,
+            code_challenge_digest: input.code_challenge_digest,
+            expires_at: input.expires_at,
+            reason_code: input.reason_code,
+            created_at: input.now,
+            updated_at: input.now,
+        })
+    }
+
+    pub fn grant_type(&self) -> McpOAuthGrantType {
+        McpOAuthGrantType::AuthorizationCodePkce
+    }
+
+    pub fn with_state(
+        mut self,
+        state: McpOAuthPkceAuthorizationJobState,
+        reason_code: Option<String>,
+        updated_at: OffsetDateTime,
+    ) -> Self {
+        self.state = state;
+        self.reason_code = reason_code;
+        self.updated_at = updated_at;
+        self
+    }
+}
+
+fn ensure_loopback_callback(redirect_uri: &str, callback_address: &str) -> Result<()> {
+    let redirect_uri = redirect_uri.trim();
+    let callback_address = callback_address.trim();
+    ensure!(
+        redirect_uri.starts_with("http://127.0.0.1:")
+            || redirect_uri.starts_with("http://localhost:")
+            || redirect_uri.starts_with("http://[::1]:"),
+        "mcp oauth pkce redirect uri must use loopback http"
+    );
+    ensure!(
+        callback_address.starts_with("127.0.0.1:")
+            || callback_address.starts_with("localhost:")
+            || callback_address.starts_with("[::1]:"),
+        "mcp oauth pkce callback address must be loopback"
+    );
+    ensure!(
+        redirect_uri.len() <= 2048 && callback_address.len() <= 256,
+        "mcp oauth pkce callback fields exceed length limits"
+    );
+    Ok(())
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct McpOAuthTokenMaterial {
     access_token: String,
