@@ -4,7 +4,9 @@ use time::OffsetDateTime;
 use zen_agent_domain::{
     McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthDeviceAuthorizationJob,
     McpOAuthDeviceAuthorizationJobId, McpOAuthDeviceAuthorizationJobState, McpOAuthMetadata,
-    McpOAuthRegistration, McpOAuthTokenBinding, McpOAuthTokenMaterial, McpServerId, WorkspaceId,
+    McpOAuthPkceAuthorizationJob, McpOAuthPkceAuthorizationJobId,
+    McpOAuthPkceAuthorizationJobState, McpOAuthRegistration, McpOAuthTokenBinding,
+    McpOAuthTokenMaterial, McpServerId, WorkspaceId,
 };
 
 #[async_trait]
@@ -336,6 +338,28 @@ pub trait McpOAuthDeviceAuthorizationStorePort: Send + Sync {
         state: McpOAuthDeviceAuthorizationJobState,
         reason_code: Option<String>,
         poll_interval_secs: Option<u64>,
+        updated_at: OffsetDateTime,
+    ) -> Result<()>;
+}
+
+#[async_trait]
+pub trait McpOAuthPkceAuthorizationStorePort: Send + Sync {
+    async fn upsert_pkce_authorization_job(
+        &self,
+        job: McpOAuthPkceAuthorizationJob,
+    ) -> Result<()>;
+
+    async fn current_pkce_authorization_job(
+        &self,
+        workspace_id: &WorkspaceId,
+        server_id: &McpServerId,
+    ) -> Result<Option<McpOAuthPkceAuthorizationJob>>;
+
+    async fn mark_pkce_authorization_job_state(
+        &self,
+        job_id: &McpOAuthPkceAuthorizationJobId,
+        state: McpOAuthPkceAuthorizationJobState,
+        reason_code: Option<String>,
         updated_at: OffsetDateTime,
     ) -> Result<()>;
 }

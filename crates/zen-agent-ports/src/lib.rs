@@ -102,8 +102,8 @@ pub use mcp_authorization::{
     McpOAuthDeviceAuthorizationStart, McpOAuthDeviceAuthorizationStartRequest,
     McpOAuthDeviceAuthorizationStorePort, McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest,
     McpOAuthMetadataDiscoveryRequest, McpOAuthMetadataQuery, McpOAuthMetadataRecord,
-    McpOAuthRefreshOutcome, McpOAuthRefreshRequest, McpOAuthRefreshToken, McpOAuthRevokeOutcome,
-    McpOAuthRevokeRequest, McpOAuthTokenStorePort,
+    McpOAuthPkceAuthorizationStorePort, McpOAuthRefreshOutcome, McpOAuthRefreshRequest,
+    McpOAuthRefreshToken, McpOAuthRevokeOutcome, McpOAuthRevokeRequest, McpOAuthTokenStorePort,
 };
 pub use mcp_client::{
     McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
