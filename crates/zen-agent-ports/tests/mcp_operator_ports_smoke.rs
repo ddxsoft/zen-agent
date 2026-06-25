@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use zen_agent_domain::{
     McpCatalogSanitizedResourceDescriptor, McpCatalogSanitizedToolDescriptor,
     McpCatalogSnapshot, McpCatalogSnapshotQuery, McpServerCheckEvidence,
-    McpServerEnabledOverride, WorkspaceId,
+    McpServerEnabledOverride, McpSseReasonCode, WorkspaceId,
 };
 use zen_agent_ports::McpOperatorStorePort;
 
@@ -215,6 +215,26 @@ async fn catalog_snapshot_returns_none_for_different_policy_revision() -> Result
         .await?
         .is_none());
     Ok(())
+}
+
+#[test]
+fn v0_9_3_sse_reason_codes_are_public_contract_strings() {
+    let reasons = [
+        McpSseReasonCode::EndpointUntrusted.as_str(),
+        McpSseReasonCode::NegotiationFailed.as_str(),
+        McpSseReasonCode::SessionMissing.as_str(),
+        McpSseReasonCode::EventMalformed.as_str(),
+        McpSseReasonCode::RequestTimeout.as_str(),
+        McpSseReasonCode::ResponseUnmatched.as_str(),
+        McpSseReasonCode::StreamClosed.as_str(),
+        McpSseReasonCode::EventTooLarge.as_str(),
+        McpSseReasonCode::ReconnectRequired.as_str(),
+    ];
+
+    assert_eq!(reasons.len(), 9);
+    assert!(reasons.iter().all(|reason| reason.starts_with("mcp.sse.")));
+    assert!(reasons.contains(&"mcp.sse.endpoint_untrusted"));
+    assert!(reasons.contains(&"mcp.sse.event_too_large"));
 }
 
 fn catalog_query(config_digest: &str, policy_revision: &str) -> McpCatalogSnapshotQuery {
