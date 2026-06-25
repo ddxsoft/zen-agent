@@ -76,12 +76,26 @@ async fn mcp_sse_client_bounds_malformed_timeout_closed_and_oversized_events() -
     for (mode, reason, max_response_bytes) in cases {
         let fixture = SseMcpFixture::spawn(mode).await?;
         let client = sse_client(&fixture, max_response_bytes)?;
-        let error = client
-            .initialize(McpInitializeRequest {
-                server_id: "docs_sse".to_owned(),
-            })
-            .await
-            .expect_err("bounded SSE failure should fail");
+        let error = if matches!(mode, FixtureMode::Delayed) {
+            client
+                .initialize(McpInitializeRequest {
+                    server_id: "docs_sse".to_owned(),
+                })
+                .await?;
+            client
+                .list_tools(McpListToolsRequest {
+                    server_id: "docs_sse".to_owned(),
+                })
+                .await
+                .expect_err("delayed SSE response should fail")
+        } else {
+            client
+                .initialize(McpInitializeRequest {
+                    server_id: "docs_sse".to_owned(),
+                })
+                .await
+                .expect_err("bounded SSE failure should fail")
+        };
         let message = error.to_string();
         assert!(
             message.contains(reason),
@@ -246,7 +260,7 @@ fn sse_endpoint_response(mode: FixtureMode) -> String {
             200,
             "OK",
             "text/event-stream",
-            format!("event: message\ndata: {RAW_SSE_SENTINEL}\n\n"),
+            "event: message\n\n".to_owned(),
         ),
         FixtureMode::Oversized => http_response(
             200,
