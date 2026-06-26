@@ -2990,6 +2990,121 @@ fn v0_9_2_boundary_audit_keeps_registry_and_mutation_governance_explicit_and_red
     assert!(!source.contains("mutation approvals are reusable"));
 }
 
+#[test]
+fn v0_9_3_release_closure_links_sse_pkce_e2e_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.3/2026-06-25-zen-agent-v0.9.3-transport-oauth-completion-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.3/2026-06-25-zen-agent-v0.9.3-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.3/2026-06-26-zen-agent-v0.9.3-release-closure.md",
+    );
+    let operator = read_workspace_file(
+        "docs/operations/2026-06-26-zen-agent-v0.9.3-operator-guide.md",
+    );
+    let limitations = read_workspace_file(
+        "docs/operations/2026-06-26-zen-agent-v0.9.3-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-06-26-zen-agent-v0.9.3-rollback-boundary.md",
+    );
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-26-zen-agent-v0.9.3-m4-release-validation-notes.md",
+    );
+    let evidence = read_workspace_file(
+        "docs/plans/v0.9.3/2026-06-26-zen-agent-v0.9.3-m4-implementation-evidence.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let source = format!(
+        "{design}\n{milestones}\n{closure}\n{operator}\n{limitations}\n{rollback}\n{validation}\n{evidence}\n{matrix}"
+    );
+
+    for milestone in ["V0.9.3-M1", "V0.9.3-M2", "V0.9.3-M3", "V0.9.3-M4"] {
+        assert!(source.contains(milestone), "missing milestone {milestone}");
+    }
+    for command in [
+        "mcp authorize --pkce",
+        "mcp authorization-status",
+        "mcp check",
+        "mcp revoke-authorization",
+    ] {
+        assert!(operator.contains(command), "missing operator command {command}");
+    }
+    for contract in [
+        "authorization_code_pkce",
+        "loopback",
+        "random port",
+        "readOnlyHint=true",
+        "allowed_tool_names",
+        "mcp.authorization.revoked",
+        "REDACTED",
+        "binding digest",
+        "Task 4 focused",
+        "Task 5 focused",
+    ] {
+        assert!(source.contains(contract), "missing contract {contract}");
+    }
+    assert!(closure.contains("2026-06-26-zen-agent-v0.9.3-m4-sse-pkce-e2e-release-closure-implementation-plan.md"));
+    assert!(closure.contains("2026-06-26-zen-agent-v0.9.3-m4-implementation-evidence.md"));
+}
+
+#[test]
+fn v0_9_3_boundary_audit_keeps_sse_pkce_explicit_and_read_only() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.9/v0.9.3/2026-06-26-zen-agent-v0.9.3-release-closure.md",
+    );
+    let limitations = read_workspace_file(
+        "docs/operations/2026-06-26-zen-agent-v0.9.3-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-06-26-zen-agent-v0.9.3-rollback-boundary.md",
+    );
+    let operator = read_workspace_file(
+        "docs/operations/2026-06-26-zen-agent-v0.9.3-operator-guide.md",
+    );
+    let source = format!("{closure}\n{limitations}\n{rollback}\n{operator}");
+    for non_goal in [
+        "silent reconnect",
+        "background refresh",
+        "automatic browser launch",
+        "remote callback relay",
+        "wildcard callback bind",
+        "cross-workspace token sharing",
+        "resources/read operator surface",
+        "HTTP/SSE mutation",
+        "write_external",
+        "automatic rollback",
+        "remembered approval",
+        "batch approval",
+    ] {
+        assert!(source.contains(non_goal), "missing non-goal {non_goal}");
+    }
+    for forbidden_class in [
+        "raw authorization code",
+        "PKCE verifier",
+        "raw state",
+        "raw nonce",
+        "access token",
+        "refresh token",
+        "raw callback query",
+        "raw OAuth response",
+        "bearer token",
+        "raw SSE event",
+    ] {
+        assert!(
+            source.contains(forbidden_class),
+            "missing redaction class {forbidden_class}"
+        );
+    }
+    assert!(source.contains("Readiness/list/inspect remain side-effect free"));
+    assert!(source.contains("Revoke invalidates subsequent SSE check and invoke before network send"));
+    assert!(!source.contains("HTTP/SSE mutation is supported"));
+    assert!(!source.contains("callback listener may bind 0.0.0.0"));
+    assert!(!source.contains("remote callback relay is available"));
+}
+
 #[tokio::test]
 async fn v0_8_5_release_validation_covers_memory_quality_loop_operator_surfaces() -> Result<()> {
     let temp = tempfile::tempdir()?;
