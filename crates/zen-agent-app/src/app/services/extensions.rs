@@ -1045,7 +1045,9 @@ impl ExtensionService {
         &self,
         config: &McpOperatorConfigInput,
     ) -> Result<Option<McpAuthorizationLifecycleSnapshot>> {
-        if config.transport != "http" || config.oauth_registration.is_none() {
+        if !matches!(config.transport.as_str(), "http" | "sse")
+            || config.oauth_registration.is_none()
+        {
             return Ok(None);
         }
         let (Some(device_store), Some(authorization_store)) = (

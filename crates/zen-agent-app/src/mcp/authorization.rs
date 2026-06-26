@@ -828,7 +828,10 @@ impl<'a> McpAuthorizationAppService<'a> {
     }
 
     async fn ensure_authorization_gates(&self, config: &McpOperatorConfigInput) -> Result<()> {
-        if !config.enabled || config.transport != "http" || config.oauth_registration.is_none() {
+        if !config.enabled
+            || !matches!(config.transport.as_str(), "http" | "sse")
+            || config.oauth_registration.is_none()
+        {
             return Err(anyhow!("mcp.authorization.metadata_invalid"));
         }
         let Some(store) = self

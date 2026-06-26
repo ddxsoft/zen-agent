@@ -13,16 +13,16 @@ use zen_agent_adapters::{
     FakeMcpToolOutput, McpClientRouter, McpRoute, McpStdioClient, SqliteRuntimeStateStore,
 };
 use zen_agent_app::{
-    http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test,
-    stdio_mcp_trust_policy_for_test, McpOperatorConfigCatalogInput, McpOperatorConfigInput,
-    RuntimeBuilder, RuntimeTestBuilder,
+    http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test, stdio_mcp_trust_policy_for_test,
+    McpOperatorConfigCatalogInput, McpOperatorConfigInput, RuntimeBuilder, RuntimeTestBuilder,
 };
 use zen_agent_domain::{
     ManagedRuntimeKind, McpAuthorizationState, McpOAuthAuthorizationRecord,
     McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId,
     McpOAuthDeviceAuthorizationJobState, McpOAuthMetadata, McpOAuthMetadataInput,
-    McpOAuthTokenBinding, McpOAuthTokenMaterial, McpServerId, McpTransport, RuntimeResolutionState,
-    WorkspaceId,
+    McpOAuthPkceAuthorizationJob, McpOAuthPkceAuthorizationJobId,
+    McpOAuthPkceAuthorizationJobState, McpOAuthTokenBinding, McpOAuthTokenMaterial, McpServerId,
+    McpTransport, RuntimeResolutionState, WorkspaceId,
 };
 
 #[tokio::test]
@@ -250,12 +250,8 @@ async fn mcp_registry_e2e_approved_pinned_candidate_reaches_current_catalog_only
     assert_eq!(snapshot.server_id, "github");
     assert_eq!(snapshot.tools.len(), 1);
     assert_eq!(snapshot.tools[0].name, "search");
-    let visible = service
-        .list_visible_tools_for_model()
-        .await?;
-    assert!(visible
-        .iter()
-        .any(|tool| tool.name == "mcp.github.search"));
+    let visible = service.list_visible_tools_for_model().await?;
+    assert!(visible.iter().any(|tool| tool.name == "mcp.github.search"));
     assert_eq!(
         visible
             .iter()
@@ -300,9 +296,7 @@ async fn mcp_registry_e2e_stale_or_revoked_candidate_cannot_reenter_active_path(
         discover_mcp_registry_candidate(&revoked_service, b"mcp-github-binary-v1").await?;
     let approved = revoked_service
         .extensions()
-        .approve_mcp_registry_candidate(mcp_registry_approval_request(
-            revoked_candidate.clone(),
-        ))
+        .approve_mcp_registry_candidate(mcp_registry_approval_request(revoked_candidate.clone()))
         .await?;
     let revoked = revoked_service
         .extensions()
@@ -392,9 +386,13 @@ use zen_agent_ports::{
     McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStart,
     McpOAuthDeviceAuthorizationStartRequest, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest, McpOAuthMetadataDiscoveryRequest,
-    McpOAuthMetadataQuery, McpOAuthMetadataRecord, McpOAuthRefreshOutcome, McpOAuthRefreshRequest,
-    McpOAuthRefreshToken, McpOAuthRevokeOutcome, McpOAuthRevokeRequest, McpOAuthTokenStorePort,
-    McpReadResourceRequest, McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
+    McpOAuthMetadataQuery, McpOAuthMetadataRecord, McpOAuthPkceAuthorizationStorePort,
+    McpOAuthPkceAuthorizationUrlRequest, McpOAuthPkceAuthorizationUrlStart, McpOAuthPkceCallback,
+    McpOAuthPkceCallbackListenerFactoryPort, McpOAuthPkceCallbackSessionPort,
+    McpOAuthPkceTokenExchangeOutcome, McpOAuthPkceTokenExchangeRequest, McpOAuthRefreshOutcome,
+    McpOAuthRefreshRequest, McpOAuthRefreshToken, McpOAuthRevokeOutcome, McpOAuthRevokeRequest,
+    McpOAuthTokenStorePort, McpReadResourceRequest, McpReadResourceResult, McpResourceDescriptor,
+    McpToolDescriptor,
 };
 
 #[tokio::test]
@@ -827,6 +825,232 @@ async fn mcp_sse_catalog_becomes_stale_after_config_or_authorization_drift() -> 
         .await
         .expect_err("stale SSE catalog must block invoke before transport");
     assert_eq!(drifted_client.invoke_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_sse_pkce_e2e_authorize_check_catalog_invoke_revoke_fail() -> Result<()> {
+    let mcp_client = CountingMcpClient::ready_with_catalog("docs_sse", 1, 0);
+    let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let public_store = Arc::new(FakePublicOAuthStore::default());
+    let callback_factory = Arc::new(FakePkceCallbackFactory::new());
+    let service = build_pkce_sse_operator_app(
+        mcp_client.clone(),
+        workflow.clone(),
+        auth_store.clone(),
+        token_store.clone(),
+        public_store.clone(),
+        callback_factory.clone(),
+        sse_pkce_operator_config(vec!["search_docs_0".to_owned()]),
+        vec![sse_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000760",
+            "mcp.docs_sse",
+        )?],
+    )
+    .await?;
+
+    let started = service
+        .mcp_authorization()
+        .authorize_mcp_server_with_pkce_for_operator("docs_sse")
+        .await?;
+    callback_factory.set_callback(McpOAuthPkceCallback {
+        authorization_code: "PKCE_CODE_M4_SSE_SENTINEL".to_owned(),
+        state: workflow.latest_pkce_state().expect("pkce state"),
+    });
+    let completed = service
+        .mcp_authorization()
+        .wait_for_mcp_pkce_callback_for_operator(
+            started.job_id.clone(),
+            std::time::Duration::from_millis(50),
+        )
+        .await?;
+    assert_eq!(completed.state, McpAuthorizationState::Authorized);
+    assert_eq!(
+        public_store.latest_pkce_state(),
+        Some(McpOAuthPkceAuthorizationJobState::Authorized)
+    );
+
+    let check = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_sse")
+        .await?;
+    assert_eq!(check.reason_code, "mcp.operator.check.succeeded");
+    assert_eq!(check.transport, "sse");
+    assert_eq!(mcp_client.initialize_count(), 1);
+
+    let catalog = service
+        .extensions()
+        .current_mcp_catalog_snapshot_for_operator("docs_sse".to_owned())
+        .await?
+        .expect("current catalog");
+    assert_eq!(catalog.tools.len(), 1);
+    assert_eq!(catalog.tools[0].name, "search_docs_0");
+    assert!(catalog.tools[0].read_only);
+
+    let session = service.session().start_session().await?;
+    let reply = service
+        .session()
+        .submit_prompt(
+            session.session_id,
+            "tool:mcp.docs_sse.search_docs_0 {\"query\":\"pkce sse\"}".to_owned(),
+        )
+        .await?;
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(mcp_client.invoke_count(), 1);
+
+    service
+        .mcp_authorization()
+        .revoke_mcp_authorization_for_operator("docs_sse")
+        .await?;
+    let blocked_check = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_sse")
+        .await
+        .expect_err("revoked authorization must block MCP check");
+    assert!(blocked_check
+        .to_string()
+        .contains("mcp.authorization.revoked"));
+    let blocked_invoke = service
+        .session()
+        .submit_prompt(
+            service.session().start_session().await?.session_id,
+            "tool:mcp.docs_sse.search_docs_0 {\"query\":\"revoked\"}".to_owned(),
+        )
+        .await
+        .expect_err("revoked authorization must block invoke before MCP send");
+    assert!(blocked_invoke
+        .to_string()
+        .contains("mcp.authorization.revoked"));
+    assert_eq!(mcp_client.invoke_count(), 1);
+
+    let public_output = format!("{started:?}{completed:?}{check:?}{catalog:?}{reply:?}");
+    for sentinel in [
+        "PKCE_CODE_M4_SSE_SENTINEL",
+        "PKCE_STATE_M4_SSE_SENTINEL",
+        "PKCE_VERIFIER_M4_SSE_SENTINEL",
+        "ACCESS_TOKEN_OPERATOR_INITIAL",
+        "REFRESH_TOKEN_OPERATOR_INITIAL",
+        "RAW_SSE_EVENT_M2_SENTINEL",
+        "Bearer",
+    ] {
+        assert!(
+            !public_output.contains(sentinel),
+            "public output leaked {sentinel}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_sse_pkce_e2e_rejects_config_metadata_trust_and_readonly_drift_before_send(
+) -> Result<()> {
+    let auth_store = Arc::new(FakeAuthorizationStore::default());
+    let token_store = Arc::new(FakeTokenStore::default());
+    let public_store = Arc::new(FakePublicOAuthStore::default());
+    let workflow = Arc::new(RecordingOAuthWorkflow::refresh_success()?);
+    let callback_factory = Arc::new(FakePkceCallbackFactory::new());
+
+    let trust_revoked_client = CountingMcpClient::ready_with_catalog("docs_sse", 1, 0);
+    let trust_revoked = build_pkce_sse_operator_app(
+        trust_revoked_client.clone(),
+        workflow.clone(),
+        auth_store.clone(),
+        token_store.clone(),
+        public_store.clone(),
+        callback_factory.clone(),
+        sse_pkce_operator_config(vec!["search_docs_0".to_owned()]),
+        vec![],
+    )
+    .await?;
+    let trust_check = trust_revoked
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_sse")
+        .await?;
+    assert_eq!(trust_check.reason_code, "mcp.trust.missing_policy");
+    assert_eq!(trust_revoked_client.initialize_count(), 0);
+
+    let readonly_drift_client = CountingMcpClient::with_catalog(
+        "docs_sse",
+        vec![McpToolDescriptor {
+            name: "search_docs_0".to_owned(),
+            description: "mutating drift".to_owned(),
+            input_schema_json: r#"{"type":"object"}"#.to_owned(),
+            read_only: false,
+        }],
+        vec![],
+    );
+    let readonly_drift = build_pkce_sse_operator_app(
+        readonly_drift_client.clone(),
+        workflow.clone(),
+        auth_store.clone(),
+        token_store.clone(),
+        public_store.clone(),
+        callback_factory.clone(),
+        sse_pkce_operator_config(vec!["search_docs_0".to_owned()]),
+        vec![sse_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000761",
+            "mcp.docs_sse",
+        )?],
+    )
+    .await?;
+    let readonly_check = readonly_drift
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_sse")
+        .await?;
+    assert_eq!(readonly_check.tool_count, 1);
+    let readonly_session = readonly_drift.session().start_session().await?;
+    let readonly_invoke = readonly_drift
+        .session()
+        .submit_prompt(
+            readonly_session.session_id,
+            "tool:mcp.docs_sse.search_docs_0 {\"query\":\"readonly drift\"}".to_owned(),
+        )
+        .await
+        .expect_err("non-read-only SSE catalog drift must block invoke before MCP send");
+    let readonly_invoke_message = readonly_invoke.to_string();
+    assert!(
+        readonly_invoke_message.contains("policy rejected tool"),
+        "{readonly_invoke_message}"
+    );
+    assert_eq!(readonly_drift_client.invoke_count(), 0);
+
+    let allowlist_drift_client = CountingMcpClient::ready_with_catalog("docs_sse", 1, 0);
+    let allowlist_drift = build_pkce_sse_operator_app(
+        allowlist_drift_client.clone(),
+        workflow,
+        auth_store,
+        token_store,
+        public_store,
+        callback_factory,
+        sse_pkce_operator_config(vec!["other_tool".to_owned()]),
+        vec![sse_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000762",
+            "mcp.docs_sse",
+        )?],
+    )
+    .await?;
+    let allowlist_check = allowlist_drift
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_sse")
+        .await?;
+    assert_eq!(allowlist_check.tool_count, 1);
+    let allowlist_session = allowlist_drift.session().start_session().await?;
+    let allowlist_invoke = allowlist_drift
+        .session()
+        .submit_prompt(
+            allowlist_session.session_id,
+            "tool:mcp.docs_sse.search_docs_0 {\"query\":\"allowlist drift\"}".to_owned(),
+        )
+        .await
+        .expect_err("allowlist drift must block invoke before MCP send");
+    let allowlist_invoke_message = allowlist_invoke.to_string();
+    assert!(
+        allowlist_invoke_message.contains("policy rejected tool"),
+        "{allowlist_invoke_message}"
+    );
+    assert_eq!(allowlist_drift_client.invoke_count(), 0);
     Ok(())
 }
 
@@ -2022,6 +2246,47 @@ async fn build_oauth_operator_app_with_workspace(
         .await?)
 }
 
+async fn build_pkce_sse_operator_app(
+    mcp_client: Arc<CountingMcpClient>,
+    workflow: Arc<RecordingOAuthWorkflow>,
+    auth_store: Arc<FakeAuthorizationStore>,
+    token_store: Arc<FakeTokenStore>,
+    public_store: Arc<FakePublicOAuthStore>,
+    callback_factory: Arc<FakePkceCallbackFactory>,
+    config: McpOperatorConfigInput,
+    trust_policies: Vec<zen_agent_domain::ExternalSourceTrustPolicy>,
+) -> Result<zen_agent_app::ZenAgentApp> {
+    let database_url = format!(
+        "sqlite://{}",
+        unique_workspace("mcp-pkce-sse-db")?
+            .with_extension("sqlite")
+            .display()
+    );
+    let sqlite_store = Arc::new(SqliteRuntimeStateStore::connect(&database_url).await?);
+    for policy in trust_policies {
+        sqlite_store.upsert_trust_policy(policy).await?;
+    }
+
+    Ok(RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .with_workspace_root(unique_workspace("mcp-pkce-sse")?)
+        .with_mcp_client(mcp_client)
+        .with_mcp_operator_store(sqlite_store.clone())
+        .with_external_source_trust_policy_store(sqlite_store)
+        .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
+            configs: vec![config],
+            errors: vec![],
+        })
+        .with_mcp_oauth_authorization_workflow(workflow)
+        .with_mcp_oauth_device_authorization_store(public_store.clone())
+        .with_mcp_oauth_pkce_authorization_store(public_store)
+        .with_mcp_authorization_store(auth_store)
+        .with_mcp_oauth_token_store(token_store)
+        .with_mcp_oauth_pkce_callback_listener_factory(callback_factory)
+        .build()
+        .await?)
+}
+
 fn write_oauth_http_mcp_config(workspace: &std::path::Path) -> Result<()> {
     let mcp_dir = workspace.join(".zen-agent").join("mcp");
     std::fs::create_dir_all(&mcp_dir)?;
@@ -2082,6 +2347,9 @@ fn mcp_static_readiness_server<'a>(
 #[derive(Debug)]
 struct RecordingOAuthWorkflow {
     refresh_calls: AtomicUsize,
+    pkce_start_calls: AtomicUsize,
+    pkce_exchange_calls: AtomicUsize,
+    latest_pkce_state: Mutex<Option<String>>,
     refresh_outcome: McpOAuthRefreshOutcome,
 }
 
@@ -2089,6 +2357,9 @@ impl RecordingOAuthWorkflow {
     fn refresh_success() -> Result<Self> {
         Ok(Self {
             refresh_calls: AtomicUsize::new(0),
+            pkce_start_calls: AtomicUsize::new(0),
+            pkce_exchange_calls: AtomicUsize::new(0),
+            latest_pkce_state: Mutex::new(None),
             refresh_outcome: McpOAuthRefreshOutcome::Refreshed {
                 token_material: McpOAuthTokenMaterial::new(
                     "ACCESS_TOKEN_OPERATOR_REFRESHED".to_owned(),
@@ -2102,6 +2373,9 @@ impl RecordingOAuthWorkflow {
     fn refresh_failure() -> Self {
         Self {
             refresh_calls: AtomicUsize::new(0),
+            pkce_start_calls: AtomicUsize::new(0),
+            pkce_exchange_calls: AtomicUsize::new(0),
+            latest_pkce_state: Mutex::new(None),
             refresh_outcome: McpOAuthRefreshOutcome::Failed {
                 reason_code: "mcp.authorization.refresh_failed".to_owned(),
             },
@@ -2110,6 +2384,13 @@ impl RecordingOAuthWorkflow {
 
     fn refresh_count(&self) -> usize {
         self.refresh_calls.load(Ordering::SeqCst)
+    }
+
+    fn latest_pkce_state(&self) -> Option<String> {
+        self.latest_pkce_state
+            .lock()
+            .expect("pkce state lock")
+            .clone()
     }
 }
 
@@ -2189,6 +2470,41 @@ impl McpOAuthAuthorizationWorkflowPort for RecordingOAuthWorkflow {
         Ok(None)
     }
 
+    async fn start_pkce_authorization(
+        &self,
+        request: McpOAuthPkceAuthorizationUrlRequest,
+    ) -> Result<McpOAuthPkceAuthorizationUrlStart> {
+        self.pkce_start_calls.fetch_add(1, Ordering::SeqCst);
+        *self.latest_pkce_state.lock().expect("pkce state lock") = Some(request.state.clone());
+        Ok(McpOAuthPkceAuthorizationUrlStart {
+            authorization_url: format!(
+                "{}?response_type=code&state={}&code_challenge={}",
+                request.metadata.authorization_endpoint(),
+                request.state,
+                request.code_challenge
+            ),
+            expires_at: OffsetDateTime::now_utc() + time::Duration::minutes(10),
+            redaction_marker: "REDACTED".to_owned(),
+        })
+    }
+
+    async fn exchange_pkce_authorization_code(
+        &self,
+        request: McpOAuthPkceTokenExchangeRequest,
+    ) -> Result<McpOAuthPkceTokenExchangeOutcome> {
+        self.pkce_exchange_calls.fetch_add(1, Ordering::SeqCst);
+        let rendered = format!("{request:?}");
+        assert!(!rendered.contains("PKCE_CODE_M4_SSE_SENTINEL"));
+        assert!(!rendered.contains("PKCE_VERIFIER_M4_SSE_SENTINEL"));
+        Ok(McpOAuthPkceTokenExchangeOutcome::Authorized {
+            token_material: McpOAuthTokenMaterial::new(
+                "ACCESS_TOKEN_OPERATOR_INITIAL".to_owned(),
+                Some("REFRESH_TOKEN_OPERATOR_INITIAL".to_owned()),
+                None,
+            )?,
+        })
+    }
+
     async fn refresh_authorization(
         &self,
         _request: McpOAuthRefreshRequest,
@@ -2209,6 +2525,7 @@ impl McpOAuthAuthorizationWorkflowPort for RecordingOAuthWorkflow {
 struct FakePublicOAuthStore {
     metadata: Mutex<Vec<McpOAuthMetadataRecord>>,
     jobs: Mutex<Vec<McpOAuthDeviceAuthorizationJob>>,
+    pkce_jobs: Mutex<Vec<McpOAuthPkceAuthorizationJob>>,
 }
 
 impl FakePublicOAuthStore {
@@ -2218,6 +2535,14 @@ impl FakePublicOAuthStore {
             .expect("job lock")
             .last()
             .map(|job| job.job_id.clone())
+    }
+
+    fn latest_pkce_state(&self) -> Option<McpOAuthPkceAuthorizationJobState> {
+        self.pkce_jobs
+            .lock()
+            .expect("pkce job lock")
+            .last()
+            .map(|job| job.state)
     }
 }
 
@@ -2306,6 +2631,48 @@ impl McpOAuthDeviceAuthorizationStorePort for FakePublicOAuthStore {
             *job = job
                 .clone()
                 .with_state(state, reason_code, poll_interval_secs, updated_at)?;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl McpOAuthPkceAuthorizationStorePort for FakePublicOAuthStore {
+    async fn upsert_pkce_authorization_job(&self, job: McpOAuthPkceAuthorizationJob) -> Result<()> {
+        self.pkce_jobs.lock().expect("pkce job lock").push(job);
+        Ok(())
+    }
+
+    async fn current_pkce_authorization_job(
+        &self,
+        workspace_id: &WorkspaceId,
+        server_id: &McpServerId,
+    ) -> Result<Option<McpOAuthPkceAuthorizationJob>> {
+        Ok(self
+            .pkce_jobs
+            .lock()
+            .expect("pkce job lock")
+            .iter()
+            .rev()
+            .find(|job| job.workspace_id == *workspace_id && job.server_id == *server_id)
+            .cloned())
+    }
+
+    async fn mark_pkce_authorization_job_state(
+        &self,
+        job_id: &McpOAuthPkceAuthorizationJobId,
+        state: McpOAuthPkceAuthorizationJobState,
+        reason_code: Option<String>,
+        updated_at: OffsetDateTime,
+    ) -> Result<()> {
+        if let Some(job) = self
+            .pkce_jobs
+            .lock()
+            .expect("pkce job lock")
+            .iter_mut()
+            .find(|job| &job.job_id == job_id)
+        {
+            *job = job.clone().with_state(state, reason_code, updated_at);
         }
         Ok(())
     }
@@ -2432,6 +2799,58 @@ impl McpOAuthTokenStorePort for FakeTokenStore {
     }
 }
 
+#[derive(Default)]
+struct FakePkceCallbackFactory {
+    callback: Arc<Mutex<Option<McpOAuthPkceCallback>>>,
+}
+
+impl FakePkceCallbackFactory {
+    fn new() -> Self {
+        Self {
+            callback: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn set_callback(&self, callback: McpOAuthPkceCallback) {
+        *self.callback.lock().expect("pkce callback lock") = Some(callback);
+    }
+}
+
+#[async_trait]
+impl McpOAuthPkceCallbackListenerFactoryPort for FakePkceCallbackFactory {
+    async fn bind_random_loopback(&self) -> Result<Arc<dyn McpOAuthPkceCallbackSessionPort>> {
+        Ok(Arc::new(FakePkceCallbackSession {
+            callback: self.callback.clone(),
+        }))
+    }
+}
+
+struct FakePkceCallbackSession {
+    callback: Arc<Mutex<Option<McpOAuthPkceCallback>>>,
+}
+
+#[async_trait]
+impl McpOAuthPkceCallbackSessionPort for FakePkceCallbackSession {
+    fn redirect_uri(&self) -> &str {
+        "http://127.0.0.1:51236/callback"
+    }
+
+    fn callback_address(&self) -> &str {
+        "127.0.0.1:51236"
+    }
+
+    async fn wait_for_callback(
+        &self,
+        _timeout: std::time::Duration,
+    ) -> Result<McpOAuthPkceCallback> {
+        self.callback
+            .lock()
+            .expect("pkce callback lock")
+            .take()
+            .ok_or_else(|| anyhow!("mcp.authorization.job_replayed"))
+    }
+}
+
 fn oauth_metadata() -> Result<McpOAuthMetadata> {
     McpOAuthMetadata::new(McpOAuthMetadataInput {
         issuer: "https://issuer.example".to_owned(),
@@ -2546,6 +2965,20 @@ fn sse_operator_config(server_id: &str, allowed_tool_names: Vec<String>) -> McpO
         read_only: true,
         trust_state: None,
         oauth_registration: None,
+    }
+}
+
+fn sse_pkce_operator_config(allowed_tool_names: Vec<String>) -> McpOperatorConfigInput {
+    McpOperatorConfigInput {
+        oauth_registration: Some(zen_agent_app::McpOperatorOAuthRegistrationSummary {
+            issuer: "https://issuer.example".to_owned(),
+            client_id: "zen-agent-cli".to_owned(),
+            scopes: vec!["mcp.read".to_owned()],
+            audience: Some("https://mcp.example".to_owned()),
+            resource: None,
+            grant_policy: "authorization_code_pkce".to_owned(),
+        }),
+        ..sse_operator_config("docs_sse", allowed_tool_names)
     }
 }
 

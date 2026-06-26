@@ -2308,7 +2308,9 @@ impl RuntimeArchitecture {
         else {
             return Ok(None);
         };
-        if config.transport != "http" || config.oauth_registration.is_none() {
+        if !matches!(config.transport.as_str(), "http" | "sse")
+            || config.oauth_registration.is_none()
+        {
             return Ok(None);
         }
 
