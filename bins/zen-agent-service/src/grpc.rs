@@ -22,10 +22,11 @@ use zen_agent_adapters::{
     FeishuOutboundTransport, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
     InMemoryProtectedSecretBackend, LocalCredentialPool, LocalRuntimeBootstrapper,
     LocalRuntimeCacheLifecycle, LocalRuntimeResolver, McpClientRouter, McpHttpClient,
-    McpHttpServerConfig, McpOAuthHttpClient, McpOAuthProtectedTokenStore, McpRoute,
-    McpServerConfig, McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
-    OpenAiCompatibleChatModel, ScriptedFeishuHttpClient, SqliteRuntimeStateStore,
-    StaticCompatibilityCatalog, StaticFeishuOutboundSecretResolver, StubChatModel,
+    McpHttpServerConfig, McpOAuthHttpClient, McpOAuthProtectedTokenStore,
+    McpPkceLoopbackCallbackListenerFactory, McpRoute, McpServerConfig, McpSseClient,
+    McpSseServerConfig, McpStdioClient, McpStdioServerConfig, OpenAiCompatibleChatModel,
+    ScriptedFeishuHttpClient, SqliteRuntimeStateStore, StaticCompatibilityCatalog,
+    StaticFeishuOutboundSecretResolver, StubChatModel,
 };
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
@@ -80,10 +81,9 @@ use zen_agent_proto::control::{
     ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApplyMcpRegistryDraftReply, ApplyMcpRegistryDraftRequest, ApplyRuntimeCacheCleanupReply,
-    ApplyRuntimeCacheCleanupRequest, ApprovalRequestSnapshot,
-    ApproveChannelBindingReply, ApproveChannelBindingRequest, ApproveRemoteRegistryReviewRequest,
-    ApproveScheduleIntentReply, ApproveScheduleIntentRequest,
-    AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
+    ApplyRuntimeCacheCleanupRequest, ApprovalRequestSnapshot, ApproveChannelBindingReply,
+    ApproveChannelBindingRequest, ApproveRemoteRegistryReviewRequest, ApproveScheduleIntentReply,
+    ApproveScheduleIntentRequest, AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
     BootstrapManagedRuntimeReply, BootstrapManagedRuntimeRequest, BudgetUsageSnapshot,
@@ -94,7 +94,8 @@ use zen_agent_proto::control::{
     ChannelPromptEvidenceSnapshot, ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply,
     CheckMcpServerRequest, CheckProviderProfileReply, CheckProviderProfileRequest,
     CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CommitMemoryImportanceReply,
-    CommitMemoryImportanceRequest, CreateDelegatedTaskPlanReply, CreateDelegatedTaskPlanRequest,
+    CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
+    CreateDelegatedTaskPlanReply, CreateDelegatedTaskPlanRequest,
     CreateDependencyPreparationProposalReply, CreateDependencyPreparationProposalRequest,
     CreateFollowUpReply, CreateFollowUpRequest, CreateProviderProfileReply,
     CreateProviderProfileRequest, CreateRuntimeCachePruneProposalReply,
@@ -167,10 +168,9 @@ use zen_agent_proto::control::{
     ListWatchTriggersReply, ListWatchTriggersRequest, LocalEcosystemSnapshot,
     ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpReply,
     ManualResumeFollowUpRequest, McpAuthorizationGrantIntent, McpAuthorizationSnapshot,
-    McpRegistryApplySnapshot,
-    McpResourceReadOutcomeSnapshot,
-    McpRuntimeDiagnosticsSnapshot, McpServerAuthorizationStartSnapshot, McpServerCheckEvidence,
-    McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot, McpToolInvokeOutcomeSnapshot,
+    McpRegistryApplySnapshot, McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
+    McpServerAuthorizationStartSnapshot, McpServerCheckEvidence, McpServerDiagnosticsSnapshot,
+    McpServerOperatorSnapshot, McpToolInvokeOutcomeSnapshot,
     MemoryDepositionDiagnosticsSnapshot as ProtoMemoryDepositionDiagnosticsSnapshot,
     MemoryDepositionHygieneSnapshot as ProtoMemoryDepositionHygieneSnapshot,
     MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
@@ -234,8 +234,8 @@ use zen_agent_proto::control::{
     ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot, TranscriptItem,
     UpsertExternalSourceTrustPolicyReply, UpsertExternalSourceTrustPolicyRequest,
     VerifyRuntimeCacheEntryReply, VerifyRuntimeCacheEntryRequest, ViewSkillPackageFileReply,
-    ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
-    WatchTaskEventsReply, WatchTaskEventsRequest,
+    ViewSkillPackageFileRequest, WaitForMcpPkceCallbackRequest, WatchSessionEventsReply,
+    WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 
@@ -594,6 +594,9 @@ impl ControlPlaneGrpc {
             .with_mcp_oauth_pkce_authorization_store(mcp_oauth_pkce_store)
             .with_mcp_oauth_token_store(mcp_oauth_token_store)
             .with_mcp_oauth_authorization_workflow(mcp_oauth_workflow)
+            .with_mcp_oauth_pkce_callback_listener_factory(Arc::new(
+                McpPkceLoopbackCallbackListenerFactory,
+            ))
             .with_executable_source_lifecycle_store(Arc::new(provider_profiles.clone()))
             .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog))
             .with_remote_registry_evidence_store(Arc::new(provider_profiles.clone()))
@@ -1432,15 +1435,13 @@ impl ExtensionControl for ControlPlaneGrpc {
         let grant_intent = McpAuthorizationGrantIntent::try_from(request.grant_intent)
             .unwrap_or(McpAuthorizationGrantIntent::Unspecified);
         let authorization = match grant_intent {
-            McpAuthorizationGrantIntent::AuthorizationCodePkce => {
-                map_mcp_pkce_authorization_start(
-                    self.app
-                        .mcp_authorization()
-                        .authorize_mcp_server_with_pkce_for_operator(&request.server_id)
-                        .await
-                        .map_err(map_mcp_authorization_error)?,
-                )?
-            }
+            McpAuthorizationGrantIntent::AuthorizationCodePkce => map_mcp_pkce_authorization_start(
+                self.app
+                    .mcp_authorization()
+                    .authorize_mcp_server_with_pkce_for_operator(&request.server_id)
+                    .await
+                    .map_err(map_mcp_authorization_error)?,
+            )?,
             _ => map_mcp_authorization_start(
                 self.app
                     .mcp_authorization()
@@ -1451,6 +1452,50 @@ impl ExtensionControl for ControlPlaneGrpc {
         };
         Ok(tonic::Response::new(StartMcpAuthorizationReply {
             authorization: Some(authorization),
+        }))
+    }
+
+    async fn complete_mcp_pkce_authorization(
+        &self,
+        request: tonic::Request<CompleteMcpPkceAuthorizationRequest>,
+    ) -> Result<tonic::Response<RevokeMcpAuthorizationReply>, tonic::Status> {
+        let request = request.into_inner();
+        let job_id = zen_agent_domain::McpOAuthPkceAuthorizationJobId::new(request.job_id)
+            .map_err(|_| tonic::Status::invalid_argument("mcp.authorization.job_replayed"))?;
+        let completed = self
+            .app
+            .mcp_authorization()
+            .complete_mcp_pkce_authorization_for_operator(
+                job_id,
+                zen_agent_app::McpPkceCallbackInput {
+                    authorization_code: request.authorization_code,
+                    state: request.state,
+                    redirect_uri: request.redirect_uri,
+                },
+            )
+            .await
+            .map_err(map_mcp_authorization_error)?;
+        Ok(tonic::Response::new(RevokeMcpAuthorizationReply {
+            authorization: Some(map_mcp_authorization_revoke(completed)),
+        }))
+    }
+
+    async fn wait_for_mcp_pkce_callback(
+        &self,
+        request: tonic::Request<WaitForMcpPkceCallbackRequest>,
+    ) -> Result<tonic::Response<RevokeMcpAuthorizationReply>, tonic::Status> {
+        let request = request.into_inner();
+        let job_id = zen_agent_domain::McpOAuthPkceAuthorizationJobId::new(request.job_id)
+            .map_err(|_| tonic::Status::invalid_argument("mcp.authorization.job_replayed"))?;
+        let timeout = std::time::Duration::from_millis(request.timeout_millis.min(600_000));
+        let completed = self
+            .app
+            .mcp_authorization()
+            .wait_for_mcp_pkce_callback_for_operator(job_id, timeout)
+            .await
+            .map_err(map_mcp_authorization_error)?;
+        Ok(tonic::Response::new(RevokeMcpAuthorizationReply {
+            authorization: Some(map_mcp_authorization_revoke(completed)),
         }))
     }
 

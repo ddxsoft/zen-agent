@@ -13,11 +13,12 @@ use zen_agent_proto::control::{
     AutonomyDecisionSnapshot, AutonomyLevelSnapshot, BootstrapManagedRuntimeReply,
     BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskGraphRequest,
     CancelTaskReply, CheckMcpServerReply, CheckMcpServerRequest, CheckProviderProfileReply,
-    CheckProviderProfileRequest, CreateDelegatedTaskPlanRequest, DelegatedTaskPlanSnapshot,
-    DelegatedTaskScopeSnapshot, ExecutableSourceLifecycleEvidence,
-    ExecutableSourceLifecycleSnapshot, ExecuteScheduledAutomationRunsReply,
-    ExecuteScheduledAutomationRunsRequest, ExplainProfileFactReply, ExplainSkillPackageReply,
-    ExplainSkillPackageRequest, ExternalSourceTrustPolicySnapshot, GetMcpAuthorizationStatusReply,
+    CheckProviderProfileRequest, CompleteMcpPkceAuthorizationRequest,
+    CreateDelegatedTaskPlanRequest, DelegatedTaskPlanSnapshot, DelegatedTaskScopeSnapshot,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
+    ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
+    ExplainProfileFactReply, ExplainSkillPackageReply, ExplainSkillPackageRequest,
+    ExternalSourceTrustPolicySnapshot, GetMcpAuthorizationStatusReply,
     GetMcpAuthorizationStatusRequest, GetProfileFactReply, GetProviderStatusReply,
     GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest, GetSessionDiagnosticsReply,
     GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellRequest,
@@ -38,14 +39,13 @@ use zen_agent_proto::control::{
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
     ListTaskGraphsRequest, ListTasksReply, ListUpcomingSchedulesReply,
-    ListUpcomingSchedulesRequest, ManagedRuntimeStatusSnapshot, McpAuthorizationSnapshot,
-    McpAuthorizationGrantIntent,
-    McpServerAuthorizationStartSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot,
-    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, MemoryRecallCitationSnapshot,
-    ModelDescriptor, PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot,
-    ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot,
-    ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot, RejectScheduleIntentReply,
-    RejectScheduleIntentRequest, RemoteCatalogEntryOperatorSnapshot,
+    ListUpcomingSchedulesRequest, ManagedRuntimeStatusSnapshot, McpAuthorizationGrantIntent,
+    McpAuthorizationSnapshot, McpServerAuthorizationStartSnapshot, McpServerCheckEvidence,
+    McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
+    MemoryRecallCitationSnapshot, ModelDescriptor, PreviewScheduleReply, PreviewScheduleRequest,
+    ProfileFactSnapshot, ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot,
+    ProviderStatusSnapshot, ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot,
+    RejectScheduleIntentReply, RejectScheduleIntentRequest, RemoteCatalogEntryOperatorSnapshot,
     RemoteRegistryInstallReviewSnapshot, RemoteRegistryReviewReply,
     RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
     RespondApprovalReply, ResumeParentFromTaskGraphRequest, ResumeSessionReply,
@@ -62,8 +62,8 @@ use zen_agent_proto::control::{
     SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
     SwitchModelRequest, SwitchProviderProfileRequest, TaskGraphChildDiagnosticsSnapshot,
     TaskGraphDiagnosticsSnapshot, TaskGraphResumeProjectionSnapshot, TaskSnapshot,
-    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
-    WatchSessionEventsRequest, WatchTaskEventsReply,
+    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WaitForMcpPkceCallbackRequest,
+    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
 };
 
 #[test]
@@ -360,9 +360,13 @@ fn proto_exposes_mcp_authorization_control_contract() {
     assert!(proto.contains("message StartMcpAuthorizationRequest"));
     assert!(proto.contains("enum McpAuthorizationGrantIntent"));
     assert!(proto.contains("AUTHORIZATION_CODE_PKCE"));
+    assert!(proto.contains("CompleteMcpPkceAuthorizationRequest"));
+    assert!(proto.contains("WaitForMcpPkceCallbackRequest"));
     assert!(proto.contains("message GetMcpAuthorizationStatusRequest"));
     assert!(proto.contains("message RevokeMcpAuthorizationRequest"));
     assert!(proto.contains("rpc StartMcpAuthorization"));
+    assert!(proto.contains("rpc CompleteMcpPkceAuthorization"));
+    assert!(proto.contains("rpc WaitForMcpPkceCallback"));
     assert!(proto.contains("rpc GetMcpAuthorizationStatus"));
     assert!(proto.contains("rpc RevokeMcpAuthorization"));
     assert!(!proto.contains("access_token"));
@@ -381,6 +385,16 @@ fn proto_exposes_mcp_authorization_control_contract() {
     };
     let revoke_request = RevokeMcpAuthorizationRequest {
         server_id: "docs_http".to_owned(),
+    };
+    let complete_request = CompleteMcpPkceAuthorizationRequest {
+        job_id: "pkce-job-1".to_owned(),
+        authorization_code: "code".to_owned(),
+        state: "state".to_owned(),
+        redirect_uri: "http://127.0.0.1:51234/callback".to_owned(),
+    };
+    let wait_request = WaitForMcpPkceCallbackRequest {
+        job_id: "pkce-job-1".to_owned(),
+        timeout_millis: 1000,
     };
     let start = McpServerAuthorizationStartSnapshot {
         server_id: "docs_http".to_owned(),
@@ -423,6 +437,8 @@ fn proto_exposes_mcp_authorization_control_contract() {
     assert_eq!(start_request.server_id, "docs_http");
     assert_eq!(status_request.server_id, "docs_http");
     assert_eq!(revoke_request.server_id, "docs_http");
+    assert_eq!(complete_request.job_id, "pkce-job-1");
+    assert_eq!(wait_request.timeout_millis, 1000);
     assert!(!rendered.contains("ACCESS_TOKEN_M3_GRPC_SENTINEL"));
     assert!(!rendered.contains("REFRESH_TOKEN_M3_GRPC_SENTINEL"));
     assert!(!rendered.contains("CLIENT_SECRET_M3_GRPC_SENTINEL"));

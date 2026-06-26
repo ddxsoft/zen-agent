@@ -39,13 +39,14 @@ use zen_agent_proto::control::{
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     task_control_client::TaskControlClient, ActivateSkillVersionRequest,
     ApplyMcpRegistryDraftRequest, BootstrapManagedRuntimeRequest, CancelChildTaskRequest,
-    CancelTaskRequest, CommitMemoryImportanceRequest, CreateDelegatedTaskPlanRequest,
-    DisableProfileFactRequest, ExplainProfileFactRequest, ExplainSkillPackageRequest,
-    ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest, GetMcpAuthorizationStatusRequest,
-    GetMemoryQualityRequest, GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
-    GetVersionRequest, HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    CancelTaskRequest, CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
+    CreateDelegatedTaskPlanRequest, DisableProfileFactRequest, ExplainProfileFactRequest,
+    ExplainSkillPackageRequest, ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest,
+    GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
+    GetProviderStatusRequest, GetReadinessRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptRequest, GetTaskDiagnosticsRequest,
+    GetTaskGraphRequest, GetTaskRequest, GetVersionRequest, HealthCheckRequest,
+    ImportSkillCandidateRequest, ImportSkillPackageRequest,
     InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
@@ -54,19 +55,19 @@ use zen_agent_proto::control::{
     ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
     ListRemoteRegistryStagedProposalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListTaskGraphsRequest, ListTasksRequest,
+    McpAuthorizationGrantIntent, McpServerAuthorizationStartSnapshot,
     OverrideMemoryImportanceRequest, PollChannelTransportRequest, RecallMemoryOnDemandRequest,
     RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
     ResumeParentFromTaskGraphRequest, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
     ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest,
-    McpAuthorizationGrantIntent, McpServerAuthorizationStartSnapshot, RevokeMcpAuthorizationRequest,
-    RevokeRememberedApprovalRequest,
+    RevokeMcpAuthorizationRequest, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
     StartMcpAuthorizationRequest, StartSessionRequest, SubmitChannelIngressRequest,
     SubmitGatewayPromptRequest, SubmitPromptRequest, TestChannelTransportRequest,
     TickChannelDeliveryRequest, TickChannelTransportDeliveryRequest,
-    UpsertExternalSourceTrustPolicyRequest, ViewSkillPackageFileRequest, WatchSessionEventsRequest,
-    WatchTaskEventsRequest,
+    UpsertExternalSourceTrustPolicyRequest, ViewSkillPackageFileRequest,
+    WaitForMcpPkceCallbackRequest, WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -577,6 +578,49 @@ async fn grpc_mcp_pkce_authorization_surface_is_additive_and_redacted() -> Resul
         "PKCE_CODE_M3_GRPC_SENTINEL",
         "ACCESS_TOKEN_M3_GRPC_SENTINEL",
         "REFRESH_TOKEN_M3_GRPC_SENTINEL",
+    ] {
+        assert!(!rendered.contains(sentinel));
+    }
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_mcp_pkce_sse_e2e_starts_random_callback_and_completes_redacted() -> Result<()> {
+    let (endpoint, _config, shutdown_tx, server_task) =
+        spawn_mcp_operator_service_with_oauth_config().await?;
+    let mut extensions = ExtensionControlClient::connect(endpoint.clone()).await?;
+
+    let complete = extensions
+        .complete_mcp_pkce_authorization(CompleteMcpPkceAuthorizationRequest {
+            job_id: "pkce-missing-job".to_owned(),
+            authorization_code: "PKCE_CODE_M4_GRPC_SENTINEL".to_owned(),
+            state: "PKCE_STATE_M4_GRPC_SENTINEL".to_owned(),
+            redirect_uri: "http://127.0.0.1:51234/callback".to_owned(),
+        })
+        .await
+        .expect_err("missing in-memory pkce secret must fail safely");
+    assert_eq!(complete.message(), "mcp.authorization.job_replayed");
+
+    let wait = extensions
+        .wait_for_mcp_pkce_callback(WaitForMcpPkceCallbackRequest {
+            job_id: "pkce-missing-job".to_owned(),
+            timeout_millis: 1,
+        })
+        .await
+        .expect_err("missing callback session must fail safely");
+    assert_eq!(wait.message(), "mcp.authorization.job_replayed");
+
+    let rendered = format!("{complete:?}{wait:?}");
+    for sentinel in [
+        "PKCE_VERIFIER_M4_GRPC_SENTINEL",
+        "ACCESS_TOKEN_M4_GRPC_SENTINEL",
+        "REFRESH_TOKEN_M4_GRPC_SENTINEL",
+        "PKCE_CODE_M4_GRPC_SENTINEL",
+        "PKCE_STATE_M4_GRPC_SENTINEL",
+        "code=PKCE_CODE_M4_GRPC_SENTINEL",
     ] {
         assert!(!rendered.contains(sentinel));
     }

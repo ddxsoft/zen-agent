@@ -1239,6 +1239,18 @@ message StartMcpAuthorizationReply {
   optional McpServerAuthorizationStartSnapshot authorization = 1;
 }
 
+message CompleteMcpPkceAuthorizationRequest {
+  string job_id = 1;
+  string authorization_code = 2;
+  string state = 3;
+  string redirect_uri = 4;
+}
+
+message WaitForMcpPkceCallbackRequest {
+  string job_id = 1;
+  uint64 timeout_millis = 2;
+}
+
 message GetMcpAuthorizationStatusRequest {
   string server_id = 1;
 }
@@ -3240,6 +3252,8 @@ service ExtensionControl {
   rpc SetMcpServerEnabled(SetMcpServerEnabledRequest) returns (SetMcpServerEnabledReply);
   rpc CheckMcpServer(CheckMcpServerRequest) returns (CheckMcpServerReply);
   rpc StartMcpAuthorization(StartMcpAuthorizationRequest) returns (StartMcpAuthorizationReply);
+  rpc CompleteMcpPkceAuthorization(CompleteMcpPkceAuthorizationRequest) returns (RevokeMcpAuthorizationReply);
+  rpc WaitForMcpPkceCallback(WaitForMcpPkceCallbackRequest) returns (RevokeMcpAuthorizationReply);
   rpc GetMcpAuthorizationStatus(GetMcpAuthorizationStatusRequest) returns (GetMcpAuthorizationStatusReply);
   rpc RevokeMcpAuthorization(RevokeMcpAuthorizationRequest) returns (RevokeMcpAuthorizationReply);
   rpc ApplyMcpRegistryDraft(ApplyMcpRegistryDraftRequest) returns (ApplyMcpRegistryDraftReply);
