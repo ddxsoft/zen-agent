@@ -7,6 +7,7 @@ use anyhow::{anyhow, Result};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
+    task::JoinHandle,
 };
 use zen_agent_adapters::{McpSseClient, McpSseServerConfig};
 use zen_agent_ports::{
@@ -59,7 +60,10 @@ async fn mcp_sse_client_rejects_unmatched_response_id_without_raw_event_leak() -
         .await
         .expect_err("unmatched response id should fail");
     let message = error.to_string();
-    assert!(message.contains("mcp.sse.response_unmatched"));
+    assert!(
+        message.contains("mcp.sse.response_unmatched"),
+        "expected mcp.sse.response_unmatched, got {message}"
+    );
     assert!(!message.contains(RAW_SSE_SENTINEL));
     assert!(!message.contains(TOKEN_SENTINEL));
     Ok(())
@@ -175,6 +179,7 @@ struct SseMcpFixture {
     endpoint_url: String,
     get_count: Arc<AtomicUsize>,
     post_count: Arc<AtomicUsize>,
+    server_task: JoinHandle<()>,
 }
 
 impl SseMcpFixture {
@@ -185,7 +190,7 @@ impl SseMcpFixture {
         let post_count = Arc::new(AtomicUsize::new(0));
         let server_get_count = Arc::clone(&get_count);
         let server_post_count = Arc::clone(&post_count);
-        tokio::spawn(async move {
+        let server_task = tokio::spawn(async move {
             loop {
                 let Ok((mut socket, _)) = listener.accept().await else {
                     break;
@@ -217,6 +222,7 @@ impl SseMcpFixture {
             endpoint_url: format!("http://{addr}/events"),
             get_count,
             post_count,
+            server_task,
         })
     }
 
@@ -233,10 +239,38 @@ impl SseMcpFixture {
     }
 }
 
+impl Drop for SseMcpFixture {
+    fn drop(&mut self) {
+        self.server_task.abort();
+    }
+}
+
 async fn read_http_request(socket: &mut tokio::net::TcpStream) -> Result<(String, String, String)> {
     let mut buffer = vec![0; 8192];
-    let read = socket.read(&mut buffer).await?;
-    let request = String::from_utf8_lossy(&buffer[..read]);
+    let mut read = socket.read(&mut buffer).await?;
+    let mut request = String::from_utf8_lossy(&buffer[..read]).to_string();
+    let content_length = request
+        .lines()
+        .find_map(|line| {
+            line.split_once(':').and_then(|(name, value)| {
+                name.eq_ignore_ascii_case("content-length")
+                    .then_some(value)
+            })
+        })
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    while request
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.as_bytes().len() < content_length)
+        .unwrap_or(true)
+    {
+        let next = socket.read(&mut buffer[read..]).await?;
+        if next == 0 {
+            break;
+        }
+        read += next;
+        request = String::from_utf8_lossy(&buffer[..read]).to_string();
+    }
     let mut parts = request.split_whitespace();
     let method = parts
         .next()
