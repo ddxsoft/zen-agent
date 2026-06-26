@@ -1,0 +1,84 @@
+impl RuntimeArchitecture {
+    pub(crate) async fn interrupt_session(
+        &self,
+        session_id: String,
+    ) -> anyhow::Result<InterruptSessionResult> {
+        self.coordinator.interrupt_session(session_id).await
+    }
+
+    pub(crate) async fn resume_session(
+        &self,
+        session_id: String,
+    ) -> anyhow::Result<ResumeSessionResult> {
+        self.coordinator.resume_session(session_id).await
+    }
+
+    pub(crate) async fn submit_prompt(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        session_id: String,
+        prompt_text: String,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        self.coordinator
+            .submit_prompt(executor, session_id, prompt_text)
+            .await
+    }
+
+    pub(crate) async fn submit_prompt_with_skills(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        session_id: String,
+        prompt_text: String,
+        skill_names: Vec<String>,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        self.coordinator
+            .submit_prompt_with_skills(executor, session_id, prompt_text, skill_names)
+            .await
+    }
+
+    pub(crate) async fn get_session_transcript(
+        &self,
+        session_id: String,
+    ) -> anyhow::Result<SessionTranscriptSnapshot> {
+        self.coordinator.get_session_transcript(session_id).await
+    }
+
+    pub(crate) async fn list_runtime_events_after(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+    ) -> anyhow::Result<Vec<RuntimeEventDeltaSnapshot>> {
+        self.coordinator
+            .list_runtime_events_after(session_id, after_sequence_no)
+            .await
+    }
+
+    pub(crate) async fn list_runtime_events_after_bounded(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> anyhow::Result<Vec<RuntimeEventDeltaSnapshot>> {
+        self.coordinator
+            .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
+            .await
+    }
+
+    pub(crate) async fn get_task(
+        &self,
+        task_id: String,
+    ) -> anyhow::Result<Option<TaskRuntimeSnapshot>> {
+        self.services.task.get_task(task_id).await
+    }
+
+    pub(crate) async fn get_task_record(
+        &self,
+        task_id: &TaskId,
+    ) -> anyhow::Result<Option<TaskRecord>> {
+        self.services.task.get_task_record(task_id).await
+    }
+
+    pub(crate) async fn list_tasks(&self) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
+        self.services.task.list_tasks().await
+    }
+}

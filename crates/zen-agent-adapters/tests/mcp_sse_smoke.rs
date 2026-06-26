@@ -1,5 +1,6 @@
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
+    OnceLock,
     Arc,
 };
 
@@ -19,6 +20,7 @@ const TOKEN_SENTINEL: &str = "ACCESS_TOKEN_M2_SENTINEL";
 
 #[tokio::test]
 async fn mcp_sse_client_negotiates_endpoint_and_correlates_list_tools() -> Result<()> {
+    let _fixture_guard = sse_fixture_lock().lock().await;
     let fixture = SseMcpFixture::spawn(FixtureMode::Success).await?;
     let client = sse_client(&fixture, 65_536)?;
 
@@ -44,6 +46,7 @@ async fn mcp_sse_client_negotiates_endpoint_and_correlates_list_tools() -> Resul
 
 #[tokio::test]
 async fn mcp_sse_client_rejects_unmatched_response_id_without_raw_event_leak() -> Result<()> {
+    let _fixture_guard = sse_fixture_lock().lock().await;
     let fixture = SseMcpFixture::spawn(FixtureMode::UnmatchedResponse).await?;
     let client = sse_client(&fixture, 65_536)?;
 
@@ -71,6 +74,7 @@ async fn mcp_sse_client_rejects_unmatched_response_id_without_raw_event_leak() -
 
 #[tokio::test]
 async fn mcp_sse_client_bounds_malformed_timeout_closed_and_oversized_events() -> Result<()> {
+    let _fixture_guard = sse_fixture_lock().lock().await;
     let cases = [
         (FixtureMode::Malformed, "mcp.sse.event_malformed", 65_536),
         (FixtureMode::Delayed, "mcp.sse.request_timeout", 65_536),
@@ -79,7 +83,11 @@ async fn mcp_sse_client_bounds_malformed_timeout_closed_and_oversized_events() -
     ];
     for (mode, reason, max_response_bytes) in cases {
         let fixture = SseMcpFixture::spawn(mode).await?;
-        let client = sse_client(&fixture, max_response_bytes)?;
+        let client = if matches!(mode, FixtureMode::Delayed) {
+            sse_client_with_request_timeout(&fixture, max_response_bytes, 1)?
+        } else {
+            sse_client(&fixture, max_response_bytes)?
+        };
         let error = if matches!(mode, FixtureMode::Delayed) {
             client
                 .initialize(McpInitializeRequest {
@@ -113,6 +121,7 @@ async fn mcp_sse_client_bounds_malformed_timeout_closed_and_oversized_events() -
 
 #[tokio::test]
 async fn mcp_sse_client_close_resets_status() -> Result<()> {
+    let _fixture_guard = sse_fixture_lock().lock().await;
     let fixture = SseMcpFixture::spawn(FixtureMode::Success).await?;
     let client = sse_client(&fixture, 65_536)?;
 
@@ -129,6 +138,7 @@ async fn mcp_sse_client_close_resets_status() -> Result<()> {
 
 #[tokio::test]
 async fn mcp_sse_client_invokes_read_only_tool_with_correlated_response() -> Result<()> {
+    let _fixture_guard = sse_fixture_lock().lock().await;
     let fixture = SseMcpFixture::spawn(FixtureMode::Success).await?;
     let client = sse_client(&fixture, 65_536)?;
 
@@ -154,13 +164,21 @@ async fn mcp_sse_client_invokes_read_only_tool_with_correlated_response() -> Res
 }
 
 fn sse_client(fixture: &SseMcpFixture, max_response_bytes: u64) -> Result<McpSseClient> {
+    sse_client_with_request_timeout(fixture, max_response_bytes, 5)
+}
+
+fn sse_client_with_request_timeout(
+    fixture: &SseMcpFixture,
+    max_response_bytes: u64,
+    request_timeout_secs: u64,
+) -> Result<McpSseClient> {
     McpSseClient::new(vec![McpSseServerConfig {
         server_id: "docs_sse".to_owned(),
         endpoint_url: fixture.endpoint_url(),
         credential_ref: Some("credential.mcp.docs".to_owned()),
         header_ref_names: vec!["Authorization".to_owned()],
-        connect_timeout_secs: 1,
-        request_timeout_secs: 1,
+        connect_timeout_secs: 5,
+        request_timeout_secs,
         max_response_bytes,
     }])
 }
@@ -180,6 +198,11 @@ struct SseMcpFixture {
     get_count: Arc<AtomicUsize>,
     post_count: Arc<AtomicUsize>,
     server_task: JoinHandle<()>,
+}
+
+fn sse_fixture_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
 impl SseMcpFixture {
@@ -215,6 +238,7 @@ impl SseMcpFixture {
                         }
                     };
                     let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.shutdown().await;
                 });
             }
         });
