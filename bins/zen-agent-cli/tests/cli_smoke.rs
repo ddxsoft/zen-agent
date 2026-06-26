@@ -532,6 +532,67 @@ fn cli_formats_mcp_pkce_authorization_without_secret_material() {
 }
 
 #[test]
+fn cli_formats_mcp_pkce_authorization_sse_and_next_actions_without_secret_material() {
+    let started = zen_agent_cli::client::McpServerAuthorizationStartSnapshot {
+        server_id: "docs_sse".to_owned(),
+        job_id: "pkce-sse-job-7".to_owned(),
+        verification_uri: String::new(),
+        user_code: String::new(),
+        expires_at: "2026-06-26T09:00:00Z".to_owned(),
+        poll_interval_secs: 0,
+        state: "pending".to_owned(),
+        reason_code: "mcp.authorization.pkce_required".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+        grant_type: "authorization_code_pkce".to_owned(),
+        authorization_url: "https://issuer.example/authorize?redaction=REDACTED".to_owned(),
+        redirect_uri: "http://127.0.0.1:51236/callback".to_owned(),
+        callback_address: "127.0.0.1:51236".to_owned(),
+        binding_digest: "sha256:pkce-sse-binding".to_owned(),
+    };
+    let status = zen_agent_cli::client::McpAuthorizationSnapshot {
+        server_id: "docs_sse".to_owned(),
+        state: "device_pending".to_owned(),
+        reason_code: "mcp.authorization.pkce_callback_pending".to_owned(),
+        job_id: "pkce-sse-job-7".to_owned(),
+        job_state: "pending".to_owned(),
+        next_action: "mcp authorization-status docs_sse; then mcp check docs_sse; revoke with mcp revoke-authorization docs_sse".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+        grant_type: "authorization_code_pkce".to_owned(),
+        binding_digest: "sha256:pkce-sse-binding".to_owned(),
+    };
+
+    let started_rendered = zen_agent_cli::format_mcp_authorization_start(&started);
+    let status_rendered = zen_agent_cli::format_mcp_authorization_status(&status);
+    let rendered = format!("{started_rendered}\n{status_rendered}");
+
+    assert!(rendered.contains("server: docs_sse"));
+    assert!(rendered.contains("grant: authorization_code_pkce"));
+    assert!(
+        rendered.contains("authorization URL: https://issuer.example/authorize?redaction=REDACTED")
+    );
+    assert!(rendered.contains("redirect URI: http://127.0.0.1:51236/callback"));
+    assert!(rendered.contains("callback: 127.0.0.1:51236"));
+    assert!(rendered.contains("binding: sha256:pkce-sse-binding"));
+    assert!(rendered.contains("next action: mcp authorization-status docs_sse"));
+    assert!(rendered.contains("mcp check docs_sse"));
+    assert!(rendered.contains("mcp revoke-authorization docs_sse"));
+    for sentinel in [
+        "PKCE_VERIFIER_SENTINEL",
+        "PKCE_CODE_SENTINEL",
+        "PKCE_STATE_SENTINEL",
+        "PKCE_NONCE_SENTINEL",
+        "code=PKCE_CODE_SENTINEL",
+        "ACCESS_TOKEN_SENTINEL",
+        "REFRESH_TOKEN_SENTINEL",
+        "RAW_SSE_EVENT_M2_SENTINEL",
+        "Bearer ",
+    ] {
+        assert!(!rendered.contains(sentinel));
+        assert!(!format!("{started:?}{status:?}").contains(sentinel));
+    }
+}
+
+#[test]
 fn mcp_registry_apply_renders_digest_and_next_action() {
     let rendered = zen_agent_cli::format_mcp_registry_apply(
         &zen_agent_cli::client::McpRegistryApplySnapshot {

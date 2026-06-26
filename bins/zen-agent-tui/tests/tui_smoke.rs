@@ -1392,6 +1392,45 @@ fn tui_renders_mcp_pkce_authorization_status_without_secret_material() {
 }
 
 #[test]
+fn tui_renders_mcp_pkce_authorization_sse_next_action_without_secret_material() {
+    let status = zen_agent_tui::client::McpAuthorizationSnapshot {
+        server_id: "docs_sse".to_owned(),
+        state: "device_pending".to_owned(),
+        reason_code: "mcp.authorization.pkce_callback_pending".to_owned(),
+        job_id: "pkce-sse-job-7".to_owned(),
+        job_state: "pending".to_owned(),
+        next_action: "mcp authorization-status docs_sse; then mcp check docs_sse".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+        grant_type: "authorization_code_pkce".to_owned(),
+        binding_digest: "sha256:pkce-sse-binding".to_owned(),
+    };
+
+    let rendered = zen_agent_tui::ui::render_mcp_authorization_for_test(&status);
+
+    assert!(rendered.contains("mcp.authorization docs_sse"));
+    assert!(rendered.contains("grant=authorization_code_pkce"));
+    assert!(rendered.contains("job_state=pending"));
+    assert!(rendered.contains("binding=sha256:pkce-sse-binding"));
+    assert!(rendered.contains("next_action=mcp authorization-status docs_sse"));
+    assert!(rendered.contains("mcp check docs_sse"));
+    assert!(rendered.contains("redaction=REDACTED"));
+    for sentinel in [
+        "PKCE_VERIFIER_SENTINEL",
+        "PKCE_CODE_SENTINEL",
+        "PKCE_STATE_SENTINEL",
+        "PKCE_NONCE_SENTINEL",
+        "code=PKCE_CODE_SENTINEL",
+        "ACCESS_TOKEN_SENTINEL",
+        "REFRESH_TOKEN_SENTINEL",
+        "RAW_SSE_EVENT_M2_SENTINEL",
+        "Bearer ",
+    ] {
+        assert!(!rendered.contains(sentinel));
+        assert!(!format!("{status:?}").contains(sentinel));
+    }
+}
+
+#[test]
 fn tui_client_runtime_rendering_remains_service_owned() {
     let client_source = include_str!("../src/client.rs");
 
