@@ -1076,6 +1076,8 @@ pub struct McpAuthorizationSnapshot {
     pub job_state: String,
     pub next_action: String,
     pub redaction_marker: String,
+    pub grant_type: String,
+    pub binding_digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4093,6 +4095,8 @@ fn map_mcp_authorization_status(snapshot: ProtoMcpAuthorizationSnapshot) -> McpA
         job_state: snapshot.job_state,
         next_action: snapshot.next_action,
         redaction_marker: snapshot.redaction_marker,
+        grant_type: snapshot.grant_type,
+        binding_digest: snapshot.binding_digest,
     }
 }
 

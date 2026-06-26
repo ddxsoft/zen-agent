@@ -1336,11 +1336,13 @@ fn tui_renders_mcp_authorization_status_without_persisting_user_code() {
         job_state: "pending".to_owned(),
         next_action: "mcp authorization-status docs".to_owned(),
         redaction_marker: "REDACTED".to_owned(),
+        grant_type: "device_authorization".to_owned(),
+        binding_digest: String::new(),
     };
 
     let rendered = zen_agent_tui::ui::render_mcp_authorization_for_test(&status);
 
-    assert!(rendered.contains("mcp.authorization docs state=device_pending"));
+    assert!(rendered.contains("mcp.authorization docs grant=device_authorization state=device_pending"));
     assert!(rendered.contains("reason=mcp.authorization.device_pending"));
     assert!(rendered.contains("next_action=mcp authorization-status docs"));
     for sentinel in [
@@ -1349,6 +1351,40 @@ fn tui_renders_mcp_authorization_status_without_persisting_user_code() {
         "REFRESH_TOKEN_M3_SENTINEL",
         "CLIENT_SECRET_M3_SENTINEL",
         "RAW_BODY_M3_SENTINEL",
+    ] {
+        assert!(!rendered.contains(sentinel));
+        assert!(!format!("{status:?}").contains(sentinel));
+    }
+}
+
+#[test]
+fn tui_renders_mcp_pkce_authorization_status_without_secret_material() {
+    let status = zen_agent_tui::client::McpAuthorizationSnapshot {
+        server_id: "docs".to_owned(),
+        state: "device_pending".to_owned(),
+        reason_code: "mcp.authorization.pkce_required".to_owned(),
+        job_id: "pkce-job-7".to_owned(),
+        job_state: "pending".to_owned(),
+        next_action: "mcp authorization-status docs".to_owned(),
+        redaction_marker: "REDACTED".to_owned(),
+        grant_type: "authorization_code_pkce".to_owned(),
+        binding_digest: "sha256:abc".to_owned(),
+    };
+
+    let rendered = zen_agent_tui::ui::render_mcp_authorization_for_test(&status);
+
+    assert!(rendered.contains("grant=authorization_code_pkce"));
+    assert!(rendered.contains("job_state=pending"));
+    assert!(rendered.contains("binding=sha256:abc"));
+    assert!(rendered.contains("next_action=mcp authorization-status docs"));
+    assert!(rendered.contains("redaction=REDACTED"));
+    for sentinel in [
+        "PKCE_VERIFIER_SENTINEL",
+        "PKCE_CODE_SENTINEL",
+        "PKCE_STATE_SENTINEL",
+        "PKCE_NONCE_SENTINEL",
+        "ACCESS_TOKEN_SENTINEL",
+        "REFRESH_TOKEN_SENTINEL",
     ] {
         assert!(!rendered.contains(sentinel));
         assert!(!format!("{status:?}").contains(sentinel));

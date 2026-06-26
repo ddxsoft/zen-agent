@@ -2237,15 +2237,33 @@ pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> Str
 
 pub fn render_mcp_authorization_for_test(authorization: &McpAuthorizationSnapshot) -> String {
     format!(
-        "mcp.authorization {} state={} reason={} job={} job_state={} next_action={} redaction={}\n",
+        "mcp.authorization {} grant={} state={} reason={} job={} job_state={} binding={} next_action={} redaction={}\n",
         authorization.server_id,
+        empty_or(&authorization.grant_type, "device_authorization"),
         authorization.state,
         authorization.reason_code,
         authorization.job_id,
         authorization.job_state,
+        empty_as_none(&authorization.binding_digest),
         authorization.next_action,
         authorization.redaction_marker,
     )
+}
+
+fn empty_or<'a>(value: &'a str, fallback: &'a str) -> &'a str {
+    if value.is_empty() {
+        fallback
+    } else {
+        value
+    }
+}
+
+fn empty_as_none(value: &str) -> &str {
+    if value.is_empty() {
+        "none"
+    } else {
+        value
+    }
 }
 
 pub fn render_mcp_registry_apply_for_test(
