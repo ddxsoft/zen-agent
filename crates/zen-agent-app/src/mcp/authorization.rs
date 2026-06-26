@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use sha2::{Digest, Sha256};
+use std::time::Duration as StdDuration;
 use time::{Duration, OffsetDateTime};
 use zen_agent_domain::{
     ExternalSourceId, ExternalSourceKind, McpAuthorizationState, McpOAuthAuthorizationRecord,
@@ -8,17 +9,17 @@ use zen_agent_domain::{
     McpOAuthDeviceAuthorizationJobState, McpOAuthGrantPolicy, McpOAuthGrantType,
     McpOAuthPkceAuthorizationJob, McpOAuthPkceAuthorizationJobId,
     McpOAuthPkceAuthorizationJobInput, McpOAuthPkceAuthorizationJobState, McpOAuthRegistration,
-    McpOAuthRegistrationInput, McpOperatorOAuthRegistrationSummary,
-    McpPkceAuthorizationReasonCode, McpServerId,
+    McpOAuthRegistrationInput, McpOperatorOAuthRegistrationSummary, McpPkceAuthorizationReasonCode,
+    McpServerId,
 };
 use zen_agent_ports::{
     McpAuthorizationStorePort, McpOAuthAuthorizationWorkflowPort,
     McpOAuthDeviceAuthorizationStartRequest, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest, McpOAuthMetadataDiscoveryRequest,
     McpOAuthMetadataRecord, McpOAuthPkceAuthorizationStorePort,
-    McpOAuthPkceAuthorizationUrlRequest, McpOAuthPkceTokenExchangeOutcome,
-    McpOAuthPkceTokenExchangeRequest, McpOAuthRefreshOutcome, McpOAuthRefreshRequest,
-    McpOAuthRevokeRequest, McpOAuthTokenStorePort,
+    McpOAuthPkceAuthorizationUrlRequest, McpOAuthPkceCallbackListenerFactoryPort,
+    McpOAuthPkceTokenExchangeOutcome, McpOAuthPkceTokenExchangeRequest, McpOAuthRefreshOutcome,
+    McpOAuthRefreshRequest, McpOAuthRevokeRequest, McpOAuthTokenStorePort,
 };
 
 use crate::{
@@ -212,9 +213,11 @@ impl<'a> McpAuthorizationAppService<'a> {
                 .mcp_oauth_pkce_authorization_store
                 .as_deref()
             {
-                Some(store) => store
-                    .current_pkce_authorization_job(&workspace_id, &server)
-                    .await?,
+                Some(store) => {
+                    store
+                        .current_pkce_authorization_job(&workspace_id, &server)
+                        .await?
+                }
                 None => None,
             }
         } else {
@@ -342,8 +345,13 @@ impl<'a> McpAuthorizationAppService<'a> {
             })
             .await?;
 
-        let callback_address = "127.0.0.1:49152".to_owned();
-        let redirect_uri = format!("http://{callback_address}/callback");
+        let callback_session = self
+            .pkce_callback_listener_factory()?
+            .bind_random_loopback()
+            .await
+            .map_err(|_| anyhow!(McpPkceAuthorizationReasonCode::CallbackBindFailed.as_str()))?;
+        let callback_address = callback_session.callback_address().to_owned();
+        let redirect_uri = callback_session.redirect_uri().to_owned();
         let state = random_pkce_secret("state");
         let nonce = random_pkce_secret("nonce");
         let code_verifier = random_pkce_secret("verifier");
@@ -372,7 +380,11 @@ impl<'a> McpAuthorizationAppService<'a> {
             nonce_digest: sha256_hex(&nonce),
             code_challenge_digest: sha256_hex(&code_challenge),
             expires_at,
-            reason_code: Some(McpPkceAuthorizationReasonCode::PkceRequired.as_str().to_owned()),
+            reason_code: Some(
+                McpPkceAuthorizationReasonCode::PkceRequired
+                    .as_str()
+                    .to_owned(),
+            ),
             now,
         })?;
         self.pkce_store()?
@@ -392,6 +404,12 @@ impl<'a> McpAuthorizationAppService<'a> {
                     code_verifier,
                 },
             );
+        self.runtime
+            .options()
+            .mcp_oauth_pkce_callback_sessions
+            .lock()
+            .await
+            .insert(job_id.as_str().to_owned(), callback_session);
 
         Ok(McpPkceAuthorizationStartOperatorResult {
             server_id: config.server_id.clone(),
@@ -401,7 +419,9 @@ impl<'a> McpAuthorizationAppService<'a> {
             callback_address,
             expires_at,
             state: McpOAuthPkceAuthorizationJobState::Pending,
-            reason_code: McpPkceAuthorizationReasonCode::PkceRequired.as_str().to_owned(),
+            reason_code: McpPkceAuthorizationReasonCode::PkceRequired
+                .as_str()
+                .to_owned(),
             grant_type: McpOAuthGrantType::AuthorizationCodePkce,
             redaction_marker: "REDACTED".to_owned(),
             binding_digest: binding_digest(&binding),
@@ -422,7 +442,9 @@ impl<'a> McpAuthorizationAppService<'a> {
             .remove(job_id.as_str())
             .ok_or_else(|| anyhow!(McpPkceAuthorizationReasonCode::JobReplayed.as_str()))?;
         if sha256_hex(&callback.state) != sha256_hex(&secrets.state) {
-            return Err(anyhow!(McpPkceAuthorizationReasonCode::StateMismatch.as_str()));
+            return Err(anyhow!(
+                McpPkceAuthorizationReasonCode::StateMismatch.as_str()
+            ));
         }
         let workspace_id = build_bootstrap_workspace();
         let current = self
@@ -431,16 +453,22 @@ impl<'a> McpAuthorizationAppService<'a> {
             .await?;
         let job = current.ok_or_else(|| anyhow!("mcp.authorization.required"))?;
         if sha256_hex(&secrets.nonce) != job.nonce_digest {
-            return Err(anyhow!(McpPkceAuthorizationReasonCode::NonceMismatch.as_str()));
+            return Err(anyhow!(
+                McpPkceAuthorizationReasonCode::NonceMismatch.as_str()
+            ));
         }
         if job.job_id != job_id || job.state != McpOAuthPkceAuthorizationJobState::Pending {
             return Err(anyhow!(McpPkceAuthorizationReasonCode::JobReplayed.as_str()));
         }
         if job.expires_at <= OffsetDateTime::now_utc() {
-            return Err(anyhow!(McpPkceAuthorizationReasonCode::CallbackTimeout.as_str()));
+            return Err(anyhow!(
+                McpPkceAuthorizationReasonCode::CallbackTimeout.as_str()
+            ));
         }
         if callback.redirect_uri != job.redirect_uri {
-            return Err(anyhow!(McpPkceAuthorizationReasonCode::RedirectUriInvalid.as_str()));
+            return Err(anyhow!(
+                McpPkceAuthorizationReasonCode::RedirectUriInvalid.as_str()
+            ));
         }
 
         let metadata_record = self
@@ -504,6 +532,35 @@ impl<'a> McpAuthorizationAppService<'a> {
                 Err(anyhow!(reason_code))
             }
         }
+    }
+
+    pub async fn wait_for_mcp_pkce_callback_for_operator(
+        &self,
+        job_id: McpOAuthPkceAuthorizationJobId,
+        timeout: StdDuration,
+    ) -> Result<McpAuthorizationRevokeOperatorResult> {
+        let callback_session = self
+            .runtime
+            .options()
+            .mcp_oauth_pkce_callback_sessions
+            .lock()
+            .await
+            .remove(job_id.as_str())
+            .ok_or_else(|| anyhow!(McpPkceAuthorizationReasonCode::JobReplayed.as_str()))?;
+        let redirect_uri = callback_session.redirect_uri().to_owned();
+        let callback = callback_session
+            .wait_for_callback(timeout)
+            .await
+            .map_err(|err| anyhow!(stable_pkce_callback_reason(err.to_string())))?;
+        self.complete_mcp_pkce_authorization_for_operator(
+            job_id,
+            McpPkceCallbackInput {
+                authorization_code: callback.authorization_code,
+                state: callback.state,
+                redirect_uri,
+            },
+        )
+        .await
     }
 
     pub async fn poll_mcp_authorization_for_operator(
@@ -829,6 +886,16 @@ impl<'a> McpAuthorizationAppService<'a> {
             .ok_or_else(|| anyhow!("mcp.authorization.store_unconfigured"))
     }
 
+    fn pkce_callback_listener_factory(
+        &self,
+    ) -> Result<&dyn McpOAuthPkceCallbackListenerFactoryPort> {
+        self.runtime
+            .options()
+            .mcp_oauth_pkce_callback_listener_factory
+            .as_deref()
+            .ok_or_else(|| anyhow!(McpPkceAuthorizationReasonCode::CallbackBindFailed.as_str()))
+    }
+
     fn authorization_store(&self) -> Result<&dyn McpAuthorizationStorePort> {
         self.runtime
             .options()
@@ -867,6 +934,23 @@ fn random_pkce_secret(label: &str) -> String {
 
 fn sha256_hex(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
+}
+
+fn stable_pkce_callback_reason(reason: String) -> String {
+    for stable in [
+        McpPkceAuthorizationReasonCode::CallbackBindFailed.as_str(),
+        McpPkceAuthorizationReasonCode::CallbackTimeout.as_str(),
+        McpPkceAuthorizationReasonCode::RedirectUriInvalid.as_str(),
+        McpPkceAuthorizationReasonCode::JobReplayed.as_str(),
+        McpPkceAuthorizationReasonCode::CodeExchangeFailed.as_str(),
+    ] {
+        if reason.contains(stable) {
+            return stable.to_owned();
+        }
+    }
+    McpPkceAuthorizationReasonCode::CallbackTimeout
+        .as_str()
+        .to_owned()
 }
 
 fn binding_digest(binding: &zen_agent_domain::McpOAuthTokenBinding) -> String {

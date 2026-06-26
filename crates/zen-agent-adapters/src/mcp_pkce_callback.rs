@@ -5,6 +5,9 @@ use tokio::{
     net::TcpListener,
     sync::{oneshot, Mutex},
 };
+use zen_agent_ports::{
+    McpOAuthPkceCallback, McpOAuthPkceCallbackListenerFactoryPort, McpOAuthPkceCallbackSessionPort,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpPkceCallback {
@@ -83,6 +86,48 @@ impl McpPkceLoopbackCallbackListener {
     }
 }
 
+#[derive(Debug, Default, Clone)]
+pub struct McpPkceLoopbackCallbackListenerFactory;
+
+#[async_trait::async_trait]
+impl McpOAuthPkceCallbackListenerFactoryPort for McpPkceLoopbackCallbackListenerFactory {
+    async fn bind_random_loopback(
+        &self,
+    ) -> Result<std::sync::Arc<dyn McpOAuthPkceCallbackSessionPort>> {
+        Ok(std::sync::Arc::new(
+            McpPkceLoopbackCallbackListener::bind_random_loopback().await?,
+        ))
+    }
+}
+
+#[async_trait::async_trait]
+impl McpOAuthPkceCallbackSessionPort for McpPkceLoopbackCallbackListener {
+    fn redirect_uri(&self) -> &str {
+        self.redirect_uri()
+    }
+
+    fn callback_address(&self) -> &str {
+        self.callback_address()
+    }
+
+    async fn wait_for_callback(&self, timeout: Duration) -> Result<McpOAuthPkceCallback> {
+        let callback = self.wait_for_callback(timeout).await?;
+        if callback.error.is_some() {
+            return Err(anyhow!("mcp.authorization.code_exchange_failed"));
+        }
+        let authorization_code = callback
+            .code
+            .ok_or_else(|| anyhow!("mcp.authorization.redirect_uri_invalid"))?;
+        let state = callback
+            .state
+            .ok_or_else(|| anyhow!("mcp.authorization.redirect_uri_invalid"))?;
+        Ok(McpOAuthPkceCallback {
+            authorization_code,
+            state,
+        })
+    }
+}
+
 async fn accept_one_callback(listener: TcpListener) -> Result<McpPkceCallback> {
     let (mut socket, _) = listener
         .accept()
@@ -104,7 +149,11 @@ async fn accept_one_callback(listener: TcpListener) -> Result<McpPkceCallback> {
     } else {
         "HTTP/1.1 400 Bad Request"
     };
-    let body = if callback.is_ok() { "OK" } else { "Bad Request" };
+    let body = if callback.is_ok() {
+        "OK"
+    } else {
+        "Bad Request"
+    };
     let response = format!(
         "{status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()

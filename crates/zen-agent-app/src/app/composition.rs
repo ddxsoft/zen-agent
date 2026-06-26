@@ -1,42 +1,3 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
-use anyhow::anyhow;
-use async_trait::async_trait;
-use uuid::Uuid;
-use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    AssistantTurnCompletedPayload, CompressionLayer, ExecutableSourceLifecycleEvidence,
-    ExecutableSourceLifecycleSnapshot, ExperienceRecord, ExternalSourceId, ExternalSourceKind,
-    FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
-    LlmCompactionBreakerPolicy, LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot,
-    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
-    PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
-    SkillContextAttachedPayload, SkillContextBlock, SkillVersionId, StewardshipGoal,
-    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
-    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord, WatchTrigger,
-};
-use zen_agent_ports::{
-    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort,
-    CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
-    FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
-    HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort,
-    McpAuthorizationStorePort, McpClientPort, McpConfigStorePort, McpOAuthAuthorizationWorkflowPort,
-    McpOAuthDeviceAuthorizationStorePort, McpOAuthPkceAuthorizationStorePort,
-    McpOAuthTokenStorePort, McpOperatorStorePort,
-    McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort,
-    PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
-    RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
-    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
-    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
-};
 use crate::{
     app::{
         contracts::{
@@ -133,7 +94,48 @@ use crate::{
     },
     task::workflow::tool_calls::ParsedToolPrompt,
 };
+use anyhow::anyhow;
+use async_trait::async_trait;
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use uuid::Uuid;
+use zen_agent_domain::{
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
+    AssistantTurnCompletedPayload, CompressionLayer, ExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleSnapshot, ExperienceRecord, ExternalSourceId, ExternalSourceKind,
+    FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot,
+    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
+    PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
+    SkillContextAttachedPayload, SkillContextBlock, SkillVersionId, StewardshipGoal,
+    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
+    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputContextProjectionRecord, WatchTrigger,
+};
 use zen_agent_domain::{SessionRecord, TaskRecord};
+use zen_agent_ports::{
+    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
+    ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort,
+    CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
+    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
+    FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
+    HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort,
+    McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
+    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
+    McpOAuthPkceCallbackSessionPort, McpOAuthTokenStorePort, McpOperatorStorePort,
+    McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
+    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
+    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
+    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
+    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
+};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct McpPkceAuthorizationSecretMaterial {
     pub server_id: String,
@@ -144,6 +146,8 @@ pub(crate) struct McpPkceAuthorizationSecretMaterial {
 
 pub(crate) type McpPkceAuthorizationSecretStore =
     Arc<tokio::sync::Mutex<HashMap<String, McpPkceAuthorizationSecretMaterial>>>;
+pub(crate) type McpPkceCallbackSessionStore =
+    Arc<tokio::sync::Mutex<HashMap<String, Arc<dyn McpOAuthPkceCallbackSessionPort>>>>;
 
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
@@ -159,6 +163,9 @@ pub(crate) struct RuntimeOptions {
     pub mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
     pub mcp_oauth_pkce_authorization_store: Option<Arc<dyn McpOAuthPkceAuthorizationStorePort>>,
     pub mcp_oauth_pkce_authorization_secrets: McpPkceAuthorizationSecretStore,
+    pub mcp_oauth_pkce_callback_listener_factory:
+        Option<Arc<dyn McpOAuthPkceCallbackListenerFactoryPort>>,
+    pub mcp_oauth_pkce_callback_sessions: McpPkceCallbackSessionStore,
     pub mcp_oauth_authorization_workflow: Option<Arc<dyn McpOAuthAuthorizationWorkflowPort>>,
     pub executable_source_lifecycle_store: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
     pub external_source_trust_policy_store: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
@@ -2172,20 +2179,45 @@ impl RuntimeArchitecture {
             .await
     }
 
-    pub(crate) async fn approve_mcp_registry_candidate(&self, request: crate::McpRegistryApproveRequest) -> anyhow::Result<crate::McpRegistryDraftSnapshot> {
-        self.services.extensions.approve_mcp_registry_candidate(request).await
+    pub(crate) async fn approve_mcp_registry_candidate(
+        &self,
+        request: crate::McpRegistryApproveRequest,
+    ) -> anyhow::Result<crate::McpRegistryDraftSnapshot> {
+        self.services
+            .extensions
+            .approve_mcp_registry_candidate(request)
+            .await
     }
 
-    pub(crate) async fn revoke_mcp_registry_candidate(&self, candidate_id: String) -> anyhow::Result<crate::McpRegistryCandidateSnapshot> {
-        self.services.extensions.revoke_mcp_registry_candidate(candidate_id).await
+    pub(crate) async fn revoke_mcp_registry_candidate(
+        &self,
+        candidate_id: String,
+    ) -> anyhow::Result<crate::McpRegistryCandidateSnapshot> {
+        self.services
+            .extensions
+            .revoke_mcp_registry_candidate(candidate_id)
+            .await
     }
 
-    pub(crate) async fn inspect_mcp_registry_draft(&self, candidate_id: String, draft_digest: String) -> anyhow::Result<Option<crate::McpRegistryDraftSnapshot>> {
-        self.services.extensions.inspect_mcp_registry_draft(candidate_id, draft_digest).await
+    pub(crate) async fn inspect_mcp_registry_draft(
+        &self,
+        candidate_id: String,
+        draft_digest: String,
+    ) -> anyhow::Result<Option<crate::McpRegistryDraftSnapshot>> {
+        self.services
+            .extensions
+            .inspect_mcp_registry_draft(candidate_id, draft_digest)
+            .await
     }
 
-    pub(crate) async fn apply_mcp_registry_draft(&self, request: crate::McpRegistryApplyRequest) -> anyhow::Result<crate::McpRegistryApplySnapshot> {
-        self.services.extensions.apply_mcp_registry_draft(request).await
+    pub(crate) async fn apply_mcp_registry_draft(
+        &self,
+        request: crate::McpRegistryApplyRequest,
+    ) -> anyhow::Result<crate::McpRegistryApplySnapshot> {
+        self.services
+            .extensions
+            .apply_mcp_registry_draft(request)
+            .await
     }
 
     pub(crate) async fn load_skill_index_entries(

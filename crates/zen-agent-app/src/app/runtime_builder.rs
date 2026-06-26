@@ -1,9 +1,10 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use zen_agent_adapters::{
-    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, NativeAndLegacyToolExecutor,
-    SqliteRuntimeStateStore, StaticExtensionCatalog, StaticPersonalPolicyEvaluator,
-    StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
+    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor,
+    McpPkceLoopbackCallbackListenerFactory, NativeAndLegacyToolExecutor, SqliteRuntimeStateStore,
+    StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
+    StaticToolRegistry, StubChatModel,
 };
 use zen_agent_domain::{MemoryDepositionPolicy, PersonalBudgetLimit};
 use zen_agent_ports::{
@@ -13,14 +14,14 @@ use zen_agent_ports::{
     ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
     HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
     McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
-    McpOAuthPkceAuthorizationStorePort, McpOAuthTokenStorePort, McpOperatorStorePort,
-    McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
-    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
+    McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
+    McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort,
+    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
+    ProfileFactStorePort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
+    RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
+    SessionStorePort, SkillCandidateStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -48,6 +49,8 @@ pub struct RuntimeDependencyConfig {
     mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
     mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
     mcp_oauth_pkce_authorization_store: Option<Arc<dyn McpOAuthPkceAuthorizationStorePort>>,
+    mcp_oauth_pkce_callback_listener_factory:
+        Option<Arc<dyn McpOAuthPkceCallbackListenerFactoryPort>>,
     mcp_oauth_authorization_workflow: Option<Arc<dyn McpOAuthAuthorizationWorkflowPort>>,
     executable_source_lifecycle_store: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
     external_source_trust_policy_store: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
@@ -152,6 +155,14 @@ impl RuntimeBuilder {
         store: Arc<dyn McpOAuthPkceAuthorizationStorePort>,
     ) -> Self {
         self.config.mcp_oauth_pkce_authorization_store = Some(store);
+        self
+    }
+
+    pub fn with_mcp_oauth_pkce_callback_listener_factory(
+        mut self,
+        factory: Arc<dyn McpOAuthPkceCallbackListenerFactoryPort>,
+    ) -> Self {
+        self.config.mcp_oauth_pkce_callback_listener_factory = Some(factory);
         self
     }
 
@@ -365,6 +376,11 @@ impl RuntimeBuilder {
             mcp_oauth_token_store: self.config.mcp_oauth_token_store,
             mcp_oauth_device_authorization_store: self.config.mcp_oauth_device_authorization_store,
             mcp_oauth_pkce_authorization_store: self.config.mcp_oauth_pkce_authorization_store,
+            mcp_oauth_pkce_callback_listener_factory: Some(
+                self.config
+                    .mcp_oauth_pkce_callback_listener_factory
+                    .unwrap_or_else(|| Arc::new(McpPkceLoopbackCallbackListenerFactory)),
+            ),
             mcp_oauth_authorization_workflow: self.config.mcp_oauth_authorization_workflow,
             executable_source_lifecycle_store: self.config.executable_source_lifecycle_store,
             external_source_trust_policy_store: self.config.external_source_trust_policy_store,

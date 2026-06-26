@@ -1,5 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use std::{sync::Arc, time::Duration as StdDuration};
 use time::OffsetDateTime;
 use zen_agent_domain::{
     McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthDeviceAuthorizationJob,
@@ -130,6 +131,26 @@ pub struct McpOAuthPkceTokenExchangeRequest {
     pub authorization_code: String,
     pub redirect_uri: String,
     pub code_verifier: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpOAuthPkceCallback {
+    pub authorization_code: String,
+    pub state: String,
+}
+
+#[async_trait]
+pub trait McpOAuthPkceCallbackSessionPort: Send + Sync {
+    fn redirect_uri(&self) -> &str;
+
+    fn callback_address(&self) -> &str;
+
+    async fn wait_for_callback(&self, timeout: StdDuration) -> Result<McpOAuthPkceCallback>;
+}
+
+#[async_trait]
+pub trait McpOAuthPkceCallbackListenerFactoryPort: Send + Sync {
+    async fn bind_random_loopback(&self) -> Result<Arc<dyn McpOAuthPkceCallbackSessionPort>>;
 }
 
 impl std::fmt::Debug for McpOAuthPkceTokenExchangeRequest {
@@ -424,10 +445,7 @@ pub trait McpOAuthDeviceAuthorizationStorePort: Send + Sync {
 
 #[async_trait]
 pub trait McpOAuthPkceAuthorizationStorePort: Send + Sync {
-    async fn upsert_pkce_authorization_job(
-        &self,
-        job: McpOAuthPkceAuthorizationJob,
-    ) -> Result<()>;
+    async fn upsert_pkce_authorization_job(&self, job: McpOAuthPkceAuthorizationJob) -> Result<()>;
 
     async fn current_pkce_authorization_job(
         &self,

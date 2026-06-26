@@ -22,9 +22,9 @@ mod maintenance_job_store;
 mod mcp_authorization;
 mod mcp_client;
 mod mcp_config_store;
-mod mcp_tool_grant_store;
 mod mcp_operator_store;
 mod mcp_registry;
+mod mcp_tool_grant_store;
 mod memory_store;
 mod policy;
 mod profile_store;
@@ -103,9 +103,10 @@ pub use mcp_authorization::{
     McpOAuthDeviceAuthorizationStorePort, McpOAuthDevicePollOutcome, McpOAuthDevicePollRequest,
     McpOAuthMetadataDiscoveryRequest, McpOAuthMetadataQuery, McpOAuthMetadataRecord,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceAuthorizationUrlRequest,
-    McpOAuthPkceAuthorizationUrlStart, McpOAuthPkceTokenExchangeOutcome,
-    McpOAuthPkceTokenExchangeRequest, McpOAuthRefreshOutcome, McpOAuthRefreshRequest,
-    McpOAuthRefreshToken, McpOAuthRevokeOutcome, McpOAuthRevokeRequest,
+    McpOAuthPkceAuthorizationUrlStart, McpOAuthPkceCallback,
+    McpOAuthPkceCallbackListenerFactoryPort, McpOAuthPkceCallbackSessionPort,
+    McpOAuthPkceTokenExchangeOutcome, McpOAuthPkceTokenExchangeRequest, McpOAuthRefreshOutcome,
+    McpOAuthRefreshRequest, McpOAuthRefreshToken, McpOAuthRevokeOutcome, McpOAuthRevokeRequest,
     McpOAuthTokenStorePort,
 };
 pub use mcp_client::{
@@ -117,9 +118,9 @@ pub use mcp_config_store::{
     McpCompareAndSwapDraftOutcome, McpCompareAndSwapDraftRequest, McpConfigStorePort,
     McpWorkspaceConfigRevision,
 };
-pub use mcp_tool_grant_store::McpToolGrantStorePort;
 pub use mcp_operator_store::McpOperatorStorePort;
 pub use mcp_registry::McpRegistryStorePort;
+pub use mcp_tool_grant_store::McpToolGrantStorePort;
 pub use memory_store::{
     AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryFtsMaintenancePort,
