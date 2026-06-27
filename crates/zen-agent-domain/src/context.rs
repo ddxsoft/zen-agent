@@ -172,6 +172,46 @@ pub struct ContextDropReason {
     pub reason_code: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderUsageCalibrationKey {
+    pub workspace_id: String,
+    pub session_id: String,
+    pub provider: String,
+    pub model: String,
+    pub policy_digest: String,
+    pub section_schema_revision: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderUsageCalibrationRecord {
+    pub key: ProviderUsageCalibrationKey,
+    pub prompt_tokens: u32,
+    pub created_at_unix_secs: u64,
+}
+
+impl ProviderUsageCalibrationRecord {
+    pub fn is_stale(&self, now_unix_secs: u64, ttl_secs: u64) -> bool {
+        now_unix_secs.saturating_sub(self.created_at_unix_secs) > ttl_secs
+    }
+
+    pub fn matches_key(&self, key: &ProviderUsageCalibrationKey) -> bool {
+        &self.key == key
+    }
+
+    pub fn pressure_source_for(
+        &self,
+        key: &ProviderUsageCalibrationKey,
+        now_unix_secs: u64,
+        ttl_secs: u64,
+    ) -> ContextPressureSource {
+        if self.matches_key(key) && !self.is_stale(now_unix_secs, ttl_secs) {
+            ContextPressureSource::ProviderUsageCalibrated
+        } else {
+            ContextPressureSource::ProviderMetadataEstimate
+        }
+    }
+}
+
 impl ContextBudgetPolicy {
     pub fn legacy_default() -> Self {
         Self {

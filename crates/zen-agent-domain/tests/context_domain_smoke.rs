@@ -1,6 +1,7 @@
 use zen_agent_domain::{
     ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextPolicyResolutionInput,
-    ContextPolicySource, ContextPressureSource,
+    ContextPolicySource, ContextPressureSource, ProviderUsageCalibrationKey,
+    ProviderUsageCalibrationRecord,
 };
 
 #[test]
@@ -79,4 +80,31 @@ fn pressure_source_contract_exposes_canonical_names_and_legacy_aliases() {
         ContextPressureSource::from_diagnostic_name("provider_usage_calibrated"),
         Some(ContextPressureSource::ProviderUsageCalibrated)
     );
+}
+
+#[test]
+fn provider_usage_calibration_record_matches_key_and_freshness() {
+    let key = ProviderUsageCalibrationKey {
+        workspace_id: "workspace-a".to_owned(),
+        session_id: "session-a".to_owned(),
+        provider: "openai".to_owned(),
+        model: "gpt-test".to_owned(),
+        policy_digest: "policy-1".to_owned(),
+        section_schema_revision: 1,
+    };
+    let record = ProviderUsageCalibrationRecord {
+        key: key.clone(),
+        prompt_tokens: 512,
+        created_at_unix_secs: 1_000,
+    };
+
+    assert_eq!(
+        record.pressure_source_for(&key, 1_030, 60),
+        ContextPressureSource::ProviderUsageCalibrated
+    );
+
+    let mut other_key = key.clone();
+    other_key.model = "other-model".to_owned();
+    assert_ne!(record.key, other_key);
+    assert!(record.is_stale(1_061, 60));
 }
