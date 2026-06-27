@@ -48,6 +48,10 @@ pub(crate) struct PressureCalibrationInput {
     pub section_schema_revision: u32,
     pub provider_calibration_mode: ProviderCalibrationMode,
     pub provider_max_context_units: Option<u32>,
+    pub latest_usage_provider: Option<String>,
+    pub latest_usage_model: Option<String>,
+    pub latest_usage_policy_digest: Option<String>,
+    pub latest_usage_section_schema_revision: Option<u32>,
     pub latest_usage_total_tokens: Option<u32>,
     pub latest_usage_recorded_at_unix_secs: Option<u64>,
 }
@@ -333,8 +337,27 @@ fn latest_usage_record(
     input: &PressureCalibrationInput,
 ) -> Option<(ProviderUsageCalibrationKey, ProviderUsageCalibrationRecord)> {
     let key = pressure_calibration_key(input)?;
+    let usage_key = ProviderUsageCalibrationKey {
+        workspace_id: key.workspace_id.clone(),
+        session_id: key.session_id.clone(),
+        provider: input
+            .latest_usage_provider
+            .clone()
+            .or_else(|| input.provider.clone())?,
+        model: input
+            .latest_usage_model
+            .clone()
+            .or_else(|| input.model.clone())?,
+        policy_digest: input
+            .latest_usage_policy_digest
+            .clone()
+            .unwrap_or_else(|| key.policy_digest.clone()),
+        section_schema_revision: input
+            .latest_usage_section_schema_revision
+            .unwrap_or(key.section_schema_revision),
+    };
     let record = ProviderUsageCalibrationRecord {
-        key: key.clone(),
+        key: usage_key,
         prompt_tokens: input.latest_usage_total_tokens?,
         created_at_unix_secs: input
             .latest_usage_recorded_at_unix_secs

@@ -79,6 +79,10 @@ pub struct PromptPressureInput {
     pub section_schema_revision: u32,
     pub provider_calibration_mode: zen_agent_domain::ProviderCalibrationMode,
     pub provider_max_context_units: Option<u32>,
+    pub latest_usage_provider: Option<String>,
+    pub latest_usage_model: Option<String>,
+    pub latest_usage_policy_digest: Option<String>,
+    pub latest_usage_section_schema_revision: Option<u32>,
     pub latest_usage_total_tokens: Option<u32>,
     pub latest_usage_recorded_at_unix_secs: Option<u64>,
     pub workspace_override: Option<zen_agent_domain::ContextBudgetPolicyOverride>,
@@ -216,6 +220,12 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     trace.used_context_units = estimate_context_units(&messages);
     trace.pressure_state =
         classify_pressure_state(trace.used_context_units, trace.max_context_units);
+    trace.pressure_controller_decision = strongest_pressure_controller_decision(
+        &trace.pressure_controller_decision,
+        &trace.pressure_state,
+        trace.used_context_units,
+        trace.max_context_units,
+    );
     Ok((messages, trace, sections))
 }
 
@@ -241,6 +251,10 @@ pub fn apply_prompt_pressure_input(
         section_schema_revision: pressure_input.section_schema_revision,
         provider_calibration_mode: pressure_input.provider_calibration_mode,
         provider_max_context_units: pressure_input.provider_max_context_units,
+        latest_usage_provider: pressure_input.latest_usage_provider,
+        latest_usage_model: pressure_input.latest_usage_model,
+        latest_usage_policy_digest: pressure_input.latest_usage_policy_digest,
+        latest_usage_section_schema_revision: pressure_input.latest_usage_section_schema_revision,
         latest_usage_total_tokens: pressure_input.latest_usage_total_tokens,
         latest_usage_recorded_at_unix_secs: pressure_input.latest_usage_recorded_at_unix_secs,
     });
@@ -254,6 +268,12 @@ pub fn apply_prompt_pressure_input(
     trace.unsafe_provider_window_override = resolved.unsafe_provider_window_override;
     trace.pressure_state =
         classify_pressure_state(trace.used_context_units, trace.max_context_units);
+    trace.pressure_controller_decision = strongest_pressure_controller_decision(
+        &trace.pressure_controller_decision,
+        &trace.pressure_state,
+        trace.used_context_units,
+        trace.max_context_units,
+    );
 }
 
 pub fn build_prompt_pressure_trace_for_messages(
@@ -584,7 +604,12 @@ fn assemble_replay_messages_with_trace_and_sections(
             tool_rule_projection_rendered_chars: 0,
             tool_rule_projection_truncated: false,
             tool_rule_projection_note: String::new(),
-            pressure_controller_decision: composed.pressure_controller_decision,
+            pressure_controller_decision: strongest_pressure_controller_decision(
+                &composed.pressure_controller_decision,
+                &classify_pressure_state(used_context_units, effective_max_context_units),
+                used_context_units,
+                effective_max_context_units,
+            ),
             deterministic_compaction_attempted: composed.deterministic_compaction_attempted,
             dropped_sections: composed.dropped_sections.clone(),
             memory_recall_summary: None,
@@ -712,5 +737,37 @@ fn classify_pressure_state(used_context_units: u32, max_context_units: u32) -> S
         "WARN".to_owned()
     } else {
         "OK".to_owned()
+    }
+}
+
+fn strongest_pressure_controller_decision(
+    current_decision: &str,
+    final_pressure_state: &str,
+    used_context_units: u32,
+    max_context_units: u32,
+) -> String {
+    let final_decision = if used_context_units > max_context_units {
+        "critical"
+    } else {
+        match final_pressure_state.to_ascii_lowercase().as_str() {
+            "retry_over_budget" => "retry_over_budget",
+            "critical" => "critical",
+            "warn" => "warn",
+            _ => "normal",
+        }
+    };
+    if pressure_decision_rank(final_decision) > pressure_decision_rank(current_decision) {
+        final_decision.to_owned()
+    } else {
+        current_decision.to_owned()
+    }
+}
+
+fn pressure_decision_rank(decision: &str) -> u8 {
+    match decision.to_ascii_lowercase().as_str() {
+        "retry_over_budget" => 3,
+        "critical" => 2,
+        "warn" => 1,
+        _ => 0,
     }
 }

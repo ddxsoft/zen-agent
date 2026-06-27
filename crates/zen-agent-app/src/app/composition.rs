@@ -4329,6 +4329,18 @@ impl RuntimeArchitecture {
             section_schema_revision: 1,
             provider_calibration_mode: self.options.context_budget_policy.provider_calibration_mode,
             provider_max_context_units: metadata.max_context_units,
+            latest_usage_provider: latest_usage
+                .as_ref()
+                .map(|(payload, _)| payload.provider.clone()),
+            latest_usage_model: latest_usage
+                .as_ref()
+                .map(|(payload, _)| payload.model.clone()),
+            latest_usage_policy_digest: latest_usage
+                .as_ref()
+                .and_then(|(payload, _)| payload.policy_digest.clone()),
+            latest_usage_section_schema_revision: latest_usage
+                .as_ref()
+                .and_then(|(payload, _)| payload.section_schema_revision),
             latest_usage_total_tokens: latest_usage.as_ref().and_then(|(payload, _)| {
                 payload.total_tokens.or_else(|| {
                     match (payload.input_tokens, payload.output_tokens) {
@@ -4382,6 +4394,12 @@ impl RuntimeArchitecture {
             serde_json::to_string(&PromptExecutionWorkflow::provider_usage_recorded_payload(
                 task_id.to_owned(),
                 metadata,
+                Some(
+                    crate::session::workflow::context_pressure::digest_context_budget_policy(
+                        &self.options.context_budget_policy,
+                    ),
+                ),
+                Some(1),
                 input_tokens,
                 output_tokens,
                 total_tokens,

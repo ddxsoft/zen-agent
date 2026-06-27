@@ -1037,16 +1037,7 @@ fn thinking_event_summary(events: &[RuntimeEventRecord]) -> Option<String> {
 }
 
 fn provider_usage_summary(events: &[RuntimeEventRecord]) -> Option<String> {
-    latest_provider_usage_payload(events).map(|payload| {
-        format!(
-            "{}/{} input={} output={} total={}",
-            payload.provider,
-            payload.model,
-            option_u32_label(payload.input_tokens),
-            option_u32_label(payload.output_tokens),
-            option_u32_label(payload.total_tokens)
-        )
-    })
+    latest_provider_usage_payload(events).map(|_| "provider_usage_recorded".to_owned())
 }
 
 fn provider_cost_summary(events: &[RuntimeEventRecord]) -> Option<String> {
@@ -1283,12 +1274,6 @@ fn non_empty_string(value: String) -> Option<String> {
     } else {
         Some(value)
     }
-}
-
-fn option_u32_label(value: Option<u32>) -> String {
-    value
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "unknown".to_owned())
 }
 
 fn option_u64_label(value: Option<u64>) -> String {

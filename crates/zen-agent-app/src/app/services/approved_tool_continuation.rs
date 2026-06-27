@@ -1,8 +1,8 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use zen_agent_domain::{
-    MemoryFailureCategory, MemoryRecord, ModelMessage, ProfileFact, RuntimeEventRecord, SessionId,
-    SessionRecord, TaskEventRecord, TaskRecord,
+    ContextBudgetPolicy, MemoryFailureCategory, MemoryRecord, ModelMessage, ProfileFact,
+    RuntimeEventRecord, SessionId, SessionRecord, TaskEventRecord, TaskRecord,
 };
 
 use crate::{
@@ -13,7 +13,8 @@ use crate::{
     session::workflow::{
         replay::SessionPromptContext,
         submit_prompt::{
-            assemble_replay_messages_with_trace, CompressionPromptContext, PromptAssemblyTrace,
+            apply_prompt_pressure_input, assemble_replay_messages_with_trace,
+            CompressionPromptContext, PromptAssemblyTrace, PromptPressureInput,
         },
     },
     task::api::ApprovalResponseResult,
@@ -107,6 +108,14 @@ pub(crate) trait ApprovedToolContinuationRuntimePort: Sync {
         &self,
         prompt_context: &SessionPromptContext,
     ) -> Result<Vec<RuntimeEventRecord>>;
+
+    fn approved_tool_context_budget_policy(&self) -> ContextBudgetPolicy;
+
+    fn approved_tool_pressure_input(
+        &self,
+        session: &SessionRecord,
+        replay_events: &[RuntimeEventRecord],
+    ) -> PromptPressureInput;
 
     async fn emit_approved_tool_context_signal(
         &self,
@@ -222,6 +231,7 @@ impl ApprovedToolContinuationService {
         let replay_events = runtime
             .build_approved_tool_replay_events(&prompt_context)
             .await?;
+        let context_budget_policy = runtime.approved_tool_context_budget_policy();
         let recovery_note = ApprovedToolContinuationOrchestrator::build_recovery_note(
             &prompt_context,
             &memory_context,
@@ -247,12 +257,14 @@ impl ApprovedToolContinuationService {
             prompt_context.source_first_sequence_no,
             prompt_context.source_last_sequence_no,
             prompt_context.compression_reason.as_deref(),
-            &zen_agent_domain::ContextBudgetPolicy::legacy_default(),
+            &context_budget_policy,
             memory_context.memories.len(),
             0,
             replay_events.len(),
             recovery_note,
         )?;
+        let pressure_input = runtime.approved_tool_pressure_input(&session, &replay_events);
+        apply_prompt_pressure_input(&mut trace, pressure_input);
         trace.profile_context_state = profile_context.context_state.to_ascii_uppercase();
         runtime
             .emit_approved_tool_context_signal(&session, &executing_task, next_sequence_no, &trace)

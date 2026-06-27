@@ -3,8 +3,8 @@ use async_trait::async_trait;
 use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    MemoryRecord, MemoryRuntimeState, ProfileFact, RuntimeEventRecord, SessionId, SessionRecord,
-    TaskEventRecord, TaskId, TaskRecord,
+    ContextBudgetPolicy, MemoryRecord, MemoryRuntimeState, ProfileFact, RuntimeEventRecord,
+    SessionId, SessionRecord, TaskEventRecord, TaskId, TaskRecord,
 };
 
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
     },
     session::workflow::{
         replay::{load_or_rebuild_session_prompt_context, SessionPromptContext},
-        submit_prompt::PromptAssemblyTrace,
+        submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
     },
     task::{
         api::{ApprovalResponseResult, SchedulerTickResult},
@@ -428,6 +428,18 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
     ) -> anyhow::Result<Vec<RuntimeEventRecord>> {
         self.build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
             .await
+    }
+
+    fn approved_tool_context_budget_policy(&self) -> ContextBudgetPolicy {
+        self.options.context_budget_policy.clone()
+    }
+
+    fn approved_tool_pressure_input(
+        &self,
+        session: &SessionRecord,
+        replay_events: &[RuntimeEventRecord],
+    ) -> PromptPressureInput {
+        RuntimeArchitecture::prompt_pressure_input(self, session, replay_events)
     }
 
     async fn emit_approved_tool_context_signal(

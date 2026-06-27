@@ -148,7 +148,8 @@ impl PromptContextSources for PromptContextService {
                 &session_id,
                 input.active_goal_id.as_deref(),
             )
-            .await?;
+            .await
+            .unwrap_or_default();
         let profile_facts = self
             .deps
             .profiles
@@ -156,12 +157,14 @@ impl PromptContextSources for PromptContextService {
                 &input.workspace_id,
                 self.context_policy.profile_fact_limit,
             )
-            .await?;
+            .await
+            .unwrap_or_default();
         let skill_blocks = self
             .deps
             .skill_registry
             .list_active_skill_versions()
-            .await?
+            .await
+            .unwrap_or_default()
             .into_iter()
             .flat_map(|version| version.context_blocks)
             .take(self.context_policy.skill_block_limit)

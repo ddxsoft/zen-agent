@@ -211,6 +211,10 @@ pub struct ProviderUsageRecordedPayload {
     pub provider: String,
     pub model: String,
     #[serde(default)]
+    pub policy_digest: Option<String>,
+    #[serde(default)]
+    pub section_schema_revision: Option<u32>,
+    #[serde(default)]
     pub input_tokens: Option<u32>,
     #[serde(default)]
     pub output_tokens: Option<u32>,

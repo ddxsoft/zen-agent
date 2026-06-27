@@ -25,6 +25,10 @@ fn provider_usage_calibration_changes_next_pressure_source_when_fresh() {
             section_schema_revision: 1,
             provider_calibration_mode: ProviderCalibrationMode::Calibrated,
             provider_max_context_units: Some(4_096),
+            latest_usage_provider: Some("stream-test".to_owned()),
+            latest_usage_model: Some("stream-model".to_owned()),
+            latest_usage_policy_digest: Some("policy-1".to_owned()),
+            latest_usage_section_schema_revision: Some(1),
             latest_usage_total_tokens: Some(1_800),
             latest_usage_recorded_at_unix_secs: Some(now),
             workspace_override: None,
@@ -55,6 +59,10 @@ fn stale_or_mismatched_provider_usage_falls_back_to_metadata_alias_compatible() 
             section_schema_revision: 1,
             provider_calibration_mode: ProviderCalibrationMode::Calibrated,
             provider_max_context_units: Some(4_096),
+            latest_usage_provider: Some("stream-test".to_owned()),
+            latest_usage_model: Some("stream-model".to_owned()),
+            latest_usage_policy_digest: Some("policy-1".to_owned()),
+            latest_usage_section_schema_revision: Some(1),
             latest_usage_total_tokens: Some(1_800),
             latest_usage_recorded_at_unix_secs: Some(now.saturating_sub(60 * 60 * 48)),
             workspace_override: None,
@@ -68,6 +76,38 @@ fn stale_or_mismatched_provider_usage_falls_back_to_metadata_alias_compatible() 
         Some("estimate_provider_metadata")
     );
     assert_eq!(trace.calibration_source, "stale_provider_usage");
+}
+
+#[test]
+fn mismatched_provider_usage_key_falls_back_to_metadata_estimate() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .expect("system clock should be after unix epoch")
+        .as_secs();
+    let trace = zen_agent_app::build_prompt_pressure_trace_for_messages_for_test(
+        &[ModelMessage::system("mismatch")],
+        zen_agent_app::PromptPressureInputForTest {
+            workspace_id: Some("workspace-a".to_owned()),
+            session_id: Some("session-a".to_owned()),
+            provider: Some("stream-test".to_owned()),
+            model: Some("stream-model".to_owned()),
+            policy_digest: Some("policy-1".to_owned()),
+            section_schema_revision: 1,
+            provider_calibration_mode: ProviderCalibrationMode::Calibrated,
+            provider_max_context_units: Some(4_096),
+            latest_usage_provider: Some("other-provider".to_owned()),
+            latest_usage_model: Some("stream-model".to_owned()),
+            latest_usage_policy_digest: Some("policy-1".to_owned()),
+            latest_usage_section_schema_revision: Some(1),
+            latest_usage_total_tokens: Some(1_800),
+            latest_usage_recorded_at_unix_secs: Some(now),
+            workspace_override: None,
+            unsafe_allow_exceed_provider_window: false,
+        },
+    );
+
+    assert_eq!(trace.pressure_source, "provider_metadata_estimate");
+    assert_eq!(trace.calibration_source, "usage_key_mismatch");
 }
 
 #[test]
@@ -264,6 +304,10 @@ fn m2_does_not_enable_llm_compaction_or_vector_recall() {
             section_schema_revision: 1,
             provider_calibration_mode: ProviderCalibrationMode::DiagnosticsOnly,
             provider_max_context_units: Some(4_096),
+            latest_usage_provider: None,
+            latest_usage_model: None,
+            latest_usage_policy_digest: None,
+            latest_usage_section_schema_revision: None,
             latest_usage_total_tokens: None,
             latest_usage_recorded_at_unix_secs: None,
             workspace_override: None,

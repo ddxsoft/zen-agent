@@ -212,6 +212,8 @@ impl PromptExecutionWorkflow {
     pub(crate) fn provider_usage_recorded_payload(
         task_id: String,
         metadata: &ChatModelCapabilityMetadata,
+        policy_digest: Option<String>,
+        section_schema_revision: Option<u32>,
         input_tokens: Option<u32>,
         output_tokens: Option<u32>,
         total_tokens: Option<u32>,
@@ -220,6 +222,8 @@ impl PromptExecutionWorkflow {
             task_id,
             provider: metadata.provider.clone(),
             model: metadata.model.clone(),
+            policy_digest,
+            section_schema_revision,
             input_tokens,
             output_tokens,
             total_tokens,

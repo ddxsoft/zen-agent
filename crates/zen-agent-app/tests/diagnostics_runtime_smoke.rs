@@ -2849,8 +2849,16 @@ async fn provider_cost_unknown_evidence_does_not_charge_budget_or_fail_prompt() 
     );
     assert_eq!(
         diagnostics.latest_provider_usage_summary.as_deref(),
-        Some("cost-test/stream-model input=11 output=7 total=18")
+        Some("provider_usage_recorded")
     );
+    let usage_summary = diagnostics
+        .latest_provider_usage_summary
+        .as_deref()
+        .unwrap_or_default();
+    assert!(!usage_summary.contains("cost-test"));
+    assert!(!usage_summary.contains("stream-model"));
+    assert!(!usage_summary.contains("input=11"));
+    assert!(!usage_summary.contains("total=18"));
     assert_eq!(
         diagnostics.latest_provider_cost_summary.as_deref(),
         Some(

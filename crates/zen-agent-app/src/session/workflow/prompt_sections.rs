@@ -257,8 +257,8 @@ impl PromptSectionKind {
         match self {
             Self::ToolRules => Some(768),
             Self::Memory => Some(4_096),
-            Self::MemoryEvidence => Some(8),
-            Self::Profile => Some(16),
+            Self::MemoryEvidence => Some(2_048),
+            Self::Profile => Some(1_024),
             _ => None,
         }
     }

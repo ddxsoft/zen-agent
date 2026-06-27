@@ -54,16 +54,29 @@ async fn active_profile_facts_are_injected_into_system_context() -> Result<()> {
         )
         .await?;
 
-    let captured = service
+    let fact = service
+        .learning()
+        .list_profile_facts(Some("ACTIVE".to_owned()), 16)
+        .await?
+        .into_iter()
+        .find(|fact| fact.profile_key == "preference.output.concise_plans")
+        .expect("active fact");
+    assert_eq!(fact.value, "Prefer concise implementation plans.");
+
+    service
         .submit_prompt_and_capture_messages(
             started.session_id.clone(),
             "use my preferences".to_owned(),
         )
         .await?;
 
-    assert!(captured[0].content.contains("ACTIVE PROFILE"));
-    assert!(!captured[0].content.contains("ACTIVE PROFILE FACTS"));
-    assert!(captured[0].content.contains("SELF-IMPROVEMENT POLICY"));
+    let system = captured_system_for_prompt(&service, "use my preferences");
+    assert!(
+        system.contains("ACTIVE PROFILE FACTS"),
+        "system prompt missing active profile facts:\n{system}"
+    );
+    assert!(system.contains("Prefer concise implementation plans."));
+    assert!(system.contains("SELF-IMPROVEMENT POLICY"));
     Ok(())
 }
 
@@ -149,12 +162,14 @@ async fn prompt_assembly_injects_bounded_memory_evidence_summary() -> Result<()>
             ),
         )
         .await?;
-    let captured = service
+    service
         .submit_prompt_and_capture_messages(started.session_id, "use evidence".to_owned())
         .await?;
 
-    let system = &captured[0].content;
-    assert!(system.contains("MEMORY"));
+    let system = captured_system_for_prompt(&service, "use evidence");
+    assert!(system.contains("MEMORY EVIDENCE SUMMARY"));
+    assert!(system.contains("source=SESSION"));
+    assert!(system.contains("stable project constraint"));
     assert!(!system.contains(&"full raw transcript blob ".repeat(20)));
     Ok(())
 }
@@ -235,12 +250,15 @@ async fn goal_view_retrieval_prefers_goal_scoped_evidence_over_workspace_fallbac
         )
         .await?;
 
-    let captured = service
+    service
         .submit_prompt_and_capture_messages(started.session_id, "use goal memory".to_owned())
         .await?;
-    let system = &captured[0].content;
-    assert!(system.contains("RECOVERY INPUTS"));
-    assert!(!system.contains("source=GOAL"));
+    let system = captured_system_for_prompt(&service, "use goal memory");
+    let goal_position = system.find("source=GOAL").expect("goal evidence");
+    let session_position = system.find("source=SESSION").expect("session evidence");
+    assert!(goal_position < session_position);
+    assert!(system.contains("goal scoped fact"));
+    assert!(system.contains("workspace fallback fact"));
     Ok(())
 }
 
@@ -269,11 +287,14 @@ async fn session_view_retrieval_does_not_leak_unrelated_workspace_evidence_when_
         )
         .await?;
 
-    let captured = service
+    service
         .submit_prompt_and_capture_messages(first.session_id, "use session evidence".to_owned())
         .await?;
-    assert!(captured[0].content.contains("MEMORY"));
-    assert!(!captured[0].content.contains("unrelated session fact"));
+    let system = captured_system_for_prompt(&service, "use session evidence");
+    assert!(system.contains("MEMORY EVIDENCE SUMMARY"));
+    assert!(system.contains("source=SESSION"));
+    assert!(system.contains("first session fact"));
+    assert!(!system.contains("unrelated session fact"));
     Ok(())
 }
 
@@ -306,4 +327,31 @@ async fn visible_tool_resolution_does_not_remove_profile_context() -> Result<()>
         .iter()
         .any(|tool| tool.name == "native.fs.grep"));
     Ok(())
+}
+
+fn captured_system_for_prompt(
+    service: &zen_agent_app::MemoryAwareZenAgentApp,
+    prompt: &str,
+) -> String {
+    service
+        .captured_requests_for_test()
+        .into_iter()
+        .find(|request| {
+            !request.tools.is_empty()
+                && request
+                    .tools
+                    .iter()
+                    .any(|tool| tool.name == "native.fs.grep")
+                && request
+                    .messages
+                    .iter()
+                    .any(|message| message.content == prompt)
+                && request
+                    .messages
+                    .first()
+                    .is_some_and(|message| message.content.contains("SELF-IMPROVEMENT POLICY"))
+        })
+        .and_then(|request| request.messages.into_iter().next())
+        .map(|message| message.content)
+        .unwrap_or_else(|| panic!("missing captured model request for prompt `{prompt}`"))
 }
