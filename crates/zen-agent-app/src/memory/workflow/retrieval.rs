@@ -1,10 +1,123 @@
 use async_trait::async_trait;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, MemoryEvidenceChunk,
-    MemoryRecord, ModelMessage,
+    MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
+    MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecord,
+    MemoryVectorCandidate, ModelMessage,
 };
 use zen_agent_ports::ChatModelPort;
+
+use crate::HybridRecallGateDecision;
+
+pub struct HybridRecallPlannerInput {
+    pub query: MemoryRecallQuery,
+    pub gate: HybridRecallGateDecision,
+    pub fts_outcome: MemoryRecallOutcome,
+    pub vector_candidates: Option<anyhow::Result<Vec<MemoryVectorCandidate>>>,
+    pub candidate_records: Vec<MemoryRecord>,
+}
+
+pub fn plan_hybrid_memory_recall(input: HybridRecallPlannerInput) -> MemoryRecallOutcome {
+    if !input.gate.allowed {
+        return degraded_fts_outcome(input.fts_outcome, input.gate);
+    }
+
+    let vector_candidates = match input.vector_candidates {
+        Some(Ok(candidates)) => candidates,
+        Some(Err(_)) => {
+            let mut gate = input.gate;
+            gate.degraded_reason =
+                Some(zen_agent_domain::MemoryRecallDegradedReason::VectorProviderUnavailable);
+            gate.adapter_path_when_degraded = Some(MemoryRecallAdapterPath::VectorDegradedToFts);
+            return degraded_fts_outcome(input.fts_outcome, gate);
+        }
+        None => Vec::new(),
+    };
+
+    let records_by_id = input
+        .candidate_records
+        .into_iter()
+        .map(|record| (record.memory_id.clone(), record))
+        .collect::<HashMap<_, _>>();
+    let mut results = input.fts_outcome.results;
+    for candidate in vector_candidates {
+        if candidate.score < input.query.min_score.unwrap_or(1) {
+            continue;
+        }
+        let Some(record) = records_by_id.get(&candidate.memory_id).cloned() else {
+            continue;
+        };
+        let normalized = candidate.score.min(1_000);
+        results.push(MemoryRecallResult {
+            record,
+            score: normalized,
+            reason: MemoryRecallReason::ContentTermMatch,
+            matched_terms: Vec::new(),
+            degraded_reason: None,
+            score_breakdown: Some(MemoryRecallScoreBreakdown {
+                scoring_version: 1,
+                title_exact: 0,
+                title_partial: 0,
+                content_term: 0,
+                scope_boost: 0,
+                importance_boost: 0,
+                recency_boost: 0,
+                fts_rank_component: None,
+                vector_score_component: Some(candidate.score),
+                normalized_score_component: Some(normalized),
+                adapter_path: MemoryRecallAdapterPath::HybridVectorFts,
+            }),
+        });
+    }
+
+    results.sort_by(|left, right| {
+        right
+            .score
+            .cmp(&left.score)
+            .then_with(|| left.record.memory_id.0.cmp(&right.record.memory_id.0))
+    });
+    results.dedup_by(|left, right| left.record.memory_id == right.record.memory_id);
+    let mut used_chars = 0usize;
+    results.retain(|result| {
+        let chars = result
+            .record
+            .title
+            .len()
+            .saturating_add(result.record.content.len());
+        if used_chars.saturating_add(chars) > input.query.char_budget {
+            return false;
+        }
+        used_chars = used_chars.saturating_add(chars);
+        true
+    });
+    results.truncate(input.query.limit);
+    let count = results.len() as u32;
+    MemoryRecallOutcome {
+        diagnostics: MemoryRecallDiagnostics {
+            adapter_path: MemoryRecallAdapterPath::HybridVectorFts,
+            candidate_count: count,
+            scored_count: count,
+            post_min_score_count: count,
+            selected_count: count,
+            zero_match_bucket: None,
+            degraded_reason: None,
+        },
+        results,
+    }
+}
+
+fn degraded_fts_outcome(
+    mut outcome: MemoryRecallOutcome,
+    gate: HybridRecallGateDecision,
+) -> MemoryRecallOutcome {
+    outcome.diagnostics.adapter_path = gate
+        .adapter_path_when_degraded
+        .unwrap_or(MemoryRecallAdapterPath::VectorDegradedToFts);
+    outcome.diagnostics.degraded_reason = gate.degraded_reason;
+    outcome
+}
 
 pub(crate) fn render_memory_context(memories: &[MemoryRecord]) -> String {
     if memories.is_empty() {

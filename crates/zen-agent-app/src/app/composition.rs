@@ -104,8 +104,8 @@ use zen_agent_domain::{
     ContextBudgetPolicyOverride, ExecutableSourceLifecycleEvidence,
     ExecutableSourceLifecycleSnapshot, ExperienceRecord, ExternalSourceId, ExternalSourceKind,
     FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
-    LlmCompactionBreakerPolicy, LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot,
-    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
+    LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy, McpAuthorizationState,
+    McpCatalogSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
     MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
     PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
@@ -198,6 +198,9 @@ pub struct RuntimeOptionsSnapshot {
     pub hook_registry_configured: bool,
     pub remote_registry_catalog_configured: bool,
     pub llm_compaction_enabled: bool,
+    pub llm_compaction_deterministic_fallback_available: bool,
+    pub hybrid_recall_enabled: bool,
+    pub remote_embedding_enabled: bool,
     pub memory_deposition_enabled: bool,
 }
 impl RuntimeOptions {
@@ -209,6 +212,9 @@ impl RuntimeOptions {
             hook_registry_configured: self.hook_registry.is_some(),
             remote_registry_catalog_configured: self.remote_registry_catalog.is_some(),
             llm_compaction_enabled: self.llm_compaction_policy.enabled,
+            llm_compaction_deterministic_fallback_available: true,
+            hybrid_recall_enabled: self.context_budget_policy.hybrid_recall_enabled,
+            remote_embedding_enabled: self.context_budget_policy.remote_embedding_enabled,
             memory_deposition_enabled: self.memory_deposition_policy.enabled,
         }
     }
@@ -3684,9 +3690,18 @@ impl RuntimeArchitecture {
         if !self.options.llm_compaction_policy.enabled {
             return Ok(());
         }
+        if self.options.llm_compaction_policy.mode != LlmCompactionMode::LlmAssisted {
+            return Ok(());
+        }
         let Some(deterministic_summary) = prompt_context.checkpoint_block.clone() else {
             return Ok(());
         };
+        if !llm_compaction_pressure_gate_allows(
+            "WARN",
+            &self.options.llm_compaction_policy.min_pressure_state,
+        ) {
+            return Ok(());
+        }
         let Some((source_sequence_start, source_sequence_end)) =
             prompt_context.checkpoint_source_range
         else {
@@ -4062,6 +4077,17 @@ impl RuntimeArchitecture {
         let memory_recall_degraded_reason = prompt_context_sources.memory_recall_degraded_reason;
         let memory_recall_top_result_breakdown =
             prompt_context_sources.memory_recall_top_result_breakdown;
+        let memory_recall_vector_readiness_state =
+            prompt_context_sources.memory_recall_vector_readiness_state;
+        let memory_recall_vector_policy_state =
+            prompt_context_sources.memory_recall_vector_policy_state;
+        let memory_recall_vector_degraded_reason =
+            prompt_context_sources.memory_recall_vector_degraded_reason;
+        let memory_recall_vector_candidate_count =
+            prompt_context_sources.memory_recall_vector_candidate_count;
+        let memory_recall_hybrid_selected_count =
+            prompt_context_sources.memory_recall_hybrid_selected_count;
+        let memory_recall_index_state = prompt_context_sources.memory_recall_index_state;
         let profile_facts = prompt_context_sources.profile_facts;
         let skill_blocks = if skill_blocks.is_empty() {
             prompt_context_sources.skill_blocks
@@ -4124,6 +4150,12 @@ impl RuntimeArchitecture {
                 memory_recall_zero_match_bucket,
                 memory_recall_degraded_reason,
                 memory_recall_top_result_breakdown,
+                memory_recall_vector_readiness_state,
+                memory_recall_vector_policy_state,
+                memory_recall_vector_degraded_reason,
+                memory_recall_vector_candidate_count,
+                memory_recall_hybrid_selected_count,
+                memory_recall_index_state,
                 profile_facts,
                 profile_context_state,
                 profile_context_note,
@@ -4523,6 +4555,19 @@ fn compression_layer_from_str(value: &str) -> Option<CompressionLayer> {
         "session_memory_checkpoint" => Some(CompressionLayer::SessionMemoryCheckpoint),
         "reactive_retry_compaction" => Some(CompressionLayer::ReactiveRetryCompaction),
         _ => None,
+    }
+}
+
+fn llm_compaction_pressure_gate_allows(current_state: &str, min_state: &str) -> bool {
+    pressure_state_rank(current_state) >= pressure_state_rank(min_state)
+}
+
+fn pressure_state_rank(value: &str) -> u8 {
+    match value.to_ascii_lowercase().as_str() {
+        "retry_over_budget" => 3,
+        "critical" => 2,
+        "warn" => 1,
+        _ => 0,
     }
 }
 

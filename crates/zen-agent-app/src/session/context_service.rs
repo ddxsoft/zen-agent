@@ -11,8 +11,8 @@ use crate::{
         replay::SessionPromptContext,
         skill_context::SkillIndexEntry,
         submit_prompt::{
-            CompressionPromptContext, PromptAssemblyTrace, PromptPressureInput,
-            assemble_turn_messages_with_trace_and_sections,
+            assemble_turn_messages_with_trace_and_sections, CompressionPromptContext,
+            PromptAssemblyTrace, PromptPressureInput,
         },
     },
 };
@@ -42,6 +42,12 @@ pub struct PromptContextSnapshot {
     pub memory_recall_zero_match_bucket: Option<String>,
     pub memory_recall_degraded_reason: Option<String>,
     pub memory_recall_top_result_breakdown: Option<String>,
+    pub memory_recall_vector_readiness_state: Option<String>,
+    pub memory_recall_vector_policy_state: Option<String>,
+    pub memory_recall_vector_degraded_reason: Option<String>,
+    pub memory_recall_vector_candidate_count: Option<u32>,
+    pub memory_recall_hybrid_selected_count: Option<u32>,
+    pub memory_recall_index_state: Option<String>,
     pub(crate) profile_facts: Vec<ProfileFact>,
     pub profile_context_state: String,
     pub profile_context_note: String,
@@ -82,6 +88,12 @@ pub(crate) struct PromptContextBuildInput<'a> {
     pub memory_recall_zero_match_bucket: Option<String>,
     pub memory_recall_degraded_reason: Option<String>,
     pub memory_recall_top_result_breakdown: Option<String>,
+    pub memory_recall_vector_readiness_state: Option<String>,
+    pub memory_recall_vector_policy_state: Option<String>,
+    pub memory_recall_vector_degraded_reason: Option<String>,
+    pub memory_recall_vector_candidate_count: Option<u32>,
+    pub memory_recall_hybrid_selected_count: Option<u32>,
+    pub memory_recall_index_state: Option<String>,
     pub profile_facts: Vec<ProfileFact>,
     pub profile_context_state: String,
     pub profile_context_note: String,
@@ -147,6 +159,15 @@ pub(crate) fn build_prompt_context_snapshot(
     prompt_trace.memory_recall_degraded_reason = input.memory_recall_degraded_reason.clone();
     prompt_trace.memory_recall_top_result_breakdown =
         input.memory_recall_top_result_breakdown.clone();
+    prompt_trace.memory_recall_vector_readiness_state =
+        input.memory_recall_vector_readiness_state.clone();
+    prompt_trace.memory_recall_vector_policy_state =
+        input.memory_recall_vector_policy_state.clone();
+    prompt_trace.memory_recall_vector_degraded_reason =
+        input.memory_recall_vector_degraded_reason.clone();
+    prompt_trace.memory_recall_vector_candidate_count = input.memory_recall_vector_candidate_count;
+    prompt_trace.memory_recall_hybrid_selected_count = input.memory_recall_hybrid_selected_count;
+    prompt_trace.memory_recall_index_state = input.memory_recall_index_state.clone();
 
     Ok(PromptContextSnapshot {
         workspace_id: input.workspace_id.to_owned(),
@@ -171,6 +192,12 @@ pub(crate) fn build_prompt_context_snapshot(
         memory_recall_zero_match_bucket: input.memory_recall_zero_match_bucket,
         memory_recall_degraded_reason: input.memory_recall_degraded_reason,
         memory_recall_top_result_breakdown: input.memory_recall_top_result_breakdown,
+        memory_recall_vector_readiness_state: input.memory_recall_vector_readiness_state,
+        memory_recall_vector_policy_state: input.memory_recall_vector_policy_state,
+        memory_recall_vector_degraded_reason: input.memory_recall_vector_degraded_reason,
+        memory_recall_vector_candidate_count: input.memory_recall_vector_candidate_count,
+        memory_recall_hybrid_selected_count: input.memory_recall_hybrid_selected_count,
+        memory_recall_index_state: input.memory_recall_index_state,
         profile_facts: input.profile_facts,
         profile_context_state: input.profile_context_state,
         profile_context_note: input.profile_context_note,

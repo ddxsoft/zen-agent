@@ -16,6 +16,10 @@ fn default_context_budget_policy_matches_legacy_m1_constants() {
     assert_eq!(policy.memory_recall_min_score, 1);
     assert_eq!(policy.tool_rule_prompt_char_cap, 768);
     assert!(policy.section_budgets.is_empty());
+    assert!(!policy.hybrid_recall_enabled);
+    assert!(!policy.remote_embedding_enabled);
+    assert_eq!(policy.embedding_query_max_chars, 512);
+    assert!(policy.require_vector_triage_evidence);
 }
 
 #[test]

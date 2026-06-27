@@ -27,10 +27,10 @@ use zen_agent_ports::{
 };
 
 use crate::{
-    McpOperatorConfigCatalogInput,
     app::composition::{RuntimeArchitecture, RuntimeDependencyHandles, RuntimeOptions},
     app::runtime::ZenAgentApp,
     session::workflow::skill_attachment::SkillAttachmentPolicySource,
+    McpOperatorConfigCatalogInput,
 };
 
 /// Production runtime construction config. M1 keeps store-level inputs on the builder path
@@ -248,6 +248,10 @@ impl RuntimeBuilder {
             memory_evidence_limit: Some(policy.memory_evidence_limit),
             profile_fact_limit: Some(policy.profile_fact_limit),
             skill_block_limit: Some(policy.skill_block_limit),
+            hybrid_recall_enabled: Some(policy.hybrid_recall_enabled),
+            remote_embedding_enabled: Some(policy.remote_embedding_enabled),
+            embedding_query_max_chars: Some(policy.embedding_query_max_chars),
+            require_vector_triage_evidence: Some(policy.require_vector_triage_evidence),
         });
         self.config.context_budget_policy = Some(policy);
         self

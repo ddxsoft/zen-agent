@@ -6,15 +6,16 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
     BackgroundJobCompletedPayload, BackgroundJobId, BackgroundJobLifecycleState,
-    BackgroundJobRecord, ContextSignalEmittedPayload, LearningIntentReviewState,
-    MemoryArchivistMode, MemoryDepositionCandidate, MemoryDepositionPolicy,
-    MemoryDepositionRunSummary, MemoryDepositionSkipReason, MemoryDepositionState,
-    MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
+    BackgroundJobRecord, ContextBudgetPolicy, ContextSignalEmittedPayload,
+    LearningIntentReviewState, MemoryArchivistMode, MemoryDepositionCandidate,
+    MemoryDepositionPolicy, MemoryDepositionRunSummary, MemoryDepositionSkipReason,
+    MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryId, MemoryImportanceRecord,
     MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
-    MemoryImportanceTag, MemoryQualityMetrics, MemoryQualitySnapshot, MemoryRecord,
-    MemoryRuntimeState, MemoryScope, RuntimeEventKind, RuntimeEventRecord, SessionId,
-    SessionRecord, StewardshipGoalId, TaskId,
+    MemoryImportanceTag, MemoryQualityMetrics, MemoryQualitySnapshot, MemoryRecallAdapterPath,
+    MemoryRecallDegradedReason, MemoryRecord, MemoryRuntimeState, MemoryScope, RuntimeEventKind,
+    RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoalId, TaskId,
+    VectorCandidateReadiness,
 };
 use zen_agent_ports::{
     BackgroundJobStorePort, LearningIntentStorePort, MemoryDepositionStorePort,
@@ -71,6 +72,122 @@ pub(crate) struct MemoryServiceDeps {
 pub(crate) struct MemoryService {
     deps: MemoryServiceDeps,
     archivist_running: Arc<Mutex<std::collections::BTreeSet<String>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HybridRecallTriageEvidenceInput {
+    pub workspace_id: String,
+    pub readiness_snapshot_ref: Option<String>,
+    pub enabled_at_unix_secs: i64,
+    pub enabled_by: String,
+    pub rollback_contact: String,
+    pub note: Option<String>,
+}
+
+impl HybridRecallTriageEvidenceInput {
+    fn is_valid_for_workspace(&self, workspace_id: &str) -> bool {
+        self.workspace_id == workspace_id
+            && !self.workspace_id.trim().is_empty()
+            && !self.enabled_by.trim().is_empty()
+            && !self.rollback_contact.trim().is_empty()
+            && self
+                .note
+                .as_ref()
+                .is_none_or(|note| note.chars().count() <= 256)
+    }
+
+    fn evidence_ref(&self, fallback: String) -> String {
+        self.readiness_snapshot_ref
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or(fallback)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HybridRecallGateInput {
+    pub policy: ContextBudgetPolicy,
+    pub memory_quality: MemoryQualitySnapshot,
+    pub triage_evidence: Option<HybridRecallTriageEvidenceInput>,
+    pub privacy_allowed: bool,
+    pub vector_index_available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HybridRecallGateDecision {
+    pub allowed: bool,
+    pub adapter_path_when_degraded: Option<MemoryRecallAdapterPath>,
+    pub degraded_reason: Option<MemoryRecallDegradedReason>,
+    pub evidence_ref: Option<String>,
+    pub readiness_state: String,
+    pub policy_state: String,
+    pub privacy_state: String,
+    pub index_state: String,
+}
+
+pub fn build_hybrid_recall_gate_decision(input: HybridRecallGateInput) -> HybridRecallGateDecision {
+    let readiness_state = input
+        .memory_quality
+        .vector_candidate_readiness
+        .as_str()
+        .to_owned();
+    let policy_state = if input.policy.hybrid_recall_enabled {
+        "enabled"
+    } else {
+        "disabled"
+    }
+    .to_owned();
+    let privacy_state = if input.privacy_allowed {
+        "allowed"
+    } else {
+        "denied"
+    }
+    .to_owned();
+    let index_state = if input.vector_index_available {
+        "available"
+    } else {
+        "unavailable"
+    }
+    .to_owned();
+    let fallback_ref = format!(
+        "memory-quality:{}:{}",
+        input.memory_quality.workspace_id,
+        input.memory_quality.generated_at.unix_timestamp()
+    );
+    let triage_ref = input
+        .triage_evidence
+        .as_ref()
+        .filter(|evidence| evidence.is_valid_for_workspace(&input.memory_quality.workspace_id))
+        .map(|evidence| evidence.evidence_ref(fallback_ref.clone()));
+
+    let degraded_reason = if !input.policy.hybrid_recall_enabled {
+        Some(MemoryRecallDegradedReason::VectorPolicyDisabled)
+    } else if input.memory_quality.vector_candidate_readiness
+        != VectorCandidateReadiness::CandidateReady
+    {
+        Some(MemoryRecallDegradedReason::VectorReadinessNotMet)
+    } else if input.policy.require_vector_triage_evidence && triage_ref.is_none() {
+        Some(MemoryRecallDegradedReason::VectorTriageMissing)
+    } else if !input.privacy_allowed {
+        Some(MemoryRecallDegradedReason::VectorPrivacyDenied)
+    } else if !input.vector_index_available {
+        Some(MemoryRecallDegradedReason::VectorIndexUnavailable)
+    } else {
+        None
+    };
+
+    HybridRecallGateDecision {
+        allowed: degraded_reason.is_none(),
+        adapter_path_when_degraded: degraded_reason
+            .is_some()
+            .then_some(MemoryRecallAdapterPath::VectorDegradedToFts),
+        degraded_reason,
+        evidence_ref: triage_ref,
+        readiness_state,
+        policy_state,
+        privacy_state,
+        index_state,
+    }
 }
 
 impl MemoryService {

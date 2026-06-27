@@ -124,7 +124,7 @@ pub use mcp_tool_grant_store::McpToolGrantStorePort;
 pub use memory_store::{
     AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryFtsMaintenancePort,
-    MemoryQualityRecallEvent, MemoryStorePort,
+    MemoryQualityRecallEvent, MemoryStorePort, MemoryVectorIndexPort,
 };
 pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;

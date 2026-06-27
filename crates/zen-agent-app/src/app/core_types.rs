@@ -478,4 +478,10 @@ pub(crate) struct PromptContextSourceData {
     pub memory_recall_zero_match_bucket: Option<String>,
     pub memory_recall_degraded_reason: Option<String>,
     pub memory_recall_top_result_breakdown: Option<String>,
+    pub memory_recall_vector_readiness_state: Option<String>,
+    pub memory_recall_vector_policy_state: Option<String>,
+    pub memory_recall_vector_degraded_reason: Option<String>,
+    pub memory_recall_vector_candidate_count: Option<u32>,
+    pub memory_recall_hybrid_selected_count: Option<u32>,
+    pub memory_recall_index_state: Option<String>,
 }

@@ -24,7 +24,7 @@ use crate::memory::diagnostics::{
     select_memory_recall_results_for_prompt,
 };
 use crate::memory::workflow::importance::{
-    MAX_IMPORTANCE_RERANK_CANDIDATES, apply_importance_rerank,
+    apply_importance_rerank, MAX_IMPORTANCE_RERANK_CANDIDATES,
 };
 
 const MAX_TOOL_RULE_PROJECTION_CANDIDATES: usize = 16;
@@ -129,6 +129,14 @@ impl PromptContextSources for PromptContextService {
                 memory_recall_zero_match_bucket: None,
                 memory_recall_degraded_reason: Some("store_error".to_owned()),
                 memory_recall_top_result_breakdown: None,
+                memory_recall_vector_readiness_state: None,
+                memory_recall_vector_policy_state: Some(vector_policy_state(
+                    self.context_policy.hybrid_recall_enabled,
+                )),
+                memory_recall_vector_degraded_reason: Some("store_error".to_owned()),
+                memory_recall_vector_candidate_count: None,
+                memory_recall_hybrid_selected_count: None,
+                memory_recall_index_state: None,
             },
         };
         let tool_rule_projection = self.load_tool_rule_projection(&input.workspace_id).await;
@@ -205,6 +213,15 @@ impl PromptContextSources for PromptContextService {
             memory_recall_zero_match_bucket: memory_recall.memory_recall_zero_match_bucket,
             memory_recall_degraded_reason: memory_recall.memory_recall_degraded_reason,
             memory_recall_top_result_breakdown: memory_recall.memory_recall_top_result_breakdown,
+            memory_recall_vector_readiness_state: memory_recall
+                .memory_recall_vector_readiness_state,
+            memory_recall_vector_policy_state: memory_recall.memory_recall_vector_policy_state,
+            memory_recall_vector_degraded_reason: memory_recall
+                .memory_recall_vector_degraded_reason,
+            memory_recall_vector_candidate_count: memory_recall
+                .memory_recall_vector_candidate_count,
+            memory_recall_hybrid_selected_count: memory_recall.memory_recall_hybrid_selected_count,
+            memory_recall_index_state: memory_recall.memory_recall_index_state,
             ..PromptContextSourceData::default()
         })
     }
@@ -225,6 +242,12 @@ struct MemoryRecallSourceData {
     memory_recall_zero_match_bucket: Option<String>,
     memory_recall_degraded_reason: Option<String>,
     memory_recall_top_result_breakdown: Option<String>,
+    memory_recall_vector_readiness_state: Option<String>,
+    memory_recall_vector_policy_state: Option<String>,
+    memory_recall_vector_degraded_reason: Option<String>,
+    memory_recall_vector_candidate_count: Option<u32>,
+    memory_recall_hybrid_selected_count: Option<u32>,
+    memory_recall_index_state: Option<String>,
 }
 
 struct ToolRuleProjectionSourceData {
@@ -265,6 +288,12 @@ fn build_memory_recall_source_data(
                 .degraded_reason
                 .map(|value| value.as_str().to_owned()),
             memory_recall_top_result_breakdown: None,
+            memory_recall_vector_readiness_state: vector_readiness_state(&outcome),
+            memory_recall_vector_policy_state: vector_policy_state_from_outcome(&outcome),
+            memory_recall_vector_degraded_reason: vector_degraded_reason(&outcome),
+            memory_recall_vector_candidate_count: vector_candidate_count(&outcome),
+            memory_recall_hybrid_selected_count: hybrid_selected_count(&outcome),
+            memory_recall_index_state: None,
         };
     }
 
@@ -309,6 +338,12 @@ fn build_memory_recall_source_data(
                 .degraded_reason
                 .map(|value| value.as_str().to_owned()),
             memory_recall_top_result_breakdown,
+            memory_recall_vector_readiness_state: vector_readiness_state(&outcome),
+            memory_recall_vector_policy_state: vector_policy_state_from_outcome(&outcome),
+            memory_recall_vector_degraded_reason: vector_degraded_reason(&outcome),
+            memory_recall_vector_candidate_count: vector_candidate_count(&outcome),
+            memory_recall_hybrid_selected_count: hybrid_selected_count(&outcome),
+            memory_recall_index_state: None,
         }
     } else {
         MemoryRecallSourceData {
@@ -332,7 +367,77 @@ fn build_memory_recall_source_data(
                 .degraded_reason
                 .map(|value| value.as_str().to_owned()),
             memory_recall_top_result_breakdown,
+            memory_recall_vector_readiness_state: vector_readiness_state(&outcome),
+            memory_recall_vector_policy_state: vector_policy_state_from_outcome(&outcome),
+            memory_recall_vector_degraded_reason: vector_degraded_reason(&outcome),
+            memory_recall_vector_candidate_count: vector_candidate_count(&outcome),
+            memory_recall_hybrid_selected_count: hybrid_selected_count(&outcome),
+            memory_recall_index_state: None,
         }
+    }
+}
+
+fn vector_policy_state(enabled: bool) -> String {
+    if enabled {
+        "enabled".to_owned()
+    } else {
+        "disabled".to_owned()
+    }
+}
+
+fn vector_policy_state_from_outcome(outcome: &MemoryRecallOutcome) -> Option<String> {
+    match outcome.diagnostics.adapter_path {
+        zen_agent_domain::MemoryRecallAdapterPath::HybridVectorFts
+        | zen_agent_domain::MemoryRecallAdapterPath::Vector
+        | zen_agent_domain::MemoryRecallAdapterPath::VectorDegradedToFts
+        | zen_agent_domain::MemoryRecallAdapterPath::VectorDegradedToKeyword => {
+            Some("enabled".to_owned())
+        }
+        _ => None,
+    }
+}
+
+fn vector_readiness_state(outcome: &MemoryRecallOutcome) -> Option<String> {
+    match outcome.diagnostics.adapter_path {
+        zen_agent_domain::MemoryRecallAdapterPath::HybridVectorFts
+        | zen_agent_domain::MemoryRecallAdapterPath::Vector => Some("candidate_ready".to_owned()),
+        zen_agent_domain::MemoryRecallAdapterPath::VectorDegradedToFts
+        | zen_agent_domain::MemoryRecallAdapterPath::VectorDegradedToKeyword => {
+            Some("not_ready".to_owned())
+        }
+        _ => None,
+    }
+}
+
+fn vector_degraded_reason(outcome: &MemoryRecallOutcome) -> Option<String> {
+    match outcome.diagnostics.adapter_path {
+        zen_agent_domain::MemoryRecallAdapterPath::VectorDegradedToFts
+        | zen_agent_domain::MemoryRecallAdapterPath::VectorDegradedToKeyword => outcome
+            .diagnostics
+            .degraded_reason
+            .map(|reason| reason.as_str().to_owned()),
+        _ => None,
+    }
+}
+
+fn vector_candidate_count(outcome: &MemoryRecallOutcome) -> Option<u32> {
+    match outcome.diagnostics.adapter_path {
+        zen_agent_domain::MemoryRecallAdapterPath::HybridVectorFts
+        | zen_agent_domain::MemoryRecallAdapterPath::Vector
+        | zen_agent_domain::MemoryRecallAdapterPath::VectorDegradedToFts
+        | zen_agent_domain::MemoryRecallAdapterPath::VectorDegradedToKeyword => {
+            Some(outcome.diagnostics.candidate_count)
+        }
+        _ => None,
+    }
+}
+
+fn hybrid_selected_count(outcome: &MemoryRecallOutcome) -> Option<u32> {
+    match outcome.diagnostics.adapter_path {
+        zen_agent_domain::MemoryRecallAdapterPath::HybridVectorFts => {
+            Some(outcome.diagnostics.selected_count)
+        }
+        _ => None,
     }
 }
 
@@ -651,6 +756,8 @@ mod tests {
                     importance_boost: 0,
                     recency_boost: 0,
                     fts_rank_component: None,
+                    vector_score_component: None,
+                    normalized_score_component: None,
                     adapter_path: MemoryRecallAdapterPath::KeywordFallback,
                 }),
             },
@@ -758,6 +865,8 @@ mod tests {
                     importance_boost: 0,
                     recency_boost: 0,
                     fts_rank_component: None,
+                    vector_score_component: None,
+                    normalized_score_component: None,
                     adapter_path: MemoryRecallAdapterPath::KeywordFallback,
                 }),
             },
@@ -779,21 +888,17 @@ mod tests {
         assert_eq!(loaded.memory_recall_state, "ok");
         assert_eq!(loaded.memory_recall_error, None);
         assert_eq!(loaded.memory_recall_note, "used_selective");
-        assert!(
-            loaded
-                .memory_recall_summary
-                .as_deref()
-                .is_some_and(|summary| summary.contains("results=1"))
-        );
+        assert!(loaded
+            .memory_recall_summary
+            .as_deref()
+            .is_some_and(|summary| summary.contains("results=1")));
         assert_eq!(loaded.memory_recall_citations.len(), 1);
         assert_eq!(loaded.memory_recall_citations[0].score, 42);
-        assert!(
-            loaded
-                .memory_recall_top_result_breakdown
-                .as_deref()
-                .is_some_and(|value| value.contains("title_partial=20")
-                    && value.contains("path=keyword_fallback"))
-        );
+        assert!(loaded
+            .memory_recall_top_result_breakdown
+            .as_deref()
+            .is_some_and(|value| value.contains("title_partial=20")
+                && value.contains("path=keyword_fallback")));
         assert_eq!(
             loaded.memory_recall_citations[0].matched_terms,
             vec!["runbook".to_string()]
@@ -802,8 +907,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prompt_context_sources_degrade_memory_recall_without_failing_other_sources()
-    -> Result<()> {
+    async fn prompt_context_sources_degrade_memory_recall_without_failing_other_sources(
+    ) -> Result<()> {
         let session_id = SessionId(Uuid::new_v4());
         let expected_fact = profile_fact("workspace-1");
         let memories = Arc::new(FakeMemoryStore::with_recall_error(
@@ -874,8 +979,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prompt_context_sources_load_goal_session_workspace_memory_evidence_in_order()
-    -> Result<()> {
+    async fn prompt_context_sources_load_goal_session_workspace_memory_evidence_in_order(
+    ) -> Result<()> {
         let session_id = SessionId(Uuid::new_v4());
         let goal_chunk = memory_evidence_chunk_with_identity(
             "workspace-1",

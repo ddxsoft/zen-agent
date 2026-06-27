@@ -1,5 +1,6 @@
 pub mod api;
 pub mod diagnostics;
+pub mod privacy;
 pub mod service;
 pub mod snapshot;
 

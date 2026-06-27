@@ -142,16 +142,12 @@ async fn deterministic_archivist_explicit_run_proposes_bounded_candidates() -> R
         .await?;
     assert!(!candidates.is_empty());
     assert!(candidates.len() <= 3);
-    assert!(
-        candidates
-            .iter()
-            .all(|candidate| candidate.source_sequence_start.is_some())
-    );
-    assert!(
-        candidates
-            .iter()
-            .all(|candidate| !candidate.content_preview.contains("sk-"))
-    );
+    assert!(candidates
+        .iter()
+        .all(|candidate| candidate.source_sequence_start.is_some()));
+    assert!(candidates
+        .iter()
+        .all(|candidate| !candidate.content_preview.contains("sk-")));
     Ok(())
 }
 
@@ -428,13 +424,11 @@ async fn importance_proposal_skips_duplicate_pending_learning_intent() -> Result
         .await?;
 
     assert!(skipped.is_none());
-    assert!(
-        service
-            .memory()
-            .list_latest_memory_importance_for_test(&started.workspace_id, 10)
-            .await?
-            .is_empty()
-    );
+    assert!(service
+        .memory()
+        .list_latest_memory_importance_for_test(&started.workspace_id, 10)
+        .await?
+        .is_empty());
     Ok(())
 }
 
@@ -482,8 +476,8 @@ async fn submit_prompt_injects_user_workspace_and_session_memory_into_system_con
 }
 
 #[tokio::test]
-async fn submit_prompt_selectively_recalls_user_workspace_memory_and_preserves_session_memory()
--> Result<()> {
+async fn submit_prompt_selectively_recalls_user_workspace_memory_and_preserves_session_memory(
+) -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_memory_aware()
         .await?;
@@ -521,16 +515,12 @@ async fn submit_prompt_selectively_recalls_user_workspace_memory_and_preserves_s
         )
         .await?;
 
-    assert!(
-        captured[0]
-            .content
-            .contains("Prefer concise implementation plans")
-    );
-    assert!(
-        captured[0]
-            .content
-            .contains("The current session is working on M2 prompt recall")
-    );
+    assert!(captured[0]
+        .content
+        .contains("Prefer concise implementation plans"));
+    assert!(captured[0]
+        .content
+        .contains("The current session is working on M2 prompt recall"));
     assert!(!captured[0].content.contains("Favorite city is Paris"));
 
     Ok(())
@@ -730,17 +720,15 @@ async fn profile_context_source_failure_is_reported_as_degraded() -> Result<()> 
         .expect("context signal");
 
     assert!(context.payload_json.contains("profile_context=DEGRADED"));
-    assert!(
-        context
-            .payload_json
-            .contains("profile_context_note=store_error")
-    );
+    assert!(context
+        .payload_json
+        .contains("profile_context_note=store_error"));
     Ok(())
 }
 
 #[tokio::test]
-async fn context_snapshot_exposes_pressure_controller_section_states_without_raw_memory()
--> Result<()> {
+async fn context_snapshot_exposes_pressure_controller_section_states_without_raw_memory(
+) -> Result<()> {
     let mut policy = ContextBudgetPolicy::legacy_default();
     policy.max_context_units = Some(1);
     policy.section_budgets = vec![ContextSectionBudget {
@@ -781,12 +769,10 @@ async fn context_snapshot_exposes_pressure_controller_section_states_without_raw
         "critical"
     );
     assert!(!snapshot.prompt_trace.dropped_sections.is_empty());
-    assert!(
-        snapshot
-            .prompt_sections
-            .iter()
-            .any(|section| matches!(section.state.as_str(), "truncated" | "dropped"))
-    );
+    assert!(snapshot
+        .prompt_sections
+        .iter()
+        .any(|section| matches!(section.state.as_str(), "truncated" | "dropped")));
     assert!(!serialized.contains(&raw_body));
     Ok(())
 }
@@ -884,24 +870,18 @@ async fn submit_prompt_emits_memory_recall_and_context_pressure_trace() -> Resul
         .find(|event| event.event_kind == "ContextSignalEmitted")
         .expect("context event");
 
-    assert!(
-        context_event
-            .payload_json
-            .contains("\"used_context_units\":")
-    );
-    assert!(
-        !context_event
-            .payload_json
-            .contains("\"used_context_units\":0")
-    );
+    assert!(context_event
+        .payload_json
+        .contains("\"used_context_units\":"));
+    assert!(!context_event
+        .payload_json
+        .contains("\"used_context_units\":0"));
     assert!(context_event.payload_json.contains("memory=2"));
     assert!(context_event.payload_json.contains("memory_recall=ok"));
     assert!(context_event.payload_json.contains("memory_recall_count=2"));
-    assert!(
-        context_event
-            .payload_json
-            .contains("memory_recall_note=used_selective")
-    );
+    assert!(context_event
+        .payload_json
+        .contains("memory_recall_note=used_selective"));
     Ok(())
 }
 
@@ -937,8 +917,8 @@ async fn memory_recall_empty_context_is_explained_as_skipped() -> Result<()> {
 }
 
 #[tokio::test]
-async fn submit_prompt_with_unmatched_cross_scope_memory_skips_memory_without_blocking()
--> Result<()> {
+async fn submit_prompt_with_unmatched_cross_scope_memory_skips_memory_without_blocking(
+) -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_memory_aware()
         .await?;
@@ -959,11 +939,9 @@ async fn submit_prompt_with_unmatched_cross_scope_memory_skips_memory_without_bl
         )
         .await?;
 
-    assert!(
-        !captured[0]
-            .content
-            .contains("Always discuss archive naming conventions")
-    );
+    assert!(!captured[0]
+        .content
+        .contains("Always discuss archive naming conventions"));
 
     let diagnostics = service
         .session()
@@ -1011,6 +989,22 @@ async fn memory_recall_diagnostics_explain_selected_memory_without_raw_content()
     assert!(summary.contains("terms=concise"), "summary={summary}");
     assert!(!summary.contains("Prefer concise implementation plans"));
     assert!(!summary.contains("raw-token"));
+    assert!(
+        matches!(
+            diagnostics.memory_recall_adapter_path.as_deref(),
+            Some("fts") | Some("keyword_fallback")
+        ),
+        "adapter_path={:?}",
+        diagnostics.memory_recall_adapter_path
+    );
+    assert!(diagnostics
+        .memory_recall_vector_readiness_state
+        .as_deref()
+        .is_none());
+    assert!(diagnostics.memory_recall_vector_candidate_count.is_none());
+    let rendered = format!("{diagnostics:?}");
+    assert!(!rendered.contains("query_vector"));
+    assert!(!rendered.contains("embedding_vector"));
     Ok(())
 }
 
@@ -1098,13 +1092,11 @@ async fn importance_boost_reranks_only_admitted_recall_results() -> Result<()> {
         .build_prompt_context_snapshot_for_test(started.session_id.clone(), "alpha")
         .await?;
     assert_eq!(snapshot.memory_recall_note, "used_selective");
-    assert!(
-        snapshot
-            .memory_recall_top_result_breakdown
-            .as_deref()
-            .expect("top breakdown")
-            .contains("importance_boost=8")
-    );
+    assert!(snapshot
+        .memory_recall_top_result_breakdown
+        .as_deref()
+        .expect("top breakdown")
+        .contains("importance_boost=8"));
     assert_eq!(
         snapshot.memory_recall_citations[0].memory_id,
         boosted.memory_id
@@ -1124,19 +1116,15 @@ async fn importance_boost_reranks_only_admitted_recall_results() -> Result<()> {
         .await?;
 
     assert_eq!(projection.citations[0].memory_id, boosted.memory_id);
-    assert!(
-        projection
-            .top_result_breakdown
-            .as_deref()
-            .expect("on-demand breakdown")
-            .contains("importance_boost=8")
-    );
-    assert!(
-        projection
-            .citations
-            .iter()
-            .any(|citation| citation.memory_id == stronger_base.memory_id)
-    );
+    assert!(projection
+        .top_result_breakdown
+        .as_deref()
+        .expect("on-demand breakdown")
+        .contains("importance_boost=8"));
+    assert!(projection
+        .citations
+        .iter()
+        .any(|citation| citation.memory_id == stronger_base.memory_id));
     Ok(())
 }
 
@@ -1182,13 +1170,11 @@ async fn committed_importance_tag_reranks_prompt_recall_before_legacy_signal() -
         .build_prompt_context_snapshot_for_test(started.session_id, "alpha beta recall")
         .await?;
 
-    assert!(
-        snapshot
-            .memory_recall_top_result_breakdown
-            .as_deref()
-            .expect("top breakdown")
-            .contains("importance_boost=4")
-    );
+    assert!(snapshot
+        .memory_recall_top_result_breakdown
+        .as_deref()
+        .expect("top breakdown")
+        .contains("importance_boost=4"));
     assert_eq!(snapshot.memory_recall_citations[0].memory_id, low.memory_id);
     Ok(())
 }
@@ -1236,13 +1222,11 @@ async fn legacy_signal_only_importance_boost_remains_compatible() -> Result<()> 
         .build_prompt_context_snapshot_for_test(started.session_id, "legacy signal recall")
         .await?;
 
-    assert!(
-        snapshot
-            .memory_recall_top_result_breakdown
-            .as_deref()
-            .expect("top breakdown")
-            .contains("importance_boost=8")
-    );
+    assert!(snapshot
+        .memory_recall_top_result_breakdown
+        .as_deref()
+        .expect("top breakdown")
+        .contains("importance_boost=8"));
     assert_eq!(
         snapshot.memory_recall_citations[0].memory_id,
         boosted.memory_id
@@ -1422,13 +1406,11 @@ async fn memory_recall_failure_does_not_block_current_turn() -> Result<()> {
         .session()
         .inspect_session(started.session_id, 0, 16)
         .await?;
-    assert!(
-        diagnostics
-            .runtime_events
-            .iter()
-            .any(|event| event.event_kind == "ContextSignalEmitted"
-                && event.payload_json.contains("memory_recall=degraded"))
-    );
+    assert!(diagnostics
+        .runtime_events
+        .iter()
+        .any(|event| event.event_kind == "ContextSignalEmitted"
+            && event.payload_json.contains("memory_recall=degraded")));
     Ok(())
 }
 
@@ -1663,11 +1645,9 @@ async fn malformed_or_empty_source_is_dropped_not_injected() -> Result<()> {
         .memory()
         .list_memory_evidence_for_session(started.session_id.clone(), 10)
         .await?;
-    assert!(
-        chunks
-            .iter()
-            .all(|chunk| chunk.chunk_id != dropped.chunk_id)
-    );
+    assert!(chunks
+        .iter()
+        .all(|chunk| chunk.chunk_id != dropped.chunk_id));
 
     let captured = service
         .submit_prompt_and_capture_messages(started.session_id, "hello".to_owned())

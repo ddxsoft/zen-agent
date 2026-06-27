@@ -15,12 +15,12 @@ use zen_agent_domain::{
     MemoryImportanceSignal, MemoryImportanceSource, MemoryImportanceTag, MemoryRecallAdapterPath,
     MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
     MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecallZeroMatchBucket, MemoryRecord,
-    MemoryScope, SessionId, TaskId,
+    MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState, SessionId, TaskId,
 };
 use zen_agent_ports::{
     AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryFtsMaintenancePort,
-    MemoryQualityRecallEvent, MemoryStorePort,
+    MemoryQualityRecallEvent, MemoryStorePort, MemoryVectorIndexPort,
 };
 
 use super::session_store::{format_timestamp, parse_timestamp};
@@ -427,6 +427,118 @@ impl SqliteRuntimeStateStore {
 }
 
 #[async_trait]
+impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
+    async fn inspect_memory_vector_index(
+        &self,
+        workspace_id: &str,
+    ) -> Result<MemoryVectorIndexState> {
+        let total = sqlx::query(
+            "SELECT COUNT(*) AS count FROM memory_vector_index WHERE scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1)",
+        )
+        .bind(workspace_id)
+        .fetch_one(&self.pool)
+        .await?
+        .get::<i64, _>("count");
+        Ok(if total == 0 {
+            MemoryVectorIndexState::Empty
+        } else {
+            MemoryVectorIndexState::Ready
+        })
+    }
+
+    async fn rebuild_committed_memory_vectors(&self, workspace_id: &str) -> Result<u32> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM memory_vector_index WHERE scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1)")
+            .bind(workspace_id)
+            .execute(&mut *tx)
+            .await?;
+        let rows = sqlx::query(
+            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1) ORDER BY memory_id ASC",
+        )
+        .bind(workspace_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let records = rows
+            .into_iter()
+            .map(map_memory_row)
+            .collect::<Result<Vec<_>>>()?;
+        for record in &records {
+            let terms =
+                tokenize_recall_prompt(&format!("{} {}", record.title, record.content)).join(" ");
+            sqlx::query(
+                "INSERT OR REPLACE INTO memory_vector_index (memory_id, workspace_id, scope, index_revision, content_terms, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )
+            .bind(record.memory_id.0.to_string())
+            .bind(record.workspace_id.clone())
+            .bind(record.scope.as_str())
+            .bind(1_i64)
+            .bind(terms)
+            .bind(format_timestamp(OffsetDateTime::now_utc())?)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(records.len() as u32)
+    }
+
+    async fn query_memory_vector_candidates(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<Vec<MemoryVectorCandidate>> {
+        query.validate()?;
+        let query_terms = tokenize_recall_prompt(&query.prompt);
+        if query_terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query(
+            "SELECT memory_id, index_revision, content_terms FROM memory_vector_index WHERE scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1)",
+        )
+        .bind(&query.workspace_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut candidates = Vec::new();
+        for row in rows {
+            let content_terms = row.get::<String, _>("content_terms");
+            let terms = content_terms.split_whitespace().collect::<HashSet<_>>();
+            let overlap = query_terms
+                .iter()
+                .filter(|term| terms.contains(term.as_str()))
+                .count() as u32;
+            if overlap == 0 {
+                continue;
+            }
+            let score = (overlap * 100).min(1_000);
+            if score < query.min_score.unwrap_or(1) {
+                continue;
+            }
+            candidates.push(MemoryVectorCandidate {
+                memory_id: MemoryId(Uuid::parse_str(row.get::<&str, _>("memory_id"))?),
+                score,
+                index_revision: row.get::<i64, _>("index_revision") as u64,
+            });
+        }
+        candidates.sort_by(|left, right| {
+            right
+                .score
+                .cmp(&left.score)
+                .then_with(|| left.memory_id.0.cmp(&right.memory_id.0))
+        });
+        candidates.truncate(query.limit);
+        Ok(candidates)
+    }
+
+    async fn delete_memory_vector_index(&self, workspace_id: &str) -> Result<u32> {
+        let result = sqlx::query(
+            "DELETE FROM memory_vector_index WHERE scope = 'USER' OR (scope = 'WORKSPACE' AND workspace_id = ?1)",
+        )
+        .bind(workspace_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() as u32)
+    }
+}
+
+#[async_trait]
 impl MemoryFtsMaintenancePort for SqliteRuntimeStateStore {
     async fn backfill_memory_fts(&self, limit: usize) -> Result<MemoryFtsBackfillStatus> {
         let mut tx = self.pool.begin().await?;
@@ -605,6 +717,8 @@ fn score_memory_recall_candidate(
             importance_boost: 0,
             recency_boost: 0,
             fts_rank_component: None,
+            vector_score_component: None,
+            normalized_score_component: None,
             adapter_path: MemoryRecallAdapterPath::KeywordFallback,
         }),
     })
@@ -649,6 +763,8 @@ fn score_fts_memory_recall_candidate(
             importance_boost: 0,
             recency_boost: 0,
             fts_rank_component: Some(fts_rank_component),
+            vector_score_component: None,
+            normalized_score_component: None,
             adapter_path: MemoryRecallAdapterPath::Fts,
         }),
     })

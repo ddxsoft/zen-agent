@@ -238,6 +238,17 @@ impl DiagnosticsService {
             memory_recall_degraded_reason: runtime_event_diagnostics.memory_recall_degraded_reason,
             memory_recall_top_result_breakdown: runtime_event_diagnostics
                 .memory_recall_top_result_breakdown,
+            memory_recall_vector_readiness_state: runtime_event_diagnostics
+                .memory_recall_vector_readiness_state,
+            memory_recall_vector_policy_state: runtime_event_diagnostics
+                .memory_recall_vector_policy_state,
+            memory_recall_vector_degraded_reason: runtime_event_diagnostics
+                .memory_recall_vector_degraded_reason,
+            memory_recall_vector_candidate_count: runtime_event_diagnostics
+                .memory_recall_vector_candidate_count,
+            memory_recall_hybrid_selected_count: runtime_event_diagnostics
+                .memory_recall_hybrid_selected_count,
+            memory_recall_index_state: runtime_event_diagnostics.memory_recall_index_state,
             tool_rule_projection_state: runtime_event_diagnostics.tool_rule_projection_state,
             tool_rule_projection_count: runtime_event_diagnostics.tool_rule_projection_count,
             tool_rule_projection_rendered_chars: runtime_event_diagnostics

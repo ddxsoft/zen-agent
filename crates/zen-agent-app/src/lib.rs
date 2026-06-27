@@ -27,7 +27,11 @@ pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use app::runtime::ZenAgentApp;
 pub use app::runtime_builder::{RuntimeBuilder, RuntimeDependencyConfig};
-pub use app::services::memory::MemoryQualityStoreCounts;
+pub use app::services::memory::{
+    build_hybrid_recall_gate_decision as build_hybrid_recall_gate_decision_for_test,
+    HybridRecallGateDecision, HybridRecallGateInput, HybridRecallTriageEvidenceInput,
+    MemoryQualityStoreCounts,
+};
 pub use app::test_support::{
     build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
     build_skill_package_catalog_service_for_test, build_sse_mcp_operator_service_for_test,
@@ -108,10 +112,19 @@ pub use mcp::snapshot::{
 pub use memory::diagnostics::{
     MemoryDepositionDiagnosticsSnapshot, MemoryRecallToolDiagnosticsSnapshot,
 };
+pub use memory::privacy::{
+    evaluate_embedding_query_privacy as evaluate_embedding_query_privacy_for_test,
+    evaluate_memory_embedding_content_privacy as evaluate_memory_embedding_content_privacy_for_test,
+    EmbeddingQueryPrivacyDecision, EmbeddingQueryPrivacyInput, MemoryEmbeddingContentPrivacyInput,
+    MemoryEmbeddingContentSourceKind, MemoryEmbeddingPrivacyDecision,
+};
 pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use memory::workflow::deposition::MemoryDepositionProposalInput;
 pub use memory::workflow::on_demand_recall::{
     MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
+};
+pub use memory::workflow::retrieval::{
+    plan_hybrid_memory_recall as plan_hybrid_memory_recall_for_test, HybridRecallPlannerInput,
 };
 pub use provider_check::{
     run_provider_check, snapshot_from_evidence, ProviderCheckRequest, ProviderCheckRunInput,

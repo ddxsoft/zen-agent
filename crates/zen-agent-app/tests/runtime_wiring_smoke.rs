@@ -70,6 +70,9 @@ async fn runtime_options_default_to_current_disabled_optional_dependencies() -> 
     assert!(!options.hook_registry_configured);
     assert!(!options.remote_registry_catalog_configured);
     assert!(!options.llm_compaction_enabled);
+    assert!(!options.hybrid_recall_enabled);
+    assert!(!options.remote_embedding_enabled);
+    assert!(options.llm_compaction_deterministic_fallback_available);
     Ok(())
 }
 

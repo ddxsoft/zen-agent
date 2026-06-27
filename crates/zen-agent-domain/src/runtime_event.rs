@@ -291,6 +291,18 @@ pub struct ContextSignalEmittedPayload {
     #[serde(default)]
     pub memory_recall_top_result_breakdown: Option<String>,
     #[serde(default)]
+    pub memory_recall_vector_readiness_state: Option<String>,
+    #[serde(default)]
+    pub memory_recall_vector_policy_state: Option<String>,
+    #[serde(default)]
+    pub memory_recall_vector_degraded_reason: Option<String>,
+    #[serde(default)]
+    pub memory_recall_vector_candidate_count: Option<u32>,
+    #[serde(default)]
+    pub memory_recall_hybrid_selected_count: Option<u32>,
+    #[serde(default)]
+    pub memory_recall_index_state: Option<String>,
+    #[serde(default)]
     pub tool_rule_projection_state: String,
     #[serde(default)]
     pub tool_rule_projection_count: u32,

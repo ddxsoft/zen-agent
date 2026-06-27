@@ -24,7 +24,9 @@ use zen_agent_domain::{
     LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionPolicy,
     ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryArchivistMode,
     MemoryArchivistTrigger, MemoryDepositionKind, MemoryDepositionPolicy, MemoryImportanceSignal,
-    MemoryImportanceTag, ModelMessage, RuntimeBootstrapEvidence, RuntimeResolutionEvidence,
+    MemoryImportanceTag, MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome,
+    MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope,
+    MemoryVectorCandidate, ModelMessage, RuntimeBootstrapEvidence, RuntimeResolutionEvidence,
     RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode,
     SessionId, SessionLifecycleState, SessionRecord, SourceDiagnosticsVisibility, SourceTransport,
     TaskGraphPropagationPolicy, TaskLifecycleState, ToolPermissionLevel, TrustApprovalRequirement,
@@ -362,7 +364,301 @@ fn memory_quality_vector_readiness_is_advisory_only() -> Result<()> {
     let app_sources = include_str!("../src/app/services/memory.rs");
     assert!(!app_sources.contains("embedding"));
     assert!(!app_sources.contains("vector_schema"));
-    assert!(!app_sources.contains("hybrid"));
+    assert!(!app_sources.contains("query_vector"));
+    assert!(!app_sources.contains("vector_candidates"));
+    Ok(())
+}
+
+#[test]
+fn hybrid_recall_gate_requires_policy_candidate_ready_and_triage() -> Result<()> {
+    let candidate_ready = zen_agent_app::memory_quality_snapshot_for_readiness_test(
+        60, 100, 0.20, 0.25, 0.20, 0.20, 1,
+    )?;
+    let insufficient = zen_agent_app::memory_quality_snapshot_for_readiness_test(
+        49, 100, 0.20, 0.25, 0.20, 0.20, 1,
+    )?;
+    let observe = zen_agent_app::memory_quality_snapshot_for_readiness_test(
+        60, 100, 0.20, 0.25, 0.05, 0.05, 1,
+    )?;
+    let triage = zen_agent_app::HybridRecallTriageEvidenceInput {
+        workspace_id: "default".to_owned(),
+        readiness_snapshot_ref: Some("memory-quality:default:epoch".to_owned()),
+        enabled_at_unix_secs: 1,
+        enabled_by: "operator:test".to_owned(),
+        rollback_contact: "ops@example.test".to_owned(),
+        note: Some("candidate checked".to_owned()),
+    };
+
+    let disabled = zen_agent_app::build_hybrid_recall_gate_decision_for_test(
+        zen_agent_app::HybridRecallGateInput {
+            policy: zen_agent_domain::ContextBudgetPolicy::legacy_default(),
+            memory_quality: candidate_ready.clone(),
+            triage_evidence: Some(triage.clone()),
+            privacy_allowed: true,
+            vector_index_available: true,
+        },
+    );
+    assert!(!disabled.allowed);
+    assert_eq!(disabled.readiness_state, "candidate_ready");
+    assert_eq!(disabled.policy_state, "disabled");
+    assert_eq!(
+        disabled.degraded_reason.expect("reason").as_str(),
+        "vector_policy_disabled"
+    );
+
+    let mut enabled_policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
+    enabled_policy.hybrid_recall_enabled = true;
+    let insufficient_decision = zen_agent_app::build_hybrid_recall_gate_decision_for_test(
+        zen_agent_app::HybridRecallGateInput {
+            policy: enabled_policy.clone(),
+            memory_quality: insufficient,
+            triage_evidence: Some(triage.clone()),
+            privacy_allowed: true,
+            vector_index_available: true,
+        },
+    );
+    assert!(!insufficient_decision.allowed);
+    assert_eq!(insufficient_decision.readiness_state, "insufficient");
+    assert_eq!(
+        insufficient_decision
+            .degraded_reason
+            .expect("reason")
+            .as_str(),
+        "vector_readiness_not_met"
+    );
+
+    let observe_decision = zen_agent_app::build_hybrid_recall_gate_decision_for_test(
+        zen_agent_app::HybridRecallGateInput {
+            policy: enabled_policy.clone(),
+            memory_quality: observe,
+            triage_evidence: Some(triage.clone()),
+            privacy_allowed: true,
+            vector_index_available: true,
+        },
+    );
+    assert!(!observe_decision.allowed);
+    assert_eq!(observe_decision.readiness_state, "observe");
+    assert_eq!(
+        observe_decision.degraded_reason.expect("reason").as_str(),
+        "vector_readiness_not_met"
+    );
+
+    let missing_triage = zen_agent_app::build_hybrid_recall_gate_decision_for_test(
+        zen_agent_app::HybridRecallGateInput {
+            policy: enabled_policy.clone(),
+            memory_quality: candidate_ready.clone(),
+            triage_evidence: None,
+            privacy_allowed: true,
+            vector_index_available: true,
+        },
+    );
+    assert!(!missing_triage.allowed);
+    assert_eq!(
+        missing_triage.degraded_reason.expect("reason").as_str(),
+        "vector_triage_missing"
+    );
+
+    let allowed = zen_agent_app::build_hybrid_recall_gate_decision_for_test(
+        zen_agent_app::HybridRecallGateInput {
+            policy: enabled_policy,
+            memory_quality: candidate_ready,
+            triage_evidence: Some(triage),
+            privacy_allowed: true,
+            vector_index_available: true,
+        },
+    );
+    assert!(allowed.allowed);
+    assert_eq!(allowed.policy_state, "enabled");
+    assert_eq!(allowed.readiness_state, "candidate_ready");
+    assert_eq!(
+        allowed.evidence_ref.as_deref(),
+        Some("memory-quality:default:epoch")
+    );
+    assert!(allowed.degraded_reason.is_none());
+
+    let rendered = serde_json::to_string(&allowed)?;
+    assert!(!rendered.contains("raw prompt"));
+    assert!(!rendered.contains("raw memory"));
+    assert!(!rendered.contains("sk-live-secret"));
+    Ok(())
+}
+
+#[test]
+fn embedding_privacy_boundary_denies_uncommitted_and_secret_remote_queries() -> Result<()> {
+    let committed = zen_agent_app::evaluate_memory_embedding_content_privacy_for_test(
+        zen_agent_app::MemoryEmbeddingContentPrivacyInput {
+            source_kind: zen_agent_app::MemoryEmbeddingContentSourceKind::CommittedMemory,
+            content: "committed sanitized memory".to_owned(),
+        },
+    );
+    assert!(committed.allowed);
+    assert_eq!(committed.diagnostics.source_state, "committed_memory");
+
+    for source_kind in [
+        zen_agent_app::MemoryEmbeddingContentSourceKind::RawPrompt,
+        zen_agent_app::MemoryEmbeddingContentSourceKind::SessionReplay,
+        zen_agent_app::MemoryEmbeddingContentSourceKind::ToolOutput,
+        zen_agent_app::MemoryEmbeddingContentSourceKind::DepositionCandidate,
+    ] {
+        let denied = zen_agent_app::evaluate_memory_embedding_content_privacy_for_test(
+            zen_agent_app::MemoryEmbeddingContentPrivacyInput {
+                source_kind,
+                content: "raw prompt token=raw-secret".to_owned(),
+            },
+        );
+        assert!(!denied.allowed);
+        assert_eq!(
+            denied.degraded_reason.expect("reason").as_str(),
+            "vector_privacy_denied"
+        );
+        assert!(!serde_json::to_string(&denied)?.contains("raw-secret"));
+    }
+
+    let policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
+    let remote_disabled = zen_agent_app::evaluate_embedding_query_privacy_for_test(
+        zen_agent_app::EmbeddingQueryPrivacyInput {
+            query_text: "explain release plan".to_owned(),
+            remote: true,
+            policy: policy.clone(),
+            provider_boundary_ref: Some("provider.embedding.local-test".to_owned()),
+        },
+    );
+    assert!(!remote_disabled.allowed);
+    assert_eq!(
+        remote_disabled.degraded_reason.expect("reason").as_str(),
+        "vector_privacy_denied"
+    );
+
+    let mut remote_policy = policy;
+    remote_policy.remote_embedding_enabled = true;
+    let secret = zen_agent_app::evaluate_embedding_query_privacy_for_test(
+        zen_agent_app::EmbeddingQueryPrivacyInput {
+            query_text: "use token=raw-secret in embedding".to_owned(),
+            remote: true,
+            policy: remote_policy,
+            provider_boundary_ref: Some("provider.embedding.remote-test".to_owned()),
+        },
+    );
+    assert!(!secret.allowed);
+    let rendered = serde_json::to_string(&secret)?;
+    assert!(!rendered.contains("raw-secret"));
+    assert!(!rendered.contains("token="));
+    assert!(rendered.contains("redacted"));
+    Ok(())
+}
+
+#[test]
+fn hybrid_recall_planner_preserves_fts_when_gate_denied_and_combines_when_allowed() -> Result<()> {
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let fts_memory = MemoryRecord::new_workspace(
+        "default".to_owned(),
+        "FTS release".to_owned(),
+        "release plan from fts".to_owned(),
+        now,
+    );
+    let vector_memory = MemoryRecord::new_workspace(
+        "default".to_owned(),
+        "Vector release".to_owned(),
+        "semantic release plan".to_owned(),
+        now,
+    );
+    let fts_outcome = MemoryRecallOutcome {
+        results: vec![MemoryRecallResult {
+            record: fts_memory.clone(),
+            score: 42,
+            reason: MemoryRecallReason::ContentTermMatch,
+            matched_terms: vec!["release".to_owned()],
+            degraded_reason: None,
+            score_breakdown: None,
+        }],
+        diagnostics: MemoryRecallDiagnostics {
+            adapter_path: MemoryRecallAdapterPath::Fts,
+            candidate_count: 1,
+            scored_count: 1,
+            post_min_score_count: 1,
+            selected_count: 1,
+            zero_match_bucket: None,
+            degraded_reason: None,
+        },
+    };
+    let denied = zen_agent_app::HybridRecallGateDecision {
+        allowed: false,
+        adapter_path_when_degraded: Some(MemoryRecallAdapterPath::VectorDegradedToFts),
+        degraded_reason: Some(zen_agent_domain::MemoryRecallDegradedReason::VectorReadinessNotMet),
+        evidence_ref: None,
+        readiness_state: "observe".to_owned(),
+        policy_state: "enabled".to_owned(),
+        privacy_state: "allowed".to_owned(),
+        index_state: "available".to_owned(),
+    };
+    let query = MemoryRecallQuery {
+        workspace_id: "default".to_owned(),
+        session_id: None,
+        scopes: vec![MemoryScope::Workspace],
+        prompt: "release plan".to_owned(),
+        limit: 4,
+        char_budget: 1024,
+        min_score: Some(1),
+        now,
+    };
+
+    let denied_output = zen_agent_app::plan_hybrid_memory_recall_for_test(
+        zen_agent_app::HybridRecallPlannerInput {
+            query: query.clone(),
+            gate: denied,
+            fts_outcome: fts_outcome.clone(),
+            vector_candidates: None,
+            candidate_records: vec![fts_memory.clone(), vector_memory.clone()],
+        },
+    );
+    assert_eq!(
+        denied_output.diagnostics.adapter_path.as_str(),
+        "vector_degraded_to_fts"
+    );
+    assert_eq!(
+        denied_output.results[0].record.memory_id,
+        fts_memory.memory_id
+    );
+
+    let allowed = zen_agent_app::HybridRecallGateDecision {
+        allowed: true,
+        adapter_path_when_degraded: None,
+        degraded_reason: None,
+        evidence_ref: Some("memory-quality:default:epoch".to_owned()),
+        readiness_state: "candidate_ready".to_owned(),
+        policy_state: "enabled".to_owned(),
+        privacy_state: "allowed".to_owned(),
+        index_state: "available".to_owned(),
+    };
+    let combined = zen_agent_app::plan_hybrid_memory_recall_for_test(
+        zen_agent_app::HybridRecallPlannerInput {
+            query,
+            gate: allowed,
+            fts_outcome,
+            vector_candidates: Some(Ok(vec![MemoryVectorCandidate {
+                memory_id: vector_memory.memory_id.clone(),
+                score: 950,
+                index_revision: 1,
+            }])),
+            candidate_records: vec![fts_memory, vector_memory.clone()],
+        },
+    );
+    assert_eq!(
+        combined.diagnostics.adapter_path.as_str(),
+        "hybrid_vector_fts"
+    );
+    assert_eq!(
+        combined.results[0].record.memory_id,
+        vector_memory.memory_id
+    );
+    let breakdown = combined.results[0]
+        .score_breakdown
+        .as_ref()
+        .expect("breakdown");
+    assert_eq!(breakdown.vector_score_component, Some(950));
+    assert!(breakdown.normalized_score_component.is_some());
+    assert!(combined.results.len() <= 4);
+    assert_eq!(combined.diagnostics.zero_match_bucket, None);
     Ok(())
 }
 

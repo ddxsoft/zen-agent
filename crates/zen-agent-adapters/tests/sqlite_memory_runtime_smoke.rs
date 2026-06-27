@@ -7,18 +7,17 @@ use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     MaintenanceJobRecord, MemoryDepositionCandidate, MemoryDepositionDegradedReason,
     MemoryDepositionKind, MemoryDepositionRunSummary, MemoryDepositionSource,
-    MemoryDepositionState, MemoryEvidenceChunk,
-    MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceLifecycleState,
-    MemoryEvidenceProvenance, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink,
-    MemoryFtsBackfillStatus, MemoryImportanceRecord, MemoryImportanceReviewState,
-    MemoryImportanceSignal, MemoryImportanceSource, MemoryImportanceTag, MemoryRecallQuery,
-    MemoryRecallReason, MemoryRecord, MemoryScope, SessionId, SessionLifecycleState, SessionRecord,
-    TaskId,
+    MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
+    MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
+    MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryImportanceRecord,
+    MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
+    MemoryImportanceTag, MemoryRecallQuery, MemoryRecallReason, MemoryRecord, MemoryScope,
+    MemoryVectorIndexState, SessionId, SessionLifecycleState, SessionRecord, TaskId,
 };
 use zen_agent_ports::{
     MaintenanceJobStorePort, MemoryDepositionStorePort, MemoryEvidenceStorePort,
-    MemoryFtsMaintenancePort, MemoryStorePort, SessionStorePort,
+    MemoryFtsMaintenancePort, MemoryStorePort, MemoryVectorIndexPort, SessionStorePort,
 };
 
 #[tokio::test]
@@ -49,6 +48,71 @@ async fn sqlite_memory_fts_can_be_disabled_for_recall() -> Result<()> {
     let store = SqliteRuntimeStateStore::connect_with_fts_recall_enabled(&db_url, false).await?;
 
     assert!(!store.is_fts_recall_enabled_for_test());
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_vector_index_is_rebuildable_and_deletable_without_memory_migration(
+) -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-vector-index");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    assert_eq!(
+        store.inspect_memory_vector_index("default").await?,
+        MemoryVectorIndexState::Empty
+    );
+
+    let workspace = store
+        .create_memory(make_workspace_memory(
+            "default",
+            "Vector release plan",
+            "hybrid recall candidate",
+        ))
+        .await?;
+    let user = store
+        .create_memory(make_user_memory("User preference", "concise plans"))
+        .await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+    store
+        .create_memory(make_session_memory(
+            &session.workspace_id,
+            session.session_id,
+            "Current session",
+            "uncommitted replay should not be vector indexed",
+        ))
+        .await?;
+
+    assert_eq!(store.rebuild_committed_memory_vectors("default").await?, 2);
+    assert_eq!(
+        store.inspect_memory_vector_index("default").await?,
+        MemoryVectorIndexState::Ready
+    );
+    let candidates = store
+        .query_memory_vector_candidates(MemoryRecallQuery {
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+            prompt: "hybrid release concise".to_owned(),
+            limit: 8,
+            char_budget: 1024,
+            min_score: Some(1),
+            now: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?;
+    let ids = candidates
+        .iter()
+        .map(|candidate| candidate.memory_id.clone())
+        .collect::<Vec<_>>();
+    assert!(ids.contains(&workspace.memory_id));
+    assert!(ids.contains(&user.memory_id));
+
+    assert_eq!(store.delete_memory_vector_index("default").await?, 2);
+    assert_eq!(
+        store.inspect_memory_vector_index("default").await?,
+        MemoryVectorIndexState::Empty
+    );
+    assert!(store.get_memory(&workspace.memory_id).await?.is_some());
+    assert!(store.get_memory(&user.memory_id).await?.is_some());
     Ok(())
 }
 

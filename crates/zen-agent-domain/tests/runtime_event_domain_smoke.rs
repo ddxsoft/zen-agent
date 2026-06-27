@@ -88,6 +88,12 @@ fn assert_runtime_event_domain_smoke() {
         memory_recall_zero_match_bucket: None,
         memory_recall_degraded_reason: None,
         memory_recall_top_result_breakdown: None,
+        memory_recall_vector_readiness_state: None,
+        memory_recall_vector_policy_state: None,
+        memory_recall_vector_degraded_reason: None,
+        memory_recall_vector_candidate_count: None,
+        memory_recall_hybrid_selected_count: None,
+        memory_recall_index_state: None,
         tool_rule_projection_state: String::new(),
         tool_rule_projection_count: 0,
         tool_rule_projection_rendered_chars: 0,
@@ -221,6 +227,12 @@ fn context_pressure_payload_carries_non_placeholder_accounting() {
         memory_recall_zero_match_bucket: None,
         memory_recall_degraded_reason: None,
         memory_recall_top_result_breakdown: None,
+        memory_recall_vector_readiness_state: None,
+        memory_recall_vector_policy_state: None,
+        memory_recall_vector_degraded_reason: None,
+        memory_recall_vector_candidate_count: None,
+        memory_recall_hybrid_selected_count: None,
+        memory_recall_index_state: None,
         tool_rule_projection_state: String::new(),
         tool_rule_projection_count: 0,
         tool_rule_projection_rendered_chars: 0,
@@ -234,6 +246,67 @@ fn context_pressure_payload_carries_non_placeholder_accounting() {
     assert_eq!(payload.used_context_units, 90);
     assert_eq!(payload.max_context_units, 100);
     assert!(payload.note.contains("projection=persisted"));
+}
+
+#[test]
+fn context_signal_payload_carries_safe_hybrid_recall_diagnostics() -> anyhow::Result<()> {
+    let payload = ContextSignalEmittedPayload {
+        task_id: "task-1".to_owned(),
+        pressure_state: "OK".to_owned(),
+        used_context_units: 20,
+        max_context_units: 100,
+        note: "context pressure OK: 20/100 units; memory=1".to_owned(),
+        pressure_source: "heuristic_estimate".to_owned(),
+        pressure_source_legacy_alias: Some("heuristic".to_owned()),
+        calibration_source: "none".to_owned(),
+        degraded_reason: None,
+        context_policy_source: "release_default".to_owned(),
+        provider_window_clamped: false,
+        unsafe_provider_window_override: false,
+        memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
+        memory_recall_adapter_path: Some("hybrid_vector_fts".to_owned()),
+        memory_recall_candidate_count: Some(4),
+        memory_recall_scored_count: Some(4),
+        memory_recall_post_min_score_count: Some(3),
+        memory_recall_selected_count: Some(2),
+        memory_recall_zero_match_bucket: None,
+        memory_recall_degraded_reason: None,
+        memory_recall_top_result_breakdown: Some(
+            "score=91 lexical=40 vector=51 normalized=91".to_owned(),
+        ),
+        memory_recall_vector_readiness_state: Some("candidate_ready".to_owned()),
+        memory_recall_vector_policy_state: Some("enabled".to_owned()),
+        memory_recall_vector_degraded_reason: None,
+        memory_recall_vector_candidate_count: Some(2),
+        memory_recall_hybrid_selected_count: Some(2),
+        memory_recall_index_state: Some("ready".to_owned()),
+        tool_rule_projection_state: String::new(),
+        tool_rule_projection_count: 0,
+        tool_rule_projection_rendered_chars: 0,
+        tool_rule_projection_truncated: false,
+        tool_rule_projection_note: String::new(),
+        pressure_controller_decision: "normal".to_owned(),
+        deterministic_compaction_attempted: false,
+    };
+
+    let encoded = serde_json::to_string(&payload)?;
+    assert!(encoded.contains("\"memory_recall_vector_readiness_state\":\"candidate_ready\""));
+    assert!(encoded.contains("\"memory_recall_vector_policy_state\":\"enabled\""));
+    assert!(encoded.contains("\"memory_recall_index_state\":\"ready\""));
+    assert!(!encoded.contains("raw prompt text"));
+    assert!(!encoded.contains("query_vector"));
+
+    let decoded: ContextSignalEmittedPayload = serde_json::from_str(&encoded)?;
+    assert_eq!(
+        decoded.memory_recall_vector_candidate_count,
+        payload.memory_recall_vector_candidate_count
+    );
+    assert_eq!(
+        decoded.memory_recall_hybrid_selected_count,
+        payload.memory_recall_hybrid_selected_count
+    );
+    Ok(())
 }
 
 #[test]

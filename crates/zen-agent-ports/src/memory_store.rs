@@ -8,7 +8,7 @@ use zen_agent_domain::{
     MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryId, MemoryImportanceRecord,
     MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
     MemoryImportanceTag, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult, MemoryRecord,
-    MemoryScope, SessionId,
+    MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState, SessionId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +94,20 @@ pub trait MemoryEvidenceStorePort: Send + Sync {
 #[async_trait]
 pub trait MemoryFtsMaintenancePort: Send + Sync {
     async fn backfill_memory_fts(&self, limit: usize) -> Result<MemoryFtsBackfillStatus>;
+}
+
+#[async_trait]
+pub trait MemoryVectorIndexPort: Send + Sync {
+    async fn inspect_memory_vector_index(
+        &self,
+        workspace_id: &str,
+    ) -> Result<MemoryVectorIndexState>;
+    async fn rebuild_committed_memory_vectors(&self, workspace_id: &str) -> Result<u32>;
+    async fn query_memory_vector_candidates(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<Vec<MemoryVectorCandidate>>;
+    async fn delete_memory_vector_index(&self, workspace_id: &str) -> Result<u32>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

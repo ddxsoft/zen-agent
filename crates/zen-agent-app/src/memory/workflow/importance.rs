@@ -324,6 +324,8 @@ mod tests {
                 importance_boost: 0,
                 recency_boost: 0,
                 fts_rank_component: None,
+                vector_score_component: None,
+                normalized_score_component: None,
                 adapter_path: MemoryRecallAdapterPath::KeywordFallback,
             }),
         }
@@ -338,5 +340,7 @@ mod tests {
             .saturating_add(breakdown.importance_boost)
             .saturating_add(breakdown.recency_boost)
             .saturating_add(breakdown.fts_rank_component.unwrap_or_default())
+            .saturating_add(breakdown.vector_score_component.unwrap_or_default())
+            .saturating_add(breakdown.normalized_score_component.unwrap_or_default())
     }
 }

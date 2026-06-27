@@ -816,6 +816,24 @@ impl PromptContextDiagnosticsReader for TurnService {
             memory_recall_top_result_breakdown: latest_context
                 .as_ref()
                 .and_then(|payload| payload.memory_recall_top_result_breakdown.clone()),
+            memory_recall_vector_readiness_state: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_vector_readiness_state.clone()),
+            memory_recall_vector_policy_state: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_vector_policy_state.clone()),
+            memory_recall_vector_degraded_reason: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_vector_degraded_reason.clone()),
+            memory_recall_vector_candidate_count: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_vector_candidate_count),
+            memory_recall_hybrid_selected_count: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_hybrid_selected_count),
+            memory_recall_index_state: latest_context
+                .as_ref()
+                .and_then(|payload| payload.memory_recall_index_state.clone()),
             tool_rule_projection_state: latest_context
                 .as_ref()
                 .and_then(|payload| non_empty_string(payload.tool_rule_projection_state.clone())),

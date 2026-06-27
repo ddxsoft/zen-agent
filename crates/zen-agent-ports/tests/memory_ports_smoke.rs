@@ -10,12 +10,13 @@ use zen_agent_domain::{
     MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
     MemoryImportanceTag, MemoryRecallAdapterPath, MemoryRecallDegradedReason,
     MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
-    MemoryRecallResult, MemoryRecord, MemoryScope, SessionId, TaskId,
+    MemoryRecallResult, MemoryRecord, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState,
+    SessionId, TaskId,
 };
 use zen_agent_ports::{
-    AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStorePort,
-    MemoryDepositionStateCounts, MemoryEvidenceStorePort, MemoryQualityRecallEvent,
-    MemoryStorePort,
+    AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
+    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryQualityRecallEvent, MemoryStorePort,
+    MemoryVectorIndexPort,
 };
 
 struct InMemoryFakeStore;
@@ -150,6 +151,31 @@ impl MemoryEvidenceStorePort for InMemoryFakeStore {
         _reason: Option<String>,
     ) -> Result<Option<MemoryEvidenceChunk>> {
         Ok(None)
+    }
+}
+
+#[async_trait]
+impl MemoryVectorIndexPort for InMemoryFakeStore {
+    async fn inspect_memory_vector_index(
+        &self,
+        _workspace_id: &str,
+    ) -> Result<MemoryVectorIndexState> {
+        Ok(MemoryVectorIndexState::Disabled)
+    }
+
+    async fn rebuild_committed_memory_vectors(&self, _workspace_id: &str) -> Result<u32> {
+        Ok(0)
+    }
+
+    async fn query_memory_vector_candidates(
+        &self,
+        _query: MemoryRecallQuery,
+    ) -> Result<Vec<MemoryVectorCandidate>> {
+        Ok(Vec::new())
+    }
+
+    async fn delete_memory_vector_index(&self, _workspace_id: &str) -> Result<u32> {
+        Ok(0)
     }
 }
 
@@ -368,17 +394,11 @@ impl MemoryDepositionStorePort for InMemoryDepositionStore {
         until: OffsetDateTime,
     ) -> Result<MemoryDepositionStateCounts> {
         let mut counts = MemoryDepositionStateCounts::default();
-        for candidate in self
-            .candidates
-            .lock()
-            .await
-            .iter()
-            .filter(|candidate| {
-                candidate.workspace_id == workspace_id
-                    && candidate.created_at >= since
-                    && candidate.created_at <= until
-            })
-        {
+        for candidate in self.candidates.lock().await.iter().filter(|candidate| {
+            candidate.workspace_id == workspace_id
+                && candidate.created_at >= since
+                && candidate.created_at <= until
+        }) {
             match candidate.state {
                 MemoryDepositionState::Proposed => counts.proposed_count += 1,
                 MemoryDepositionState::Accepted if candidate.accepted_memory_id.is_some() => {
@@ -412,6 +432,31 @@ fn memory_quality_rollup_port_contract_is_service_owned() {
     assert!(source.contains("count_deposition_candidates_by_state"));
     assert!(!source.contains("vector_embedding"));
     assert!(!source.contains("session_quality"));
+}
+
+#[tokio::test]
+async fn memory_vector_index_port_is_optional_and_rebuildable() -> Result<()> {
+    let store = InMemoryFakeStore;
+    assert_eq!(
+        store.inspect_memory_vector_index("default").await?.as_str(),
+        "disabled"
+    );
+    assert_eq!(store.rebuild_committed_memory_vectors("default").await?, 0);
+    assert!(store
+        .query_memory_vector_candidates(MemoryRecallQuery {
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            scopes: vec![MemoryScope::Workspace],
+            prompt: "release plan".to_owned(),
+            limit: 4,
+            char_budget: 1024,
+            min_score: Some(1),
+            now: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?
+        .is_empty());
+    assert_eq!(store.delete_memory_vector_index("default").await?, 0);
+    Ok(())
 }
 
 #[tokio::test]

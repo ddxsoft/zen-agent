@@ -11,20 +11,20 @@ use zen_agent_domain::{
 use zen_agent_ports::ChatModelPort;
 
 use crate::{
-    RuntimeBuilder, ZenAgentApp,
     app::{
         composition::RuntimeOptions, runtime_builder::build_runtime_architecture,
         runtime_builder::build_sqlite_runtime_architecture_with_tooling,
     },
     memory::workflow::retrieval::RecordingChatModel,
+    RuntimeBuilder, ZenAgentApp,
 };
 use zen_agent_ports::{
     ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, McpClientPort, McpToolGrantStorePort,
     RuntimeResolveRequest, RuntimeResolverPort, SkillPackageStateStorePort,
 };
 
-use super::RuntimeTestContext;
 use super::mcp::stdio_mcp_trust_policy_for_test;
+use super::RuntimeTestContext;
 
 /// Construction configuration for test-owned `RuntimeTestContext` fixtures.
 #[derive(Default)]

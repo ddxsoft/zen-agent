@@ -5,17 +5,16 @@ use zen_agent_domain::{
     evaluate_memory_archivist_threshold, MaintenanceJobLifecycleState, MaintenanceJobRecord,
     MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholdInput,
     MemoryArchivistThresholds, MemoryArchivistTrigger, MemoryDepositionCandidate,
-    MemoryDepositionDecision,
-    MemoryDepositionDegradedReason, MemoryDepositionKind, MemoryDepositionPolicy,
-    MemoryDepositionSkipReason, MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk,
-    MemoryEvidenceChunkId, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
-    MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryId,
-    MemoryImportanceRecord, MemoryImportanceReviewState, MemoryImportanceSignal,
-    MemoryImportanceSource, MemoryImportanceTag, MemoryRecallAdapterPath,
+    MemoryDepositionDecision, MemoryDepositionDegradedReason, MemoryDepositionKind,
+    MemoryDepositionPolicy, MemoryDepositionSkipReason, MemoryDepositionSource,
+    MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceReviewState,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryId, MemoryImportanceRecord,
+    MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
+    MemoryImportanceTag, MemoryQualityMetrics, MemoryQualitySnapshot, MemoryRecallAdapterPath,
     MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
-    MemoryQualityMetrics, MemoryQualitySnapshot, MemoryRecallReason, MemoryRecallResult,
-    MemoryRecallScoreBreakdown, MemoryRecallZeroMatchBucket, MemoryRecord, MemoryRuntimeState,
-    MemoryScope, SessionId, TaskId,
+    MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown,
+    MemoryRecallZeroMatchBucket, MemoryRecord, MemoryRuntimeState, MemoryScope, SessionId, TaskId,
 };
 
 #[test]
@@ -202,6 +201,65 @@ fn memory_recall_contract_exposes_stable_reason_and_degraded_names() {
 }
 
 #[test]
+fn hybrid_recall_contract_serializes_stable_adapter_paths_and_degraded_reasons() {
+    assert_eq!(MemoryRecallAdapterPath::Fts.as_str(), "fts");
+    assert_eq!(
+        MemoryRecallAdapterPath::KeywordFallback.as_str(),
+        "keyword_fallback"
+    );
+    assert_eq!(MemoryRecallAdapterPath::Vector.as_str(), "vector");
+    assert_eq!(
+        MemoryRecallAdapterPath::HybridVectorFts.as_str(),
+        "hybrid_vector_fts"
+    );
+    assert_eq!(
+        MemoryRecallAdapterPath::VectorDegradedToFts.as_str(),
+        "vector_degraded_to_fts"
+    );
+    assert_eq!(
+        MemoryRecallAdapterPath::VectorDegradedToKeyword.as_str(),
+        "vector_degraded_to_keyword"
+    );
+    assert_eq!(
+        serde_json::to_string(&MemoryRecallAdapterPath::HybridVectorFts).unwrap(),
+        r#""hybrid_vector_fts""#
+    );
+
+    assert_eq!(
+        MemoryRecallDegradedReason::VectorPolicyDisabled.as_str(),
+        "vector_policy_disabled"
+    );
+    assert_eq!(
+        MemoryRecallDegradedReason::VectorReadinessNotMet.as_str(),
+        "vector_readiness_not_met"
+    );
+    assert_eq!(
+        MemoryRecallDegradedReason::VectorTriageMissing.as_str(),
+        "vector_triage_missing"
+    );
+    assert_eq!(
+        MemoryRecallDegradedReason::VectorIndexUnavailable.as_str(),
+        "vector_index_unavailable"
+    );
+    assert_eq!(
+        MemoryRecallDegradedReason::VectorProviderUnavailable.as_str(),
+        "vector_provider_unavailable"
+    );
+    assert_eq!(
+        MemoryRecallDegradedReason::VectorPrivacyDenied.as_str(),
+        "vector_privacy_denied"
+    );
+    assert_eq!(
+        MemoryRecallDegradedReason::VectorScoreUnavailable.as_str(),
+        "vector_score_unavailable"
+    );
+    assert_eq!(
+        serde_json::to_string(&MemoryRecallDegradedReason::VectorPrivacyDenied).unwrap(),
+        r#""vector_privacy_denied""#
+    );
+}
+
+#[test]
 fn memory_recall_query_validates_required_budget_and_scope_fields() {
     let query = MemoryRecallQuery {
         workspace_id: "default".to_owned(),
@@ -292,6 +350,8 @@ fn memory_recall_outcome_is_empty_safe() {
     assert_eq!(MemoryRecallAdapterPath::Fts.as_str(), "fts");
     let breakdown = MemoryRecallScoreBreakdown::keyword_v1();
     assert_eq!(breakdown.scoring_version, 1);
+    assert_eq!(breakdown.vector_score_component, None);
+    assert_eq!(breakdown.normalized_score_component, None);
 }
 
 #[test]
@@ -325,7 +385,10 @@ fn memory_quality_snapshot_contract_uses_workspace_window_and_advisory_readiness
     assert_eq!(snapshot.workspace_id, "default");
     assert_eq!(snapshot.active_window_days, 7);
     assert_eq!(snapshot.archive_window_days, 30);
-    assert_eq!(snapshot.vector_candidate_readiness.as_str(), "candidate_ready");
+    assert_eq!(
+        snapshot.vector_candidate_readiness.as_str(),
+        "candidate_ready"
+    );
     assert!(snapshot
         .advisory_notes
         .iter()
@@ -467,7 +530,10 @@ fn memory_importance_signal_has_bounded_recall_boost() {
 #[test]
 fn archivist_presets_have_stable_trigger_capabilities() {
     assert_eq!(MemoryArchivistPreset::Disabled.as_str(), "disabled");
-    assert_eq!(MemoryArchivistPreset::ExplicitOnly.as_str(), "explicit_only");
+    assert_eq!(
+        MemoryArchivistPreset::ExplicitOnly.as_str(),
+        "explicit_only"
+    );
     assert_eq!(
         MemoryArchivistPreset::BackgroundExplicit.as_str(),
         "background_explicit"

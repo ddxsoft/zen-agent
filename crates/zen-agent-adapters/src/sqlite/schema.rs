@@ -1601,6 +1601,22 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS memory_vector_index (
+            memory_id TEXT PRIMARY KEY,
+            workspace_id TEXT,
+            scope TEXT NOT NULL,
+            index_revision INTEGER NOT NULL,
+            content_terms TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(memory_id) REFERENCES memories(memory_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS memory_deposition_candidates (
             candidate_id TEXT PRIMARY KEY,
             workspace_id TEXT NOT NULL,

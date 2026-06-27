@@ -76,9 +76,9 @@ pub use context::{
     ContextSectionPriority, ProviderCalibrationMode, ProviderUsageCalibrationKey,
     ProviderUsageCalibrationRecord, ResolvedContextBudgetPolicy, LEGACY_CRITICAL_CONTEXT_PERCENT,
     LEGACY_DEFAULT_MAX_CONTEXT_UNITS, LEGACY_MEMORY_EVIDENCE_LIMIT,
-    LEGACY_MEMORY_RECALL_CHAR_BUDGET, LEGACY_MEMORY_RECALL_LIMIT,
-    LEGACY_MEMORY_RECALL_MIN_SCORE, LEGACY_PROFILE_FACT_LIMIT, LEGACY_SKILL_BLOCK_LIMIT,
-    LEGACY_TOOL_RULE_PROMPT_CHAR_CAP, LEGACY_WARN_CONTEXT_PERCENT,
+    LEGACY_MEMORY_RECALL_CHAR_BUDGET, LEGACY_MEMORY_RECALL_LIMIT, LEGACY_MEMORY_RECALL_MIN_SCORE,
+    LEGACY_PROFILE_FACT_LIMIT, LEGACY_SKILL_BLOCK_LIMIT, LEGACY_TOOL_RULE_PROMPT_CHAR_CAP,
+    LEGACY_WARN_CONTEXT_PERCENT,
 };
 pub use context_projection::{
     CompactionCheckpointEvidence, CompactionCheckpointId, CompactionCheckpointRecord,
@@ -184,7 +184,8 @@ pub use memory::{
     MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics,
     MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
     MemoryRecallScoreBreakdown, MemoryRecallStateRate, MemoryRecallZeroMatchBucket, MemoryRecord,
-    MemoryRuntimeState, MemoryScope, MemoryZeroMatchBucketRate, VectorCandidateReadiness,
+    MemoryRuntimeState, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState,
+    MemoryZeroMatchBucketRate, VectorCandidateReadiness,
 };
 pub use policy::{
     PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,

@@ -384,6 +384,16 @@ impl PromptExecutionWorkflow {
             memory_recall_zero_match_bucket: trace.memory_recall_zero_match_bucket.clone(),
             memory_recall_degraded_reason: trace.memory_recall_degraded_reason.clone(),
             memory_recall_top_result_breakdown: trace.memory_recall_top_result_breakdown.clone(),
+            memory_recall_vector_readiness_state: trace
+                .memory_recall_vector_readiness_state
+                .clone(),
+            memory_recall_vector_policy_state: trace.memory_recall_vector_policy_state.clone(),
+            memory_recall_vector_degraded_reason: trace
+                .memory_recall_vector_degraded_reason
+                .clone(),
+            memory_recall_vector_candidate_count: trace.memory_recall_vector_candidate_count,
+            memory_recall_hybrid_selected_count: trace.memory_recall_hybrid_selected_count,
+            memory_recall_index_state: trace.memory_recall_index_state.clone(),
             tool_rule_projection_state: trace.tool_rule_projection_state.clone(),
             tool_rule_projection_count: trace.tool_rule_projection_count,
             tool_rule_projection_rendered_chars: trace.tool_rule_projection_rendered_chars,
@@ -451,6 +461,18 @@ impl PromptExecutionWorkflow {
                 .and_then(|payload| payload.memory_recall_degraded_reason.clone()),
             memory_recall_top_result_breakdown: latest_context
                 .and_then(|payload| payload.memory_recall_top_result_breakdown.clone()),
+            memory_recall_vector_readiness_state: latest_context
+                .and_then(|payload| payload.memory_recall_vector_readiness_state.clone()),
+            memory_recall_vector_policy_state: latest_context
+                .and_then(|payload| payload.memory_recall_vector_policy_state.clone()),
+            memory_recall_vector_degraded_reason: latest_context
+                .and_then(|payload| payload.memory_recall_vector_degraded_reason.clone()),
+            memory_recall_vector_candidate_count: latest_context
+                .and_then(|payload| payload.memory_recall_vector_candidate_count),
+            memory_recall_hybrid_selected_count: latest_context
+                .and_then(|payload| payload.memory_recall_hybrid_selected_count),
+            memory_recall_index_state: latest_context
+                .and_then(|payload| payload.memory_recall_index_state.clone()),
             tool_rule_projection_state: latest_context
                 .map(|payload| payload.tool_rule_projection_state.clone())
                 .unwrap_or_default(),

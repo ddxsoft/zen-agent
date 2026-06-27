@@ -10,6 +10,7 @@ pub const LEGACY_TOOL_RULE_PROMPT_CHAR_CAP: usize = 768;
 pub const LEGACY_MEMORY_EVIDENCE_LIMIT: usize = 8;
 pub const LEGACY_PROFILE_FACT_LIMIT: usize = 16;
 pub const LEGACY_SKILL_BLOCK_LIMIT: usize = usize::MAX;
+pub const DEFAULT_EMBEDDING_QUERY_MAX_CHARS: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextBudgetPolicy {
@@ -25,6 +26,10 @@ pub struct ContextBudgetPolicy {
     pub skill_block_limit: usize,
     pub section_budgets: Vec<ContextSectionBudget>,
     pub provider_calibration_mode: ProviderCalibrationMode,
+    pub hybrid_recall_enabled: bool,
+    pub remote_embedding_enabled: bool,
+    pub embedding_query_max_chars: usize,
+    pub require_vector_triage_evidence: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -39,6 +44,10 @@ pub struct ContextBudgetPolicyOverride {
     pub memory_evidence_limit: Option<usize>,
     pub profile_fact_limit: Option<usize>,
     pub skill_block_limit: Option<usize>,
+    pub hybrid_recall_enabled: Option<bool>,
+    pub remote_embedding_enabled: Option<bool>,
+    pub embedding_query_max_chars: Option<usize>,
+    pub require_vector_triage_evidence: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -251,6 +260,10 @@ impl ContextBudgetPolicy {
             skill_block_limit: LEGACY_SKILL_BLOCK_LIMIT,
             section_budgets: Vec::new(),
             provider_calibration_mode: ProviderCalibrationMode::DiagnosticsOnly,
+            hybrid_recall_enabled: false,
+            remote_embedding_enabled: false,
+            embedding_query_max_chars: DEFAULT_EMBEDDING_QUERY_MAX_CHARS,
+            require_vector_triage_evidence: true,
         }
     }
 
@@ -309,6 +322,18 @@ impl ContextBudgetPolicy {
             }
             if let Some(value) = override_policy.skill_block_limit {
                 policy.skill_block_limit = value;
+            }
+            if let Some(value) = override_policy.hybrid_recall_enabled {
+                policy.hybrid_recall_enabled = value;
+            }
+            if let Some(value) = override_policy.remote_embedding_enabled {
+                policy.remote_embedding_enabled = value;
+            }
+            if let Some(value) = override_policy.embedding_query_max_chars {
+                policy.embedding_query_max_chars = value;
+            }
+            if let Some(value) = override_policy.require_vector_triage_evidence {
+                policy.require_vector_triage_evidence = value;
             }
         }
 

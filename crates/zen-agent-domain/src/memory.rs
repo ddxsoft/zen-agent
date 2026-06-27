@@ -194,12 +194,20 @@ impl MemoryRecallReason {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MemoryRecallDegradedReason {
     FtsUnavailable,
     KeywordFallback,
     EmptyQuery,
     StoreErrorFallback,
     ScoreUnavailable,
+    VectorPolicyDisabled,
+    VectorReadinessNotMet,
+    VectorTriageMissing,
+    VectorIndexUnavailable,
+    VectorProviderUnavailable,
+    VectorPrivacyDenied,
+    VectorScoreUnavailable,
 }
 
 impl MemoryRecallDegradedReason {
@@ -210,6 +218,13 @@ impl MemoryRecallDegradedReason {
             Self::EmptyQuery => "empty_query",
             Self::StoreErrorFallback => "store_error_fallback",
             Self::ScoreUnavailable => "score_unavailable",
+            Self::VectorPolicyDisabled => "vector_policy_disabled",
+            Self::VectorReadinessNotMet => "vector_readiness_not_met",
+            Self::VectorTriageMissing => "vector_triage_missing",
+            Self::VectorIndexUnavailable => "vector_index_unavailable",
+            Self::VectorProviderUnavailable => "vector_provider_unavailable",
+            Self::VectorPrivacyDenied => "vector_privacy_denied",
+            Self::VectorScoreUnavailable => "vector_score_unavailable",
         }
     }
 }
@@ -256,15 +271,24 @@ pub struct MemoryRecallResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MemoryRecallAdapterPath {
     Fts,
     KeywordFallback,
+    Vector,
+    HybridVectorFts,
+    VectorDegradedToFts,
+    VectorDegradedToKeyword,
 }
 impl MemoryRecallAdapterPath {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Fts => "fts",
             Self::KeywordFallback => "keyword_fallback",
+            Self::Vector => "vector",
+            Self::HybridVectorFts => "hybrid_vector_fts",
+            Self::VectorDegradedToFts => "vector_degraded_to_fts",
+            Self::VectorDegradedToKeyword => "vector_degraded_to_keyword",
         }
     }
 }
@@ -295,6 +319,8 @@ pub struct MemoryRecallScoreBreakdown {
     pub importance_boost: u32,
     pub recency_boost: u32,
     pub fts_rank_component: Option<u32>,
+    pub vector_score_component: Option<u32>,
+    pub normalized_score_component: Option<u32>,
     pub adapter_path: MemoryRecallAdapterPath,
 }
 impl MemoryRecallScoreBreakdown {
@@ -308,6 +334,8 @@ impl MemoryRecallScoreBreakdown {
             importance_boost: 0,
             recency_boost: 0,
             fts_rank_component: None,
+            vector_score_component: None,
+            normalized_score_component: None,
             adapter_path: MemoryRecallAdapterPath::KeywordFallback,
         }
     }
@@ -326,6 +354,35 @@ pub struct MemoryRecallDiagnostics {
 pub struct MemoryRecallOutcome {
     pub results: Vec<MemoryRecallResult>,
     pub diagnostics: MemoryRecallDiagnostics,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryVectorIndexState {
+    Disabled,
+    Empty,
+    Ready,
+    Stale,
+    Unavailable,
+}
+
+impl MemoryVectorIndexState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Empty => "empty",
+            Self::Ready => "ready",
+            Self::Stale => "stale",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryVectorCandidate {
+    pub memory_id: MemoryId,
+    pub score: u32,
+    pub index_revision: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
