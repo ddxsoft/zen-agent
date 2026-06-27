@@ -11,20 +11,20 @@ use zen_agent_domain::{
 use zen_agent_ports::ChatModelPort;
 
 use crate::{
+    RuntimeBuilder, ZenAgentApp,
     app::{
         composition::RuntimeOptions, runtime_builder::build_runtime_architecture,
         runtime_builder::build_sqlite_runtime_architecture_with_tooling,
     },
     memory::workflow::retrieval::RecordingChatModel,
-    RuntimeBuilder, ZenAgentApp,
 };
 use zen_agent_ports::{
     ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, McpClientPort, McpToolGrantStorePort,
     RuntimeResolveRequest, RuntimeResolverPort, SkillPackageStateStorePort,
 };
 
-use super::mcp::stdio_mcp_trust_policy_for_test;
 use super::RuntimeTestContext;
+use super::mcp::stdio_mcp_trust_policy_for_test;
 
 /// Construction configuration for test-owned `RuntimeTestContext` fixtures.
 #[derive(Default)]
@@ -167,6 +167,15 @@ impl RuntimeTestBuilder {
 
     pub async fn build_memory_aware(self) -> Result<MemoryAwareZenAgentApp> {
         let chat_model = RecordingChatModel::default();
+        let app = self.build_with_chat_model(chat_model.clone()).await?.app;
+        Ok(MemoryAwareZenAgentApp { app, chat_model })
+    }
+
+    pub async fn build_memory_aware_with_max_context_units(
+        self,
+        max_context_units: Option<u32>,
+    ) -> Result<MemoryAwareZenAgentApp> {
+        let chat_model = RecordingChatModel::with_max_context_units(max_context_units);
         let app = self.build_with_chat_model(chat_model.clone()).await?.app;
         Ok(MemoryAwareZenAgentApp { app, chat_model })
     }

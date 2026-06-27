@@ -68,14 +68,14 @@ use crate::{
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
         workflow::{
             llm_compaction_integration::{
-                apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
+                ApplyLlmCompactionInput, StubLlmCompactionSummarizer, apply_llm_compaction_summary,
             },
             prompt_execution::PromptExecutionWorkflow,
             replay::SessionPromptContext,
             skill_attachment::{
+                SkillAttachmentPolicySource, SkillAttachmentResolution,
                 build_skill_runtime_environment_from_tools,
-                resolve_skill_attachments_with_environment, SkillAttachmentPolicySource,
-                SkillAttachmentResolution,
+                resolve_skill_attachments_with_environment,
             },
             submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
         },
@@ -1083,13 +1083,14 @@ impl RuntimeArchitecture {
                 &zen_agent_core::ContextCompressionPolicy::for_p4_m2(),
             )
             .await?;
+        let pressure_input = self.prompt_pressure_input(&session, &prompt_context.replay_events);
         self.build_prompt_context_snapshot_from_parts(
             &session,
             prompt_context,
             prompt_text,
             Vec::new(),
             None,
-            PromptPressureInput::default(),
+            pressure_input,
         )
         .await
     }
@@ -4001,6 +4002,17 @@ impl RuntimeArchitecture {
             .await;
         let (prompt_context_sources, profile_context_state, profile_context_note) =
             match prompt_context_source_result {
+                Ok(prompt_context_sources)
+                    if prompt_context_sources
+                        .profile_context_degraded_reason
+                        .is_some() =>
+                {
+                    let note = prompt_context_sources
+                        .profile_context_degraded_reason
+                        .clone()
+                        .unwrap_or_else(|| "fallback_without_profile".to_owned());
+                    (prompt_context_sources, "degraded".to_owned(), note)
+                }
                 Ok(prompt_context_sources) if prompt_context_sources.profile_facts.is_empty() => (
                     prompt_context_sources,
                     "skipped".to_owned(),

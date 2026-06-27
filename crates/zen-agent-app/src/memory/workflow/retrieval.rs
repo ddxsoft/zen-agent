@@ -55,6 +55,16 @@ pub trait CapturedMessagesPort {
 pub struct RecordingChatModel {
     last_messages: Arc<Mutex<Vec<ModelMessage>>>,
     requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
+    max_context_units: Option<u32>,
+}
+
+impl RecordingChatModel {
+    pub fn with_max_context_units(max_context_units: Option<u32>) -> Self {
+        Self {
+            max_context_units,
+            ..Self::default()
+        }
+    }
 }
 
 #[async_trait]
@@ -175,6 +185,10 @@ impl ChatModelPort for RecordingChatModel {
                 assistant_message: ModelMessage::assistant("captured"),
             },
         })
+    }
+
+    fn max_context_units(&self) -> Option<u32> {
+        self.max_context_units
     }
 }
 

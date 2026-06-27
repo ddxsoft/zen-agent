@@ -5,8 +5,8 @@ use zen_agent_domain::{
     ContextPolicyResolutionInput, ContextPolicySource, ContextPressureSource,
     ContextSectionBudgetSource, ContextSectionPlan, ContextSectionPlanState,
     ContextSectionPriority, MemoryEvidenceChunk, MemoryRecord, ModelMessage, ProfileFact,
-    RuntimeEventKind, RuntimeEventRecord, SkillContextBlock, ToolCallCompletedPayload,
-    UserPromptSubmittedPayload,
+    ResolvedContextBudgetPolicy, RuntimeEventKind, RuntimeEventRecord, SkillContextBlock,
+    ToolCallCompletedPayload, UserPromptSubmittedPayload,
 };
 
 pub use super::prompt_sections::{CompressionPromptContext, RecoveryPromptInputs};
@@ -14,11 +14,10 @@ pub use super::prompt_sections::{CompressionPromptContext, RecoveryPromptInputs}
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     session::workflow::{
-        context_pressure::{resolve_pressure_calibration, PressureCalibrationInput},
+        context_pressure::{PressureCalibrationInput, resolve_pressure_calibration},
         prompt_sections::{
-            build_prompt_projection_sections, build_prompt_source_sections,
-            compose_prompt_sections_with_policy, PromptSectionSnapshot,
-            PromptSourceSectionBuildInput,
+            PromptSectionSnapshot, PromptSourceSectionBuildInput, build_prompt_projection_sections,
+            build_prompt_source_sections, compose_prompt_sections_with_policy,
         },
         skill_context::SkillIndexEntry,
     },
@@ -164,6 +163,7 @@ pub fn assemble_turn_messages_with_trace(
         source_last_sequence_no,
         compression_reason,
         &ContextBudgetPolicy::legacy_default(),
+        PromptPressureInput::default(),
         recovery_note,
     )?;
     Ok((messages, trace))
@@ -188,6 +188,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     source_last_sequence_no: Option<i64>,
     compression_reason: Option<&str>,
     context_budget_policy: &ContextBudgetPolicy,
+    pressure_input: PromptPressureInput,
     recovery_note: String,
 ) -> Result<(
     Vec<ModelMessage>,
@@ -211,6 +212,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
         source_last_sequence_no,
         compression_reason,
         context_budget_policy,
+        pressure_input,
         memories.len(),
         skill_blocks.len(),
         replay_events.len(),
@@ -233,27 +235,31 @@ pub fn apply_prompt_pressure_input(
     trace: &mut PromptAssemblyTrace,
     pressure_input: PromptPressureInput,
 ) {
-    let resolved = zen_agent_domain::ContextBudgetPolicy::resolve(ContextPolicyResolutionInput {
-        workspace_override: pressure_input.workspace_override.clone(),
-        provider_max_context_units: pressure_input.provider_max_context_units,
-        unsafe_allow_exceed_provider_window: pressure_input.unsafe_allow_exceed_provider_window,
-    });
+    let resolved = resolve_prompt_context_policy(&pressure_input);
     trace.max_context_units = resolved
         .policy
         .max_context_units
         .unwrap_or(M3_DEFAULT_MAX_CONTEXT_UNITS);
+    apply_resolved_pressure_projection(trace, &pressure_input, &resolved);
+}
+
+fn apply_resolved_pressure_projection(
+    trace: &mut PromptAssemblyTrace,
+    pressure_input: &PromptPressureInput,
+    resolved: &ResolvedContextBudgetPolicy,
+) {
     let calibration = resolve_pressure_calibration(PressureCalibrationInput {
-        workspace_id: pressure_input.workspace_id,
-        session_id: pressure_input.session_id,
-        provider: pressure_input.provider,
-        model: pressure_input.model,
-        policy_digest: pressure_input.policy_digest,
+        workspace_id: pressure_input.workspace_id.clone(),
+        session_id: pressure_input.session_id.clone(),
+        provider: pressure_input.provider.clone(),
+        model: pressure_input.model.clone(),
+        policy_digest: pressure_input.policy_digest.clone(),
         section_schema_revision: pressure_input.section_schema_revision,
         provider_calibration_mode: pressure_input.provider_calibration_mode,
         provider_max_context_units: pressure_input.provider_max_context_units,
-        latest_usage_provider: pressure_input.latest_usage_provider,
-        latest_usage_model: pressure_input.latest_usage_model,
-        latest_usage_policy_digest: pressure_input.latest_usage_policy_digest,
+        latest_usage_provider: pressure_input.latest_usage_provider.clone(),
+        latest_usage_model: pressure_input.latest_usage_model.clone(),
+        latest_usage_policy_digest: pressure_input.latest_usage_policy_digest.clone(),
         latest_usage_section_schema_revision: pressure_input.latest_usage_section_schema_revision,
         latest_usage_total_tokens: pressure_input.latest_usage_total_tokens,
         latest_usage_recorded_at_unix_secs: pressure_input.latest_usage_recorded_at_unix_secs,
@@ -262,7 +268,7 @@ pub fn apply_prompt_pressure_input(
     trace.pressure_source_legacy_alias = calibration.pressure_source_legacy_alias;
     trace.calibration_source = calibration.calibration_source;
     trace.calibration_note = calibration.calibration_note;
-    trace.degraded_reason = resolved.degraded_reason;
+    trace.degraded_reason = resolved.degraded_reason.clone();
     trace.context_policy_source = context_policy_source_as_str(resolved.policy_source).to_owned();
     trace.provider_window_clamped = resolved.provider_window_clamped;
     trace.unsafe_provider_window_override = resolved.unsafe_provider_window_override;
@@ -274,6 +280,16 @@ pub fn apply_prompt_pressure_input(
         trace.used_context_units,
         trace.max_context_units,
     );
+}
+
+fn resolve_prompt_context_policy(
+    pressure_input: &PromptPressureInput,
+) -> ResolvedContextBudgetPolicy {
+    zen_agent_domain::ContextBudgetPolicy::resolve(ContextPolicyResolutionInput {
+        workspace_override: pressure_input.workspace_override.clone(),
+        provider_max_context_units: pressure_input.provider_max_context_units,
+        unsafe_allow_exceed_provider_window: pressure_input.unsafe_allow_exceed_provider_window,
+    })
 }
 
 pub fn build_prompt_pressure_trace_for_messages(
@@ -431,6 +447,7 @@ pub fn assemble_replay_messages_with_trace(
         source_last_sequence_no,
         compression_reason,
         context_budget_policy,
+        PromptPressureInput::default(),
         memory_count,
         skill_block_count,
         replay_event_count,
@@ -457,6 +474,7 @@ fn assemble_replay_messages_with_trace_and_sections(
     source_last_sequence_no: Option<i64>,
     compression_reason: Option<&str>,
     context_budget_policy: &ContextBudgetPolicy,
+    pressure_input: PromptPressureInput,
     memory_count: usize,
     skill_block_count: usize,
     replay_event_count: usize,
@@ -495,18 +513,20 @@ fn assemble_replay_messages_with_trace_and_sections(
             replay_event_count,
         },
     ));
-    let effective_max_context_units = context_budget_policy
+    let resolved_policy = resolve_prompt_context_policy(&pressure_input);
+    let effective_policy = merge_context_policy(context_budget_policy, &resolved_policy.policy);
+    let effective_max_context_units = effective_policy
         .max_context_units
         .unwrap_or(M3_DEFAULT_MAX_CONTEXT_UNITS);
     let used_context_units = estimated_prompt_sections_units(&sections);
     let pressure_state = classify_pressure_state(used_context_units, effective_max_context_units);
     let composed = compose_prompt_sections_with_policy(
         sections,
-        context_budget_policy,
+        &effective_policy,
         effective_max_context_units,
         &pressure_state,
     );
-    let system = composed.system_message;
+    let system = composed.system_message.clone();
 
     let mut messages = vec![ModelMessage::system(system)];
 
@@ -566,65 +586,31 @@ fn assemble_replay_messages_with_trace_and_sections(
     }
 
     let used_context_units = estimate_context_units(&messages);
-    let _assembly_plan = build_context_assembly_plan_from_sections(
+    let assembly_plan = build_context_assembly_plan_from_sections(
         used_context_units,
         effective_max_context_units,
-        None,
+        pressure_input.provider_max_context_units,
+        resolved_policy.policy_source,
+        resolved_policy.provider_window_clamped,
+        resolved_policy.unsafe_provider_window_override,
+        resolved_policy.degraded_reason.clone(),
         composed.snapshots.clone(),
         composed.dropped_sections.clone(),
         composed.pressure_controller_decision.clone(),
     );
-    Ok((
-        messages,
-        PromptAssemblyTrace {
-            used_context_units,
-            max_context_units: effective_max_context_units,
-            pressure_state: classify_pressure_state(
-                used_context_units,
-                effective_max_context_units,
-            ),
-            pressure_source: "heuristic_estimate".to_owned(),
-            pressure_source_legacy_alias: Some("heuristic".to_owned()),
-            calibration_source: "none".to_owned(),
-            calibration_note: None,
-            degraded_reason: None,
-            context_policy_source: "release_default".to_owned(),
-            provider_window_clamped: false,
-            unsafe_provider_window_override: false,
-            memory_count,
-            profile_fact_count: profile_facts.len(),
-            skill_block_count,
-            replay_event_count,
-            used_compressed_projection,
-            projection_through_sequence_no,
-            profile_context_state: String::new(),
-            recovery_note,
-            tool_rule_projection_state: String::new(),
-            tool_rule_projection_count: 0,
-            tool_rule_projection_rendered_chars: 0,
-            tool_rule_projection_truncated: false,
-            tool_rule_projection_note: String::new(),
-            pressure_controller_decision: strongest_pressure_controller_decision(
-                &composed.pressure_controller_decision,
-                &classify_pressure_state(used_context_units, effective_max_context_units),
-                used_context_units,
-                effective_max_context_units,
-            ),
-            deterministic_compaction_attempted: composed.deterministic_compaction_attempted,
-            dropped_sections: composed.dropped_sections.clone(),
-            memory_recall_summary: None,
-            memory_recall_citations: Vec::new(),
-            memory_recall_adapter_path: None,
-            memory_recall_candidate_count: None,
-            memory_recall_scored_count: None,
-            memory_recall_post_min_score_count: None,
-            memory_recall_selected_count: None,
-            memory_recall_zero_match_bucket: None,
-            memory_recall_degraded_reason: None,
-            memory_recall_top_result_breakdown: None,
-        },
-        composed.snapshots,
-    ))
+    let mut trace = prompt_trace_from_assembly_plan(
+        &assembly_plan,
+        memory_count,
+        profile_facts.len(),
+        skill_block_count,
+        replay_event_count,
+        used_compressed_projection,
+        projection_through_sequence_no,
+        recovery_note,
+        &composed,
+    );
+    apply_resolved_pressure_projection(&mut trace, &pressure_input, &resolved_policy);
+    Ok((messages, trace, composed.snapshots))
 }
 
 fn context_policy_source_as_str(source: ContextPolicySource) -> &'static str {
@@ -649,6 +635,10 @@ fn build_context_assembly_plan_from_sections(
     estimated_used_units: u32,
     effective_max_context_units: u32,
     provider_max_context_units: Option<u32>,
+    policy_source: ContextPolicySource,
+    provider_window_clamped: bool,
+    unsafe_provider_window_override: bool,
+    degraded_reason: Option<String>,
     snapshots: Vec<PromptSectionSnapshot>,
     dropped_sections: Vec<ContextDropReason>,
     _pressure_controller_decision: String,
@@ -667,13 +657,87 @@ fn build_context_assembly_plan_from_sections(
             .map(context_section_plan_from_snapshot)
             .collect(),
         dropped_sections,
-        degraded_reason: provider_max_context_units
-            .is_none()
-            .then(|| "missing_provider_max_context_units".to_owned()),
-        policy_source: ContextPolicySource::ReleaseDefault,
-        provider_window_clamped: false,
-        unsafe_provider_window_override: false,
+        degraded_reason,
+        policy_source,
+        provider_window_clamped,
+        unsafe_provider_window_override,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prompt_trace_from_assembly_plan(
+    assembly_plan: &ContextAssemblyPlan,
+    memory_count: usize,
+    profile_fact_count: usize,
+    skill_block_count: usize,
+    replay_event_count: usize,
+    used_compressed_projection: bool,
+    projection_through_sequence_no: Option<i64>,
+    recovery_note: String,
+    composed: &crate::session::workflow::prompt_sections::ComposedPromptSections,
+) -> PromptAssemblyTrace {
+    PromptAssemblyTrace {
+        used_context_units: assembly_plan.estimated_used_units,
+        max_context_units: assembly_plan.effective_max_context_units,
+        pressure_state: classify_pressure_state(
+            assembly_plan.estimated_used_units,
+            assembly_plan.effective_max_context_units,
+        ),
+        pressure_source: assembly_plan.pressure_source.canonical_name().to_owned(),
+        pressure_source_legacy_alias: assembly_plan
+            .pressure_source
+            .legacy_alias()
+            .map(str::to_owned),
+        calibration_source: "none".to_owned(),
+        calibration_note: None,
+        degraded_reason: assembly_plan.degraded_reason.clone(),
+        context_policy_source: context_policy_source_as_str(assembly_plan.policy_source).to_owned(),
+        provider_window_clamped: assembly_plan.provider_window_clamped,
+        unsafe_provider_window_override: assembly_plan.unsafe_provider_window_override,
+        memory_count,
+        profile_fact_count,
+        skill_block_count,
+        replay_event_count,
+        used_compressed_projection,
+        projection_through_sequence_no,
+        profile_context_state: String::new(),
+        recovery_note,
+        tool_rule_projection_state: String::new(),
+        tool_rule_projection_count: 0,
+        tool_rule_projection_rendered_chars: 0,
+        tool_rule_projection_truncated: false,
+        tool_rule_projection_note: String::new(),
+        pressure_controller_decision: strongest_pressure_controller_decision(
+            &composed.pressure_controller_decision,
+            &classify_pressure_state(
+                assembly_plan.estimated_used_units,
+                assembly_plan.effective_max_context_units,
+            ),
+            assembly_plan.estimated_used_units,
+            assembly_plan.effective_max_context_units,
+        ),
+        deterministic_compaction_attempted: composed.deterministic_compaction_attempted,
+        dropped_sections: assembly_plan.dropped_sections.clone(),
+        memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
+        memory_recall_adapter_path: None,
+        memory_recall_candidate_count: None,
+        memory_recall_scored_count: None,
+        memory_recall_post_min_score_count: None,
+        memory_recall_selected_count: None,
+        memory_recall_zero_match_bucket: None,
+        memory_recall_degraded_reason: None,
+        memory_recall_top_result_breakdown: None,
+    }
+}
+
+fn merge_context_policy(
+    configured_policy: &ContextBudgetPolicy,
+    resolved_policy: &ContextBudgetPolicy,
+) -> ContextBudgetPolicy {
+    let mut policy = configured_policy.clone();
+    policy.max_context_units = resolved_policy.max_context_units;
+    policy
 }
 
 fn context_section_plan_from_snapshot(snapshot: PromptSectionSnapshot) -> ContextSectionPlan {

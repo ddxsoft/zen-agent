@@ -197,14 +197,18 @@ async fn default_policy_keeps_prompt_sections_untrimmed_under_budget() -> Result
         .build_prompt_context_snapshot_for_test(started.session_id, "budget rich")
         .await?;
 
-    assert!(snapshot
-        .prompt_sections
-        .iter()
-        .all(|section| section.state == "selected"));
-    assert!(snapshot
-        .prompt_sections
-        .iter()
-        .all(|section| section.reason_code.is_none()));
+    assert!(
+        snapshot
+            .prompt_sections
+            .iter()
+            .all(|section| section.state == "selected")
+    );
+    assert!(
+        snapshot
+            .prompt_sections
+            .iter()
+            .all(|section| section.reason_code.is_none())
+    );
     assert!(snapshot.prompt_trace.dropped_sections.is_empty());
     Ok(())
 }
@@ -251,11 +255,13 @@ async fn explicit_section_budget_trims_low_priority_sections_with_reason_codes()
         memory_evidence.reason_code.as_deref(),
         Some("section_cap_exceeded") | Some("low_priority_trimmed") | Some("budget_exhausted")
     ));
-    assert!(snapshot
-        .prompt_trace
-        .dropped_sections
-        .iter()
-        .any(|drop| drop.section_kind == "memory_evidence"));
+    assert!(
+        snapshot
+            .prompt_trace
+            .dropped_sections
+            .iter()
+            .any(|drop| drop.section_kind == "memory_evidence")
+    );
     Ok(())
 }
 
@@ -414,14 +420,18 @@ async fn context_service_builds_prompt_context_snapshot_for_active_session() -> 
             .map(|item| item.kind.as_str()),
         Some("workspace")
     );
-    assert!(snapshot
-        .prompt_sections
-        .iter()
-        .any(|item| item.kind == "recovery"));
-    assert!(snapshot
-        .prompt_sections
-        .iter()
-        .all(|item| item.rendered_bytes > 0));
+    assert!(
+        snapshot
+            .prompt_sections
+            .iter()
+            .any(|item| item.kind == "recovery")
+    );
+    assert!(
+        snapshot
+            .prompt_sections
+            .iter()
+            .all(|item| item.rendered_bytes > 0)
+    );
     Ok(())
 }
 
@@ -455,9 +465,11 @@ async fn submit_prompt_uses_context_service_snapshot_for_final_model_context() -
         })
         .count();
     assert_eq!(user_prompt_count, 1);
-    assert!(captured[0]
-        .content
-        .contains("Context Service wiring should preserve memory recall."));
+    assert!(
+        captured[0]
+            .content
+            .contains("Context Service wiring should preserve memory recall.")
+    );
 
     let diagnostics = service
         .session()
@@ -531,9 +543,11 @@ async fn tool_rule_projection_does_not_displace_session_continuity() -> Result<(
         .find(|event| event.event_kind == "ContextSignalEmitted")
         .expect("context signal");
     assert!(context.payload_json.contains("tool_rule_projection=ok"));
-    assert!(context
-        .payload_json
-        .contains("\"tool_rule_projection_count\":1"));
+    assert!(
+        context
+            .payload_json
+            .contains("\"tool_rule_projection_count\":1")
+    );
     assert!(!context.payload_json.contains("tool-rule-marker"));
     Ok(())
 }
@@ -567,15 +581,21 @@ async fn submit_prompt_uses_provider_metadata_for_pre_call_pressure_limit() -> R
         .expect("context signal");
 
     assert!(context.payload_json.contains("\"max_context_units\":4096"));
-    assert!(context
-        .payload_json
-        .contains("\"pressure_source\":\"provider_metadata_estimate\""));
-    assert!(context
-        .payload_json
-        .contains("\"calibration_source\":\"none\""));
-    assert!(!context
-        .payload_json
-        .contains("missing_provider_max_context_units"));
+    assert!(
+        context
+            .payload_json
+            .contains("\"pressure_source\":\"provider_metadata_estimate\"")
+    );
+    assert!(
+        context
+            .payload_json
+            .contains("\"calibration_source\":\"none\"")
+    );
+    assert!(
+        !context
+            .payload_json
+            .contains("missing_provider_max_context_units")
+    );
     Ok(())
 }
 
@@ -601,18 +621,26 @@ async fn submit_prompt_falls_back_to_heuristic_pressure_without_provider_limit()
         .expect("context signal");
 
     assert!(context.payload_json.contains("\"max_context_units\":8000"));
-    assert!(context
-        .payload_json
-        .contains("\"pressure_source\":\"heuristic_estimate\""));
-    assert!(context
-        .payload_json
-        .contains("\"calibration_source\":\"none\""));
-    assert!(context
-        .payload_json
-        .contains("\"degraded_reason\":\"missing_provider_max_context_units\""));
-    assert!(context
-        .payload_json
-        .contains("pressure_source=heuristic_estimate"));
+    assert!(
+        context
+            .payload_json
+            .contains("\"pressure_source\":\"heuristic_estimate\"")
+    );
+    assert!(
+        context
+            .payload_json
+            .contains("\"calibration_source\":\"none\"")
+    );
+    assert!(
+        context
+            .payload_json
+            .contains("\"degraded_reason\":\"missing_provider_max_context_units\"")
+    );
+    assert!(
+        context
+            .payload_json
+            .contains("pressure_source=heuristic_estimate")
+    );
     Ok(())
 }
 
@@ -666,9 +694,48 @@ async fn workspace_override_is_clamped_to_provider_window() -> Result<()> {
         .expect("context signal");
 
     assert!(context.payload_json.contains("\"max_context_units\":4096"));
-    assert!(context
-        .payload_json
-        .contains("\"provider_window_clamped\":true"));
+    assert!(
+        context
+            .payload_json
+            .contains("\"provider_window_clamped\":true")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn provider_window_clamp_drives_section_pressure_trimming() -> Result<()> {
+    let db_url = temp_db_url("provider-pressure-clamp-drives-trimming");
+    let mut policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
+    policy.max_context_units = Some(32_000);
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .with_context_budget_policy(policy)
+        .build_memory_aware_with_max_context_units(Some(1))
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "provider clamp trim".to_owned(),
+            "provider clamp should trim this medium priority memory section ".repeat(80),
+        )
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "provider clamp trim")
+        .await?;
+
+    assert_eq!(snapshot.prompt_trace.max_context_units, 1);
+    assert!(snapshot.provider_window_clamped);
+    assert!(
+        snapshot
+            .prompt_sections
+            .iter()
+            .any(|section| section.state == "dropped")
+    );
+    assert!(!snapshot.prompt_trace.dropped_sections.is_empty());
     Ok(())
 }
 
@@ -890,9 +957,11 @@ async fn blocked_prompt_guard_does_not_call_model() -> Result<()> {
         .session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
-    assert!(!events
-        .iter()
-        .any(|event| event.event_kind == "ModelCallStarted"));
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event_kind == "ModelCallStarted")
+    );
     assert!(events.iter().any(|event| {
         event.payload_json.contains("\"BLOCK\"")
             && event.payload_json.contains("instruction_override")
@@ -901,8 +970,8 @@ async fn blocked_prompt_guard_does_not_call_model() -> Result<()> {
 }
 
 #[tokio::test]
-async fn session_facade_submit_prompt_with_skills_attaches_skill_context_before_model_call(
-) -> Result<()> {
+async fn session_facade_submit_prompt_with_skills_attaches_skill_context_before_model_call()
+-> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_memory_aware()
         .await?;
@@ -953,8 +1022,8 @@ fn channel_prompt_evidence_block_renders_source_without_changing_plain_prompts()
 }
 
 #[tokio::test]
-async fn draft_resume_prompt_does_not_execute_tools_even_if_action_summary_mentions_tool(
-) -> Result<()> {
+async fn draft_resume_prompt_does_not_execute_tools_even_if_action_summary_mentions_tool()
+-> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
@@ -993,11 +1062,13 @@ async fn draft_resume_prompt_does_not_execute_tools_even_if_action_summary_menti
         .await?;
 
     assert_eq!(draft.status, "DRAFT_CREATED");
-    assert!(service
-        .task()
-        .list_task_tool_calls(draft.draft_task_id)
-        .await?
-        .is_empty());
+    assert!(
+        service
+            .task()
+            .list_task_tool_calls(draft.draft_task_id)
+            .await?
+            .is_empty()
+    );
     Ok(())
 }
 

@@ -11,8 +11,8 @@ use crate::{
         replay::SessionPromptContext,
         skill_context::SkillIndexEntry,
         submit_prompt::{
-            apply_prompt_pressure_input, assemble_turn_messages_with_trace_and_sections,
             CompressionPromptContext, PromptAssemblyTrace, PromptPressureInput,
+            assemble_turn_messages_with_trace_and_sections,
         },
     },
 };
@@ -127,9 +127,9 @@ pub(crate) fn build_prompt_context_snapshot(
             prompt_context.source_last_sequence_no,
             prompt_context.compression_reason.as_deref(),
             &input.context_budget_policy,
+            input.pressure_input,
             recovery_note.clone(),
         )?;
-    apply_prompt_pressure_input(&mut prompt_trace, input.pressure_input);
     prompt_trace.profile_context_state = input.profile_context_state.to_ascii_uppercase();
     prompt_trace.tool_rule_projection_state = input.tool_rule_projection_state.clone();
     prompt_trace.tool_rule_projection_count = input.tool_rule_projection_count;

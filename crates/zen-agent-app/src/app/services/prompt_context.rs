@@ -24,7 +24,7 @@ use crate::memory::diagnostics::{
     select_memory_recall_results_for_prompt,
 };
 use crate::memory::workflow::importance::{
-    apply_importance_rerank, MAX_IMPORTANCE_RERANK_CANDIDATES,
+    MAX_IMPORTANCE_RERANK_CANDIDATES, apply_importance_rerank,
 };
 
 const MAX_TOOL_RULE_PROJECTION_CANDIDATES: usize = 16;
@@ -142,15 +142,18 @@ impl PromptContextSources for PromptContextService {
                 .memories
                 .retain(|memory| !projected_ids.contains(&memory.memory_id));
         }
-        let memory_evidence = self
+        let (memory_evidence, memory_evidence_degraded_reason) = match self
             .load_memory_evidence(
                 &input.workspace_id,
                 &session_id,
                 input.active_goal_id.as_deref(),
             )
             .await
-            .unwrap_or_default();
-        let profile_facts = self
+        {
+            Ok(chunks) => (chunks, None),
+            Err(_) => (Vec::new(), Some("store_error".to_owned())),
+        };
+        let (profile_facts, profile_context_degraded_reason) = match self
             .deps
             .profiles
             .list_active_profile_facts_for_context(
@@ -158,17 +161,22 @@ impl PromptContextSources for PromptContextService {
                 self.context_policy.profile_fact_limit,
             )
             .await
-            .unwrap_or_default();
-        let skill_blocks = self
-            .deps
-            .skill_registry
-            .list_active_skill_versions()
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .flat_map(|version| version.context_blocks)
-            .take(self.context_policy.skill_block_limit)
-            .collect();
+        {
+            Ok(facts) => (facts, None),
+            Err(_) => (Vec::new(), Some("store_error".to_owned())),
+        };
+        let (skill_blocks, skill_context_degraded_reason) =
+            match self.deps.skill_registry.list_active_skill_versions().await {
+                Ok(versions) => (
+                    versions
+                        .into_iter()
+                        .flat_map(|version| version.context_blocks)
+                        .take(self.context_policy.skill_block_limit)
+                        .collect(),
+                    None,
+                ),
+                Err(_) => (Vec::new(), Some("store_error".to_owned())),
+            };
 
         Ok(PromptContextSourceData {
             memories: memory_recall.memories,
@@ -179,8 +187,11 @@ impl PromptContextSources for PromptContextService {
             tool_rule_projection_truncated: tool_rule_projection.truncated,
             tool_rule_projection_note: tool_rule_projection.note,
             memory_evidence,
+            memory_evidence_degraded_reason,
             profile_facts,
+            profile_context_degraded_reason,
             skill_blocks,
+            skill_context_degraded_reason,
             memory_recall_state: memory_recall.memory_recall_state,
             memory_recall_error: memory_recall.memory_recall_error,
             memory_recall_note: memory_recall.memory_recall_note,
@@ -768,17 +779,21 @@ mod tests {
         assert_eq!(loaded.memory_recall_state, "ok");
         assert_eq!(loaded.memory_recall_error, None);
         assert_eq!(loaded.memory_recall_note, "used_selective");
-        assert!(loaded
-            .memory_recall_summary
-            .as_deref()
-            .is_some_and(|summary| summary.contains("results=1")));
+        assert!(
+            loaded
+                .memory_recall_summary
+                .as_deref()
+                .is_some_and(|summary| summary.contains("results=1"))
+        );
         assert_eq!(loaded.memory_recall_citations.len(), 1);
         assert_eq!(loaded.memory_recall_citations[0].score, 42);
-        assert!(loaded
-            .memory_recall_top_result_breakdown
-            .as_deref()
-            .is_some_and(|value| value.contains("title_partial=20")
-                && value.contains("path=keyword_fallback")));
+        assert!(
+            loaded
+                .memory_recall_top_result_breakdown
+                .as_deref()
+                .is_some_and(|value| value.contains("title_partial=20")
+                    && value.contains("path=keyword_fallback"))
+        );
         assert_eq!(
             loaded.memory_recall_citations[0].matched_terms,
             vec!["runbook".to_string()]
@@ -787,8 +802,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prompt_context_sources_degrade_memory_recall_without_failing_other_sources(
-    ) -> Result<()> {
+    async fn prompt_context_sources_degrade_memory_recall_without_failing_other_sources()
+    -> Result<()> {
         let session_id = SessionId(Uuid::new_v4());
         let expected_fact = profile_fact("workspace-1");
         let memories = Arc::new(FakeMemoryStore::with_recall_error(
@@ -859,8 +874,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prompt_context_sources_load_goal_session_workspace_memory_evidence_in_order(
-    ) -> Result<()> {
+    async fn prompt_context_sources_load_goal_session_workspace_memory_evidence_in_order()
+    -> Result<()> {
         let session_id = SessionId(Uuid::new_v4());
         let goal_chunk = memory_evidence_chunk_with_identity(
             "workspace-1",
