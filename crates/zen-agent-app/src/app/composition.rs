@@ -68,14 +68,14 @@ use crate::{
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
         workflow::{
             llm_compaction_integration::{
-                ApplyLlmCompactionInput, StubLlmCompactionSummarizer, apply_llm_compaction_summary,
+                apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
             },
             prompt_execution::PromptExecutionWorkflow,
             replay::SessionPromptContext,
             skill_attachment::{
-                SkillAttachmentPolicySource, SkillAttachmentResolution,
                 build_skill_runtime_environment_from_tools,
-                resolve_skill_attachments_with_environment,
+                resolve_skill_attachments_with_environment, SkillAttachmentPolicySource,
+                SkillAttachmentResolution,
             },
             submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
         },
@@ -1083,7 +1083,11 @@ impl RuntimeArchitecture {
                 &zen_agent_core::ContextCompressionPolicy::for_p4_m2(),
             )
             .await?;
-        let pressure_input = self.prompt_pressure_input(&session, &prompt_context.replay_events);
+        let pressure_input = self.prompt_pressure_input(
+            &session,
+            &prompt_context.replay_events,
+            prompt_context.through_sequence_no,
+        );
         self.build_prompt_context_snapshot_from_parts(
             &session,
             prompt_context,
@@ -4325,6 +4329,7 @@ impl RuntimeArchitecture {
         &self,
         session: &SessionRecord,
         events: &[RuntimeEventRecord],
+        projection_through_sequence_no: Option<i64>,
     ) -> PromptPressureInput {
         let metadata = self.handles.chat_model.capability_metadata();
         let latest_usage = latest_provider_usage_record(events);
@@ -4343,22 +4348,27 @@ impl RuntimeArchitecture {
             provider_max_context_units: metadata.max_context_units,
             latest_usage_provider: latest_usage
                 .as_ref()
-                .map(|(payload, _)| payload.provider.clone()),
+                .map(|record| record.payload.provider.clone()),
             latest_usage_model: latest_usage
                 .as_ref()
-                .map(|(payload, _)| payload.model.clone()),
+                .map(|record| record.payload.model.clone()),
             latest_usage_policy_digest: latest_usage
                 .as_ref()
-                .and_then(|(payload, _)| payload.policy_digest.clone()),
+                .and_then(|record| record.payload.policy_digest.clone()),
             latest_usage_section_schema_revision: latest_usage
                 .as_ref()
-                .and_then(|(payload, _)| payload.section_schema_revision),
+                .and_then(|record| record.payload.section_schema_revision),
             latest_usage_total_tokens: latest_usage
                 .as_ref()
-                .and_then(|(payload, _)| payload.input_tokens.or(payload.total_tokens)),
+                .and_then(|record| record.payload.input_tokens.or(record.payload.total_tokens)),
             latest_usage_recorded_at_unix_secs: latest_usage
                 .as_ref()
-                .map(|(_, recorded_at)| *recorded_at),
+                .map(|record| record.recorded_at_unix_secs),
+            latest_usage_recorded_sequence_no: latest_usage
+                .as_ref()
+                .and_then(|record| nonnegative_sequence_no(record.sequence_no)),
+            projection_through_sequence_no: projection_through_sequence_no
+                .and_then(nonnegative_sequence_no),
             workspace_override: self.options.context_budget_policy_override.clone(),
             unsafe_allow_exceed_provider_window: false,
         }
@@ -4455,9 +4465,16 @@ impl RuntimeArchitecture {
 include!("runtime_architecture_learning_delegates.rs");
 include!("runtime_architecture_session_delegates.rs");
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LatestProviderUsageRecord {
+    payload: ProviderUsageRecordedPayload,
+    recorded_at_unix_secs: u64,
+    sequence_no: i64,
+}
+
 fn latest_provider_usage_record(
     events: &[RuntimeEventRecord],
-) -> Option<(ProviderUsageRecordedPayload, u64)> {
+) -> Option<LatestProviderUsageRecord> {
     events.iter().rev().find_map(|event| {
         if event.event_kind != RuntimeEventKind::ProviderUsageRecorded {
             return None;
@@ -4466,9 +4483,17 @@ fn latest_provider_usage_record(
             .ok()
             .map(|payload| {
                 let recorded_at = event.recorded_at.unix_timestamp().max(0) as u64;
-                (payload, recorded_at)
+                LatestProviderUsageRecord {
+                    payload,
+                    recorded_at_unix_secs: recorded_at,
+                    sequence_no: event.sequence_no,
+                }
             })
     })
+}
+
+fn nonnegative_sequence_no(sequence_no: i64) -> Option<u64> {
+    u64::try_from(sequence_no).ok()
 }
 
 fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {

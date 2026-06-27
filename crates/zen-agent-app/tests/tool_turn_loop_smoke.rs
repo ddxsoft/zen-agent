@@ -29,6 +29,8 @@ fn tool_turn_recheck_uses_same_provider_usage_calibration_contract() {
             latest_usage_section_schema_revision: Some(1),
             latest_usage_total_tokens: Some(1_800),
             latest_usage_recorded_at_unix_secs: Some(now),
+            latest_usage_recorded_sequence_no: Some(42),
+            projection_through_sequence_no: Some(41),
             workspace_override: None,
             unsafe_allow_exceed_provider_window: false,
         },

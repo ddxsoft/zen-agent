@@ -15,11 +15,12 @@ use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     session::workflow::{
         context_pressure::{
-            PressureCalibrationInput, ResolvedPressureCalibration, resolve_pressure_calibration,
+            resolve_pressure_calibration, PressureCalibrationInput, ResolvedPressureCalibration,
         },
         prompt_sections::{
-            PromptSectionSnapshot, PromptSourceSectionBuildInput, build_prompt_projection_sections,
-            build_prompt_source_sections, compose_prompt_sections_with_policy,
+            build_prompt_projection_sections, build_prompt_source_sections,
+            compose_prompt_sections_with_policy, PromptSectionSnapshot,
+            PromptSourceSectionBuildInput,
         },
         skill_context::SkillIndexEntry,
     },
@@ -83,6 +84,8 @@ pub struct PromptPressureInput {
     pub latest_usage_section_schema_revision: Option<u32>,
     pub latest_usage_total_tokens: Option<u32>,
     pub latest_usage_recorded_at_unix_secs: Option<u64>,
+    pub latest_usage_recorded_sequence_no: Option<u64>,
+    pub projection_through_sequence_no: Option<u64>,
     pub workspace_override: Option<zen_agent_domain::ContextBudgetPolicyOverride>,
     pub unsafe_allow_exceed_provider_window: bool,
 }
@@ -302,6 +305,8 @@ fn resolve_prompt_pressure_calibration(
         latest_usage_section_schema_revision: pressure_input.latest_usage_section_schema_revision,
         latest_usage_total_tokens: pressure_input.latest_usage_total_tokens,
         latest_usage_recorded_at_unix_secs: pressure_input.latest_usage_recorded_at_unix_secs,
+        latest_usage_recorded_sequence_no: pressure_input.latest_usage_recorded_sequence_no,
+        projection_through_sequence_no: pressure_input.projection_through_sequence_no,
     })
 }
 

@@ -54,6 +54,8 @@ pub(crate) struct PressureCalibrationInput {
     pub latest_usage_section_schema_revision: Option<u32>,
     pub latest_usage_total_tokens: Option<u32>,
     pub latest_usage_recorded_at_unix_secs: Option<u64>,
+    pub latest_usage_recorded_sequence_no: Option<u64>,
+    pub projection_through_sequence_no: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,19 +143,18 @@ pub(crate) fn resolve_pressure_calibration(
     };
 
     let calibration_mode = input.provider_calibration_mode;
-    let pressure_source = if matches!(calibration_mode, ProviderCalibrationMode::Calibrated) {
-        if let Some((key, record)) = latest_usage_record(&input) {
-            let now_unix_secs = now_unix_secs();
-            if record.pressure_source_for(&key, now_unix_secs, CALIBRATION_TTL_SECS)
-                == ContextPressureSource::ProviderUsageCalibrated
-            {
-                ContextPressureSource::ProviderUsageCalibrated
-            } else {
-                fallback_pressure_source
-            }
-        } else {
-            fallback_pressure_source
-        }
+    let latest_usage_record = latest_usage_record(&input);
+    let now_unix_secs = now_unix_secs();
+    let usage_record_is_fresh = latest_usage_record
+        .as_ref()
+        .map(|(key, record)| {
+            usage_record_matches_current_projection(&input, key, record, now_unix_secs)
+        })
+        .unwrap_or(false);
+    let pressure_source = if matches!(calibration_mode, ProviderCalibrationMode::Calibrated)
+        && usage_record_is_fresh
+    {
+        ContextPressureSource::ProviderUsageCalibrated
     } else {
         fallback_pressure_source
     };
@@ -168,13 +169,16 @@ pub(crate) fn resolve_pressure_calibration(
             }
         }
         ProviderCalibrationMode::Calibrated => {
-            if let Some((key, record)) = latest_usage_record(&input) {
-                let now_unix_secs = now_unix_secs();
-                if record.pressure_source_for(&key, now_unix_secs, CALIBRATION_TTL_SECS)
-                    == ContextPressureSource::ProviderUsageCalibrated
-                {
+            if let Some((key, record)) = latest_usage_record.as_ref() {
+                if usage_record_matches_current_projection(&input, key, record, now_unix_secs) {
                     "provider_usage_calibrated".to_owned()
-                } else if record.is_stale(now_unix_secs, CALIBRATION_TTL_SECS) {
+                } else if record.is_stale(now_unix_secs, CALIBRATION_TTL_SECS)
+                    || input
+                        .projection_through_sequence_no
+                        .is_some_and(|projection_sequence_no| {
+                            record.is_stale_for_projection(projection_sequence_no)
+                        })
+                {
                     "stale_provider_usage".to_owned()
                 } else if input.latest_usage_total_tokens.is_some() {
                     "usage_key_mismatch".to_owned()
@@ -194,8 +198,32 @@ pub(crate) fn resolve_pressure_calibration(
         pressure_source_legacy_alias: pressure_source.legacy_alias().map(str::to_owned),
         calibration_source,
         calibration_note: None,
-        calibrated_used_units: input.latest_usage_total_tokens,
+        calibrated_used_units: if pressure_source == ContextPressureSource::ProviderUsageCalibrated
+        {
+            input.latest_usage_total_tokens
+        } else {
+            None
+        },
     }
+}
+
+fn usage_record_matches_current_projection(
+    input: &PressureCalibrationInput,
+    key: &ProviderUsageCalibrationKey,
+    record: &ProviderUsageCalibrationRecord,
+    now_unix_secs: u64,
+) -> bool {
+    if record.pressure_source_for(key, now_unix_secs, CALIBRATION_TTL_SECS)
+        != ContextPressureSource::ProviderUsageCalibrated
+    {
+        return false;
+    }
+
+    !input
+        .projection_through_sequence_no
+        .is_some_and(|projection_sequence_no| {
+            record.is_stale_for_projection(projection_sequence_no)
+        })
 }
 
 fn decision_from_pressure_state(
@@ -363,6 +391,9 @@ fn latest_usage_record(
     let record = ProviderUsageCalibrationRecord {
         key: usage_key,
         prompt_tokens: input.latest_usage_total_tokens?,
+        estimated_context_units: input.latest_usage_total_tokens?,
+        calibration_ratio_millis: 1_000,
+        recorded_sequence_no: input.latest_usage_recorded_sequence_no.unwrap_or_default(),
         created_at_unix_secs: input
             .latest_usage_recorded_at_unix_secs
             .unwrap_or_else(now_unix_secs),

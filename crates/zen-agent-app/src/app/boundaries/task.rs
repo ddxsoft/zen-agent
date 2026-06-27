@@ -439,7 +439,7 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         session: &SessionRecord,
         replay_events: &[RuntimeEventRecord],
     ) -> PromptPressureInput {
-        RuntimeArchitecture::prompt_pressure_input(self, session, replay_events)
+        RuntimeArchitecture::prompt_pressure_input(self, session, replay_events, None)
     }
 
     async fn emit_approved_tool_context_signal(

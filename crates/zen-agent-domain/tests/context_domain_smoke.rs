@@ -95,9 +95,15 @@ fn provider_usage_calibration_record_matches_key_and_freshness() {
     let record = ProviderUsageCalibrationRecord {
         key: key.clone(),
         prompt_tokens: 512,
+        estimated_context_units: 480,
+        calibration_ratio_millis: 1_067,
+        recorded_sequence_no: 42,
         created_at_unix_secs: 1_000,
     };
 
+    assert_eq!(record.calibration_ratio_bucket(), "near_1x");
+    assert!(!record.is_stale_for_projection(41));
+    assert!(record.is_stale_for_projection(42));
     assert_eq!(
         record.pressure_source_for(&key, 1_030, 60),
         ContextPressureSource::ProviderUsageCalibrated

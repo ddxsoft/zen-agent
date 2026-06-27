@@ -194,6 +194,9 @@ pub struct ProviderUsageCalibrationKey {
 pub struct ProviderUsageCalibrationRecord {
     pub key: ProviderUsageCalibrationKey,
     pub prompt_tokens: u32,
+    pub estimated_context_units: u32,
+    pub calibration_ratio_millis: u32,
+    pub recorded_sequence_no: u64,
     pub created_at_unix_secs: u64,
 }
 
@@ -204,6 +207,19 @@ impl ProviderUsageCalibrationRecord {
 
     pub fn matches_key(&self, key: &ProviderUsageCalibrationKey) -> bool {
         &self.key == key
+    }
+
+    pub fn is_stale_for_projection(&self, projection_sequence_no: u64) -> bool {
+        self.recorded_sequence_no <= projection_sequence_no
+    }
+
+    pub fn calibration_ratio_bucket(&self) -> &'static str {
+        match self.calibration_ratio_millis {
+            0..=799 => "under_0_8x",
+            800..=1_249 => "near_1x",
+            1_250..=1_999 => "over_1_25x",
+            _ => "over_2x",
+        }
     }
 
     pub fn pressure_source_for(
