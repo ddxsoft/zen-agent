@@ -115,8 +115,40 @@ pub struct ContextSectionPlan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ContextPressureSource {
     ProviderMetadataEstimate,
+    ProviderUsageCalibrated,
     HeuristicEstimate,
     MissingProviderMaxContextUnits,
+}
+
+impl ContextPressureSource {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::ProviderMetadataEstimate => "provider_metadata_estimate",
+            Self::ProviderUsageCalibrated => "provider_usage_calibrated",
+            Self::HeuristicEstimate => "heuristic_estimate",
+            Self::MissingProviderMaxContextUnits => "missing_provider_max_context_units",
+        }
+    }
+
+    pub fn legacy_alias(self) -> Option<&'static str> {
+        match self {
+            Self::ProviderMetadataEstimate => Some("estimate_provider_metadata"),
+            Self::HeuristicEstimate => Some("heuristic"),
+            Self::ProviderUsageCalibrated | Self::MissingProviderMaxContextUnits => None,
+        }
+    }
+
+    pub fn from_diagnostic_name(value: &str) -> Option<Self> {
+        match value {
+            "provider_metadata_estimate" | "estimate_provider_metadata" => {
+                Some(Self::ProviderMetadataEstimate)
+            }
+            "provider_usage_calibrated" => Some(Self::ProviderUsageCalibrated),
+            "heuristic_estimate" | "heuristic" => Some(Self::HeuristicEstimate),
+            "missing_provider_max_context_units" => Some(Self::MissingProviderMaxContextUnits),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

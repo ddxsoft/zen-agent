@@ -1,6 +1,6 @@
 use zen_agent_domain::{
     ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextPolicyResolutionInput,
-    ContextPolicySource,
+    ContextPolicySource, ContextPressureSource,
 };
 
 #[test]
@@ -50,4 +50,33 @@ fn workspace_override_can_lower_provider_window() {
 
     assert_eq!(resolved.policy.max_context_units, Some(4_000));
     assert_eq!(resolved.provider_window_clamped, false);
+}
+
+#[test]
+fn pressure_source_contract_exposes_canonical_names_and_legacy_aliases() {
+    assert_eq!(
+        ContextPressureSource::HeuristicEstimate.canonical_name(),
+        "heuristic_estimate"
+    );
+    assert_eq!(
+        ContextPressureSource::ProviderMetadataEstimate.canonical_name(),
+        "provider_metadata_estimate"
+    );
+    assert_eq!(
+        ContextPressureSource::ProviderUsageCalibrated.canonical_name(),
+        "provider_usage_calibrated"
+    );
+
+    assert_eq!(
+        ContextPressureSource::from_diagnostic_name("heuristic"),
+        Some(ContextPressureSource::HeuristicEstimate)
+    );
+    assert_eq!(
+        ContextPressureSource::from_diagnostic_name("estimate_provider_metadata"),
+        Some(ContextPressureSource::ProviderMetadataEstimate)
+    );
+    assert_eq!(
+        ContextPressureSource::from_diagnostic_name("provider_usage_calibrated"),
+        Some(ContextPressureSource::ProviderUsageCalibrated)
+    );
 }
