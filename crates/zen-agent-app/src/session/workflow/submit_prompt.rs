@@ -26,9 +26,6 @@ use crate::{
 };
 
 const M3_DEFAULT_MAX_CONTEXT_UNITS: u32 = 8_000;
-const M3_WARN_CONTEXT_PERCENT: u32 = 70;
-const M3_CRITICAL_CONTEXT_PERCENT: u32 = 90;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptAssemblyTrace {
     pub used_context_units: u32,
@@ -222,8 +219,11 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     )?;
     messages.push(ModelMessage::user(new_prompt));
     trace.used_context_units = estimate_context_units(&messages);
-    trace.pressure_state =
-        classify_pressure_state(trace.used_context_units, trace.max_context_units);
+    trace.pressure_state = classify_pressure_state_with_policy(
+        trace.used_context_units,
+        trace.max_context_units,
+        context_budget_policy,
+    );
     trace.pressure_controller_decision = strongest_pressure_controller_decision(
         &trace.pressure_controller_decision,
         &trace.pressure_state,
@@ -251,12 +251,13 @@ fn apply_resolved_pressure_projection(
     resolved: &ResolvedContextBudgetPolicy,
 ) {
     let calibration = resolve_prompt_pressure_calibration(pressure_input);
-    apply_pressure_projection(trace, resolved, calibration);
+    apply_pressure_projection(trace, resolved, &resolved.policy, calibration);
 }
 
 fn apply_pressure_projection(
     trace: &mut PromptAssemblyTrace,
     resolved: &ResolvedContextBudgetPolicy,
+    pressure_policy: &ContextBudgetPolicy,
     calibration: ResolvedPressureCalibration,
 ) {
     if let Some(calibrated_used_units) = calibration.calibrated_used_units {
@@ -270,8 +271,11 @@ fn apply_pressure_projection(
     trace.context_policy_source = context_policy_source_as_str(resolved.policy_source).to_owned();
     trace.provider_window_clamped = resolved.provider_window_clamped;
     trace.unsafe_provider_window_override = resolved.unsafe_provider_window_override;
-    trace.pressure_state =
-        classify_pressure_state(trace.used_context_units, trace.max_context_units);
+    trace.pressure_state = classify_pressure_state_with_policy(
+        trace.used_context_units,
+        trace.max_context_units,
+        pressure_policy,
+    );
     trace.pressure_controller_decision = strongest_pressure_controller_decision(
         &trace.pressure_controller_decision,
         &trace.pressure_state,
@@ -319,7 +323,11 @@ pub fn build_prompt_pressure_trace_for_messages(
     let mut trace = PromptAssemblyTrace {
         used_context_units,
         max_context_units: M3_DEFAULT_MAX_CONTEXT_UNITS,
-        pressure_state: classify_pressure_state(used_context_units, M3_DEFAULT_MAX_CONTEXT_UNITS),
+        pressure_state: classify_pressure_state_with_policy(
+            used_context_units,
+            M3_DEFAULT_MAX_CONTEXT_UNITS,
+            &ContextBudgetPolicy::legacy_default(),
+        ),
         pressure_source: "heuristic_estimate".to_owned(),
         pressure_source_legacy_alias: Some("heuristic".to_owned()),
         calibration_source: "none".to_owned(),
@@ -591,8 +599,11 @@ fn assemble_replay_messages_with_trace_and_sections(
     let pressure_used_context_units = calibration
         .calibrated_used_units
         .unwrap_or(estimated_section_units);
-    let pressure_state =
-        classify_pressure_state(pressure_used_context_units, effective_max_context_units);
+    let pressure_state = classify_pressure_state_with_policy(
+        pressure_used_context_units,
+        effective_max_context_units,
+        &effective_policy,
+    );
     let composed = compose_prompt_sections_with_policy(
         sections,
         &effective_policy,
@@ -685,8 +696,9 @@ fn assemble_replay_messages_with_trace_and_sections(
         projection_through_sequence_no,
         recovery_note,
         &composed,
+        &effective_policy,
     );
-    apply_pressure_projection(&mut trace, &resolved_policy, calibration);
+    apply_pressure_projection(&mut trace, &resolved_policy, &effective_policy, calibration);
     Ok((messages, trace, composed.snapshots))
 }
 
@@ -749,13 +761,15 @@ fn prompt_trace_from_assembly_plan(
     projection_through_sequence_no: Option<i64>,
     recovery_note: String,
     composed: &crate::session::workflow::prompt_sections::ComposedPromptSections,
+    pressure_policy: &ContextBudgetPolicy,
 ) -> PromptAssemblyTrace {
     PromptAssemblyTrace {
         used_context_units: assembly_plan.estimated_used_units,
         max_context_units: assembly_plan.effective_max_context_units,
-        pressure_state: classify_pressure_state(
+        pressure_state: classify_pressure_state_with_policy(
             assembly_plan.estimated_used_units,
             assembly_plan.effective_max_context_units,
+            pressure_policy,
         ),
         pressure_source: assembly_plan.pressure_source.canonical_name().to_owned(),
         pressure_source_legacy_alias: assembly_plan
@@ -783,9 +797,10 @@ fn prompt_trace_from_assembly_plan(
         tool_rule_projection_note: String::new(),
         pressure_controller_decision: strongest_pressure_controller_decision(
             &composed.pressure_controller_decision,
-            &classify_pressure_state(
+            &classify_pressure_state_with_policy(
                 assembly_plan.estimated_used_units,
                 assembly_plan.effective_max_context_units,
+                pressure_policy,
             ),
             assembly_plan.estimated_used_units,
             assembly_plan.effective_max_context_units,
@@ -863,15 +878,19 @@ fn estimate_context_units(messages: &[ModelMessage]) -> u32 {
         .sum()
 }
 
-fn classify_pressure_state(used_context_units: u32, max_context_units: u32) -> String {
+fn classify_pressure_state_with_policy(
+    used_context_units: u32,
+    max_context_units: u32,
+    policy: &ContextBudgetPolicy,
+) -> String {
     let percent = if max_context_units == 0 {
         0
     } else {
         used_context_units.saturating_mul(100) / max_context_units
     };
-    if percent >= M3_CRITICAL_CONTEXT_PERCENT {
+    if percent >= u32::from(policy.critical_context_percent) {
         "CRITICAL".to_owned()
-    } else if percent >= M3_WARN_CONTEXT_PERCENT {
+    } else if percent >= u32::from(policy.warn_context_percent) {
         "WARN".to_owned()
     } else {
         "OK".to_owned()

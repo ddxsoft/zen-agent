@@ -27,10 +27,10 @@ use zen_agent_ports::{
 };
 
 use crate::{
+    McpOperatorConfigCatalogInput,
     app::composition::{RuntimeArchitecture, RuntimeDependencyHandles, RuntimeOptions},
     app::runtime::ZenAgentApp,
     session::workflow::skill_attachment::SkillAttachmentPolicySource,
-    McpOperatorConfigCatalogInput,
 };
 
 /// Production runtime construction config. M1 keeps store-level inputs on the builder path
@@ -239,6 +239,8 @@ impl RuntimeBuilder {
     pub fn with_context_budget_policy(mut self, policy: ContextBudgetPolicy) -> Self {
         self.config.context_budget_policy_override = Some(ContextBudgetPolicyOverride {
             max_context_units: policy.max_context_units,
+            warn_context_percent: Some(policy.warn_context_percent),
+            critical_context_percent: Some(policy.critical_context_percent),
             memory_recall_limit: Some(policy.memory_recall_limit),
             memory_recall_char_budget: Some(policy.memory_recall_char_budget),
             memory_recall_min_score: Some(policy.memory_recall_min_score),

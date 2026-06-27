@@ -676,6 +676,39 @@ async fn context_snapshot_exposes_section_budget_usage_without_raw_memory() -> R
 }
 
 #[tokio::test]
+async fn context_snapshot_projects_effective_policy_section_budgets() -> Result<()> {
+    let mut policy = ContextBudgetPolicy::legacy_default();
+    policy.memory_recall_char_budget = 128;
+    policy.tool_rule_prompt_char_cap = 96;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "effective budget".to_owned(),
+            "effective policy budget projection marker".to_owned(),
+        )
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "effective budget projection")
+        .await?;
+
+    let memory = snapshot
+        .prompt_sections
+        .iter()
+        .find(|section| section.kind == "memory")
+        .expect("memory section");
+    assert_eq!(memory.budget_source, "flat_policy");
+    assert_eq!(memory.budget_rendered_bytes, Some(128));
+    Ok(())
+}
+
+#[tokio::test]
 async fn profile_context_source_failure_is_reported_as_degraded() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_profile_recall_failing()

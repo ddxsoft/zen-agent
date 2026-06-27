@@ -30,6 +30,8 @@ pub struct ContextBudgetPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ContextBudgetPolicyOverride {
     pub max_context_units: Option<u32>,
+    pub warn_context_percent: Option<u8>,
+    pub critical_context_percent: Option<u8>,
     pub memory_recall_limit: Option<usize>,
     pub memory_recall_char_budget: Option<usize>,
     pub memory_recall_min_score: Option<i64>,
@@ -267,6 +269,12 @@ impl ContextBudgetPolicy {
             }
             if let Some(value) = override_policy.memory_recall_limit {
                 policy.memory_recall_limit = value;
+            }
+            if let Some(value) = override_policy.warn_context_percent {
+                policy.warn_context_percent = value;
+            }
+            if let Some(value) = override_policy.critical_context_percent {
+                policy.critical_context_percent = value;
             }
             if let Some(value) = override_policy.memory_recall_char_budget {
                 policy.memory_recall_char_budget = value;

@@ -135,6 +135,7 @@ pub(crate) fn compose_prompt_sections_with_metadata(
     sections: Vec<PromptSection>,
 ) -> ComposedPromptSections {
     let sections = normalize_prompt_sections(sections);
+    let policy = ContextBudgetPolicy::legacy_default();
     let snapshots = sections
         .iter()
         .map(|section| PromptSectionSnapshot {
@@ -144,7 +145,7 @@ pub(crate) fn compose_prompt_sections_with_metadata(
             priority: context_section_priority_as_str(section.kind.m1_priority()).to_owned(),
             budget_source: context_section_budget_source_as_str(section.kind.m1_budget_source())
                 .to_owned(),
-            budget_rendered_bytes: section.kind.m1_budget_rendered_bytes(),
+            budget_rendered_bytes: section.kind.m1_budget_rendered_bytes(&policy),
             state: context_section_plan_state_as_str(ContextSectionPlanState::Selected).to_owned(),
             reason_code: None,
         })
@@ -247,14 +248,21 @@ impl PromptSectionKind {
         }
     }
 
-    pub(crate) fn m1_budget_rendered_bytes(self) -> Option<usize> {
+    pub(crate) fn m1_budget_rendered_bytes(self, policy: &ContextBudgetPolicy) -> Option<usize> {
         match self {
-            Self::ToolRules => Some(768),
-            Self::Memory => Some(4_096),
+            Self::ToolRules => Some(policy.tool_rule_prompt_char_cap),
+            Self::Memory => Some(policy.memory_recall_char_budget),
             Self::MemoryEvidence => Some(2_048),
             Self::Profile => Some(1_024),
             _ => None,
         }
+    }
+
+    pub(crate) fn m1_has_flat_policy_budget(self) -> bool {
+        matches!(
+            self,
+            Self::ToolRules | Self::Memory | Self::MemoryEvidence | Self::Profile
+        )
     }
 }
 

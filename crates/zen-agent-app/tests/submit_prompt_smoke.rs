@@ -664,6 +664,30 @@ fn default_policy_matches_legacy_hardcoded_budgets() -> Result<()> {
 }
 
 #[tokio::test]
+async fn context_policy_warn_and_critical_thresholds_drive_pressure_state() -> Result<()> {
+    let mut policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
+    policy.max_context_units = Some(1_000);
+    policy.warn_context_percent = 1;
+    policy.critical_context_percent = 2;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "threshold policy")
+        .await?;
+
+    assert_eq!(snapshot.prompt_trace.pressure_state, "CRITICAL");
+    assert_eq!(
+        snapshot.prompt_trace.pressure_controller_decision,
+        "critical"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn workspace_override_is_clamped_to_provider_window() -> Result<()> {
     let db_url = temp_db_url("provider-pressure-policy-clamp");
     let mut policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();

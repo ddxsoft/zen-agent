@@ -86,6 +86,7 @@ impl ContextPressureController {
                 snapshot_from_section(
                     section,
                     section_budget_map.get(section.kind.as_str()).copied(),
+                    &input.context_budget_policy,
                 )
             })
             .collect::<Vec<_>>();
@@ -95,6 +96,7 @@ impl ContextPressureController {
             &mut sections,
             &mut snapshots,
             &section_budget_map,
+            &input.context_budget_policy,
             &mut dropped_sections,
         );
         let mut total_used_units = estimated_used_units_from_sections(&sections);
@@ -223,6 +225,7 @@ fn apply_section_budgets(
     sections: &mut [PromptSection],
     snapshots: &mut [PromptSectionSnapshot],
     section_budgets: &BTreeMap<&str, &ContextSectionBudget>,
+    policy: &ContextBudgetPolicy,
     dropped_sections: &mut Vec<ContextDropReason>,
 ) {
     for (index, section) in sections.iter_mut().enumerate() {
@@ -230,7 +233,7 @@ fn apply_section_budgets(
         let section_budget = section_budgets.get(section.kind.as_str()).copied();
         let max_rendered_bytes = section_budget
             .and_then(|budget| budget.max_rendered_bytes)
-            .or_else(|| section.kind.m1_budget_rendered_bytes());
+            .or_else(|| section.kind.m1_budget_rendered_bytes(policy));
         snapshot.budget_rendered_bytes = max_rendered_bytes;
         snapshot.budget_source = budget_source_for_section(section.kind, section_budget).to_owned();
 
@@ -411,6 +414,7 @@ fn estimated_section_units(section: &PromptSection) -> u32 {
 fn snapshot_from_section(
     section: &PromptSection,
     section_budget: Option<&ContextSectionBudget>,
+    policy: &ContextBudgetPolicy,
 ) -> PromptSectionSnapshot {
     PromptSectionSnapshot {
         kind: section.kind.as_str().to_owned(),
@@ -420,7 +424,7 @@ fn snapshot_from_section(
         budget_source: budget_source_for_section(section.kind, section_budget).to_owned(),
         budget_rendered_bytes: section_budget
             .and_then(|budget| budget.max_rendered_bytes)
-            .or_else(|| section.kind.m1_budget_rendered_bytes()),
+            .or_else(|| section.kind.m1_budget_rendered_bytes(policy)),
         state: context_section_plan_state_as_str(ContextSectionPlanState::Selected).to_owned(),
         reason_code: None,
     }
@@ -432,7 +436,7 @@ fn budget_source_for_section(
 ) -> &'static str {
     if section_budget.is_some() {
         "section_budget"
-    } else if kind.m1_budget_rendered_bytes().is_some() {
+    } else if kind.m1_has_flat_policy_budget() {
         "flat_policy"
     } else if matches!(kind.m1_priority(), ContextSectionPriority::Critical) {
         "critical_uncapped"
