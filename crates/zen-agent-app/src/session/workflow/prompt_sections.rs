@@ -1,4 +1,7 @@
-use zen_agent_domain::{MemoryEvidenceChunk, MemoryRecord, ProfileFact, SkillContextBlock};
+use zen_agent_domain::{
+    ContextSectionBudgetSource, ContextSectionPlanState, ContextSectionPriority,
+    MemoryEvidenceChunk, MemoryRecord, ProfileFact, SkillContextBlock,
+};
 
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
@@ -45,6 +48,11 @@ pub struct PromptSectionSnapshot {
     pub kind: String,
     pub evidence_class: String,
     pub rendered_bytes: usize,
+    pub priority: String,
+    pub budget_source: String,
+    pub budget_rendered_bytes: Option<usize>,
+    pub state: String,
+    pub reason_code: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +128,12 @@ pub(crate) fn compose_prompt_sections_with_metadata(
             kind: section.kind.as_str().to_owned(),
             evidence_class: section.evidence_class.as_str().to_owned(),
             rendered_bytes: section.content.len(),
+            priority: context_section_priority_as_str(section.kind.m1_priority()).to_owned(),
+            budget_source: context_section_budget_source_as_str(section.kind.m1_budget_source())
+                .to_owned(),
+            budget_rendered_bytes: section.kind.m1_budget_rendered_bytes(),
+            state: context_section_plan_state_as_str(ContextSectionPlanState::Selected).to_owned(),
+            reason_code: None,
         })
         .collect();
     let system_message = sections
@@ -148,6 +162,71 @@ impl PromptSectionKind {
             Self::SelfImprovementPolicy => "self_improvement_policy",
             Self::Recovery => "recovery",
         }
+    }
+
+    fn m1_priority(self) -> ContextSectionPriority {
+        match self {
+            Self::Workspace | Self::SelfImprovementPolicy => ContextSectionPriority::Critical,
+            Self::Compression | Self::Checkpoint | Self::Recovery | Self::ToolRules => {
+                ContextSectionPriority::High
+            }
+            Self::Memory | Self::Profile | Self::Skill | Self::SkillIndex => {
+                ContextSectionPriority::Medium
+            }
+            Self::MemoryEvidence | Self::ChannelEvidence => ContextSectionPriority::Low,
+        }
+    }
+
+    fn m1_budget_source(self) -> ContextSectionBudgetSource {
+        match self {
+            Self::Workspace | Self::SelfImprovementPolicy => {
+                ContextSectionBudgetSource::CriticalUncapped
+            }
+            Self::ToolRules | Self::Memory | Self::Profile | Self::Skill | Self::MemoryEvidence => {
+                ContextSectionBudgetSource::FlatPolicy
+            }
+            Self::Compression
+            | Self::Checkpoint
+            | Self::Recovery
+            | Self::SkillIndex
+            | Self::ChannelEvidence => ContextSectionBudgetSource::ReleaseDefault,
+        }
+    }
+
+    fn m1_budget_rendered_bytes(self) -> Option<usize> {
+        match self {
+            Self::ToolRules => Some(768),
+            Self::Memory => Some(4_096),
+            Self::MemoryEvidence => Some(8),
+            Self::Profile => Some(16),
+            _ => None,
+        }
+    }
+}
+
+fn context_section_priority_as_str(priority: ContextSectionPriority) -> &'static str {
+    match priority {
+        ContextSectionPriority::Critical => "critical",
+        ContextSectionPriority::High => "high",
+        ContextSectionPriority::Medium => "medium",
+        ContextSectionPriority::Low => "low",
+    }
+}
+
+fn context_section_budget_source_as_str(source: ContextSectionBudgetSource) -> &'static str {
+    match source {
+        ContextSectionBudgetSource::CriticalUncapped => "critical_uncapped",
+        ContextSectionBudgetSource::FlatPolicy => "flat_policy",
+        ContextSectionBudgetSource::SectionBudget => "section_budget",
+        ContextSectionBudgetSource::ReleaseDefault => "release_default",
+    }
+}
+
+fn context_section_plan_state_as_str(state: ContextSectionPlanState) -> &'static str {
+    match state {
+        ContextSectionPlanState::Selected => "selected",
+        ContextSectionPlanState::Truncated => "truncated",
+        ContextSectionPlanState::Dropped => "dropped",
     }
 }
 

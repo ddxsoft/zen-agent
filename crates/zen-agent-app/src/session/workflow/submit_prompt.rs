@@ -1,7 +1,9 @@
 use anyhow::Result;
 use zen_agent_domain::MemoryRecallCitationPayload;
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, MemoryEvidenceChunk, MemoryRecord, ModelMessage, ProfileFact,
+    AssistantTurnCompletedPayload, ContextAssemblyPlan, ContextDropReason, ContextPolicySource,
+    ContextPressureSource, ContextSectionBudgetSource, ContextSectionPlan, ContextSectionPlanState,
+    ContextSectionPriority, MemoryEvidenceChunk, MemoryRecord, ModelMessage, ProfileFact,
     RuntimeEventKind, RuntimeEventRecord, SkillContextBlock, ToolCallCompletedPayload,
     UserPromptSubmittedPayload,
 };
@@ -492,6 +494,12 @@ fn assemble_replay_messages_with_trace_and_sections(
     }
 
     let used_context_units = estimate_context_units(&messages);
+    let _assembly_plan = build_context_assembly_plan_from_sections(
+        used_context_units,
+        M3_DEFAULT_MAX_CONTEXT_UNITS,
+        None,
+        composed.snapshots.clone(),
+    );
     Ok((
         messages,
         PromptAssemblyTrace {
@@ -531,6 +539,77 @@ fn assemble_replay_messages_with_trace_and_sections(
         },
         composed.snapshots,
     ))
+}
+
+fn build_context_assembly_plan_from_sections(
+    estimated_used_units: u32,
+    effective_max_context_units: u32,
+    provider_max_context_units: Option<u32>,
+    snapshots: Vec<PromptSectionSnapshot>,
+) -> ContextAssemblyPlan {
+    ContextAssemblyPlan {
+        provider_max_context_units,
+        effective_max_context_units,
+        pressure_source: if provider_max_context_units.is_some() {
+            ContextPressureSource::ProviderMetadataEstimate
+        } else {
+            ContextPressureSource::HeuristicEstimate
+        },
+        estimated_used_units,
+        sections: snapshots
+            .into_iter()
+            .map(context_section_plan_from_snapshot)
+            .collect(),
+        dropped_sections: Vec::<ContextDropReason>::new(),
+        degraded_reason: provider_max_context_units
+            .is_none()
+            .then(|| "missing_provider_max_context_units".to_owned()),
+        policy_source: ContextPolicySource::ReleaseDefault,
+        provider_window_clamped: false,
+        unsafe_provider_window_override: false,
+    }
+}
+
+fn context_section_plan_from_snapshot(snapshot: PromptSectionSnapshot) -> ContextSectionPlan {
+    ContextSectionPlan {
+        kind: snapshot.kind,
+        evidence_class: snapshot.evidence_class,
+        priority: context_section_priority_from_str(&snapshot.priority),
+        budget_source: context_section_budget_source_from_str(&snapshot.budget_source),
+        budget_rendered_bytes: snapshot.budget_rendered_bytes,
+        rendered_bytes: snapshot.rendered_bytes,
+        state: context_section_plan_state_from_str(&snapshot.state),
+        reason_code: snapshot.reason_code,
+    }
+}
+
+fn context_section_priority_from_str(value: &str) -> ContextSectionPriority {
+    match value {
+        "critical" => ContextSectionPriority::Critical,
+        "high" => ContextSectionPriority::High,
+        "medium" => ContextSectionPriority::Medium,
+        "low" => ContextSectionPriority::Low,
+        _ => ContextSectionPriority::Low,
+    }
+}
+
+fn context_section_budget_source_from_str(value: &str) -> ContextSectionBudgetSource {
+    match value {
+        "critical_uncapped" => ContextSectionBudgetSource::CriticalUncapped,
+        "flat_policy" => ContextSectionBudgetSource::FlatPolicy,
+        "section_budget" => ContextSectionBudgetSource::SectionBudget,
+        "release_default" => ContextSectionBudgetSource::ReleaseDefault,
+        _ => ContextSectionBudgetSource::ReleaseDefault,
+    }
+}
+
+fn context_section_plan_state_from_str(value: &str) -> ContextSectionPlanState {
+    match value {
+        "selected" => ContextSectionPlanState::Selected,
+        "truncated" => ContextSectionPlanState::Truncated,
+        "dropped" => ContextSectionPlanState::Dropped,
+        _ => ContextSectionPlanState::Selected,
+    }
 }
 
 fn estimate_context_units(messages: &[ModelMessage]) -> u32 {

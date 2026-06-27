@@ -70,11 +70,12 @@ pub use coder_tools::{
 };
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context::{
-    ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextPolicyResolutionInput,
-    ContextPolicySource, ContextSectionBudget, ContextSectionPriority, ProviderCalibrationMode,
-    ResolvedContextBudgetPolicy, LEGACY_CRITICAL_CONTEXT_PERCENT,
-    LEGACY_DEFAULT_MAX_CONTEXT_UNITS, LEGACY_MEMORY_EVIDENCE_LIMIT,
-    LEGACY_MEMORY_RECALL_CHAR_BUDGET, LEGACY_MEMORY_RECALL_LIMIT,
+    ContextAssemblyPlan, ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextDropReason,
+    ContextPolicyResolutionInput, ContextPolicySource, ContextPressureSource, ContextSectionBudget,
+    ContextSectionBudgetSource, ContextSectionPlan, ContextSectionPlanState,
+    ContextSectionPriority, ProviderCalibrationMode, ResolvedContextBudgetPolicy,
+    LEGACY_CRITICAL_CONTEXT_PERCENT, LEGACY_DEFAULT_MAX_CONTEXT_UNITS,
+    LEGACY_MEMORY_EVIDENCE_LIMIT, LEGACY_MEMORY_RECALL_CHAR_BUDGET, LEGACY_MEMORY_RECALL_LIMIT,
     LEGACY_MEMORY_RECALL_MIN_SCORE, LEGACY_PROFILE_FACT_LIMIT, LEGACY_SKILL_BLOCK_LIMIT,
     LEGACY_TOOL_RULE_PROMPT_CHAR_CAP, LEGACY_WARN_CONTEXT_PERCENT,
 };
@@ -150,21 +151,20 @@ pub use managed_runtime::{
 };
 pub use mcp::{
     McpAuthorizationExpiry, McpAuthorizationLifecycleSnapshot, McpAuthorizationState,
-    McpCatalogSanitizedResourceDescriptor,
-    McpCatalogSanitizedToolDescriptor, McpCatalogSnapshot, McpCatalogSnapshotQuery,
-    McpConnectionState, McpOAuthAuthorizationRecord, McpOAuthDeviceAuthorizationJob,
-    McpOAuthDeviceAuthorizationJobId, McpOAuthDeviceAuthorizationJobState, McpOAuthGrantPolicy,
-    McpOAuthGrantType, McpOAuthMetadata, McpOAuthMetadataInput,
-    McpOAuthPkceAuthorizationJob, McpOAuthPkceAuthorizationJobId,
+    McpCatalogSanitizedResourceDescriptor, McpCatalogSanitizedToolDescriptor, McpCatalogSnapshot,
+    McpCatalogSnapshotQuery, McpConnectionState, McpOAuthAuthorizationRecord,
+    McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId,
+    McpOAuthDeviceAuthorizationJobState, McpOAuthGrantPolicy, McpOAuthGrantType, McpOAuthMetadata,
+    McpOAuthMetadataInput, McpOAuthPkceAuthorizationJob, McpOAuthPkceAuthorizationJobId,
     McpOAuthPkceAuthorizationJobInput, McpOAuthPkceAuthorizationJobState, McpOAuthRegistration,
     McpOAuthRegistrationInput, McpOAuthTokenBinding, McpOAuthTokenBindingInput,
     McpOAuthTokenMaterial, McpOperatorAction, McpOperatorOAuthRegistrationSummary,
     McpOperatorReasonCode, McpOperatorServerRuntimeState, McpPkceAuthorizationReasonCode,
-    McpReadOnlyMode, McpReadinessReasonCode, McpServerCheckEvidence, McpServerEnabledOverride,
-    McpRegistryCandidate, McpRegistryCandidateId, McpRegistryCandidateInput,
-    McpRegistryCandidateState, McpRegistryDraft, McpRegistryDraftInput, McpRegistryReasonCode,
-    McpServerId, McpServerOperatorSnapshot, McpServerReadinessState, McpSseReasonCode,
-    McpSseSessionState, McpTransport,
+    McpReadOnlyMode, McpReadinessReasonCode, McpRegistryCandidate, McpRegistryCandidateId,
+    McpRegistryCandidateInput, McpRegistryCandidateState, McpRegistryDraft, McpRegistryDraftInput,
+    McpRegistryReasonCode, McpServerCheckEvidence, McpServerEnabledOverride, McpServerId,
+    McpServerOperatorSnapshot, McpServerReadinessState, McpSseReasonCode, McpSseSessionState,
+    McpTransport,
 };
 pub use memory::{
     derive_memory_deposition_duplicate_key, evaluate_memory_archivist_threshold,
@@ -253,9 +253,9 @@ pub use tool_call::{
     ToolOutputCompactionRule, ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
 };
 pub use tool_registry::{
-    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, ToolAvailability,
-    McpToolGrant, McpToolRiskClass, ToolBackend, ToolCategory, ToolExecutionMode, ToolInputField, ToolInputSchema,
-    ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
+    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, McpToolGrant,
+    McpToolRiskClass, ToolAvailability, ToolBackend, ToolCategory, ToolExecutionMode,
+    ToolInputField, ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
 };
 pub use transcript::{TranscriptItem, TranscriptItemRole};
 

@@ -86,6 +86,60 @@ pub struct ResolvedContextBudgetPolicy {
     pub degraded_reason: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextAssemblyPlan {
+    pub provider_max_context_units: Option<u32>,
+    pub effective_max_context_units: u32,
+    pub pressure_source: ContextPressureSource,
+    pub estimated_used_units: u32,
+    pub sections: Vec<ContextSectionPlan>,
+    pub dropped_sections: Vec<ContextDropReason>,
+    pub degraded_reason: Option<String>,
+    pub policy_source: ContextPolicySource,
+    pub provider_window_clamped: bool,
+    pub unsafe_provider_window_override: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextSectionPlan {
+    pub kind: String,
+    pub evidence_class: String,
+    pub priority: ContextSectionPriority,
+    pub budget_source: ContextSectionBudgetSource,
+    pub budget_rendered_bytes: Option<usize>,
+    pub rendered_bytes: usize,
+    pub state: ContextSectionPlanState,
+    pub reason_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextPressureSource {
+    ProviderMetadataEstimate,
+    HeuristicEstimate,
+    MissingProviderMaxContextUnits,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextSectionBudgetSource {
+    CriticalUncapped,
+    FlatPolicy,
+    SectionBudget,
+    ReleaseDefault,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextSectionPlanState {
+    Selected,
+    Truncated,
+    Dropped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextDropReason {
+    pub section_kind: String,
+    pub reason_code: String,
+}
+
 impl ContextBudgetPolicy {
     pub fn legacy_default() -> Self {
         Self {

@@ -58,6 +58,22 @@ fn prompt_source_sections_render_in_stable_contract_order() {
     assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
 }
 
+#[test]
+fn prompt_sections_project_budget_usage_from_assembly_plan() -> Result<()> {
+    let sections = zen_agent_app::compose_prompt_section_metadata_for_test();
+
+    assert!(!sections.is_empty());
+    for section in sections {
+        assert!(!section.kind.is_empty());
+        assert!(!section.evidence_class.is_empty());
+        assert!(section.rendered_bytes > 0);
+        assert!(!section.priority.is_empty());
+        assert!(!section.budget_source.is_empty());
+        assert_eq!(section.state, "selected");
+    }
+    Ok(())
+}
+
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
