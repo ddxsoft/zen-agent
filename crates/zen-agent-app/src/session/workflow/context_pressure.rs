@@ -325,6 +325,7 @@ fn trim_by_priority(
         snapshots[index].state =
             context_section_plan_state_as_str(ContextSectionPlanState::Dropped).to_owned();
         snapshots[index].reason_code = Some(reason_code.to_owned());
+        snapshots[index].rendered_bytes = 0;
         dropped_sections.push(ContextDropReason {
             section_kind: snapshots[index].kind.clone(),
             reason_code: reason_code.to_owned(),

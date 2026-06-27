@@ -4353,14 +4353,9 @@ impl RuntimeArchitecture {
             latest_usage_section_schema_revision: latest_usage
                 .as_ref()
                 .and_then(|(payload, _)| payload.section_schema_revision),
-            latest_usage_total_tokens: latest_usage.as_ref().and_then(|(payload, _)| {
-                payload.total_tokens.or_else(|| {
-                    match (payload.input_tokens, payload.output_tokens) {
-                        (Some(input), Some(output)) => Some(input.saturating_add(output)),
-                        _ => None,
-                    }
-                })
-            }),
+            latest_usage_total_tokens: latest_usage
+                .as_ref()
+                .and_then(|(payload, _)| payload.input_tokens.or(payload.total_tokens)),
             latest_usage_recorded_at_unix_secs: latest_usage
                 .as_ref()
                 .map(|(_, recorded_at)| *recorded_at),

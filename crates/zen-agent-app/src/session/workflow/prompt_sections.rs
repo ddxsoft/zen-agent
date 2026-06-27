@@ -11,7 +11,7 @@ use crate::{
     },
     session::workflow::{
         prompt_sanitization::sanitize_prompt_text,
-        skill_context::{render_available_skill_index, render_skill_context, SkillIndexEntry},
+        skill_context::{SkillIndexEntry, render_available_skill_index, render_skill_context},
     },
 };
 
@@ -117,12 +117,13 @@ pub(crate) fn compose_prompt_sections_with_policy(
     sections: Vec<PromptSection>,
     policy: &ContextBudgetPolicy,
     max_context_units: u32,
+    used_context_units: u32,
     pressure_state: &str,
 ) -> ComposedPromptSections {
     let sections = normalize_prompt_sections(sections);
     let output = ContextPressureController.apply(ContextPressureControllerInput {
         max_context_units,
-        used_context_units: estimated_prompt_section_units(&sections),
+        used_context_units,
         pressure_state: pressure_state.to_owned(),
         context_budget_policy: policy.clone(),
         sections,
@@ -131,7 +132,7 @@ pub(crate) fn compose_prompt_sections_with_policy(
 }
 
 pub(crate) fn compose_prompt_sections_with_metadata(
-    mut sections: Vec<PromptSection>,
+    sections: Vec<PromptSection>,
 ) -> ComposedPromptSections {
     let sections = normalize_prompt_sections(sections);
     let snapshots = sections
@@ -197,13 +198,6 @@ fn normalize_prompt_sections(mut sections: Vec<PromptSection>) -> Vec<PromptSect
             section
         })
         .collect::<Vec<_>>()
-}
-
-fn estimated_prompt_section_units(sections: &[PromptSection]) -> u32 {
-    sections
-        .iter()
-        .map(|section| ((section.content.chars().count() + 3) / 4) as u32)
-        .sum()
 }
 
 impl PromptSectionKind {

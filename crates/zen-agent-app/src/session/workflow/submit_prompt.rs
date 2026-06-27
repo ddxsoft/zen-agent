@@ -14,7 +14,9 @@ pub use super::prompt_sections::{CompressionPromptContext, RecoveryPromptInputs}
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     session::workflow::{
-        context_pressure::{PressureCalibrationInput, resolve_pressure_calibration},
+        context_pressure::{
+            PressureCalibrationInput, ResolvedPressureCalibration, resolve_pressure_calibration,
+        },
         prompt_sections::{
             PromptSectionSnapshot, PromptSourceSectionBuildInput, build_prompt_projection_sections,
             build_prompt_source_sections, compose_prompt_sections_with_policy,
@@ -248,22 +250,18 @@ fn apply_resolved_pressure_projection(
     pressure_input: &PromptPressureInput,
     resolved: &ResolvedContextBudgetPolicy,
 ) {
-    let calibration = resolve_pressure_calibration(PressureCalibrationInput {
-        workspace_id: pressure_input.workspace_id.clone(),
-        session_id: pressure_input.session_id.clone(),
-        provider: pressure_input.provider.clone(),
-        model: pressure_input.model.clone(),
-        policy_digest: pressure_input.policy_digest.clone(),
-        section_schema_revision: pressure_input.section_schema_revision,
-        provider_calibration_mode: pressure_input.provider_calibration_mode,
-        provider_max_context_units: pressure_input.provider_max_context_units,
-        latest_usage_provider: pressure_input.latest_usage_provider.clone(),
-        latest_usage_model: pressure_input.latest_usage_model.clone(),
-        latest_usage_policy_digest: pressure_input.latest_usage_policy_digest.clone(),
-        latest_usage_section_schema_revision: pressure_input.latest_usage_section_schema_revision,
-        latest_usage_total_tokens: pressure_input.latest_usage_total_tokens,
-        latest_usage_recorded_at_unix_secs: pressure_input.latest_usage_recorded_at_unix_secs,
-    });
+    let calibration = resolve_prompt_pressure_calibration(pressure_input);
+    apply_pressure_projection(trace, resolved, calibration);
+}
+
+fn apply_pressure_projection(
+    trace: &mut PromptAssemblyTrace,
+    resolved: &ResolvedContextBudgetPolicy,
+    calibration: ResolvedPressureCalibration,
+) {
+    if let Some(calibrated_used_units) = calibration.calibrated_used_units {
+        trace.used_context_units = calibrated_used_units;
+    }
     trace.pressure_source = calibration.pressure_source.canonical_name().to_owned();
     trace.pressure_source_legacy_alias = calibration.pressure_source_legacy_alias;
     trace.calibration_source = calibration.calibration_source;
@@ -280,6 +278,27 @@ fn apply_resolved_pressure_projection(
         trace.used_context_units,
         trace.max_context_units,
     );
+}
+
+fn resolve_prompt_pressure_calibration(
+    pressure_input: &PromptPressureInput,
+) -> ResolvedPressureCalibration {
+    resolve_pressure_calibration(PressureCalibrationInput {
+        workspace_id: pressure_input.workspace_id.clone(),
+        session_id: pressure_input.session_id.clone(),
+        provider: pressure_input.provider.clone(),
+        model: pressure_input.model.clone(),
+        policy_digest: pressure_input.policy_digest.clone(),
+        section_schema_revision: pressure_input.section_schema_revision,
+        provider_calibration_mode: pressure_input.provider_calibration_mode,
+        provider_max_context_units: pressure_input.provider_max_context_units,
+        latest_usage_provider: pressure_input.latest_usage_provider.clone(),
+        latest_usage_model: pressure_input.latest_usage_model.clone(),
+        latest_usage_policy_digest: pressure_input.latest_usage_policy_digest.clone(),
+        latest_usage_section_schema_revision: pressure_input.latest_usage_section_schema_revision,
+        latest_usage_total_tokens: pressure_input.latest_usage_total_tokens,
+        latest_usage_recorded_at_unix_secs: pressure_input.latest_usage_recorded_at_unix_secs,
+    })
 }
 
 fn resolve_prompt_context_policy(
@@ -457,6 +476,55 @@ pub fn assemble_replay_messages_with_trace(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
+    workspace_id: &str,
+    memories: &[MemoryRecord],
+    memory_evidence_chunks: &[MemoryEvidenceChunk],
+    profile_facts: &[ProfileFact],
+    skill_blocks: &[SkillContextBlock],
+    skill_index: &[SkillIndexEntry],
+    channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
+    compression_context: CompressionPromptContext<'_>,
+    replay_events: &[RuntimeEventRecord],
+    used_compressed_projection: bool,
+    projection_through_sequence_no: Option<i64>,
+    source_first_sequence_no: Option<i64>,
+    source_last_sequence_no: Option<i64>,
+    compression_reason: Option<&str>,
+    context_budget_policy: &ContextBudgetPolicy,
+    pressure_input: PromptPressureInput,
+    memory_count: usize,
+    skill_block_count: usize,
+    replay_event_count: usize,
+    recovery_note: String,
+) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
+    let (messages, trace, _) = assemble_replay_messages_with_trace_and_sections(
+        workspace_id,
+        &[],
+        memories,
+        memory_evidence_chunks,
+        profile_facts,
+        skill_blocks,
+        skill_index,
+        channel_evidence,
+        compression_context,
+        replay_events,
+        used_compressed_projection,
+        projection_through_sequence_no,
+        source_first_sequence_no,
+        source_last_sequence_no,
+        compression_reason,
+        context_budget_policy,
+        pressure_input,
+        memory_count,
+        skill_block_count,
+        replay_event_count,
+        recovery_note,
+    )?;
+    Ok((messages, trace))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn assemble_replay_messages_with_trace_and_sections(
     workspace_id: &str,
     tool_rule_memories: &[MemoryRecord],
@@ -514,16 +582,22 @@ fn assemble_replay_messages_with_trace_and_sections(
         },
     ));
     let resolved_policy = resolve_prompt_context_policy(&pressure_input);
+    let calibration = resolve_prompt_pressure_calibration(&pressure_input);
     let effective_policy = merge_context_policy(context_budget_policy, &resolved_policy.policy);
     let effective_max_context_units = effective_policy
         .max_context_units
         .unwrap_or(M3_DEFAULT_MAX_CONTEXT_UNITS);
-    let used_context_units = estimated_prompt_sections_units(&sections);
-    let pressure_state = classify_pressure_state(used_context_units, effective_max_context_units);
+    let estimated_section_units = estimated_prompt_sections_units(&sections);
+    let pressure_used_context_units = calibration
+        .calibrated_used_units
+        .unwrap_or(estimated_section_units);
+    let pressure_state =
+        classify_pressure_state(pressure_used_context_units, effective_max_context_units);
     let composed = compose_prompt_sections_with_policy(
         sections,
         &effective_policy,
         effective_max_context_units,
+        pressure_used_context_units,
         &pressure_state,
     );
     let system = composed.system_message.clone();
@@ -585,11 +659,14 @@ fn assemble_replay_messages_with_trace_and_sections(
         }
     }
 
-    let used_context_units = estimate_context_units(&messages);
+    let used_context_units = calibration
+        .calibrated_used_units
+        .unwrap_or_else(|| estimate_context_units(&messages));
     let assembly_plan = build_context_assembly_plan_from_sections(
         used_context_units,
         effective_max_context_units,
         pressure_input.provider_max_context_units,
+        calibration.pressure_source,
         resolved_policy.policy_source,
         resolved_policy.provider_window_clamped,
         resolved_policy.unsafe_provider_window_override,
@@ -609,7 +686,7 @@ fn assemble_replay_messages_with_trace_and_sections(
         recovery_note,
         &composed,
     );
-    apply_resolved_pressure_projection(&mut trace, &pressure_input, &resolved_policy);
+    apply_pressure_projection(&mut trace, &resolved_policy, calibration);
     Ok((messages, trace, composed.snapshots))
 }
 
@@ -635,6 +712,7 @@ fn build_context_assembly_plan_from_sections(
     estimated_used_units: u32,
     effective_max_context_units: u32,
     provider_max_context_units: Option<u32>,
+    pressure_source: ContextPressureSource,
     policy_source: ContextPolicySource,
     provider_window_clamped: bool,
     unsafe_provider_window_override: bool,
@@ -646,11 +724,7 @@ fn build_context_assembly_plan_from_sections(
     ContextAssemblyPlan {
         provider_max_context_units,
         effective_max_context_units,
-        pressure_source: if provider_max_context_units.is_some() {
-            ContextPressureSource::ProviderMetadataEstimate
-        } else {
-            ContextPressureSource::HeuristicEstimate
-        },
+        pressure_source,
         estimated_used_units,
         sections: snapshots
             .into_iter()

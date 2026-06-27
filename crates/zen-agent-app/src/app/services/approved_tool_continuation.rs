@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use zen_agent_domain::{
     ContextBudgetPolicy, MemoryFailureCategory, MemoryRecord, ModelMessage, ProfileFact,
@@ -13,8 +13,8 @@ use crate::{
     session::workflow::{
         replay::SessionPromptContext,
         submit_prompt::{
-            apply_prompt_pressure_input, assemble_replay_messages_with_trace,
             CompressionPromptContext, PromptAssemblyTrace, PromptPressureInput,
+            assemble_replay_messages_with_trace_and_pressure,
         },
     },
     task::api::ApprovalResponseResult,
@@ -232,12 +232,13 @@ impl ApprovedToolContinuationService {
             .build_approved_tool_replay_events(&prompt_context)
             .await?;
         let context_budget_policy = runtime.approved_tool_context_budget_policy();
+        let pressure_input = runtime.approved_tool_pressure_input(&session, &replay_events);
         let recovery_note = ApprovedToolContinuationOrchestrator::build_recovery_note(
             &prompt_context,
             &memory_context,
             &profile_context,
         );
-        let (messages, mut trace) = assemble_replay_messages_with_trace(
+        let (messages, mut trace) = assemble_replay_messages_with_trace_and_pressure(
             &session.workspace_id,
             &memory_context.memories,
             &[],
@@ -258,13 +259,12 @@ impl ApprovedToolContinuationService {
             prompt_context.source_last_sequence_no,
             prompt_context.compression_reason.as_deref(),
             &context_budget_policy,
+            pressure_input,
             memory_context.memories.len(),
             0,
             replay_events.len(),
             recovery_note,
         )?;
-        let pressure_input = runtime.approved_tool_pressure_input(&session, &replay_events);
-        apply_prompt_pressure_input(&mut trace, pressure_input);
         trace.profile_context_state = profile_context.context_state.to_ascii_uppercase();
         runtime
             .emit_approved_tool_context_signal(&session, &executing_task, next_sequence_no, &trace)

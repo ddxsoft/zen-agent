@@ -39,6 +39,7 @@ fn provider_usage_calibration_changes_next_pressure_source_when_fresh() {
     assert_eq!(trace.pressure_source, "provider_usage_calibrated");
     assert_eq!(trace.pressure_source_legacy_alias.as_deref(), None);
     assert_eq!(trace.calibration_source, "provider_usage_calibrated");
+    assert_eq!(trace.used_context_units, 1_800);
     assert!(!format!("{trace:?}").contains("prompt_tokens=1800"));
 }
 
@@ -734,6 +735,13 @@ async fn provider_window_clamp_drives_section_pressure_trimming() -> Result<()> 
             .prompt_sections
             .iter()
             .any(|section| section.state == "dropped")
+    );
+    assert!(
+        snapshot
+            .prompt_sections
+            .iter()
+            .filter(|section| section.state == "dropped")
+            .all(|section| section.rendered_bytes == 0)
     );
     assert!(!snapshot.prompt_trace.dropped_sections.is_empty());
     Ok(())
