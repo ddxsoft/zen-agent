@@ -627,6 +627,44 @@ async fn context_policy_controls_memory_recall_budget_without_changing_default()
 }
 
 #[tokio::test]
+async fn context_snapshot_exposes_section_budget_usage_without_raw_memory() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let raw_body = "snapshot budget raw memory body should stay out of citations";
+    service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "snapshot budget".to_owned(),
+            raw_body.to_owned(),
+        )
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(
+            started.session_id,
+            "snapshot budget raw memory body",
+        )
+        .await?;
+
+    assert_eq!(snapshot.context_policy_source, "release_default");
+    assert!(!snapshot.provider_window_clamped);
+    assert!(!snapshot.unsafe_provider_window_override);
+    assert!(snapshot.prompt_sections.iter().any(|section| {
+        section.kind == "memory"
+            && section.priority == "medium"
+            && section.budget_source == "flat_policy"
+            && section.state == "selected"
+            && section.rendered_bytes > 0
+    }));
+    let serialized_citations = serde_json::to_string(&snapshot.memory_recall_citations)?;
+    assert!(!serialized_citations.contains(raw_body));
+    Ok(())
+}
+
+#[tokio::test]
 async fn submit_prompt_emits_memory_recall_and_context_pressure_trace() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_memory_aware()

@@ -53,6 +53,9 @@ pub struct PromptContextSnapshot {
     pub messages: Vec<ModelMessage>,
     pub prompt_trace: PromptAssemblyTrace,
     pub prompt_sections: Vec<PromptSectionSnapshot>,
+    pub context_policy_source: String,
+    pub provider_window_clamped: bool,
+    pub unsafe_provider_window_override: bool,
     pub recovery_note: String,
 }
 
@@ -175,6 +178,9 @@ pub(crate) fn build_prompt_context_snapshot(
         replay_events,
         channel_evidence,
         messages,
+        context_policy_source: prompt_trace.context_policy_source.clone(),
+        provider_window_clamped: prompt_trace.provider_window_clamped,
+        unsafe_provider_window_override: prompt_trace.unsafe_provider_window_override,
         prompt_trace,
         prompt_sections,
         recovery_note,
