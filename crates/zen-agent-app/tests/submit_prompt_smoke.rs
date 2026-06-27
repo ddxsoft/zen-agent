@@ -366,6 +366,62 @@ async fn submit_prompt_falls_back_to_heuristic_pressure_without_provider_limit()
     Ok(())
 }
 
+#[test]
+fn default_policy_matches_legacy_hardcoded_budgets() -> Result<()> {
+    let messages = vec![ModelMessage::system("short prompt context")];
+    let trace = zen_agent_app::build_prompt_pressure_trace_for_messages_for_test(
+        &messages,
+        zen_agent_app::PromptPressureInputForTest::default(),
+    );
+
+    assert_eq!(trace.max_context_units, 8_000);
+    assert_eq!(trace.pressure_source, "heuristic");
+    assert_eq!(
+        trace.degraded_reason.as_deref(),
+        Some("missing_provider_max_context_units")
+    );
+    assert_eq!(trace.pressure_state, "OK");
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_override_is_clamped_to_provider_window() -> Result<()> {
+    let db_url = temp_db_url("provider-pressure-policy-clamp");
+    let mut policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
+    policy.max_context_units = Some(32_000);
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .with_context_budget_policy(policy)
+        .build_app_with_chat_model(ProviderLimitedChatModel {
+            max_context_units: Some(4096),
+        })
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "hello provider clamp".to_owned(),
+        )
+        .await?;
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 1)
+        .await?;
+    let context = events
+        .iter()
+        .find(|event| event.event_kind == "ContextSignalEmitted")
+        .expect("context signal");
+
+    assert!(context.payload_json.contains("\"max_context_units\":4096"));
+    assert!(context
+        .payload_json
+        .contains("\"provider_window_clamped\":true"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn submit_prompt_records_streaming_model_and_assistant_delta_events() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()

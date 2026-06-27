@@ -101,18 +101,19 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
     AssistantTurnCompletedPayload, CompressionLayer, ContextBudgetPolicy,
-    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, ExperienceRecord,
-    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind,
-    HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
-    McpAuthorizationState, McpCatalogSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot,
-    MemoryDepositionPolicy, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
-    MemoryFailureCategory, ModelToolCall, PersonalBudgetLimit, ProviderErrorClassifiedPayload,
-    ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SessionId, SkillContextAttachedPayload, SkillContextBlock,
-    SkillVersionId, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId,
-    TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, WatchTrigger,
+    ContextBudgetPolicyOverride, ExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleSnapshot, ExperienceRecord, ExternalSourceId, ExternalSourceKind,
+    FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot,
+    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
+    PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
+    SkillContextAttachedPayload, SkillContextBlock, SkillVersionId, StewardshipGoal,
+    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
+    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputContextProjectionRecord, WatchTrigger,
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
@@ -179,6 +180,7 @@ pub(crate) struct RuntimeOptions {
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub context_budget_policy: ContextBudgetPolicy,
+    pub context_budget_policy_override: Option<ContextBudgetPolicyOverride>,
 }
 impl std::fmt::Debug for RuntimeOptions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -4320,6 +4322,8 @@ impl RuntimeArchitecture {
                 })
             }),
             latest_usage_summary: latest_usage.as_ref().map(format_provider_usage_calibration),
+            workspace_override: self.options.context_budget_policy_override.clone(),
+            unsafe_allow_exceed_provider_window: false,
         }
     }
 

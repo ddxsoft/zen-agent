@@ -259,6 +259,12 @@ pub struct ContextSignalEmittedPayload {
     #[serde(default)]
     pub degraded_reason: Option<String>,
     #[serde(default)]
+    pub context_policy_source: String,
+    #[serde(default)]
+    pub provider_window_clamped: bool,
+    #[serde(default)]
+    pub unsafe_provider_window_override: bool,
+    #[serde(default)]
     pub memory_recall_summary: Option<String>,
     #[serde(default)]
     pub memory_recall_citations: Vec<MemoryRecallCitationPayload>,

@@ -1,8 +1,9 @@
 use anyhow::Result;
 use zen_agent_domain::MemoryRecallCitationPayload;
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, ContextAssemblyPlan, ContextDropReason, ContextPolicySource,
-    ContextPressureSource, ContextSectionBudgetSource, ContextSectionPlan, ContextSectionPlanState,
+    AssistantTurnCompletedPayload, ContextAssemblyPlan, ContextDropReason,
+    ContextPolicyResolutionInput, ContextPolicySource, ContextPressureSource,
+    ContextSectionBudgetSource, ContextSectionPlan, ContextSectionPlanState,
     ContextSectionPriority, MemoryEvidenceChunk, MemoryRecord, ModelMessage, ProfileFact,
     RuntimeEventKind, RuntimeEventRecord, SkillContextBlock, ToolCallCompletedPayload,
     UserPromptSubmittedPayload,
@@ -35,6 +36,9 @@ pub struct PromptAssemblyTrace {
     pub calibration_source: String,
     pub calibration_note: Option<String>,
     pub degraded_reason: Option<String>,
+    pub context_policy_source: String,
+    pub provider_window_clamped: bool,
+    pub unsafe_provider_window_override: bool,
     pub memory_count: usize,
     pub profile_fact_count: usize,
     pub skill_block_count: usize,
@@ -65,6 +69,8 @@ pub struct PromptPressureInput {
     pub provider_max_context_units: Option<u32>,
     pub latest_usage_total_tokens: Option<u32>,
     pub latest_usage_summary: Option<String>,
+    pub workspace_override: Option<zen_agent_domain::ContextBudgetPolicyOverride>,
+    pub unsafe_allow_exceed_provider_window: bool,
 }
 
 #[allow(dead_code)]
@@ -201,8 +207,14 @@ pub fn apply_prompt_pressure_input(
     trace: &mut PromptAssemblyTrace,
     pressure_input: PromptPressureInput,
 ) {
-    trace.max_context_units = pressure_input
-        .provider_max_context_units
+    let resolved = zen_agent_domain::ContextBudgetPolicy::resolve(ContextPolicyResolutionInput {
+        workspace_override: pressure_input.workspace_override.clone(),
+        provider_max_context_units: pressure_input.provider_max_context_units,
+        unsafe_allow_exceed_provider_window: pressure_input.unsafe_allow_exceed_provider_window,
+    });
+    trace.max_context_units = resolved
+        .policy
+        .max_context_units
         .unwrap_or(M3_DEFAULT_MAX_CONTEXT_UNITS);
     trace.pressure_source = if pressure_input.provider_max_context_units.is_some() {
         "estimate_provider_metadata".to_owned()
@@ -217,10 +229,10 @@ pub fn apply_prompt_pressure_input(
     trace.calibration_note = pressure_input
         .latest_usage_summary
         .map(|summary| format!("latest_provider_usage {summary}"));
-    trace.degraded_reason = pressure_input
-        .provider_max_context_units
-        .is_none()
-        .then(|| "missing_provider_max_context_units".to_owned());
+    trace.degraded_reason = resolved.degraded_reason;
+    trace.context_policy_source = context_policy_source_as_str(resolved.policy_source).to_owned();
+    trace.provider_window_clamped = resolved.provider_window_clamped;
+    trace.unsafe_provider_window_override = resolved.unsafe_provider_window_override;
     trace.pressure_state =
         classify_pressure_state(trace.used_context_units, trace.max_context_units);
 }
@@ -238,6 +250,9 @@ pub fn build_prompt_pressure_trace_for_messages(
         calibration_source: "none".to_owned(),
         calibration_note: None,
         degraded_reason: None,
+        context_policy_source: "release_default".to_owned(),
+        provider_window_clamped: false,
+        unsafe_provider_window_override: false,
         memory_count: 0,
         profile_fact_count: 0,
         skill_block_count: 0,
@@ -513,6 +528,9 @@ fn assemble_replay_messages_with_trace_and_sections(
             calibration_source: "none".to_owned(),
             calibration_note: None,
             degraded_reason: None,
+            context_policy_source: "release_default".to_owned(),
+            provider_window_clamped: false,
+            unsafe_provider_window_override: false,
             memory_count,
             profile_fact_count: profile_facts.len(),
             skill_block_count,
@@ -539,6 +557,15 @@ fn assemble_replay_messages_with_trace_and_sections(
         },
         composed.snapshots,
     ))
+}
+
+fn context_policy_source_as_str(source: ContextPolicySource) -> &'static str {
+    match source {
+        ContextPolicySource::WorkspaceOverride => "workspace_override",
+        ContextPolicySource::ProviderMetadata => "provider_metadata",
+        ContextPolicySource::ReleaseDefault => "release_default",
+        ContextPolicySource::Degraded => "degraded",
+    }
 }
 
 fn build_context_assembly_plan_from_sections(

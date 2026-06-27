@@ -6,7 +6,9 @@ use zen_agent_adapters::{
     StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
     StaticToolRegistry, StubChatModel,
 };
-use zen_agent_domain::{ContextBudgetPolicy, MemoryDepositionPolicy, PersonalBudgetLimit};
+use zen_agent_domain::{
+    ContextBudgetPolicy, ContextBudgetPolicyOverride, MemoryDepositionPolicy, PersonalBudgetLimit,
+};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
@@ -61,6 +63,7 @@ pub struct RuntimeDependencyConfig {
     remote_registry_review_store: Option<Arc<dyn RemoteRegistryReviewStorePort>>,
     memory_deposition_policy: Option<MemoryDepositionPolicy>,
     context_budget_policy: Option<ContextBudgetPolicy>,
+    context_budget_policy_override: Option<ContextBudgetPolicyOverride>,
 }
 
 #[derive(Clone, Default)]
@@ -234,6 +237,16 @@ impl RuntimeBuilder {
     }
 
     pub fn with_context_budget_policy(mut self, policy: ContextBudgetPolicy) -> Self {
+        self.config.context_budget_policy_override = Some(ContextBudgetPolicyOverride {
+            max_context_units: policy.max_context_units,
+            memory_recall_limit: Some(policy.memory_recall_limit),
+            memory_recall_char_budget: Some(policy.memory_recall_char_budget),
+            memory_recall_min_score: Some(policy.memory_recall_min_score),
+            tool_rule_prompt_char_cap: Some(policy.tool_rule_prompt_char_cap),
+            memory_evidence_limit: Some(policy.memory_evidence_limit),
+            profile_fact_limit: Some(policy.profile_fact_limit),
+            skill_block_limit: Some(policy.skill_block_limit),
+        });
         self.config.context_budget_policy = Some(policy);
         self
     }
@@ -397,6 +410,7 @@ impl RuntimeBuilder {
             remote_registry_review_store: self.config.remote_registry_review_store,
             memory_deposition_policy: self.config.memory_deposition_policy.unwrap_or_default(),
             context_budget_policy: self.config.context_budget_policy.unwrap_or_default(),
+            context_budget_policy_override: self.config.context_budget_policy_override,
             ..RuntimeOptions::default()
         }
     }

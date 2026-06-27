@@ -31,12 +31,12 @@ pub use app::services::memory::MemoryQualityStoreCounts;
 pub use app::test_support::{
     build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
     build_skill_package_catalog_service_for_test, build_sse_mcp_operator_service_for_test,
-    http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test,
-    stdio_mcp_trust_policy_for_test, AutonomyAuditWriteFailingTestAppService,
-    FaultInjectingAutonomyStore, FaultInjectingMemoryStore, FaultInjectingProfileFactStore,
-    MemoryAwareRecordingApp, MemoryAwareZenAgentApp, ProfileRecallFailingTestAppService,
-    ProjectionReadSpyRuntimeEventStore, ProjectionReadTestAppService, RecallFailingTestAppService,
-    RuntimeTestBuilder, RuntimeTestContext, SkillPackageCatalogService, WriteFailingTestAppService,
+    http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test, stdio_mcp_trust_policy_for_test,
+    AutonomyAuditWriteFailingTestAppService, FaultInjectingAutonomyStore,
+    FaultInjectingMemoryStore, FaultInjectingProfileFactStore, MemoryAwareRecordingApp,
+    MemoryAwareZenAgentApp, ProfileRecallFailingTestAppService, ProjectionReadSpyRuntimeEventStore,
+    ProjectionReadTestAppService, RecallFailingTestAppService, RuntimeTestBuilder,
+    RuntimeTestContext, SkillPackageCatalogService, WriteFailingTestAppService,
 };
 pub use app::wiring::{
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,
@@ -69,9 +69,9 @@ pub use compatibility::{
 };
 pub use extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;
 pub use extensions::snapshot::{
-    ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot, McpRegistryApproveRequest,
-    McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot,
-    McpRegistryDraftSnapshot, PluginSnapshot,
+    ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot,
+    McpRegistryApproveRequest, McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest,
+    McpRegistryDiscoverSnapshot, McpRegistryDraftSnapshot, PluginSnapshot,
     RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
     RemoteRegistryRefreshSnapshot, RemoteRegistrySourceOperatorSnapshot,
     RemoteRegistryStagedProposalSnapshot, SkillPackageReadinessPackageSnapshot,
@@ -95,8 +95,7 @@ pub use learning::snapshot::{
 pub use mcp::authorization::{
     McpAuthorizationAppService, McpAuthorizationPollOperatorResult,
     McpAuthorizationRevokeOperatorResult, McpAuthorizationStartOperatorResult,
-    McpAuthorizationStatusSnapshot, McpPkceAuthorizationStartOperatorResult,
-    McpPkceCallbackInput,
+    McpAuthorizationStatusSnapshot, McpPkceAuthorizationStartOperatorResult, McpPkceCallbackInput,
 };
 pub use mcp::operator::{
     McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
@@ -225,7 +224,9 @@ pub use session::workflow::prompt_sections::{
 };
 pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, SessionPromptContext};
 pub use session::workflow::submit_prompt::{
-    assemble_turn_messages_with_compression_context_for_test, CompressionPromptContext,
+    assemble_turn_messages_with_compression_context_for_test,
+    build_prompt_pressure_trace_for_messages as build_prompt_pressure_trace_for_messages_for_test,
+    CompressionPromptContext, PromptPressureInput as PromptPressureInputForTest,
 };
 pub use zen_agent_domain::McpOperatorOAuthRegistrationSummary;
 

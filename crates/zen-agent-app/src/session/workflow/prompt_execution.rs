@@ -332,6 +332,11 @@ impl PromptExecutionWorkflow {
         }
         note.push_str(" pressure_source=");
         note.push_str(&trace.pressure_source);
+        note.push_str(" context_policy_source=");
+        note.push_str(&trace.context_policy_source);
+        if trace.provider_window_clamped {
+            note.push_str(" provider_window_clamped=true");
+        }
         note.push_str(" calibration_source=");
         note.push_str(&trace.calibration_source);
         if let Some(calibration_note) = trace.calibration_note.as_deref() {
@@ -352,6 +357,9 @@ impl PromptExecutionWorkflow {
             pressure_source: trace.pressure_source.clone(),
             calibration_source: trace.calibration_source.clone(),
             degraded_reason: trace.degraded_reason.clone(),
+            context_policy_source: trace.context_policy_source.clone(),
+            provider_window_clamped: trace.provider_window_clamped,
+            unsafe_provider_window_override: trace.unsafe_provider_window_override,
             memory_recall_summary: trace.memory_recall_summary.clone(),
             memory_recall_citations: trace.memory_recall_citations.clone(),
             memory_recall_adapter_path: trace.memory_recall_adapter_path.clone(),
@@ -394,6 +402,15 @@ impl PromptExecutionWorkflow {
                 .map(|payload| payload.calibration_source.clone())
                 .unwrap_or_else(|| "none".to_owned()),
             degraded_reason: latest_context.and_then(|payload| payload.degraded_reason.clone()),
+            context_policy_source: latest_context
+                .map(|payload| payload.context_policy_source.clone())
+                .unwrap_or_else(|| "release_default".to_owned()),
+            provider_window_clamped: latest_context
+                .map(|payload| payload.provider_window_clamped)
+                .unwrap_or(false),
+            unsafe_provider_window_override: latest_context
+                .map(|payload| payload.unsafe_provider_window_override)
+                .unwrap_or(false),
             memory_recall_summary: latest_context
                 .and_then(|payload| payload.memory_recall_summary.clone()),
             memory_recall_citations: latest_context
