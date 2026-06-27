@@ -3150,11 +3150,14 @@ fn v0_10_0_release_closure_links_context_memory_operator_limits_and_rollback() {
         "rollback boundary",
         "cargo test -q -j 1",
     ] {
-        assert!(source.contains(contract), "missing v0.10.0 contract {contract}");
+        assert!(
+            source.contains(contract),
+            "missing v0.10.0 contract {contract}"
+        );
     }
-    assert!(closure.contains(
-        "2026-06-28-zen-agent-v0.10.0-m4-release-closure-implementation-plan.md"
-    ));
+    assert!(
+        closure.contains("2026-06-28-zen-agent-v0.10.0-m4-release-closure-implementation-plan.md")
+    );
     assert!(closure.contains("2026-06-28-zen-agent-v0.10.0-m4-implementation-evidence.md"));
 }
 
@@ -3192,7 +3195,10 @@ fn v0_10_0_boundary_audit_keeps_default_off_vector_and_no_raw_diagnostics() {
         "embedding vector",
         "secret-like payload",
     ] {
-        assert!(lower.contains(redaction), "missing redaction class {redaction}");
+        assert!(
+            lower.contains(redaction),
+            "missing redaction class {redaction}"
+        );
     }
     assert!(!lower.contains("vector recall is enabled by default"));
     assert!(!lower.contains("external vector backend is production ready"));

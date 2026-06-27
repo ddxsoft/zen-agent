@@ -360,9 +360,12 @@ fn m2_does_not_enable_llm_compaction_or_vector_recall() {
 
     assert!(!trace.deterministic_compaction_attempted);
     assert!(trace.memory_recall_adapter_path.is_none());
-    let debug = format!("{trace:?}");
-    assert!(!debug.contains("embedding"));
-    assert!(!debug.contains("hybrid"));
+    assert!(trace.memory_recall_vector_readiness_state.is_none());
+    assert!(trace.memory_recall_vector_policy_state.is_none());
+    assert!(trace.memory_recall_vector_degraded_reason.is_none());
+    assert!(trace.memory_recall_vector_candidate_count.is_none());
+    assert!(trace.memory_recall_hybrid_selected_count.is_none());
+    assert!(trace.memory_recall_index_state.is_none());
 }
 
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
