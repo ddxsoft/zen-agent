@@ -5,6 +5,7 @@ mod budget;
 mod channel;
 mod coder_tools;
 mod compatibility;
+mod context;
 mod context_projection;
 mod credential;
 mod ecosystem;
@@ -68,6 +69,15 @@ pub use coder_tools::{
     ReadonlyGitQueryKind, WorkspacePathSafetyDecision, WorkspacePathSafetyState,
 };
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
+pub use context::{
+    ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextPolicyResolutionInput,
+    ContextPolicySource, ContextSectionBudget, ContextSectionPriority, ProviderCalibrationMode,
+    ResolvedContextBudgetPolicy, LEGACY_CRITICAL_CONTEXT_PERCENT,
+    LEGACY_DEFAULT_MAX_CONTEXT_UNITS, LEGACY_MEMORY_EVIDENCE_LIMIT,
+    LEGACY_MEMORY_RECALL_CHAR_BUDGET, LEGACY_MEMORY_RECALL_LIMIT,
+    LEGACY_MEMORY_RECALL_MIN_SCORE, LEGACY_PROFILE_FACT_LIMIT, LEGACY_SKILL_BLOCK_LIMIT,
+    LEGACY_TOOL_RULE_PROMPT_CHAR_CAP, LEGACY_WARN_CONTEXT_PERCENT,
+};
 pub use context_projection::{
     CompactionCheckpointEvidence, CompactionCheckpointId, CompactionCheckpointRecord,
     CompressionLayer, CompressionTriggerReason, LlmCompactionAttemptId, LlmCompactionAttemptRecord,

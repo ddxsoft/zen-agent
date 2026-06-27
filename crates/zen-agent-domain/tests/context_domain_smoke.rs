@@ -1,0 +1,53 @@
+use zen_agent_domain::{
+    ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextPolicyResolutionInput,
+    ContextPolicySource,
+};
+
+#[test]
+fn default_context_budget_policy_matches_legacy_m1_constants() {
+    let policy = ContextBudgetPolicy::legacy_default();
+
+    assert_eq!(policy.max_context_units, Some(8_000));
+    assert_eq!(policy.warn_context_percent, 70);
+    assert_eq!(policy.critical_context_percent, 90);
+    assert_eq!(policy.memory_recall_limit, 12);
+    assert_eq!(policy.memory_recall_char_budget, 4_096);
+    assert_eq!(policy.memory_recall_min_score, 1);
+    assert_eq!(policy.tool_rule_prompt_char_cap, 768);
+    assert!(policy.section_budgets.is_empty());
+}
+
+#[test]
+fn workspace_override_is_clamped_to_provider_window_by_default() {
+    let resolved = ContextBudgetPolicy::resolve(ContextPolicyResolutionInput {
+        workspace_override: Some(ContextBudgetPolicyOverride {
+            max_context_units: Some(32_000),
+            ..ContextBudgetPolicyOverride::default()
+        }),
+        provider_max_context_units: Some(16_000),
+        unsafe_allow_exceed_provider_window: false,
+    });
+
+    assert_eq!(resolved.policy.max_context_units, Some(16_000));
+    assert_eq!(
+        resolved.policy_source,
+        ContextPolicySource::WorkspaceOverride
+    );
+    assert_eq!(resolved.provider_window_clamped, true);
+    assert_eq!(resolved.unsafe_provider_window_override, false);
+}
+
+#[test]
+fn workspace_override_can_lower_provider_window() {
+    let resolved = ContextBudgetPolicy::resolve(ContextPolicyResolutionInput {
+        workspace_override: Some(ContextBudgetPolicyOverride {
+            max_context_units: Some(4_000),
+            ..ContextBudgetPolicyOverride::default()
+        }),
+        provider_max_context_units: Some(16_000),
+        unsafe_allow_exceed_provider_window: false,
+    });
+
+    assert_eq!(resolved.policy.max_context_units, Some(4_000));
+    assert_eq!(resolved.provider_window_clamped, false);
+}

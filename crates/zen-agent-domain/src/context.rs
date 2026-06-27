@@ -1,0 +1,169 @@
+use serde::{Deserialize, Serialize};
+
+pub const LEGACY_DEFAULT_MAX_CONTEXT_UNITS: u32 = 8_000;
+pub const LEGACY_WARN_CONTEXT_PERCENT: u8 = 70;
+pub const LEGACY_CRITICAL_CONTEXT_PERCENT: u8 = 90;
+pub const LEGACY_MEMORY_RECALL_LIMIT: usize = 12;
+pub const LEGACY_MEMORY_RECALL_CHAR_BUDGET: usize = 4_096;
+pub const LEGACY_MEMORY_RECALL_MIN_SCORE: i64 = 1;
+pub const LEGACY_TOOL_RULE_PROMPT_CHAR_CAP: usize = 768;
+pub const LEGACY_MEMORY_EVIDENCE_LIMIT: usize = 8;
+pub const LEGACY_PROFILE_FACT_LIMIT: usize = 16;
+pub const LEGACY_SKILL_BLOCK_LIMIT: usize = usize::MAX;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextBudgetPolicy {
+    pub max_context_units: Option<u32>,
+    pub warn_context_percent: u8,
+    pub critical_context_percent: u8,
+    pub memory_recall_limit: usize,
+    pub memory_recall_char_budget: usize,
+    pub memory_recall_min_score: i64,
+    pub tool_rule_prompt_char_cap: usize,
+    pub memory_evidence_limit: usize,
+    pub profile_fact_limit: usize,
+    pub skill_block_limit: usize,
+    pub section_budgets: Vec<ContextSectionBudget>,
+    pub provider_calibration_mode: ProviderCalibrationMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ContextBudgetPolicyOverride {
+    pub max_context_units: Option<u32>,
+    pub memory_recall_limit: Option<usize>,
+    pub memory_recall_char_budget: Option<usize>,
+    pub memory_recall_min_score: Option<i64>,
+    pub tool_rule_prompt_char_cap: Option<usize>,
+    pub memory_evidence_limit: Option<usize>,
+    pub profile_fact_limit: Option<usize>,
+    pub skill_block_limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextSectionBudget {
+    pub kind: String,
+    pub priority: ContextSectionPriority,
+    pub max_rendered_bytes: Option<usize>,
+    pub max_context_units: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextSectionPriority {
+    Critical,
+    High,
+    Medium,
+    Low,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProviderCalibrationMode {
+    Disabled,
+    DiagnosticsOnly,
+    Calibrated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextPolicySource {
+    WorkspaceOverride,
+    ProviderMetadata,
+    ReleaseDefault,
+    Degraded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextPolicyResolutionInput {
+    pub workspace_override: Option<ContextBudgetPolicyOverride>,
+    pub provider_max_context_units: Option<u32>,
+    pub unsafe_allow_exceed_provider_window: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedContextBudgetPolicy {
+    pub policy: ContextBudgetPolicy,
+    pub policy_source: ContextPolicySource,
+    pub provider_window_clamped: bool,
+    pub unsafe_provider_window_override: bool,
+    pub degraded_reason: Option<String>,
+}
+
+impl ContextBudgetPolicy {
+    pub fn legacy_default() -> Self {
+        Self {
+            max_context_units: Some(LEGACY_DEFAULT_MAX_CONTEXT_UNITS),
+            warn_context_percent: LEGACY_WARN_CONTEXT_PERCENT,
+            critical_context_percent: LEGACY_CRITICAL_CONTEXT_PERCENT,
+            memory_recall_limit: LEGACY_MEMORY_RECALL_LIMIT,
+            memory_recall_char_budget: LEGACY_MEMORY_RECALL_CHAR_BUDGET,
+            memory_recall_min_score: LEGACY_MEMORY_RECALL_MIN_SCORE,
+            tool_rule_prompt_char_cap: LEGACY_TOOL_RULE_PROMPT_CHAR_CAP,
+            memory_evidence_limit: LEGACY_MEMORY_EVIDENCE_LIMIT,
+            profile_fact_limit: LEGACY_PROFILE_FACT_LIMIT,
+            skill_block_limit: LEGACY_SKILL_BLOCK_LIMIT,
+            section_budgets: Vec::new(),
+            provider_calibration_mode: ProviderCalibrationMode::DiagnosticsOnly,
+        }
+    }
+
+    pub fn resolve(input: ContextPolicyResolutionInput) -> ResolvedContextBudgetPolicy {
+        let mut policy = Self::legacy_default();
+        let mut policy_source = ContextPolicySource::ReleaseDefault;
+        let mut provider_window_clamped = false;
+        let mut unsafe_provider_window_override = false;
+
+        if let Some(provider_max) = input.provider_max_context_units {
+            policy.max_context_units = Some(provider_max);
+            policy_source = ContextPolicySource::ProviderMetadata;
+        }
+
+        if let Some(override_policy) = input.workspace_override {
+            policy_source = ContextPolicySource::WorkspaceOverride;
+            if let Some(max_context_units) = override_policy.max_context_units {
+                if let Some(provider_max) = input.provider_max_context_units {
+                    if max_context_units > provider_max && !input.unsafe_allow_exceed_provider_window
+                    {
+                        policy.max_context_units = Some(provider_max);
+                        provider_window_clamped = true;
+                    } else {
+                        policy.max_context_units = Some(max_context_units);
+                        unsafe_provider_window_override = max_context_units > provider_max
+                            && input.unsafe_allow_exceed_provider_window;
+                    }
+                } else {
+                    policy.max_context_units = Some(max_context_units);
+                }
+            }
+            if let Some(value) = override_policy.memory_recall_limit {
+                policy.memory_recall_limit = value;
+            }
+            if let Some(value) = override_policy.memory_recall_char_budget {
+                policy.memory_recall_char_budget = value;
+            }
+            if let Some(value) = override_policy.memory_recall_min_score {
+                policy.memory_recall_min_score = value;
+            }
+            if let Some(value) = override_policy.tool_rule_prompt_char_cap {
+                policy.tool_rule_prompt_char_cap = value;
+            }
+            if let Some(value) = override_policy.memory_evidence_limit {
+                policy.memory_evidence_limit = value;
+            }
+            if let Some(value) = override_policy.profile_fact_limit {
+                policy.profile_fact_limit = value;
+            }
+            if let Some(value) = override_policy.skill_block_limit {
+                policy.skill_block_limit = value;
+            }
+        }
+
+        ResolvedContextBudgetPolicy {
+            policy,
+            policy_source,
+            provider_window_clamped,
+            unsafe_provider_window_override,
+            degraded_reason: input
+                .provider_max_context_units
+                .is_none()
+                .then(|| "missing_provider_max_context_units".to_owned()),
+        }
+    }
+}
