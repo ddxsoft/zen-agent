@@ -3,9 +3,10 @@ use uuid::Uuid;
 use zen_agent_app::CreateStewardshipGoalRequest;
 use zen_agent_app::MemoryOnDemandRecallInput;
 use zen_agent_domain::{
-    ContextBudgetPolicy, MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionCandidate,
-    MemoryDepositionKind, MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState,
-    MemoryId, MemoryImportanceSignal, MemoryImportanceTag, MemoryScope,
+    ContextBudgetPolicy, ContextSectionBudget, ContextSectionPriority, MemoryArchivistMode,
+    MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
+    MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState, MemoryId,
+    MemoryImportanceSignal, MemoryImportanceTag, MemoryScope,
 };
 
 fn on_demand_recall_input(query_text: &str) -> MemoryOnDemandRecallInput {
@@ -661,6 +662,112 @@ async fn context_snapshot_exposes_section_budget_usage_without_raw_memory() -> R
     }));
     let serialized_citations = serde_json::to_string(&snapshot.memory_recall_citations)?;
     assert!(!serialized_citations.contains(raw_body));
+    Ok(())
+}
+
+#[tokio::test]
+async fn context_snapshot_exposes_pressure_controller_section_states_without_raw_memory(
+) -> Result<()> {
+    let mut policy = ContextBudgetPolicy::legacy_default();
+    policy.max_context_units = Some(1);
+    policy.section_budgets = vec![ContextSectionBudget {
+        kind: "memory_evidence".to_owned(),
+        priority: ContextSectionPriority::Low,
+        max_rendered_bytes: Some(1),
+        max_context_units: None,
+    }];
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let raw_body = format!(
+        "sk-live-m3-secret {}",
+        "pressure snapshot body ".repeat(200)
+    );
+    service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "pressure snapshot".to_owned(),
+            raw_body.clone(),
+        )
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(
+            started.session_id,
+            "pressure snapshot raw memory body",
+        )
+        .await?;
+    let serialized = format!("{snapshot:?}");
+
+    assert_eq!(
+        snapshot.prompt_trace.pressure_controller_decision,
+        "critical"
+    );
+    assert!(!snapshot.prompt_trace.dropped_sections.is_empty());
+    assert!(snapshot
+        .prompt_sections
+        .iter()
+        .any(|section| matches!(section.state.as_str(), "truncated" | "dropped")));
+    assert!(!serialized.contains(&raw_body));
+    Ok(())
+}
+
+#[tokio::test]
+async fn diagnostics_render_pressure_and_trimming_without_raw_payloads() -> Result<()> {
+    let mut policy = ContextBudgetPolicy::legacy_default();
+    policy.max_context_units = Some(1);
+    policy.section_budgets = vec![ContextSectionBudget {
+        kind: "memory_evidence".to_owned(),
+        priority: ContextSectionPriority::Low,
+        max_rendered_bytes: Some(1),
+        max_context_units: None,
+    }];
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let raw_body = format!(
+        "diagnostics render raw payload {}",
+        "memory trimming body ".repeat(120)
+    );
+    service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "pressure diagnostics".to_owned(),
+            raw_body.clone(),
+        )
+        .await?;
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "pressure diagnostics raw payload".to_owned(),
+        )
+        .await?;
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 32)
+        .await?;
+    let rendered = format!("{diagnostics:?}");
+
+    assert_eq!(
+        diagnostics.latest_context_pressure_source.as_deref(),
+        Some("heuristic_estimate")
+    );
+    assert_eq!(
+        diagnostics.latest_context_calibration_source.as_deref(),
+        Some("none")
+    );
+    assert!(!rendered.contains(&raw_body));
+    assert!(!rendered.contains("memory trimming body"));
     Ok(())
 }
 

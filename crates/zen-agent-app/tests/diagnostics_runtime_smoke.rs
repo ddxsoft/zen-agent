@@ -220,7 +220,10 @@ async fn deposition_hygiene_explains_duplicate_window_and_zero_accepted_runs() -
     assert_eq!(hygiene.observed_run_count, 3);
     assert!(hygiene.observed_candidate_count >= 1);
     assert!(hygiene.duplicate_count >= 2);
-    assert_eq!(hygiene.latest_duplicate_reason.as_deref(), Some("duplicate"));
+    assert_eq!(
+        hygiene.latest_duplicate_reason.as_deref(),
+        Some("duplicate")
+    );
     assert_eq!(hygiene.accepted_count, 0);
     assert_eq!(hygiene.accepted_sanitized_count, 0);
     assert_eq!(hygiene.zero_accepted_run_streak, 3);
@@ -2893,10 +2896,13 @@ async fn context_pressure_uses_latest_provider_usage_as_post_call_calibration_ev
         .contains("\"calibration_source\":\"latest_provider_usage\""));
     assert!(second_context
         .payload_json
-        .contains("latest_provider_usage"));
-    assert!(second_context.payload_json.contains("provider=cost-test"));
-    assert!(second_context.payload_json.contains("model=stream-model"));
-    assert!(second_context.payload_json.contains("total=18"));
+        .contains("\"pressure_source\":\"provider_metadata_estimate\""));
+    assert!(second_context
+        .payload_json
+        .contains("\"pressure_source_legacy_alias\":\"estimate_provider_metadata\""));
+    assert!(!second_context.payload_json.contains("provider=cost-test"));
+    assert!(!second_context.payload_json.contains("model=stream-model"));
+    assert!(!second_context.payload_json.contains("total=18"));
     Ok(())
 }
 
@@ -2927,7 +2933,7 @@ async fn inspect_session_surfaces_context_pressure_source_and_calibration() -> R
 
     assert_eq!(
         diagnostics.latest_context_pressure_source.as_deref(),
-        Some("estimate_provider_metadata")
+        Some("provider_metadata_estimate")
     );
     assert_eq!(
         diagnostics.latest_context_calibration_source.as_deref(),

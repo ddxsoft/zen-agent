@@ -401,8 +401,12 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
             .await
     }
 
-    fn model_loop_pressure_input(&self, events: &[RuntimeEventRecord]) -> PromptPressureInput {
-        self.prompt_pressure_input(events)
+    fn model_loop_pressure_input(
+        &self,
+        session: &SessionRecord,
+        events: &[RuntimeEventRecord],
+    ) -> PromptPressureInput {
+        self.prompt_pressure_input(session, events)
     }
 
     async fn append_model_loop_context_runtime_event(
@@ -668,7 +672,8 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         &self,
         input: PreparedInlinePromptSubmit,
     ) -> anyhow::Result<PreparedModelPromptContext> {
-        let pressure_input = self.prompt_pressure_input(&input.prompt_context.replay_events);
+        let pressure_input =
+            self.prompt_pressure_input(&input.session, &input.prompt_context.replay_events);
         let prompt_context_snapshot = self
             .build_prompt_context_snapshot_from_loaded_context(
                 &input.session,

@@ -24,7 +24,11 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
         session: &SessionRecord,
     ) -> Result<Vec<RuntimeEventRecord>>;
 
-    fn model_loop_pressure_input(&self, events: &[RuntimeEventRecord]) -> PromptPressureInput;
+    fn model_loop_pressure_input(
+        &self,
+        session: &SessionRecord,
+        events: &[RuntimeEventRecord],
+    ) -> PromptPressureInput;
 
     async fn append_model_loop_context_runtime_event(
         &self,
@@ -52,7 +56,7 @@ impl ModelLoopContextService {
             messages,
         } = input;
         let events = runtime.load_model_loop_events(&session).await?;
-        let pressure_input = runtime.model_loop_pressure_input(&events);
+        let pressure_input = runtime.model_loop_pressure_input(&session, &events);
         let trace =
             ModelLoopContextOrchestrator::build_repeated_context_trace(&messages, pressure_input);
         Self::record_model_loop_context_signal(

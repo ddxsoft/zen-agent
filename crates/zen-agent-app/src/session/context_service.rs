@@ -1,7 +1,7 @@
 use anyhow::Result;
 use zen_agent_domain::{
-    MemoryEvidenceChunk, MemoryFailureCategory, MemoryRecord, ModelMessage, ProfileFact,
-    RuntimeEventRecord, SkillContextBlock,
+    ContextBudgetPolicy, MemoryEvidenceChunk, MemoryFailureCategory, MemoryRecord, ModelMessage,
+    ProfileFact, RuntimeEventRecord, SkillContextBlock,
 };
 
 use crate::{
@@ -85,6 +85,7 @@ pub(crate) struct PromptContextBuildInput<'a> {
     pub profile_facts: Vec<ProfileFact>,
     pub profile_context_state: String,
     pub profile_context_note: String,
+    pub context_budget_policy: ContextBudgetPolicy,
     pub memory_evidence_chunks: Vec<MemoryEvidenceChunk>,
     pub skill_blocks: Vec<SkillContextBlock>,
     pub skill_index: Vec<SkillIndexEntry>,
@@ -125,6 +126,7 @@ pub(crate) fn build_prompt_context_snapshot(
             prompt_context.source_first_sequence_no,
             prompt_context.source_last_sequence_no,
             prompt_context.compression_reason.as_deref(),
+            &input.context_budget_policy,
             recovery_note.clone(),
         )?;
     apply_prompt_pressure_input(&mut prompt_trace, input.pressure_input);

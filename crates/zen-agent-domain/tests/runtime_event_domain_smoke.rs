@@ -71,7 +71,8 @@ fn assert_runtime_event_domain_smoke() {
         used_context_units: 0,
         max_context_units: 0,
         note: "context accounting not yet enabled".to_owned(),
-        pressure_source: "heuristic".to_owned(),
+        pressure_source: "heuristic_estimate".to_owned(),
+        pressure_source_legacy_alias: Some("heuristic".to_owned()),
         calibration_source: "none".to_owned(),
         degraded_reason: None,
         context_policy_source: "release_default".to_owned(),
@@ -92,6 +93,8 @@ fn assert_runtime_event_domain_smoke() {
         tool_rule_projection_rendered_chars: 0,
         tool_rule_projection_truncated: false,
         tool_rule_projection_note: String::new(),
+        pressure_controller_decision: "normal".to_owned(),
+        deterministic_compaction_attempted: false,
     };
     let tool_requested = ToolCallRequestedPayload {
         tool_call_id: "call-1".to_owned(),
@@ -201,7 +204,8 @@ fn context_pressure_payload_carries_non_placeholder_accounting() {
         max_context_units: 100,
         note: "context pressure WARN: 90/100 units; memory=2 projection=persisted replay_events=4"
             .to_owned(),
-        pressure_source: "estimate_provider_metadata".to_owned(),
+        pressure_source: "provider_metadata_estimate".to_owned(),
+        pressure_source_legacy_alias: Some("estimate_provider_metadata".to_owned()),
         calibration_source: "none".to_owned(),
         degraded_reason: None,
         context_policy_source: "provider_metadata".to_owned(),
@@ -222,6 +226,8 @@ fn context_pressure_payload_carries_non_placeholder_accounting() {
         tool_rule_projection_rendered_chars: 0,
         tool_rule_projection_truncated: false,
         tool_rule_projection_note: String::new(),
+        pressure_controller_decision: "warn".to_owned(),
+        deterministic_compaction_attempted: false,
     };
 
     assert_eq!(payload.pressure_state, "WARN");
@@ -237,6 +243,7 @@ fn context_signal_payload_defaults_pressure_source_fields() -> anyhow::Result<()
     )?;
 
     assert_eq!(payload.pressure_source, "");
+    assert_eq!(payload.pressure_source_legacy_alias, None);
     assert_eq!(payload.calibration_source, "");
     assert_eq!(payload.degraded_reason, None);
     Ok(())

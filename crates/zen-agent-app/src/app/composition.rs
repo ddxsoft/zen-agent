@@ -4111,6 +4111,7 @@ impl RuntimeArchitecture {
                 profile_facts,
                 profile_context_state,
                 profile_context_note,
+                context_budget_policy: self.options.context_budget_policy.clone(),
                 skill_blocks,
                 skill_index,
                 channel_evidence,
@@ -4308,12 +4309,27 @@ impl RuntimeArchitecture {
         }
     }
 
-    fn prompt_pressure_input(&self, events: &[RuntimeEventRecord]) -> PromptPressureInput {
+    fn prompt_pressure_input(
+        &self,
+        session: &SessionRecord,
+        events: &[RuntimeEventRecord],
+    ) -> PromptPressureInput {
         let metadata = self.handles.chat_model.capability_metadata();
-        let latest_usage = latest_provider_usage_payload(events);
+        let latest_usage = latest_provider_usage_record(events);
+        let policy_digest =
+            crate::session::workflow::context_pressure::digest_context_budget_policy(
+                &self.options.context_budget_policy,
+            );
         PromptPressureInput {
+            workspace_id: Some(session.workspace_id.clone()),
+            session_id: Some(session.session_id.0.to_string()),
+            provider: Some(metadata.provider.clone()),
+            model: Some(metadata.model.clone()),
+            policy_digest: Some(policy_digest),
+            section_schema_revision: 1,
+            provider_calibration_mode: self.options.context_budget_policy.provider_calibration_mode,
             provider_max_context_units: metadata.max_context_units,
-            latest_usage_total_tokens: latest_usage.as_ref().and_then(|payload| {
+            latest_usage_total_tokens: latest_usage.as_ref().and_then(|(payload, _)| {
                 payload.total_tokens.or_else(|| {
                     match (payload.input_tokens, payload.output_tokens) {
                         (Some(input), Some(output)) => Some(input.saturating_add(output)),
@@ -4321,7 +4337,9 @@ impl RuntimeArchitecture {
                     }
                 })
             }),
-            latest_usage_summary: latest_usage.as_ref().map(format_provider_usage_calibration),
+            latest_usage_recorded_at_unix_secs: latest_usage
+                .as_ref()
+                .map(|(_, recorded_at)| *recorded_at),
             workspace_override: self.options.context_budget_policy_override.clone(),
             unsafe_allow_exceed_provider_window: false,
         }
@@ -4412,14 +4430,19 @@ impl RuntimeArchitecture {
 include!("runtime_architecture_learning_delegates.rs");
 include!("runtime_architecture_session_delegates.rs");
 
-fn latest_provider_usage_payload(
+fn latest_provider_usage_record(
     events: &[RuntimeEventRecord],
-) -> Option<ProviderUsageRecordedPayload> {
+) -> Option<(ProviderUsageRecordedPayload, u64)> {
     events.iter().rev().find_map(|event| {
         if event.event_kind != RuntimeEventKind::ProviderUsageRecorded {
             return None;
         }
-        serde_json::from_str::<ProviderUsageRecordedPayload>(&event.payload_json).ok()
+        serde_json::from_str::<ProviderUsageRecordedPayload>(&event.payload_json)
+            .ok()
+            .map(|payload| {
+                let recorded_at = event.recorded_at.unix_timestamp().max(0) as u64;
+                (payload, recorded_at)
+            })
     })
 }
 
@@ -4496,21 +4519,6 @@ fn is_terminal_task_state(state: &TaskLifecycleState) -> bool {
         state,
         TaskLifecycleState::Completed | TaskLifecycleState::Failed | TaskLifecycleState::Canceled
     )
-}
-
-fn format_provider_usage_calibration(payload: &ProviderUsageRecordedPayload) -> String {
-    format!(
-        "provider={} model={} total={}",
-        payload.provider,
-        payload.model,
-        option_u32_label(payload.total_tokens)
-    )
-}
-
-fn option_u32_label(value: Option<u32>) -> String {
-    value
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "unknown".to_owned())
 }
 
 #[path = "boundaries/mod.rs"]

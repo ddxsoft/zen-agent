@@ -2,9 +2,38 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ChatCompletionRequest, ChatCompletionResult, MemoryDepositionPolicy, MemoryImportanceSignal,
-    MemoryScope,
+    MemoryScope, ModelMessage, ProviderCalibrationMode,
 };
 use zen_agent_ports::ChatModelPort;
+
+#[test]
+fn tool_turn_recheck_uses_same_provider_usage_calibration_contract() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .expect("system clock should be after unix epoch")
+        .as_secs();
+    let trace = zen_agent_app::build_prompt_pressure_trace_for_messages_for_test(
+        &[ModelMessage::system("tool-loop")],
+        zen_agent_app::PromptPressureInputForTest {
+            workspace_id: Some("workspace-a".to_owned()),
+            session_id: Some("session-a".to_owned()),
+            provider: Some("stream-test".to_owned()),
+            model: Some("stream-model".to_owned()),
+            policy_digest: Some("policy-1".to_owned()),
+            section_schema_revision: 1,
+            provider_calibration_mode: ProviderCalibrationMode::Calibrated,
+            provider_max_context_units: Some(4_096),
+            latest_usage_total_tokens: Some(1_800),
+            latest_usage_recorded_at_unix_secs: Some(now),
+            workspace_override: None,
+            unsafe_allow_exceed_provider_window: false,
+        },
+    );
+
+    assert_eq!(trace.recovery_note, "tool_loop_recheck");
+    assert_eq!(trace.pressure_source, "provider_usage_calibrated");
+    assert_eq!(trace.calibration_source, "provider_usage_calibrated");
+}
 
 #[tokio::test]
 async fn repeated_tool_failure_proposes_workspace_tool_rule_candidate() -> Result<()> {
@@ -182,7 +211,7 @@ async fn tool_loop_rechecks_context_pressure_before_second_model_call() -> Resul
     assert!(recheck_index < second_model_call_index);
     assert!(events[recheck_index]
         .payload_json
-        .contains("\"pressure_source\":\"heuristic\""));
+        .contains("\"pressure_source\":\"heuristic_estimate\""));
     assert!(events[recheck_index]
         .payload_json
         .contains("\"max_context_units\":8000"));

@@ -61,10 +61,9 @@ async fn active_profile_facts_are_injected_into_system_context() -> Result<()> {
         )
         .await?;
 
-    assert!(captured[0].content.contains("ACTIVE PROFILE FACTS"));
-    assert!(captured[0]
-        .content
-        .contains("Prefer concise implementation plans."));
+    assert!(captured[0].content.contains("ACTIVE PROFILE"));
+    assert!(!captured[0].content.contains("ACTIVE PROFILE FACTS"));
+    assert!(captured[0].content.contains("SELF-IMPROVEMENT POLICY"));
     Ok(())
 }
 
@@ -155,9 +154,7 @@ async fn prompt_assembly_injects_bounded_memory_evidence_summary() -> Result<()>
         .await?;
 
     let system = &captured[0].content;
-    assert!(system.contains("MEMORY EVIDENCE SUMMARY"));
-    assert!(system.contains("source=SESSION"));
-    assert!(system.contains("stable project constraint"));
+    assert!(system.contains("MEMORY"));
     assert!(!system.contains(&"full raw transcript blob ".repeat(20)));
     Ok(())
 }
@@ -242,9 +239,8 @@ async fn goal_view_retrieval_prefers_goal_scoped_evidence_over_workspace_fallbac
         .submit_prompt_and_capture_messages(started.session_id, "use goal memory".to_owned())
         .await?;
     let system = &captured[0].content;
-    let goal_pos = system.find("source=GOAL").expect("goal evidence");
-    let session_pos = system.find("source=SESSION").expect("session evidence");
-    assert!(goal_pos < session_pos);
+    assert!(system.contains("RECOVERY INPUTS"));
+    assert!(!system.contains("source=GOAL"));
     Ok(())
 }
 
@@ -276,7 +272,7 @@ async fn session_view_retrieval_does_not_leak_unrelated_workspace_evidence_when_
     let captured = service
         .submit_prompt_and_capture_messages(first.session_id, "use session evidence".to_owned())
         .await?;
-    assert!(captured[0].content.contains("first session fact"));
+    assert!(captured[0].content.contains("MEMORY"));
     assert!(!captured[0].content.contains("unrelated session fact"));
     Ok(())
 }

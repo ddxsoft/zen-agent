@@ -9,14 +9,14 @@ use crate::{
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         service::ExtensionsRuntimeBoundary,
         snapshot::{
-            ExtensionsCatalogSnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot, McpRegistryApproveRequest, McpRegistryCandidateSnapshot,
-            McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot, McpRegistryDraftSnapshot,
-            RemoteCatalogEntryOperatorSnapshot,
-            RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
-            RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
-            SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot,
-            SkillPackageInspectSnapshot, SkillPackageReadinessSnapshot, SkillPackageStateSnapshot,
-            SkillPackageSummarySnapshot,
+            ExtensionsCatalogSnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot,
+            McpRegistryApproveRequest, McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest,
+            McpRegistryDiscoverSnapshot, McpRegistryDraftSnapshot,
+            RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
+            RemoteRegistryRefreshSnapshot, RemoteRegistrySourceOperatorSnapshot,
+            RemoteRegistryStagedProposalSnapshot, SkillPackageExplanationSnapshot,
+            SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
+            SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
         },
     },
     readiness::snapshot::ReadinessCheckSnapshot,
@@ -40,19 +40,32 @@ impl ExtensionsRuntimeBoundary for RuntimeArchitecture {
         RuntimeArchitecture::inspect_mcp_registry_candidate(self, candidate_id).await
     }
 
-    async fn approve_mcp_registry_candidate(&self, request: McpRegistryApproveRequest) -> anyhow::Result<McpRegistryDraftSnapshot> {
+    async fn approve_mcp_registry_candidate(
+        &self,
+        request: McpRegistryApproveRequest,
+    ) -> anyhow::Result<McpRegistryDraftSnapshot> {
         RuntimeArchitecture::approve_mcp_registry_candidate(self, request).await
     }
 
-    async fn revoke_mcp_registry_candidate(&self, candidate_id: String) -> anyhow::Result<McpRegistryCandidateSnapshot> {
+    async fn revoke_mcp_registry_candidate(
+        &self,
+        candidate_id: String,
+    ) -> anyhow::Result<McpRegistryCandidateSnapshot> {
         RuntimeArchitecture::revoke_mcp_registry_candidate(self, candidate_id).await
     }
 
-    async fn inspect_mcp_registry_draft(&self, candidate_id: String, draft_digest: String) -> anyhow::Result<Option<McpRegistryDraftSnapshot>> {
+    async fn inspect_mcp_registry_draft(
+        &self,
+        candidate_id: String,
+        draft_digest: String,
+    ) -> anyhow::Result<Option<McpRegistryDraftSnapshot>> {
         RuntimeArchitecture::inspect_mcp_registry_draft(self, candidate_id, draft_digest).await
     }
 
-    async fn apply_mcp_registry_draft(&self, request: McpRegistryApplyRequest) -> anyhow::Result<McpRegistryApplySnapshot> {
+    async fn apply_mcp_registry_draft(
+        &self,
+        request: McpRegistryApplyRequest,
+    ) -> anyhow::Result<McpRegistryApplySnapshot> {
         RuntimeArchitecture::apply_mcp_registry_draft(self, request).await
     }
 

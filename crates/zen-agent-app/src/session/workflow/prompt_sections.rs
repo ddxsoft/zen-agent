@@ -1,11 +1,14 @@
 use zen_agent_domain::{
-    ContextSectionBudgetSource, ContextSectionPlanState, ContextSectionPriority,
-    MemoryEvidenceChunk, MemoryRecord, ProfileFact, SkillContextBlock,
+    ContextBudgetPolicy, ContextSectionBudgetSource, ContextSectionPlanState,
+    ContextSectionPriority, MemoryEvidenceChunk, MemoryRecord, ProfileFact, SkillContextBlock,
 };
 
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     memory::workflow::retrieval::{render_memory_context, render_memory_evidence_summary},
+    session::workflow::context_pressure::{
+        ContextPressureController, ContextPressureControllerInput, ContextPressureDecisionKind,
+    },
     session::workflow::{
         prompt_sanitization::sanitize_prompt_text,
         skill_context::{render_available_skill_index, render_skill_context, SkillIndexEntry},
@@ -59,6 +62,9 @@ pub struct PromptSectionSnapshot {
 pub(crate) struct ComposedPromptSections {
     pub system_message: String,
     pub snapshots: Vec<PromptSectionSnapshot>,
+    pub dropped_sections: Vec<zen_agent_domain::ContextDropReason>,
+    pub pressure_controller_decision: String,
+    pub deterministic_compaction_attempted: bool,
 }
 
 pub(crate) struct PromptSourceSectionBuildInput<'a> {
@@ -107,21 +113,27 @@ pub(crate) fn compose_prompt_sections(sections: Vec<PromptSection>) -> String {
     compose_prompt_sections_with_metadata(sections).system_message
 }
 
+pub(crate) fn compose_prompt_sections_with_policy(
+    sections: Vec<PromptSection>,
+    policy: &ContextBudgetPolicy,
+    max_context_units: u32,
+    pressure_state: &str,
+) -> ComposedPromptSections {
+    let sections = normalize_prompt_sections(sections);
+    let output = ContextPressureController.apply(ContextPressureControllerInput {
+        max_context_units,
+        used_context_units: estimated_prompt_section_units(&sections),
+        pressure_state: pressure_state.to_owned(),
+        context_budget_policy: policy.clone(),
+        sections,
+    });
+    compose_from_pressure_output(output)
+}
+
 pub(crate) fn compose_prompt_sections_with_metadata(
     mut sections: Vec<PromptSection>,
 ) -> ComposedPromptSections {
-    sections.sort_by_key(|section| section.kind);
-    let sections = sections
-        .into_iter()
-        .filter(|section| !section.content.is_empty())
-        .map(|mut section| {
-            section.content = sanitize_prompt_text(&section.content);
-            if section.kind == PromptSectionKind::Checkpoint {
-                section.content = bounded_prompt_block(section.content, 2 * 1024);
-            }
-            section
-        })
-        .collect::<Vec<_>>();
+    let sections = normalize_prompt_sections(sections);
     let snapshots = sections
         .iter()
         .map(|section| PromptSectionSnapshot {
@@ -143,11 +155,59 @@ pub(crate) fn compose_prompt_sections_with_metadata(
     ComposedPromptSections {
         system_message,
         snapshots,
+        dropped_sections: Vec::new(),
+        pressure_controller_decision: "normal".to_owned(),
+        deterministic_compaction_attempted: false,
     }
 }
 
+fn compose_from_pressure_output(
+    output: crate::session::workflow::context_pressure::ContextPressureControllerOutput,
+) -> ComposedPromptSections {
+    let system_message = output
+        .sections
+        .into_iter()
+        .map(|section| section.content)
+        .collect();
+    ComposedPromptSections {
+        system_message,
+        snapshots: output.snapshots,
+        dropped_sections: output.dropped_sections,
+        pressure_controller_decision: match output.decision {
+            ContextPressureDecisionKind::Normal => "normal",
+            ContextPressureDecisionKind::Warn => "warn",
+            ContextPressureDecisionKind::Critical => "critical",
+            ContextPressureDecisionKind::RetryOverBudget => "retry_over_budget",
+        }
+        .to_owned(),
+        deterministic_compaction_attempted: output.deterministic_compaction_attempted,
+    }
+}
+
+fn normalize_prompt_sections(mut sections: Vec<PromptSection>) -> Vec<PromptSection> {
+    sections.sort_by_key(|section| section.kind);
+    sections
+        .into_iter()
+        .filter(|section| !section.content.is_empty())
+        .map(|mut section| {
+            section.content = sanitize_prompt_text(&section.content);
+            if section.kind == PromptSectionKind::Checkpoint {
+                section.content = bounded_prompt_block(section.content, 2 * 1024);
+            }
+            section
+        })
+        .collect::<Vec<_>>()
+}
+
+fn estimated_prompt_section_units(sections: &[PromptSection]) -> u32 {
+    sections
+        .iter()
+        .map(|section| ((section.content.chars().count() + 3) / 4) as u32)
+        .sum()
+}
+
 impl PromptSectionKind {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Workspace => "workspace",
             Self::ToolRules => "tool_rules",
@@ -164,7 +224,7 @@ impl PromptSectionKind {
         }
     }
 
-    fn m1_priority(self) -> ContextSectionPriority {
+    pub(crate) fn m1_priority(self) -> ContextSectionPriority {
         match self {
             Self::Workspace | Self::SelfImprovementPolicy => ContextSectionPriority::Critical,
             Self::Compression | Self::Checkpoint | Self::Recovery | Self::ToolRules => {
@@ -177,7 +237,7 @@ impl PromptSectionKind {
         }
     }
 
-    fn m1_budget_source(self) -> ContextSectionBudgetSource {
+    pub(crate) fn m1_budget_source(self) -> ContextSectionBudgetSource {
         match self {
             Self::Workspace | Self::SelfImprovementPolicy => {
                 ContextSectionBudgetSource::CriticalUncapped
@@ -193,7 +253,7 @@ impl PromptSectionKind {
         }
     }
 
-    fn m1_budget_rendered_bytes(self) -> Option<usize> {
+    pub(crate) fn m1_budget_rendered_bytes(self) -> Option<usize> {
         match self {
             Self::ToolRules => Some(768),
             Self::Memory => Some(4_096),
@@ -231,7 +291,7 @@ fn context_section_plan_state_as_str(state: ContextSectionPlanState) -> &'static
 }
 
 impl PromptSectionEvidenceClass {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Instruction => "instruction",
             Self::SourceRecord => "source_record",

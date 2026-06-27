@@ -2,10 +2,73 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionSource, MemoryDepositionState,
-    MemoryId, MemoryScope, ModelMessage, ModelMessageRole,
+    ContextBudgetPolicy, ContextSectionBudget, ContextSectionPriority, MemoryDepositionCandidate,
+    MemoryDepositionKind, MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope,
+    ModelMessage, ModelMessageRole, ProviderCalibrationMode,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
+
+#[test]
+fn provider_usage_calibration_changes_next_pressure_source_when_fresh() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .expect("system clock should be after unix epoch")
+        .as_secs();
+    let trace = zen_agent_app::build_prompt_pressure_trace_for_messages_for_test(
+        &[ModelMessage::system("calibrated")],
+        zen_agent_app::PromptPressureInputForTest {
+            workspace_id: Some("workspace-a".to_owned()),
+            session_id: Some("session-a".to_owned()),
+            provider: Some("stream-test".to_owned()),
+            model: Some("stream-model".to_owned()),
+            policy_digest: Some("policy-1".to_owned()),
+            section_schema_revision: 1,
+            provider_calibration_mode: ProviderCalibrationMode::Calibrated,
+            provider_max_context_units: Some(4_096),
+            latest_usage_total_tokens: Some(1_800),
+            latest_usage_recorded_at_unix_secs: Some(now),
+            workspace_override: None,
+            unsafe_allow_exceed_provider_window: false,
+        },
+    );
+
+    assert_eq!(trace.pressure_source, "provider_usage_calibrated");
+    assert_eq!(trace.pressure_source_legacy_alias.as_deref(), None);
+    assert_eq!(trace.calibration_source, "provider_usage_calibrated");
+    assert!(!format!("{trace:?}").contains("prompt_tokens=1800"));
+}
+
+#[test]
+fn stale_or_mismatched_provider_usage_falls_back_to_metadata_alias_compatible() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .expect("system clock should be after unix epoch")
+        .as_secs();
+    let trace = zen_agent_app::build_prompt_pressure_trace_for_messages_for_test(
+        &[ModelMessage::system("stale")],
+        zen_agent_app::PromptPressureInputForTest {
+            workspace_id: Some("workspace-a".to_owned()),
+            session_id: Some("session-a".to_owned()),
+            provider: Some("stream-test".to_owned()),
+            model: Some("stream-model".to_owned()),
+            policy_digest: Some("policy-1".to_owned()),
+            section_schema_revision: 1,
+            provider_calibration_mode: ProviderCalibrationMode::Calibrated,
+            provider_max_context_units: Some(4_096),
+            latest_usage_total_tokens: Some(1_800),
+            latest_usage_recorded_at_unix_secs: Some(now.saturating_sub(60 * 60 * 48)),
+            workspace_override: None,
+            unsafe_allow_exceed_provider_window: false,
+        },
+    );
+
+    assert_eq!(trace.pressure_source, "provider_metadata_estimate");
+    assert_eq!(
+        trace.pressure_source_legacy_alias.as_deref(),
+        Some("estimate_provider_metadata")
+    );
+    assert_eq!(trace.calibration_source, "stale_provider_usage");
+}
 
 #[test]
 fn prompt_sections_render_in_stable_contract_order() {
@@ -72,6 +135,147 @@ fn prompt_sections_project_budget_usage_from_assembly_plan() -> Result<()> {
         assert_eq!(section.state, "selected");
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn default_policy_keeps_prompt_sections_untrimmed_under_budget() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "budget-rich".to_owned(),
+            "Prompt sections should remain selected when budget is generous.".to_owned(),
+        )
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "budget rich")
+        .await?;
+
+    assert!(snapshot
+        .prompt_sections
+        .iter()
+        .all(|section| section.state == "selected"));
+    assert!(snapshot
+        .prompt_sections
+        .iter()
+        .all(|section| section.reason_code.is_none()));
+    assert!(snapshot.prompt_trace.dropped_sections.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_section_budget_trims_low_priority_sections_with_reason_codes() -> Result<()> {
+    let mut policy = ContextBudgetPolicy::legacy_default();
+    policy.section_budgets = vec![ContextSectionBudget {
+        kind: "memory_evidence".to_owned(),
+        priority: ContextSectionPriority::Low,
+        max_rendered_bytes: Some(1),
+        max_context_units: None,
+    }];
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .memory()
+        .ingest_memory_evidence_for_test(
+            started.session_id.clone(),
+            None,
+            "memory evidence section budget should trim this content".to_owned(),
+        )
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "section budget trim")
+        .await?;
+
+    let memory_evidence = snapshot
+        .prompt_sections
+        .iter()
+        .find(|section| section.kind == "memory_evidence")
+        .expect("memory evidence section");
+    assert!(matches!(
+        memory_evidence.state.as_str(),
+        "truncated" | "dropped"
+    ));
+    assert!(matches!(
+        memory_evidence.reason_code.as_deref(),
+        Some("section_cap_exceeded") | Some("low_priority_trimmed") | Some("budget_exhausted")
+    ));
+    assert!(snapshot
+        .prompt_trace
+        .dropped_sections
+        .iter()
+        .any(|drop| drop.section_kind == "memory_evidence"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn critical_pressure_trace_reports_controller_decision_and_dropped_sections() -> Result<()> {
+    let mut policy = ContextBudgetPolicy::legacy_default();
+    policy.max_context_units = Some(1);
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let long_body = "controller pressure ".repeat(200);
+    service
+        .memory()
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "critical pressure".to_owned(),
+            long_body,
+        )
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "critical pressure")
+        .await?;
+
+    assert_eq!(
+        snapshot.prompt_trace.pressure_controller_decision,
+        "critical"
+    );
+    assert!(!snapshot.prompt_trace.dropped_sections.is_empty());
+    assert!(!snapshot.prompt_trace.deterministic_compaction_attempted);
+    Ok(())
+}
+
+#[test]
+fn m2_does_not_enable_llm_compaction_or_vector_recall() {
+    let trace = zen_agent_app::build_prompt_pressure_trace_for_messages_for_test(
+        &[ModelMessage::system("m2 non-goal guard")],
+        zen_agent_app::PromptPressureInputForTest {
+            workspace_id: Some("workspace-a".to_owned()),
+            session_id: Some("session-a".to_owned()),
+            provider: Some("stream-test".to_owned()),
+            model: Some("stream-model".to_owned()),
+            policy_digest: Some("policy-1".to_owned()),
+            section_schema_revision: 1,
+            provider_calibration_mode: ProviderCalibrationMode::DiagnosticsOnly,
+            provider_max_context_units: Some(4_096),
+            latest_usage_total_tokens: None,
+            latest_usage_recorded_at_unix_secs: None,
+            workspace_override: None,
+            unsafe_allow_exceed_provider_window: false,
+        },
+    );
+
+    assert!(!trace.deterministic_compaction_attempted);
+    assert!(trace.memory_recall_adapter_path.is_none());
+    let debug = format!("{trace:?}");
+    assert!(!debug.contains("embedding"));
+    assert!(!debug.contains("hybrid"));
 }
 
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
@@ -153,7 +357,7 @@ async fn context_service_builds_prompt_context_snapshot_for_active_session() -> 
         snapshot.messages.last().map(|message| &message.role),
         Some(&ModelMessageRole::User)
     );
-    assert_eq!(snapshot.prompt_trace.pressure_source, "heuristic");
+    assert_eq!(snapshot.prompt_trace.pressure_source, "heuristic_estimate");
     assert_eq!(snapshot.prompt_trace.calibration_source, "none");
     assert_eq!(
         snapshot.prompt_trace.degraded_reason.as_deref(),
@@ -321,7 +525,7 @@ async fn submit_prompt_uses_provider_metadata_for_pre_call_pressure_limit() -> R
     assert!(context.payload_json.contains("\"max_context_units\":4096"));
     assert!(context
         .payload_json
-        .contains("\"pressure_source\":\"estimate_provider_metadata\""));
+        .contains("\"pressure_source\":\"provider_metadata_estimate\""));
     assert!(context
         .payload_json
         .contains("\"calibration_source\":\"none\""));
@@ -355,14 +559,16 @@ async fn submit_prompt_falls_back_to_heuristic_pressure_without_provider_limit()
     assert!(context.payload_json.contains("\"max_context_units\":8000"));
     assert!(context
         .payload_json
-        .contains("\"pressure_source\":\"heuristic\""));
+        .contains("\"pressure_source\":\"heuristic_estimate\""));
     assert!(context
         .payload_json
         .contains("\"calibration_source\":\"none\""));
     assert!(context
         .payload_json
         .contains("\"degraded_reason\":\"missing_provider_max_context_units\""));
-    assert!(context.payload_json.contains("pressure_source=heuristic"));
+    assert!(context
+        .payload_json
+        .contains("pressure_source=heuristic_estimate"));
     Ok(())
 }
 
@@ -375,7 +581,7 @@ fn default_policy_matches_legacy_hardcoded_budgets() -> Result<()> {
     );
 
     assert_eq!(trace.max_context_units, 8_000);
-    assert_eq!(trace.pressure_source, "heuristic");
+    assert_eq!(trace.pressure_source, "heuristic_estimate");
     assert_eq!(
         trace.degraded_reason.as_deref(),
         Some("missing_provider_max_context_units")

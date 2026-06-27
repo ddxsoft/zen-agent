@@ -255,6 +255,8 @@ pub struct ContextSignalEmittedPayload {
     #[serde(default)]
     pub pressure_source: String,
     #[serde(default)]
+    pub pressure_source_legacy_alias: Option<String>,
+    #[serde(default)]
     pub calibration_source: String,
     #[serde(default)]
     pub degraded_reason: Option<String>,
@@ -294,6 +296,10 @@ pub struct ContextSignalEmittedPayload {
     pub tool_rule_projection_truncated: bool,
     #[serde(default)]
     pub tool_rule_projection_note: String,
+    #[serde(default)]
+    pub pressure_controller_decision: String,
+    #[serde(default)]
+    pub deterministic_compaction_attempted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

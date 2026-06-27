@@ -247,6 +247,7 @@ impl ApprovedToolContinuationService {
             prompt_context.source_first_sequence_no,
             prompt_context.source_last_sequence_no,
             prompt_context.compression_reason.as_deref(),
+            &zen_agent_domain::ContextBudgetPolicy::legacy_default(),
             memory_context.memories.len(),
             0,
             replay_events.len(),

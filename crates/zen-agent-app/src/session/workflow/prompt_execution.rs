@@ -330,8 +330,17 @@ impl PromptExecutionWorkflow {
             note.push_str(" tool_rule_projection_note=");
             note.push_str(&trace.tool_rule_projection_note);
         }
+        note.push_str(" pressure_controller_decision=");
+        note.push_str(&trace.pressure_controller_decision);
+        if trace.deterministic_compaction_attempted {
+            note.push_str(" deterministic_compaction_attempted=true");
+        }
         note.push_str(" pressure_source=");
         note.push_str(&trace.pressure_source);
+        if let Some(alias) = trace.pressure_source_legacy_alias.as_deref() {
+            note.push_str(" pressure_source_legacy_alias=");
+            note.push_str(alias);
+        }
         note.push_str(" context_policy_source=");
         note.push_str(&trace.context_policy_source);
         if trace.provider_window_clamped {
@@ -355,6 +364,7 @@ impl PromptExecutionWorkflow {
             max_context_units: trace.max_context_units,
             note: sanitize_diagnostic_note(&note),
             pressure_source: trace.pressure_source.clone(),
+            pressure_source_legacy_alias: trace.pressure_source_legacy_alias.clone(),
             calibration_source: trace.calibration_source.clone(),
             degraded_reason: trace.degraded_reason.clone(),
             context_policy_source: trace.context_policy_source.clone(),
@@ -375,6 +385,8 @@ impl PromptExecutionWorkflow {
             tool_rule_projection_rendered_chars: trace.tool_rule_projection_rendered_chars,
             tool_rule_projection_truncated: trace.tool_rule_projection_truncated,
             tool_rule_projection_note: trace.tool_rule_projection_note.clone(),
+            pressure_controller_decision: trace.pressure_controller_decision.clone(),
+            deterministic_compaction_attempted: trace.deterministic_compaction_attempted,
         }
     }
 
@@ -397,7 +409,10 @@ impl PromptExecutionWorkflow {
             note: sanitize_diagnostic_note(&note),
             pressure_source: latest_context
                 .map(|payload| payload.pressure_source.clone())
-                .unwrap_or_else(|| "heuristic".to_owned()),
+                .unwrap_or_else(|| "heuristic_estimate".to_owned()),
+            pressure_source_legacy_alias: latest_context
+                .and_then(|payload| payload.pressure_source_legacy_alias.clone())
+                .or_else(|| Some("heuristic".to_owned())),
             calibration_source: latest_context
                 .map(|payload| payload.calibration_source.clone())
                 .unwrap_or_else(|| "none".to_owned()),
@@ -447,6 +462,12 @@ impl PromptExecutionWorkflow {
             tool_rule_projection_note: latest_context
                 .map(|payload| payload.tool_rule_projection_note.clone())
                 .unwrap_or_default(),
+            pressure_controller_decision: latest_context
+                .map(|payload| payload.pressure_controller_decision.clone())
+                .unwrap_or_else(|| "normal".to_owned()),
+            deterministic_compaction_attempted: latest_context
+                .map(|payload| payload.deterministic_compaction_attempted)
+                .unwrap_or(false),
         }
     }
 

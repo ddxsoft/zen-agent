@@ -62,6 +62,12 @@ pub enum ProviderCalibrationMode {
     Calibrated,
 }
 
+impl Default for ProviderCalibrationMode {
+    fn default() -> Self {
+        Self::DiagnosticsOnly
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ContextPolicySource {
     WorkspaceOverride,
