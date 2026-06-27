@@ -3,9 +3,9 @@ use uuid::Uuid;
 use zen_agent_app::CreateStewardshipGoalRequest;
 use zen_agent_app::MemoryOnDemandRecallInput;
 use zen_agent_domain::{
-    MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
-    MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState, MemoryId,
-    MemoryImportanceSignal, MemoryImportanceTag, MemoryScope,
+    ContextBudgetPolicy, MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionCandidate,
+    MemoryDepositionKind, MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState,
+    MemoryId, MemoryImportanceSignal, MemoryImportanceTag, MemoryScope,
 };
 
 fn on_demand_recall_input(query_text: &str) -> MemoryOnDemandRecallInput {
@@ -567,6 +567,62 @@ async fn context_service_gathers_existing_prompt_inputs_without_regression() -> 
     assert!(system.contains("SESSION MEMORY"));
     assert_eq!(snapshot.memory_recall_state, "ok");
     assert_eq!(snapshot.memory_recall_note, "used_selective");
+    Ok(())
+}
+
+#[tokio::test]
+async fn context_policy_controls_memory_recall_budget_without_changing_default() -> Result<()> {
+    let default_service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let default_started = default_service.session().start_session().await?;
+    for index in 0..15 {
+        default_service
+            .memory()
+            .remember_workspace_memory(
+                default_started.workspace_id.clone(),
+                format!("policy recall {index:02}"),
+                format!("policy recall shared term default budget item {index:02}"),
+            )
+            .await?;
+    }
+
+    let default_snapshot = default_service
+        .build_prompt_context_snapshot_for_test(
+            default_started.session_id,
+            "policy recall shared term default budget",
+        )
+        .await?;
+    assert!(default_snapshot.memory_recall_selected_count <= Some(12));
+    assert_eq!(default_snapshot.memory_recall_state, "ok");
+
+    let mut policy = ContextBudgetPolicy::legacy_default();
+    policy.memory_recall_limit = 2;
+    policy.memory_recall_char_budget = 128;
+    let limited_service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let limited_started = limited_service.session().start_session().await?;
+    for index in 0..15 {
+        limited_service
+            .memory()
+            .remember_workspace_memory(
+                limited_started.workspace_id.clone(),
+                format!("policy recall {index:02}"),
+                format!("policy recall shared term limited budget item {index:02}"),
+            )
+            .await?;
+    }
+
+    let limited_snapshot = limited_service
+        .build_prompt_context_snapshot_for_test(
+            limited_started.session_id,
+            "policy recall shared term limited budget",
+        )
+        .await?;
+    assert!(limited_snapshot.memory_recall_selected_count <= Some(2));
+    assert_eq!(limited_snapshot.memory_recall_state, "ok");
     Ok(())
 }
 

@@ -100,19 +100,19 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    AssistantTurnCompletedPayload, CompressionLayer, ExecutableSourceLifecycleEvidence,
-    ExecutableSourceLifecycleSnapshot, ExperienceRecord, ExternalSourceId, ExternalSourceKind,
-    FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
-    LlmCompactionBreakerPolicy, LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot,
-    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
-    PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
-    SkillContextAttachedPayload, SkillContextBlock, SkillVersionId, StewardshipGoal,
-    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
-    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord, WatchTrigger,
+    AssistantTurnCompletedPayload, CompressionLayer, ContextBudgetPolicy,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, ExperienceRecord,
+    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind,
+    HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
+    McpAuthorizationState, McpCatalogSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot,
+    MemoryDepositionPolicy, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
+    MemoryFailureCategory, ModelToolCall, PersonalBudgetLimit, ProviderErrorClassifiedPayload,
+    ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SessionId, SkillContextAttachedPayload, SkillContextBlock,
+    SkillVersionId, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId,
+    TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, WatchTrigger,
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
@@ -178,6 +178,7 @@ pub(crate) struct RuntimeOptions {
     pub llm_compaction_policy: LlmCompactionPolicy,
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
     pub memory_deposition_policy: MemoryDepositionPolicy,
+    pub context_budget_policy: ContextBudgetPolicy,
 }
 impl std::fmt::Debug for RuntimeOptions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -395,13 +396,16 @@ impl RuntimeServices {
             approvals: handles.approvals.clone(),
             background_jobs: handles.background_jobs.clone(),
         }));
-        let prompt_context = Arc::new(PromptContextService::new(PromptContextServiceDeps {
-            memories: handles.memories.clone(),
-            memory_deposition: handles.memory_deposition.clone(),
-            evidence: handles.memory_evidence.clone(),
-            profiles: handles.profiles.clone(),
-            skill_registry: handles.skill_registry.clone(),
-        }));
+        let prompt_context = Arc::new(PromptContextService::new_with_policy(
+            PromptContextServiceDeps {
+                memories: handles.memories.clone(),
+                memory_deposition: handles.memory_deposition.clone(),
+                evidence: handles.memory_evidence.clone(),
+                profiles: handles.profiles.clone(),
+                skill_registry: handles.skill_registry.clone(),
+            },
+            options.context_budget_policy.clone(),
+        ));
         let task = Arc::new(TaskService::new(TaskServiceDeps {
             tasks: handles.tasks.clone(),
             task_events: handles.task_events.clone(),

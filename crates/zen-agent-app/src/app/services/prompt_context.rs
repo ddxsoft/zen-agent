@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryFailureCategory, MemoryRecallOutcome,
-    MemoryRecallQuery, MemoryRecallZeroMatchBucket, MemoryRecord, MemoryRuntimeState, MemoryScope,
-    SessionId,
+    ContextBudgetPolicy, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryFailureCategory,
+    MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallZeroMatchBucket, MemoryRecord,
+    MemoryRuntimeState, MemoryScope, SessionId,
 };
 use zen_agent_ports::{
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort,
@@ -27,10 +27,7 @@ use crate::memory::workflow::importance::{
     apply_importance_rerank, MAX_IMPORTANCE_RERANK_CANDIDATES,
 };
 
-const MEMORY_RECALL_LIMIT: usize = 12;
-const MEMORY_RECALL_CHAR_BUDGET: usize = 4096;
 const MAX_TOOL_RULE_PROJECTION_CANDIDATES: usize = 16;
-const TOOL_RULE_PROMPT_CHAR_CAP: usize = 768;
 
 #[derive(Clone)]
 pub(crate) struct PromptContextServiceDeps {
@@ -44,11 +41,22 @@ pub(crate) struct PromptContextServiceDeps {
 #[derive(Clone)]
 pub(crate) struct PromptContextService {
     deps: PromptContextServiceDeps,
+    context_policy: ContextBudgetPolicy,
 }
 
 impl PromptContextService {
     pub(crate) fn new(deps: PromptContextServiceDeps) -> Self {
-        Self { deps }
+        Self::new_with_policy(deps, ContextBudgetPolicy::legacy_default())
+    }
+
+    pub(crate) fn new_with_policy(
+        deps: PromptContextServiceDeps,
+        context_policy: ContextBudgetPolicy,
+    ) -> Self {
+        Self {
+            deps,
+            context_policy,
+        }
     }
 
     pub(crate) const fn service_name(&self) -> &'static str {
@@ -83,8 +91,10 @@ impl PromptContextSources for PromptContextService {
                 ],
                 prompt: input.prompt_text.clone(),
                 limit: MAX_IMPORTANCE_RERANK_CANDIDATES,
-                char_budget: MEMORY_RECALL_CHAR_BUDGET,
-                min_score: Some(1),
+                char_budget: self.context_policy.memory_recall_char_budget,
+                min_score: Some(policy_min_score_for_recall_query(
+                    self.context_policy.memory_recall_min_score,
+                )),
                 now: OffsetDateTime::now_utc(),
             })
             .await
@@ -94,10 +104,15 @@ impl PromptContextSources for PromptContextService {
                     .apply_importance_to_prompt_recall(
                         &input.workspace_id,
                         outcome,
-                        MEMORY_RECALL_LIMIT,
+                        self.context_policy.memory_recall_limit,
                     )
                     .await;
-                build_memory_recall_source_data(outcome, note_override)
+                build_memory_recall_source_data(
+                    outcome,
+                    note_override,
+                    self.context_policy.memory_recall_limit,
+                    self.context_policy.memory_recall_char_budget,
+                )
             }
             Err(error) => MemoryRecallSourceData {
                 memories: Vec::new(),
@@ -137,7 +152,10 @@ impl PromptContextSources for PromptContextService {
         let profile_facts = self
             .deps
             .profiles
-            .list_active_profile_facts_for_context(&input.workspace_id, 16)
+            .list_active_profile_facts_for_context(
+                &input.workspace_id,
+                self.context_policy.profile_fact_limit,
+            )
             .await?;
         let skill_blocks = self
             .deps
@@ -146,6 +164,7 @@ impl PromptContextSources for PromptContextService {
             .await?
             .into_iter()
             .flat_map(|version| version.context_blocks)
+            .take(self.context_policy.skill_block_limit)
             .collect();
 
         Ok(PromptContextSourceData {
@@ -206,6 +225,8 @@ struct ToolRuleProjectionSourceData {
 fn build_memory_recall_source_data(
     mut outcome: MemoryRecallOutcome,
     note_override: Option<String>,
+    memory_recall_limit: usize,
+    memory_recall_char_budget: usize,
 ) -> MemoryRecallSourceData {
     let results = std::mem::take(&mut outcome.results);
     if results.is_empty() {
@@ -234,7 +255,7 @@ fn build_memory_recall_source_data(
     }
 
     let selected_results =
-        select_memory_recall_results_for_prompt(results, MEMORY_RECALL_CHAR_BUDGET);
+        select_memory_recall_results_for_prompt(results, memory_recall_char_budget);
     outcome.diagnostics.selected_count = selected_results.len() as u32;
     let memory_recall_top_result_breakdown =
         render_memory_recall_score_breakdown(selected_results.first());
@@ -242,8 +263,8 @@ fn build_memory_recall_source_data(
     let memory_recall_citations = build_memory_recall_citations(&selected_results);
     let memory_recall_summary = render_memory_recall_summary(
         &memory_recall_citations,
-        MEMORY_RECALL_LIMIT,
-        MEMORY_RECALL_CHAR_BUDGET,
+        memory_recall_limit,
+        memory_recall_char_budget,
         rendered_chars,
     );
     let memories = selected_results
@@ -312,6 +333,10 @@ fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
     } else {
         MemoryFailureCategory::Unknown
     }
+}
+
+fn policy_min_score_for_recall_query(min_score: i64) -> u32 {
+    u32::try_from(min_score).unwrap_or(0)
 }
 
 impl PromptContextService {
@@ -385,8 +410,10 @@ impl PromptContextService {
         }
 
         let candidate_count = memories.len() as u32;
-        let (bounded_memories, rendered_chars, truncated) =
-            bound_tool_rule_memories_for_prompt(memories);
+        let (bounded_memories, rendered_chars, truncated) = bound_tool_rule_memories_for_prompt(
+            memories,
+            self.context_policy.tool_rule_prompt_char_cap,
+        );
         ToolRuleProjectionSourceData {
             count: candidate_count,
             memories: bounded_memories,
@@ -437,7 +464,7 @@ impl PromptContextService {
         session_id: &SessionId,
         active_goal_id: Option<&str>,
     ) -> Result<Vec<zen_agent_domain::MemoryEvidenceChunk>> {
-        const MEMORY_EVIDENCE_LIMIT: usize = 8;
+        let memory_evidence_limit = self.context_policy.memory_evidence_limit;
 
         let mut chunks = Vec::new();
         let mut seen_chunk_ids = HashSet::new();
@@ -452,15 +479,15 @@ impl PromptContextService {
                     session_id: None,
                     include_lifecycle_states: None,
                     include_review_states: None,
-                    limit: MEMORY_EVIDENCE_LIMIT as u32,
+                    limit: memory_evidence_limit as u32,
                 },
-                MEMORY_EVIDENCE_LIMIT,
+                memory_evidence_limit,
             )
             .await?;
         }
 
-        if chunks.len() < MEMORY_EVIDENCE_LIMIT {
-            let remaining = MEMORY_EVIDENCE_LIMIT - chunks.len();
+        if chunks.len() < memory_evidence_limit {
+            let remaining = memory_evidence_limit - chunks.len();
             self.append_memory_evidence_query_results(
                 &mut chunks,
                 &mut seen_chunk_ids,
@@ -473,13 +500,13 @@ impl PromptContextService {
                     include_review_states: None,
                     limit: remaining as u32,
                 },
-                MEMORY_EVIDENCE_LIMIT,
+                memory_evidence_limit,
             )
             .await?;
         }
 
-        if active_goal_id.is_some() && chunks.len() < MEMORY_EVIDENCE_LIMIT {
-            let remaining = MEMORY_EVIDENCE_LIMIT - chunks.len();
+        if active_goal_id.is_some() && chunks.len() < memory_evidence_limit {
+            let remaining = memory_evidence_limit - chunks.len();
             self.append_memory_evidence_query_results(
                 &mut chunks,
                 &mut seen_chunk_ids,
@@ -492,7 +519,7 @@ impl PromptContextService {
                     include_review_states: None,
                     limit: remaining as u32,
                 },
-                MEMORY_EVIDENCE_LIMIT,
+                memory_evidence_limit,
             )
             .await?;
         }
@@ -521,6 +548,7 @@ impl PromptContextService {
 
 fn bound_tool_rule_memories_for_prompt(
     memories: Vec<MemoryRecord>,
+    tool_rule_prompt_char_cap: usize,
 ) -> (Vec<MemoryRecord>, u32, bool) {
     let header_chars = "\n\nWORKSPACE TOOL RULES\n".chars().count();
     let mut used = header_chars;
@@ -531,17 +559,17 @@ fn bound_tool_rule_memories_for_prompt(
         let prefix = format!("- {} MEMORY | {}: ", memory.scope.as_str(), memory.title);
         let suffix_chars = 1usize;
         let full_cost = prefix.chars().count() + memory.content.chars().count() + suffix_chars;
-        if used.saturating_add(full_cost) <= TOOL_RULE_PROMPT_CHAR_CAP {
+        if used.saturating_add(full_cost) <= tool_rule_prompt_char_cap {
             used += full_cost;
             selected.push(memory);
             continue;
         }
 
-        let remaining = TOOL_RULE_PROMPT_CHAR_CAP.saturating_sub(used);
+        let remaining = tool_rule_prompt_char_cap.saturating_sub(used);
         if remaining > prefix.chars().count() + suffix_chars {
             let content_budget = remaining - prefix.chars().count() - suffix_chars;
             memory.content = memory.content.chars().take(content_budget).collect();
-            used = TOOL_RULE_PROMPT_CHAR_CAP;
+            used = tool_rule_prompt_char_cap;
             selected.push(memory);
         }
         truncated = true;

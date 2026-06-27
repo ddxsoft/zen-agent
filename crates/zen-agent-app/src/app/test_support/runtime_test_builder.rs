@@ -3,9 +3,9 @@ use std::{collections::BTreeMap, ops::Deref, path::PathBuf, sync::Arc};
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ChatCompletionRequest, ExternalSourceTrustPolicy, LlmCompactionPolicy, ManagedRuntimeConfig,
-    ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryDepositionPolicy, ModelMessage,
-    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
+    ChatCompletionRequest, ContextBudgetPolicy, ExternalSourceTrustPolicy, LlmCompactionPolicy,
+    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryDepositionPolicy,
+    ModelMessage, RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
     RuntimeSideEffectMode,
 };
 use zen_agent_ports::ChatModelPort;
@@ -19,9 +19,8 @@ use crate::{
     RuntimeBuilder, ZenAgentApp,
 };
 use zen_agent_ports::{
-    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, McpClientPort,
-    McpToolGrantStorePort, RuntimeResolveRequest, RuntimeResolverPort,
-    SkillPackageStateStorePort,
+    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, McpClientPort, McpToolGrantStorePort,
+    RuntimeResolveRequest, RuntimeResolverPort, SkillPackageStateStorePort,
 };
 
 use super::mcp::stdio_mcp_trust_policy_for_test;
@@ -34,6 +33,7 @@ pub struct RuntimeTestBuilder {
     pub(crate) workspace_root: Option<PathBuf>,
     pub(crate) session_tool_budget: Option<u32>,
     pub(crate) memory_deposition_policy: Option<MemoryDepositionPolicy>,
+    pub(crate) context_budget_policy: Option<ContextBudgetPolicy>,
     pub(crate) faulty_memory_quality_rollup: bool,
 }
 
@@ -123,6 +123,11 @@ impl RuntimeTestBuilder {
         self
     }
 
+    pub fn with_context_budget_policy(mut self, policy: ContextBudgetPolicy) -> Self {
+        self.context_budget_policy = Some(policy);
+        self
+    }
+
     pub fn with_faulty_memory_quality_rollup(mut self) -> Self {
         self.faulty_memory_quality_rollup = true;
         self
@@ -131,6 +136,7 @@ impl RuntimeTestBuilder {
     pub async fn build(self) -> Result<RuntimeTestContext> {
         let session_tool_budget = self.session_tool_budget;
         let memory_deposition_policy = self.memory_deposition_policy.clone();
+        let context_budget_policy = self.context_budget_policy.clone();
         let (database_url, workspace_root) = self.fixture_locations();
         let mut builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url.clone())
@@ -140,6 +146,9 @@ impl RuntimeTestBuilder {
         }
         if let Some(policy) = memory_deposition_policy {
             builder = builder.with_memory_deposition_policy(policy);
+        }
+        if let Some(policy) = context_budget_policy {
+            builder = builder.with_context_budget_policy(policy);
         }
         let app = builder.build().await?;
         Ok(RuntimeTestContext {
@@ -168,6 +177,7 @@ impl RuntimeTestBuilder {
     {
         let session_tool_budget = self.session_tool_budget;
         let memory_deposition_policy = self.memory_deposition_policy.clone();
+        let context_budget_policy = self.context_budget_policy.clone();
         let (database_url, workspace_root) = self.fixture_locations();
         let mut builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url.clone())
@@ -177,6 +187,9 @@ impl RuntimeTestBuilder {
         }
         if let Some(policy) = memory_deposition_policy {
             builder = builder.with_memory_deposition_policy(policy);
+        }
+        if let Some(policy) = context_budget_policy {
+            builder = builder.with_context_budget_policy(policy);
         }
         let app = builder.build_with_chat_model(chat_model).await?;
         Ok(RuntimeTestContext {

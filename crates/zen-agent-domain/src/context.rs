@@ -119,7 +119,8 @@ impl ContextBudgetPolicy {
             policy_source = ContextPolicySource::WorkspaceOverride;
             if let Some(max_context_units) = override_policy.max_context_units {
                 if let Some(provider_max) = input.provider_max_context_units {
-                    if max_context_units > provider_max && !input.unsafe_allow_exceed_provider_window
+                    if max_context_units > provider_max
+                        && !input.unsafe_allow_exceed_provider_window
                     {
                         policy.max_context_units = Some(provider_max);
                         provider_window_clamped = true;
@@ -165,5 +166,11 @@ impl ContextBudgetPolicy {
                 .is_none()
                 .then(|| "missing_provider_max_context_units".to_owned()),
         }
+    }
+}
+
+impl Default for ContextBudgetPolicy {
+    fn default() -> Self {
+        Self::legacy_default()
     }
 }

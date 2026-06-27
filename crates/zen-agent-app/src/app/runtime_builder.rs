@@ -6,7 +6,7 @@ use zen_agent_adapters::{
     StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
     StaticToolRegistry, StubChatModel,
 };
-use zen_agent_domain::{MemoryDepositionPolicy, PersonalBudgetLimit};
+use zen_agent_domain::{ContextBudgetPolicy, MemoryDepositionPolicy, PersonalBudgetLimit};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
@@ -60,6 +60,7 @@ pub struct RuntimeDependencyConfig {
     remote_registry_evidence_store: Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
     remote_registry_review_store: Option<Arc<dyn RemoteRegistryReviewStorePort>>,
     memory_deposition_policy: Option<MemoryDepositionPolicy>,
+    context_budget_policy: Option<ContextBudgetPolicy>,
 }
 
 #[derive(Clone, Default)]
@@ -232,6 +233,11 @@ impl RuntimeBuilder {
         self
     }
 
+    pub fn with_context_budget_policy(mut self, policy: ContextBudgetPolicy) -> Self {
+        self.config.context_budget_policy = Some(policy);
+        self
+    }
+
     pub async fn build(self) -> anyhow::Result<ZenAgentApp> {
         let config = self.config.clone();
         let runtime_options = self.runtime_options();
@@ -390,6 +396,7 @@ impl RuntimeBuilder {
             remote_registry_evidence_store: self.config.remote_registry_evidence_store,
             remote_registry_review_store: self.config.remote_registry_review_store,
             memory_deposition_policy: self.config.memory_deposition_policy.unwrap_or_default(),
+            context_budget_policy: self.config.context_budget_policy.unwrap_or_default(),
             ..RuntimeOptions::default()
         }
     }
