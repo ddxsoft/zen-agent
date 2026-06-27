@@ -370,6 +370,33 @@ fn memory_quality_vector_readiness_is_advisory_only() -> Result<()> {
 }
 
 #[test]
+fn m3_diagnostics_sources_do_not_introduce_non_goal_recall_or_policy_tuning() {
+    let sources = [
+        include_str!("../src/app/services/diagnostics.rs"),
+        include_str!("../src/app/services/turn.rs"),
+        include_str!("../src/session/context_service.rs"),
+        include_str!("../src/session/workflow/prompt_execution.rs"),
+    ]
+    .join("\n");
+
+    for forbidden in [
+        "raw_prompt",
+        "raw_memory",
+        "raw_embedding",
+        "embedding_vector",
+        "query_vector",
+        "provider_response",
+        "provider_prompt",
+        "auto_tune",
+        "autotune",
+        "graph_recall",
+        "memory_tree",
+    ] {
+        assert!(!sources.contains(forbidden), "forbidden={forbidden}");
+    }
+}
+
+#[test]
 fn hybrid_recall_gate_requires_policy_candidate_ready_and_triage() -> Result<()> {
     let candidate_ready = zen_agent_app::memory_quality_snapshot_for_readiness_test(
         60, 100, 0.20, 0.25, 0.20, 0.20, 1,

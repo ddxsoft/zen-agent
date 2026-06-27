@@ -117,6 +117,47 @@ async fn sqlite_memory_vector_index_is_rebuildable_and_deletable_without_memory_
 }
 
 #[tokio::test]
+async fn sqlite_memory_vector_index_schema_excludes_raw_embeddings_and_external_provider_columns(
+) -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-vector-index-privacy-schema");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    drop(store);
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let columns =
+        sqlx::query("SELECT name FROM pragma_table_info('memory_vector_index') ORDER BY cid")
+            .fetch_all(&pool)
+            .await?
+            .into_iter()
+            .map(|row| row.get::<String, _>("name"))
+            .collect::<Vec<_>>();
+
+    assert_eq!(
+        columns,
+        vec![
+            "memory_id",
+            "workspace_id",
+            "scope",
+            "index_revision",
+            "content_terms",
+            "updated_at"
+        ]
+    );
+    let rendered = columns.join(",");
+    for forbidden in [
+        "raw_memory",
+        "raw_prompt",
+        "embedding_vector",
+        "query_vector",
+        "provider",
+        "external_vector",
+    ] {
+        assert!(!rendered.contains(forbidden), "forbidden={forbidden}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn sqlite_memory_importance_schema_is_created() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-importance-schema");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
