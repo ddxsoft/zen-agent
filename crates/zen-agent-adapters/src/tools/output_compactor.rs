@@ -19,7 +19,7 @@ impl ToolOutputCompactorPort for BuiltinToolOutputCompactor {
         request: ToolOutputCompactionRequest,
     ) -> Result<ToolOutputCompactionResult> {
         let original_byte_count = request.original_output_json.len();
-        let (tier, rule, compacted_output_json) = reduce_tool_output_projection(
+        let (tier, rule, compacted_output_json, degraded_reason) = reduce_tool_output_projection(
             &request.tool_name,
             &request.original_output_json,
             &request.reduction_policy,
@@ -31,7 +31,7 @@ impl ToolOutputCompactorPort for BuiltinToolOutputCompactor {
             rule,
             original_byte_count,
             compacted_byte_count,
-            None,
+            degraded_reason,
         )?
         .with_reduction_tier(tier);
 
@@ -46,7 +46,12 @@ pub fn reduce_tool_output_projection(
     tool_name: &str,
     original_output_json: &str,
     policy: &ContextReductionPolicy,
-) -> Result<(ToolOutputReductionTier, ToolOutputCompactionRule, String)> {
+) -> Result<(
+    ToolOutputReductionTier,
+    ToolOutputCompactionRule,
+    String,
+    Option<String>,
+)> {
     if !policy.new_reduction_stages_enabled || policy.tool_result_budget_bytes == 0 {
         let (rule, compacted) = compact_output(tool_name, original_output_json)?;
         let tier = if matches!(rule, ToolOutputCompactionRule::None) {
@@ -54,7 +59,7 @@ pub fn reduce_tool_output_projection(
         } else {
             ToolOutputReductionTier::RuleCompaction
         };
-        return Ok((tier, rule, compacted));
+        return Ok((tier, rule, compacted, None));
     }
 
     if original_output_json.len() <= policy.tool_result_budget_bytes {
@@ -62,15 +67,32 @@ pub fn reduce_tool_output_projection(
             ToolOutputReductionTier::InlineBudget,
             ToolOutputCompactionRule::None,
             original_output_json.to_owned(),
+            None,
         ));
     }
 
     if policy.deterministic_tool_rules_enabled {
-        let (rule, compacted) = compact_output(tool_name, original_output_json)?;
-        if !matches!(rule, ToolOutputCompactionRule::None)
-            && compacted.len() <= original_output_json.len()
-        {
-            return Ok((ToolOutputReductionTier::RuleCompaction, rule, compacted));
+        match compact_output(tool_name, original_output_json) {
+            Ok((rule, compacted))
+                if !matches!(rule, ToolOutputCompactionRule::None)
+                    && compacted.len() <= original_output_json.len() =>
+            {
+                return Ok((
+                    ToolOutputReductionTier::RuleCompaction,
+                    rule,
+                    compacted,
+                    None,
+                ));
+            }
+            Ok(_) => {}
+            Err(_) => {
+                return Ok((
+                    ToolOutputReductionTier::HardTruncate,
+                    ToolOutputCompactionRule::ShellOutputHeadTail,
+                    hard_truncate_projection(original_output_json, policy.tool_result_budget_bytes),
+                    Some("tool_result_compaction_failed".to_owned()),
+                ));
+            }
         }
     }
 
@@ -85,6 +107,7 @@ pub fn reduce_tool_output_projection(
                 ToolOutputReductionTier::MarkdownProjection,
                 ToolOutputCompactionRule::JsonFieldPrune,
                 markdown,
+                None,
             ));
         }
     }
@@ -93,6 +116,7 @@ pub fn reduce_tool_output_projection(
         ToolOutputReductionTier::HardTruncate,
         ToolOutputCompactionRule::ShellOutputHeadTail,
         hard_truncate_projection(original_output_json, policy.tool_result_budget_bytes),
+        None,
     ))
 }
 
@@ -119,17 +143,96 @@ fn markdown_projection(tool_name: &str, original_output_json: &str, budget: usiz
 }
 
 fn hard_truncate_projection(original_output_json: &str, budget: usize) -> String {
-    serde_json::json!({
+    let detailed = serde_json::json!({
         "summary_kind": "tool_result_hard_truncated",
-        "selected_prefix": truncate_chars(original_output_json, budget.max(32)),
+        "selected_prefix": sanitize_tool_output_preview(
+            &truncate_chars(original_output_json, budget.max(32))
+        ),
         "original_bytes": original_output_json.len(),
         "reason": "tool_result_budget_exceeded",
+        "redaction_status": redaction_status(original_output_json),
     })
-    .to_string()
+    .to_string();
+    if detailed.len() <= original_output_json.len() {
+        return detailed;
+    }
+
+    let compact = serde_json::json!({
+        "summary_kind": "tool_result_hard_truncated",
+    })
+    .to_string();
+    if compact.len() <= original_output_json.len() {
+        compact
+    } else {
+        ".".to_owned()
+    }
+}
+
+pub fn sanitized_tool_output_failure_projection(
+    original_output_json: &str,
+    reason: &str,
+    budget: usize,
+) -> String {
+    let detailed = serde_json::json!({
+        "summary_kind": "tool_result_compaction_failed",
+        "selected_prefix": sanitize_tool_output_preview(
+            &truncate_chars(original_output_json, budget.max(32))
+        ),
+        "original_bytes": original_output_json.len(),
+        "reason": reason,
+        "redaction_status": redaction_status(original_output_json),
+    })
+    .to_string();
+    if detailed.len() <= original_output_json.len() {
+        return detailed;
+    }
+
+    let compact = serde_json::json!({
+        "summary_kind": "tool_result_compaction_failed",
+        "reason": reason,
+    })
+    .to_string();
+    if compact.len() <= original_output_json.len() {
+        compact
+    } else {
+        ".".to_owned()
+    }
 }
 
 fn truncate_chars(value: &str, max_chars: usize) -> String {
     value.chars().take(max_chars).collect()
+}
+
+fn sanitize_tool_output_preview(value: &str) -> String {
+    value
+        .split_whitespace()
+        .map(|token| {
+            if contains_secret_like_value(token) {
+                "[REDACTED]".to_owned()
+            } else {
+                token.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn redaction_status(value: &str) -> &'static str {
+    if contains_secret_like_value(value) {
+        "[REDACTED]"
+    } else {
+        "none"
+    }
+}
+
+fn contains_secret_like_value(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.contains("api_key=")
+        || lower.contains("token=")
+        || lower.contains("secret=")
+        || lower.contains("access_token=")
+        || lower.contains("bearer ")
+        || lower.contains("sk-")
 }
 
 fn compact_output(

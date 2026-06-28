@@ -61,11 +61,12 @@ pub fn reduce_tool_output_projection_for_test(
     original_output_json: &str,
     policy: ContextReductionPolicy,
 ) -> Result<ToolOutputReductionTestOutcome> {
-    let (tier, _rule, projected_output_json) = zen_agent_adapters::reduce_tool_output_projection(
-        tool_name,
-        original_output_json,
-        &policy,
-    )?;
+    let (tier, _rule, projected_output_json, _degraded_reason) =
+        zen_agent_adapters::reduce_tool_output_projection(
+            tool_name,
+            original_output_json,
+            &policy,
+        )?;
     let bytes_freed = original_output_json
         .len()
         .saturating_sub(projected_output_json.len());

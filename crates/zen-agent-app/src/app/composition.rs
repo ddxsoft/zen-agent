@@ -3552,21 +3552,31 @@ impl RuntimeArchitecture {
                 Ok(compacted.compacted_output_json)
             }
             Err(error) => {
+                let compacted_output_json =
+                    zen_agent_adapters::sanitized_tool_output_failure_projection(
+                        original_output_json,
+                        "tool_result_compaction_failed",
+                        self.options
+                            .context_reduction_policy
+                            .tool_result_budget_bytes
+                            .max(64),
+                    );
                 let evidence = ToolOutputCompactionEvidence::new(
                     tool_call.tool_call_id.0.to_string(),
                     tool_call.tool_name.clone(),
-                    ToolOutputCompactionRule::None,
+                    ToolOutputCompactionRule::ShellOutputHeadTail,
                     original_output_json.len(),
-                    original_output_json.len(),
+                    compacted_output_json.len(),
                     Some(format!("compaction_failed: {error}")),
-                )?;
+                )?
+                .with_reduction_tier(zen_agent_domain::ToolOutputReductionTier::HardTruncate);
                 let projection = ToolOutputContextProjectionRecord::new(
                     session.session_id.clone(),
                     task_id.0.to_string(),
                     tool_call.tool_call_id.0.to_string(),
                     tool_call.tool_name.clone(),
                     original_output_json.to_owned(),
-                    original_output_json.to_owned(),
+                    compacted_output_json.clone(),
                     evidence,
                 )?;
                 self.handles
@@ -3580,7 +3590,7 @@ impl RuntimeArchitecture {
                 let _ = self
                     .ingest_memory_evidence_from_source(
                         &session.workspace_id,
-                        original_output_json,
+                        &compacted_output_json,
                         MemoryEvidenceSourceKind::ToolOutputProjection,
                         format!("tool-output:{}", tool_call.tool_call_id.0),
                         Some(session.session_id.clone()),
@@ -3592,7 +3602,7 @@ impl RuntimeArchitecture {
                         40,
                     )
                     .await;
-                Ok(original_output_json.to_owned())
+                Ok(compacted_output_json)
             }
         }
     }

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
-use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
+use zen_agent_adapters::{BuiltinToolOutputCompactor, SqliteRuntimeStateStore, StubChatModel};
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     AssistantTurnCompletedPayload, ChatCompletionOutcome, ChatCompletionRequest,
@@ -18,7 +18,10 @@ use zen_agent_domain::{
     SessionContextProjectionRecord, SessionId, SessionLifecycleState, SessionRecord,
     ToolCallCompletedPayload, ToolOutputContextProjectionRecord, UserPromptSubmittedPayload,
 };
-use zen_agent_ports::{ChatModelPort, ContextProjectionStorePort, SessionStorePort};
+use zen_agent_ports::{
+    ChatModelPort, ContextProjectionStorePort, SessionStorePort, ToolOutputCompactionRequest,
+    ToolOutputCompactorPort,
+};
 
 #[test]
 fn prompt_sections_keep_projection_and_recovery_evidence_order() {
@@ -268,6 +271,66 @@ fn tool_result_tiers_budget_rules_markdown_and_truncate_are_deterministic() -> R
     assert!(truncated
         .projected_output_json
         .contains("tool_result_hard_truncated"));
+    Ok(())
+}
+
+#[test]
+fn tool_result_hard_truncate_projection_redacts_secret_like_prefix() -> Result<()> {
+    let outcome = zen_agent_app::reduce_tool_output_projection_for_test(
+        "native.echo",
+        &serde_json::json!({
+            "text": "api_key=raw-m2-secret token=raw-m2-token ".repeat(20)
+        })
+        .to_string(),
+        zen_agent_domain::ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 64,
+            ..zen_agent_domain::ContextReductionPolicy::default()
+        },
+    )?;
+
+    assert_eq!(outcome.tier, "hard_truncate");
+    assert!(!outcome.projected_output_json.contains("raw-m2-secret"));
+    assert!(!outcome.projected_output_json.contains("raw-m2-token"));
+    assert!(!outcome.projected_output_json.contains("api_key="));
+    assert!(!outcome.projected_output_json.contains("token="));
+    assert!(outcome.projected_output_json.contains("[REDACTED]"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn tool_output_compactor_invalid_json_uses_bounded_sanitized_fallback() -> Result<()> {
+    let compactor = BuiltinToolOutputCompactor;
+    let result = compactor
+        .compact_tool_output(ToolOutputCompactionRequest {
+            workspace_id: "workspace-1".to_owned(),
+            session_id: Uuid::new_v4().to_string(),
+            task_id: Uuid::new_v4().to_string(),
+            tool_call_id: Uuid::new_v4().to_string(),
+            tool_name: "native.shell.run".to_owned(),
+            original_output_json: "api_key=raw-m2-secret token=raw-m2-token ".repeat(20),
+            reduction_policy: zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 64,
+                deterministic_tool_rules_enabled: true,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        })
+        .await?;
+
+    assert_eq!(
+        result.evidence.reduction_tier,
+        Some(zen_agent_domain::ToolOutputReductionTier::HardTruncate)
+    );
+    assert_eq!(
+        result.evidence.degraded_reason.as_deref(),
+        Some("tool_result_compaction_failed")
+    );
+    assert!(!result.compacted_output_json.contains("raw-m2-secret"));
+    assert!(!result.compacted_output_json.contains("raw-m2-token"));
+    assert!(!result.compacted_output_json.contains("api_key="));
+    assert!(!result.compacted_output_json.contains("token="));
+    assert!(result.compacted_output_json.len() < 256);
     Ok(())
 }
 
