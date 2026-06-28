@@ -337,8 +337,45 @@ pub(crate) async fn reduce_submit_prompt_messages(
     session_id: SessionId,
     workspace_id: String,
 ) -> Result<Vec<ModelMessage>> {
+    reduce_messages_for_invocation(
+        messages,
+        trace,
+        policy,
+        session_id,
+        workspace_id,
+        ReductionInvocation::SubmitPrompt,
+    )
+    .await
+}
+
+pub(crate) async fn reduce_tool_loop_recheck_messages(
+    messages: Vec<ModelMessage>,
+    trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
+    policy: ContextReductionPolicy,
+    session_id: SessionId,
+    workspace_id: String,
+) -> Result<Vec<ModelMessage>> {
+    reduce_messages_for_invocation(
+        messages,
+        trace,
+        policy,
+        session_id,
+        workspace_id,
+        ReductionInvocation::ToolLoopRecheck,
+    )
+    .await
+}
+
+async fn reduce_messages_for_invocation(
+    messages: Vec<ModelMessage>,
+    trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
+    policy: ContextReductionPolicy,
+    session_id: SessionId,
+    workspace_id: String,
+    invocation: ReductionInvocation,
+) -> Result<Vec<ModelMessage>> {
     if !policy.orchestrator_enabled {
-        apply_reduction_trace_shadow(trace, ReductionInvocation::SubmitPrompt);
+        apply_reduction_trace_shadow(trace, invocation);
         return Ok(messages);
     }
 
@@ -353,7 +390,7 @@ pub(crate) async fn reduce_submit_prompt_messages(
     let production_context = ProductionReductionContext {
         session_id,
         workspace_id,
-        invocation: ReductionInvocation::SubmitPrompt,
+        invocation,
         projection_through_sequence_no: trace.projection_through_sequence_no,
         replay_baseline_ranges: Vec::new(),
         guard_state: None,
@@ -364,11 +401,11 @@ pub(crate) async fn reduce_submit_prompt_messages(
             messages,
             pressure,
             policy,
-            invocation: ReductionInvocation::SubmitPrompt,
+            invocation,
             production_context: Some(production_context),
         })
         .await?;
-    apply_reduction_result_to_trace(trace, ReductionInvocation::SubmitPrompt, &result);
+    apply_reduction_result_to_trace(trace, invocation, &result);
     Ok(result.messages)
 }
 

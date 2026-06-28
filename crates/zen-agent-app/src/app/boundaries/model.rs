@@ -411,6 +411,10 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         self.prompt_pressure_input(session, events, None)
     }
 
+    fn context_reduction_policy(&self) -> zen_agent_domain::ContextReductionPolicy {
+        self.options().context_reduction_policy.clone()
+    }
+
     async fn append_model_loop_context_runtime_event(
         &self,
         session_id: &SessionId,

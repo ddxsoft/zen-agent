@@ -261,13 +261,15 @@ async fn tool_loop_reduction_runs_before_each_model_call() -> Result<()> {
         .find(|(index, event)| {
             *index < second_model_call_index
                 && event.event_kind == "ContextSignalEmitted"
-                && event.payload_json.contains(r#""reduction_outcome":"noop""#)
-                && event.payload_json.contains("reduction_stage=shadow")
+                && event
+                    .payload_json
+                    .contains(r#""reduction_outcome":"legacy_deterministic_preserved""#)
+                && event.payload_json.contains("reduction_stage=production")
                 && event
                     .payload_json
                     .contains("reduction_invocation=tool_loop_recheck")
         })
-        .expect("tool-loop reduction context signal");
+        .expect("tool-loop production reduction context signal");
 
     assert!(recheck.0 < second_model_call_index);
     Ok(())

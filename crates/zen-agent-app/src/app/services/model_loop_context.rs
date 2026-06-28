@@ -1,7 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ModelMessage, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, TaskRecord,
+    ContextReductionPolicy, ModelMessage, RuntimeEventKind, RuntimeEventRecord, SessionId,
+    SessionRecord, TaskRecord,
 };
 
 use crate::session::workflow::{
@@ -29,6 +30,8 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
         session: &SessionRecord,
         events: &[RuntimeEventRecord],
     ) -> PromptPressureInput;
+
+    fn context_reduction_policy(&self) -> ContextReductionPolicy;
 
     async fn append_model_loop_context_runtime_event(
         &self,
@@ -59,10 +62,14 @@ impl ModelLoopContextService {
         let pressure_input = runtime.model_loop_pressure_input(&session, &events);
         let mut trace =
             ModelLoopContextOrchestrator::build_repeated_context_trace(&messages, pressure_input);
-        crate::session::reduction::apply_reduction_trace_shadow(
+        let _messages = crate::session::reduction::reduce_tool_loop_recheck_messages(
+            messages,
             &mut trace,
-            zen_agent_domain::ReductionInvocation::ToolLoopRecheck,
-        );
+            runtime.context_reduction_policy(),
+            session.session_id.clone(),
+            session.workspace_id.clone(),
+        )
+        .await?;
         Self::record_model_loop_context_signal(
             runtime,
             &session,
