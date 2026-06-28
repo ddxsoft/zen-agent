@@ -275,6 +275,26 @@ async fn tool_loop_reduction_runs_before_each_model_call() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn submit_prompt_and_tool_loop_share_reduction_stage_order() {
+    let policy = zen_agent_domain::ContextReductionPolicy::default();
+
+    let submit = zen_agent_app::production_reduction_stage_order_for_test(
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        policy.clone(),
+    );
+    let tool_loop = zen_agent_app::production_reduction_stage_order_for_test(
+        zen_agent_domain::ReductionInvocation::ToolLoopRecheck,
+        policy,
+    );
+
+    assert_eq!(submit[1..], tool_loop[1..]);
+    assert_eq!(submit[0], "submit_prompt");
+    assert_eq!(tool_loop[0], "tool_loop_recheck");
+    assert_eq!(submit[1], "production");
+    assert_eq!(submit[2], "legacy_deterministic_preserved");
+}
+
 #[tokio::test]
 async fn model_requested_approval_returns_waiting_approval() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()

@@ -366,6 +366,33 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
     .await
 }
 
+pub fn production_reduction_stage_order_for_test(
+    invocation: ReductionInvocation,
+    policy: ContextReductionPolicy,
+) -> Vec<String> {
+    if !policy.orchestrator_enabled {
+        return vec![
+            invocation.canonical_name().to_owned(),
+            "shadow".to_owned(),
+            ReductionOutcome::NoOp.canonical_name().to_owned(),
+        ];
+    }
+    if !policy.new_reduction_stages_enabled {
+        return vec![
+            invocation.canonical_name().to_owned(),
+            "production".to_owned(),
+            ReductionOutcome::LegacyDeterministicPreserved
+                .canonical_name()
+                .to_owned(),
+        ];
+    }
+    vec![
+        invocation.canonical_name().to_owned(),
+        "production".to_owned(),
+        "guard_linked_pipeline_deferred_to_m3".to_owned(),
+    ]
+}
+
 async fn reduce_messages_for_invocation(
     messages: Vec<ModelMessage>,
     trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
