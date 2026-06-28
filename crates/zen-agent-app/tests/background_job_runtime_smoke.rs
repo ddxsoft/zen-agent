@@ -28,6 +28,9 @@ fn threshold_policy_with_counts(
     policy.thresholds.turn_count = turn_count;
     policy.thresholds.tool_call_count = tool_call_count;
     policy.thresholds.context_pressure_basis_points = context_pressure_basis_points;
+    policy.thresholds.min_token_growth = 0;
+    policy.thresholds.min_tool_calls = 0;
+    policy.thresholds.min_turns_between = 0;
     policy
 }
 
