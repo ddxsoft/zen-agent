@@ -188,16 +188,13 @@ impl McpClientPort for McpSseClient {
                 return Err(anyhow!("mcp.sse.session_missing"));
             }
             let request_endpoint_url = resolve_request_endpoint(&config.endpoint_url, &event.data)?;
-            self.sessions
-                .lock()
-                .expect("mcp sse session mutex")
-                .insert(
-                    request.server_id.clone(),
-                    McpSseSession {
-                        request_endpoint_url,
-                        next_request_id: 1,
-                    },
-                );
+            self.sessions.lock().expect("mcp sse session mutex").insert(
+                request.server_id.clone(),
+                McpSseSession {
+                    request_endpoint_url,
+                    next_request_id: 1,
+                },
+            );
             Ok(())
         }
         .await;
@@ -291,11 +288,12 @@ impl McpClientPort for McpSseClient {
 }
 
 fn validate_sse_endpoint(config: &McpSseServerConfig) -> Result<()> {
-    let url = Url::parse(&config.endpoint_url).map_err(|_| anyhow!("mcp.sse.endpoint_untrusted"))?;
+    let url =
+        Url::parse(&config.endpoint_url).map_err(|_| anyhow!("mcp.sse.endpoint_untrusted"))?;
     let scheme = url.scheme();
-    let is_loopback = url.host_str().is_some_and(|host| {
-        matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]")
-    });
+    let is_loopback = url
+        .host_str()
+        .is_some_and(|host| matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]"));
     if scheme == "https" || (scheme == "http" && is_loopback) {
         Ok(())
     } else {

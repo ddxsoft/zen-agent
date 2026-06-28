@@ -22,9 +22,8 @@ use crate::client::{
     DependencyPreparationSnapshot, DraftFollowUpResumeSnapshot, ExternalSourceTrustPolicySnapshot,
     FeishuCheckSnapshot, FollowUpTaskSnapshot, LearningIntentSnapshot,
     ManagedRuntimeStatusSnapshot, McpAuthorizationSnapshot, MemoryEvidenceSnapshot,
-    MemoryRecallCitationSnapshot,
-    ProfileFactSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot,
-    RuntimeCacheCleanupEvidenceSnapshot, RuntimeCacheEntrySnapshot,
+    MemoryRecallCitationSnapshot, ProfileFactSnapshot, ProviderProfileSnapshot,
+    ProviderStatusSnapshot, RuntimeCacheCleanupEvidenceSnapshot, RuntimeCacheEntrySnapshot,
     RuntimeCachePruneProposalSnapshot, RuntimeEventSnapshot, RuntimeSourcePolicySnapshot,
     ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot,
     ScheduledAutomationTickResult, SessionDiagnosticsSnapshot, SessionSnapshot,
@@ -3237,7 +3236,9 @@ fn format_memory_operator_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> 
             "tool_rule_projection: state={} count={} rendered_chars={} truncated={} note={}",
             state,
             snapshot.tool_rule_projection_count.unwrap_or_default(),
-            snapshot.tool_rule_projection_rendered_chars.unwrap_or_default(),
+            snapshot
+                .tool_rule_projection_rendered_chars
+                .unwrap_or_default(),
             snapshot.tool_rule_projection_truncated.unwrap_or(false),
             snapshot.tool_rule_projection_note.as_deref().unwrap_or(""),
         ));

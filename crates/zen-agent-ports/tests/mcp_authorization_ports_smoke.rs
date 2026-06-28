@@ -6,13 +6,13 @@ use zen_agent_domain::{
     McpAuthorizationState, McpOAuthAuthorizationRecord, McpOAuthMetadata, McpOAuthMetadataInput,
     McpOAuthPkceAuthorizationJob, McpOAuthPkceAuthorizationJobId,
     McpOAuthPkceAuthorizationJobInput, McpOAuthPkceAuthorizationJobState, McpOAuthTokenBinding,
-    McpOAuthTokenBindingInput, McpOAuthTokenMaterial, McpPkceAuthorizationReasonCode,
-    McpServerId, WorkspaceId,
+    McpOAuthTokenBindingInput, McpOAuthTokenMaterial, McpPkceAuthorizationReasonCode, McpServerId,
+    WorkspaceId,
 };
 use zen_agent_ports::{
-    McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthRefreshToken, McpOAuthTokenStorePort,
-    McpOAuthPkceAuthorizationStorePort, McpOAuthRefreshOutcome, McpOAuthRefreshRequest,
-    McpOAuthRevokeOutcome, McpOAuthRevokeRequest,
+    McpAuthorizationStorePort, McpOAuthAccessToken, McpOAuthPkceAuthorizationStorePort,
+    McpOAuthRefreshOutcome, McpOAuthRefreshRequest, McpOAuthRefreshToken, McpOAuthRevokeOutcome,
+    McpOAuthRevokeRequest, McpOAuthTokenStorePort,
 };
 
 const CONFIG_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -56,7 +56,11 @@ fn sample_pkce_job(job_id: &str, now: OffsetDateTime) -> Result<McpOAuthPkceAuth
         nonce_digest: hex_digest('b'),
         code_challenge_digest: hex_digest('c'),
         expires_at: now + Duration::minutes(10),
-        reason_code: Some(McpPkceAuthorizationReasonCode::PkceRequired.as_str().to_owned()),
+        reason_code: Some(
+            McpPkceAuthorizationReasonCode::PkceRequired
+                .as_str()
+                .to_owned(),
+        ),
         now,
     })
 }
@@ -177,10 +181,7 @@ struct FakePkceJobStore {
 
 #[async_trait]
 impl McpOAuthPkceAuthorizationStorePort for FakePkceJobStore {
-    async fn upsert_pkce_authorization_job(
-        &self,
-        job: McpOAuthPkceAuthorizationJob,
-    ) -> Result<()> {
+    async fn upsert_pkce_authorization_job(&self, job: McpOAuthPkceAuthorizationJob) -> Result<()> {
         let mut jobs = self.jobs.lock().expect("pkce jobs lock poisoned");
         jobs.retain(|candidate| candidate.job_id != job.job_id);
         jobs.push(job);
@@ -248,7 +249,11 @@ async fn pkce_job_store_contract_returns_only_current_pending_job() -> Result<()
         .mark_pkce_authorization_job_state(
             &job.job_id,
             McpOAuthPkceAuthorizationJobState::Expired,
-            Some(McpPkceAuthorizationReasonCode::CallbackTimeout.as_str().to_owned()),
+            Some(
+                McpPkceAuthorizationReasonCode::CallbackTimeout
+                    .as_str()
+                    .to_owned(),
+            ),
             now + Duration::minutes(11),
         )
         .await?;

@@ -123,12 +123,18 @@ impl ContextPressureController {
             initial_decision
         };
 
+        let deterministic_compaction_attempted = snapshots.iter().any(|snapshot| {
+            snapshot.state == "truncated"
+                || snapshot.state == "dropped"
+                || snapshot.reason_code.is_some()
+        }) || !dropped_sections.is_empty();
+
         ContextPressureControllerOutput {
             decision,
             sections,
             snapshots,
             dropped_sections,
-            deterministic_compaction_attempted: false,
+            deterministic_compaction_attempted,
         }
     }
 }

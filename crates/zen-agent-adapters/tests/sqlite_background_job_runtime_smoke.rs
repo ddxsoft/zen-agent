@@ -40,7 +40,8 @@ async fn sqlite_store_persists_background_jobs_across_reopen() -> Result<()> {
 
 #[tokio::test]
 async fn sqlite_lists_only_active_session_jobs_of_exact_type() -> Result<()> {
-    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("active-job-type")).await?;
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("active-job-type")).await?;
     let session = make_idle_session();
     let first_task = make_planned_task(session.session_id.clone());
     let second_task = make_planned_task(session.session_id.clone());

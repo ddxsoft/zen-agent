@@ -267,7 +267,11 @@ fn pkce_job_public_rendering_never_contains_callback_or_verifier_secrets() -> an
         nonce_digest: hex_digest('b'),
         code_challenge_digest: hex_digest('c'),
         expires_at: now + Duration::minutes(10),
-        reason_code: Some(McpPkceAuthorizationReasonCode::PkceRequired.as_str().to_owned()),
+        reason_code: Some(
+            McpPkceAuthorizationReasonCode::PkceRequired
+                .as_str()
+                .to_owned(),
+        ),
         now,
     })?;
 

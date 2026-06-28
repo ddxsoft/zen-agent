@@ -6,9 +6,9 @@ use zen_agent_domain::{
     LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
     LlmCompactionFallbackPolicy, LlmCompactionMode, LlmCompactionPolicy,
     LlmCompactionValidationFailure, McpApprovalBinding, McpApprovalBindingInput,
-    McpConnectionState, McpReadOnlyMode, McpServerId, McpTransport,
-    NormalizedProviderError, ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId,
-    ToolBackend, ToolCallLifecycleState, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    McpConnectionState, McpReadOnlyMode, McpServerId, McpTransport, NormalizedProviderError,
+    ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId, ToolBackend,
+    ToolCallLifecycleState, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
     ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome, ToolSource,
 };
 
@@ -20,20 +20,57 @@ fn mcp_approval_binding_digest_changes_for_each_security_input() {
             server_id: McpServerId::new("docs-server").expect("server id"),
             raw_tool_name: format!("search_{suffix}"),
             canonical_input_digest: format!("sha256:{}", "a".repeat(64)),
-            grant_revision: if field == "grant" { "grant-2" } else { "grant-1" }.to_owned(),
-            policy_revision: if field == "policy" { "policy-2" } else { "policy-1" }.to_owned(),
-            config_digest: format!("sha256:{}", if field == "config" { "b" } else { "c" }.repeat(64)),
-            catalog_snapshot_digest: format!("sha256:{}", if field == "catalog" { "d" } else { "e" }.repeat(64)),
-            trust_digest: format!("sha256:{}", if field == "trust" { "f" } else { "0" }.repeat(64)),
-            descriptor_digest: format!("sha256:{}", if field == "descriptor" { "1" } else { "2" }.repeat(64)),
-            expires_at: OffsetDateTime::UNIX_EPOCH + time::Duration::hours(if field == "expiry" { 2 } else { 1 }),
+            grant_revision: if field == "grant" {
+                "grant-2"
+            } else {
+                "grant-1"
+            }
+            .to_owned(),
+            policy_revision: if field == "policy" {
+                "policy-2"
+            } else {
+                "policy-1"
+            }
+            .to_owned(),
+            config_digest: format!(
+                "sha256:{}",
+                if field == "config" { "b" } else { "c" }.repeat(64)
+            ),
+            catalog_snapshot_digest: format!(
+                "sha256:{}",
+                if field == "catalog" { "d" } else { "e" }.repeat(64)
+            ),
+            trust_digest: format!(
+                "sha256:{}",
+                if field == "trust" { "f" } else { "0" }.repeat(64)
+            ),
+            descriptor_digest: format!(
+                "sha256:{}",
+                if field == "descriptor" { "1" } else { "2" }.repeat(64)
+            ),
+            expires_at: OffsetDateTime::UNIX_EPOCH
+                + time::Duration::hours(if field == "expiry" { 2 } else { 1 }),
         })
         .expect("valid binding")
     };
 
     let baseline = build("baseline", "none");
-    for field in ["workspace", "tool", "grant", "policy", "config", "catalog", "trust", "descriptor", "expiry"] {
-        assert_ne!(baseline.digest(), build(field, field).digest(), "{field} must bind approval");
+    for field in [
+        "workspace",
+        "tool",
+        "grant",
+        "policy",
+        "config",
+        "catalog",
+        "trust",
+        "descriptor",
+        "expiry",
+    ] {
+        assert_ne!(
+            baseline.digest(),
+            build(field, field).digest(),
+            "{field} must bind approval"
+        );
     }
 }
 
@@ -59,8 +96,14 @@ fn mcp_approval_binding_disallows_remembered_approval() {
 
 #[test]
 fn mcp_approval_reason_codes_are_stable() {
-    assert_eq!(zen_agent_domain::McpApprovalConsumeOutcome::AlreadyConsumed.as_reason_code(), "mcp.tool.approval_replayed");
-    assert_eq!(zen_agent_domain::McpApprovalConsumeOutcome::BindingMismatch.as_reason_code(), "mcp.tool.binding_stale");
+    assert_eq!(
+        zen_agent_domain::McpApprovalConsumeOutcome::AlreadyConsumed.as_reason_code(),
+        "mcp.tool.approval_replayed"
+    );
+    assert_eq!(
+        zen_agent_domain::McpApprovalConsumeOutcome::BindingMismatch.as_reason_code(),
+        "mcp.tool.binding_stale"
+    );
 }
 
 #[test]

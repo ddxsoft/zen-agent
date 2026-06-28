@@ -84,7 +84,10 @@ impl McpRegistryStorePort for SqliteRuntimeStateStore {
         row.map(map_candidate_row).transpose()
     }
 
-    async fn update_candidate(&self, candidate: McpRegistryCandidate) -> Result<McpRegistryCandidate> {
+    async fn update_candidate(
+        &self,
+        candidate: McpRegistryCandidate,
+    ) -> Result<McpRegistryCandidate> {
         sqlx::query("UPDATE mcp_registry_candidates SET state = ?1, updated_at = ?2 WHERE candidate_id = ?3")
             .bind(candidate.state().as_str())
             .bind(format_timestamp(OffsetDateTime::now_utc())?)

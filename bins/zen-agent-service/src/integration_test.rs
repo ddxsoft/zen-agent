@@ -1,13 +1,13 @@
 use anyhow::Result;
 use std::path::Path;
+use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_app::RuntimeTestBuilder;
 use zen_agent_domain::{
-    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
-    MemoryDepositionSource, MemoryDepositionState, MemoryArchivistMode, MemoryArchivistPreset,
-    MemoryArchivistTrigger, MemoryId, MemoryImportanceSignal, MemoryImportanceTag, MemoryScope,
+    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistTrigger, MemoryDepositionCandidate,
+    MemoryDepositionKind, MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState,
+    MemoryId, MemoryImportanceSignal, MemoryImportanceTag, MemoryScope,
 };
-use time::OffsetDateTime;
 
 fn accepted_deposition_candidate(
     workspace_id: &str,

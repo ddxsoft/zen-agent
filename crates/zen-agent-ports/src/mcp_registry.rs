@@ -6,14 +6,20 @@ use zen_agent_domain::{McpRegistryCandidate, McpRegistryCandidateId, McpRegistry
 /// Network discovery and signature verification remain M2 responsibilities.
 #[async_trait]
 pub trait McpRegistryStorePort: Send + Sync {
-    async fn create_candidate(&self, candidate: McpRegistryCandidate) -> Result<McpRegistryCandidate>;
+    async fn create_candidate(
+        &self,
+        candidate: McpRegistryCandidate,
+    ) -> Result<McpRegistryCandidate>;
 
     async fn get_candidate(
         &self,
         candidate_id: &McpRegistryCandidateId,
     ) -> Result<Option<McpRegistryCandidate>>;
 
-    async fn update_candidate(&self, candidate: McpRegistryCandidate) -> Result<McpRegistryCandidate>;
+    async fn update_candidate(
+        &self,
+        candidate: McpRegistryCandidate,
+    ) -> Result<McpRegistryCandidate>;
 
     async fn mark_superseded_candidates_stale(
         &self,

@@ -1028,29 +1028,31 @@ async fn current_mcp_snapshot_tool_executes_through_the_runtime_mcp_client() -> 
 }
 
 fn mutation_mcp_client(server_id: &str) -> Arc<dyn zen_agent_ports::McpClientPort> {
-    Arc::new(zen_agent_adapters::McpStdioClient::fake_for_test_with_runtime(
-        server_id,
-        vec![McpToolDescriptor {
-            name: "apply_patch".to_owned(),
-            description: "Apply a workspace patch".to_owned(),
-            input_schema_json: serde_json::json!({
-                "type": "object",
-                "required": ["path", "patch"],
-                "properties": {
-                    "path": { "type": "string" },
-                    "patch": { "type": "string" }
-                }
-            })
-            .to_string(),
-            read_only: false,
-        }],
-        Vec::new(),
-        Vec::new(),
-        vec![zen_agent_adapters::FakeMcpToolOutput {
-            raw_tool_name: "apply_patch".to_owned(),
-            output_json: serde_json::json!({"status":"ok"}).to_string(),
-        }],
-    ))
+    Arc::new(
+        zen_agent_adapters::McpStdioClient::fake_for_test_with_runtime(
+            server_id,
+            vec![McpToolDescriptor {
+                name: "apply_patch".to_owned(),
+                description: "Apply a workspace patch".to_owned(),
+                input_schema_json: serde_json::json!({
+                    "type": "object",
+                    "required": ["path", "patch"],
+                    "properties": {
+                        "path": { "type": "string" },
+                        "patch": { "type": "string" }
+                    }
+                })
+                .to_string(),
+                read_only: false,
+            }],
+            Vec::new(),
+            Vec::new(),
+            vec![zen_agent_adapters::FakeMcpToolOutput {
+                raw_tool_name: "apply_patch".to_owned(),
+                output_json: serde_json::json!({"status":"ok"}).to_string(),
+            }],
+        ),
+    )
 }
 
 fn mutation_mcp_operator_catalog(

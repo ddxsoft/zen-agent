@@ -11,7 +11,7 @@ use crate::{
     },
     session::workflow::{
         prompt_sanitization::sanitize_prompt_text,
-        skill_context::{SkillIndexEntry, render_available_skill_index, render_skill_context},
+        skill_context::{render_available_skill_index, render_skill_context, SkillIndexEntry},
     },
 };
 

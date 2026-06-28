@@ -1,8 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, McpApprovalBindingDigest,
-    McpApprovalConsumeOutcome, RememberedApprovalDecision, SessionId, TaskId,
+    ApprovalRequestId, ApprovalRequestRecord, McpApprovalBindingDigest, McpApprovalConsumeOutcome,
+    RememberedApprovalDecision, SessionId, TaskId,
 };
 
 #[async_trait]

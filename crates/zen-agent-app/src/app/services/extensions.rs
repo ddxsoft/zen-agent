@@ -22,18 +22,18 @@ use zen_agent_domain::{
     McpCatalogSnapshot, McpConnectionState, McpOperatorOAuthRegistrationSummary,
     McpOperatorReasonCode, McpOperatorServerRuntimeState, McpReadinessReasonCode,
     McpRegistryCandidate, McpRegistryCandidateId, McpRegistryCandidateState, McpRegistryDraft,
-    McpRegistryDraftInput, McpServerCheckEvidence, McpServerEnabledOverride,
-    McpServerId, McpServerOperatorSnapshot, RemoteCatalogEntryManifestSnapshot,
-    RemoteRegistryRefreshEvidence, RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence,
-    RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal,
-    RuntimeResolutionEvidence, RuntimeResolutionState, SkillAuthoringDiagnostics,
-    SkillPackageRuntimeState, SkillPackageStateRecord, SourceTransport, ToolSpec, WorkspaceId,
+    McpRegistryDraftInput, McpServerCheckEvidence, McpServerEnabledOverride, McpServerId,
+    McpServerOperatorSnapshot, RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence,
+    RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot,
+    RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal, RuntimeResolutionEvidence,
+    RuntimeResolutionState, SkillAuthoringDiagnostics, SkillPackageRuntimeState,
+    SkillPackageStateRecord, SourceTransport, ToolSpec, WorkspaceId,
 };
 use zen_agent_ports::{
     ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExtensionCatalogPort,
     ExternalSourceTrustPolicyStorePort, McpAuthorizationStorePort, McpClientPort,
+    McpCompareAndSwapDraftOutcome, McpCompareAndSwapDraftRequest, McpConfigStorePort,
     McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest,
-    McpConfigStorePort, McpCompareAndSwapDraftOutcome, McpCompareAndSwapDraftRequest,
     McpOAuthDeviceAuthorizationStorePort, McpOperatorStorePort, McpReadResourceRequest,
     McpRegistryStorePort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
     RemoteRegistryRefreshRequest, RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery,
@@ -56,15 +56,16 @@ use crate::{
             ExecutableSourceRollbackEvidenceRequest,
         },
         snapshot::{
-            ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot, McpRegistryApproveRequest,
-            McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot,
-            McpRegistryDraftSnapshot, PluginSnapshot,
-            RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
-            RemoteRegistryRefreshSnapshot, RemoteRegistrySourceOperatorSnapshot,
-            RemoteRegistryStagedProposalSnapshot, SkillAuthoringDiagnosticsSnapshot,
-            SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot,
-            SkillPackageInspectSnapshot, SkillPackageReadinessSnapshot, SkillPackageStateSnapshot,
-            SkillPackageSummarySnapshot, SkillSnapshot,
+            ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryApplyRequest,
+            McpRegistryApplySnapshot, McpRegistryApproveRequest, McpRegistryCandidateSnapshot,
+            McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot, McpRegistryDraftSnapshot,
+            PluginSnapshot, RemoteCatalogEntryOperatorSnapshot,
+            RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
+            RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
+            SkillAuthoringDiagnosticsSnapshot, SkillPackageExplanationSnapshot,
+            SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
+            SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
+            SkillSnapshot,
         },
         workflow::{
             approve_review_record, build_remote_catalog_entry_operator_snapshot,
@@ -378,7 +379,10 @@ impl ExtensionService {
             .get_candidate(&candidate_id)
             .await?
             .ok_or_else(|| anyhow!("mcp registry candidate not found"))?;
-        ensure!(candidate.state() == McpRegistryCandidateState::Validated, "mcp registry candidate is not approvable");
+        ensure!(
+            candidate.state() == McpRegistryCandidateState::Validated,
+            "mcp registry candidate is not approvable"
+        );
         let candidate = store
             .update_candidate(candidate.with_state(McpRegistryCandidateState::Approved))
             .await?;
@@ -422,29 +426,53 @@ impl ExtensionService {
     ) -> Result<Option<McpRegistryDraftSnapshot>> {
         let candidate_id = McpRegistryCandidateId::parse(candidate_id)?;
         let store = self.mcp_registry_store()?;
-        let Some(candidate) = store.get_candidate(&candidate_id).await? else { return Ok(None) };
-        if candidate.state() != McpRegistryCandidateState::Approved { return Ok(None) }
-        Ok(store.get_draft(&candidate_id, &draft_digest).await?.as_ref().map(snapshot_mcp_registry_draft))
+        let Some(candidate) = store.get_candidate(&candidate_id).await? else {
+            return Ok(None);
+        };
+        if candidate.state() != McpRegistryCandidateState::Approved {
+            return Ok(None);
+        }
+        Ok(store
+            .get_draft(&candidate_id, &draft_digest)
+            .await?
+            .as_ref()
+            .map(snapshot_mcp_registry_draft))
     }
 
-    pub(crate) async fn apply_mcp_registry_draft(&self, request: McpRegistryApplyRequest) -> Result<McpRegistryApplySnapshot> {
+    pub(crate) async fn apply_mcp_registry_draft(
+        &self,
+        request: McpRegistryApplyRequest,
+    ) -> Result<McpRegistryApplySnapshot> {
         let candidate_id = McpRegistryCandidateId::parse(request.candidate_id)?;
         let registry_store = self.mcp_registry_store()?;
-        let candidate = registry_store.get_candidate(&candidate_id).await?
+        let candidate = registry_store
+            .get_candidate(&candidate_id)
+            .await?
             .ok_or_else(|| anyhow!("mcp registry candidate not found"))?;
         if candidate.state() != McpRegistryCandidateState::Approved {
-            return Ok(mcp_registry_apply_rejected("mcp.registry.draft_digest_mismatch"));
+            return Ok(mcp_registry_apply_rejected(
+                "mcp.registry.draft_digest_mismatch",
+            ));
         }
-        let Some(draft) = registry_store.get_draft(&candidate_id, &request.draft_digest).await? else {
-            return Ok(mcp_registry_apply_rejected("mcp.registry.draft_digest_mismatch"));
+        let Some(draft) = registry_store
+            .get_draft(&candidate_id, &request.draft_digest)
+            .await?
+        else {
+            return Ok(mcp_registry_apply_rejected(
+                "mcp.registry.draft_digest_mismatch",
+            ));
         };
         let workspace_id = WorkspaceId(request.workspace_id);
         let reloaded_config = mcp_operator_config_from_registry_draft(&draft)?;
-        match self.mcp_config_store()?.compare_and_swap_draft(McpCompareAndSwapDraftRequest {
-            workspace_id,
-            expected_revision: request.expected_config_revision,
-            draft,
-        }).await? {
+        match self
+            .mcp_config_store()?
+            .compare_and_swap_draft(McpCompareAndSwapDraftRequest {
+                workspace_id,
+                expected_revision: request.expected_config_revision,
+                draft,
+            })
+            .await?
+        {
             McpCompareAndSwapDraftOutcome::Applied(revision) => {
                 self.reload_mcp_operator_config(reloaded_config);
                 Ok(McpRegistryApplySnapshot {
@@ -455,7 +483,9 @@ impl ExtensionService {
                     redaction_marker: "REDACTED".to_owned(),
                 })
             }
-            McpCompareAndSwapDraftOutcome::RevisionConflict(_) => Ok(mcp_registry_apply_rejected("mcp.registry.config_revision_conflict")),
+            McpCompareAndSwapDraftOutcome::RevisionConflict(_) => Ok(mcp_registry_apply_rejected(
+                "mcp.registry.config_revision_conflict",
+            )),
         }
     }
 
@@ -886,7 +916,9 @@ impl ExtensionService {
             .mcp_operator_config_catalog
             .write()
             .expect("mcp operator config catalog lock");
-        catalog.configs.retain(|existing| existing.server_id != config.server_id);
+        catalog
+            .configs
+            .retain(|existing| existing.server_id != config.server_id);
         catalog.configs.push(config);
     }
 
@@ -916,7 +948,10 @@ impl ExtensionService {
     }
 
     fn mcp_config_store(&self) -> Result<&dyn McpConfigStorePort> {
-        self.deps.mcp_config_store.as_deref().ok_or_else(|| anyhow!("MCP config store is not configured"))
+        self.deps
+            .mcp_config_store
+            .as_deref()
+            .ok_or_else(|| anyhow!("MCP config store is not configured"))
     }
 
     async fn mcp_check_trust_block_reason(
@@ -2559,7 +2594,9 @@ impl McpCatalogRegistryReader for ExtensionService {
     }
 }
 
-fn mcp_operator_config_from_registry_draft(draft: &McpRegistryDraft) -> Result<McpOperatorConfigInput> {
+fn mcp_operator_config_from_registry_draft(
+    draft: &McpRegistryDraft,
+) -> Result<McpOperatorConfigInput> {
     let server_id = draft.candidate().server_package_id().to_owned();
     let raw_tool_prefix = format!("mcp.{server_id}.");
     let allowed_tool_names = draft

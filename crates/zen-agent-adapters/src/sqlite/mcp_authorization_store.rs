@@ -154,10 +154,7 @@ impl McpAuthorizationStorePort for SqliteRuntimeStateStore {
 
 #[async_trait]
 impl McpOAuthPkceAuthorizationStorePort for SqliteRuntimeStateStore {
-    async fn upsert_pkce_authorization_job(
-        &self,
-        job: McpOAuthPkceAuthorizationJob,
-    ) -> Result<()> {
+    async fn upsert_pkce_authorization_job(&self, job: McpOAuthPkceAuthorizationJob) -> Result<()> {
         sqlx::query(
             r#"
             INSERT INTO mcp_oauth_pkce_authorization_jobs (

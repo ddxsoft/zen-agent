@@ -29,8 +29,7 @@ pub(crate) fn project_snapshot_tools_for_config(
     let tools = snapshot_tools
         .iter()
         .filter(|tool| {
-            allowed.contains(tool.name.as_str())
-                && (tool.read_only || allow_mutation_projection)
+            allowed.contains(tool.name.as_str()) && (tool.read_only || allow_mutation_projection)
         })
         .map(|tool| McpToolDescriptor {
             name: tool.name.clone(),

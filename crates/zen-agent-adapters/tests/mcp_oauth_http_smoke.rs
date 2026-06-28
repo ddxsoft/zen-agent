@@ -240,10 +240,7 @@ async fn oauth_http_starts_device_authorization_without_secret_bearing_config() 
         .await?;
 
     assert_eq!(start.user_code(), USER_CODE_SENTINEL);
-    assert_eq!(
-        start.device_code().expose_secret(),
-        DEVICE_CODE_SENTINEL
-    );
+    assert_eq!(start.device_code().expose_secret(), DEVICE_CODE_SENTINEL);
     assert_eq!(start.verification_uri(), "https://issuer.example/verify");
     assert!(!format!("{start:?}").contains(DEVICE_CODE_SENTINEL));
     Ok(())
@@ -328,7 +325,10 @@ async fn pkce_authorization_url_uses_s256_challenge_and_redacts_verifier() -> Re
 
     let url = reqwest::Url::parse(&start.authorization_url)?;
     let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
-    assert_eq!(url.as_str().split('?').next(), Some("https://issuer.example/authorize"));
+    assert_eq!(
+        url.as_str().split('?').next(),
+        Some("https://issuer.example/authorize")
+    );
     assert_eq!(query.get("response_type"), Some(&"code".to_owned()));
     assert_eq!(query.get("client_id"), Some(&"zen-agent-cli".to_owned()));
     assert_eq!(
@@ -343,7 +343,10 @@ async fn pkce_authorization_url_uses_s256_challenge_and_redacts_verifier() -> Re
         Some(&PKCE_CHALLENGE_SENTINEL.to_owned())
     );
     assert_eq!(query.get("code_challenge_method"), Some(&"S256".to_owned()));
-    assert_eq!(query.get("audience"), Some(&"https://mcp.example".to_owned()));
+    assert_eq!(
+        query.get("audience"),
+        Some(&"https://mcp.example".to_owned())
+    );
     assert_eq!(start.redaction_marker, "REDACTED");
     let rendered = format!("{start:?}");
     assert!(!rendered.contains(PKCE_VERIFIER_SENTINEL));
@@ -361,17 +364,18 @@ async fn pkce_token_exchange_posts_authorization_code_and_verifier() -> Result<(
         Some(fixture.base_url()),
     )?;
 
-    let outcome = zen_agent_ports::McpOAuthAuthorizationWorkflowPort::exchange_pkce_authorization_code(
-        &client,
-        McpOAuthPkceTokenExchangeRequest {
-            binding: binding()?,
-            metadata: metadata()?,
-            authorization_code: PKCE_CODE_SENTINEL.to_owned(),
-            redirect_uri: "http://127.0.0.1:49152/callback".to_owned(),
-            code_verifier: PKCE_VERIFIER_SENTINEL.to_owned(),
-        },
-    )
-    .await?;
+    let outcome =
+        zen_agent_ports::McpOAuthAuthorizationWorkflowPort::exchange_pkce_authorization_code(
+            &client,
+            McpOAuthPkceTokenExchangeRequest {
+                binding: binding()?,
+                metadata: metadata()?,
+                authorization_code: PKCE_CODE_SENTINEL.to_owned(),
+                redirect_uri: "http://127.0.0.1:49152/callback".to_owned(),
+                code_verifier: PKCE_VERIFIER_SENTINEL.to_owned(),
+            },
+        )
+        .await?;
 
     let McpOAuthPkceTokenExchangeOutcome::Authorized { token_material } = outcome else {
         panic!("expected pkce token material");
@@ -384,7 +388,9 @@ async fn pkce_token_exchange_posts_authorization_code_and_verifier() -> Result<(
     assert!(requests[0].1.contains(PKCE_CODE_SENTINEL));
     assert!(requests[0].1.contains(PKCE_VERIFIER_SENTINEL));
     assert!(requests[0].1.contains("client_id=zen-agent-cli"));
-    assert!(requests[0].1.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A49152%2Fcallback"));
+    assert!(requests[0]
+        .1
+        .contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A49152%2Fcallback"));
     Ok(())
 }
 
@@ -398,17 +404,18 @@ async fn pkce_token_exchange_maps_error_and_malformed_response_to_stable_reason(
             65_536,
             Some(fixture.base_url()),
         )?;
-        let outcome = zen_agent_ports::McpOAuthAuthorizationWorkflowPort::exchange_pkce_authorization_code(
-            &client,
-            McpOAuthPkceTokenExchangeRequest {
-                binding: binding()?,
-                metadata: metadata()?,
-                authorization_code: PKCE_CODE_SENTINEL.to_owned(),
-                redirect_uri: "http://127.0.0.1:49152/callback".to_owned(),
-                code_verifier: PKCE_VERIFIER_SENTINEL.to_owned(),
-            },
-        )
-        .await?;
+        let outcome =
+            zen_agent_ports::McpOAuthAuthorizationWorkflowPort::exchange_pkce_authorization_code(
+                &client,
+                McpOAuthPkceTokenExchangeRequest {
+                    binding: binding()?,
+                    metadata: metadata()?,
+                    authorization_code: PKCE_CODE_SENTINEL.to_owned(),
+                    redirect_uri: "http://127.0.0.1:49152/callback".to_owned(),
+                    code_verifier: PKCE_VERIFIER_SENTINEL.to_owned(),
+                },
+            )
+            .await?;
         assert!(matches!(
             outcome,
             McpOAuthPkceTokenExchangeOutcome::Failed { ref reason_code }

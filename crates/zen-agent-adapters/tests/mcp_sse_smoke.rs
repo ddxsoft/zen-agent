@@ -1,7 +1,6 @@
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
-    OnceLock,
-    Arc,
+    Arc, OnceLock,
 };
 
 use anyhow::{anyhow, Result};
@@ -109,10 +108,7 @@ async fn mcp_sse_client_bounds_malformed_timeout_closed_and_oversized_events() -
                 .expect_err("bounded SSE failure should fail")
         };
         let message = error.to_string();
-        assert!(
-            message.contains(reason),
-            "expected {reason}, got {message}"
-        );
+        assert!(message.contains(reason), "expected {reason}, got {message}");
         assert!(!message.contains(RAW_SSE_SENTINEL));
         assert!(!message.contains(TOKEN_SENTINEL));
     }
@@ -277,8 +273,7 @@ async fn read_http_request(socket: &mut tokio::net::TcpStream) -> Result<(String
         .lines()
         .find_map(|line| {
             line.split_once(':').and_then(|(name, value)| {
-                name.eq_ignore_ascii_case("content-length")
-                    .then_some(value)
+                name.eq_ignore_ascii_case("content-length").then_some(value)
             })
         })
         .and_then(|value| value.trim().parse::<usize>().ok())
@@ -340,7 +335,10 @@ async fn sse_json_rpc_response(mode: FixtureMode, body: String) -> String {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
     let request: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-    let request_id = request.get("id").and_then(|value| value.as_u64()).unwrap_or(1);
+    let request_id = request
+        .get("id")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(1);
     let response_id = if matches!(mode, FixtureMode::UnmatchedResponse) {
         request_id + 1
     } else {

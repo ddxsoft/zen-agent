@@ -1,10 +1,9 @@
 use zen_agent_domain::{
-    McpRegistryCandidate, McpRegistryCandidateInput, McpRegistryCandidateState,
-    McpRegistryDraft, McpRegistryDraftInput, McpServerId, McpToolGrant, McpToolRiskClass,
-    McpTransport, ManagedRuntimeKind, ManagedRuntimeReasonCode, RuntimeResolutionEvidence,
-    RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode, ToolAvailability,
-    ToolBackend, ToolCategory, ToolExecutionMode, ToolInputSchema, ToolPermissionLevel, ToolScope,
-    ToolSource, ToolSpec,
+    ManagedRuntimeKind, ManagedRuntimeReasonCode, McpRegistryCandidate, McpRegistryCandidateInput,
+    McpRegistryCandidateState, McpRegistryDraft, McpRegistryDraftInput, McpServerId, McpToolGrant,
+    McpToolRiskClass, McpTransport, RuntimeResolutionEvidence, RuntimeResolutionSource,
+    RuntimeResolutionState, RuntimeSideEffectMode, ToolAvailability, ToolBackend, ToolCategory,
+    ToolExecutionMode, ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
 };
 
 fn mcp_registry_candidate() -> McpRegistryCandidate {
@@ -110,10 +109,22 @@ fn mcp_tool_grant_rejects_external_writes_and_requires_stdio_sandbox() {
 
 #[test]
 fn mcp_registry_reason_codes_are_stable() {
-    assert_eq!(zen_agent_domain::McpRegistryReasonCode::SignatureInvalid.as_str(), "mcp.registry.signature_invalid");
-    assert_eq!(zen_agent_domain::McpRegistryReasonCode::DigestMismatch.as_str(), "mcp.registry.digest_mismatch");
-    assert_eq!(zen_agent_domain::McpRegistryReasonCode::DraftDigestMismatch.as_str(), "mcp.registry.draft_digest_mismatch");
-    assert_eq!(zen_agent_domain::McpRegistryReasonCode::ConfigRevisionConflict.as_str(), "mcp.registry.config_revision_conflict");
+    assert_eq!(
+        zen_agent_domain::McpRegistryReasonCode::SignatureInvalid.as_str(),
+        "mcp.registry.signature_invalid"
+    );
+    assert_eq!(
+        zen_agent_domain::McpRegistryReasonCode::DigestMismatch.as_str(),
+        "mcp.registry.digest_mismatch"
+    );
+    assert_eq!(
+        zen_agent_domain::McpRegistryReasonCode::DraftDigestMismatch.as_str(),
+        "mcp.registry.draft_digest_mismatch"
+    );
+    assert_eq!(
+        zen_agent_domain::McpRegistryReasonCode::ConfigRevisionConflict.as_str(),
+        "mcp.registry.config_revision_conflict"
+    );
 }
 
 #[test]

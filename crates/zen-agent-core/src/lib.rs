@@ -9,8 +9,7 @@ pub use local_profile::{
     BackgroundSchedulerProfileConfig, CapabilityName, CapabilitySupportProfileConfig,
     CapabilitySupportState, ChatModelProfileConfig, ClientProfileConfig, LocalProfileLayout,
     MemoryArchivistThresholdProfileConfig, MemoryDepositionProfileConfig, ModelProfileEntry,
-    ProviderCapabilityProfileConfig, ServiceProfileConfig,
-    UnsupportedCapabilityReason,
+    ProviderCapabilityProfileConfig, ServiceProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::WorkspaceId;
 

@@ -1342,7 +1342,9 @@ fn tui_renders_mcp_authorization_status_without_persisting_user_code() {
 
     let rendered = zen_agent_tui::ui::render_mcp_authorization_for_test(&status);
 
-    assert!(rendered.contains("mcp.authorization docs grant=device_authorization state=device_pending"));
+    assert!(
+        rendered.contains("mcp.authorization docs grant=device_authorization state=device_pending")
+    );
     assert!(rendered.contains("reason=mcp.authorization.device_pending"));
     assert!(rendered.contains("next_action=mcp authorization-status docs"));
     for sentinel in [

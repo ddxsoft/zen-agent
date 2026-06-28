@@ -228,7 +228,10 @@ async fn revoked_oauth_header_binding_is_rejected_even_if_protected_token_remain
         Err(error) => error,
     };
     let rendered = error.to_string();
-    assert!(rendered.contains("mcp.authorization.required"), "{rendered}");
+    assert!(
+        rendered.contains("mcp.authorization.required"),
+        "{rendered}"
+    );
     assert!(!rendered.contains(ACCESS_SENTINEL), "{rendered}");
     Ok(())
 }

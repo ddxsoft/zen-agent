@@ -1,8 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    McpCatalogSnapshot, McpCatalogSnapshotQuery, McpServerCheckEvidence,
-    McpServerEnabledOverride, WorkspaceId,
+    McpCatalogSnapshot, McpCatalogSnapshotQuery, McpServerCheckEvidence, McpServerEnabledOverride,
+    WorkspaceId,
 };
 
 #[async_trait]

@@ -28,8 +28,10 @@ async fn pkce_callback_listener_rejects_non_loopback_bind() {
 async fn pkce_callback_listener_returns_sanitized_callback_once() -> Result<()> {
     let listener = McpPkceLoopbackCallbackListener::bind_random_loopback().await?;
     let redirect_uri = listener.redirect_uri().to_owned();
-    let callback =
-        reqwest::get(format!("{redirect_uri}?code=CODE_SENTINEL&state=STATE_SENTINEL")).await?;
+    let callback = reqwest::get(format!(
+        "{redirect_uri}?code=CODE_SENTINEL&state=STATE_SENTINEL"
+    ))
+    .await?;
     assert!(callback.status().is_success());
 
     let observed = listener.wait_for_callback(Duration::from_secs(2)).await?;

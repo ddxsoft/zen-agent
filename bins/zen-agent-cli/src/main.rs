@@ -2138,8 +2138,23 @@ async fn run_cli(cli: Cli) -> Result<()> {
                         .await?
                 );
             }
-            McpCommand::RegistryApply { workspace_id, candidate_id, draft_digest, expected_config_revision } => {
-                print!("{}", zen_agent_cli::run_mcp_registry_apply_command(endpoint, workspace_id, candidate_id, draft_digest, expected_config_revision).await?);
+            McpCommand::RegistryApply {
+                workspace_id,
+                candidate_id,
+                draft_digest,
+                expected_config_revision,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_mcp_registry_apply_command(
+                        endpoint,
+                        workspace_id,
+                        candidate_id,
+                        draft_digest,
+                        expected_config_revision
+                    )
+                    .await?
+                );
             }
         },
         Command::Registry { command } => match command {

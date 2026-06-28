@@ -9,8 +9,8 @@ use zen_agent_core::{
     ProviderCapabilityProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
-    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds,
-    MemoryArchivistTrigger, MemoryDepositionPolicy,
+    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
+    MemoryDepositionPolicy,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -360,7 +360,11 @@ fn resolve_memory_deposition_policy(
                 "memory deposition llm_assisted archivist is not production ready"
             ))
         }
-        value => return Err(anyhow!("unsupported memory deposition archivist_mode `{value}`")),
+        value => {
+            return Err(anyhow!(
+                "unsupported memory deposition archivist_mode `{value}`"
+            ))
+        }
     };
     let preset = match profile.preset.as_str() {
         "disabled" => MemoryArchivistPreset::Disabled,

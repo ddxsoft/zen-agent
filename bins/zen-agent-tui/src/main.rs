@@ -124,8 +124,8 @@ async fn main() -> Result<()> {
             let server_id = cli.server_id.ok_or_else(|| {
                 anyhow::anyhow!("--server-id is required for --view mcp-authorization")
             })?;
-            let rendered = zen_agent_tui::run_mcp_authorization_once_for_test(endpoint, server_id)
-                .await?;
+            let rendered =
+                zen_agent_tui::run_mcp_authorization_once_for_test(endpoint, server_id).await?;
             print!("{rendered}");
         }
     }

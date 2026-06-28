@@ -1,7 +1,8 @@
 use zen_agent_domain::{
     ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextPolicyResolutionInput,
-    ContextPolicySource, ContextPressureSource, ContextReductionPolicy, ProviderUsageCalibrationKey,
-    ProviderUsageCalibrationRecord, ReductionInvocation, ReductionOutcome,
+    ContextPolicySource, ContextPressureSource, ContextReductionPolicy,
+    ProviderUsageCalibrationKey, ProviderUsageCalibrationRecord, ReductionInvocation,
+    ReductionOutcome,
 };
 
 #[test]

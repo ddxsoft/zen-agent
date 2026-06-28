@@ -300,7 +300,11 @@ async fn sqlite_pkce_authorization_job_round_trips_redacted_current_state() -> R
         .mark_pkce_authorization_job_state(
             &job.job_id,
             McpOAuthPkceAuthorizationJobState::Expired,
-            Some(McpPkceAuthorizationReasonCode::CallbackTimeout.as_str().to_owned()),
+            Some(
+                McpPkceAuthorizationReasonCode::CallbackTimeout
+                    .as_str()
+                    .to_owned(),
+            ),
             now + Duration::minutes(11),
         )
         .await?;
@@ -391,7 +395,11 @@ fn sample_pkce_job(job_id: &str, now: OffsetDateTime) -> Result<McpOAuthPkceAuth
         nonce_digest: hex_digest('b'),
         code_challenge_digest: hex_digest('c'),
         expires_at: now + Duration::minutes(10),
-        reason_code: Some(McpPkceAuthorizationReasonCode::PkceRequired.as_str().to_owned()),
+        reason_code: Some(
+            McpPkceAuthorizationReasonCode::PkceRequired
+                .as_str()
+                .to_owned(),
+        ),
         now,
     })
 }

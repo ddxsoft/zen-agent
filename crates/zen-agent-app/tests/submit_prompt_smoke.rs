@@ -51,21 +51,13 @@ fn provider_usage_calibration_changes_next_pressure_source_when_fresh() {
 
 #[test]
 fn llm_compaction_pressure_gate_uses_actual_pressure_state() {
-    assert!(!zen_agent_app::llm_compaction_pressure_gate_allows_for_test(
-        "OK",
-        "WARN"
-    ));
+    assert!(!zen_agent_app::llm_compaction_pressure_gate_allows_for_test("OK", "WARN"));
     assert!(zen_agent_app::llm_compaction_pressure_gate_allows_for_test(
-        "WARN",
-        "WARN"
+        "WARN", "WARN"
     ));
-    assert!(!zen_agent_app::llm_compaction_pressure_gate_allows_for_test(
-        "WARN",
-        "CRITICAL"
-    ));
+    assert!(!zen_agent_app::llm_compaction_pressure_gate_allows_for_test("WARN", "CRITICAL"));
     assert!(zen_agent_app::llm_compaction_pressure_gate_allows_for_test(
-        "CRITICAL",
-        "CRITICAL"
+        "CRITICAL", "CRITICAL"
     ));
 }
 
@@ -396,7 +388,10 @@ fn m2_does_not_enable_llm_compaction_or_vector_recall() {
 fn reduction_orchestrator_noop_records_shadow_stats() {
     let policy = zen_agent_domain::ContextReductionPolicy::default();
     let outcome = zen_agent_app::reduce_messages_noop_for_test(
-        vec![ModelMessage::system("unchanged"), ModelMessage::user("hello")],
+        vec![
+            ModelMessage::system("unchanged"),
+            ModelMessage::user("hello"),
+        ],
         policy,
         zen_agent_domain::ReductionInvocation::SubmitPrompt,
     );
@@ -416,7 +411,10 @@ async fn reduction_orchestrator_shadow_path_preserves_default_prompt() -> Result
     let started = service.session().start_session().await?;
 
     let captured = service
-        .submit_prompt_and_capture_messages(started.session_id.clone(), "hello reduction".to_owned())
+        .submit_prompt_and_capture_messages(
+            started.session_id.clone(),
+            "hello reduction".to_owned(),
+        )
         .await?;
 
     let message_text = captured

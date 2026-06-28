@@ -22,7 +22,10 @@ impl McpToolGrantStorePort for SqliteRuntimeStateStore {
         .bind(grant.server_id().as_str())
         .bind(grant.normalized_tool_name())
         .bind(grant_json)
-        .bind(time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339)?)
+        .bind(
+            time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)?,
+        )
         .execute(&self.pool)
         .await?;
         Ok(())

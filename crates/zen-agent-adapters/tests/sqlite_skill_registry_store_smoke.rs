@@ -4,11 +4,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    McpRegistryCandidate, McpRegistryCandidateInput, McpRegistryCandidateState,
-    McpRegistryDraft, McpRegistryDraftInput, McpTransport,
-    SkillCandidateId, SkillContextBlock, SkillFilesystemProvenance, SkillFilesystemProvenanceKind,
-    SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
-    SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
+    McpRegistryCandidate, McpRegistryCandidateInput, McpRegistryCandidateState, McpRegistryDraft,
+    McpRegistryDraftInput, McpTransport, SkillCandidateId, SkillContextBlock,
+    SkillFilesystemProvenance, SkillFilesystemProvenanceKind, SkillRegistryEntry,
+    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness,
+    SkillVersionId, SkillVersionRolloutState,
 };
 use zen_agent_ports::{McpRegistryStorePort, SkillRegistryStorePort};
 
@@ -95,12 +95,15 @@ async fn sqlite_mcp_registry_store_does_not_share_skill_registry_review_tables()
         .into_iter()
         .map(|row| row.get::<String, _>("name"))
         .collect::<Vec<_>>();
-    assert!(table_names.iter().any(|name| name == "mcp_registry_candidates"));
+    assert!(table_names
+        .iter()
+        .any(|name| name == "mcp_registry_candidates"));
     assert!(table_names.iter().any(|name| name == "mcp_registry_drafts"));
-    let review_rows: i64 = sqlx::query("SELECT COUNT(*) AS count FROM remote_registry_install_reviews")
-        .fetch_one(&pool)
-        .await?
-        .get("count");
+    let review_rows: i64 =
+        sqlx::query("SELECT COUNT(*) AS count FROM remote_registry_install_reviews")
+            .fetch_one(&pool)
+            .await?
+            .get("count");
     assert_eq!(review_rows, 0);
     Ok(())
 }

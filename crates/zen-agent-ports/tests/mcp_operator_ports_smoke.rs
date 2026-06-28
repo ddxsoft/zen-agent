@@ -6,9 +6,9 @@ use std::{
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    McpCatalogSanitizedResourceDescriptor, McpCatalogSanitizedToolDescriptor,
-    McpCatalogSnapshot, McpCatalogSnapshotQuery, McpServerCheckEvidence,
-    McpServerEnabledOverride, McpSseReasonCode, WorkspaceId,
+    McpCatalogSanitizedResourceDescriptor, McpCatalogSanitizedToolDescriptor, McpCatalogSnapshot,
+    McpCatalogSnapshotQuery, McpServerCheckEvidence, McpServerEnabledOverride, McpSseReasonCode,
+    WorkspaceId,
 };
 use zen_agent_ports::McpOperatorStorePort;
 
@@ -76,15 +76,18 @@ impl McpOperatorStorePort for FakeMcpOperatorStore {
     }
 
     async fn replace_catalog_snapshot(&self, snapshot: McpCatalogSnapshot) -> Result<()> {
-        self.catalog_snapshots.lock().expect("snapshot mutex").insert(
-            (
-                snapshot.workspace_id.clone(),
-                snapshot.server_id.clone(),
-                snapshot.config_digest.clone(),
-                snapshot.policy_revision.clone(),
-            ),
-            snapshot,
-        );
+        self.catalog_snapshots
+            .lock()
+            .expect("snapshot mutex")
+            .insert(
+                (
+                    snapshot.workspace_id.clone(),
+                    snapshot.server_id.clone(),
+                    snapshot.config_digest.clone(),
+                    snapshot.policy_revision.clone(),
+                ),
+                snapshot,
+            );
         Ok(())
     }
 

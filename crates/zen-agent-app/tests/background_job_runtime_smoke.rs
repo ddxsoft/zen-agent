@@ -1,8 +1,8 @@
 use anyhow::Result;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds,
-    MemoryArchivistTrigger, MemoryDepositionPolicy,
+    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
+    MemoryDepositionPolicy,
 };
 
 fn threshold_policy() -> MemoryDepositionPolicy {
@@ -40,7 +40,10 @@ async fn scheduler_enqueues_archivist_when_turn_threshold_is_met() -> Result<()>
     let started = service.session().start_session().await?;
     service
         .session()
-        .submit_prompt(started.session_id.clone(), "completed threshold turn".to_owned())
+        .submit_prompt(
+            started.session_id.clone(),
+            "completed threshold turn".to_owned(),
+        )
         .await?;
 
     let ran = service
@@ -96,7 +99,10 @@ async fn context_pressure_threshold_reuses_prompt_assembly_evidence() -> Result<
     let started = service.session().start_session().await?;
     service
         .session()
-        .submit_prompt(started.session_id.clone(), "measure existing pressure".to_owned())
+        .submit_prompt(
+            started.session_id.clone(),
+            "measure existing pressure".to_owned(),
+        )
         .await?;
     service
         .task()
@@ -202,7 +208,8 @@ async fn archivist_records_source_budget_exhaustion() -> Result<()> {
         .task()
         .enqueue_memory_archivist_for_test(started.session_id.clone(), started.workspace_id.clone())
         .await?;
-    service.task()
+    service
+        .task()
         .run_due_background_jobs_once(OffsetDateTime::now_utc())
         .await?;
 

@@ -6,9 +6,8 @@ use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
     McpApprovalBinding, McpApprovalBindingInput, McpApprovalConsumeOutcome, McpServerId,
-    McpToolGrant, McpToolRiskClass,
-    SessionId, SessionLifecycleState, SessionRecord, TaskId, TaskLifecycleState, TaskRecord,
-    ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+    McpToolGrant, McpToolRiskClass, SessionId, SessionLifecycleState, SessionRecord, TaskId,
+    TaskLifecycleState, TaskRecord, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, McpToolGrantStorePort, SessionStorePort, TaskStorePort,
@@ -92,9 +91,15 @@ async fn sqlite_mcp_approval_consumes_matching_binding_once() -> Result<()> {
     store.create_approval_request(approval.clone()).await?;
     let binding = McpApprovalBinding::new(McpApprovalBindingInput {
         workspace_id: zen_agent_domain::WorkspaceId("workspace-a".to_owned()),
-        server_id: McpServerId::new("docs-server")?, raw_tool_name: "write".to_owned(),
-        canonical_input_digest: format!("sha256:{}", "a".repeat(64)), grant_revision: "g1".to_owned(), policy_revision: "p1".to_owned(),
-        config_digest: format!("sha256:{}", "b".repeat(64)), catalog_snapshot_digest: format!("sha256:{}", "c".repeat(64)), trust_digest: format!("sha256:{}", "d".repeat(64)), descriptor_digest: format!("sha256:{}", "e".repeat(64)),
+        server_id: McpServerId::new("docs-server")?,
+        raw_tool_name: "write".to_owned(),
+        canonical_input_digest: format!("sha256:{}", "a".repeat(64)),
+        grant_revision: "g1".to_owned(),
+        policy_revision: "p1".to_owned(),
+        config_digest: format!("sha256:{}", "b".repeat(64)),
+        catalog_snapshot_digest: format!("sha256:{}", "c".repeat(64)),
+        trust_digest: format!("sha256:{}", "d".repeat(64)),
+        descriptor_digest: format!("sha256:{}", "e".repeat(64)),
         expires_at: OffsetDateTime::now_utc() + time::Duration::minutes(5),
     })?;
     let pool = sqlx::SqlitePool::connect(&db_url).await?;

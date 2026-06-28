@@ -2747,7 +2747,10 @@ fn format_mcp_authorization_projection(server: &client::McpServerOperatorSnapsho
         Some(state) => format!(
             "state:{} reason:{} expiry:{}",
             state,
-            server.authorization_reason_code.as_deref().unwrap_or("none"),
+            server
+                .authorization_reason_code
+                .as_deref()
+                .unwrap_or("none"),
             server.authorization_expiry.as_deref().unwrap_or("none"),
         ),
         None => "none".to_owned(),
@@ -4051,7 +4054,8 @@ pub async fn run_memory_importance_list_command(
     review_state: Option<String>,
     limit: usize,
 ) -> Result<String> {
-    let records = client::list_memory_importance(endpoint, workspace_id, review_state, limit).await?;
+    let records =
+        client::list_memory_importance(endpoint, workspace_id, review_state, limit).await?;
     Ok(format_memory_importance_records(&records))
 }
 
@@ -4123,7 +4127,10 @@ pub fn format_memory_quality_snapshot(snapshot: &client::MemoryQualitySnapshot) 
         snapshot.vector_candidate_readiness,
     )];
     if !snapshot.advisory_notes.is_empty() {
-        lines.push(format!("advisory_notes: {}", snapshot.advisory_notes.join("; ")));
+        lines.push(format!(
+            "advisory_notes: {}",
+            snapshot.advisory_notes.join("; ")
+        ));
     }
     if let Some(reason) = snapshot.degraded_reason.as_deref() {
         lines.push(format!("degraded_reason: {reason}"));

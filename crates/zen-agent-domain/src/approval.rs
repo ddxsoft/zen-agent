@@ -6,8 +6,13 @@ use uuid::Uuid;
 use crate::{session::SessionId, task::TaskId, McpServerId, WorkspaceId};
 
 fn ensure_binding_digest(label: &str, value: &str) -> anyhow::Result<()> {
-    let Some(hex) = value.strip_prefix("sha256:") else { anyhow::bail!("{label} must use sha256:<hex>"); };
-    anyhow::ensure!(hex.len() == 64 && hex.chars().all(|ch| ch.is_ascii_hexdigit()), "{label} must use sha256:<64 hex characters>");
+    let Some(hex) = value.strip_prefix("sha256:") else {
+        anyhow::bail!("{label} must use sha256:<hex>");
+    };
+    anyhow::ensure!(
+        hex.len() == 64 && hex.chars().all(|ch| ch.is_ascii_hexdigit()),
+        "{label} must use sha256:<64 hex characters>"
+    );
     Ok(())
 }
 
@@ -38,7 +43,11 @@ pub struct McpApprovalBindingInput {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct McpApprovalBindingDigest(String);
 
-impl McpApprovalBindingDigest { pub fn as_str(&self) -> &str { &self.0 } }
+impl McpApprovalBindingDigest {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 impl McpApprovalBindingDigest {
     pub fn parse(value: impl Into<String>) -> anyhow::Result<Self> {
@@ -67,30 +76,77 @@ pub struct McpApprovalBinding {
 impl McpApprovalBinding {
     pub fn new(input: McpApprovalBindingInput) -> anyhow::Result<Self> {
         let raw_tool_name = input.raw_tool_name.trim().to_owned();
-        anyhow::ensure!(!raw_tool_name.is_empty() && raw_tool_name.len() <= 128 && !raw_tool_name.chars().any(char::is_whitespace) && !raw_tool_name.contains('/') && !raw_tool_name.contains('\\'), "raw_tool_name is invalid");
+        anyhow::ensure!(
+            !raw_tool_name.is_empty()
+                && raw_tool_name.len() <= 128
+                && !raw_tool_name.chars().any(char::is_whitespace)
+                && !raw_tool_name.contains('/')
+                && !raw_tool_name.contains('\\'),
+            "raw_tool_name is invalid"
+        );
         for (label, value) in [
-            ("canonical_input_digest", &input.canonical_input_digest), ("config_digest", &input.config_digest),
-            ("catalog_snapshot_digest", &input.catalog_snapshot_digest), ("trust_digest", &input.trust_digest),
+            ("canonical_input_digest", &input.canonical_input_digest),
+            ("config_digest", &input.config_digest),
+            ("catalog_snapshot_digest", &input.catalog_snapshot_digest),
+            ("trust_digest", &input.trust_digest),
             ("descriptor_digest", &input.descriptor_digest),
-        ] { ensure_binding_digest(label, value)?; }
-        anyhow::ensure!(!input.grant_revision.trim().is_empty() && !input.policy_revision.trim().is_empty(), "grant_revision and policy_revision must not be empty");
+        ] {
+            ensure_binding_digest(label, value)?;
+        }
+        anyhow::ensure!(
+            !input.grant_revision.trim().is_empty() && !input.policy_revision.trim().is_empty(),
+            "grant_revision and policy_revision must not be empty"
+        );
         let expires_at = input.expires_at;
         let expires_at_string = expires_at.unix_timestamp().to_string();
         let approval_binding_digest = McpApprovalBindingDigest(binding_digest(&[
-            &input.workspace_id.0, input.server_id.as_str(), &raw_tool_name, &input.canonical_input_digest,
-            &input.grant_revision, &input.policy_revision, &input.config_digest, &input.catalog_snapshot_digest,
-            &input.trust_digest, &input.descriptor_digest, &expires_at_string,
+            &input.workspace_id.0,
+            input.server_id.as_str(),
+            &raw_tool_name,
+            &input.canonical_input_digest,
+            &input.grant_revision,
+            &input.policy_revision,
+            &input.config_digest,
+            &input.catalog_snapshot_digest,
+            &input.trust_digest,
+            &input.descriptor_digest,
+            &expires_at_string,
         ]));
-        Ok(Self { workspace_id: input.workspace_id, server_id: input.server_id, raw_tool_name, canonical_input_digest: input.canonical_input_digest, grant_revision: input.grant_revision, policy_revision: input.policy_revision, config_digest: input.config_digest, catalog_snapshot_digest: input.catalog_snapshot_digest, trust_digest: input.trust_digest, descriptor_digest: input.descriptor_digest, expires_at, approval_binding_digest })
+        Ok(Self {
+            workspace_id: input.workspace_id,
+            server_id: input.server_id,
+            raw_tool_name,
+            canonical_input_digest: input.canonical_input_digest,
+            grant_revision: input.grant_revision,
+            policy_revision: input.policy_revision,
+            config_digest: input.config_digest,
+            catalog_snapshot_digest: input.catalog_snapshot_digest,
+            trust_digest: input.trust_digest,
+            descriptor_digest: input.descriptor_digest,
+            expires_at,
+            approval_binding_digest,
+        })
     }
 
-    pub fn digest(&self) -> &McpApprovalBindingDigest { &self.approval_binding_digest }
-    pub fn expires_at(&self) -> OffsetDateTime { self.expires_at }
-    pub fn allows_remembered_approval(&self) -> bool { false }
+    pub fn digest(&self) -> &McpApprovalBindingDigest {
+        &self.approval_binding_digest
+    }
+    pub fn expires_at(&self) -> OffsetDateTime {
+        self.expires_at
+    }
+    pub fn allows_remembered_approval(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum McpApprovalConsumeOutcome { Consumed, AlreadyConsumed, Expired, BindingMismatch, NotEligible }
+pub enum McpApprovalConsumeOutcome {
+    Consumed,
+    AlreadyConsumed,
+    Expired,
+    BindingMismatch,
+    NotEligible,
+}
 
 impl McpApprovalConsumeOutcome {
     pub fn as_reason_code(self) -> &'static str {

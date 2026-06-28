@@ -94,11 +94,13 @@ fn normalize_tool(
             &descriptor.input_schema_json,
         )),
     )
-    .with_backend(if !descriptor.read_only && sandbox_capability == "mcp_stdio" {
-        ToolBackend::McpStdio
-    } else {
-        ToolBackend::Mcp
-    })
+    .with_backend(
+        if !descriptor.read_only && sandbox_capability == "mcp_stdio" {
+            ToolBackend::McpStdio
+        } else {
+            ToolBackend::Mcp
+        },
+    )
     .with_category(ToolCategory::Integration)
     .with_permission_level(if descriptor.read_only {
         ToolPermissionLevel::Read

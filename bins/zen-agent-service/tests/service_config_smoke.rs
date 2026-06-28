@@ -1,8 +1,8 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use zen_agent_service::config::ResolvedChatModelConfig;
 use zen_agent_domain::{MemoryArchivistMode, MemoryArchivistPreset};
+use zen_agent_service::config::ResolvedChatModelConfig;
 
 fn env_lock() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -212,11 +212,8 @@ fn memory_deposition_threshold_config_is_explicit_and_bounded() -> anyhow::Resul
 }"#,
     )?;
 
-    let config = zen_agent_service::config::resolve_service_config(
-        None,
-        None,
-        Some(layout.profile_dir),
-    )?;
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
     let policy = config.memory_deposition_policy;
     assert!(policy.enabled);
     assert_eq!(policy.archivist_mode, MemoryArchivistMode::Deterministic);
@@ -249,12 +246,9 @@ fn memory_deposition_threshold_config_rejects_implicit_enablement() -> anyhow::R
 }"#,
     )?;
 
-    let error = zen_agent_service::config::resolve_service_config(
-        None,
-        None,
-        Some(layout.profile_dir),
-    )
-    .expect_err("threshold preset must require explicit threshold enablement");
+    let error =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+            .expect_err("threshold preset must require explicit threshold enablement");
     assert!(error
         .to_string()
         .contains("threshold preset requires explicit threshold enablement"));

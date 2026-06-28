@@ -18,10 +18,10 @@ use zen_agent_domain::{
     WorkspaceId,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, McpToolGrantStorePort, PolicyEvaluatorPort,
-    SandboxProfileCatalogPort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest,
-    ToolExecutionResult, ToolExecutorPort, ToolOutputCompactorPort, ToolRegistryConflict,
-    ToolRegistryPort, ToolSpecQuery,
+    ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, McpToolGrantStorePort,
+    PolicyEvaluatorPort, SandboxProfileCatalogPort, ToolCallStorePort, ToolExecutionContext,
+    ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort, ToolOutputCompactorPort,
+    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
@@ -40,8 +40,9 @@ use crate::{
         },
     },
     autonomy::workflow::audit::{
-        extract_mcp_mutation_scope_summary, mcp_mutation_risk_class, McpMutationAuditInput,
+        extract_mcp_mutation_scope_summary, mcp_mutation_risk_class,
         project_mcp_mutation_failure_output, project_mcp_mutation_success_output,
+        McpMutationAuditInput,
     },
     ecosystem::{
         snapshot::{
@@ -622,8 +623,10 @@ impl ToolService {
         else {
             return Ok((false, Some("mcp.tool.grant_missing".to_owned())));
         };
-        if !matches!(grant.risk_class(), McpToolRiskClass::WriteWorkspace | McpToolRiskClass::VcsMutation)
-            || grant.approval_mode() != Some("single_use")
+        if !matches!(
+            grant.risk_class(),
+            McpToolRiskClass::WriteWorkspace | McpToolRiskClass::VcsMutation
+        ) || grant.approval_mode() != Some("single_use")
             || grant.policy_revision().is_none()
             || grant.sandbox_profile().is_none()
             || grant.workspace_scope().is_none()
@@ -638,10 +641,8 @@ impl ToolService {
             return Ok((false, Some("mcp.tool.input_too_large".to_owned())));
         }
         if let Some(expires_at) = grant.expires_at() {
-            let expires_at = OffsetDateTime::parse(
-                expires_at,
-                &time::format_description::well_known::Rfc3339,
-            )?;
+            let expires_at =
+                OffsetDateTime::parse(expires_at, &time::format_description::well_known::Rfc3339)?;
             if expires_at <= OffsetDateTime::now_utc() {
                 return Ok((false, Some("mcp.tool.grant_expired".to_owned())));
             }
@@ -788,11 +789,7 @@ impl ToolService {
             mcp_mutation_audit
                 .as_ref()
                 .map(|audit| {
-                    build_mcp_mutation_audit_input(
-                        &tool_spec,
-                        &tool_call.tool_name,
-                        audit,
-                    )
+                    build_mcp_mutation_audit_input(&tool_spec, &tool_call.tool_name, audit)
                 })
                 .transpose()?
         } else {

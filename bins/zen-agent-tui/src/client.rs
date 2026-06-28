@@ -34,11 +34,10 @@ use zen_agent_proto::control::{
     FeishuChannelCheckEvidenceSnapshot as ProtoFeishuChannelCheckEvidenceSnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelRequest, GetMcpAuthorizationStatusRequest, GetProviderStatusRequest,
-    GetSessionDiagnosticsRequest,
-    GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
-    GetSkillCandidateRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetVersionRequest,
-    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, HealthCheckRequest,
-    ImportSkillCandidateRequest, InterruptSessionRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetSkillCandidateRequest, GetTaskDiagnosticsRequest,
+    GetTaskGraphRequest, GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
+    HealthCheckRequest, ImportSkillCandidateRequest, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
@@ -4086,7 +4085,9 @@ fn map_executable_source_diagnostics_snapshot(
     }
 }
 
-fn map_mcp_authorization_status(snapshot: ProtoMcpAuthorizationSnapshot) -> McpAuthorizationSnapshot {
+fn map_mcp_authorization_status(
+    snapshot: ProtoMcpAuthorizationSnapshot,
+) -> McpAuthorizationSnapshot {
     McpAuthorizationSnapshot {
         server_id: snapshot.server_id,
         state: snapshot.state,

@@ -9,14 +9,14 @@ use crate::{
     extensions::{
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         snapshot::{
-            ExtensionsCatalogSnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot, McpRegistryApproveRequest, McpRegistryCandidateSnapshot,
-            McpRegistryDiscoverRequest, McpRegistryDiscoverSnapshot, McpRegistryDraftSnapshot,
-            RemoteCatalogEntryOperatorSnapshot,
-            RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
-            RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
-            SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot,
-            SkillPackageInspectSnapshot, SkillPackageReadinessSnapshot, SkillPackageStateSnapshot,
-            SkillPackageSummarySnapshot,
+            ExtensionsCatalogSnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot,
+            McpRegistryApproveRequest, McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest,
+            McpRegistryDiscoverSnapshot, McpRegistryDraftSnapshot,
+            RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
+            RemoteRegistryRefreshSnapshot, RemoteRegistrySourceOperatorSnapshot,
+            RemoteRegistryStagedProposalSnapshot, SkillPackageExplanationSnapshot,
+            SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
+            SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
         },
     },
     readiness::snapshot::ReadinessCheckSnapshot,
@@ -45,7 +45,10 @@ pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
         candidate_id: String,
         draft_digest: String,
     ) -> Result<Option<McpRegistryDraftSnapshot>>;
-    async fn apply_mcp_registry_draft(&self, request: McpRegistryApplyRequest) -> Result<McpRegistryApplySnapshot>;
+    async fn apply_mcp_registry_draft(
+        &self,
+        request: McpRegistryApplyRequest,
+    ) -> Result<McpRegistryApplySnapshot>;
     async fn list_mcp_servers_for_operator(&self) -> Result<Vec<McpServerOperatorSnapshot>>;
     async fn inspect_mcp_server_for_operator(
         &self,
@@ -200,7 +203,9 @@ impl<'a> ExtensionsAppService<'a> {
         &self,
         candidate_id: String,
     ) -> Result<McpRegistryCandidateSnapshot> {
-        self.runtime.revoke_mcp_registry_candidate(candidate_id).await
+        self.runtime
+            .revoke_mcp_registry_candidate(candidate_id)
+            .await
     }
 
     pub async fn inspect_mcp_registry_draft(
@@ -213,7 +218,10 @@ impl<'a> ExtensionsAppService<'a> {
             .await
     }
 
-    pub async fn apply_mcp_registry_draft(&self, request: McpRegistryApplyRequest) -> Result<McpRegistryApplySnapshot> {
+    pub async fn apply_mcp_registry_draft(
+        &self,
+        request: McpRegistryApplyRequest,
+    ) -> Result<McpRegistryApplySnapshot> {
         self.runtime.apply_mcp_registry_draft(request).await
     }
 

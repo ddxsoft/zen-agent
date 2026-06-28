@@ -1522,7 +1522,9 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     Ok(root)
 }
 
-fn mutation_mcp_grant(expires_at: Option<OffsetDateTime>) -> Result<zen_agent_domain::McpToolGrant> {
+fn mutation_mcp_grant(
+    expires_at: Option<OffsetDateTime>,
+) -> Result<zen_agent_domain::McpToolGrant> {
     let expires_at = expires_at
         .unwrap_or_else(|| OffsetDateTime::now_utc() + Duration::hours(1))
         .format(&time::format_description::well_known::Rfc3339)?;
@@ -1542,10 +1544,7 @@ fn mutation_mcp_grant(expires_at: Option<OffsetDateTime>) -> Result<zen_agent_do
 }
 
 fn mutation_mcp_client(server_id: &str) -> Arc<dyn McpClientPort> {
-    mutation_mcp_client_with_output(
-        server_id,
-        serde_json::json!({"status":"ok"}).to_string(),
-    )
+    mutation_mcp_client_with_output(server_id, serde_json::json!({"status":"ok"}).to_string())
 }
 
 fn mutation_mcp_client_with_secret_output(server_id: &str) -> Arc<dyn McpClientPort> {

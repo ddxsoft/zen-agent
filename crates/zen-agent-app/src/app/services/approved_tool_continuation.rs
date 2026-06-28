@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use zen_agent_domain::{
     ContextBudgetPolicy, MemoryFailureCategory, MemoryRecord, ModelMessage, ProfileFact,
@@ -13,8 +13,8 @@ use crate::{
     session::workflow::{
         replay::SessionPromptContext,
         submit_prompt::{
-            CompressionPromptContext, PromptAssemblyTrace, PromptPressureInput,
-            assemble_replay_messages_with_trace_and_pressure,
+            assemble_replay_messages_with_trace_and_pressure, CompressionPromptContext,
+            PromptAssemblyTrace, PromptPressureInput,
         },
     },
     task::api::ApprovalResponseResult,

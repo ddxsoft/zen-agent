@@ -37,7 +37,13 @@ pub fn extract_mcp_mutation_scope_summary(summary_json: &str) -> String {
     let Some(object) = value.as_object() else {
         return "unknown".to_owned();
     };
-    for key in ["path", "repo", "worktree", "base_revision", "change_summary"] {
+    for key in [
+        "path",
+        "repo",
+        "worktree",
+        "base_revision",
+        "change_summary",
+    ] {
         if let Some(item) = object.get(key).and_then(serde_json::Value::as_str) {
             if !item.is_empty() {
                 return format!("{key}={item}");

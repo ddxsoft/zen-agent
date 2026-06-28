@@ -946,8 +946,8 @@ pub fn resolve_llm_compaction_pressure_state(
         max_context_units,
         policy,
     );
-    let Some(signal_state) = latest_context_signal_payload(runtime_events)
-        .map(|payload| payload.pressure_state)
+    let Some(signal_state) =
+        latest_context_signal_payload(runtime_events).map(|payload| payload.pressure_state)
     else {
         return estimated_state;
     };

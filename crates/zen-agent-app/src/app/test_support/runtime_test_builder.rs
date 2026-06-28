@@ -20,7 +20,7 @@ use crate::{
 };
 use zen_agent_ports::{
     ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, McpClientPort, McpToolGrantStorePort,
-    RuntimeResolveRequest, RuntimeResolverPort, SkillPackageStateStorePort,
+    MemoryVectorIndexPort, RuntimeResolveRequest, RuntimeResolverPort, SkillPackageStateStorePort,
 };
 
 use super::mcp::stdio_mcp_trust_policy_for_test;
@@ -731,6 +731,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
             crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
             runtime_options,
+            Some(Arc::new(store.clone()) as Arc<dyn MemoryVectorIndexPort>),
         );
         Ok(ZenAgentApp::from_architecture(architecture))
     }
@@ -778,6 +779,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
             crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
             runtime_options,
+            None,
         );
         Ok(MemoryAwareZenAgentApp {
             app: ZenAgentApp::from_architecture(architecture),
@@ -834,6 +836,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
             crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
             runtime_options,
+            None,
         );
         Ok(MemoryAwareZenAgentApp {
             app: ZenAgentApp::from_architecture(architecture),
@@ -883,6 +886,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
             crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
             runtime_options,
+            None,
         );
         Ok(ZenAgentApp::from_architecture(architecture))
     }
@@ -929,6 +933,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
             crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
             runtime_options,
+            None,
         );
         Ok(ZenAgentApp::from_architecture(architecture))
     }
@@ -975,6 +980,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
             crate::session::workflow::skill_attachment::SkillAttachmentPolicySource::default(),
             runtime_options,
+            Some(Arc::new(store.clone()) as Arc<dyn MemoryVectorIndexPort>),
         );
         Ok(ZenAgentApp::from_architecture(architecture))
     }
