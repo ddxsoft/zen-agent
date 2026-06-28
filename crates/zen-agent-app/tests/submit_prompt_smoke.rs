@@ -563,6 +563,29 @@ async fn submit_prompt_calls_production_orchestrator_when_enabled() -> Result<()
     Ok(())
 }
 
+#[tokio::test]
+async fn submit_prompt_rolls_back_to_shadow_when_orchestrator_disabled() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.orchestrator_enabled = false;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(
+            started.session_id.clone(),
+            "m2 rollback submit prompt",
+        )
+        .await?;
+
+    assert_eq!(snapshot.prompt_trace.reduction_outcome, "noop");
+    assert_eq!(snapshot.prompt_trace.reduction_stage, "shadow");
+    assert_eq!(snapshot.prompt_trace.reduction_invocation, "submit_prompt");
+    Ok(())
+}
+
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
