@@ -4408,6 +4408,7 @@ impl RuntimeArchitecture {
             session.workspace_id.clone(),
             guard_state,
             replay_baseline_ranges,
+            snapshot.replay_events.clone(),
         )
         .await?;
         if let Some(guard_state) = applied_reduction.guard_state_update {

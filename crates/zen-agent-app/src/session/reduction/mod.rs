@@ -320,6 +320,7 @@ pub fn reduce_messages_with_production_context_for_test(
             replay_baseline_ranges,
             guard_state,
         }),
+        runtime_events: Vec::new(),
     };
     let result = runtime.block_on(orchestrator.reduce_before_model_call(input))?;
 
@@ -497,6 +498,7 @@ pub(crate) async fn reduce_submit_prompt_messages(
     workspace_id: String,
     guard_state: Option<ContextGuardState>,
     replay_baseline_ranges: Vec<SourceSequenceRange>,
+    runtime_events: Vec<RuntimeEventRecord>,
 ) -> Result<AppliedReduction> {
     reduce_messages_for_invocation(
         messages,
@@ -506,6 +508,7 @@ pub(crate) async fn reduce_submit_prompt_messages(
         workspace_id,
         guard_state,
         replay_baseline_ranges,
+        runtime_events,
         ReductionInvocation::SubmitPrompt,
     )
     .await
@@ -519,6 +522,7 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
     workspace_id: String,
     guard_state: Option<ContextGuardState>,
     replay_baseline_ranges: Vec<SourceSequenceRange>,
+    runtime_events: Vec<RuntimeEventRecord>,
 ) -> Result<AppliedReduction> {
     reduce_messages_for_invocation(
         messages,
@@ -528,6 +532,7 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
         workspace_id,
         guard_state,
         replay_baseline_ranges,
+        runtime_events,
         ReductionInvocation::ToolLoopRecheck,
     )
     .await
@@ -666,6 +671,7 @@ async fn reduce_messages_for_invocation(
     workspace_id: String,
     guard_state: Option<ContextGuardState>,
     replay_baseline_ranges: Vec<SourceSequenceRange>,
+    runtime_events: Vec<RuntimeEventRecord>,
     invocation: ReductionInvocation,
 ) -> Result<AppliedReduction> {
     if !policy.orchestrator_enabled {
@@ -700,6 +706,7 @@ async fn reduce_messages_for_invocation(
             policy,
             invocation,
             production_context: Some(production_context),
+            runtime_events,
         })
         .await?;
     apply_reduction_result_to_trace(trace, invocation, &result);

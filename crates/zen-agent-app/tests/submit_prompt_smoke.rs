@@ -606,6 +606,39 @@ async fn submit_prompt_rolls_back_to_shadow_when_orchestrator_disabled() -> Resu
 }
 
 #[tokio::test]
+async fn submit_prompt_runs_guard_linked_pipeline_when_new_stages_enabled() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.microcompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 1;
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(
+            started.session_id.clone(),
+            "m3 runtime repeated_tool_noise noise noise diagnostic diagnostic",
+        )
+        .await?;
+
+    assert_ne!(
+        snapshot.prompt_trace.reduction_outcome,
+        "legacy_deterministic_preserved"
+    );
+    assert!(
+        snapshot.prompt_trace.reduction_stage == "microcompact"
+            || snapshot.prompt_trace.reduction_stage == "deterministic_autocompact"
+            || snapshot.prompt_trace.reduction_stage == "replay_sequence_guard"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn production_reduction_context_uses_prompt_checkpoint_and_guard_state() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_memory_aware()

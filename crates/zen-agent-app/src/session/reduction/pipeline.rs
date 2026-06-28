@@ -11,7 +11,7 @@ use zen_agent_domain::{
 
 use super::orchestrator::{ReductionInput, ReductionResult};
 use super::stages::{deterministic_autocompact, microcompact};
-use super::{guard, legacy};
+use super::guard;
 use super::SourceSequenceRange;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,9 +89,68 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
         });
     }
 
-    let mut result = legacy::reduce_legacy_preserved(input);
-    result.guard_state_update = guard_state_update;
-    Ok(result)
+    let replay_baseline_ranges = input
+        .production_context
+        .as_ref()
+        .map(|context| context.replay_baseline_ranges.as_slice())
+        .unwrap_or(&[]);
+
+    if used_units >= u32::from(input.policy.compaction_trigger_percent) {
+        if input.policy.microcompact_enabled {
+            if let Some(result) =
+                microcompact::run_microcompact_stage(&input.runtime_events, replay_baseline_ranges)?
+            {
+                return Ok(ReductionResult {
+                    outcome: result.outcome,
+                    messages: input.messages,
+                    stats: ContextReductionStats {
+                        invocation_count: 1,
+                        noop_count: 0,
+                        bytes_freed: result.bytes_freed,
+                    },
+                    guard_state_update,
+                    stage: Some("microcompact".to_owned()),
+                });
+            }
+        }
+        if input.policy.deterministic_autocompact_enabled {
+            let stage_result = deterministic_autocompact::run_deterministic_autocompact_stage(
+                &input.runtime_events,
+                replay_baseline_ranges,
+            )?;
+            let (outcome, bytes_freed) = stage_result
+                .map(|result| (result.outcome, result.bytes_freed))
+                .unwrap_or((
+                    ReductionOutcome::DeterministicCompactionApplied {
+                        checkpoint_id: "call_time_deterministic".to_owned(),
+                    },
+                    0,
+                ));
+            return Ok(ReductionResult {
+                outcome,
+                messages: input.messages,
+                stats: ContextReductionStats {
+                    invocation_count: 1,
+                    noop_count: 0,
+                    bytes_freed,
+                },
+                guard_state_update,
+                stage: Some("deterministic_autocompact".to_owned()),
+            });
+        }
+    }
+
+    Ok(ReductionResult {
+        outcome: ReductionOutcome::NoOp,
+        messages: input.messages,
+        stats: ContextReductionStats {
+            invocation_count: 1,
+            noop_count: 1,
+            bytes_freed: 0,
+        },
+        guard_state_update,
+        stage: Some("guard".to_owned()),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
