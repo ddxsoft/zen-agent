@@ -1120,6 +1120,66 @@ impl TaskService {
             .iter()
             .filter(|event| event.event_kind == RuntimeEventKind::ToolCallCompleted)
             .count() as u32;
+        let latest_archivist_run = self
+            .deps
+            .memory_deposition
+            .list_latest_memory_deposition_runs(workspace_id, 1)
+            .await?
+            .into_iter()
+            .next();
+        let last_archivist_sequence_end = latest_archivist_run
+            .as_ref()
+            .and_then(|run| run.source_sequence_end);
+        let growth_events: Vec<&RuntimeEventRecord> = bounded
+            .iter()
+            .filter(|event| {
+                last_archivist_sequence_end
+                    .map(|last_sequence| event.sequence_no > last_sequence)
+                    .unwrap_or(true)
+            })
+            .collect();
+        let token_growth = growth_events
+            .iter()
+            .map(|event| event.payload_json.len() as u64)
+            .sum::<u64>()
+            .min(u32::MAX as u64) as u32;
+        let observed_turns_since_last_archivist = growth_events
+            .iter()
+            .filter(|event| event.event_kind == RuntimeEventKind::AssistantTurnCompleted)
+            .count() as u32;
+        let turns_since_last_archivist = if latest_archivist_run.is_none()
+            && self
+                .deps
+                .memory_deposition_policy
+                .thresholds
+                .min_turns_between
+                > 0
+        {
+            observed_turns_since_last_archivist.max(
+                self.deps
+                    .memory_deposition_policy
+                    .thresholds
+                    .min_turns_between,
+            )
+        } else {
+            observed_turns_since_last_archivist
+        };
+        let extraction_running_for_workspace = self
+            .archivist_running
+            .lock()
+            .expect("memory archivist guard poisoned")
+            .contains(workspace_id);
+        let extraction_in_progress = extraction_running_for_workspace
+            || !self
+                .deps
+                .background_jobs
+                .list_active_background_jobs_for_session_by_type(
+                    &job.session_id,
+                    "memory_deposition.archivist",
+                    1,
+                )
+                .await?
+                .is_empty();
         let context_pressure_basis_points = bounded.iter().rev().find_map(|event| {
             if event.event_kind != RuntimeEventKind::ContextSignalEmitted {
                 return None;
@@ -1140,9 +1200,9 @@ impl TaskService {
                 turn_count,
                 tool_call_count,
                 context_pressure_basis_points,
-                token_growth: 0,
-                turns_since_last_archivist: 0,
-                extraction_in_progress: false,
+                token_growth,
+                turns_since_last_archivist,
+                extraction_in_progress,
             },
         );
 
@@ -1163,6 +1223,9 @@ impl TaskService {
                 "turn_count": turn_count,
                 "tool_call_count": tool_call_count,
                 "context_pressure_basis_points": context_pressure_basis_points,
+                "token_growth": token_growth,
+                "turns_since_last_archivist": turns_since_last_archivist,
+                "extraction_in_progress": extraction_in_progress,
             })
             .to_string(),
         ))

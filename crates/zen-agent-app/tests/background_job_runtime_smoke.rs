@@ -129,6 +129,71 @@ async fn context_pressure_threshold_reuses_prompt_assembly_evidence() -> Result<
 }
 
 #[tokio::test]
+async fn archivist_gate_requires_growth_tools_turns_and_in_progress_lock() -> Result<()> {
+    let mut policy = threshold_policy_with_counts(1, 1, 0);
+    policy.thresholds.min_token_growth = 4_000;
+    policy.thresholds.min_tool_calls = 8;
+    policy.thresholds.min_turns_between = 4;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_memory_deposition_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "first turn below m4 gate".to_owned(),
+        )
+        .await?;
+
+    service
+        .task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+    let tasks = service
+        .task()
+        .list_session_tasks(started.session_id.clone())
+        .await?;
+    let check_task = tasks
+        .iter()
+        .find(|task| task.input_text == "memory archivist threshold evaluation")
+        .expect("threshold check task");
+    let jobs = service
+        .task()
+        .list_task_background_jobs(check_task.task_id.clone())
+        .await?;
+    let output = jobs[0].output_json.as_deref().expect("threshold output");
+    assert!(output.contains("\"outcome\":\"token_growth\""));
+    assert!(output.contains("\"fired\":false"));
+    assert!(!output.contains("first turn below m4 gate"));
+
+    service
+        .task()
+        .enqueue_memory_archivist_for_test(started.session_id.clone(), started.workspace_id.clone())
+        .await?;
+    service
+        .task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+    service
+        .task()
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+
+    let tasks = service
+        .task()
+        .list_session_tasks(started.session_id)
+        .await?;
+    let archivist_extractions = tasks
+        .iter()
+        .filter(|task| task.input_text == "memory archivist threshold extraction")
+        .count();
+    assert!(archivist_extractions <= 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn failed_threshold_archivist_does_not_block_prompt_or_scheduler() -> Result<()> {
     let mut policy = threshold_policy_with_counts(1, 0, 0);
     policy.timeout_ms = 1;
