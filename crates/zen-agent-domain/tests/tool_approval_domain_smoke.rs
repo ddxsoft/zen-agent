@@ -464,6 +464,7 @@ fn compression_layer_vocabulary_serializes_stably() {
         CompressionLayer::ToolOutputCompaction.as_str(),
         "tool_output_compaction"
     );
+    assert_eq!(CompressionLayer::PromptReplay.as_str(), "prompt_replay");
     assert_eq!(CompressionLayer::Microcompact.as_str(), "microcompact");
     assert_eq!(
         CompressionLayer::SessionMemoryCheckpoint.as_str(),

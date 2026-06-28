@@ -450,6 +450,7 @@ fn parse_compression_layer(value: &str) -> Result<CompressionLayer> {
     match value {
         "none" => Ok(CompressionLayer::None),
         "tool_output_compaction" => Ok(CompressionLayer::ToolOutputCompaction),
+        "prompt_replay" => Ok(CompressionLayer::PromptReplay),
         "microcompact" => Ok(CompressionLayer::Microcompact),
         "session_memory_checkpoint" => Ok(CompressionLayer::SessionMemoryCheckpoint),
         "reactive_retry_compaction" => Ok(CompressionLayer::ReactiveRetryCompaction),

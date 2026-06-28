@@ -3716,10 +3716,40 @@ impl RuntimeArchitecture {
         session: &SessionRecord,
         prompt_context: &mut SessionPromptContext,
     ) -> anyhow::Result<()> {
-        if !self.options.llm_compaction_policy.enabled {
+        let reduction_policy = &self.options.context_reduction_policy;
+        let m4_transcript_enabled = reduction_policy.new_reduction_stages_enabled
+            && reduction_policy.transcript_llm_autocompact_enabled
+            && reduction_policy.transcript_summarizer_max_payload_tokens > 1;
+        let legacy_enabled = self.options.llm_compaction_policy.enabled
+            && self.options.llm_compaction_policy.mode == LlmCompactionMode::LlmAssisted;
+        if !legacy_enabled && !m4_transcript_enabled {
             return Ok(());
         }
-        if self.options.llm_compaction_policy.mode != LlmCompactionMode::LlmAssisted {
+        if let Some(guard) = self
+            .handles
+            .context_guard
+            .get_context_guard_state(&session.session_id)
+            .await?
+        {
+            if guard.compaction_disabled {
+                return Ok(());
+            }
+        }
+        let mut effective_policy = self.options.llm_compaction_policy.clone();
+        let mut effective_model_label = Some(self.handles.chat_model.model_label());
+        if !legacy_enabled && m4_transcript_enabled {
+            effective_policy.enabled = true;
+            effective_policy.mode = LlmCompactionMode::LlmAssisted;
+            effective_policy.max_input_units =
+                reduction_policy.transcript_summarizer_max_payload_tokens as u32;
+            effective_policy.max_output_units = (effective_policy.max_input_units / 2).max(1);
+            effective_policy.min_pressure_state = "OK".to_owned();
+            effective_model_label = reduction_policy
+                .transcript_summarizer_model
+                .clone()
+                .or(effective_model_label);
+        }
+        if effective_policy.mode != LlmCompactionMode::LlmAssisted {
             return Ok(());
         }
         let Some(deterministic_summary) = prompt_context.checkpoint_block.clone() else {
@@ -3737,7 +3767,7 @@ impl RuntimeArchitecture {
         );
         if !llm_compaction_pressure_gate_allows(
             &pressure_state,
-            &self.options.llm_compaction_policy.min_pressure_state,
+            &effective_policy.min_pressure_state,
         ) {
             return Ok(());
         }
@@ -3746,11 +3776,15 @@ impl RuntimeArchitecture {
         else {
             return Ok(());
         };
-        let layer = prompt_context
-            .checkpoint_layer
-            .as_deref()
-            .and_then(compression_layer_from_str)
-            .unwrap_or(CompressionLayer::SessionMemoryCheckpoint);
+        let layer = if m4_transcript_enabled {
+            CompressionLayer::PromptReplay
+        } else {
+            prompt_context
+                .checkpoint_layer
+                .as_deref()
+                .and_then(compression_layer_from_str)
+                .unwrap_or(CompressionLayer::SessionMemoryCheckpoint)
+        };
         let latest_checkpoint = self
             .handles
             .context_projections
@@ -3763,10 +3797,10 @@ impl RuntimeArchitecture {
             source_summaries: vec![deterministic_summary.clone()],
             retention_policy: "retain_prompt_checkpoint_evidence".to_owned(),
             dropped_policy: "drop_redundant_prompt_context".to_owned(),
-            max_input_units: self.options.llm_compaction_policy.max_input_units,
-            max_output_units: self.options.llm_compaction_policy.max_output_units,
+            max_input_units: effective_policy.max_input_units,
+            max_output_units: effective_policy.max_output_units,
             provider_label: Some(self.handles.chat_model.provider_label()),
-            model_label: Some(self.handles.chat_model.model_label()),
+            model_label: effective_model_label.clone(),
         };
         let summarizer = StubLlmCompactionSummarizer::new(format!(
             "LLM COMPACTION CHECKPOINT\n- layer={}\n- source_range={}..{}\n- source=stub",
@@ -3785,10 +3819,10 @@ impl RuntimeArchitecture {
                     .map(|checkpoint| checkpoint.evidence.checkpoint_id.clone()),
                 deterministic_summary_text: deterministic_summary,
                 summarizer_request: request,
-                policy: &self.options.llm_compaction_policy,
+                policy: &effective_policy,
                 breaker_policy: &self.options.llm_compaction_breaker_policy,
                 provider_label: Some(self.handles.chat_model.provider_label()),
-                model_label: Some(self.handles.chat_model.model_label()),
+                model_label: effective_model_label,
                 now: time::OffsetDateTime::now_utc(),
             },
         )
@@ -4040,12 +4074,14 @@ impl RuntimeArchitecture {
     async fn build_prompt_context_snapshot_from_parts(
         &self,
         session: &SessionRecord,
-        prompt_context: SessionPromptContext,
+        mut prompt_context: SessionPromptContext,
         prompt_text: &str,
         skill_blocks: Vec<SkillContextBlock>,
         channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
         pressure_input: PromptPressureInput,
     ) -> anyhow::Result<crate::session::context_service::PromptContextSnapshot> {
+        self.apply_optional_llm_compaction_to_prompt_context(session, &mut prompt_context)
+            .await?;
         let active_goal_id = self
             .active_goal_for_session(&session.session_id)
             .await?
@@ -4591,6 +4627,8 @@ fn mcp_server_id_from_normalized_tool_name(tool_name: &str) -> Option<&str> {
 
 fn compression_layer_from_str(value: &str) -> Option<CompressionLayer> {
     match value {
+        "prompt_replay" => Some(CompressionLayer::PromptReplay),
+        "microcompact" => Some(CompressionLayer::Microcompact),
         "session_memory_checkpoint" => Some(CompressionLayer::SessionMemoryCheckpoint),
         "reactive_retry_compaction" => Some(CompressionLayer::ReactiveRetryCompaction),
         _ => None,

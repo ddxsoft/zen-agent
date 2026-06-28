@@ -41,6 +41,7 @@ impl ProjectionLifecycleSource {
 pub enum CompressionLayer {
     None,
     ToolOutputCompaction,
+    PromptReplay,
     Microcompact,
     SessionMemoryCheckpoint,
     ReactiveRetryCompaction,
@@ -51,6 +52,7 @@ impl CompressionLayer {
         match self {
             Self::None => "none",
             Self::ToolOutputCompaction => "tool_output_compaction",
+            Self::PromptReplay => "prompt_replay",
             Self::Microcompact => "microcompact",
             Self::SessionMemoryCheckpoint => "session_memory_checkpoint",
             Self::ReactiveRetryCompaction => "reactive_retry_compaction",
