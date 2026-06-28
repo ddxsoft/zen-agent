@@ -154,6 +154,39 @@ fn context_reduction_policy_defaults_preserve_v0_10_0() {
 }
 
 #[test]
+fn context_reduction_policy_default_still_preserves_v0_10_1_parity() {
+    let policy = ContextReductionPolicy::default();
+
+    assert!(policy.orchestrator_enabled);
+    assert!(!policy.new_reduction_stages_enabled);
+    assert_eq!(policy.tool_result_budget_bytes, 0);
+    assert!(!policy.deterministic_tool_rules_enabled);
+    assert!(!policy.prefer_markdown_tool_output);
+    assert!(!policy.microcompact_enabled);
+    assert_eq!(policy.microcompact_keep_recent, 0);
+    assert!(!policy.deterministic_autocompact_enabled);
+    assert_eq!(policy.autocompact_keep_recent_messages, 0);
+    assert!(!policy.tool_llm_summarizer_enabled);
+    assert!(!policy.transcript_llm_autocompact_enabled);
+    assert_eq!(policy.compaction_trigger_percent, 70);
+    assert_eq!(policy.hard_limit_percent, 90);
+    assert_eq!(policy.max_consecutive_compaction_failures, 3);
+
+    assert_eq!(
+        ReductionInvocation::SubmitPrompt.canonical_name(),
+        "submit_prompt"
+    );
+    assert_eq!(
+        ReductionInvocation::ToolLoopRecheck.canonical_name(),
+        "tool_loop_recheck"
+    );
+    assert_eq!(
+        ReductionOutcome::LegacyDeterministicPreserved.canonical_name(),
+        "legacy_deterministic_preserved"
+    );
+}
+
+#[test]
 fn m4_policy_defaults_keep_optional_llm_and_working_memory_off() {
     let budget = zen_agent_domain::ContextBudgetPolicy::default();
     let reduction = zen_agent_domain::ContextReductionPolicy::default();
