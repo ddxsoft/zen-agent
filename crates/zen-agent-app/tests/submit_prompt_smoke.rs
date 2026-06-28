@@ -467,6 +467,25 @@ fn production_reduction_result_merges_into_prompt_trace() {
     assert_eq!(trace.reduction_invocation, "submit_prompt");
 }
 
+#[test]
+fn production_reduction_stage_order_expands_when_new_stages_enabled() {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.deterministic_autocompact_enabled = true;
+
+    let order = zen_agent_app::production_reduction_stage_order_for_test(
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        policy,
+    );
+
+    assert_eq!(order[0], "submit_prompt");
+    assert_eq!(order[1], "guard");
+    assert_eq!(order[2], "replay_sequence_guard");
+    assert_eq!(order[3], "microcompact");
+    assert_eq!(order[4], "deterministic_autocompact");
+}
+
 #[tokio::test]
 async fn reduction_orchestrator_shadow_path_preserves_default_prompt() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()

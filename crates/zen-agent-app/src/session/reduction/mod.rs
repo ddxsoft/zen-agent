@@ -388,8 +388,10 @@ pub fn production_reduction_stage_order_for_test(
     }
     vec![
         invocation.canonical_name().to_owned(),
-        "production".to_owned(),
-        "guard_linked_pipeline_deferred_to_m3".to_owned(),
+        "guard".to_owned(),
+        "replay_sequence_guard".to_owned(),
+        "microcompact".to_owned(),
+        "deterministic_autocompact".to_owned(),
     ]
 }
 
