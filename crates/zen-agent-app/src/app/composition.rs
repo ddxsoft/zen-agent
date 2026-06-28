@@ -4345,7 +4345,7 @@ impl RuntimeArchitecture {
             .build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
             .await?;
         let memory_evidence_chunks = prompt_context_sources.memory_evidence;
-        crate::session::context_service::build_prompt_context_snapshot(
+        let mut snapshot = crate::session::context_service::build_prompt_context_snapshot(
             crate::session::context_service::PromptContextBuildInput {
                 workspace_id: &session.workspace_id,
                 prompt_context,
@@ -4393,7 +4393,16 @@ impl RuntimeArchitecture {
                 recovery_note,
                 pressure_input,
             },
+        )?;
+        snapshot.messages = crate::session::reduction::reduce_submit_prompt_messages(
+            snapshot.messages,
+            &mut snapshot.prompt_trace,
+            self.options.context_reduction_policy.clone(),
+            session.session_id.clone(),
+            session.workspace_id.clone(),
         )
+        .await?;
+        Ok(snapshot)
     }
 
     async fn transition_task_and_record_runtime_event(

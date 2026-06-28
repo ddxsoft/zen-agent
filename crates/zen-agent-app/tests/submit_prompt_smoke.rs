@@ -535,6 +535,34 @@ async fn production_orchestrator_can_be_explicitly_injected() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn submit_prompt_calls_production_orchestrator_when_enabled() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(
+            started.session_id.clone(),
+            "m2 production submit prompt",
+        )
+        .await?;
+
+    assert_eq!(
+        snapshot.prompt_trace.reduction_outcome,
+        "legacy_deterministic_preserved"
+    );
+    assert_eq!(snapshot.prompt_trace.reduction_stage, "production");
+    assert_eq!(snapshot.prompt_trace.reduction_invocation, "submit_prompt");
+    assert_eq!(snapshot.prompt_trace.reduction_bytes_freed, 0);
+    assert!(snapshot
+        .messages
+        .iter()
+        .any(|message| message.content.contains("m2 production submit prompt")));
+    Ok(())
+}
+
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()

@@ -7,9 +7,9 @@ pub(crate) mod stages;
 use anyhow::Result;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    CompressionLayer, ContextGuardState, ContextReductionPolicy, ContextReductionStats,
-    LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy, ModelMessage,
-    ReductionInvocation, ReductionOutcome, SessionId,
+    CompressionLayer, ContextGuardState, ContextPressureSource, ContextReductionPolicy,
+    ContextReductionStats, LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy,
+    ModelMessage, ReductionInvocation, ReductionOutcome, SessionId,
 };
 
 use crate::session::workflow::{
@@ -328,6 +328,48 @@ pub fn merge_production_reduction_trace_for_test(
     };
     apply_reduction_result_to_trace(&mut trace, invocation, &result);
     trace
+}
+
+pub(crate) async fn reduce_submit_prompt_messages(
+    messages: Vec<ModelMessage>,
+    trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
+    policy: ContextReductionPolicy,
+    session_id: SessionId,
+    workspace_id: String,
+) -> Result<Vec<ModelMessage>> {
+    if !policy.orchestrator_enabled {
+        apply_reduction_trace_shadow(trace, ReductionInvocation::SubmitPrompt);
+        return Ok(messages);
+    }
+
+    let pressure = crate::session::workflow::context_pressure::ResolvedPressureCalibration {
+        pressure_source: ContextPressureSource::from_diagnostic_name(&trace.pressure_source)
+            .unwrap_or(ContextPressureSource::HeuristicEstimate),
+        pressure_source_legacy_alias: trace.pressure_source_legacy_alias.clone(),
+        calibration_source: trace.calibration_source.clone(),
+        calibration_note: trace.calibration_note.clone(),
+        calibrated_used_units: Some(trace.used_context_units),
+    };
+    let production_context = ProductionReductionContext {
+        session_id,
+        workspace_id,
+        invocation: ReductionInvocation::SubmitPrompt,
+        projection_through_sequence_no: trace.projection_through_sequence_no,
+        replay_baseline_ranges: Vec::new(),
+        guard_state: None,
+    };
+    let orchestrator = ProductionContextReductionOrchestrator;
+    let result = orchestrator
+        .reduce_before_model_call(ReductionInput {
+            messages,
+            pressure,
+            policy,
+            invocation: ReductionInvocation::SubmitPrompt,
+            production_context: Some(production_context),
+        })
+        .await?;
+    apply_reduction_result_to_trace(trace, ReductionInvocation::SubmitPrompt, &result);
+    Ok(result.messages)
 }
 
 pub(crate) fn apply_reduction_trace_shadow(
