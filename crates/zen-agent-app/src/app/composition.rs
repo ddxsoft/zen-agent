@@ -734,6 +734,10 @@ impl RuntimeArchitecture {
         self.handles.context_guard.as_ref()
     }
 
+    pub(crate) fn context_projection_store(&self) -> &dyn ContextProjectionStorePort {
+        self.handles.context_projections.as_ref()
+    }
+
     pub(crate) fn chat_model(&self) -> &dyn ChatModelPort {
         self.handles.chat_model.as_ref()
     }

@@ -256,6 +256,10 @@ impl RuntimeBuilder {
             remote_embedding_enabled: Some(policy.remote_embedding_enabled),
             embedding_query_max_chars: Some(policy.embedding_query_max_chars),
             require_vector_triage_evidence: Some(policy.require_vector_triage_evidence),
+            working_memory_enabled: Some(policy.working_memory_enabled),
+            working_memory_key_prefix: Some(policy.working_memory_key_prefix.clone()),
+            working_memory_limit: Some(policy.working_memory_limit),
+            working_memory_char_budget: Some(policy.working_memory_char_budget),
         });
         self.config.context_budget_policy = Some(policy);
         self

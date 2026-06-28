@@ -206,6 +206,7 @@ pub use session::diagnostics::{
 pub use session::reduction::apply_context_guard_failures_for_test;
 pub use session::reduction::{
     reduce_messages_noop_for_test, reduce_tool_output_projection_for_test,
+    summarize_tool_output_with_optional_llm_for_test, OptionalLlmToolSummaryTestOutcome,
 };
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,

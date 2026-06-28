@@ -335,6 +335,53 @@ async fn tool_output_compactor_invalid_json_uses_bounded_sanitized_fallback() ->
 }
 
 #[tokio::test]
+async fn optional_llm_tool_summarizer_is_guarded_redacted_and_falls_back() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.tool_llm_summarizer_enabled = true;
+    reduction.tool_summarizer_threshold_tokens = 1;
+    reduction.tool_summarizer_max_payload_tokens = 64;
+    reduction.tool_summarizer_model = Some("cheap-test-model".to_owned());
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let output = zen_agent_app::summarize_tool_output_with_optional_llm_for_test(
+        &service,
+        SessionId(Uuid::parse_str(&started.session_id)?),
+        "native.shell",
+        r#"{"stdout":"SECRET_TOKEN=abc123 very long tool output"}"#,
+        "unsafe-output SECRET_TOKEN=abc123",
+    )
+    .await?;
+
+    assert_eq!(output.mode, "fallback");
+    assert_eq!(
+        output.validation_failure.as_deref(),
+        Some("unsafe_secret_like_output")
+    );
+    assert!(output.summary_text.contains("deterministic"));
+    assert!(!output.public_diagnostics.contains("SECRET_TOKEN"));
+    assert!(output
+        .public_diagnostics
+        .contains("redaction_status=redacted"));
+
+    let guard = service
+        .get_context_guard_state_for_test(SessionId(Uuid::parse_str(&started.session_id)?))
+        .await?
+        .expect("guard updated");
+    assert_eq!(guard.consecutive_compaction_failures, 1);
+    assert_eq!(
+        guard.last_failure_reason.as_deref(),
+        Some("unsafe_secret_like_output")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn deterministic_tool_projection_preserves_raw_tool_truth() -> Result<()> {
     let mut policy = zen_agent_domain::ContextReductionPolicy::default();
     policy.new_reduction_stages_enabled = true;
