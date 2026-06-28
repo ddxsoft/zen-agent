@@ -2391,3 +2391,19 @@ fn deterministic_autocompact_runs_when_microcompact_has_no_eligible_tool_range()
     assert!(outcome.bytes_freed > 0);
     Ok(())
 }
+
+#[test]
+fn guard_linked_pipeline_failure_fixture_disables_compaction_after_three_failures() {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.max_consecutive_compaction_failures = 3;
+
+    let outcome =
+        zen_agent_app::guard_linked_pipeline_failure_fixture_for_test(policy, vec![70, 72, 75], "stage_failed")
+            .expect("guard failure fixture should run");
+
+    assert!(outcome.compaction_disabled);
+    assert_eq!(outcome.consecutive_compaction_failures, 3);
+    assert_eq!(outcome.last_failure_reason.as_deref(), Some("stage_failed"));
+}

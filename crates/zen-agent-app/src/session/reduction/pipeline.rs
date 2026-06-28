@@ -3,8 +3,10 @@
 //! M1 intentionally does not execute microcompact or autocompact stages.
 
 use anyhow::Result;
+use time::OffsetDateTime;
 use zen_agent_domain::{
-    ContextReductionPolicy, ContextReductionStats, ReductionOutcome, RuntimeEventRecord,
+    ContextGuardState, ContextReductionPolicy, ContextReductionStats, ReductionOutcome,
+    RuntimeEventRecord,
 };
 
 use super::orchestrator::{ReductionInput, ReductionResult};
@@ -53,6 +55,22 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
         .as_ref()
         .and_then(|context| context.guard_state.as_ref());
     let guard_decision = guard::evaluate_context_guard(guard_state, &input.policy, used_units, 100);
+    let guard_state_update = input.production_context.as_ref().map(|context| {
+        let now = OffsetDateTime::now_utc();
+        let state = context
+            .guard_state
+            .clone()
+            .unwrap_or_else(|| ContextGuardState::new(context.session_id.clone(), now));
+        match &guard_decision.outcome {
+            ReductionOutcome::ContextExhausted { .. } => state.record_compaction_failure(
+                &input.policy,
+                guard_decision.utilization_pct,
+                &guard_decision.reason,
+                now,
+            ),
+            _ => state.record_observation(guard_decision.utilization_pct, now),
+        }
+    });
 
     if matches!(
         guard_decision.outcome,
@@ -66,10 +84,14 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                 noop_count: 0,
                 bytes_freed: 0,
             },
+            guard_state_update,
+            stage: Some("guard".to_owned()),
         });
     }
 
-    Ok(legacy::reduce_legacy_preserved(input))
+    let mut result = legacy::reduce_legacy_preserved(input);
+    result.guard_state_update = guard_state_update;
+    Ok(result)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

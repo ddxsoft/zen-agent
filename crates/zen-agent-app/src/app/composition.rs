@@ -4400,7 +4400,7 @@ impl RuntimeArchitecture {
             .await?;
         let replay_baseline_ranges =
             crate::session::reduction::replay_baseline_ranges_from_trace(&snapshot.prompt_trace);
-        snapshot.messages = crate::session::reduction::reduce_submit_prompt_messages(
+        let applied_reduction = crate::session::reduction::reduce_submit_prompt_messages(
             snapshot.messages,
             &mut snapshot.prompt_trace,
             self.options.context_reduction_policy.clone(),
@@ -4410,6 +4410,12 @@ impl RuntimeArchitecture {
             replay_baseline_ranges,
         )
         .await?;
+        if let Some(guard_state) = applied_reduction.guard_state_update {
+            self.context_guard_store()
+                .upsert_context_guard_state(guard_state)
+                .await?;
+        }
+        snapshot.messages = applied_reduction.messages;
         Ok(snapshot)
     }
 

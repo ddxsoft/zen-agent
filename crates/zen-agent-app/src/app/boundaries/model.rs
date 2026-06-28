@@ -444,6 +444,17 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
             .unwrap_or_default())
     }
 
+    async fn upsert_context_guard_state(
+        &self,
+        state: zen_agent_domain::ContextGuardState,
+    ) -> anyhow::Result<()> {
+        self.handles
+            .context_guard
+            .upsert_context_guard_state(state)
+            .await?;
+        Ok(())
+    }
+
     async fn append_model_loop_context_runtime_event(
         &self,
         session_id: &SessionId,

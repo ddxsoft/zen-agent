@@ -59,6 +59,8 @@ pub(crate) struct ReductionResult {
     pub outcome: ReductionOutcome,
     pub messages: Vec<ModelMessage>,
     pub stats: ContextReductionStats,
+    pub guard_state_update: Option<ContextGuardState>,
+    pub stage: Option<String>,
 }
 
 #[async_trait]
@@ -113,5 +115,7 @@ pub(crate) fn reduce_messages_noop(input: ReductionInput) -> ReductionResult {
         outcome: ReductionOutcome::NoOp,
         messages: input.messages,
         stats,
+        guard_state_update: None,
+        stage: Some("shadow".to_owned()),
     }
 }

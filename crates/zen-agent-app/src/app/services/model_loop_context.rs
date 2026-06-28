@@ -41,6 +41,8 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
         session_id: &SessionId,
     ) -> Result<Vec<crate::session::reduction::SourceSequenceRange>>;
 
+    async fn upsert_context_guard_state(&self, state: ContextGuardState) -> Result<()>;
+
     async fn append_model_loop_context_runtime_event(
         &self,
         session_id: &SessionId,
@@ -74,7 +76,7 @@ impl ModelLoopContextService {
         let replay_baseline_ranges = runtime
             .latest_compaction_replay_baseline_ranges(&session.session_id)
             .await?;
-        let _messages = crate::session::reduction::reduce_tool_loop_recheck_messages(
+        let applied_reduction = crate::session::reduction::reduce_tool_loop_recheck_messages(
             messages,
             &mut trace,
             runtime.context_reduction_policy(),
@@ -84,6 +86,9 @@ impl ModelLoopContextService {
             replay_baseline_ranges,
         )
         .await?;
+        if let Some(guard_state) = applied_reduction.guard_state_update {
+            runtime.upsert_context_guard_state(guard_state).await?;
+        }
         Self::record_model_loop_context_signal(
             runtime,
             &session,

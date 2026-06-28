@@ -80,6 +80,19 @@ pub struct GuardLinkedPipelineFixtureOutcome {
     pub guard_last_utilization_pct: Option<u8>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuardLinkedPipelineFailureFixtureOutcome {
+    pub compaction_disabled: bool,
+    pub consecutive_compaction_failures: u8,
+    pub last_failure_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AppliedReduction {
+    pub messages: Vec<ModelMessage>,
+    pub guard_state_update: Option<ContextGuardState>,
+}
+
 pub async fn summarize_tool_output_with_optional_llm_for_test(
     service: &crate::app::test_support::MemoryAwareZenAgentApp,
     session_id: SessionId,
@@ -372,11 +385,13 @@ pub(crate) fn apply_reduction_result_to_trace(
     result: &orchestrator::ReductionResult,
 ) {
     trace.reduction_outcome = result.outcome.canonical_name().to_owned();
-    trace.reduction_stage = if result.outcome == ReductionOutcome::NoOp {
-        "shadow".to_owned()
-    } else {
-        "production".to_owned()
-    };
+    trace.reduction_stage = result.stage.clone().unwrap_or_else(|| {
+        if result.outcome == ReductionOutcome::NoOp {
+            "shadow".to_owned()
+        } else {
+            "production".to_owned()
+        }
+    });
     trace.reduction_bytes_freed = result.stats.bytes_freed;
     trace.reduction_invocation = invocation.canonical_name().to_owned();
 }
@@ -395,6 +410,8 @@ pub fn merge_production_reduction_trace_for_test(
         outcome,
         messages,
         stats,
+        guard_state_update: None,
+        stage: None,
     };
     apply_reduction_result_to_trace(&mut trace, invocation, &result);
     trace
@@ -480,7 +497,7 @@ pub(crate) async fn reduce_submit_prompt_messages(
     workspace_id: String,
     guard_state: Option<ContextGuardState>,
     replay_baseline_ranges: Vec<SourceSequenceRange>,
-) -> Result<Vec<ModelMessage>> {
+) -> Result<AppliedReduction> {
     reduce_messages_for_invocation(
         messages,
         trace,
@@ -502,7 +519,7 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
     workspace_id: String,
     guard_state: Option<ContextGuardState>,
     replay_baseline_ranges: Vec<SourceSequenceRange>,
-) -> Result<Vec<ModelMessage>> {
+) -> Result<AppliedReduction> {
     reduce_messages_for_invocation(
         messages,
         trace,
@@ -623,6 +640,24 @@ pub fn run_guard_linked_pipeline_fixture_for_test(
     })
 }
 
+pub fn guard_linked_pipeline_failure_fixture_for_test(
+    policy: ContextReductionPolicy,
+    utilizations: Vec<u8>,
+    failure_reason: &str,
+) -> Result<GuardLinkedPipelineFailureFixtureOutcome> {
+    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000)?;
+    let mut state = ContextGuardState::new(SessionId(uuid::Uuid::from_u128(0x108)), now);
+    for utilization in utilizations {
+        state = state.record_compaction_failure(&policy, utilization, failure_reason, now);
+    }
+
+    Ok(GuardLinkedPipelineFailureFixtureOutcome {
+        compaction_disabled: state.compaction_disabled,
+        consecutive_compaction_failures: state.consecutive_compaction_failures,
+        last_failure_reason: state.last_failure_reason,
+    })
+}
+
 async fn reduce_messages_for_invocation(
     messages: Vec<ModelMessage>,
     trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
@@ -632,10 +667,13 @@ async fn reduce_messages_for_invocation(
     guard_state: Option<ContextGuardState>,
     replay_baseline_ranges: Vec<SourceSequenceRange>,
     invocation: ReductionInvocation,
-) -> Result<Vec<ModelMessage>> {
+) -> Result<AppliedReduction> {
     if !policy.orchestrator_enabled {
         apply_reduction_trace_shadow(trace, invocation);
-        return Ok(messages);
+        return Ok(AppliedReduction {
+            messages,
+            guard_state_update: None,
+        });
     }
 
     let pressure = crate::session::workflow::context_pressure::ResolvedPressureCalibration {
@@ -665,7 +703,10 @@ async fn reduce_messages_for_invocation(
         })
         .await?;
     apply_reduction_result_to_trace(trace, invocation, &result);
-    Ok(result.messages)
+    Ok(AppliedReduction {
+        messages: result.messages,
+        guard_state_update: result.guard_state_update,
+    })
 }
 
 pub(crate) fn apply_reduction_trace_shadow(

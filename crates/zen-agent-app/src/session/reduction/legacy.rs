@@ -11,5 +11,7 @@ pub(crate) fn reduce_legacy_preserved(input: ReductionInput) -> ReductionResult 
             noop_count: 0,
             bytes_freed: 0,
         },
+        guard_state_update: None,
+        stage: Some("production".to_owned()),
     }
 }
