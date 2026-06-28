@@ -36,6 +36,7 @@ pub struct RuntimeTestBuilder {
     pub(crate) context_budget_policy: Option<ContextBudgetPolicy>,
     pub(crate) context_reduction_policy: Option<ContextReductionPolicy>,
     pub(crate) faulty_memory_quality_rollup: bool,
+    pub(crate) explicit_production_reduction_orchestrator_for_test: bool,
 }
 
 pub struct MemoryAwareZenAgentApp {
@@ -134,6 +135,11 @@ impl RuntimeTestBuilder {
         self
     }
 
+    pub fn with_explicit_production_reduction_orchestrator_for_test(mut self) -> Self {
+        self.explicit_production_reduction_orchestrator_for_test = true;
+        self
+    }
+
     pub fn with_faulty_memory_quality_rollup(mut self) -> Self {
         self.faulty_memory_quality_rollup = true;
         self
@@ -144,6 +150,9 @@ impl RuntimeTestBuilder {
         let memory_deposition_policy = self.memory_deposition_policy.clone();
         let context_budget_policy = self.context_budget_policy.clone();
         let context_reduction_policy = self.context_reduction_policy.clone();
+        if self.explicit_production_reduction_orchestrator_for_test {
+            crate::session::reduction::assert_production_orchestrator_constructible_for_test();
+        }
         let (database_url, workspace_root) = self.fixture_locations();
         let mut builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url.clone())
@@ -198,6 +207,9 @@ impl RuntimeTestBuilder {
         let memory_deposition_policy = self.memory_deposition_policy.clone();
         let context_budget_policy = self.context_budget_policy.clone();
         let context_reduction_policy = self.context_reduction_policy.clone();
+        if self.explicit_production_reduction_orchestrator_for_test {
+            crate::session::reduction::assert_production_orchestrator_constructible_for_test();
+        }
         let (database_url, workspace_root) = self.fixture_locations();
         let mut builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url.clone())

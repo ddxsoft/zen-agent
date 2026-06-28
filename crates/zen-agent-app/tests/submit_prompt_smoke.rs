@@ -484,6 +484,39 @@ async fn reduction_orchestrator_shadow_path_preserves_default_prompt() -> Result
     Ok(())
 }
 
+#[tokio::test]
+async fn production_orchestrator_can_be_explicitly_injected() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_explicit_production_reduction_orchestrator_for_test()
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(
+            started.session_id.clone(),
+            "m1 injection should not alter hot path",
+        )
+        .await?;
+
+    assert_eq!(snapshot.prompt_trace.reduction_outcome, "noop");
+    assert_eq!(snapshot.prompt_trace.reduction_stage, "shadow");
+
+    let outcome = tokio::task::spawn_blocking(|| {
+        zen_agent_app::reduce_messages_with_production_orchestrator_for_test(
+            vec![ModelMessage::user("explicit injection")],
+            zen_agent_domain::ContextReductionPolicy::default(),
+            zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        )
+    })
+    .await??;
+    assert_eq!(
+        outcome.outcome,
+        zen_agent_domain::ReductionOutcome::LegacyDeterministicPreserved
+    );
+    Ok(())
+}
+
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()

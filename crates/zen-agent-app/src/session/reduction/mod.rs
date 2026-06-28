@@ -247,6 +247,10 @@ pub fn reduce_messages_with_production_orchestrator_for_test(
     })
 }
 
+pub fn assert_production_orchestrator_constructible_for_test() {
+    let _ = ProductionContextReductionOrchestrator;
+}
+
 pub fn inspect_production_reduction_context_for_test(
     session_id: SessionId,
     workspace_id: String,
