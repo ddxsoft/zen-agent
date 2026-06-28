@@ -1,7 +1,7 @@
 use zen_agent_domain::{
     ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextPolicyResolutionInput,
-    ContextPolicySource, ContextPressureSource, ProviderUsageCalibrationKey,
-    ProviderUsageCalibrationRecord,
+    ContextPolicySource, ContextPressureSource, ContextReductionPolicy, ProviderUsageCalibrationKey,
+    ProviderUsageCalibrationRecord, ReductionInvocation, ReductionOutcome,
 };
 
 #[test]
@@ -117,4 +117,36 @@ fn provider_usage_calibration_record_matches_key_and_freshness() {
     other_key.model = "other-model".to_owned();
     assert_ne!(record.key, other_key);
     assert!(record.is_stale(1_061, 60));
+}
+
+#[test]
+fn context_reduction_policy_defaults_preserve_v0_10_0() {
+    let policy = ContextReductionPolicy::default();
+
+    assert!(policy.orchestrator_enabled);
+    assert!(!policy.new_reduction_stages_enabled);
+    assert_eq!(policy.tool_result_budget_bytes, 0);
+    assert!(!policy.deterministic_tool_rules_enabled);
+    assert!(!policy.prefer_markdown_tool_output);
+    assert!(!policy.microcompact_enabled);
+    assert_eq!(policy.microcompact_keep_recent, 0);
+    assert!(!policy.deterministic_autocompact_enabled);
+    assert_eq!(policy.autocompact_keep_recent_messages, 0);
+    assert!(!policy.tool_llm_summarizer_enabled);
+    assert_eq!(policy.tool_summarizer_threshold_tokens, 0);
+    assert_eq!(policy.tool_summarizer_max_payload_tokens, 0);
+    assert_eq!(policy.tool_summarizer_model, None);
+    assert_eq!(policy.compaction_trigger_percent, 70);
+    assert_eq!(policy.hard_limit_percent, 90);
+    assert_eq!(policy.max_consecutive_compaction_failures, 3);
+
+    assert_eq!(
+        ReductionInvocation::SubmitPrompt.canonical_name(),
+        "submit_prompt"
+    );
+    assert_eq!(
+        ReductionInvocation::ToolLoopRecheck.canonical_name(),
+        "tool_loop_recheck"
+    );
+    assert_eq!(ReductionOutcome::NoOp.canonical_name(), "noop");
 }

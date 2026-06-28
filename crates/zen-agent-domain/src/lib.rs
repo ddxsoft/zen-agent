@@ -71,10 +71,11 @@ pub use coder_tools::{
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context::{
     ContextAssemblyPlan, ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextDropReason,
-    ContextPolicyResolutionInput, ContextPolicySource, ContextPressureSource, ContextSectionBudget,
-    ContextSectionBudgetSource, ContextSectionPlan, ContextSectionPlanState,
-    ContextSectionPriority, ProviderCalibrationMode, ProviderUsageCalibrationKey,
-    ProviderUsageCalibrationRecord, ResolvedContextBudgetPolicy, LEGACY_CRITICAL_CONTEXT_PERCENT,
+    ContextPolicyResolutionInput, ContextPolicySource, ContextPressureSource,
+    ContextReductionPolicy, ContextReductionStats, ContextSectionBudget, ContextSectionBudgetSource,
+    ContextSectionPlan, ContextSectionPlanState, ContextSectionPriority, ProviderCalibrationMode,
+    ProviderUsageCalibrationKey, ProviderUsageCalibrationRecord, ReductionInvocation,
+    ReductionOutcome, ResolvedContextBudgetPolicy, LEGACY_CRITICAL_CONTEXT_PERCENT,
     LEGACY_DEFAULT_MAX_CONTEXT_UNITS, LEGACY_MEMORY_EVIDENCE_LIMIT,
     LEGACY_MEMORY_RECALL_CHAR_BUDGET, LEGACY_MEMORY_RECALL_LIMIT, LEGACY_MEMORY_RECALL_MIN_SCORE,
     LEGACY_PROFILE_FACT_LIMIT, LEGACY_SKILL_BLOCK_LIMIT, LEGACY_TOOL_RULE_PROMPT_CHAR_CAP,

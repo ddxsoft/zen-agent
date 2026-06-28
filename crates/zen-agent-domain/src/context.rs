@@ -51,6 +51,124 @@ pub struct ContextBudgetPolicyOverride {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextReductionPolicy {
+    pub orchestrator_enabled: bool,
+    pub new_reduction_stages_enabled: bool,
+    pub tool_result_budget_bytes: usize,
+    pub deterministic_tool_rules_enabled: bool,
+    pub prefer_markdown_tool_output: bool,
+    pub microcompact_enabled: bool,
+    pub microcompact_keep_recent: usize,
+    pub deterministic_autocompact_enabled: bool,
+    pub autocompact_keep_recent_messages: usize,
+    pub tool_llm_summarizer_enabled: bool,
+    pub tool_summarizer_threshold_tokens: usize,
+    pub tool_summarizer_max_payload_tokens: usize,
+    pub tool_summarizer_model: Option<String>,
+    pub compaction_trigger_percent: u8,
+    pub hard_limit_percent: u8,
+    pub max_consecutive_compaction_failures: u8,
+}
+
+impl Default for ContextReductionPolicy {
+    fn default() -> Self {
+        Self {
+            orchestrator_enabled: true,
+            new_reduction_stages_enabled: false,
+            tool_result_budget_bytes: 0,
+            deterministic_tool_rules_enabled: false,
+            prefer_markdown_tool_output: false,
+            microcompact_enabled: false,
+            microcompact_keep_recent: 0,
+            deterministic_autocompact_enabled: false,
+            autocompact_keep_recent_messages: 0,
+            tool_llm_summarizer_enabled: false,
+            tool_summarizer_threshold_tokens: 0,
+            tool_summarizer_max_payload_tokens: 0,
+            tool_summarizer_model: None,
+            compaction_trigger_percent: LEGACY_WARN_CONTEXT_PERCENT,
+            hard_limit_percent: LEGACY_CRITICAL_CONTEXT_PERCENT,
+            max_consecutive_compaction_failures: 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReductionInvocation {
+    SubmitPrompt,
+    ToolLoopRecheck,
+}
+
+impl ReductionInvocation {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::SubmitPrompt => "submit_prompt",
+            Self::ToolLoopRecheck => "tool_loop_recheck",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReductionOutcome {
+    NoOp,
+    LegacyDeterministicPreserved,
+    ToolResultBudgetApplied {
+        truncated_count: u32,
+        bytes_freed: u32,
+    },
+    ToolResultRulesApplied {
+        projection_id: String,
+        bytes_freed: u32,
+    },
+    ToolResultHardTruncated {
+        projection_id: String,
+        reason: String,
+    },
+    MicrocompactProjectionUpdated {
+        envelopes_cleared: u32,
+        checkpoint_id: Option<String>,
+    },
+    DeterministicCompactionApplied {
+        checkpoint_id: String,
+    },
+    LlmCompactionAttempted {
+        attempt_state: String,
+    },
+    SummarizationFailed {
+        reason: String,
+        consecutive_failures: u8,
+    },
+    ContextExhausted {
+        utilization_pct: u8,
+        reason: String,
+    },
+}
+
+impl ReductionOutcome {
+    pub fn canonical_name(&self) -> &'static str {
+        match self {
+            Self::NoOp => "noop",
+            Self::LegacyDeterministicPreserved => "legacy_deterministic_preserved",
+            Self::ToolResultBudgetApplied { .. } => "tool_result_budget_applied",
+            Self::ToolResultRulesApplied { .. } => "tool_result_rules_applied",
+            Self::ToolResultHardTruncated { .. } => "tool_result_hard_truncated",
+            Self::MicrocompactProjectionUpdated { .. } => "microcompact_projection_updated",
+            Self::DeterministicCompactionApplied { .. } => "deterministic_compaction_applied",
+            Self::LlmCompactionAttempted { .. } => "llm_compaction_attempted",
+            Self::SummarizationFailed { .. } => "summarization_failed",
+            Self::ContextExhausted { .. } => "context_exhausted",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ContextReductionStats {
+    pub invocation_count: u64,
+    pub noop_count: u64,
+    pub bytes_freed: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextSectionBudget {
     pub kind: String,
     pub priority: ContextSectionPriority,
