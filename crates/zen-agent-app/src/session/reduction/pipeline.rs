@@ -8,7 +8,7 @@ use zen_agent_domain::{
 };
 
 use super::orchestrator::{ReductionInput, ReductionResult};
-use super::stages::microcompact;
+use super::stages::{deterministic_autocompact, microcompact};
 use super::{guard, legacy};
 use super::SourceSequenceRange;
 
@@ -93,6 +93,23 @@ pub(crate) fn reduce_fixture_for_test(
             return Ok(GuardLinkedPipelineFixtureResult {
                 outcome: result.outcome,
                 stage: "microcompact".to_owned(),
+                bytes_freed: result.bytes_freed,
+                guard_last_utilization_pct: Some(utilization_pct),
+            });
+        }
+    }
+    if policy.deterministic_autocompact_enabled
+        && utilization_pct >= policy.compaction_trigger_percent
+    {
+        if let Some(result) =
+            deterministic_autocompact::run_deterministic_autocompact_stage(
+                &events,
+                &replay_baseline_ranges,
+            )?
+        {
+            return Ok(GuardLinkedPipelineFixtureResult {
+                outcome: result.outcome,
+                stage: "deterministic_autocompact".to_owned(),
                 bytes_freed: result.bytes_freed,
                 guard_last_utilization_pct: Some(utilization_pct),
             });

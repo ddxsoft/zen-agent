@@ -2,4 +2,5 @@
 //!
 //! M1 only establishes module boundaries and legacy-preserved parity.
 
+pub(crate) mod deterministic_autocompact;
 pub(crate) mod microcompact;

@@ -2353,3 +2353,41 @@ fn soft_threshold_triggers_microcompact_before_autocompact() -> Result<()> {
     assert_eq!(outcome.guard_last_utilization_pct, Some(75));
     Ok(())
 }
+
+#[test]
+fn deterministic_autocompact_runs_when_microcompact_has_no_eligible_tool_range() -> Result<()> {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.deterministic_autocompact_enabled = true;
+    policy.compaction_trigger_percent = 60;
+
+    let outcome = zen_agent_app::run_guard_linked_pipeline_fixture_for_test(
+        policy,
+        85,
+        vec![],
+        vec![
+            (
+                "UserPromptSubmitted",
+                serde_json::to_string(&UserPromptSubmittedPayload {
+                    prompt_text: "current_task_goal: finish m3".to_owned(),
+                })?,
+            ),
+            (
+                "AssistantTurnCompleted",
+                serde_json::to_string(&AssistantTurnCompletedPayload {
+                    assistant_text: "completed_steps: wired m2".to_owned(),
+                })?,
+            ),
+        ],
+    )
+    .expect("autocompact fixture should reduce");
+
+    assert_eq!(
+        outcome.outcome.canonical_name(),
+        "deterministic_compaction_applied"
+    );
+    assert_eq!(outcome.stage, "deterministic_autocompact");
+    assert!(outcome.bytes_freed > 0);
+    Ok(())
+}
