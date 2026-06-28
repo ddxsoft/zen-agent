@@ -265,10 +265,12 @@ pub fn inspect_production_reduction_context_for_test(
         projection_through_sequence_no,
         replay_baseline_ranges: replay_baseline_ranges
             .into_iter()
-            .map(|(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
-                source_first_sequence_no,
-                source_last_sequence_no,
-            })
+            .map(
+                |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+                    source_first_sequence_no,
+                    source_last_sequence_no,
+                },
+            )
             .collect(),
         guard_state,
     };
@@ -280,7 +282,12 @@ pub fn inspect_production_reduction_context_for_test(
         replay_baseline_ranges: context
             .replay_baseline_ranges
             .iter()
-            .map(|range| (range.source_first_sequence_no, range.source_last_sequence_no))
+            .map(|range| {
+                (
+                    range.source_first_sequence_no,
+                    range.source_last_sequence_no,
+                )
+            })
             .collect(),
         guard_last_utilization_pct: context
             .guard_state
