@@ -1140,6 +1140,9 @@ impl TaskService {
                 turn_count,
                 tool_call_count,
                 context_pressure_basis_points,
+                token_growth: 0,
+                turns_since_last_archivist: 0,
+                extraction_in_progress: false,
             },
         );
 

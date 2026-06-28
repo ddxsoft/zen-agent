@@ -608,6 +608,9 @@ fn archivist_threshold_evaluation_has_stable_advisory_outcomes() {
             turn_count: 19,
             tool_call_count: 11,
             context_pressure_basis_points: Some(7_499),
+            token_growth: 0,
+            turns_since_last_archivist: 0,
+            extraction_in_progress: false,
         },
     );
     assert_eq!(below.outcome.as_str(), "below_threshold");
@@ -619,6 +622,9 @@ fn archivist_threshold_evaluation_has_stable_advisory_outcomes() {
             turn_count: 20,
             tool_call_count: 0,
             context_pressure_basis_points: None,
+            token_growth: 0,
+            turns_since_last_archivist: 0,
+            extraction_in_progress: false,
         },
     );
     assert_eq!(turns.outcome.as_str(), "turn_count");
@@ -637,10 +643,73 @@ fn archivist_threshold_evaluation_has_stable_advisory_outcomes() {
             turn_count: 100,
             tool_call_count: 100,
             context_pressure_basis_points: None,
+            token_growth: 0,
+            turns_since_last_archivist: 0,
+            extraction_in_progress: false,
         },
     );
     assert_eq!(unavailable.outcome.as_str(), "pressure_unavailable");
     assert!(!unavailable.fired);
+}
+
+#[test]
+fn archivist_threshold_refinement_requires_growth_tools_turns_and_gap() {
+    let policy = zen_agent_domain::MemoryDepositionPolicy {
+        enabled: true,
+        archivist_mode: zen_agent_domain::MemoryArchivistMode::Deterministic,
+        archivist_trigger: zen_agent_domain::MemoryArchivistTrigger::Threshold,
+        preset: zen_agent_domain::MemoryArchivistPreset::Threshold,
+        thresholds: zen_agent_domain::MemoryArchivistThresholds {
+            enabled: true,
+            min_token_growth: 4_000,
+            min_tool_calls: 8,
+            min_turns_between: 4,
+            ..zen_agent_domain::MemoryArchivistThresholds::default()
+        },
+        ..zen_agent_domain::MemoryDepositionPolicy::default()
+    };
+
+    let below = zen_agent_domain::evaluate_memory_archivist_threshold(
+        &policy,
+        zen_agent_domain::MemoryArchivistThresholdInput {
+            turn_count: 12,
+            tool_call_count: 8,
+            context_pressure_basis_points: None,
+            token_growth: 3_999,
+            turns_since_last_archivist: 4,
+            extraction_in_progress: false,
+        },
+    );
+    assert!(!below.fired);
+    assert_eq!(below.outcome.as_str(), "below_threshold");
+
+    let locked = zen_agent_domain::evaluate_memory_archivist_threshold(
+        &policy,
+        zen_agent_domain::MemoryArchivistThresholdInput {
+            turn_count: 12,
+            tool_call_count: 8,
+            context_pressure_basis_points: None,
+            token_growth: 4_000,
+            turns_since_last_archivist: 4,
+            extraction_in_progress: true,
+        },
+    );
+    assert!(!locked.fired);
+    assert_eq!(locked.outcome.as_str(), "extraction_in_progress");
+
+    let fired = zen_agent_domain::evaluate_memory_archivist_threshold(
+        &policy,
+        zen_agent_domain::MemoryArchivistThresholdInput {
+            turn_count: 12,
+            tool_call_count: 8,
+            context_pressure_basis_points: None,
+            token_growth: 4_000,
+            turns_since_last_archivist: 4,
+            extraction_in_progress: false,
+        },
+    );
+    assert!(fired.fired);
+    assert_eq!(fired.outcome.as_str(), "growth_tools_turns");
 }
 
 #[test]

@@ -30,6 +30,10 @@ pub struct ContextBudgetPolicy {
     pub remote_embedding_enabled: bool,
     pub embedding_query_max_chars: usize,
     pub require_vector_triage_evidence: bool,
+    pub working_memory_enabled: bool,
+    pub working_memory_key_prefix: String,
+    pub working_memory_limit: usize,
+    pub working_memory_char_budget: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -48,6 +52,10 @@ pub struct ContextBudgetPolicyOverride {
     pub remote_embedding_enabled: Option<bool>,
     pub embedding_query_max_chars: Option<usize>,
     pub require_vector_triage_evidence: Option<bool>,
+    pub working_memory_enabled: Option<bool>,
+    pub working_memory_key_prefix: Option<String>,
+    pub working_memory_limit: Option<usize>,
+    pub working_memory_char_budget: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +73,10 @@ pub struct ContextReductionPolicy {
     pub tool_summarizer_threshold_tokens: usize,
     pub tool_summarizer_max_payload_tokens: usize,
     pub tool_summarizer_model: Option<String>,
+    pub transcript_llm_autocompact_enabled: bool,
+    pub transcript_summarizer_threshold_tokens: usize,
+    pub transcript_summarizer_max_payload_tokens: usize,
+    pub transcript_summarizer_model: Option<String>,
     pub compaction_trigger_percent: u8,
     pub hard_limit_percent: u8,
     pub max_consecutive_compaction_failures: u8,
@@ -86,6 +98,10 @@ impl Default for ContextReductionPolicy {
             tool_summarizer_threshold_tokens: 0,
             tool_summarizer_max_payload_tokens: 0,
             tool_summarizer_model: None,
+            transcript_llm_autocompact_enabled: false,
+            transcript_summarizer_threshold_tokens: 0,
+            transcript_summarizer_max_payload_tokens: 0,
+            transcript_summarizer_model: None,
             compaction_trigger_percent: LEGACY_WARN_CONTEXT_PERCENT,
             hard_limit_percent: LEGACY_CRITICAL_CONTEXT_PERCENT,
             max_consecutive_compaction_failures: 3,
@@ -449,6 +465,10 @@ impl ContextBudgetPolicy {
             remote_embedding_enabled: false,
             embedding_query_max_chars: DEFAULT_EMBEDDING_QUERY_MAX_CHARS,
             require_vector_triage_evidence: true,
+            working_memory_enabled: false,
+            working_memory_key_prefix: "working.user.".to_owned(),
+            working_memory_limit: 0,
+            working_memory_char_budget: 0,
         }
     }
 
@@ -519,6 +539,18 @@ impl ContextBudgetPolicy {
             }
             if let Some(value) = override_policy.require_vector_triage_evidence {
                 policy.require_vector_triage_evidence = value;
+            }
+            if let Some(value) = override_policy.working_memory_enabled {
+                policy.working_memory_enabled = value;
+            }
+            if let Some(value) = override_policy.working_memory_key_prefix {
+                policy.working_memory_key_prefix = value;
+            }
+            if let Some(value) = override_policy.working_memory_limit {
+                policy.working_memory_limit = value;
+            }
+            if let Some(value) = override_policy.working_memory_char_budget {
+                policy.working_memory_char_budget = value;
             }
         }
 

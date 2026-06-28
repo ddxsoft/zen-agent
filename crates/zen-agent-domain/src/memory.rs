@@ -960,6 +960,9 @@ pub struct MemoryArchivistThresholds {
     pub turn_count: u32,
     pub tool_call_count: u32,
     pub context_pressure_basis_points: u16,
+    pub min_token_growth: u32,
+    pub min_tool_calls: u32,
+    pub min_turns_between: u32,
     pub max_source_events: u32,
     pub max_candidates: u32,
     pub max_preview_chars: u32,
@@ -973,6 +976,9 @@ impl Default for MemoryArchivistThresholds {
             turn_count: 20,
             tool_call_count: 12,
             context_pressure_basis_points: 7_500,
+            min_token_growth: 4_000,
+            min_tool_calls: 8,
+            min_turns_between: 4,
             max_source_events: 64,
             max_candidates: 8,
             max_preview_chars: 512,
@@ -1018,6 +1024,9 @@ pub struct MemoryArchivistThresholdInput {
     pub turn_count: u32,
     pub tool_call_count: u32,
     pub context_pressure_basis_points: Option<u16>,
+    pub token_growth: u32,
+    pub turns_since_last_archivist: u32,
+    pub extraction_in_progress: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1029,6 +1038,10 @@ pub enum MemoryArchivistThresholdOutcome {
     ToolCallCount,
     ContextPressure,
     PressureUnavailable,
+    GrowthToolsTurns,
+    ExtractionInProgress,
+    TurnsBetween,
+    TokenGrowth,
 }
 
 impl MemoryArchivistThresholdOutcome {
@@ -1040,6 +1053,10 @@ impl MemoryArchivistThresholdOutcome {
             Self::ToolCallCount => "tool_call_count",
             Self::ContextPressure => "context_pressure",
             Self::PressureUnavailable => "pressure_unavailable",
+            Self::GrowthToolsTurns => "growth_tools_turns",
+            Self::ExtractionInProgress => "extraction_in_progress",
+            Self::TurnsBetween => "turns_between",
+            Self::TokenGrowth => "token_growth",
         }
     }
 }
@@ -1108,23 +1125,58 @@ pub fn evaluate_memory_archivist_threshold(
     input: MemoryArchivistThresholdInput,
 ) -> MemoryArchivistThresholdEvaluation {
     let thresholds = &policy.thresholds;
+    let legacy_outcome = || {
+        if thresholds.turn_count > 0 && input.turn_count >= thresholds.turn_count {
+            MemoryArchivistThresholdOutcome::TurnCount
+        } else if thresholds.tool_call_count > 0
+            && input.tool_call_count >= thresholds.tool_call_count
+        {
+            MemoryArchivistThresholdOutcome::ToolCallCount
+        } else if thresholds.context_pressure_basis_points > 0 {
+            match input.context_pressure_basis_points {
+                Some(value) if value >= thresholds.context_pressure_basis_points => {
+                    MemoryArchivistThresholdOutcome::ContextPressure
+                }
+                Some(_) => MemoryArchivistThresholdOutcome::BelowThreshold,
+                None => MemoryArchivistThresholdOutcome::PressureUnavailable,
+            }
+        } else {
+            MemoryArchivistThresholdOutcome::BelowThreshold
+        }
+    };
+    let m4_metrics_present = input.token_growth > 0
+        || input.turns_since_last_archivist > 0
+        || input.extraction_in_progress;
     let outcome = if !policy.enabled || !policy.preset.allows_threshold() || !thresholds.enabled {
         MemoryArchivistThresholdOutcome::Disabled
-    } else if thresholds.turn_count > 0 && input.turn_count >= thresholds.turn_count {
-        MemoryArchivistThresholdOutcome::TurnCount
-    } else if thresholds.tool_call_count > 0 && input.tool_call_count >= thresholds.tool_call_count
+    } else if !m4_metrics_present {
+        legacy_outcome()
+    } else if input.extraction_in_progress {
+        MemoryArchivistThresholdOutcome::ExtractionInProgress
+    } else if thresholds.min_turns_between > 0
+        && input.turns_since_last_archivist < thresholds.min_turns_between
     {
-        MemoryArchivistThresholdOutcome::ToolCallCount
-    } else if thresholds.context_pressure_basis_points > 0 {
-        match input.context_pressure_basis_points {
-            Some(value) if value >= thresholds.context_pressure_basis_points => {
-                MemoryArchivistThresholdOutcome::ContextPressure
-            }
-            Some(_) => MemoryArchivistThresholdOutcome::BelowThreshold,
-            None => MemoryArchivistThresholdOutcome::PressureUnavailable,
+        MemoryArchivistThresholdOutcome::TurnsBetween
+    } else if thresholds.min_token_growth > 0 && input.token_growth < thresholds.min_token_growth {
+        if matches!(
+            legacy_outcome(),
+            MemoryArchivistThresholdOutcome::TurnCount
+                | MemoryArchivistThresholdOutcome::ToolCallCount
+                | MemoryArchivistThresholdOutcome::ContextPressure
+        ) {
+            MemoryArchivistThresholdOutcome::TokenGrowth
+        } else {
+            MemoryArchivistThresholdOutcome::BelowThreshold
         }
+    } else if thresholds.min_tool_calls > 0 && input.tool_call_count < thresholds.min_tool_calls {
+        MemoryArchivistThresholdOutcome::ToolCallCount
+    } else if thresholds.min_token_growth > 0
+        || thresholds.min_tool_calls > 0
+        || thresholds.min_turns_between > 0
+    {
+        MemoryArchivistThresholdOutcome::GrowthToolsTurns
     } else {
-        MemoryArchivistThresholdOutcome::BelowThreshold
+        legacy_outcome()
     };
     MemoryArchivistThresholdEvaluation {
         fired: matches!(
@@ -1132,6 +1184,7 @@ pub fn evaluate_memory_archivist_threshold(
             MemoryArchivistThresholdOutcome::TurnCount
                 | MemoryArchivistThresholdOutcome::ToolCallCount
                 | MemoryArchivistThresholdOutcome::ContextPressure
+                | MemoryArchivistThresholdOutcome::GrowthToolsTurns
         ),
         outcome,
     }

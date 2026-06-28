@@ -154,6 +154,23 @@ fn context_reduction_policy_defaults_preserve_v0_10_0() {
 }
 
 #[test]
+fn m4_policy_defaults_keep_optional_llm_and_working_memory_off() {
+    let budget = zen_agent_domain::ContextBudgetPolicy::default();
+    let reduction = zen_agent_domain::ContextReductionPolicy::default();
+
+    assert!(!reduction.tool_llm_summarizer_enabled);
+    assert!(!reduction.transcript_llm_autocompact_enabled);
+    assert_eq!(reduction.transcript_summarizer_threshold_tokens, 0);
+    assert_eq!(reduction.transcript_summarizer_max_payload_tokens, 0);
+    assert_eq!(reduction.transcript_summarizer_model, None);
+
+    assert!(!budget.working_memory_enabled);
+    assert_eq!(budget.working_memory_key_prefix, "working.user.");
+    assert_eq!(budget.working_memory_limit, 0);
+    assert_eq!(budget.working_memory_char_budget, 0);
+}
+
+#[test]
 fn context_guard_state_transitions_disable_compaction_and_exhaust() {
     let session_id = zen_agent_domain::SessionId(Uuid::from_u128(0x101));
     let now = time::OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
