@@ -4,8 +4,9 @@ use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer,
-    HookLifecycleEvent, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
-    SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    HookLifecycleEvent, ReductionInvocation, ReductionOutcome, RuntimeEventKind,
+    RuntimeEventRecord, SessionId, SessionLifecycleState, SessionRecord, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream};
 
@@ -55,6 +56,7 @@ use crate::{
             skill_attachment::SkillAttachmentResolution,
             submit_prompt::PromptPressureInput,
         },
+        reduction::guard::{apply_context_exhausted_trace, evaluate_context_guard},
     },
     task::workflow::tool_calls::ParsedToolPrompt,
 };
@@ -711,6 +713,86 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             &input.prompt_trace,
         )
         .await
+    }
+
+    async fn abort_model_prompt_if_context_exhausted(
+        &self,
+        input: &PreparedModelPromptContext,
+        next_sequence_no: &mut i64,
+    ) -> anyhow::Result<Option<SubmitPromptResult>> {
+        if !self.options().context_reduction_policy.new_reduction_stages_enabled {
+            return Ok(None);
+        }
+        let guard_state = self
+            .context_guard_store()
+            .get_context_guard_state(&input.inline.session.session_id)
+            .await?;
+        let decision = evaluate_context_guard(
+            guard_state.as_ref(),
+            &self.options().context_reduction_policy,
+            input.prompt_trace.used_context_units,
+            input.prompt_trace.max_context_units,
+        );
+        let ReductionOutcome::ContextExhausted { utilization_pct, .. } = decision.outcome else {
+            return Ok(None);
+        };
+
+        let mut trace = input.prompt_trace.clone();
+        apply_context_exhausted_trace(
+            &mut trace,
+            utilization_pct,
+            &decision.reason,
+            ReductionInvocation::SubmitPrompt,
+        );
+        self.emit_context_signal(
+            &input.inline.session.session_id,
+            next_sequence_no,
+            &input.inline.executing_task.task_id,
+            &trace,
+        )
+        .await?;
+
+        let previous_state = input.inline.executing_task.lifecycle_state.as_str().to_owned();
+        let reason = "context_exhausted: compaction_disabled_hard_limit";
+        let mut task_events = Vec::new();
+        let failed_task = self
+            .transition_task_record_with_runtime_effects(
+                input.inline.executing_task.clone(),
+                TaskLifecycleState::Failed,
+                reason,
+                &mut task_events,
+            )
+            .await?;
+        self.append_task_state_changed_event(
+            &input.inline.session.session_id,
+            next_sequence_no,
+            &failed_task.task_id,
+            &previous_state,
+            failed_task.lifecycle_state.as_str(),
+            reason,
+        )
+        .await?;
+        self.fire_task_outcome_watch_triggers(
+            &failed_task.task_id,
+            &failed_task.lifecycle_state,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await?;
+
+        Ok(Some(SubmitPromptResult {
+            session_id: input.inline.session.session_id.0.to_string(),
+            lifecycle_state: input.inline.session.lifecycle_state.as_str().to_owned(),
+            workspace_id: input.inline.session.workspace_id.clone(),
+            assistant_text: String::new(),
+            runtime_event_count: (*next_sequence_no - 1) as usize,
+            last_event_type: Some(RuntimeEventKind::TaskStateChanged.as_str().to_owned()),
+            task_id: failed_task.task_id.0.to_string(),
+            task_lifecycle_state: failed_task.lifecycle_state.as_str().to_owned(),
+            approval_request_id: None,
+            approval_request_state: None,
+            background_job_id: None,
+            background_job_state: None,
+        }))
     }
 
     async fn append_inline_execution_started(

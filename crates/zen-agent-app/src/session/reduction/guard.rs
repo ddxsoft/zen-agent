@@ -52,3 +52,66 @@ pub fn apply_context_guard_failures_for_test(
         breaker_reason: breaker.reason.map(|reason| reason.as_str().to_owned()),
     })
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContextGuardDecision {
+    pub outcome: zen_agent_domain::ReductionOutcome,
+    pub compaction_disabled: bool,
+    pub utilization_pct: u8,
+    pub reason: String,
+}
+
+pub(crate) fn evaluate_context_guard(
+    state: Option<&zen_agent_domain::ContextGuardState>,
+    policy: &zen_agent_domain::ContextReductionPolicy,
+    used_units: u32,
+    max_units: u32,
+) -> ContextGuardDecision {
+    let utilization_pct = if max_units == 0 {
+        0
+    } else {
+        ((used_units.saturating_mul(100)) / max_units).min(100) as u8
+    };
+    let compaction_disabled = state
+        .map(|state| state.compaction_disabled)
+        .unwrap_or(false);
+
+    if compaction_disabled && utilization_pct >= policy.hard_limit_percent {
+        return ContextGuardDecision {
+            outcome: zen_agent_domain::ReductionOutcome::ContextExhausted {
+                utilization_pct,
+                reason: "compaction_disabled_hard_limit".to_owned(),
+            },
+            compaction_disabled,
+            utilization_pct,
+            reason: "compaction_disabled_hard_limit".to_owned(),
+        };
+    }
+
+    ContextGuardDecision {
+        outcome: zen_agent_domain::ReductionOutcome::NoOp,
+        compaction_disabled,
+        utilization_pct,
+        reason: "guard_observed".to_owned(),
+    }
+}
+
+pub(crate) fn apply_context_exhausted_trace(
+    trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
+    utilization_pct: u8,
+    reason: &str,
+    invocation: zen_agent_domain::ReductionInvocation,
+) {
+    trace.reduction_outcome = zen_agent_domain::ReductionOutcome::ContextExhausted {
+        utilization_pct,
+        reason: reason.to_owned(),
+    }
+    .canonical_name()
+    .to_owned();
+    trace.reduction_stage = "guard".to_owned();
+    trace.reduction_bytes_freed = 0;
+    trace.reduction_invocation = invocation.canonical_name().to_owned();
+    trace.recovery_note = format!(
+        "guard_utilization_pct={utilization_pct} compaction_disabled=true reason={reason}"
+    );
+}

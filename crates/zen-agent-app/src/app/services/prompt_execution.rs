@@ -282,6 +282,12 @@ impl PromptExecutionEngine {
         executor
             .emit_model_context_signal(&prepared, &mut next_sequence_no)
             .await?;
+        if let Some(result) = executor
+            .abort_model_prompt_if_context_exhausted(&prepared, &mut next_sequence_no)
+            .await?
+        {
+            return Ok(result);
+        }
         executor
             .append_inline_execution_started(&prepared, &mut next_sequence_no)
             .await?;

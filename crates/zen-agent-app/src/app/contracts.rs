@@ -987,6 +987,12 @@ pub(crate) trait PromptSubmitExecutor: ModelCallStartRuntimePort + Sync {
         next_sequence_no: &mut i64,
     ) -> Result<()>;
 
+    async fn abort_model_prompt_if_context_exhausted(
+        &self,
+        input: &PreparedModelPromptContext,
+        next_sequence_no: &mut i64,
+    ) -> Result<Option<SubmitPromptResult>>;
+
     async fn append_inline_execution_started(
         &self,
         input: &PreparedModelPromptContext,

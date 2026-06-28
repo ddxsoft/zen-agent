@@ -393,6 +393,79 @@ async fn runtime_exposes_persisted_context_guard_state_for_tests() -> Result<()>
     Ok(())
 }
 
+#[tokio::test]
+async fn hard_limit_with_disabled_compaction_returns_context_exhausted() -> Result<()> {
+    let mut reduction_policy = zen_agent_domain::ContextReductionPolicy::default();
+    reduction_policy.new_reduction_stages_enabled = true;
+    reduction_policy.compaction_trigger_percent = 70;
+    reduction_policy.hard_limit_percent = 90;
+    reduction_policy.max_consecutive_compaction_failures = 3;
+    let budget_policy = zen_agent_domain::ContextBudgetPolicy {
+        max_context_units: Some(16),
+        ..zen_agent_domain::ContextBudgetPolicy::legacy_default()
+    };
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(budget_policy)
+        .with_context_reduction_policy(reduction_policy)
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    let session_id = zen_agent_domain::SessionId(Uuid::parse_str(&started.session_id)?);
+    let now = time::OffsetDateTime::from_unix_timestamp(1_700_000_000)?;
+
+    service
+        .upsert_context_guard_state_for_test(zen_agent_domain::ContextGuardState {
+            session_id: session_id.clone(),
+            compaction_disabled: true,
+            consecutive_compaction_failures: 3,
+            last_utilization_pct: Some(95),
+            last_failure_reason: Some("consecutive_failures".to_owned()),
+            updated_at: now,
+        })
+        .await?;
+
+    let raw_prompt = format!(
+        "trigger hard limit context guard {}",
+        "context pressure filler ".repeat(64)
+    );
+    let result = service
+        .session()
+        .submit_prompt(started.session_id.clone(), raw_prompt.clone())
+        .await?;
+
+    assert_eq!(result.task_lifecycle_state, "FAILED");
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 1)
+        .await?;
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "ModelCallStarted"));
+    let context_signal = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ContextSignalEmitted"
+                && event
+                    .payload_json
+                    .contains(r#""reduction_outcome":"context_exhausted""#)
+                && event.payload_json.contains("compaction_disabled=true")
+        })
+        .expect("context exhausted diagnostics");
+    let task_failed = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "TaskStateChanged"
+                && event.payload_json.contains("context_exhausted")
+        })
+        .expect("context exhausted task failure");
+
+    assert!(!context_signal.payload_json.contains(&raw_prompt));
+    assert!(!task_failed.payload_json.contains(&raw_prompt));
+    Ok(())
+}
+
 #[test]
 fn stub_llm_compaction_summarizer_returns_provider_evidence_when_enabled() -> Result<()> {
     let request = summarizer_request_for_test();
