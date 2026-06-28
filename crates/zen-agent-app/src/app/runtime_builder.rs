@@ -7,7 +7,8 @@ use zen_agent_adapters::{
     StaticToolRegistry, StubChatModel,
 };
 use zen_agent_domain::{
-    ContextBudgetPolicy, ContextBudgetPolicyOverride, MemoryDepositionPolicy, PersonalBudgetLimit,
+    ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextReductionPolicy,
+    MemoryDepositionPolicy, PersonalBudgetLimit,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -64,6 +65,7 @@ pub struct RuntimeDependencyConfig {
     memory_deposition_policy: Option<MemoryDepositionPolicy>,
     context_budget_policy: Option<ContextBudgetPolicy>,
     context_budget_policy_override: Option<ContextBudgetPolicyOverride>,
+    context_reduction_policy: Option<ContextReductionPolicy>,
 }
 
 #[derive(Clone, Default)]
@@ -257,6 +259,11 @@ impl RuntimeBuilder {
         self
     }
 
+    pub fn with_context_reduction_policy(mut self, policy: ContextReductionPolicy) -> Self {
+        self.config.context_reduction_policy = Some(policy);
+        self
+    }
+
     pub async fn build(self) -> anyhow::Result<ZenAgentApp> {
         let config = self.config.clone();
         let runtime_options = self.runtime_options();
@@ -417,6 +424,7 @@ impl RuntimeBuilder {
             memory_deposition_policy: self.config.memory_deposition_policy.unwrap_or_default(),
             context_budget_policy: self.config.context_budget_policy.unwrap_or_default(),
             context_budget_policy_override: self.config.context_budget_policy_override,
+            context_reduction_policy: self.config.context_reduction_policy.unwrap_or_default(),
             ..RuntimeOptions::default()
         }
     }

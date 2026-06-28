@@ -271,6 +271,50 @@ fn tool_result_tiers_budget_rules_markdown_and_truncate_are_deterministic() -> R
     Ok(())
 }
 
+#[tokio::test]
+async fn deterministic_tool_projection_preserves_raw_tool_truth() -> Result<()> {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.tool_result_budget_bytes = 32;
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(policy)
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            r#"tool:native.echo {"text":"long reduction payload long reduction payload long reduction payload"}"#.to_owned(),
+        )
+        .await?;
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+    let tool_event = events
+        .iter()
+        .find(|event| event.event_kind == "ToolCallCompleted")
+        .expect("tool completion event");
+
+    assert!(tool_event.payload_json.contains("long reduction payload"));
+    assert!(!tool_event
+        .payload_json
+        .contains("tool_result_hard_truncated"));
+
+    let projections = service
+        .list_tool_output_projections_for_test(started.session_id)
+        .await?;
+    assert!(projections.iter().any(|projection| {
+        projection.evidence.reduction_tier
+            == Some(zen_agent_domain::ToolOutputReductionTier::HardTruncate)
+    }));
+    Ok(())
+}
+
 #[test]
 fn stub_llm_compaction_summarizer_returns_provider_evidence_when_enabled() -> Result<()> {
     let request = summarizer_request_for_test();

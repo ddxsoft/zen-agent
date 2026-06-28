@@ -152,6 +152,32 @@ impl ZenAgentApp {
     ) -> anyhow::Result<Vec<zen_agent_ports::ToolRegistryConflict>> {
         self.architecture().list_tool_registry_conflicts().await
     }
+
+    pub async fn list_tool_output_projections_for_test(
+        &self,
+        session_id: String,
+    ) -> anyhow::Result<Vec<zen_agent_domain::ToolOutputContextProjectionRecord>> {
+        let events = self
+            .session()
+            .list_runtime_events_after(session_id, 0)
+            .await?;
+        let mut projections = Vec::new();
+        for event in events {
+            if event.event_kind != "ToolCallCompleted" {
+                continue;
+            }
+            let payload: zen_agent_domain::ToolCallCompletedPayload =
+                serde_json::from_str(&event.payload_json)?;
+            if let Some(projection) = self
+                .architecture()
+                .get_tool_output_projection(&payload.tool_call_id)
+                .await?
+            {
+                projections.push(projection);
+            }
+        }
+        Ok(projections)
+    }
 }
 
 pub struct DiagnosticsAppService<'a> {

@@ -101,7 +101,7 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
     AssistantTurnCompletedPayload, CompressionLayer, ContextBudgetPolicy,
-    ContextBudgetPolicyOverride, ExecutableSourceLifecycleEvidence,
+    ContextBudgetPolicyOverride, ContextReductionPolicy, ExecutableSourceLifecycleEvidence,
     ExecutableSourceLifecycleSnapshot, ExperienceRecord, ExternalSourceId, ExternalSourceKind,
     FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
     LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy, McpAuthorizationState,
@@ -181,6 +181,7 @@ pub(crate) struct RuntimeOptions {
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub context_budget_policy: ContextBudgetPolicy,
     pub context_budget_policy_override: Option<ContextBudgetPolicyOverride>,
+    pub context_reduction_policy: ContextReductionPolicy,
 }
 impl std::fmt::Debug for RuntimeOptions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -3493,7 +3494,7 @@ impl RuntimeArchitecture {
             tool_call_id: tool_call.tool_call_id.0.to_string(),
             tool_name: tool_call.tool_name.clone(),
             original_output_json: original_output_json.to_owned(),
-            reduction_policy: zen_agent_domain::ContextReductionPolicy::default(),
+            reduction_policy: self.options.context_reduction_policy.clone(),
         };
 
         match self
