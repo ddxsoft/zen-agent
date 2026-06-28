@@ -360,6 +360,12 @@ impl PromptExecutionWorkflow {
             note.push_str(" degraded_reason=");
             note.push_str(reason);
         }
+        note.push_str(" reduction_outcome=");
+        note.push_str(&trace.reduction_outcome);
+        note.push_str(" reduction_stage=");
+        note.push_str(&trace.reduction_stage);
+        note.push_str(" reduction_bytes_freed=");
+        note.push_str(&trace.reduction_bytes_freed.to_string());
 
         ContextSignalEmittedPayload {
             task_id,

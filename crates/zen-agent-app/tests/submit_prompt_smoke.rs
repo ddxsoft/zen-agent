@@ -408,6 +408,38 @@ fn reduction_orchestrator_noop_records_shadow_stats() {
     assert_eq!(outcome.stats.bytes_freed, 0);
 }
 
+#[tokio::test]
+async fn reduction_orchestrator_shadow_path_preserves_default_prompt() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id.clone(), "hello reduction".to_owned())
+        .await?;
+
+    let message_text = captured
+        .iter()
+        .map(|message| message.content.clone())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    assert!(message_text.contains("hello reduction"));
+    assert!(!message_text.contains("reduction_outcome"));
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "hello reduction")
+        .await?;
+    let trace = snapshot.prompt_trace;
+
+    assert_eq!(trace.reduction_outcome, "noop");
+    assert_eq!(trace.reduction_stage, "shadow");
+    assert_eq!(trace.reduction_invocation, "submit_prompt");
+    assert_eq!(trace.reduction_bytes_freed, 0);
+    Ok(())
+}
+
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()

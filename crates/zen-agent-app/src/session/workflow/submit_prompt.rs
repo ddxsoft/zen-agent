@@ -4,9 +4,9 @@ use zen_agent_domain::{
     AssistantTurnCompletedPayload, ContextAssemblyPlan, ContextBudgetPolicy, ContextDropReason,
     ContextPolicyResolutionInput, ContextPolicySource, ContextPressureSource,
     ContextSectionBudgetSource, ContextSectionPlan, ContextSectionPlanState,
-    ContextSectionPriority, MemoryEvidenceChunk, MemoryRecord, ModelMessage, ProfileFact,
-    ResolvedContextBudgetPolicy, RuntimeEventKind, RuntimeEventRecord, SkillContextBlock,
-    ToolCallCompletedPayload, UserPromptSubmittedPayload,
+    ContextSectionPriority, ContextSignalEmittedPayload, MemoryEvidenceChunk, MemoryRecord,
+    ModelMessage, ProfileFact, ResolvedContextBudgetPolicy, RuntimeEventKind, RuntimeEventRecord,
+    SkillContextBlock, ToolCallCompletedPayload, UserPromptSubmittedPayload,
 };
 
 pub use super::prompt_sections::{CompressionPromptContext, RecoveryPromptInputs};
@@ -22,6 +22,7 @@ use crate::{
             compose_prompt_sections_with_policy, PromptSectionSnapshot,
             PromptSourceSectionBuildInput,
         },
+        replay::SessionPromptContext,
         skill_context::SkillIndexEntry,
     },
 };
@@ -72,6 +73,10 @@ pub struct PromptAssemblyTrace {
     pub memory_recall_vector_candidate_count: Option<u32>,
     pub memory_recall_hybrid_selected_count: Option<u32>,
     pub memory_recall_index_state: Option<String>,
+    pub reduction_outcome: String,
+    pub reduction_stage: String,
+    pub reduction_bytes_freed: u64,
+    pub reduction_invocation: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -239,6 +244,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
         trace.used_context_units,
         trace.max_context_units,
     );
+    apply_submit_prompt_reduction_shadow(&mut trace);
     Ok((messages, trace, sections))
 }
 
@@ -275,7 +281,10 @@ fn apply_pressure_projection(
     trace.pressure_source = calibration.pressure_source.canonical_name().to_owned();
     trace.pressure_source_legacy_alias = calibration.pressure_source_legacy_alias;
     trace.calibration_source = calibration.calibration_source;
-    trace.calibration_note = calibration.calibration_note;
+    trace.calibration_note = merge_calibration_unit_source_note(
+        calibration.calibration_note,
+        calibration.calibrated_used_units.is_some(),
+    );
     trace.degraded_reason = resolved.degraded_reason.clone();
     trace.context_policy_source = context_policy_source_as_str(resolved.policy_source).to_owned();
     trace.provider_window_clamped = resolved.provider_window_clamped;
@@ -379,8 +388,15 @@ pub fn build_prompt_pressure_trace_for_messages(
         memory_recall_vector_candidate_count: None,
         memory_recall_hybrid_selected_count: None,
         memory_recall_index_state: None,
+        reduction_outcome: "noop".to_owned(),
+        reduction_stage: "shadow".to_owned(),
+        reduction_bytes_freed: 0,
+        reduction_invocation: zen_agent_domain::ReductionInvocation::SubmitPrompt
+            .canonical_name()
+            .to_owned(),
     };
     apply_prompt_pressure_input(&mut trace, pressure_input);
+    apply_submit_prompt_reduction_shadow(&mut trace);
     trace
 }
 
@@ -716,7 +732,19 @@ fn assemble_replay_messages_with_trace_and_sections(
         &effective_policy,
     );
     apply_pressure_projection(&mut trace, &resolved_policy, &effective_policy, calibration);
+    apply_submit_prompt_reduction_shadow(&mut trace);
     Ok((messages, trace, composed.snapshots))
+}
+
+fn apply_submit_prompt_reduction_shadow(trace: &mut PromptAssemblyTrace) {
+    trace.reduction_outcome = zen_agent_domain::ReductionOutcome::NoOp
+        .canonical_name()
+        .to_owned();
+    trace.reduction_stage = "shadow".to_owned();
+    trace.reduction_bytes_freed = 0;
+    trace.reduction_invocation = zen_agent_domain::ReductionInvocation::SubmitPrompt
+        .canonical_name()
+        .to_owned();
 }
 
 fn context_policy_source_as_str(source: ContextPolicySource) -> &'static str {
@@ -840,6 +868,14 @@ fn prompt_trace_from_assembly_plan(
         memory_recall_vector_candidate_count: None,
         memory_recall_hybrid_selected_count: None,
         memory_recall_index_state: None,
+        reduction_outcome: zen_agent_domain::ReductionOutcome::NoOp
+            .canonical_name()
+            .to_owned(),
+        reduction_stage: "shadow".to_owned(),
+        reduction_bytes_freed: 0,
+        reduction_invocation: zen_agent_domain::ReductionInvocation::SubmitPrompt
+            .canonical_name()
+            .to_owned(),
     }
 }
 
@@ -899,6 +935,108 @@ fn estimate_context_units(messages: &[ModelMessage]) -> u32 {
         .iter()
         .map(|message| ((message.content.chars().count() + 3) / 4) as u32)
         .sum()
+}
+
+pub fn resolve_llm_compaction_pressure_state(
+    prompt_context: &SessionPromptContext,
+    runtime_events: &[RuntimeEventRecord],
+    policy: &ContextBudgetPolicy,
+) -> String {
+    let max_context_units = policy
+        .max_context_units
+        .unwrap_or(M3_DEFAULT_MAX_CONTEXT_UNITS);
+    let estimated_state = classify_pressure_state_with_policy(
+        estimate_session_prompt_context_units(prompt_context),
+        max_context_units,
+        policy,
+    );
+    let Some(signal_state) = latest_context_signal_payload(runtime_events)
+        .map(|payload| payload.pressure_state)
+    else {
+        return estimated_state;
+    };
+    if pressure_state_rank(&signal_state) >= pressure_state_rank(&estimated_state) {
+        signal_state
+    } else {
+        estimated_state
+    }
+}
+
+pub fn llm_compaction_pressure_gate_allows(current_state: &str, min_state: &str) -> bool {
+    pressure_state_rank(current_state) >= pressure_state_rank(min_state)
+}
+
+fn merge_calibration_unit_source_note(
+    calibration_note: Option<String>,
+    uses_provider_tokens: bool,
+) -> Option<String> {
+    if !uses_provider_tokens {
+        return calibration_note;
+    }
+    let unit_note = "used_context_units_source=provider_tokens";
+    Some(match calibration_note {
+        Some(note) if note.trim().is_empty() => unit_note.to_owned(),
+        Some(note) => format!("{note}; {unit_note}"),
+        None => unit_note.to_owned(),
+    })
+}
+
+fn latest_context_signal_payload(
+    events: &[RuntimeEventRecord],
+) -> Option<ContextSignalEmittedPayload> {
+    events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted)
+        .and_then(|event| {
+            serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok()
+        })
+}
+
+fn estimate_session_prompt_context_units(prompt_context: &SessionPromptContext) -> u32 {
+    let mut char_count = 0usize;
+    if let Some(block) = &prompt_context.compressed_block {
+        char_count += block.chars().count();
+    }
+    if let Some(block) = &prompt_context.checkpoint_block {
+        char_count += block.chars().count();
+    }
+    for event in &prompt_context.replay_events {
+        match event.event_kind {
+            RuntimeEventKind::UserPromptSubmitted => {
+                if let Ok(payload) =
+                    serde_json::from_str::<UserPromptSubmittedPayload>(&event.payload_json)
+                {
+                    char_count += payload.prompt_text.chars().count();
+                }
+            }
+            RuntimeEventKind::AssistantTurnCompleted => {
+                if let Ok(payload) =
+                    serde_json::from_str::<AssistantTurnCompletedPayload>(&event.payload_json)
+                {
+                    char_count += payload.assistant_text.chars().count();
+                }
+            }
+            RuntimeEventKind::ToolCallCompleted => {
+                if let Ok(payload) =
+                    serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json)
+                {
+                    char_count += payload.output_json.chars().count();
+                }
+            }
+            _ => {}
+        }
+    }
+    ((char_count + 3) / 4) as u32
+}
+
+fn pressure_state_rank(value: &str) -> u8 {
+    match value.to_ascii_lowercase().as_str() {
+        "retry_over_budget" => 3,
+        "critical" => 2,
+        "warn" => 1,
+        _ => 0,
+    }
 }
 
 fn classify_pressure_state_with_policy(
