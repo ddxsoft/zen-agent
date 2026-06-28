@@ -118,6 +118,26 @@ impl ZenAgentApp {
         self
     }
 
+    pub async fn upsert_context_guard_state_for_test(
+        &self,
+        state: zen_agent_domain::ContextGuardState,
+    ) -> anyhow::Result<zen_agent_domain::ContextGuardState> {
+        self.architecture()
+            .context_guard_store()
+            .upsert_context_guard_state(state)
+            .await
+    }
+
+    pub async fn get_context_guard_state_for_test(
+        &self,
+        session_id: zen_agent_domain::SessionId,
+    ) -> anyhow::Result<Option<zen_agent_domain::ContextGuardState>> {
+        self.architecture()
+            .context_guard_store()
+            .get_context_guard_state(&session_id)
+            .await
+    }
+
     pub async fn get_readiness(
         &self,
         request: crate::ReadinessRequest,

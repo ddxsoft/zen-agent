@@ -121,7 +121,8 @@ use zen_agent_domain::{
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort,
+    ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ContextGuardStorePort,
+    ContextProjectionStorePort,
     CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
     ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
     FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
@@ -247,6 +248,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub memory_vector_index: Option<Arc<dyn zen_agent_ports::MemoryVectorIndexPort>>,
     pub memory_evidence: Arc<dyn MemoryEvidenceStorePort>,
     pub memory_deposition: Arc<dyn MemoryDepositionStorePort>,
+    pub context_guard: Arc<dyn ContextGuardStorePort>,
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
     pub tool_registry: Arc<dyn ToolRegistryPort>,
     pub tool_executor: Arc<dyn ToolExecutorPort>,
@@ -727,6 +729,10 @@ impl RuntimeArchitecture {
 
     pub(crate) fn task_graph_store(&self) -> &dyn TaskGraphRuntimeStore {
         self.handles.task_graphs.as_ref()
+    }
+
+    pub(crate) fn context_guard_store(&self) -> &dyn ContextGuardStorePort {
+        self.handles.context_guard.as_ref()
     }
 
     pub(crate) fn chat_model(&self) -> &dyn ChatModelPort {

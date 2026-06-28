@@ -710,6 +710,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             &store,
             &store,
             &store,
+            &store,
             &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
             &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
             &zen_agent_adapters::BuiltinPromptInjectionGuard::default(),
@@ -757,6 +758,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             &store,
             &store,
             &memory_store,
+            &store,
             &store,
             &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
             &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
@@ -815,6 +817,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             &store,
             &memory_store,
             &store,
+            &store,
             &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
             &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
             &zen_agent_adapters::BuiltinPromptInjectionGuard::default(),
@@ -865,6 +868,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             &store,
             &memory_store,
             &store,
+            &store,
             &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
             &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
             &zen_agent_adapters::BuiltinPromptInjectionGuard::default(),
@@ -912,6 +916,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             &store,
             &memory_store,
             &store,
+            &store,
             &zen_agent_adapters::StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
             &zen_agent_adapters::NativeAndLegacyToolExecutor::for_p4_m3(),
             &zen_agent_adapters::BuiltinPromptInjectionGuard::default(),
@@ -950,6 +955,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             ..RuntimeOptions::default()
         };
         let architecture = build_runtime_architecture(
+            &store,
             &store,
             &store,
             &store,

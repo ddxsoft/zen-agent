@@ -364,6 +364,35 @@ fn guard_disables_compaction_after_three_failures() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn runtime_exposes_persisted_context_guard_state_for_tests() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    let session_id = zen_agent_domain::SessionId(Uuid::parse_str(&started.session_id)?);
+    let now = time::OffsetDateTime::from_unix_timestamp(1_700_000_000)?;
+    let state = zen_agent_domain::ContextGuardState {
+        session_id: session_id.clone(),
+        compaction_disabled: true,
+        consecutive_compaction_failures: 3,
+        last_utilization_pct: Some(95),
+        last_failure_reason: Some("consecutive_failures".to_owned()),
+        updated_at: now,
+    };
+
+    service
+        .upsert_context_guard_state_for_test(state.clone())
+        .await?;
+    let loaded = service
+        .get_context_guard_state_for_test(session_id)
+        .await?
+        .expect("guard state");
+
+    assert_eq!(loaded, state);
+    Ok(())
+}
+
 #[test]
 fn stub_llm_compaction_summarizer_returns_provider_evidence_when_enabled() -> Result<()> {
     let request = summarizer_request_for_test();
