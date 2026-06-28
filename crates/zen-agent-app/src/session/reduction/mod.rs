@@ -296,6 +296,40 @@ pub fn inspect_production_reduction_context_for_test(
     }
 }
 
+pub(crate) fn apply_reduction_result_to_trace(
+    trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
+    invocation: ReductionInvocation,
+    result: &orchestrator::ReductionResult,
+) {
+    trace.reduction_outcome = result.outcome.canonical_name().to_owned();
+    trace.reduction_stage = if result.outcome == ReductionOutcome::NoOp {
+        "shadow".to_owned()
+    } else {
+        "production".to_owned()
+    };
+    trace.reduction_bytes_freed = result.stats.bytes_freed;
+    trace.reduction_invocation = invocation.canonical_name().to_owned();
+}
+
+pub fn merge_production_reduction_trace_for_test(
+    invocation: ReductionInvocation,
+    outcome: ReductionOutcome,
+    stats: ContextReductionStats,
+) -> crate::session::workflow::submit_prompt::PromptAssemblyTrace {
+    let messages = vec![ModelMessage::system("trace merge")];
+    let mut trace = crate::session::workflow::submit_prompt::build_prompt_pressure_trace_for_messages(
+        &messages,
+        crate::session::workflow::submit_prompt::PromptPressureInput::default(),
+    );
+    let result = orchestrator::ReductionResult {
+        outcome,
+        messages,
+        stats,
+    };
+    apply_reduction_result_to_trace(&mut trace, invocation, &result);
+    trace
+}
+
 pub(crate) fn apply_reduction_trace_shadow(
     trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
     invocation: ReductionInvocation,

@@ -449,6 +449,24 @@ fn legacy_preserved_mode_matches_v0_10_1_default_prompt() {
     assert_eq!(outcome.stats.bytes_freed, 0);
 }
 
+#[test]
+fn production_reduction_result_merges_into_prompt_trace() {
+    let trace = zen_agent_app::merge_production_reduction_trace_for_test(
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        zen_agent_domain::ReductionOutcome::LegacyDeterministicPreserved,
+        zen_agent_domain::ContextReductionStats {
+            invocation_count: 1,
+            noop_count: 0,
+            bytes_freed: 0,
+        },
+    );
+
+    assert_eq!(trace.reduction_outcome, "legacy_deterministic_preserved");
+    assert_eq!(trace.reduction_stage, "production");
+    assert_eq!(trace.reduction_bytes_freed, 0);
+    assert_eq!(trace.reduction_invocation, "submit_prompt");
+}
+
 #[tokio::test]
 async fn reduction_orchestrator_shadow_path_preserves_default_prompt() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
