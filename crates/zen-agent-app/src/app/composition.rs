@@ -77,7 +77,10 @@ use crate::{
                 resolve_skill_attachments_with_environment, SkillAttachmentPolicySource,
                 SkillAttachmentResolution,
             },
-            submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
+            submit_prompt::{
+                llm_compaction_pressure_gate_allows, resolve_llm_compaction_pressure_state,
+                PromptAssemblyTrace, PromptPressureInput,
+            },
         },
     },
     stewardship::snapshot::{
@@ -182,6 +185,8 @@ pub(crate) struct RuntimeOptions {
     pub context_budget_policy: ContextBudgetPolicy,
     pub context_budget_policy_override: Option<ContextBudgetPolicyOverride>,
     pub context_reduction_policy: ContextReductionPolicy,
+    pub hybrid_recall_triage_evidence:
+        Option<crate::app::services::memory::HybridRecallTriageEvidenceInput>,
 }
 impl std::fmt::Debug for RuntimeOptions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -239,6 +244,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub approvals: Arc<dyn ApprovalRequestStorePort>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
     pub memories: Arc<dyn MemoryStorePort>,
+    pub memory_vector_index: Option<Arc<dyn zen_agent_ports::MemoryVectorIndexPort>>,
     pub memory_evidence: Arc<dyn MemoryEvidenceStorePort>,
     pub memory_deposition: Arc<dyn MemoryDepositionStorePort>,
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
@@ -412,6 +418,8 @@ impl RuntimeServices {
                 evidence: handles.memory_evidence.clone(),
                 profiles: handles.profiles.clone(),
                 skill_registry: handles.skill_registry.clone(),
+                vector_index: handles.memory_vector_index.clone(),
+                hybrid_triage_evidence: options.hybrid_recall_triage_evidence.clone(),
             },
             options.context_budget_policy.clone(),
         ));
@@ -3698,8 +3706,18 @@ impl RuntimeArchitecture {
         let Some(deterministic_summary) = prompt_context.checkpoint_block.clone() else {
             return Ok(());
         };
+        let runtime_events = self
+            .handles
+            .runtime_events
+            .list_session_events(&session.session_id)
+            .await?;
+        let pressure_state = resolve_llm_compaction_pressure_state(
+            prompt_context,
+            &runtime_events,
+            &self.options.context_budget_policy,
+        );
         if !llm_compaction_pressure_gate_allows(
-            "WARN",
+            &pressure_state,
             &self.options.llm_compaction_policy.min_pressure_state,
         ) {
             return Ok(());
@@ -4557,19 +4575,6 @@ fn compression_layer_from_str(value: &str) -> Option<CompressionLayer> {
         "session_memory_checkpoint" => Some(CompressionLayer::SessionMemoryCheckpoint),
         "reactive_retry_compaction" => Some(CompressionLayer::ReactiveRetryCompaction),
         _ => None,
-    }
-}
-
-fn llm_compaction_pressure_gate_allows(current_state: &str, min_state: &str) -> bool {
-    pressure_state_rank(current_state) >= pressure_state_rank(min_state)
-}
-
-fn pressure_state_rank(value: &str) -> u8 {
-    match value.to_ascii_lowercase().as_str() {
-        "retry_over_budget" => 3,
-        "critical" => 2,
-        "warn" => 1,
-        _ => 0,
     }
 }
 

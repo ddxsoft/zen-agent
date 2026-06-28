@@ -899,6 +899,7 @@ async fn enabled_llm_compaction_uses_stub_summary_for_prompt_checkpoint() -> Res
     let mut policy = LlmCompactionPolicy::default();
     policy.enabled = true;
     policy.mode = LlmCompactionMode::LlmAssisted;
+    policy.min_pressure_state = "OK".to_owned();
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_memory_aware()
         .await?
@@ -945,19 +946,19 @@ async fn enabled_llm_compaction_skips_prompt_checkpoint_below_pressure_threshold
         .with_llm_compaction_policy_for_test(policy);
     let started = service.session().start_session().await?;
 
-    for turn in 0..6 {
-        service
-            .session()
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
-            .await?;
-    }
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "single low-pressure turn".to_owned(),
+        )
+        .await?;
 
     let captured = service
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
 
     let system = captured.first().expect("system message").content.as_str();
-    assert!(system.contains("COMPRESSED CONTEXT"));
     assert!(!system.contains("LLM COMPACTION CHECKPOINT"));
     let diagnostics = service
         .session()
@@ -967,6 +968,32 @@ async fn enabled_llm_compaction_skips_prompt_checkpoint_below_pressure_threshold
         diagnostics.latest_llm_compaction_attempt_state.as_deref(),
         Some("succeeded")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn enabled_llm_compaction_skips_when_pressure_below_warn_threshold() -> Result<()> {
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+    policy.min_pressure_state = "WARN".to_owned();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?
+        .with_llm_compaction_policy_for_test(policy);
+    let started = service.session().start_session().await?;
+
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "low pressure".to_owned())
+        .await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
+        .await?;
+
+    let system = captured.first().expect("system message").content.as_str();
+    assert!(!system.contains("LLM COMPACTION CHECKPOINT"));
     Ok(())
 }
 

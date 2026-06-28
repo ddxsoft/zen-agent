@@ -230,50 +230,13 @@ impl MemoryService {
         workspace_id: &str,
     ) -> Result<MemoryQualitySnapshot> {
         let now = OffsetDateTime::now_utc();
-        let active_since = now - Duration::days(7);
-        let archive_since = now - Duration::days(30);
-        let snapshot = async {
-            let rows = self
-                .deps
-                .memories
-                .list_memory_quality_recall_events(workspace_id, active_since, now, 10_000)
-                .await?;
-            let committed_memory_count = self
-                .deps
-                .memories
-                .count_committed_memories(workspace_id)
-                .await?;
-            let committed_importance_tag_count = self
-                .deps
-                .deposition
-                .count_committed_memory_importance_tags(workspace_id)
-                .await?;
-            let deposition = self
-                .deps
-                .deposition
-                .count_deposition_candidates_by_state(workspace_id, archive_since, now)
-                .await?;
-
-            build_memory_quality_snapshot_from_rows(
-                workspace_id,
-                now,
-                rows,
-                MemoryQualityStoreCounts {
-                    committed_memory_count,
-                    committed_importance_tag_count,
-                    deposition_proposed_count: deposition
-                        .proposed_count
-                        .saturating_add(deposition.accepted_write_count)
-                        .saturating_add(deposition.rejected_count)
-                        .saturating_add(deposition.skipped_count)
-                        .saturating_add(deposition.degraded_count),
-                    deposition_accepted_write_count: deposition.accepted_write_count,
-                },
-            )
-        }
-        .await;
-
-        match snapshot {
+        match fetch_workspace_memory_quality_snapshot(
+            self.deps.memories.as_ref(),
+            self.deps.deposition.as_ref(),
+            workspace_id,
+        )
+        .await
+        {
             Ok(snapshot) => Ok(snapshot),
             Err(error) => {
                 let mut degraded = MemoryQualitySnapshot::new(
@@ -1782,6 +1745,42 @@ pub struct MemoryQualityStoreCounts {
     pub committed_importance_tag_count: u32,
     pub deposition_proposed_count: u32,
     pub deposition_accepted_write_count: u32,
+}
+
+pub(crate) async fn fetch_workspace_memory_quality_snapshot(
+    memories: &dyn zen_agent_ports::MemoryStorePort,
+    deposition: &dyn zen_agent_ports::MemoryDepositionStorePort,
+    workspace_id: &str,
+) -> Result<MemoryQualitySnapshot> {
+    let now = OffsetDateTime::now_utc();
+    let active_since = now - Duration::days(7);
+    let archive_since = now - Duration::days(30);
+    let rows = memories
+        .list_memory_quality_recall_events(workspace_id, active_since, now, 10_000)
+        .await?;
+    let committed_memory_count = memories.count_committed_memories(workspace_id).await?;
+    let committed_importance_tag_count = deposition
+        .count_committed_memory_importance_tags(workspace_id)
+        .await?;
+    let deposition_counts = deposition
+        .count_deposition_candidates_by_state(workspace_id, archive_since, now)
+        .await?;
+    build_memory_quality_snapshot_from_rows(
+        workspace_id,
+        now,
+        rows,
+        MemoryQualityStoreCounts {
+            committed_memory_count,
+            committed_importance_tag_count,
+            deposition_proposed_count: deposition_counts
+                .proposed_count
+                .saturating_add(deposition_counts.accepted_write_count)
+                .saturating_add(deposition_counts.rejected_count)
+                .saturating_add(deposition_counts.skipped_count)
+                .saturating_add(deposition_counts.degraded_count),
+            deposition_accepted_write_count: deposition_counts.accepted_write_count,
+        },
+    )
 }
 
 pub fn build_memory_quality_snapshot_from_rows(

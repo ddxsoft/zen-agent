@@ -19,12 +19,13 @@ use zen_agent_ports::{
     McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort,
-    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    ProfileFactStorePort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
-    RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
-    SessionStorePort, SkillCandidateStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
+    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
+    PolicyEvaluatorPort, ProfileFactStorePort, RemoteRegistryCatalogPort,
+    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
+    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
+    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -565,6 +566,7 @@ where
         session_tool_budget_limit,
         SkillAttachmentPolicySource::default(),
         runtime_options,
+        Some(Arc::new(store.clone()) as Arc<dyn MemoryVectorIndexPort>),
     ))
 }
 
@@ -645,6 +647,7 @@ pub(crate) fn build_runtime_architecture<
     session_tool_budget_limit: PersonalBudgetLimit,
     skill_attachment_policy_source: SkillAttachmentPolicySource,
     runtime_options: RuntimeOptions,
+    memory_vector_index: Option<Arc<dyn MemoryVectorIndexPort>>,
 ) -> RuntimeArchitecture
 where
     S: SessionStorePort + Clone + 'static,
@@ -686,6 +689,7 @@ where
             approvals: Arc::new(approval_request_store.clone()),
             background_jobs: Arc::new(background_job_store.clone()),
             memories: memory_handle.clone(),
+            memory_vector_index,
             memory_evidence: memory_handle.clone(),
             memory_deposition: memory_handle,
             context_projections: Arc::new(context_projection_store.clone()),

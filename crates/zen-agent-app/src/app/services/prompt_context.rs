@@ -7,25 +7,31 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ContextBudgetPolicy, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryFailureCategory,
     MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallZeroMatchBucket, MemoryRecord,
-    MemoryRuntimeState, MemoryScope, SessionId,
+    MemoryRuntimeState, MemoryScope, MemoryVectorIndexState, SessionId,
 };
 use zen_agent_ports::{
-    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort,
-    SkillRegistryStorePort,
+    MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
+    ProfileFactStorePort, SkillRegistryStorePort,
 };
 
 use crate::app::{
     contracts::PromptContextSources,
     core_types::{PromptContextSourceData, PromptContextSourceRequest},
+    services::memory::{
+        build_hybrid_recall_gate_decision, fetch_workspace_memory_quality_snapshot,
+        HybridRecallGateInput, HybridRecallTriageEvidenceInput,
+    },
 };
 use crate::memory::diagnostics::{
     build_memory_recall_citations, memory_records_rendered_chars,
     render_memory_recall_score_breakdown, render_memory_recall_summary,
     select_memory_recall_results_for_prompt,
 };
+use crate::memory::privacy::{evaluate_embedding_query_privacy, EmbeddingQueryPrivacyInput};
 use crate::memory::workflow::importance::{
     apply_importance_rerank, MAX_IMPORTANCE_RERANK_CANDIDATES,
 };
+use crate::memory::workflow::retrieval::{plan_hybrid_memory_recall, HybridRecallPlannerInput};
 
 const MAX_TOOL_RULE_PROJECTION_CANDIDATES: usize = 16;
 
@@ -36,6 +42,8 @@ pub(crate) struct PromptContextServiceDeps {
     pub evidence: Arc<dyn MemoryEvidenceStorePort>,
     pub profiles: Arc<dyn ProfileFactStorePort>,
     pub skill_registry: Arc<dyn SkillRegistryStorePort>,
+    pub vector_index: Option<Arc<dyn MemoryVectorIndexPort>>,
+    pub hybrid_triage_evidence: Option<HybridRecallTriageEvidenceInput>,
 }
 
 #[derive(Clone)]
@@ -69,8 +77,79 @@ impl PromptContextService {
             &self.deps.evidence,
             &self.deps.profiles,
             &self.deps.skill_registry,
+            &self.deps.vector_index,
         );
-        4
+        5
+    }
+
+    async fn recall_memories_for_prompt(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<MemoryRecallOutcome> {
+        let fts_outcome = self
+            .deps
+            .memories
+            .recall_memories_for_context_with_diagnostics(query.clone())
+            .await?;
+        if !self.context_policy.hybrid_recall_enabled {
+            return Ok(fts_outcome);
+        }
+
+        let memory_quality = fetch_workspace_memory_quality_snapshot(
+            self.deps.memories.as_ref(),
+            self.deps.memory_deposition.as_ref(),
+            &query.workspace_id,
+        )
+        .await?;
+        let query_privacy = evaluate_embedding_query_privacy(EmbeddingQueryPrivacyInput {
+            query_text: query.prompt.clone(),
+            remote: self.context_policy.remote_embedding_enabled,
+            policy: self.context_policy.clone(),
+            provider_boundary_ref: None,
+        });
+        let vector_index_available = match self.deps.vector_index.as_ref() {
+            Some(index) => matches!(
+                index
+                    .inspect_memory_vector_index(&query.workspace_id)
+                    .await?,
+                MemoryVectorIndexState::Ready
+            ),
+            None => false,
+        };
+        let gate = build_hybrid_recall_gate_decision(HybridRecallGateInput {
+            policy: self.context_policy.clone(),
+            memory_quality,
+            triage_evidence: self.deps.hybrid_triage_evidence.clone(),
+            privacy_allowed: query_privacy.allowed,
+            vector_index_available,
+        });
+        let vector_candidates = if gate.allowed {
+            Some(
+                self.deps
+                    .vector_index
+                    .as_ref()
+                    .expect("hybrid gate requires vector index port")
+                    .query_memory_vector_candidates(query.clone())
+                    .await,
+            )
+        } else {
+            None
+        };
+        let candidate_records = if gate.allowed {
+            self.deps
+                .memories
+                .list_memories_for_context(&query.workspace_id, query.session_id.as_ref())
+                .await?
+        } else {
+            Vec::new()
+        };
+        Ok(plan_hybrid_memory_recall(HybridRecallPlannerInput {
+            query,
+            gate,
+            fts_outcome,
+            vector_candidates,
+            candidate_records,
+        }))
     }
 }
 
@@ -78,27 +157,23 @@ impl PromptContextService {
 impl PromptContextSources for PromptContextService {
     async fn load(&self, input: PromptContextSourceRequest) -> Result<PromptContextSourceData> {
         let session_id = SessionId(Uuid::parse_str(&input.session_id)?);
-        let mut memory_recall = match self
-            .deps
-            .memories
-            .recall_memories_for_context_with_diagnostics(MemoryRecallQuery {
-                workspace_id: input.workspace_id.clone(),
-                session_id: Some(session_id.clone()),
-                scopes: vec![
-                    MemoryScope::Session,
-                    MemoryScope::User,
-                    MemoryScope::Workspace,
-                ],
-                prompt: input.prompt_text.clone(),
-                limit: MAX_IMPORTANCE_RERANK_CANDIDATES,
-                char_budget: self.context_policy.memory_recall_char_budget,
-                min_score: Some(policy_min_score_for_recall_query(
-                    self.context_policy.memory_recall_min_score,
-                )),
-                now: OffsetDateTime::now_utc(),
-            })
-            .await
-        {
+        let recall_query = MemoryRecallQuery {
+            workspace_id: input.workspace_id.clone(),
+            session_id: Some(session_id.clone()),
+            scopes: vec![
+                MemoryScope::Session,
+                MemoryScope::User,
+                MemoryScope::Workspace,
+            ],
+            prompt: input.prompt_text.clone(),
+            limit: MAX_IMPORTANCE_RERANK_CANDIDATES,
+            char_budget: self.context_policy.memory_recall_char_budget,
+            min_score: Some(policy_min_score_for_recall_query(
+                self.context_policy.memory_recall_min_score,
+            )),
+            now: OffsetDateTime::now_utc(),
+        };
+        let mut memory_recall = match self.recall_memories_for_prompt(recall_query).await {
             Ok(outcome) => {
                 let (outcome, note_override) = self
                     .apply_importance_to_prompt_recall(
@@ -1125,6 +1200,8 @@ mod tests {
             profiles: profiles.unwrap_or_else(|| Arc::new(FakeProfileFactStore::default())),
             skill_registry: skill_registry
                 .unwrap_or_else(|| Arc::new(FakeSkillRegistryStore::default())),
+            vector_index: None,
+            hybrid_triage_evidence: None,
         })
     }
 
