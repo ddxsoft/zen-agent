@@ -415,6 +415,35 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         self.options().context_reduction_policy.clone()
     }
 
+    async fn context_guard_state(
+        &self,
+        session_id: &SessionId,
+    ) -> anyhow::Result<Option<zen_agent_domain::ContextGuardState>> {
+        self.handles
+            .context_guard
+            .get_context_guard_state(session_id)
+            .await
+    }
+
+    async fn latest_compaction_replay_baseline_ranges(
+        &self,
+        session_id: &SessionId,
+    ) -> anyhow::Result<Vec<crate::session::reduction::SourceSequenceRange>> {
+        let checkpoint = self
+            .handles
+            .context_projections
+            .get_latest_compaction_checkpoint(session_id)
+            .await?;
+        Ok(checkpoint
+            .map(|record| {
+                vec![crate::session::reduction::SourceSequenceRange {
+                    source_first_sequence_no: record.evidence.source_sequence_start,
+                    source_last_sequence_no: record.evidence.source_sequence_end,
+                }]
+            })
+            .unwrap_or_default())
+    }
+
     async fn append_model_loop_context_runtime_event(
         &self,
         session_id: &SessionId,

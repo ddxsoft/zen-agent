@@ -1,8 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ContextReductionPolicy, ModelMessage, RuntimeEventKind, RuntimeEventRecord, SessionId,
-    SessionRecord, TaskRecord,
+    ContextGuardState, ContextReductionPolicy, ModelMessage, RuntimeEventKind, RuntimeEventRecord,
+    SessionId, SessionRecord, TaskRecord,
 };
 
 use crate::session::workflow::{
@@ -33,6 +33,14 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
 
     fn context_reduction_policy(&self) -> ContextReductionPolicy;
 
+    async fn context_guard_state(&self, session_id: &SessionId)
+        -> Result<Option<ContextGuardState>>;
+
+    async fn latest_compaction_replay_baseline_ranges(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Vec<crate::session::reduction::SourceSequenceRange>>;
+
     async fn append_model_loop_context_runtime_event(
         &self,
         session_id: &SessionId,
@@ -62,12 +70,18 @@ impl ModelLoopContextService {
         let pressure_input = runtime.model_loop_pressure_input(&session, &events);
         let mut trace =
             ModelLoopContextOrchestrator::build_repeated_context_trace(&messages, pressure_input);
+        let guard_state = runtime.context_guard_state(&session.session_id).await?;
+        let replay_baseline_ranges = runtime
+            .latest_compaction_replay_baseline_ranges(&session.session_id)
+            .await?;
         let _messages = crate::session::reduction::reduce_tool_loop_recheck_messages(
             messages,
             &mut trace,
             runtime.context_reduction_policy(),
             session.session_id.clone(),
             session.workspace_id.clone(),
+            guard_state,
+            replay_baseline_ranges,
         )
         .await?;
         Self::record_model_loop_context_signal(

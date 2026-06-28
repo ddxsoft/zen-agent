@@ -330,12 +330,86 @@ pub fn merge_production_reduction_trace_for_test(
     trace
 }
 
+pub(crate) fn replay_baseline_ranges_from_trace(
+    trace: &crate::session::workflow::submit_prompt::PromptAssemblyTrace,
+) -> Vec<SourceSequenceRange> {
+    trace
+        .checkpoint_source_range
+        .map(|(source_first_sequence_no, source_last_sequence_no)| {
+            vec![SourceSequenceRange {
+                source_first_sequence_no,
+                source_last_sequence_no,
+            }]
+        })
+        .unwrap_or_default()
+}
+
+fn production_context_from_trace(
+    session_id: SessionId,
+    workspace_id: String,
+    invocation: ReductionInvocation,
+    trace: &crate::session::workflow::submit_prompt::PromptAssemblyTrace,
+    guard_state: Option<ContextGuardState>,
+    replay_baseline_ranges: Vec<SourceSequenceRange>,
+) -> ProductionReductionContext {
+    ProductionReductionContext {
+        session_id,
+        workspace_id,
+        invocation,
+        projection_through_sequence_no: trace.projection_through_sequence_no,
+        replay_baseline_ranges,
+        guard_state,
+    }
+}
+
+pub async fn production_reduction_context_from_prompt_trace_for_test(
+    service: &crate::app::test_support::MemoryAwareZenAgentApp,
+    session_id: SessionId,
+    prompt_text: &str,
+) -> Result<ProductionReductionContextTestOutcome> {
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(session_id.0.to_string(), prompt_text)
+        .await?;
+    let guard_state = service
+        .get_context_guard_state_for_test(session_id.clone())
+        .await?;
+    let context = production_context_from_trace(
+        session_id,
+        snapshot.workspace_id.clone(),
+        ReductionInvocation::SubmitPrompt,
+        &snapshot.prompt_trace,
+        guard_state,
+        replay_baseline_ranges_from_trace(&snapshot.prompt_trace),
+    );
+    Ok(ProductionReductionContextTestOutcome {
+        session_id: context.session_id,
+        workspace_id: context.workspace_id,
+        projection_through_sequence_no: context.projection_through_sequence_no,
+        replay_baseline_ranges: context
+            .replay_baseline_ranges
+            .iter()
+            .map(|range| {
+                (
+                    range.source_first_sequence_no,
+                    range.source_last_sequence_no,
+                )
+            })
+            .collect(),
+        guard_last_utilization_pct: context
+            .guard_state
+            .as_ref()
+            .and_then(|state| state.last_utilization_pct),
+    })
+}
+
 pub(crate) async fn reduce_submit_prompt_messages(
     messages: Vec<ModelMessage>,
     trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
     policy: ContextReductionPolicy,
     session_id: SessionId,
     workspace_id: String,
+    guard_state: Option<ContextGuardState>,
+    replay_baseline_ranges: Vec<SourceSequenceRange>,
 ) -> Result<Vec<ModelMessage>> {
     reduce_messages_for_invocation(
         messages,
@@ -343,6 +417,8 @@ pub(crate) async fn reduce_submit_prompt_messages(
         policy,
         session_id,
         workspace_id,
+        guard_state,
+        replay_baseline_ranges,
         ReductionInvocation::SubmitPrompt,
     )
     .await
@@ -354,6 +430,8 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
     policy: ContextReductionPolicy,
     session_id: SessionId,
     workspace_id: String,
+    guard_state: Option<ContextGuardState>,
+    replay_baseline_ranges: Vec<SourceSequenceRange>,
 ) -> Result<Vec<ModelMessage>> {
     reduce_messages_for_invocation(
         messages,
@@ -361,6 +439,8 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
         policy,
         session_id,
         workspace_id,
+        guard_state,
+        replay_baseline_ranges,
         ReductionInvocation::ToolLoopRecheck,
     )
     .await
@@ -401,6 +481,8 @@ async fn reduce_messages_for_invocation(
     policy: ContextReductionPolicy,
     session_id: SessionId,
     workspace_id: String,
+    guard_state: Option<ContextGuardState>,
+    replay_baseline_ranges: Vec<SourceSequenceRange>,
     invocation: ReductionInvocation,
 ) -> Result<Vec<ModelMessage>> {
     if !policy.orchestrator_enabled {
@@ -416,14 +498,14 @@ async fn reduce_messages_for_invocation(
         calibration_note: trace.calibration_note.clone(),
         calibrated_used_units: Some(trace.used_context_units),
     };
-    let production_context = ProductionReductionContext {
+    let production_context = production_context_from_trace(
         session_id,
         workspace_id,
         invocation,
-        projection_through_sequence_no: trace.projection_through_sequence_no,
-        replay_baseline_ranges: Vec::new(),
-        guard_state: None,
-    };
+        trace,
+        guard_state,
+        replay_baseline_ranges,
+    );
     let orchestrator = ProductionContextReductionOrchestrator;
     let result = orchestrator
         .reduce_before_model_call(ReductionInput {

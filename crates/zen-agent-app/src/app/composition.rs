@@ -4394,12 +4394,20 @@ impl RuntimeArchitecture {
                 pressure_input,
             },
         )?;
+        let guard_state = self
+            .context_guard_store()
+            .get_context_guard_state(&session.session_id)
+            .await?;
+        let replay_baseline_ranges =
+            crate::session::reduction::replay_baseline_ranges_from_trace(&snapshot.prompt_trace);
         snapshot.messages = crate::session::reduction::reduce_submit_prompt_messages(
             snapshot.messages,
             &mut snapshot.prompt_trace,
             self.options.context_reduction_policy.clone(),
             session.session_id.clone(),
             session.workspace_id.clone(),
+            guard_state,
+            replay_baseline_ranges,
         )
         .await?;
         Ok(snapshot)

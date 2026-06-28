@@ -605,6 +605,39 @@ async fn submit_prompt_rolls_back_to_shadow_when_orchestrator_disabled() -> Resu
     Ok(())
 }
 
+#[tokio::test]
+async fn production_reduction_context_uses_prompt_checkpoint_and_guard_state() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let session_id = zen_agent_domain::SessionId(uuid::Uuid::parse_str(&started.session_id)?);
+    let now = time::OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    let guard_state =
+        zen_agent_domain::ContextGuardState::new(session_id.clone(), now).record_observation(77, now);
+    service
+        .upsert_context_guard_state_for_test(guard_state)
+        .await?;
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "current_task_goal: enrich m3 context. completed_steps: seed checkpoint".to_owned(),
+        )
+        .await?;
+
+    let context = zen_agent_app::production_reduction_context_from_prompt_trace_for_test(
+        &service,
+        session_id.clone(),
+        "m3 context enrichment repeated_tool_noise noise noise diagnostic diagnostic",
+    )
+    .await?;
+
+    assert_eq!(context.guard_last_utilization_pct, Some(77));
+    assert!(!context.replay_baseline_ranges.is_empty());
+    Ok(())
+}
+
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
