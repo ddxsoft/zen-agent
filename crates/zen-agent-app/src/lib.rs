@@ -209,7 +209,8 @@ pub use session::reduction::{
     production_reduction_context_from_prompt_trace_for_test,
     production_reduction_stage_order_for_test, reduce_messages_noop_for_test,
     reduce_messages_with_production_orchestrator_for_test, reduce_tool_output_projection_for_test,
-    summarize_tool_output_with_optional_llm_for_test, OptionalLlmToolSummaryTestOutcome,
+    replay_sequence_guard_for_test, summarize_tool_output_with_optional_llm_for_test,
+    OptionalLlmToolSummaryTestOutcome,
 };
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,

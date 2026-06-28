@@ -2260,3 +2260,12 @@ fn accepted_tool_rule_candidate(workspace_id: &str, memory_id: &str) -> MemoryDe
     ));
     candidate
 }
+
+#[test]
+fn replay_baseline_prevents_double_microcompact() {
+    let outcome = zen_agent_app::replay_sequence_guard_for_test(vec![(10, 20)], 12, 18);
+
+    assert_eq!(outcome.stage, "replay_sequence_guard");
+    assert_eq!(outcome.reason, "replay_baseline_respected");
+    assert!(!outcome.allowed);
+}

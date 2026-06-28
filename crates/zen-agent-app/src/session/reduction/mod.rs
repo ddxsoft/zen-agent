@@ -64,6 +64,13 @@ pub struct ProductionReductionTestOutcome {
     pub stats: ContextReductionStats,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplaySequenceGuardTestOutcome {
+    pub allowed: bool,
+    pub stage: String,
+    pub reason: String,
+}
+
 pub async fn summarize_tool_output_with_optional_llm_for_test(
     service: &crate::app::test_support::MemoryAwareZenAgentApp,
     session_id: SessionId,
@@ -473,6 +480,33 @@ pub fn production_reduction_stage_order_for_test(
         "microcompact".to_owned(),
         "deterministic_autocompact".to_owned(),
     ]
+}
+
+pub fn replay_sequence_guard_for_test(
+    replay_baseline_ranges: Vec<(i64, i64)>,
+    source_sequence_start: i64,
+    source_sequence_end: i64,
+) -> ReplaySequenceGuardTestOutcome {
+    let replay_baseline_ranges = replay_baseline_ranges
+        .into_iter()
+        .map(
+            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+                source_first_sequence_no,
+                source_last_sequence_no,
+            },
+        )
+        .collect::<Vec<_>>();
+    let decision = pipeline::evaluate_replay_sequence_guard(
+        &replay_baseline_ranges,
+        source_sequence_start,
+        source_sequence_end,
+    );
+
+    ReplaySequenceGuardTestOutcome {
+        allowed: decision.allowed,
+        stage: decision.stage,
+        reason: decision.reason,
+    }
 }
 
 async fn reduce_messages_for_invocation(
