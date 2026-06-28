@@ -316,6 +316,29 @@ async fn deterministic_tool_projection_preserves_raw_tool_truth() -> Result<()> 
 }
 
 #[test]
+fn llm_tool_summarizer_is_not_executable_in_m2() -> Result<()> {
+    let outcome = zen_agent_app::reduce_tool_output_projection_for_test(
+        "native.echo",
+        &serde_json::json!({ "text": "x".repeat(512) }).to_string(),
+        zen_agent_domain::ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 32,
+            tool_llm_summarizer_enabled: true,
+            tool_summarizer_model: Some("stub-llm".to_owned()),
+            ..zen_agent_domain::ContextReductionPolicy::default()
+        },
+    )?;
+
+    assert_ne!(outcome.tier, "llm_tool_summarizer");
+    assert!(matches!(
+        outcome.tier.as_str(),
+        "hard_truncate" | "rule_compaction" | "markdown_projection" | "inline_budget"
+    ));
+    assert!(!outcome.projected_output_json.contains("stub-llm"));
+    Ok(())
+}
+
+#[test]
 fn stub_llm_compaction_summarizer_returns_provider_evidence_when_enabled() -> Result<()> {
     let request = summarizer_request_for_test();
     let result = zen_agent_app::stub_llm_compaction_summary_for_test(
