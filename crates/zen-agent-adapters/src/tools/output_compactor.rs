@@ -106,9 +106,9 @@ fn markdown_projection(tool_name: &str, original_output_json: &str, budget: usiz
     }
     if lines.is_empty() {
         if let Some(items) = parsed.get("items").and_then(|value| value.as_array()) {
-        for item in items.iter().take(5) {
-            lines.push(format!("- {}", item.as_str().unwrap_or("[item]")));
-        }
+            for item in items.iter().take(5) {
+                lines.push(format!("- {}", item.as_str().unwrap_or("[item]")));
+            }
         }
     }
     let markdown = lines.join("\n");

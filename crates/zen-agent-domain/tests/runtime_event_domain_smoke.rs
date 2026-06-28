@@ -101,6 +101,10 @@ fn assert_runtime_event_domain_smoke() {
         tool_rule_projection_note: String::new(),
         pressure_controller_decision: "normal".to_owned(),
         deterministic_compaction_attempted: false,
+        reduction_outcome: "noop".to_owned(),
+        reduction_stage: "shadow".to_owned(),
+        reduction_bytes_freed: 0,
+        reduction_invocation: "submit_prompt".to_owned(),
     };
     let tool_requested = ToolCallRequestedPayload {
         tool_call_id: "call-1".to_owned(),
@@ -240,6 +244,10 @@ fn context_pressure_payload_carries_non_placeholder_accounting() {
         tool_rule_projection_note: String::new(),
         pressure_controller_decision: "warn".to_owned(),
         deterministic_compaction_attempted: false,
+        reduction_outcome: "noop".to_owned(),
+        reduction_stage: "shadow".to_owned(),
+        reduction_bytes_freed: 0,
+        reduction_invocation: "submit_prompt".to_owned(),
     };
 
     assert_eq!(payload.pressure_state, "WARN");
@@ -288,6 +296,10 @@ fn context_signal_payload_carries_safe_hybrid_recall_diagnostics() -> anyhow::Re
         tool_rule_projection_note: String::new(),
         pressure_controller_decision: "normal".to_owned(),
         deterministic_compaction_attempted: false,
+        reduction_outcome: "noop".to_owned(),
+        reduction_stage: "shadow".to_owned(),
+        reduction_bytes_freed: 0,
+        reduction_invocation: "submit_prompt".to_owned(),
     };
 
     let encoded = serde_json::to_string(&payload)?;

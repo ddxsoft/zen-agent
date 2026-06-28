@@ -3,8 +3,8 @@ use std::{collections::BTreeMap, ops::Deref, path::PathBuf, sync::Arc};
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ChatCompletionRequest, ContextBudgetPolicy, ExternalSourceTrustPolicy, LlmCompactionPolicy,
-    ContextReductionPolicy, ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode,
+    ChatCompletionRequest, ContextBudgetPolicy, ContextReductionPolicy, ExternalSourceTrustPolicy,
+    LlmCompactionPolicy, ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode,
     MemoryDepositionPolicy, ModelMessage, RuntimeResolutionEvidence, RuntimeResolutionSource,
     RuntimeResolutionState, RuntimeSideEffectMode,
 };
