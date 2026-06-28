@@ -2,6 +2,11 @@
 //!
 //! M1 intentionally does not execute microcompact or autocompact stages.
 
+use anyhow::Result;
+use zen_agent_domain::{ContextReductionStats, ReductionOutcome};
+
+use super::orchestrator::{ReductionInput, ReductionResult};
+use super::{guard, legacy};
 use super::SourceSequenceRange;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,4 +39,32 @@ pub(crate) fn evaluate_replay_sequence_guard(
         stage: "replay_sequence_guard".to_owned(),
         reason: "eligible_call_time_range".to_owned(),
     }
+}
+
+pub(crate) async fn reduce_with_guard_linked_pipeline(
+    input: ReductionInput,
+) -> Result<ReductionResult> {
+    let used_units = input.pressure.calibrated_used_units.unwrap_or(0);
+    let guard_state = input
+        .production_context
+        .as_ref()
+        .and_then(|context| context.guard_state.as_ref());
+    let guard_decision = guard::evaluate_context_guard(guard_state, &input.policy, used_units, 100);
+
+    if matches!(
+        guard_decision.outcome,
+        ReductionOutcome::ContextExhausted { .. }
+    ) {
+        return Ok(ReductionResult {
+            outcome: guard_decision.outcome,
+            messages: input.messages,
+            stats: ContextReductionStats {
+                invocation_count: 1,
+                noop_count: 0,
+                bytes_freed: 0,
+            },
+        });
+    }
+
+    Ok(legacy::reduce_legacy_preserved(input))
 }

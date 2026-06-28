@@ -92,9 +92,7 @@ impl ContextReductionOrchestrator for ProductionContextReductionOrchestrator {
             ));
         }
 
-        Ok(crate::session::reduction::legacy::reduce_legacy_preserved(
-            input,
-        ))
+        crate::session::reduction::pipeline::reduce_with_guard_linked_pipeline(input).await
     }
 }
 

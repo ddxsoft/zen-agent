@@ -254,6 +254,60 @@ pub fn reduce_messages_with_production_orchestrator_for_test(
     })
 }
 
+pub fn reduce_messages_with_production_context_for_test(
+    messages: Vec<ModelMessage>,
+    policy: ContextReductionPolicy,
+    invocation: ReductionInvocation,
+    guard_state: Option<ContextGuardState>,
+    replay_baseline_ranges: Vec<(i64, i64)>,
+    utilization_pct: Option<u8>,
+) -> Result<ProductionReductionTestOutcome> {
+    let orchestrator = ProductionContextReductionOrchestrator;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let session_id = guard_state
+        .as_ref()
+        .map(|state| state.session_id.clone())
+        .unwrap_or_else(|| SessionId(uuid::Uuid::from_u128(0x103)));
+    let replay_baseline_ranges = replay_baseline_ranges
+        .into_iter()
+        .map(
+            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+                source_first_sequence_no,
+                source_last_sequence_no,
+            },
+        )
+        .collect();
+    let input = ReductionInput {
+        messages,
+        pressure: crate::session::workflow::context_pressure::ResolvedPressureCalibration {
+            pressure_source: ContextPressureSource::HeuristicEstimate,
+            pressure_source_legacy_alias: Some("heuristic".to_owned()),
+            calibration_source: "fixture".to_owned(),
+            calibration_note: None,
+            calibrated_used_units: utilization_pct.map(u32::from),
+        },
+        policy,
+        invocation,
+        production_context: Some(ProductionReductionContext {
+            session_id,
+            workspace_id: "default".to_owned(),
+            invocation,
+            projection_through_sequence_no: None,
+            replay_baseline_ranges,
+            guard_state,
+        }),
+    };
+    let result = runtime.block_on(orchestrator.reduce_before_model_call(input))?;
+
+    Ok(ProductionReductionTestOutcome {
+        outcome: result.outcome,
+        messages: result.messages,
+        stats: result.stats,
+    })
+}
+
 pub fn assert_production_orchestrator_constructible_for_test() {
     let _ = ProductionContextReductionOrchestrator;
 }

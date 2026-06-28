@@ -2269,3 +2269,33 @@ fn replay_baseline_prevents_double_microcompact() {
     assert_eq!(outcome.reason, "replay_baseline_respected");
     assert!(!outcome.allowed);
 }
+
+#[test]
+fn production_context_hard_limit_with_disabled_compaction_returns_context_exhausted() {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.hard_limit_percent = 90;
+    let session_id = zen_agent_domain::SessionId(uuid::Uuid::from_u128(0x103));
+    let now = time::OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    let mut guard_state = zen_agent_domain::ContextGuardState::new(session_id, now);
+    guard_state.compaction_disabled = true;
+
+    let outcome = zen_agent_app::reduce_messages_with_production_context_for_test(
+        vec![zen_agent_domain::ModelMessage::user("too much context")],
+        policy,
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        Some(guard_state),
+        vec![],
+        Some(95),
+    )
+    .expect("hard limit fixture should reduce");
+
+    assert_eq!(
+        outcome.outcome,
+        zen_agent_domain::ReductionOutcome::ContextExhausted {
+            utilization_pct: 95,
+            reason: "compaction_disabled_hard_limit".to_owned(),
+        }
+    );
+    assert_eq!(outcome.stats.bytes_freed, 0);
+}
