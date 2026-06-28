@@ -1,3 +1,5 @@
+pub mod guard;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
@@ -6,6 +8,8 @@ use zen_agent_domain::{
 };
 
 use crate::session::workflow::context_pressure::ResolvedPressureCalibration;
+
+pub use guard::apply_context_guard_failures_for_test;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ReductionInput {

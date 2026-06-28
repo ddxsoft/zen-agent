@@ -339,6 +339,32 @@ fn llm_tool_summarizer_is_not_executable_in_m2() -> Result<()> {
 }
 
 #[test]
+fn guard_disables_compaction_after_three_failures() -> Result<()> {
+    let session_id = zen_agent_domain::SessionId(Uuid::from_u128(0x401));
+    let policy = zen_agent_domain::ContextReductionPolicy {
+        max_consecutive_compaction_failures: 3,
+        hard_limit_percent: 90,
+        ..zen_agent_domain::ContextReductionPolicy::default()
+    };
+
+    let outcome = zen_agent_app::apply_context_guard_failures_for_test(
+        session_id.clone(),
+        policy,
+        [72_u8, 81, 93],
+    )?;
+
+    assert!(outcome.compaction_disabled);
+    assert_eq!(outcome.consecutive_compaction_failures, 3);
+    assert_eq!(outcome.last_utilization_pct, Some(93));
+    assert_eq!(outcome.breaker_state, "open");
+    assert_eq!(
+        outcome.breaker_reason.as_deref(),
+        Some("consecutive_failures")
+    );
+    Ok(())
+}
+
+#[test]
 fn stub_llm_compaction_summarizer_returns_provider_evidence_when_enabled() -> Result<()> {
     let request = summarizer_request_for_test();
     let result = zen_agent_app::stub_llm_compaction_summary_for_test(

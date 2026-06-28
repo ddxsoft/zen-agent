@@ -51,6 +51,7 @@ pub use app::wiring::{
     build_sqlite_zen_agent_app_with_workspace_root, ConfiguredSqliteZenAgentApp,
     ConfiguredSqliteZenAgentAppWithCatalog, SqliteZenAgentApp,
 };
+pub use session::reduction::apply_context_guard_failures_for_test;
 pub use autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest};
 pub use autonomy::snapshot::{
     AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
