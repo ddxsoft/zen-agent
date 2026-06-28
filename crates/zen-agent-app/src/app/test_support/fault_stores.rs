@@ -207,9 +207,6 @@ impl MemoryStorePort for FaultInjectingMemoryStore {
         workspace_id: &str,
         session_id: Option<&SessionId>,
     ) -> Result<Vec<MemoryRecord>> {
-        if self.fail_recall {
-            return Err(anyhow!("memory recall fault injected"));
-        }
         self.inner
             .list_memories_for_context(workspace_id, session_id)
             .await

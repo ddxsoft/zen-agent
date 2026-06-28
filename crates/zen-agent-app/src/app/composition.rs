@@ -4122,6 +4122,11 @@ impl RuntimeArchitecture {
                 ),
             };
         let mut memories = prompt_context_sources.memories;
+        let working_memories = prompt_context_sources.working_memories;
+        let working_memory_state = prompt_context_sources.working_memory_state;
+        let working_memory_selected_count = prompt_context_sources.working_memory_selected_count;
+        let working_memory_rendered_chars = prompt_context_sources.working_memory_rendered_chars;
+        let working_memory_note = prompt_context_sources.working_memory_note;
         let tool_rule_memories = prompt_context_sources.tool_rule_memories;
         let tool_rule_projection_state = prompt_context_sources.tool_rule_projection_state;
         let tool_rule_projection_count = prompt_context_sources.tool_rule_projection_count;
@@ -4190,6 +4195,18 @@ impl RuntimeArchitecture {
         recovery_note.push_str(&profile_facts.len().to_string());
         recovery_note.push_str(" profile_context_note=");
         recovery_note.push_str(&profile_context_note);
+        recovery_note.push_str(" working_memory=");
+        recovery_note.push_str(&working_memory_state);
+        recovery_note.push_str(" working_memory_count=");
+        recovery_note.push_str(
+            &working_memory_selected_count
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "0".to_owned()),
+        );
+        if let Some(note) = working_memory_note.as_deref() {
+            recovery_note.push_str(" working_memory_note=");
+            recovery_note.push_str(note);
+        }
         recovery_note.push_str(" tool_rule_projection=");
         recovery_note.push_str(&tool_rule_projection_state);
         recovery_note.push_str(" tool_rule_projection_count=");
@@ -4205,6 +4222,11 @@ impl RuntimeArchitecture {
                 workspace_id: &session.workspace_id,
                 prompt_context,
                 memories,
+                working_memories,
+                working_memory_state,
+                working_memory_selected_count,
+                working_memory_rendered_chars,
+                working_memory_note,
                 tool_rule_memories,
                 tool_rule_projection_state,
                 tool_rule_projection_count,

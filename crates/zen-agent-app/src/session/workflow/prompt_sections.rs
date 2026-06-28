@@ -70,6 +70,7 @@ pub(crate) struct ComposedPromptSections {
 pub(crate) struct PromptSourceSectionBuildInput<'a> {
     pub workspace_id: &'a str,
     pub tool_rule_memories: &'a [MemoryRecord],
+    pub working_memories: &'a [MemoryRecord],
     pub memories: &'a [MemoryRecord],
     pub memory_evidence_chunks: &'a [MemoryEvidenceChunk],
     pub profile_facts: &'a [ProfileFact],
@@ -321,6 +322,10 @@ pub(crate) fn build_prompt_source_sections(
         ),
         source_record_section(
             PromptSectionKind::Memory,
+            render_working_memory_context(input.working_memories),
+        ),
+        source_record_section(
+            PromptSectionKind::Memory,
             render_memory_context(input.memories),
         ),
         source_record_section(
@@ -451,6 +456,21 @@ fn render_tool_rule_context(memories: &[MemoryRecord]) -> String {
             memory.scope.as_str(),
             memory.title,
             memory.content
+        ));
+    }
+    rendered
+}
+
+fn render_working_memory_context(memories: &[MemoryRecord]) -> String {
+    if memories.is_empty() {
+        return String::new();
+    }
+
+    let mut rendered = String::from("\n\nWORKING MEMORY\n");
+    for memory in memories {
+        rendered.push_str(&format!(
+            "- [{}] {}: {}\n",
+            memory.memory_id.0, memory.title, memory.content
         ));
     }
     rendered

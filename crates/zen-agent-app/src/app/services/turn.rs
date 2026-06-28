@@ -747,6 +747,22 @@ impl PromptContextDiagnosticsReader for TurnService {
             .as_ref()
             .and_then(|payload| parse_note_token(&payload.note, "profile_facts="))
             .and_then(|value| value.parse::<u32>().ok());
+        let working_memory_state = latest_context
+            .as_ref()
+            .and_then(|payload| parse_note_token(&payload.note, "working_memory="))
+            .map(str::to_owned);
+        let working_memory_selected_count = latest_context
+            .as_ref()
+            .and_then(|payload| parse_note_token(&payload.note, "working_memory_count="))
+            .and_then(|value| value.parse::<u32>().ok());
+        let working_memory_rendered_chars = latest_context
+            .as_ref()
+            .and_then(|payload| parse_note_token(&payload.note, "working_memory_rendered_chars="))
+            .and_then(|value| value.parse::<u32>().ok());
+        let working_memory_note = latest_context
+            .as_ref()
+            .and_then(|payload| parse_note_token(&payload.note, "working_memory_note="))
+            .map(str::to_owned);
         let memory_write_state = events
             .iter()
             .rev()
@@ -834,6 +850,10 @@ impl PromptContextDiagnosticsReader for TurnService {
             memory_recall_index_state: latest_context
                 .as_ref()
                 .and_then(|payload| payload.memory_recall_index_state.clone()),
+            working_memory_state,
+            working_memory_selected_count,
+            working_memory_rendered_chars,
+            working_memory_note,
             tool_rule_projection_state: latest_context
                 .as_ref()
                 .and_then(|payload| non_empty_string(payload.tool_rule_projection_state.clone())),

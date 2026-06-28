@@ -249,6 +249,10 @@ impl DiagnosticsService {
             memory_recall_hybrid_selected_count: runtime_event_diagnostics
                 .memory_recall_hybrid_selected_count,
             memory_recall_index_state: runtime_event_diagnostics.memory_recall_index_state,
+            working_memory_state: runtime_event_diagnostics.working_memory_state,
+            working_memory_selected_count: runtime_event_diagnostics.working_memory_selected_count,
+            working_memory_rendered_chars: runtime_event_diagnostics.working_memory_rendered_chars,
+            working_memory_note: runtime_event_diagnostics.working_memory_note,
             tool_rule_projection_state: runtime_event_diagnostics.tool_rule_projection_state,
             tool_rule_projection_count: runtime_event_diagnostics.tool_rule_projection_count,
             tool_rule_projection_rendered_chars: runtime_event_diagnostics

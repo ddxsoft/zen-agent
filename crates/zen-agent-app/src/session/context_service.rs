@@ -23,6 +23,11 @@ pub struct PromptContextSnapshot {
     pub workspace_id: String,
     pub session_prompt_context: SessionPromptContext,
     pub(crate) memories: Vec<MemoryRecord>,
+    pub(crate) working_memories: Vec<MemoryRecord>,
+    pub working_memory_state: String,
+    pub working_memory_selected_count: Option<u32>,
+    pub working_memory_rendered_chars: Option<u32>,
+    pub working_memory_note: Option<String>,
     pub(crate) tool_rule_memories: Vec<MemoryRecord>,
     pub tool_rule_projection_state: String,
     pub tool_rule_projection_count: u32,
@@ -69,6 +74,11 @@ pub(crate) struct PromptContextBuildInput<'a> {
     pub workspace_id: &'a str,
     pub prompt_context: SessionPromptContext,
     pub memories: Vec<MemoryRecord>,
+    pub working_memories: Vec<MemoryRecord>,
+    pub working_memory_state: String,
+    pub working_memory_selected_count: Option<u32>,
+    pub working_memory_rendered_chars: Option<u32>,
+    pub working_memory_note: Option<String>,
     pub tool_rule_memories: Vec<MemoryRecord>,
     pub tool_rule_projection_state: String,
     pub tool_rule_projection_count: u32,
@@ -119,6 +129,7 @@ pub(crate) fn build_prompt_context_snapshot(
         assemble_turn_messages_with_trace_and_sections(
             input.workspace_id,
             &input.tool_rule_memories,
+            &input.working_memories,
             &input.memories,
             &input.memory_evidence_chunks,
             &input.profile_facts,
@@ -143,6 +154,10 @@ pub(crate) fn build_prompt_context_snapshot(
             recovery_note.clone(),
         )?;
     prompt_trace.profile_context_state = input.profile_context_state.to_ascii_uppercase();
+    prompt_trace.working_memory_state = input.working_memory_state.clone();
+    prompt_trace.working_memory_selected_count = input.working_memory_selected_count;
+    prompt_trace.working_memory_rendered_chars = input.working_memory_rendered_chars;
+    prompt_trace.working_memory_note = input.working_memory_note.clone();
     prompt_trace.tool_rule_projection_state = input.tool_rule_projection_state.clone();
     prompt_trace.tool_rule_projection_count = input.tool_rule_projection_count;
     prompt_trace.tool_rule_projection_rendered_chars = input.tool_rule_projection_rendered_chars;
@@ -173,6 +188,11 @@ pub(crate) fn build_prompt_context_snapshot(
         workspace_id: input.workspace_id.to_owned(),
         session_prompt_context: prompt_context,
         memories: input.memories,
+        working_memories: input.working_memories,
+        working_memory_state: input.working_memory_state,
+        working_memory_selected_count: input.working_memory_selected_count,
+        working_memory_rendered_chars: input.working_memory_rendered_chars,
+        working_memory_note: input.working_memory_note,
         tool_rule_memories: input.tool_rule_memories,
         tool_rule_projection_state: input.tool_rule_projection_state,
         tool_rule_projection_count: input.tool_rule_projection_count,

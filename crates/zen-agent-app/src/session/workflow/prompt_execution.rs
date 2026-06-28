@@ -322,6 +322,22 @@ impl PromptExecutionWorkflow {
             note.push_str(" profile_context=");
             note.push_str(&trace.profile_context_state);
         }
+        if !trace.working_memory_state.is_empty() {
+            note.push_str(" working_memory=");
+            note.push_str(&trace.working_memory_state);
+            if let Some(count) = trace.working_memory_selected_count {
+                note.push_str(" working_memory_count=");
+                note.push_str(&count.to_string());
+            }
+            if let Some(chars) = trace.working_memory_rendered_chars {
+                note.push_str(" working_memory_rendered_chars=");
+                note.push_str(&chars.to_string());
+            }
+            if let Some(working_note) = trace.working_memory_note.as_deref() {
+                note.push_str(" working_memory_note=");
+                note.push_str(working_note);
+            }
+        }
         if !trace.recovery_note.is_empty() {
             note.push_str(" recovery=");
             note.push_str(&trace.recovery_note);

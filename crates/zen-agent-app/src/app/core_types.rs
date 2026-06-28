@@ -453,6 +453,11 @@ pub(crate) struct PromptContextSourceRequest {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PromptContextSourceData {
     pub memories: Vec<MemoryRecord>,
+    pub working_memories: Vec<MemoryRecord>,
+    pub working_memory_state: String,
+    pub working_memory_selected_count: Option<u32>,
+    pub working_memory_rendered_chars: Option<u32>,
+    pub working_memory_note: Option<String>,
     pub tool_rule_memories: Vec<MemoryRecord>,
     pub tool_rule_projection_state: String,
     pub tool_rule_projection_count: u32,

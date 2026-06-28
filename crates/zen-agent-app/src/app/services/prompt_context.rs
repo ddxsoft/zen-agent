@@ -215,6 +215,9 @@ impl PromptContextSources for PromptContextService {
             },
         };
         let tool_rule_projection = self.load_tool_rule_projection(&input.workspace_id).await;
+        let working_memory = self
+            .load_working_memory_partition(&input.workspace_id, &session_id)
+            .await;
         let projected_ids = tool_rule_projection
             .memories
             .iter()
@@ -263,6 +266,11 @@ impl PromptContextSources for PromptContextService {
 
         Ok(PromptContextSourceData {
             memories: memory_recall.memories,
+            working_memories: working_memory.memories,
+            working_memory_state: working_memory.state,
+            working_memory_selected_count: working_memory.selected_count,
+            working_memory_rendered_chars: working_memory.rendered_chars,
+            working_memory_note: working_memory.note,
             tool_rule_memories: tool_rule_projection.memories,
             tool_rule_projection_state: tool_rule_projection.state,
             tool_rule_projection_count: tool_rule_projection.count,
@@ -325,6 +333,14 @@ struct MemoryRecallSourceData {
     memory_recall_index_state: Option<String>,
 }
 
+struct WorkingMemorySourceData {
+    memories: Vec<MemoryRecord>,
+    state: String,
+    selected_count: Option<u32>,
+    rendered_chars: Option<u32>,
+    note: Option<String>,
+}
+
 struct ToolRuleProjectionSourceData {
     memories: Vec<MemoryRecord>,
     state: String,
@@ -332,6 +348,94 @@ struct ToolRuleProjectionSourceData {
     rendered_chars: u32,
     truncated: bool,
     note: String,
+}
+
+impl PromptContextService {
+    async fn load_working_memory_partition(
+        &self,
+        workspace_id: &str,
+        session_id: &SessionId,
+    ) -> WorkingMemorySourceData {
+        if !self.context_policy.working_memory_enabled
+            || self.context_policy.working_memory_limit == 0
+            || self.context_policy.working_memory_char_budget == 0
+        {
+            return WorkingMemorySourceData {
+                memories: Vec::new(),
+                state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+                selected_count: Some(0),
+                rendered_chars: Some(0),
+                note: Some("policy_disabled".to_owned()),
+            };
+        }
+
+        let records = match self
+            .deps
+            .memories
+            .list_memories_for_context(workspace_id, Some(session_id))
+            .await
+        {
+            Ok(records) => records,
+            Err(_) => {
+                return WorkingMemorySourceData {
+                    memories: Vec::new(),
+                    state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
+                    selected_count: Some(0),
+                    rendered_chars: Some(0),
+                    note: Some("store_error".to_owned()),
+                };
+            }
+        };
+
+        let prefix = &self.context_policy.working_memory_key_prefix;
+        let mut candidates = records
+            .into_iter()
+            .filter(|record| record.scope == MemoryScope::User)
+            .filter(|record| record.title.starts_with(prefix))
+            .collect::<Vec<_>>();
+        candidates.sort_by(|left, right| {
+            left.created_at
+                .cmp(&right.created_at)
+                .then_with(|| left.updated_at.cmp(&right.updated_at))
+        });
+
+        let limit = self.context_policy.working_memory_limit.min(3);
+        let mut seen_keys = HashSet::new();
+        let mut selected = Vec::new();
+        let mut rendered_chars = 0usize;
+        for record in candidates {
+            if !seen_keys.insert(record.title.clone()) {
+                continue;
+            }
+            let next_chars =
+                record.title.len() + record.content.len() + record.memory_id.0.to_string().len();
+            if rendered_chars + next_chars > self.context_policy.working_memory_char_budget {
+                continue;
+            }
+            rendered_chars += next_chars;
+            selected.push(record);
+            if selected.len() >= limit {
+                break;
+            }
+        }
+
+        let state = if selected.is_empty() {
+            MemoryRuntimeState::Skipped
+        } else {
+            MemoryRuntimeState::Ok
+        };
+        WorkingMemorySourceData {
+            selected_count: Some(selected.len() as u32),
+            rendered_chars: Some(rendered_chars as u32),
+            note: Some(if selected.is_empty() {
+                "no_working_memory_matches".to_owned()
+            } else {
+                "used".to_owned()
+            }),
+            state: state.as_note_str().to_owned(),
+            memories: selected,
+        }
+    }
 }
 
 fn build_memory_recall_source_data(

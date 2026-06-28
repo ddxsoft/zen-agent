@@ -738,6 +738,8 @@ Use this fixture only for runtime setup-needed smoke tests.
     }
 
     pub async fn build_memory_recall_failing(self) -> Result<MemoryAwareZenAgentApp> {
+        let context_budget_policy = self.context_budget_policy.clone();
+        let context_reduction_policy = self.context_reduction_policy.clone();
         let (database_url, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
@@ -747,6 +749,8 @@ Use this fixture only for runtime setup-needed smoke tests.
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),
             mcp_operator_store: Some(Arc::new(store.clone())),
+            context_budget_policy: context_budget_policy.unwrap_or_default(),
+            context_reduction_policy: context_reduction_policy.unwrap_or_default(),
             ..RuntimeOptions::default()
         };
         let architecture = build_runtime_architecture(

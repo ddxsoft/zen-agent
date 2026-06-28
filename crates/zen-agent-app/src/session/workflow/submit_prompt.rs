@@ -42,6 +42,10 @@ pub struct PromptAssemblyTrace {
     pub provider_window_clamped: bool,
     pub unsafe_provider_window_override: bool,
     pub memory_count: usize,
+    pub working_memory_state: String,
+    pub working_memory_selected_count: Option<u32>,
+    pub working_memory_rendered_chars: Option<u32>,
+    pub working_memory_note: Option<String>,
     pub profile_fact_count: usize,
     pub skill_block_count: usize,
     pub replay_event_count: usize,
@@ -161,6 +165,7 @@ pub fn assemble_turn_messages_with_trace(
     let (messages, trace, _) = assemble_turn_messages_with_trace_and_sections(
         workspace_id,
         &[],
+        &[],
         memories,
         memory_evidence_chunks,
         profile_facts,
@@ -186,6 +191,7 @@ pub fn assemble_turn_messages_with_trace(
 pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     workspace_id: &str,
     tool_rule_memories: &[MemoryRecord],
+    working_memories: &[MemoryRecord],
     memories: &[MemoryRecord],
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
@@ -211,6 +217,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     let (mut messages, mut trace, sections) = assemble_replay_messages_with_trace_and_sections(
         workspace_id,
         tool_rule_memories,
+        working_memories,
         memories,
         memory_evidence_chunks,
         profile_facts,
@@ -357,6 +364,10 @@ pub fn build_prompt_pressure_trace_for_messages(
         provider_window_clamped: false,
         unsafe_provider_window_override: false,
         memory_count: 0,
+        working_memory_state: String::new(),
+        working_memory_selected_count: None,
+        working_memory_rendered_chars: None,
+        working_memory_note: None,
         profile_fact_count: 0,
         skill_block_count: 0,
         replay_event_count: 0,
@@ -493,6 +504,7 @@ pub fn assemble_replay_messages_with_trace(
     let (messages, trace, _) = assemble_replay_messages_with_trace_and_sections(
         workspace_id,
         &[],
+        &[],
         memories,
         memory_evidence_chunks,
         profile_facts,
@@ -542,6 +554,7 @@ pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
     let (messages, trace, _) = assemble_replay_messages_with_trace_and_sections(
         workspace_id,
         &[],
+        &[],
         memories,
         memory_evidence_chunks,
         profile_facts,
@@ -569,6 +582,7 @@ pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
 fn assemble_replay_messages_with_trace_and_sections(
     workspace_id: &str,
     tool_rule_memories: &[MemoryRecord],
+    working_memories: &[MemoryRecord],
     memories: &[MemoryRecord],
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
@@ -596,6 +610,7 @@ fn assemble_replay_messages_with_trace_and_sections(
     let mut sections = build_prompt_source_sections(PromptSourceSectionBuildInput {
         workspace_id,
         tool_rule_memories,
+        working_memories,
         memories,
         memory_evidence_chunks,
         profile_facts,
@@ -824,6 +839,10 @@ fn prompt_trace_from_assembly_plan(
         provider_window_clamped: assembly_plan.provider_window_clamped,
         unsafe_provider_window_override: assembly_plan.unsafe_provider_window_override,
         memory_count,
+        working_memory_state: String::new(),
+        working_memory_selected_count: None,
+        working_memory_rendered_chars: None,
+        working_memory_note: None,
         profile_fact_count,
         skill_block_count,
         replay_event_count,
