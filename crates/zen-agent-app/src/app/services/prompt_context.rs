@@ -394,9 +394,11 @@ impl PromptContextService {
             .filter(|record| record.title.starts_with(prefix))
             .collect::<Vec<_>>();
         candidates.sort_by(|left, right| {
-            left.created_at
-                .cmp(&right.created_at)
-                .then_with(|| left.updated_at.cmp(&right.updated_at))
+            right
+                .updated_at
+                .cmp(&left.updated_at)
+                .then_with(|| right.created_at.cmp(&left.created_at))
+                .then_with(|| right.memory_id.0.cmp(&left.memory_id.0))
         });
 
         let limit = self.context_policy.working_memory_limit.min(3);

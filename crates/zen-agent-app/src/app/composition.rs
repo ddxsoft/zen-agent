@@ -68,7 +68,8 @@ use crate::{
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
         workflow::{
             llm_compaction_integration::{
-                apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
+                apply_llm_compaction_summary, ApplyLlmCompactionInput,
+                ChatModelLlmCompactionSummarizer,
             },
             prompt_execution::PromptExecutionWorkflow,
             replay::SessionPromptContext,
@@ -104,19 +105,19 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
     AssistantTurnCompletedPayload, CompressionLayer, ContextBudgetPolicy,
-    ContextBudgetPolicyOverride, ContextReductionPolicy, ExecutableSourceLifecycleEvidence,
-    ExecutableSourceLifecycleSnapshot, ExperienceRecord, ExternalSourceId, ExternalSourceKind,
-    FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
-    LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy, McpAuthorizationState,
-    McpCatalogSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
-    PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
-    SkillContextAttachedPayload, SkillContextBlock, SkillVersionId, StewardshipGoal,
-    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
-    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord, WatchTrigger,
+    ContextBudgetPolicyOverride, ContextGuardState, ContextReductionPolicy,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, ExperienceRecord,
+    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind,
+    HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionMode,
+    LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot, McpServerCheckEvidence,
+    McpServerOperatorSnapshot, MemoryDepositionPolicy, MemoryEvidenceRetrievalScope,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall, PersonalBudgetLimit,
+    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SessionId, SkillContextAttachedPayload, SkillContextBlock,
+    SkillVersionId, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId,
+    TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, WatchTrigger,
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
@@ -3521,6 +3522,14 @@ impl RuntimeArchitecture {
             .await
         {
             Ok(compacted) => {
+                let compacted = self
+                    .apply_optional_llm_tool_summary_for_projection(
+                        session,
+                        tool_call,
+                        original_output_json,
+                        compacted,
+                    )
+                    .await?;
                 let projection = ToolOutputContextProjectionRecord::new(
                     session.session_id.clone(),
                     task_id.0.to_string(),
@@ -3609,6 +3618,89 @@ impl RuntimeArchitecture {
                 Ok(compacted_output_json)
             }
         }
+    }
+
+    async fn apply_optional_llm_tool_summary_for_projection(
+        &self,
+        session: &SessionRecord,
+        tool_call: &ToolCallRecord,
+        original_output_json: &str,
+        mut compacted: zen_agent_ports::ToolOutputCompactionResult,
+    ) -> anyhow::Result<zen_agent_ports::ToolOutputCompactionResult> {
+        let reduction_policy = &self.options.context_reduction_policy;
+        if !reduction_policy.new_reduction_stages_enabled
+            || !reduction_policy.tool_llm_summarizer_enabled
+            || reduction_policy.tool_summarizer_threshold_tokens == 0
+            || reduction_policy.tool_summarizer_max_payload_tokens <= 1
+            || original_output_json.len() < reduction_policy.tool_summarizer_threshold_tokens
+        {
+            return Ok(compacted);
+        }
+        if let Some(guard) = self
+            .handles
+            .context_guard
+            .get_context_guard_state(&session.session_id)
+            .await?
+        {
+            if guard.compaction_disabled {
+                return Ok(compacted);
+            }
+        }
+
+        let max_input_units = reduction_policy.tool_summarizer_max_payload_tokens as u32;
+        let request = crate::session::workflow::compression::CompactionSummarizerRequest {
+            layer: CompressionLayer::ToolOutputCompaction,
+            source_sequence_start: 1,
+            source_sequence_end: 1,
+            source_summaries: vec![format!(
+                "tool_name={}; output_bytes={}; deterministic_projection_bytes={}",
+                tool_call.tool_name,
+                original_output_json.len(),
+                compacted.compacted_output_json.len()
+            )],
+            retention_policy: "retain_tool_outcome_truth_and_projection_evidence".to_owned(),
+            dropped_policy: "drop_raw_tool_output_from_optional_llm_prompt".to_owned(),
+            max_input_units,
+            max_output_units: (max_input_units / 2).max(1),
+            provider_label: Some(self.handles.chat_model.provider_label()),
+            model_label: reduction_policy.tool_summarizer_model.clone(),
+        };
+        let summarizer = ChatModelLlmCompactionSummarizer::new(self.handles.chat_model.as_ref());
+        let now = time::OffsetDateTime::now_utc();
+        let output = apply_llm_compaction_summary(
+            &*self.handles.context_projections,
+            &summarizer,
+            ApplyLlmCompactionInput {
+                session_id: session.session_id.clone(),
+                decision_layer: CompressionLayer::ToolOutputCompaction,
+                checkpoint_id: None,
+                deterministic_summary_text: compacted.compacted_output_json.clone(),
+                summarizer_request: request,
+                policy: &LlmCompactionPolicy {
+                    enabled: true,
+                    mode: LlmCompactionMode::LlmAssisted,
+                    max_input_units,
+                    max_output_units: (max_input_units / 2).max(1),
+                    ..LlmCompactionPolicy::default()
+                },
+                breaker_policy: &self.options.llm_compaction_breaker_policy,
+                provider_label: Some(self.handles.chat_model.provider_label()),
+                model_label: reduction_policy.tool_summarizer_model.clone(),
+                now,
+            },
+        )
+        .await?;
+        self.sync_context_guard_after_llm_compaction(
+            &session.session_id,
+            &output,
+            reduction_policy,
+            now,
+        )
+        .await?;
+        if output.mode == LlmCompactionMode::LlmAssisted {
+            compacted.compacted_output_json = output.summary_text;
+        }
+        Ok(compacted)
     }
 
     pub(crate) async fn compact_executed_tool_outcome_for_replay(
@@ -3719,6 +3811,7 @@ impl RuntimeArchitecture {
         let reduction_policy = &self.options.context_reduction_policy;
         let m4_transcript_enabled = reduction_policy.new_reduction_stages_enabled
             && reduction_policy.transcript_llm_autocompact_enabled
+            && reduction_policy.transcript_summarizer_threshold_tokens > 0
             && reduction_policy.transcript_summarizer_max_payload_tokens > 1;
         let legacy_enabled = self.options.llm_compaction_policy.enabled
             && self.options.llm_compaction_policy.mode == LlmCompactionMode::LlmAssisted;
@@ -3802,12 +3895,8 @@ impl RuntimeArchitecture {
             provider_label: Some(self.handles.chat_model.provider_label()),
             model_label: effective_model_label.clone(),
         };
-        let summarizer = StubLlmCompactionSummarizer::new(format!(
-            "LLM COMPACTION CHECKPOINT\n- layer={}\n- source_range={}..{}\n- source=stub",
-            layer.as_str(),
-            source_sequence_start,
-            source_sequence_end
-        ));
+        let summarizer = ChatModelLlmCompactionSummarizer::new(self.handles.chat_model.as_ref());
+        let now = time::OffsetDateTime::now_utc();
         let output = apply_llm_compaction_summary(
             &*self.handles.context_projections,
             &summarizer,
@@ -3823,11 +3912,50 @@ impl RuntimeArchitecture {
                 breaker_policy: &self.options.llm_compaction_breaker_policy,
                 provider_label: Some(self.handles.chat_model.provider_label()),
                 model_label: effective_model_label,
-                now: time::OffsetDateTime::now_utc(),
+                now,
             },
         )
         .await?;
+        self.sync_context_guard_after_llm_compaction(
+            &session.session_id,
+            &output,
+            reduction_policy,
+            now,
+        )
+        .await?;
         prompt_context.checkpoint_block = Some(output.summary_text);
+        Ok(())
+    }
+
+    async fn sync_context_guard_after_llm_compaction(
+        &self,
+        session_id: &SessionId,
+        output: &crate::session::workflow::llm_compaction_integration::ApplyLlmCompactionOutput,
+        reduction_policy: &ContextReductionPolicy,
+        now: time::OffsetDateTime,
+    ) -> anyhow::Result<()> {
+        let existing = self
+            .handles
+            .context_guard
+            .get_context_guard_state(session_id)
+            .await?;
+        let state = existing.unwrap_or_else(|| ContextGuardState::new(session_id.clone(), now));
+        let utilization = reduction_policy.compaction_trigger_percent;
+        let next = if output.mode == LlmCompactionMode::LlmAssisted {
+            state.record_compaction_success(utilization, now)
+        } else if let Some(reason) = output
+            .validation_failure
+            .map(|failure| failure.as_str().to_owned())
+            .or_else(|| output.fallback_reason.clone())
+        {
+            state.record_compaction_failure(reduction_policy, utilization, reason, now)
+        } else {
+            state.record_observation(utilization, now)
+        };
+        self.handles
+            .context_guard
+            .upsert_context_guard_state(next)
+            .await?;
         Ok(())
     }
 

@@ -1474,14 +1474,14 @@ async fn working_memory_partition_dedupes_and_survives_primary_recall_failure() 
         .await?;
     let started = service.session().start_session().await?;
 
-    let duplicate = service
+    service
         .memory()
         .remember_user_memory(
             "working.user.current_project".to_owned(),
             "Zen Agent M4".to_owned(),
         )
         .await?;
-    service
+    let duplicate = service
         .memory()
         .remember_user_memory(
             "working.user.current_project".to_owned(),
@@ -1513,7 +1513,8 @@ async fn working_memory_partition_dedupes_and_survives_primary_recall_failure() 
     let system = captured.first().expect("system message").content.as_str();
 
     assert!(system.contains("WORKING MEMORY"));
-    assert!(system.contains("Zen Agent M4"));
+    assert!(system.contains("Zen Agent M4 duplicate"));
+    assert!(!system.contains("Zen Agent M4:"));
     assert!(system.contains("finish guarded summarizer"));
     assert!(!system.contains("wrong scope"));
     assert_eq!(system.matches(&duplicate.memory_id).count(), 1);
@@ -1525,6 +1526,50 @@ async fn working_memory_partition_dedupes_and_survives_primary_recall_failure() 
     assert_eq!(diagnostics.memory_recall_state.as_deref(), Some("DEGRADED"));
     assert_eq!(diagnostics.working_memory_selected_count, Some(2));
     assert_eq!(diagnostics.working_memory_state.as_deref(), Some("ok"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn working_memory_partition_keeps_latest_record_for_duplicate_key() -> Result<()> {
+    let mut policy = zen_agent_domain::ContextBudgetPolicy::default();
+    policy.working_memory_enabled = true;
+    policy.working_memory_limit = 3;
+    policy.working_memory_char_budget = 256;
+    policy.working_memory_key_prefix = "working.user.".to_owned();
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(policy)
+        .build_memory_recall_failing()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .memory()
+        .remember_user_memory(
+            "working.user.current_project".to_owned(),
+            "old project value".to_owned(),
+        )
+        .await?;
+    let latest = service
+        .memory()
+        .remember_user_memory(
+            "working.user.current_project".to_owned(),
+            "latest project value".to_owned(),
+        )
+        .await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(
+            started.session_id,
+            "use latest working memory".to_owned(),
+        )
+        .await?;
+    let system = captured.first().expect("system message").content.as_str();
+
+    assert!(system.contains("WORKING MEMORY"));
+    assert!(system.contains("latest project value"));
+    assert!(system.contains(&latest.memory_id));
+    assert!(!system.contains("old project value"));
     Ok(())
 }
 

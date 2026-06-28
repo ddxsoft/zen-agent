@@ -215,6 +215,16 @@ impl ChatModelPort for RecordingChatModel {
             .map(|item| item.content.clone())
             .unwrap_or_default();
 
+        if prompt.contains("COMPACTION SUMMARIZER REQUEST") {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant(
+                        "LLM COMPACTION CHECKPOINT\n- provider=recording-chat-model",
+                    ),
+                },
+            });
+        }
+
         if prompt.contains("use a tool to echo hello") {
             if let Some(tool_message) = last_tool_result {
                 let payload: serde_json::Value = serde_json::from_str(&tool_message.content)?;

@@ -428,6 +428,87 @@ async fn optional_llm_transcript_autocompact_uses_guarded_attempt_records() -> R
 }
 
 #[tokio::test]
+async fn optional_llm_transcript_autocompact_respects_threshold_tokens() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.transcript_llm_autocompact_enabled = true;
+    reduction.transcript_summarizer_threshold_tokens = 0;
+    reduction.transcript_summarizer_max_payload_tokens = 128;
+    reduction.transcript_summarizer_model = Some("cheap-test-model".to_owned());
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .session()
+            .submit_prompt(
+                started.session_id.clone(),
+                format!("threshold-disabled turn {turn}"),
+            )
+            .await?;
+    }
+
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
+        .await?;
+    let system = captured.first().expect("system").content.as_str();
+    assert!(!system.contains("LLM COMPACTION CHECKPOINT"));
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 20)
+        .await?;
+    assert_eq!(diagnostics.latest_llm_compaction_attempt_state, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn optional_llm_transcript_failure_updates_context_guard_state() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.transcript_llm_autocompact_enabled = true;
+    reduction.transcript_summarizer_threshold_tokens = 1;
+    reduction.transcript_summarizer_max_payload_tokens = 128;
+    reduction.transcript_summarizer_model = Some("bad-tool-model".to_owned());
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .session()
+            .submit_prompt(
+                started.session_id.clone(),
+                format!("blocked transcript turn {turn}"),
+            )
+            .await?;
+    }
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "follow-up".to_owned())
+        .await?;
+
+    let guard = service
+        .get_context_guard_state_for_test(SessionId(Uuid::parse_str(&started.session_id)?))
+        .await?
+        .expect("guard state updated");
+    assert!(guard.consecutive_compaction_failures >= 1);
+    assert!(guard.compaction_disabled);
+    assert!(matches!(
+        guard.last_failure_reason.as_deref(),
+        Some("tool_call_requested" | "breaker_open")
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn deterministic_tool_projection_preserves_raw_tool_truth() -> Result<()> {
     let mut policy = zen_agent_domain::ContextReductionPolicy::default();
     policy.new_reduction_stages_enabled = true;

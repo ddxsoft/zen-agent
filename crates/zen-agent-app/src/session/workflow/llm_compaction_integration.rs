@@ -6,6 +6,7 @@ use zen_agent_domain::{
     LlmCompactionAttemptState, LlmCompactionBreakerPolicy, LlmCompactionBreakerReason,
     LlmCompactionMode, LlmCompactionPolicy, LlmCompactionValidationFailure, SessionId,
 };
+use zen_agent_ports::ChatModelPort;
 use zen_agent_ports::ContextProjectionStorePort;
 
 use crate::session::workflow::compression::{
@@ -57,6 +58,72 @@ impl LlmCompactionSummarizer for StubLlmCompactionSummarizer {
         request: CompactionSummarizerRequest,
     ) -> Result<CompactionSummarizerResult> {
         stub_llm_compaction_summary(&request, &self.output)
+    }
+}
+
+pub struct ChatModelLlmCompactionSummarizer<'a> {
+    chat_model: &'a dyn ChatModelPort,
+}
+
+impl<'a> ChatModelLlmCompactionSummarizer<'a> {
+    pub fn new(chat_model: &'a dyn ChatModelPort) -> Self {
+        Self { chat_model }
+    }
+}
+
+#[async_trait]
+impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
+    async fn summarize(
+        &self,
+        request: CompactionSummarizerRequest,
+    ) -> Result<CompactionSummarizerResult> {
+        let prompt = format!(
+            "COMPACTION SUMMARIZER REQUEST\nlayer={}\nsource_range={}..{}\nretention_policy={}\ndropped_policy={}\nmax_output_units={}\nmodel_label={}\nsource_summaries:\n{}",
+            request.layer.as_str(),
+            request.source_sequence_start,
+            request.source_sequence_end,
+            request.retention_policy,
+            request.dropped_policy,
+            request.max_output_units,
+            request.model_label.as_deref().unwrap_or("unspecified"),
+            request.source_summaries.join("\n")
+        );
+        let result = self
+            .chat_model
+            .complete(zen_agent_domain::ChatCompletionRequest {
+                messages: vec![
+                    zen_agent_domain::ModelMessage::system(
+                        "Summarize only the provided bounded context. Do not request tools.",
+                    ),
+                    zen_agent_domain::ModelMessage::user(prompt),
+                ],
+                tools: Vec::new(),
+            })
+            .await?;
+
+        match result.outcome {
+            zen_agent_domain::ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message,
+            } => stub_llm_compaction_summary(&request, &assistant_message.content),
+            zen_agent_domain::ChatCompletionOutcome::ToolCalls { .. } => {
+                Ok(CompactionSummarizerResult {
+                    mode: LlmCompactionMode::Fallback,
+                    attempt_state: LlmCompactionAttemptState::FellBack,
+                    summary_text:
+                        "DETERMINISTIC COMPACTION CHECKPOINT\n- fallback=tool_call_requested"
+                            .to_owned(),
+                    retained_fact_count: request.source_summaries.len().max(1),
+                    dropped_noise_count: 1,
+                    input_units: request.max_input_units,
+                    output_units: 1,
+                    provider_label: request.provider_label.clone(),
+                    model_label: request.model_label.clone(),
+                    fallback_reason: Some("tool_call_requested".to_owned()),
+                    validation_failure: Some(LlmCompactionValidationFailure::ToolCallRequested),
+                    requested_tool_call: false,
+                })
+            }
+        }
     }
 }
 

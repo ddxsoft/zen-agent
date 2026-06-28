@@ -26,6 +26,26 @@ impl ChatModelPort for StubChatModel {
             .map(|item| item.content.clone())
             .unwrap_or_default();
 
+        if prompt.contains("COMPACTION SUMMARIZER REQUEST") {
+            if prompt.contains("bad-tool-model") {
+                return Ok(ChatCompletionResult {
+                    outcome: ChatCompletionOutcome::ToolCalls {
+                        tool_calls: vec![ModelToolCall {
+                            tool_call_id: "stub-compaction-tool-call".to_owned(),
+                            tool_name: "native.echo".to_owned(),
+                            arguments_json: "{\"text\":\"not allowed\"}".to_owned(),
+                        }],
+                    },
+                });
+            }
+            let summary = "LLM COMPACTION CHECKPOINT\n- provider=stub-chat-model".to_owned();
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant(summary),
+                },
+            });
+        }
+
         if prompt.contains("loop on tools forever") {
             return Ok(ChatCompletionResult {
                 outcome: ChatCompletionOutcome::ToolCalls {

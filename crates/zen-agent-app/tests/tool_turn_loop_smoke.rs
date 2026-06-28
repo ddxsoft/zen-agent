@@ -887,6 +887,69 @@ async fn tool_output_compaction_stores_original_and_compacted_projection_separat
 }
 
 #[tokio::test]
+async fn optional_llm_tool_summarizer_runs_in_tool_loop_projection() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.tool_llm_summarizer_enabled = true;
+    reduction.tool_summarizer_threshold_tokens = 1;
+    reduction.tool_summarizer_max_payload_tokens = 256;
+    reduction.tool_summarizer_model = Some("cheap-test-model".to_owned());
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let waiting = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "please request approval to run verbose shell output".to_owned(),
+        )
+        .await?;
+    let approved = service
+        .task()
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(approved.task_id.clone())
+        .await?;
+    assert_eq!(tool_calls.len(), 1);
+
+    let projection = service
+        .task()
+        .get_tool_output_projection(tool_calls[0].tool_call_id.clone())
+        .await?
+        .expect("tool projection");
+    assert!(projection
+        .compacted_output_json
+        .contains("LLM COMPACTION CHECKPOINT"));
+    assert!(!projection
+        .compacted_output_json
+        .contains("full output marker"));
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 20)
+        .await?;
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_layer.as_deref(),
+        Some("tool_output_compaction")
+    );
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_state.as_deref(),
+        Some("succeeded")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn local_skill_executable_tool_runs_after_policy_approval() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_enabled_skill_catalog()
