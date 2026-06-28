@@ -230,6 +230,7 @@ pub use session::workflow::llm_compaction_integration::{
     StubLlmCompactionSummarizer,
 };
 pub use session::workflow::prompt_sanitization::sanitize_context_diagnostic_note_for_test;
+pub use session::reduction::reduce_messages_noop_for_test;
 pub use session::workflow::prompt_sections::{
     compose_projection_sections_for_test, compose_prompt_section_metadata_for_test,
     compose_prompt_sections_for_test, compose_prompt_source_sections_for_test,
@@ -239,6 +240,8 @@ pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, Sess
 pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test,
     build_prompt_pressure_trace_for_messages as build_prompt_pressure_trace_for_messages_for_test,
+    llm_compaction_pressure_gate_allows as llm_compaction_pressure_gate_allows_for_test,
+    resolve_llm_compaction_pressure_state as resolve_llm_compaction_pressure_state_for_test,
     CompressionPromptContext, PromptPressureInput as PromptPressureInputForTest,
 };
 pub use zen_agent_domain::McpOperatorOAuthRegistrationSummary;

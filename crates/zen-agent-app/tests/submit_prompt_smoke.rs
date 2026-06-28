@@ -42,7 +42,31 @@ fn provider_usage_calibration_changes_next_pressure_source_when_fresh() {
     assert_eq!(trace.pressure_source_legacy_alias.as_deref(), None);
     assert_eq!(trace.calibration_source, "provider_usage_calibrated");
     assert_eq!(trace.used_context_units, 1_800);
+    assert_eq!(
+        trace.calibration_note.as_deref(),
+        Some("used_context_units_source=provider_tokens")
+    );
     assert!(!format!("{trace:?}").contains("prompt_tokens=1800"));
+}
+
+#[test]
+fn llm_compaction_pressure_gate_uses_actual_pressure_state() {
+    assert!(!zen_agent_app::llm_compaction_pressure_gate_allows_for_test(
+        "OK",
+        "WARN"
+    ));
+    assert!(zen_agent_app::llm_compaction_pressure_gate_allows_for_test(
+        "WARN",
+        "WARN"
+    ));
+    assert!(!zen_agent_app::llm_compaction_pressure_gate_allows_for_test(
+        "WARN",
+        "CRITICAL"
+    ));
+    assert!(zen_agent_app::llm_compaction_pressure_gate_allows_for_test(
+        "CRITICAL",
+        "CRITICAL"
+    ));
 }
 
 #[test]
@@ -328,7 +352,7 @@ async fn critical_pressure_trace_reports_controller_decision_and_dropped_section
         "critical"
     );
     assert!(!snapshot.prompt_trace.dropped_sections.is_empty());
-    assert!(!snapshot.prompt_trace.deterministic_compaction_attempted);
+    assert!(snapshot.prompt_trace.deterministic_compaction_attempted);
     Ok(())
 }
 
@@ -366,6 +390,22 @@ fn m2_does_not_enable_llm_compaction_or_vector_recall() {
     assert!(trace.memory_recall_vector_candidate_count.is_none());
     assert!(trace.memory_recall_hybrid_selected_count.is_none());
     assert!(trace.memory_recall_index_state.is_none());
+}
+
+#[test]
+fn reduction_orchestrator_noop_records_shadow_stats() {
+    let policy = zen_agent_domain::ContextReductionPolicy::default();
+    let outcome = zen_agent_app::reduce_messages_noop_for_test(
+        vec![ModelMessage::system("unchanged"), ModelMessage::user("hello")],
+        policy,
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+    );
+
+    assert_eq!(outcome.outcome, zen_agent_domain::ReductionOutcome::NoOp);
+    assert_eq!(outcome.messages_len, 2);
+    assert_eq!(outcome.stats.invocation_count, 1);
+    assert_eq!(outcome.stats.noop_count, 1);
+    assert_eq!(outcome.stats.bytes_freed, 0);
 }
 
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
