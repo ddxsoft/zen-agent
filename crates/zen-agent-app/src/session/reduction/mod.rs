@@ -9,7 +9,8 @@ use time::OffsetDateTime;
 use zen_agent_domain::{
     CompressionLayer, ContextGuardState, ContextPressureSource, ContextReductionPolicy,
     ContextReductionStats, LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy,
-    ModelMessage, ReductionInvocation, ReductionOutcome, SessionId,
+    ModelMessage, ReductionInvocation, ReductionOutcome, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SessionId,
 };
 
 use crate::session::workflow::{
@@ -69,6 +70,14 @@ pub struct ReplaySequenceGuardTestOutcome {
     pub allowed: bool,
     pub stage: String,
     pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuardLinkedPipelineFixtureOutcome {
+    pub outcome: ReductionOutcome,
+    pub stage: String,
+    pub bytes_freed: u64,
+    pub guard_last_utilization_pct: Option<u8>,
 }
 
 pub async fn summarize_tool_output_with_optional_llm_for_test(
@@ -561,6 +570,57 @@ pub fn replay_sequence_guard_for_test(
         stage: decision.stage,
         reason: decision.reason,
     }
+}
+
+pub fn run_guard_linked_pipeline_fixture_for_test(
+    policy: ContextReductionPolicy,
+    utilization_pct: u8,
+    replay_baseline_ranges: Vec<(i64, i64)>,
+    events: Vec<(&str, String)>,
+) -> Result<GuardLinkedPipelineFixtureOutcome> {
+    let session_id = SessionId(uuid::Uuid::from_u128(0x106));
+    let replay_baseline_ranges = replay_baseline_ranges
+        .into_iter()
+        .map(
+            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+                source_first_sequence_no,
+                source_last_sequence_no,
+            },
+        )
+        .collect::<Vec<_>>();
+    let events = events
+        .into_iter()
+        .enumerate()
+        .map(|(index, (event_kind, payload_json))| {
+            let event_kind = match event_kind {
+                "ToolCallCompleted" => RuntimeEventKind::ToolCallCompleted,
+                "UserPromptSubmitted" => RuntimeEventKind::UserPromptSubmitted,
+                "AssistantTurnCompleted" => RuntimeEventKind::AssistantTurnCompleted,
+                other => anyhow::bail!("unsupported fixture event kind: {other}"),
+            };
+            Ok(RuntimeEventRecord {
+                event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: (index + 1) as i64,
+                event_kind,
+                payload_json,
+                recorded_at: OffsetDateTime::from_unix_timestamp(1_700_000_000)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let result = pipeline::reduce_fixture_for_test(
+        policy,
+        utilization_pct,
+        replay_baseline_ranges,
+        events,
+    )?;
+
+    Ok(GuardLinkedPipelineFixtureOutcome {
+        outcome: result.outcome,
+        stage: result.stage,
+        bytes_freed: result.bytes_freed,
+        guard_last_utilization_pct: result.guard_last_utilization_pct,
+    })
 }
 
 async fn reduce_messages_for_invocation(

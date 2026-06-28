@@ -3,9 +3,12 @@
 //! M1 intentionally does not execute microcompact or autocompact stages.
 
 use anyhow::Result;
-use zen_agent_domain::{ContextReductionStats, ReductionOutcome};
+use zen_agent_domain::{
+    ContextReductionPolicy, ContextReductionStats, ReductionOutcome, RuntimeEventRecord,
+};
 
 use super::orchestrator::{ReductionInput, ReductionResult};
+use super::stages::microcompact;
 use super::{guard, legacy};
 use super::SourceSequenceRange;
 
@@ -67,4 +70,39 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
     }
 
     Ok(legacy::reduce_legacy_preserved(input))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GuardLinkedPipelineFixtureResult {
+    pub outcome: ReductionOutcome,
+    pub stage: String,
+    pub bytes_freed: u64,
+    pub guard_last_utilization_pct: Option<u8>,
+}
+
+pub(crate) fn reduce_fixture_for_test(
+    policy: ContextReductionPolicy,
+    utilization_pct: u8,
+    replay_baseline_ranges: Vec<SourceSequenceRange>,
+    events: Vec<RuntimeEventRecord>,
+) -> Result<GuardLinkedPipelineFixtureResult> {
+    if policy.microcompact_enabled && utilization_pct >= policy.compaction_trigger_percent {
+        if let Some(result) =
+            microcompact::run_microcompact_stage(&events, &replay_baseline_ranges)?
+        {
+            return Ok(GuardLinkedPipelineFixtureResult {
+                outcome: result.outcome,
+                stage: "microcompact".to_owned(),
+                bytes_freed: result.bytes_freed,
+                guard_last_utilization_pct: Some(utilization_pct),
+            });
+        }
+    }
+
+    Ok(GuardLinkedPipelineFixtureResult {
+        outcome: ReductionOutcome::NoOp,
+        stage: "guard".to_owned(),
+        bytes_freed: 0,
+        guard_last_utilization_pct: Some(utilization_pct),
+    })
 }

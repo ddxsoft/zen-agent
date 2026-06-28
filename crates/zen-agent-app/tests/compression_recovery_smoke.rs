@@ -2299,3 +2299,57 @@ fn production_context_hard_limit_with_disabled_compaction_returns_context_exhaus
     );
     assert_eq!(outcome.stats.bytes_freed, 0);
 }
+
+#[test]
+fn soft_threshold_triggers_microcompact_before_autocompact() -> Result<()> {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.deterministic_autocompact_enabled = true;
+    policy.compaction_trigger_percent = 60;
+
+    let event_payloads = vec![
+        (
+            "ToolCallCompleted",
+            serde_json::to_string(&ToolCallCompletedPayload {
+                tool_call_id: "tool-1".to_owned(),
+                task_id: "task-1".to_owned(),
+                tool_name: "shell".to_owned(),
+                outcome: "SUCCEEDED".to_owned(),
+                output_json: serde_json::json!({
+                    "stdout": "noise noise noise repeated_tool_noise"
+                })
+                .to_string(),
+            })?,
+        ),
+        (
+            "ToolCallCompleted",
+            serde_json::to_string(&ToolCallCompletedPayload {
+                tool_call_id: "tool-2".to_owned(),
+                task_id: "task-2".to_owned(),
+                tool_name: "shell".to_owned(),
+                outcome: "SUCCEEDED".to_owned(),
+                output_json: serde_json::json!({
+                    "stdout": "diagnostic diagnostic diagnostic repeated_tool_noise"
+                })
+                .to_string(),
+            })?,
+        ),
+    ];
+
+    let outcome =
+        zen_agent_app::run_guard_linked_pipeline_fixture_for_test(policy, 75, vec![], event_payloads)
+            .expect("microcompact fixture should reduce");
+
+    assert_eq!(
+        outcome.outcome,
+        zen_agent_domain::ReductionOutcome::MicrocompactProjectionUpdated {
+            envelopes_cleared: 2,
+            checkpoint_id: None,
+        }
+    );
+    assert_eq!(outcome.stage, "microcompact");
+    assert!(outcome.bytes_freed > 0);
+    assert_eq!(outcome.guard_last_utilization_pct, Some(75));
+    Ok(())
+}
