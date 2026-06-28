@@ -99,6 +99,16 @@ pub fn reduce_messages_noop_for_test(
     }
 }
 
+pub(crate) fn apply_reduction_trace_shadow(
+    trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
+    invocation: ReductionInvocation,
+) {
+    trace.reduction_outcome = ReductionOutcome::NoOp.canonical_name().to_owned();
+    trace.reduction_stage = "shadow".to_owned();
+    trace.reduction_bytes_freed = 0;
+    trace.reduction_invocation = invocation.canonical_name().to_owned();
+}
+
 fn reduce_messages_noop(input: ReductionInput) -> ReductionResult {
     let stats = ContextReductionStats {
         invocation_count: 1,

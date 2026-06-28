@@ -316,6 +316,14 @@ pub struct ContextSignalEmittedPayload {
     pub pressure_controller_decision: String,
     #[serde(default)]
     pub deterministic_compaction_attempted: bool,
+    #[serde(default)]
+    pub reduction_outcome: String,
+    #[serde(default)]
+    pub reduction_stage: String,
+    #[serde(default)]
+    pub reduction_bytes_freed: u64,
+    #[serde(default)]
+    pub reduction_invocation: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

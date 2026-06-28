@@ -366,6 +366,8 @@ impl PromptExecutionWorkflow {
         note.push_str(&trace.reduction_stage);
         note.push_str(" reduction_bytes_freed=");
         note.push_str(&trace.reduction_bytes_freed.to_string());
+        note.push_str(" reduction_invocation=");
+        note.push_str(&trace.reduction_invocation);
 
         ContextSignalEmittedPayload {
             task_id,
@@ -407,6 +409,10 @@ impl PromptExecutionWorkflow {
             tool_rule_projection_note: trace.tool_rule_projection_note.clone(),
             pressure_controller_decision: trace.pressure_controller_decision.clone(),
             deterministic_compaction_attempted: trace.deterministic_compaction_attempted,
+            reduction_outcome: trace.reduction_outcome.clone(),
+            reduction_stage: trace.reduction_stage.clone(),
+            reduction_bytes_freed: trace.reduction_bytes_freed,
+            reduction_invocation: trace.reduction_invocation.clone(),
         }
     }
 
@@ -500,6 +506,18 @@ impl PromptExecutionWorkflow {
             deterministic_compaction_attempted: latest_context
                 .map(|payload| payload.deterministic_compaction_attempted)
                 .unwrap_or(false),
+            reduction_outcome: latest_context
+                .map(|payload| payload.reduction_outcome.clone())
+                .unwrap_or_else(|| "noop".to_owned()),
+            reduction_stage: latest_context
+                .map(|payload| payload.reduction_stage.clone())
+                .unwrap_or_else(|| "shadow".to_owned()),
+            reduction_bytes_freed: latest_context
+                .map(|payload| payload.reduction_bytes_freed)
+                .unwrap_or(0),
+            reduction_invocation: latest_context
+                .map(|payload| payload.reduction_invocation.clone())
+                .unwrap_or_else(|| "submit_prompt".to_owned()),
         }
     }
 

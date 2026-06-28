@@ -225,6 +225,55 @@ async fn tool_loop_rechecks_context_pressure_before_second_model_call() -> Resul
 }
 
 #[tokio::test]
+async fn tool_loop_reduction_runs_before_each_model_call() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "please use a tool to echo hello".to_owned(),
+        )
+        .await?;
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+    let event_types = events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect::<Vec<_>>();
+    let model_call_indices = event_types
+        .iter()
+        .enumerate()
+        .filter_map(|(index, kind)| (*kind == "ModelCallStarted").then_some(index))
+        .collect::<Vec<_>>();
+
+    assert!(model_call_indices.len() >= 2);
+    let second_model_call_index = model_call_indices[1];
+    let recheck = events
+        .iter()
+        .enumerate()
+        .find(|(index, event)| {
+            *index < second_model_call_index
+                && event.event_kind == "ContextSignalEmitted"
+                && event.payload_json.contains(r#""reduction_outcome":"noop""#)
+                && event.payload_json.contains("reduction_stage=shadow")
+                && event
+                    .payload_json
+                    .contains("reduction_invocation=tool_loop_recheck")
+        })
+        .expect("tool-loop reduction context signal");
+
+    assert!(recheck.0 < second_model_call_index);
+    Ok(())
+}
+
+#[tokio::test]
 async fn model_requested_approval_returns_waiting_approval() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()

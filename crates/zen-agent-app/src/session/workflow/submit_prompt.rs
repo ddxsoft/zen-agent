@@ -737,14 +737,10 @@ fn assemble_replay_messages_with_trace_and_sections(
 }
 
 fn apply_submit_prompt_reduction_shadow(trace: &mut PromptAssemblyTrace) {
-    trace.reduction_outcome = zen_agent_domain::ReductionOutcome::NoOp
-        .canonical_name()
-        .to_owned();
-    trace.reduction_stage = "shadow".to_owned();
-    trace.reduction_bytes_freed = 0;
-    trace.reduction_invocation = zen_agent_domain::ReductionInvocation::SubmitPrompt
-        .canonical_name()
-        .to_owned();
+    crate::session::reduction::apply_reduction_trace_shadow(
+        trace,
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+    );
 }
 
 fn context_policy_source_as_str(source: ContextPolicySource) -> &'static str {

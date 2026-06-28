@@ -57,8 +57,12 @@ impl ModelLoopContextService {
         } = input;
         let events = runtime.load_model_loop_events(&session).await?;
         let pressure_input = runtime.model_loop_pressure_input(&session, &events);
-        let trace =
+        let mut trace =
             ModelLoopContextOrchestrator::build_repeated_context_trace(&messages, pressure_input);
+        crate::session::reduction::apply_reduction_trace_shadow(
+            &mut trace,
+            zen_agent_domain::ReductionInvocation::ToolLoopRecheck,
+        );
         Self::record_model_loop_context_signal(
             runtime,
             &session,
