@@ -426,6 +426,29 @@ fn production_reduction_input_carries_session_projection_and_guard_context() {
     assert_eq!(outcome.guard_last_utilization_pct, Some(71));
 }
 
+#[test]
+fn legacy_preserved_mode_matches_v0_10_1_default_prompt() {
+    let messages = vec![
+        ModelMessage::system("system context unchanged"),
+        ModelMessage::user("hello legacy preserved"),
+    ];
+    let outcome = zen_agent_app::reduce_messages_with_production_orchestrator_for_test(
+        messages.clone(),
+        zen_agent_domain::ContextReductionPolicy::default(),
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+    )
+    .expect("production legacy-preserved reduction should succeed");
+
+    assert_eq!(
+        outcome.outcome,
+        zen_agent_domain::ReductionOutcome::LegacyDeterministicPreserved
+    );
+    assert_eq!(outcome.messages, messages);
+    assert_eq!(outcome.stats.invocation_count, 1);
+    assert_eq!(outcome.stats.noop_count, 0);
+    assert_eq!(outcome.stats.bytes_freed, 0);
+}
+
 #[tokio::test]
 async fn reduction_orchestrator_shadow_path_preserves_default_prompt() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()

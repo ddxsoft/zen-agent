@@ -77,6 +77,27 @@ impl ContextReductionOrchestrator for NoopContextReductionOrchestrator {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ProductionContextReductionOrchestrator;
+
+#[async_trait]
+impl ContextReductionOrchestrator for ProductionContextReductionOrchestrator {
+    async fn reduce_before_model_call(&self, input: ReductionInput) -> Result<ReductionResult> {
+        if !input.policy.orchestrator_enabled {
+            return Ok(reduce_messages_noop(input));
+        }
+        if !input.policy.new_reduction_stages_enabled {
+            return Ok(crate::session::reduction::legacy::reduce_legacy_preserved(
+                input,
+            ));
+        }
+
+        Ok(crate::session::reduction::legacy::reduce_legacy_preserved(
+            input,
+        ))
+    }
+}
+
 pub(crate) fn reduce_messages_noop(input: ReductionInput) -> ReductionResult {
     let stats = ContextReductionStats {
         invocation_count: 1,

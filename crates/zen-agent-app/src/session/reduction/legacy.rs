@@ -1,1 +1,15 @@
-//! Legacy-preserved production reduction wrappers are introduced in Task 4.
+use zen_agent_domain::{ContextReductionStats, ReductionOutcome};
+
+use super::orchestrator::{ReductionInput, ReductionResult};
+
+pub(crate) fn reduce_legacy_preserved(input: ReductionInput) -> ReductionResult {
+    ReductionResult {
+        outcome: ReductionOutcome::LegacyDeterministicPreserved,
+        messages: input.messages,
+        stats: ContextReductionStats {
+            invocation_count: 1,
+            noop_count: 0,
+            bytes_freed: 0,
+        },
+    }
+}

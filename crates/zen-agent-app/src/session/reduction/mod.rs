@@ -21,8 +21,9 @@ use crate::session::workflow::{
 
 pub use guard::apply_context_guard_failures_for_test;
 pub(crate) use orchestrator::{
-    ContextReductionOrchestrator, NoopContextReductionOrchestrator, ProductionReductionContext,
-    ReductionInput, SourceSequenceRange,
+    ContextReductionOrchestrator, NoopContextReductionOrchestrator,
+    ProductionContextReductionOrchestrator, ProductionReductionContext, ReductionInput,
+    SourceSequenceRange,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +55,13 @@ pub struct ProductionReductionContextTestOutcome {
     pub projection_through_sequence_no: Option<i64>,
     pub replay_baseline_ranges: Vec<(i64, i64)>,
     pub guard_last_utilization_pct: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductionReductionTestOutcome {
+    pub outcome: ReductionOutcome,
+    pub messages: Vec<ModelMessage>,
+    pub stats: ContextReductionStats,
 }
 
 pub async fn summarize_tool_output_with_optional_llm_for_test(
@@ -217,6 +225,26 @@ pub fn reduce_messages_noop_for_test(
         messages_len: result.messages.len(),
         stats: result.stats,
     }
+}
+
+pub fn reduce_messages_with_production_orchestrator_for_test(
+    messages: Vec<ModelMessage>,
+    policy: ContextReductionPolicy,
+    invocation: ReductionInvocation,
+) -> Result<ProductionReductionTestOutcome> {
+    let orchestrator = ProductionContextReductionOrchestrator;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let result = runtime.block_on(orchestrator.reduce_before_model_call(
+        ReductionInput::legacy_noop_for_test(messages, policy, invocation),
+    ))?;
+
+    Ok(ProductionReductionTestOutcome {
+        outcome: result.outcome,
+        messages: result.messages,
+        stats: result.stats,
+    })
 }
 
 pub fn inspect_production_reduction_context_for_test(
