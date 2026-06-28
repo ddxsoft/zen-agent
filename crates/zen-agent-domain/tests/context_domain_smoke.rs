@@ -4,6 +4,7 @@ use zen_agent_domain::{
     ProviderUsageCalibrationKey, ProviderUsageCalibrationRecord, ReductionInvocation,
     ReductionOutcome,
 };
+use uuid::Uuid;
 
 #[test]
 fn default_context_budget_policy_matches_legacy_m1_constants() {
@@ -150,4 +151,36 @@ fn context_reduction_policy_defaults_preserve_v0_10_0() {
         "tool_loop_recheck"
     );
     assert_eq!(ReductionOutcome::NoOp.canonical_name(), "noop");
+}
+
+#[test]
+fn context_guard_state_transitions_disable_compaction_and_exhaust() {
+    let session_id = zen_agent_domain::SessionId(Uuid::from_u128(0x101));
+    let now = time::OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    let policy = zen_agent_domain::ContextReductionPolicy {
+        compaction_trigger_percent: 70,
+        hard_limit_percent: 90,
+        max_consecutive_compaction_failures: 3,
+        ..zen_agent_domain::ContextReductionPolicy::default()
+    };
+
+    let state = zen_agent_domain::ContextGuardState::new(session_id.clone(), now)
+        .record_compaction_failure(&policy, 72, "provider_unavailable", now)
+        .record_compaction_failure(&policy, 80, "provider_timeout", now)
+        .record_compaction_failure(&policy, 91, "consecutive_failures", now);
+
+    assert_eq!(state.session_id, session_id);
+    assert!(state.compaction_disabled);
+    assert_eq!(state.consecutive_compaction_failures, 3);
+    assert_eq!(state.last_utilization_pct, Some(91));
+    assert_eq!(
+        state.last_failure_reason.as_deref(),
+        Some("consecutive_failures")
+    );
+    assert!(state.should_abort_for_context_exhausted(&policy, 91));
+
+    let recovered = state.record_compaction_success(65, now);
+    assert!(!recovered.compaction_disabled);
+    assert_eq!(recovered.consecutive_compaction_failures, 0);
+    assert!(!recovered.should_abort_for_context_exhausted(&policy, 91));
 }

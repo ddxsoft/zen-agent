@@ -169,6 +169,73 @@ pub struct ContextReductionStats {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextGuardState {
+    pub session_id: crate::SessionId,
+    pub compaction_disabled: bool,
+    pub consecutive_compaction_failures: u8,
+    pub last_utilization_pct: Option<u8>,
+    pub last_failure_reason: Option<String>,
+    pub updated_at: time::OffsetDateTime,
+}
+
+impl ContextGuardState {
+    pub fn new(session_id: crate::SessionId, now: time::OffsetDateTime) -> Self {
+        Self {
+            session_id,
+            compaction_disabled: false,
+            consecutive_compaction_failures: 0,
+            last_utilization_pct: None,
+            last_failure_reason: None,
+            updated_at: now,
+        }
+    }
+
+    pub fn record_observation(mut self, utilization_pct: u8, now: time::OffsetDateTime) -> Self {
+        self.last_utilization_pct = Some(utilization_pct);
+        self.updated_at = now;
+        self
+    }
+
+    pub fn record_compaction_success(
+        mut self,
+        utilization_pct: u8,
+        now: time::OffsetDateTime,
+    ) -> Self {
+        self.compaction_disabled = false;
+        self.consecutive_compaction_failures = 0;
+        self.last_failure_reason = None;
+        self.last_utilization_pct = Some(utilization_pct);
+        self.updated_at = now;
+        self
+    }
+
+    pub fn record_compaction_failure(
+        mut self,
+        policy: &ContextReductionPolicy,
+        utilization_pct: u8,
+        reason: impl Into<String>,
+        now: time::OffsetDateTime,
+    ) -> Self {
+        self.consecutive_compaction_failures =
+            self.consecutive_compaction_failures.saturating_add(1);
+        self.compaction_disabled =
+            self.consecutive_compaction_failures >= policy.max_consecutive_compaction_failures;
+        self.last_utilization_pct = Some(utilization_pct);
+        self.last_failure_reason = Some(reason.into());
+        self.updated_at = now;
+        self
+    }
+
+    pub fn should_abort_for_context_exhausted(
+        &self,
+        policy: &ContextReductionPolicy,
+        utilization_pct: u8,
+    ) -> bool {
+        self.compaction_disabled && utilization_pct >= policy.hard_limit_percent
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextSectionBudget {
     pub kind: String,
     pub priority: ContextSectionPriority,

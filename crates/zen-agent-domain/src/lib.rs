@@ -72,7 +72,7 @@ pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context::{
     ContextAssemblyPlan, ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextDropReason,
     ContextPolicyResolutionInput, ContextPolicySource, ContextPressureSource,
-    ContextReductionPolicy, ContextReductionStats, ContextSectionBudget,
+    ContextGuardState, ContextReductionPolicy, ContextReductionStats, ContextSectionBudget,
     ContextSectionBudgetSource, ContextSectionPlan, ContextSectionPlanState,
     ContextSectionPriority, ProviderCalibrationMode, ProviderUsageCalibrationKey,
     ProviderUsageCalibrationRecord, ReductionInvocation, ReductionOutcome,
