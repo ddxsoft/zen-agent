@@ -7,6 +7,7 @@ mod channel_store;
 mod chat_model;
 mod coder_tools;
 mod compatibility;
+mod context_guard_store;
 mod context_projection_store;
 mod credential_pool;
 mod ecosystem;
@@ -64,6 +65,7 @@ pub use coder_tools::{
     PreviewEditRequest, PreviewPatchRequest, ReadonlyGitPort, ReadonlyGitRequest,
 };
 pub use compatibility::CompatibilityCatalogPort;
+pub use context_guard_store::ContextGuardStorePort;
 pub use context_projection_store::ContextProjectionStorePort;
 pub use credential_pool::{
     CredentialLookupRequest, CredentialMetadataSnapshot, CredentialPoolPort,

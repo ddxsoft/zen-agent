@@ -3,6 +3,7 @@ mod autonomy_store;
 mod background_job_store;
 mod budget_ledger;
 mod channel_store;
+mod context_guard_store;
 mod context_projection_store;
 mod executable_lifecycle_store;
 mod external_source_trust_store;

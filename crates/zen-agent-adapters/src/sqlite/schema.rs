@@ -2135,6 +2135,22 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS context_guard_states (
+            session_id TEXT PRIMARY KEY NOT NULL,
+            compaction_disabled INTEGER NOT NULL,
+            consecutive_compaction_failures INTEGER NOT NULL,
+            last_utilization_pct INTEGER,
+            last_failure_reason TEXT,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS llm_compaction_attempts (
             attempt_id TEXT PRIMARY KEY NOT NULL,
             session_id TEXT NOT NULL,
