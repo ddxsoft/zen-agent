@@ -1,7 +1,9 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use std::path::PathBuf;
-use zen_agent_domain::{SandboxProfile, ToolBackend, ToolOutputCompactionEvidence};
+use zen_agent_domain::{
+    ContextReductionPolicy, SandboxProfile, ToolBackend, ToolOutputCompactionEvidence,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolExecutionContext {
@@ -77,6 +79,7 @@ pub struct ToolOutputCompactionRequest {
     pub tool_call_id: String,
     pub tool_name: String,
     pub original_output_json: String,
+    pub reduction_policy: ContextReductionPolicy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

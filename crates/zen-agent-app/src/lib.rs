@@ -203,6 +203,9 @@ pub use session::diagnostics::{
     build_llm_compaction_diagnostics as build_llm_compaction_diagnostics_for_test,
     LatestCompactionCheckpointDiagnosticsSnapshot, LlmCompactionDiagnosticsSnapshot,
 };
+pub use session::reduction::{
+    reduce_messages_noop_for_test, reduce_tool_output_projection_for_test,
+};
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
     SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
@@ -230,7 +233,6 @@ pub use session::workflow::llm_compaction_integration::{
     StubLlmCompactionSummarizer,
 };
 pub use session::workflow::prompt_sanitization::sanitize_context_diagnostic_note_for_test;
-pub use session::reduction::reduce_messages_noop_for_test;
 pub use session::workflow::prompt_sections::{
     compose_projection_sections_for_test, compose_prompt_section_metadata_for_test,
     compose_prompt_sections_for_test, compose_prompt_source_sections_for_test,

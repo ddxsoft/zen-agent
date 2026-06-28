@@ -99,6 +99,7 @@ pub use tools::{
     NativeGitShowInput, NativeGitStatusInput, NativeToolExecutor, ParsedNativeFsPatch,
     PathSafetyClassification, ReadonlyGitQueryRecord, ShellCommandClassification,
     StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
+    reduce_tool_output_projection,
 };
 
 impl WorkspacePort for InMemoryWorkspacePort {

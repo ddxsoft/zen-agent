@@ -3493,6 +3493,7 @@ impl RuntimeArchitecture {
             tool_call_id: tool_call.tool_call_id.0.to_string(),
             tool_name: tool_call.tool_name.clone(),
             original_output_json: original_output_json.to_owned(),
+            reduction_policy: zen_agent_domain::ContextReductionPolicy::default(),
         };
 
         match self

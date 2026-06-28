@@ -1,7 +1,10 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::json;
-use zen_agent_domain::{ToolOutputCompactionEvidence, ToolOutputCompactionRule};
+use zen_agent_domain::{
+    ContextReductionPolicy, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputReductionTier,
+};
 use zen_agent_ports::{
     ToolOutputCompactionRequest, ToolOutputCompactionResult, ToolOutputCompactorPort,
 };
@@ -16,8 +19,11 @@ impl ToolOutputCompactorPort for BuiltinToolOutputCompactor {
         request: ToolOutputCompactionRequest,
     ) -> Result<ToolOutputCompactionResult> {
         let original_byte_count = request.original_output_json.len();
-        let (rule, compacted_output_json) =
-            compact_output(&request.tool_name, &request.original_output_json)?;
+        let (tier, rule, compacted_output_json) = reduce_tool_output_projection(
+            &request.tool_name,
+            &request.original_output_json,
+            &request.reduction_policy,
+        )?;
         let compacted_byte_count = compacted_output_json.len();
         let evidence = ToolOutputCompactionEvidence::new(
             request.tool_call_id,
@@ -26,13 +32,104 @@ impl ToolOutputCompactorPort for BuiltinToolOutputCompactor {
             original_byte_count,
             compacted_byte_count,
             None,
-        )?;
+        )?
+        .with_reduction_tier(tier);
 
         Ok(ToolOutputCompactionResult {
             compacted_output_json,
             evidence,
         })
     }
+}
+
+pub fn reduce_tool_output_projection(
+    tool_name: &str,
+    original_output_json: &str,
+    policy: &ContextReductionPolicy,
+) -> Result<(ToolOutputReductionTier, ToolOutputCompactionRule, String)> {
+    if !policy.new_reduction_stages_enabled || policy.tool_result_budget_bytes == 0 {
+        let (rule, compacted) = compact_output(tool_name, original_output_json)?;
+        let tier = if matches!(rule, ToolOutputCompactionRule::None) {
+            ToolOutputReductionTier::InlineBudget
+        } else {
+            ToolOutputReductionTier::RuleCompaction
+        };
+        return Ok((tier, rule, compacted));
+    }
+
+    if original_output_json.len() <= policy.tool_result_budget_bytes {
+        return Ok((
+            ToolOutputReductionTier::InlineBudget,
+            ToolOutputCompactionRule::None,
+            original_output_json.to_owned(),
+        ));
+    }
+
+    if policy.deterministic_tool_rules_enabled {
+        let (rule, compacted) = compact_output(tool_name, original_output_json)?;
+        if !matches!(rule, ToolOutputCompactionRule::None)
+            && compacted.len() <= original_output_json.len()
+        {
+            return Ok((ToolOutputReductionTier::RuleCompaction, rule, compacted));
+        }
+    }
+
+    if policy.prefer_markdown_tool_output {
+        let markdown = markdown_projection(
+            tool_name,
+            original_output_json,
+            policy.tool_result_budget_bytes,
+        );
+        if markdown.len() <= original_output_json.len() {
+            return Ok((
+                ToolOutputReductionTier::MarkdownProjection,
+                ToolOutputCompactionRule::JsonFieldPrune,
+                markdown,
+            ));
+        }
+    }
+
+    Ok((
+        ToolOutputReductionTier::HardTruncate,
+        ToolOutputCompactionRule::ShellOutputHeadTail,
+        hard_truncate_projection(original_output_json, policy.tool_result_budget_bytes),
+    ))
+}
+
+fn markdown_projection(tool_name: &str, original_output_json: &str, budget: usize) -> String {
+    let parsed: serde_json::Value =
+        serde_json::from_str(original_output_json).unwrap_or_else(|_| serde_json::json!({}));
+    let _ = tool_name;
+    let mut lines = Vec::new();
+    if let Some(title) = parsed.get("title").and_then(|value| value.as_str()) {
+        lines.push(format!("# {title}"));
+    }
+    if lines.is_empty() {
+        if let Some(items) = parsed.get("items").and_then(|value| value.as_array()) {
+        for item in items.iter().take(5) {
+            lines.push(format!("- {}", item.as_str().unwrap_or("[item]")));
+        }
+        }
+    }
+    let markdown = lines.join("\n");
+    serde_json::json!({
+        "markdown_projection": truncate_chars(&markdown, budget.max(64)),
+    })
+    .to_string()
+}
+
+fn hard_truncate_projection(original_output_json: &str, budget: usize) -> String {
+    serde_json::json!({
+        "summary_kind": "tool_result_hard_truncated",
+        "selected_prefix": truncate_chars(original_output_json, budget.max(32)),
+        "original_bytes": original_output_json.len(),
+        "reason": "tool_result_budget_exceeded",
+    })
+    .to_string()
+}
+
+fn truncate_chars(value: &str, max_chars: usize) -> String {
+    value.chars().take(max_chars).collect()
 }
 
 fn compact_output(
@@ -183,9 +280,6 @@ fn compact_output(
                 "exit_code": exit_code,
                 "summary_kind": "cargo_test",
                 "selected_lines": select_cargo_test_lines(stdout),
-                "stderr": summarize_tail(stderr, 12),
-                "stdout_truncated": stdout_truncated,
-                "stderr_truncated": stderr_truncated,
             })
             .to_string(),
         ));

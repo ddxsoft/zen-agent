@@ -28,7 +28,7 @@ pub use native_tool_executor::{
     classify_glob_pattern, classify_shell_command, classify_workspace_path, NativeToolExecutor,
     PathSafetyClassification, ShellCommandClassification,
 };
-pub use output_compactor::BuiltinToolOutputCompactor;
+pub use output_compactor::{reduce_tool_output_projection, BuiltinToolOutputCompactor};
 pub use readonly_git::{
     query_native_git_diff, query_native_git_log, query_native_git_show, query_native_git_status,
     NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput, NativeGitStatusInput,

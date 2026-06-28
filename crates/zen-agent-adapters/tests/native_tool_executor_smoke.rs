@@ -814,6 +814,7 @@ async fn builtin_tool_output_compactor_summarizes_verbose_shell_output() -> Resu
                 "stderr_truncated": false
             })
             .to_string(),
+            reduction_policy: zen_agent_domain::ContextReductionPolicy::default(),
         })
         .await?;
 
@@ -857,6 +858,7 @@ async fn builtin_tool_output_compactor_summarizes_native_fs_edit_outcome() -> Re
                 "large_internal_trace": "x".repeat(4096)
             })
             .to_string(),
+            reduction_policy: zen_agent_domain::ContextReductionPolicy::default(),
         })
         .await?;
 
@@ -905,6 +907,7 @@ async fn builtin_tool_output_compactor_summarizes_native_fs_patch_outcome() -> R
                 "large_internal_trace": "x".repeat(4096)
             })
             .to_string(),
+            reduction_policy: zen_agent_domain::ContextReductionPolicy::default(),
         })
         .await?;
 
@@ -964,6 +967,7 @@ async fn builtin_tool_output_compactor_summarizes_filesystem_grep_output() -> Re
             tool_call_id: "tool-call-1".to_owned(),
             tool_name: "native.fs.grep".to_owned(),
             original_output_json: output.to_string(),
+            reduction_policy: zen_agent_domain::ContextReductionPolicy::default(),
         })
         .await?;
 
@@ -1011,6 +1015,7 @@ async fn builtin_tool_output_compactor_summarizes_filesystem_list_output() -> Re
             tool_call_id: "tool-call-2".to_owned(),
             tool_name: "native.fs.list".to_owned(),
             original_output_json: output.to_string(),
+            reduction_policy: zen_agent_domain::ContextReductionPolicy::default(),
         })
         .await?;
 
@@ -1058,6 +1063,7 @@ async fn builtin_tool_output_compactor_summarizes_filesystem_glob_output() -> Re
             tool_call_id: "tool-call-3".to_owned(),
             tool_name: "native.fs.glob".to_owned(),
             original_output_json: output.to_string(),
+            reduction_policy: zen_agent_domain::ContextReductionPolicy::default(),
         })
         .await?;
 

@@ -45,6 +45,34 @@ pub struct ReductionNoopTestOutcome {
     pub stats: ContextReductionStats,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolOutputReductionTestOutcome {
+    pub tier: String,
+    pub projected_output_json: String,
+    pub bytes_freed: usize,
+}
+
+pub fn reduce_tool_output_projection_for_test(
+    tool_name: &str,
+    original_output_json: &str,
+    policy: ContextReductionPolicy,
+) -> Result<ToolOutputReductionTestOutcome> {
+    let (tier, _rule, projected_output_json) = zen_agent_adapters::reduce_tool_output_projection(
+        tool_name,
+        original_output_json,
+        &policy,
+    )?;
+    let bytes_freed = original_output_json
+        .len()
+        .saturating_sub(projected_output_json.len());
+
+    Ok(ToolOutputReductionTestOutcome {
+        tier: tier.canonical_name().to_owned(),
+        projected_output_json,
+        bytes_freed,
+    })
+}
+
 pub fn reduce_messages_noop_for_test(
     messages: Vec<ModelMessage>,
     policy: ContextReductionPolicy,

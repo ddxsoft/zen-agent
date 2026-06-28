@@ -203,6 +203,75 @@ fn deterministic_compaction_summarizer_returns_bounded_fallback_result() -> Resu
 }
 
 #[test]
+fn tool_result_tiers_budget_rules_markdown_and_truncate_are_deterministic() -> Result<()> {
+    let small = zen_agent_app::reduce_tool_output_projection_for_test(
+        "native.echo",
+        r#"{"text":"short"}"#,
+        zen_agent_domain::ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 1024,
+            ..zen_agent_domain::ContextReductionPolicy::default()
+        },
+    )?;
+    assert_eq!(small.tier, "inline_budget");
+    assert_eq!(small.bytes_freed, 0);
+    assert!(small.projected_output_json.contains("short"));
+
+    let rule = zen_agent_app::reduce_tool_output_projection_for_test(
+        "native.shell.run",
+        &serde_json::json!({
+            "exit_code": 0,
+            "stdout": "cargo test\nrunning 1 test\ntest result: ok. 1 passed; 0 failed",
+            "stderr": "",
+            "stdout_truncated": false,
+            "stderr_truncated": false
+        })
+        .to_string(),
+        zen_agent_domain::ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 16,
+            deterministic_tool_rules_enabled: true,
+            ..zen_agent_domain::ContextReductionPolicy::default()
+        },
+    )?;
+    assert_eq!(rule.tier, "rule_compaction");
+    assert!(rule.bytes_freed > 0);
+    assert!(rule.projected_output_json.contains("cargo_test"));
+
+    let markdown = zen_agent_app::reduce_tool_output_projection_for_test(
+        "native.echo",
+        r#"{"title":"Done","items":["alpha","beta"]}"#,
+        zen_agent_domain::ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 16,
+            prefer_markdown_tool_output: true,
+            ..zen_agent_domain::ContextReductionPolicy::default()
+        },
+    )?;
+    assert_eq!(markdown.tier, "markdown_projection");
+    assert!(markdown
+        .projected_output_json
+        .contains("markdown_projection"));
+    assert!(markdown.projected_output_json.contains("Done"));
+
+    let truncated = zen_agent_app::reduce_tool_output_projection_for_test(
+        "native.echo",
+        &serde_json::json!({ "text": "x".repeat(512) }).to_string(),
+        zen_agent_domain::ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 32,
+            ..zen_agent_domain::ContextReductionPolicy::default()
+        },
+    )?;
+    assert_eq!(truncated.tier, "hard_truncate");
+    assert!(truncated.bytes_freed > 0);
+    assert!(truncated
+        .projected_output_json
+        .contains("tool_result_hard_truncated"));
+    Ok(())
+}
+
+#[test]
 fn stub_llm_compaction_summarizer_returns_provider_evidence_when_enabled() -> Result<()> {
     let request = summarizer_request_for_test();
     let result = zen_agent_app::stub_llm_compaction_summary_for_test(

@@ -215,6 +215,7 @@ async fn builtin_tool_output_compactor_summarizes_readonly_git_output() -> Resul
                 "reason_code": "coder.git.output.truncated"
             })
             .to_string(),
+            reduction_policy: zen_agent_domain::ContextReductionPolicy::default(),
         })
         .await?;
 

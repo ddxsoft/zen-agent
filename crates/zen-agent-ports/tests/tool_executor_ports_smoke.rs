@@ -34,6 +34,7 @@ async fn tool_output_compactor_port_returns_compacted_output_and_evidence() -> R
             tool_call_id: "tool-call-1".to_owned(),
             tool_name: "native.echo".to_owned(),
             original_output_json: "{}".to_owned(),
+            reduction_policy: zen_agent_domain::ContextReductionPolicy::default(),
         })
         .await?;
 
