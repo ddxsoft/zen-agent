@@ -45,6 +45,25 @@ pub enum ToolOutputCompactionRule {
     JsonFieldPrune,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolOutputReductionTier {
+    InlineBudget,
+    RuleCompaction,
+    MarkdownProjection,
+    HardTruncate,
+}
+
+impl ToolOutputReductionTier {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::InlineBudget => "inline_budget",
+            Self::RuleCompaction => "rule_compaction",
+            Self::MarkdownProjection => "markdown_projection",
+            Self::HardTruncate => "hard_truncate",
+        }
+    }
+}
+
 impl ToolOutputCompactionRule {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -62,6 +81,8 @@ pub struct ToolOutputCompactionEvidence {
     pub tool_call_id: String,
     pub tool_name: String,
     pub rule: ToolOutputCompactionRule,
+    #[serde(default)]
+    pub reduction_tier: Option<ToolOutputReductionTier>,
     pub original_byte_count: usize,
     pub compacted_byte_count: usize,
     pub degraded_reason: Option<String>,
@@ -102,10 +123,21 @@ impl ToolOutputCompactionEvidence {
             tool_call_id,
             tool_name,
             rule,
+            reduction_tier: None,
             original_byte_count,
             compacted_byte_count,
             degraded_reason,
         })
+    }
+
+    pub fn with_reduction_tier(mut self, tier: ToolOutputReductionTier) -> Self {
+        self.reduction_tier = Some(tier);
+        self
+    }
+
+    pub fn bytes_freed(&self) -> usize {
+        self.original_byte_count
+            .saturating_sub(self.compacted_byte_count)
     }
 }
 

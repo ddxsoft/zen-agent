@@ -253,7 +253,8 @@ pub use task_event::{
 };
 pub use tool_call::{
     ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
+    ToolOutputCompactionRule, ToolOutputReductionTier, ToolRuntimeContractKind,
+    ToolRuntimeMatrixRow, ToolRuntimeOutcome,
 };
 pub use tool_registry::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, McpToolGrant,

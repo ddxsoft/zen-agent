@@ -240,6 +240,43 @@ fn tool_spec_metadata_customizers_keep_constructor_calls_small() {
 }
 
 #[test]
+fn tool_output_reduction_tiers_have_stable_names_and_bytes_freed() {
+    assert_eq!(
+        zen_agent_domain::ToolOutputReductionTier::InlineBudget.canonical_name(),
+        "inline_budget"
+    );
+    assert_eq!(
+        zen_agent_domain::ToolOutputReductionTier::RuleCompaction.canonical_name(),
+        "rule_compaction"
+    );
+    assert_eq!(
+        zen_agent_domain::ToolOutputReductionTier::MarkdownProjection.canonical_name(),
+        "markdown_projection"
+    );
+    assert_eq!(
+        zen_agent_domain::ToolOutputReductionTier::HardTruncate.canonical_name(),
+        "hard_truncate"
+    );
+
+    let evidence = zen_agent_domain::ToolOutputCompactionEvidence::new(
+        "tool-call-1",
+        "native.shell.run",
+        zen_agent_domain::ToolOutputCompactionRule::ShellOutputHeadTail,
+        100,
+        40,
+        None,
+    )
+    .expect("valid evidence")
+    .with_reduction_tier(zen_agent_domain::ToolOutputReductionTier::RuleCompaction);
+
+    assert_eq!(
+        evidence.reduction_tier,
+        Some(zen_agent_domain::ToolOutputReductionTier::RuleCompaction)
+    );
+    assert_eq!(evidence.bytes_freed(), 60);
+}
+
+#[test]
 fn executable_source_vocabulary_string_values_are_stable() {
     use zen_agent_domain::{
         ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
