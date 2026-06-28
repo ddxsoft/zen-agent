@@ -1,0 +1,98 @@
+use anyhow::Result;
+use async_trait::async_trait;
+use zen_agent_domain::{
+    ContextGuardState, ContextPressureSource, ContextReductionPolicy, ContextReductionStats,
+    ModelMessage, ReductionInvocation, ReductionOutcome, SessionId,
+};
+
+use crate::session::workflow::context_pressure::ResolvedPressureCalibration;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceSequenceRange {
+    pub source_first_sequence_no: i64,
+    pub source_last_sequence_no: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProductionReductionContext {
+    pub session_id: SessionId,
+    pub workspace_id: String,
+    pub invocation: ReductionInvocation,
+    pub projection_through_sequence_no: Option<i64>,
+    pub replay_baseline_ranges: Vec<SourceSequenceRange>,
+    pub guard_state: Option<ContextGuardState>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ReductionInput {
+    pub messages: Vec<ModelMessage>,
+    pub pressure: ResolvedPressureCalibration,
+    pub policy: ContextReductionPolicy,
+    pub invocation: ReductionInvocation,
+    pub production_context: Option<ProductionReductionContext>,
+}
+
+impl ReductionInput {
+    pub(crate) fn legacy_noop_for_test(
+        messages: Vec<ModelMessage>,
+        policy: ContextReductionPolicy,
+        invocation: ReductionInvocation,
+    ) -> Self {
+        Self {
+            messages,
+            pressure: ResolvedPressureCalibration {
+                pressure_source: ContextPressureSource::HeuristicEstimate,
+                pressure_source_legacy_alias: Some("heuristic".to_owned()),
+                calibration_source: "none".to_owned(),
+                calibration_note: None,
+                calibrated_used_units: None,
+            },
+            policy,
+            invocation,
+            production_context: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReductionResult {
+    pub outcome: ReductionOutcome,
+    pub messages: Vec<ModelMessage>,
+    pub stats: ContextReductionStats,
+}
+
+#[async_trait]
+#[allow(dead_code)]
+pub(crate) trait ContextReductionOrchestrator: Send + Sync {
+    async fn reduce_before_model_call(&self, input: ReductionInput) -> Result<ReductionResult>;
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NoopContextReductionOrchestrator;
+
+#[async_trait]
+impl ContextReductionOrchestrator for NoopContextReductionOrchestrator {
+    async fn reduce_before_model_call(&self, input: ReductionInput) -> Result<ReductionResult> {
+        Ok(reduce_messages_noop(input))
+    }
+}
+
+pub(crate) fn reduce_messages_noop(input: ReductionInput) -> ReductionResult {
+    let stats = ContextReductionStats {
+        invocation_count: 1,
+        noop_count: 1,
+        bytes_freed: 0,
+    };
+
+    let _ = (
+        &input.pressure,
+        &input.policy,
+        input.invocation,
+        &input.production_context,
+    );
+    ReductionResult {
+        outcome: ReductionOutcome::NoOp,
+        messages: input.messages,
+        stats,
+    }
+}

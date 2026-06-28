@@ -1,15 +1,17 @@
 pub mod guard;
+pub(crate) mod legacy;
+pub(crate) mod orchestrator;
+pub(crate) mod pipeline;
+pub(crate) mod stages;
 
 use anyhow::Result;
-use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    CompressionLayer, ContextGuardState, ContextPressureSource, ContextReductionPolicy,
-    ContextReductionStats, LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy,
-    ModelMessage, ReductionInvocation, ReductionOutcome, SessionId,
+    CompressionLayer, ContextGuardState, ContextReductionPolicy, ContextReductionStats,
+    LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy, ModelMessage,
+    ReductionInvocation, ReductionOutcome, SessionId,
 };
 
-use crate::session::workflow::context_pressure::ResolvedPressureCalibration;
 use crate::session::workflow::{
     compression::{deterministic_compaction_summary, CompactionSummarizerRequest},
     llm_compaction_integration::{
@@ -18,37 +20,10 @@ use crate::session::workflow::{
 };
 
 pub use guard::apply_context_guard_failures_for_test;
-
-#[derive(Debug, Clone)]
-pub(crate) struct ReductionInput {
-    pub messages: Vec<ModelMessage>,
-    pub pressure: ResolvedPressureCalibration,
-    pub policy: ContextReductionPolicy,
-    pub invocation: ReductionInvocation,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ReductionResult {
-    pub outcome: ReductionOutcome,
-    pub messages: Vec<ModelMessage>,
-    pub stats: ContextReductionStats,
-}
-
-#[async_trait]
-#[allow(dead_code)]
-pub(crate) trait ContextReductionOrchestrator: Send + Sync {
-    async fn reduce_before_model_call(&self, input: ReductionInput) -> Result<ReductionResult>;
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct NoopContextReductionOrchestrator;
-
-#[async_trait]
-impl ContextReductionOrchestrator for NoopContextReductionOrchestrator {
-    async fn reduce_before_model_call(&self, input: ReductionInput) -> Result<ReductionResult> {
-        Ok(reduce_messages_noop(input))
-    }
-}
+pub(crate) use orchestrator::{
+    ContextReductionOrchestrator, NoopContextReductionOrchestrator, ProductionReductionContext,
+    ReductionInput, SourceSequenceRange,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReductionNoopTestOutcome {
@@ -70,6 +45,15 @@ pub struct OptionalLlmToolSummaryTestOutcome {
     pub mode: String,
     pub validation_failure: Option<String>,
     pub public_diagnostics: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductionReductionContextTestOutcome {
+    pub session_id: SessionId,
+    pub workspace_id: String,
+    pub projection_through_sequence_no: Option<i64>,
+    pub replay_baseline_ranges: Vec<(i64, i64)>,
+    pub guard_last_utilization_pct: Option<u8>,
 }
 
 pub async fn summarize_tool_output_with_optional_llm_for_test(
@@ -224,23 +208,52 @@ pub fn reduce_messages_noop_for_test(
     invocation: ReductionInvocation,
 ) -> ReductionNoopTestOutcome {
     let _orchestrator: &dyn ContextReductionOrchestrator = &NoopContextReductionOrchestrator;
-    let result = reduce_messages_noop(ReductionInput {
-        messages,
-        pressure: ResolvedPressureCalibration {
-            pressure_source: ContextPressureSource::HeuristicEstimate,
-            pressure_source_legacy_alias: Some("heuristic".to_owned()),
-            calibration_source: "none".to_owned(),
-            calibration_note: None,
-            calibrated_used_units: None,
-        },
-        policy,
-        invocation,
-    });
+    let result = orchestrator::reduce_messages_noop(ReductionInput::legacy_noop_for_test(
+        messages, policy, invocation,
+    ));
 
     ReductionNoopTestOutcome {
         outcome: result.outcome,
         messages_len: result.messages.len(),
         stats: result.stats,
+    }
+}
+
+pub fn inspect_production_reduction_context_for_test(
+    session_id: SessionId,
+    workspace_id: String,
+    projection_through_sequence_no: Option<i64>,
+    replay_baseline_ranges: Vec<(i64, i64)>,
+    guard_state: Option<ContextGuardState>,
+) -> ProductionReductionContextTestOutcome {
+    let context = ProductionReductionContext {
+        session_id,
+        workspace_id,
+        invocation: ReductionInvocation::SubmitPrompt,
+        projection_through_sequence_no,
+        replay_baseline_ranges: replay_baseline_ranges
+            .into_iter()
+            .map(|(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+                source_first_sequence_no,
+                source_last_sequence_no,
+            })
+            .collect(),
+        guard_state,
+    };
+
+    ProductionReductionContextTestOutcome {
+        session_id: context.session_id,
+        workspace_id: context.workspace_id,
+        projection_through_sequence_no: context.projection_through_sequence_no,
+        replay_baseline_ranges: context
+            .replay_baseline_ranges
+            .iter()
+            .map(|range| (range.source_first_sequence_no, range.source_last_sequence_no))
+            .collect(),
+        guard_last_utilization_pct: context
+            .guard_state
+            .as_ref()
+            .and_then(|state| state.last_utilization_pct),
     }
 }
 
@@ -252,19 +265,4 @@ pub(crate) fn apply_reduction_trace_shadow(
     trace.reduction_stage = "shadow".to_owned();
     trace.reduction_bytes_freed = 0;
     trace.reduction_invocation = invocation.canonical_name().to_owned();
-}
-
-fn reduce_messages_noop(input: ReductionInput) -> ReductionResult {
-    let stats = ContextReductionStats {
-        invocation_count: 1,
-        noop_count: 1,
-        bytes_freed: 0,
-    };
-
-    let _ = (&input.pressure, &input.policy, input.invocation);
-    ReductionResult {
-        outcome: ReductionOutcome::NoOp,
-        messages: input.messages,
-        stats,
-    }
 }

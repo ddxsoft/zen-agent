@@ -403,6 +403,29 @@ fn reduction_orchestrator_noop_records_shadow_stats() {
     assert_eq!(outcome.stats.bytes_freed, 0);
 }
 
+#[test]
+fn production_reduction_input_carries_session_projection_and_guard_context() {
+    let session_id = zen_agent_domain::SessionId(uuid::Uuid::from_u128(0x102));
+    let workspace_id = "workspace-m1".to_owned();
+    let now = time::OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    let guard_state = zen_agent_domain::ContextGuardState::new(session_id.clone(), now)
+        .record_observation(71, now);
+
+    let outcome = zen_agent_app::inspect_production_reduction_context_for_test(
+        session_id.clone(),
+        workspace_id.clone(),
+        Some(42),
+        vec![(10, 20), (30, 35)],
+        Some(guard_state),
+    );
+
+    assert_eq!(outcome.session_id, session_id);
+    assert_eq!(outcome.workspace_id, workspace_id);
+    assert_eq!(outcome.projection_through_sequence_no, Some(42));
+    assert_eq!(outcome.replay_baseline_ranges, vec![(10, 20), (30, 35)]);
+    assert_eq!(outcome.guard_last_utilization_pct, Some(71));
+}
+
 #[tokio::test]
 async fn reduction_orchestrator_shadow_path_preserves_default_prompt() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
