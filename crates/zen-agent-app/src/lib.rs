@@ -51,7 +51,6 @@ pub use app::wiring::{
     build_sqlite_zen_agent_app_with_workspace_root, ConfiguredSqliteZenAgentApp,
     ConfiguredSqliteZenAgentAppWithCatalog, SqliteZenAgentApp,
 };
-pub use session::reduction::apply_context_guard_failures_for_test;
 pub use autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest};
 pub use autonomy::snapshot::{
     AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
@@ -204,6 +203,7 @@ pub use session::diagnostics::{
     build_llm_compaction_diagnostics as build_llm_compaction_diagnostics_for_test,
     LatestCompactionCheckpointDiagnosticsSnapshot, LlmCompactionDiagnosticsSnapshot,
 };
+pub use session::reduction::apply_context_guard_failures_for_test;
 pub use session::reduction::{
     reduce_messages_noop_for_test, reduce_tool_output_projection_for_test,
 };

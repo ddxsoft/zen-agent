@@ -47,6 +47,7 @@ use crate::{
     },
     session::{
         api::SubmitPromptResult,
+        reduction::guard::{apply_context_exhausted_trace, evaluate_context_guard},
         workflow::{
             compression::PreparedReactiveRetryCompaction,
             llm_compaction_integration::{
@@ -56,7 +57,6 @@ use crate::{
             skill_attachment::SkillAttachmentResolution,
             submit_prompt::PromptPressureInput,
         },
-        reduction::guard::{apply_context_exhausted_trace, evaluate_context_guard},
     },
     task::workflow::tool_calls::ParsedToolPrompt,
 };
@@ -720,7 +720,11 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         input: &PreparedModelPromptContext,
         next_sequence_no: &mut i64,
     ) -> anyhow::Result<Option<SubmitPromptResult>> {
-        if !self.options().context_reduction_policy.new_reduction_stages_enabled {
+        if !self
+            .options()
+            .context_reduction_policy
+            .new_reduction_stages_enabled
+        {
             return Ok(None);
         }
         let guard_state = self
@@ -733,7 +737,10 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             input.prompt_trace.used_context_units,
             input.prompt_trace.max_context_units,
         );
-        let ReductionOutcome::ContextExhausted { utilization_pct, .. } = decision.outcome else {
+        let ReductionOutcome::ContextExhausted {
+            utilization_pct, ..
+        } = decision.outcome
+        else {
             return Ok(None);
         };
 
@@ -752,7 +759,12 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         )
         .await?;
 
-        let previous_state = input.inline.executing_task.lifecycle_state.as_str().to_owned();
+        let previous_state = input
+            .inline
+            .executing_task
+            .lifecycle_state
+            .as_str()
+            .to_owned();
         let reason = "context_exhausted: compaction_disabled_hard_limit";
         let mut task_events = Vec::new();
         let failed_task = self

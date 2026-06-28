@@ -39,8 +39,7 @@ pub fn apply_context_guard_failures_for_test(
     let now = OffsetDateTime::from_unix_timestamp(1_700_000_000)?;
     let mut state = ContextGuardState::new(session_id, now);
     for utilization in utilizations {
-        state =
-            state.record_compaction_failure(&policy, utilization, "consecutive_failures", now);
+        state = state.record_compaction_failure(&policy, utilization, "consecutive_failures", now);
     }
     let breaker = bridge_guard_state_to_llm_breaker(&state, now)?;
     Ok(ContextGuardBridgeOutcome {
@@ -111,7 +110,6 @@ pub(crate) fn apply_context_exhausted_trace(
     trace.reduction_stage = "guard".to_owned();
     trace.reduction_bytes_freed = 0;
     trace.reduction_invocation = invocation.canonical_name().to_owned();
-    trace.recovery_note = format!(
-        "guard_utilization_pct={utilization_pct} compaction_disabled=true reason={reason}"
-    );
+    trace.recovery_note =
+        format!("guard_utilization_pct={utilization_pct} compaction_disabled=true reason={reason}");
 }

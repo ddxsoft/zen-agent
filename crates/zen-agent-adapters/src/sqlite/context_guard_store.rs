@@ -34,7 +34,11 @@ impl ContextGuardStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(state.session_id.0.to_string())
-        .bind(if state.compaction_disabled { 1_i64 } else { 0_i64 })
+        .bind(if state.compaction_disabled {
+            1_i64
+        } else {
+            0_i64
+        })
         .bind(i64::from(state.consecutive_compaction_failures))
         .bind(state.last_utilization_pct.map(i64::from))
         .bind(state.last_failure_reason.as_deref())

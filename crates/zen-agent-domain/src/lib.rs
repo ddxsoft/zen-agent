@@ -71,8 +71,8 @@ pub use coder_tools::{
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context::{
     ContextAssemblyPlan, ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextDropReason,
-    ContextPolicyResolutionInput, ContextPolicySource, ContextPressureSource,
-    ContextGuardState, ContextReductionPolicy, ContextReductionStats, ContextSectionBudget,
+    ContextGuardState, ContextPolicyResolutionInput, ContextPolicySource, ContextPressureSource,
+    ContextReductionPolicy, ContextReductionStats, ContextSectionBudget,
     ContextSectionBudgetSource, ContextSectionPlan, ContextSectionPlanState,
     ContextSectionPriority, ProviderCalibrationMode, ProviderUsageCalibrationKey,
     ProviderUsageCalibrationRecord, ReductionInvocation, ReductionOutcome,

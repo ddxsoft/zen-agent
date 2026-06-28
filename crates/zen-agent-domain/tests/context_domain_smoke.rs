@@ -1,10 +1,10 @@
+use uuid::Uuid;
 use zen_agent_domain::{
     ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextPolicyResolutionInput,
     ContextPolicySource, ContextPressureSource, ContextReductionPolicy,
     ProviderUsageCalibrationKey, ProviderUsageCalibrationRecord, ReductionInvocation,
     ReductionOutcome,
 };
-use uuid::Uuid;
 
 #[test]
 fn default_context_budget_policy_matches_legacy_m1_constants() {
