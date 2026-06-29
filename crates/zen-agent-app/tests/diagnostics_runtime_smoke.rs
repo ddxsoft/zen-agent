@@ -174,7 +174,10 @@ async fn context_stats_snapshot_omits_raw_payloads_and_preserves_default_off_pol
         .session()
         .submit_prompt(
             started.session_id.clone(),
-            format!("{raw_prompt_sentinel} {}", "context stats redaction ".repeat(16)),
+            format!(
+                "{raw_prompt_sentinel} {}",
+                "context stats redaction ".repeat(16)
+            ),
         )
         .await?;
 

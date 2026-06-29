@@ -649,8 +649,8 @@ async fn production_reduction_context_uses_prompt_checkpoint_and_guard_state() -
     let started = service.session().start_session().await?;
     let session_id = zen_agent_domain::SessionId(uuid::Uuid::parse_str(&started.session_id)?);
     let now = time::OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
-    let guard_state =
-        zen_agent_domain::ContextGuardState::new(session_id.clone(), now).record_observation(77, now);
+    let guard_state = zen_agent_domain::ContextGuardState::new(session_id.clone(), now)
+        .record_observation(77, now);
     service
         .upsert_context_guard_state_for_test(guard_state)
         .await?;

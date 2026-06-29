@@ -33,8 +33,10 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
 
     fn context_reduction_policy(&self) -> ContextReductionPolicy;
 
-    async fn context_guard_state(&self, session_id: &SessionId)
-        -> Result<Option<ContextGuardState>>;
+    async fn context_guard_state(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<ContextGuardState>>;
 
     async fn latest_compaction_replay_baseline_ranges(
         &self,

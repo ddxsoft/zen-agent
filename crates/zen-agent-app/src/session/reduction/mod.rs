@@ -403,10 +403,11 @@ pub fn merge_production_reduction_trace_for_test(
     stats: ContextReductionStats,
 ) -> crate::session::workflow::submit_prompt::PromptAssemblyTrace {
     let messages = vec![ModelMessage::system("trace merge")];
-    let mut trace = crate::session::workflow::submit_prompt::build_prompt_pressure_trace_for_messages(
-        &messages,
-        crate::session::workflow::submit_prompt::PromptPressureInput::default(),
-    );
+    let mut trace =
+        crate::session::workflow::submit_prompt::build_prompt_pressure_trace_for_messages(
+            &messages,
+            crate::session::workflow::submit_prompt::PromptPressureInput::default(),
+        );
     let result = orchestrator::ReductionResult {
         outcome,
         messages,
@@ -630,12 +631,8 @@ pub fn run_guard_linked_pipeline_fixture_for_test(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let result = pipeline::reduce_fixture_for_test(
-        policy,
-        utilization_pct,
-        replay_baseline_ranges,
-        events,
-    )?;
+    let result =
+        pipeline::reduce_fixture_for_test(policy, utilization_pct, replay_baseline_ranges, events)?;
 
     Ok(GuardLinkedPipelineFixtureOutcome {
         outcome: result.outcome,

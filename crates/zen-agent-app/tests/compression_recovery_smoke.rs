@@ -2337,9 +2337,13 @@ fn soft_threshold_triggers_microcompact_before_autocompact() -> Result<()> {
         ),
     ];
 
-    let outcome =
-        zen_agent_app::run_guard_linked_pipeline_fixture_for_test(policy, 75, vec![], event_payloads)
-            .expect("microcompact fixture should reduce");
+    let outcome = zen_agent_app::run_guard_linked_pipeline_fixture_for_test(
+        policy,
+        75,
+        vec![],
+        event_payloads,
+    )
+    .expect("microcompact fixture should reduce");
 
     assert_eq!(
         outcome.outcome,
@@ -2399,9 +2403,12 @@ fn guard_linked_pipeline_failure_fixture_disables_compaction_after_three_failure
     policy.microcompact_enabled = true;
     policy.max_consecutive_compaction_failures = 3;
 
-    let outcome =
-        zen_agent_app::guard_linked_pipeline_failure_fixture_for_test(policy, vec![70, 72, 75], "stage_failed")
-            .expect("guard failure fixture should run");
+    let outcome = zen_agent_app::guard_linked_pipeline_failure_fixture_for_test(
+        policy,
+        vec![70, 72, 75],
+        "stage_failed",
+    )
+    .expect("guard failure fixture should run");
 
     assert!(outcome.compaction_disabled);
     assert_eq!(outcome.consecutive_compaction_failures, 3);

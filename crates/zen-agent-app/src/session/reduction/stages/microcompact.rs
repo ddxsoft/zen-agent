@@ -13,7 +13,8 @@ pub(crate) fn run_microcompact_stage(
     events: &[RuntimeEventRecord],
     replay_baseline_ranges: &[SourceSequenceRange],
 ) -> Result<Option<MicrocompactStageResult>> {
-    let Some(decision) = crate::session::workflow::compression::build_microcompact_decision(events)?
+    let Some(decision) =
+        crate::session::workflow::compression::build_microcompact_decision(events)?
     else {
         return Ok(None);
     };
