@@ -3,8 +3,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    AutonomyLevel, ExecutableSourceLifecycleEvidence, GoalMemoryLinkKind, LearningIntent,
-    LocalEcosystemSnapshot, LocalExecutableSourceSnapshot, MemoryEvidenceChunkId,
+    AutonomyLevel, ContextGuardState, ExecutableSourceLifecycleEvidence, GoalMemoryLinkKind,
+    LearningIntent, LocalEcosystemSnapshot, LocalExecutableSourceSnapshot, MemoryEvidenceChunkId,
     MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryQualitySnapshot,
     MemoryRecallCitationPayload, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord,
     StewardshipGoal, StewardshipGoalId, TaskId, TaskRecord,
@@ -267,6 +267,14 @@ pub(crate) trait SessionDiagnosticsReader: Send + Sync {
         Err(anyhow::anyhow!(
             "session runtime event diagnostics reader is not configured"
         ))
+    }
+
+    async fn read_context_guard_state(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<ContextGuardState>> {
+        let _ = session_id;
+        Ok(None)
     }
 }
 

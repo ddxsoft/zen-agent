@@ -18,7 +18,9 @@ use crate::mcp::diagnostics::McpRuntimeDiagnosticsInput;
 use crate::memory::diagnostics::{
     MemoryDepositionDiagnosticsSnapshot, MemoryOperatorDiagnosticsProjection,
 };
-use crate::session::snapshot::{BudgetUsageAppSnapshot, SessionDiagnosticsSnapshot};
+use crate::session::snapshot::{
+    build_context_stats_snapshot, BudgetUsageAppSnapshot, SessionDiagnosticsSnapshot,
+};
 use crate::stewardship::{
     api::AggregatedDiagnosticsRequest, snapshot::AggregatedDiagnosticsSnapshot,
 };
@@ -26,7 +28,8 @@ use crate::task::diagnostics::latest_draft_follow_up_resume;
 use crate::task::snapshot::ToolDiagnosticsSnapshot;
 use uuid::Uuid;
 use zen_agent_domain::{
-    MemoryEvidenceRetrievalScope, RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoalId,
+    ContextSignalEmittedPayload, MemoryEvidenceRetrievalScope, RuntimeEventKind,
+    RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoalId,
 };
 
 #[derive(Clone)]
@@ -125,6 +128,16 @@ impl DiagnosticsService {
         let budget_usage = self.read_session_budget_usage(session_id).await?;
         let runtime_event_diagnostics =
             self.inspect_session_runtime_event_diagnostics(&all_runtime_events);
+        let latest_context_stats_payload = latest_context_signal_payload(&all_runtime_events);
+        let context_guard_state = self
+            .deps
+            .session_reader
+            .read_context_guard_state(&session_id_value)
+            .await?;
+        let context_stats = build_context_stats_snapshot(
+            latest_context_stats_payload.as_ref(),
+            context_guard_state.as_ref(),
+        );
         let provider_tool_diagnostics = self.inspect_session_provider_tool_diagnostics(
             &all_runtime_events,
             runtime_event_diagnostics
@@ -223,6 +236,7 @@ impl DiagnosticsService {
                 .latest_context_calibration_source,
             latest_context_degraded_reason: runtime_event_diagnostics
                 .latest_context_degraded_reason,
+            context_stats,
             memory_recall_state: runtime_event_diagnostics.memory_recall_state,
             memory_recall_count: runtime_event_diagnostics.memory_recall_count,
             latest_memory_recall_summary: runtime_event_diagnostics.latest_memory_recall_summary,
@@ -1136,6 +1150,18 @@ impl DiagnosticsService {
             .inspect_tool_compaction_diagnostics(events)
             .await
     }
+}
+
+fn latest_context_signal_payload(
+    events: &[RuntimeEventRecord],
+) -> Option<ContextSignalEmittedPayload> {
+    events
+        .iter()
+        .rev()
+        .filter(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted)
+        .find_map(|event| {
+            serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok()
+        })
 }
 
 fn build_learning_intent_diagnostics_from_session(

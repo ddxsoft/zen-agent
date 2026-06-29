@@ -6,8 +6,8 @@ use crate::task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, TaskRuntimeSnapshot, ToolDiagnosticsSnapshot,
 };
 use zen_agent_domain::{
-    ApprovalRequestRecord, BackgroundJobRecord, LocalEcosystemSnapshot, RuntimeEventRecord,
-    SessionRecord, TaskRecord,
+    ApprovalRequestRecord, BackgroundJobRecord, ContextGuardState, ContextSignalEmittedPayload,
+    LocalEcosystemSnapshot, RuntimeEventRecord, SessionRecord, TaskRecord,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +55,45 @@ pub struct BudgetUsageAppSnapshot {
     pub session_id: String,
     pub consumed_tool_units: u32,
     pub max_tool_units: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextStatsSnapshot {
+    pub utilization_pct: u8,
+    pub pressure_source: String,
+    pub compaction_disabled: bool,
+    pub consecutive_compaction_failures: u8,
+    pub last_reduction_outcome: String,
+    pub last_reduction_stage: String,
+    pub last_reduction_bytes_freed: u64,
+    pub invocation: String,
+}
+
+pub(crate) fn build_context_stats_snapshot(
+    latest_context: Option<&ContextSignalEmittedPayload>,
+    guard_state: Option<&ContextGuardState>,
+) -> Option<ContextStatsSnapshot> {
+    let latest_context = latest_context?;
+    let utilization_pct = if latest_context.max_context_units == 0 {
+        0
+    } else {
+        ((latest_context.used_context_units.saturating_mul(100)) / latest_context.max_context_units)
+            .min(100) as u8
+    };
+    Some(ContextStatsSnapshot {
+        utilization_pct,
+        pressure_source: latest_context.pressure_source.clone(),
+        compaction_disabled: guard_state
+            .map(|state| state.compaction_disabled)
+            .unwrap_or(false),
+        consecutive_compaction_failures: guard_state
+            .map(|state| state.consecutive_compaction_failures)
+            .unwrap_or(0),
+        last_reduction_outcome: latest_context.reduction_outcome.clone(),
+        last_reduction_stage: latest_context.reduction_stage.clone(),
+        last_reduction_bytes_freed: latest_context.reduction_bytes_freed,
+        invocation: latest_context.reduction_invocation.clone(),
+    })
 }
 
 pub(crate) fn build_session_snapshot(
@@ -108,6 +147,7 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_context_pressure_source: Option<String>,
     pub latest_context_calibration_source: Option<String>,
     pub latest_context_degraded_reason: Option<String>,
+    pub context_stats: Option<ContextStatsSnapshot>,
     pub memory_recall_state: Option<String>,
     pub memory_recall_count: Option<u32>,
     pub latest_memory_recall_summary: Option<String>,

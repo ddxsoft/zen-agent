@@ -13,22 +13,23 @@ use zen_agent_adapters::{
 };
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    CompactionCheckpointRecord, CompressionLayer, CredentialKind, CredentialReference,
-    CredentialScope, ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy,
-    ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState, FeishuCallbackEventMode,
-    FeishuCallbackEvidence, FeishuCallbackHandlerDisposition, FeishuChannelCheckEvidence,
-    FeishuChannelConfig, FeishuChannelConfigId, FeishuChannelReadinessState,
-    FeishuChannelReasonCode, HookActionKind, HookDefinition, HookDryRunMode, HookId,
-    HookLifecycleEvent, HookName, HookSourceKind, HookState, HookTrustState,
-    LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerReason,
-    LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionPolicy,
-    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryArchivistMode,
-    MemoryArchivistTrigger, MemoryDepositionKind, MemoryDepositionPolicy, MemoryImportanceSignal,
-    MemoryImportanceTag, MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome,
-    MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope,
-    MemoryVectorCandidate, ModelMessage, RuntimeBootstrapEvidence, RuntimeResolutionEvidence,
-    RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode,
-    SessionId, SessionLifecycleState, SessionRecord, SourceDiagnosticsVisibility, SourceTransport,
+    CompactionCheckpointRecord, CompressionLayer, ContextReductionPolicy,
+    ContextSignalEmittedPayload, CredentialKind, CredentialReference, CredentialScope,
+    ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
+    ExternalSourceTrustReadinessState, FeishuCallbackEventMode, FeishuCallbackEvidence,
+    FeishuCallbackHandlerDisposition, FeishuChannelCheckEvidence, FeishuChannelConfig,
+    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, HookActionKind,
+    HookDefinition, HookDryRunMode, HookId, HookLifecycleEvent, HookName, HookSourceKind,
+    HookState, HookTrustState, LlmCompactionAttemptRecord, LlmCompactionAttemptState,
+    LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
+    LlmCompactionMode, LlmCompactionPolicy, ManagedRuntimeConfig, ManagedRuntimeKind,
+    ManagedRuntimeReasonCode, MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionKind,
+    MemoryDepositionPolicy, MemoryImportanceSignal, MemoryImportanceTag, MemoryRecallAdapterPath,
+    MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
+    MemoryRecallResult, MemoryRecord, MemoryScope, MemoryVectorCandidate, ModelMessage,
+    RuntimeBootstrapEvidence, RuntimeEventKind, RuntimeResolutionEvidence, RuntimeResolutionSource,
+    RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode, SessionId,
+    SessionLifecycleState, SessionRecord, SourceDiagnosticsVisibility, SourceTransport,
     TaskGraphPropagationPolicy, TaskLifecycleState, ToolPermissionLevel, TrustApprovalRequirement,
 };
 use zen_agent_ports::{
@@ -83,6 +84,73 @@ fn readiness_snapshot_builder_aggregates_basic_ready_state() -> anyhow::Result<(
     assert_eq!(first_check.category, "diagnostics");
     assert_eq!(first_check.state, "ready");
     assert_eq!(first_check.reason_code, "readiness.foundation.ready");
+    Ok(())
+}
+
+#[tokio::test]
+async fn context_stats_snapshot_reflects_last_reduction() -> Result<()> {
+    let mut reduction = ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.microcompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 1;
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let raw_prompt_sentinel = "m4-context-stats-raw-prompt-sentinel";
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            format!(
+                "{raw_prompt_sentinel} repeated_tool_noise diagnostic diagnostic {}",
+                "context pressure filler ".repeat(64)
+            ),
+        )
+        .await?;
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+    let latest_context = events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted.as_str())
+        .and_then(|event| {
+            serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok()
+        })
+        .expect("context signal emitted");
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 100)
+        .await?;
+    let stats = diagnostics.context_stats.expect("context stats snapshot");
+
+    assert!(stats.utilization_pct <= 100);
+    assert_eq!(stats.pressure_source, latest_context.pressure_source);
+    assert!(!stats.compaction_disabled);
+    assert_eq!(stats.consecutive_compaction_failures, 0);
+    assert_eq!(
+        stats.last_reduction_outcome,
+        latest_context.reduction_outcome
+    );
+    assert_eq!(stats.last_reduction_stage, latest_context.reduction_stage);
+    assert_eq!(
+        stats.last_reduction_bytes_freed,
+        latest_context.reduction_bytes_freed
+    );
+    assert_eq!(stats.invocation, latest_context.reduction_invocation);
+    assert!(matches!(
+        stats.invocation.as_str(),
+        "submit_prompt" | "tool_loop_recheck"
+    ));
+    assert!(!format!("{stats:?}").contains(raw_prompt_sentinel));
     Ok(())
 }
 

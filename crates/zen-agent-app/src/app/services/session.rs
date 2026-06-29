@@ -6,12 +6,12 @@ use serde_json::json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionInterruptedPayload,
-    SessionLifecycleState, SessionRecord, SessionResumedPayload,
+    ContextGuardState, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
+    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, BackgroundJobStorePort, ContextProjectionStorePort,
-    RuntimeEventStorePort, SessionStorePort, TaskStorePort,
+    ApprovalRequestStorePort, BackgroundJobStorePort, ContextGuardStorePort,
+    ContextProjectionStorePort, RuntimeEventStorePort, SessionStorePort, TaskStorePort,
 };
 
 use crate::{
@@ -37,6 +37,7 @@ pub(crate) struct SessionServiceDeps {
     pub sessions: Arc<dyn SessionStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
+    pub context_guard: Arc<dyn ContextGuardStorePort>,
     pub tasks: Arc<dyn TaskStorePort>,
     pub approvals: Arc<dyn ApprovalRequestStorePort>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
@@ -61,11 +62,12 @@ impl SessionService {
             &self.deps.sessions,
             &self.deps.runtime_events,
             &self.deps.context_projections,
+            &self.deps.context_guard,
             &self.deps.tasks,
             &self.deps.approvals,
             &self.deps.background_jobs,
         );
-        6
+        7
     }
 
     pub(crate) async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
@@ -376,6 +378,16 @@ impl SessionDiagnosticsReader for SessionService {
         self.deps
             .runtime_events
             .list_session_events(session_id)
+            .await
+    }
+
+    async fn read_context_guard_state(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<ContextGuardState>> {
+        self.deps
+            .context_guard
+            .get_context_guard_state(session_id)
             .await
     }
 }

@@ -409,6 +409,7 @@ impl RuntimeServices {
             sessions: handles.sessions.clone(),
             runtime_events: handles.runtime_events.clone(),
             context_projections: handles.context_projections.clone(),
+            context_guard: handles.context_guard.clone(),
             tasks: handles.tasks.clone(),
             approvals: handles.approvals.clone(),
             background_jobs: handles.background_jobs.clone(),
