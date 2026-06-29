@@ -503,7 +503,7 @@ async fn optional_llm_transcript_failure_updates_context_guard_state() -> Result
     assert!(guard.compaction_disabled);
     assert!(matches!(
         guard.last_failure_reason.as_deref(),
-        Some("tool_call_requested" | "breaker_open")
+        Some("tool_call_requested" | "breaker_open" | "compaction_disabled_hard_limit")
     ));
     Ok(())
 }

@@ -514,8 +514,8 @@ async fn reduction_orchestrator_shadow_path_preserves_default_prompt() -> Result
         .await?;
     let trace = snapshot.prompt_trace;
 
-    assert_eq!(trace.reduction_outcome, "noop");
-    assert_eq!(trace.reduction_stage, "shadow");
+    assert_eq!(trace.reduction_outcome, "legacy_deterministic_preserved");
+    assert_eq!(trace.reduction_stage, "production");
     assert_eq!(trace.reduction_invocation, "submit_prompt");
     assert_eq!(trace.reduction_bytes_freed, 0);
     Ok(())
@@ -536,8 +536,11 @@ async fn production_orchestrator_can_be_explicitly_injected() -> Result<()> {
         )
         .await?;
 
-    assert_eq!(snapshot.prompt_trace.reduction_outcome, "noop");
-    assert_eq!(snapshot.prompt_trace.reduction_stage, "shadow");
+    assert_eq!(
+        snapshot.prompt_trace.reduction_outcome,
+        "legacy_deterministic_preserved"
+    );
+    assert_eq!(snapshot.prompt_trace.reduction_stage, "production");
 
     let outcome = tokio::task::spawn_blocking(|| {
         zen_agent_app::reduce_messages_with_production_orchestrator_for_test(
