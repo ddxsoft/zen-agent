@@ -205,8 +205,9 @@ pub use session::diagnostics::{
 };
 pub use session::reduction::apply_context_guard_failures_for_test;
 pub use session::reduction::{
-    guard_linked_pipeline_failure_fixture_for_test, inspect_production_reduction_context_for_test,
-    merge_production_reduction_trace_for_test,
+    build_reduction_apply_plan_for_test, final_pressure_recheck_for_test,
+    final_pressure_recheck_trace_for_test, guard_linked_pipeline_failure_fixture_for_test,
+    inspect_production_reduction_context_for_test, merge_production_reduction_trace_for_test,
     production_reduction_context_from_prompt_trace_for_test,
     production_reduction_stage_order_for_test, reduce_messages_noop_for_test,
     reduce_messages_with_production_context_and_events_for_test,

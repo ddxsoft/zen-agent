@@ -355,8 +355,12 @@ pub fn build_session_memory_checkpoint_decision(
 
     let summary_text = bounded_summary(format!(
         "SESSION MEMORY CHECKPOINT\n- layer=session_memory_checkpoint\n- source_range={source_sequence_start}..{source_sequence_end}\n- current_task_goal={}\n- completed_steps={}\n- retained_fact_count={}",
-        fact_value(&facts, "current_task_goal").unwrap_or("continue current session task"),
-        fact_value(&facts, "completed_steps").unwrap_or("prior turns available in source range"),
+        sanitize_bounded_line(
+            fact_value(&facts, "current_task_goal").unwrap_or("continue current session task")
+        ),
+        sanitize_bounded_line(
+            fact_value(&facts, "completed_steps").unwrap_or("prior turns available in source range")
+        ),
         facts.len()
     ));
 

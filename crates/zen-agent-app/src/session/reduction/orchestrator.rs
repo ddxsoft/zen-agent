@@ -2,8 +2,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     CompactionCheckpointRecord, ContextGuardState, ContextPressureSource, ContextReductionPolicy,
-    ContextReductionStats, ModelMessage, ReductionInvocation, ReductionOutcome, RuntimeEventRecord,
-    SessionId,
+    ContextReductionStats, ModelMessage, ReductionApplyMetadata, ReductionInvocation,
+    ReductionOutcome, RuntimeEventRecord, SessionId,
 };
 
 use crate::session::workflow::context_pressure::ResolvedPressureCalibration;
@@ -62,6 +62,7 @@ impl ReductionInput {
 pub(crate) struct ReductionResult {
     pub outcome: ReductionOutcome,
     pub messages: Vec<ModelMessage>,
+    pub apply_metadata: ReductionApplyMetadata,
     pub stats: ContextReductionStats,
     pub guard_state_update: Option<ContextGuardState>,
     pub checkpoint_update: Option<CompactionCheckpointRecord>,
@@ -104,6 +105,8 @@ impl ContextReductionOrchestrator for ProductionContextReductionOrchestrator {
 }
 
 pub(crate) fn reduce_messages_noop(input: ReductionInput) -> ReductionResult {
+    let apply_metadata =
+        ReductionApplyMetadata::no_apply(super::final_pressure_recheck(&input.messages));
     let stats = ContextReductionStats {
         invocation_count: 1,
         noop_count: 1,
@@ -119,6 +122,7 @@ pub(crate) fn reduce_messages_noop(input: ReductionInput) -> ReductionResult {
     ReductionResult {
         outcome: ReductionOutcome::NoOp,
         messages: input.messages,
+        apply_metadata,
         stats,
         guard_state_update: None,
         checkpoint_update: None,

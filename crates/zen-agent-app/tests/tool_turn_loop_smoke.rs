@@ -2,7 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ChatCompletionRequest, ChatCompletionResult, MemoryDepositionPolicy, MemoryImportanceSignal,
-    MemoryScope, ModelMessage, ProviderCalibrationMode,
+    MemoryScope, ModelMessage, ProviderCalibrationMode, ToolCallCompletedPayload,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -333,6 +333,80 @@ async fn tool_loop_runs_guard_linked_pipeline_when_new_stages_enabled() -> Resul
         "unexpected tool-loop reduction signal: {}",
         signal.payload_json
     );
+    Ok(())
+}
+
+#[test]
+fn tool_loop_recheck_final_recheck_uses_applied_messages() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.microcompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 60;
+
+    let large_tool_output = format!(
+        "{{\"stdout\":\"{} repeated_tool_noise diagnostic diagnostic diagnostic\"}}",
+        "noise ".repeat(400)
+    );
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user("before tool"),
+        ModelMessage::tool(
+            "tool-1",
+            Some("shell".to_owned()),
+            large_tool_output.clone(),
+        ),
+        ModelMessage::user("current prompt must remain"),
+    ];
+
+    let outcome = zen_agent_app::reduce_messages_with_production_context_and_events_for_test(
+        messages,
+        reduction,
+        zen_agent_domain::ReductionInvocation::ToolLoopRecheck,
+        None,
+        vec![],
+        Some(75),
+        vec![
+            (
+                "ToolCallCompleted",
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: "tool-1".to_owned(),
+                    task_id: "task-1".to_owned(),
+                    tool_name: "shell".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: large_tool_output,
+                })?,
+            ),
+            (
+                "ToolCallCompleted",
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: "tool-2".to_owned(),
+                    task_id: "task-2".to_owned(),
+                    tool_name: "shell".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: serde_json::json!({
+                        "stdout": "noise noise noise repeated_tool_noise"
+                    })
+                    .to_string(),
+                })?,
+            ),
+        ],
+    )?;
+
+    assert_eq!(outcome.stage.as_deref(), Some("microcompact"));
+    assert_eq!(
+        outcome.apply_metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::InPlaceMutate
+    );
+    assert_eq!(
+        outcome.apply_metadata.effective_units_after,
+        zen_agent_app::final_pressure_recheck_for_test(&outcome.messages)
+    );
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("MICROCOMPACT CHECKPOINT")));
+    assert!(outcome.stats.bytes_freed > 0);
     Ok(())
 }
 

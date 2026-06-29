@@ -187,6 +187,30 @@ fn context_reduction_policy_default_still_preserves_v0_10_1_parity() {
 }
 
 #[test]
+fn message_apply_contract_default_parity_with_v0_10_2() {
+    let policy = ContextReductionPolicy::default();
+
+    assert!(policy.orchestrator_enabled);
+    assert!(!policy.new_reduction_stages_enabled);
+    assert!(!policy.microcompact_enabled);
+    assert!(!policy.deterministic_autocompact_enabled);
+    assert!(!policy.tool_llm_summarizer_enabled);
+    assert!(!policy.transcript_llm_autocompact_enabled);
+
+    let metadata = zen_agent_domain::ReductionApplyMetadata::no_apply(123);
+
+    assert_eq!(
+        metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::NoApply
+    );
+    assert_eq!(metadata.effective_units_before, 123);
+    assert_eq!(metadata.effective_units_after, 123);
+    assert_eq!(metadata.applied_source_range, None);
+    assert_eq!(metadata.apply_target, None);
+    assert_eq!(metadata.degraded_reason, None);
+}
+
+#[test]
 fn m4_policy_defaults_keep_optional_llm_and_working_memory_off() {
     let budget = zen_agent_domain::ContextBudgetPolicy::default();
     let reduction = zen_agent_domain::ContextReductionPolicy::default();

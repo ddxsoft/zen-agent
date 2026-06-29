@@ -2271,6 +2271,251 @@ fn replay_baseline_prevents_double_microcompact() {
 }
 
 #[test]
+fn reduction_apply_plan_maps_source_range_to_prompt_target() {
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user("before"),
+        ModelMessage::tool(
+            "tool-call-1",
+            Some("large_tool".to_owned()),
+            "large output body",
+        ),
+        ModelMessage::user("current prompt"),
+    ];
+
+    let plan = zen_agent_app::build_reduction_apply_plan_for_test(
+        &messages,
+        10,
+        20,
+        Some("tool-call-1".to_owned()),
+        &[],
+    )
+    .expect("apply plan should be eligible")
+    .expect("tool target should map to apply target");
+
+    assert_eq!(
+        plan.apply_mode,
+        zen_agent_domain::ReductionApplyMode::NoApply
+    );
+    assert_eq!(plan.applied_source_range, Some((10, 20)));
+    assert_eq!(
+        plan.apply_target,
+        Some(zen_agent_domain::ReductionApplyTarget::ToolCallId(
+            "tool-call-1".to_owned()
+        ))
+    );
+
+    let replay_covered = zen_agent_app::build_reduction_apply_plan_for_test(
+        &messages,
+        10,
+        20,
+        Some("tool-call-1".to_owned()),
+        &[(1, 30)],
+    )
+    .expect("covered range should not error");
+    assert!(replay_covered.is_none());
+}
+
+#[test]
+fn microcompact_stage_mutates_in_flight_tool_messages() -> Result<()> {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.deterministic_autocompact_enabled = true;
+    policy.compaction_trigger_percent = 60;
+
+    let large_tool_output = format!(
+        "{{\"stdout\":\"{} repeated_tool_noise diagnostic diagnostic diagnostic\"}}",
+        "noise ".repeat(400)
+    );
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user("before tool"),
+        ModelMessage::tool(
+            "tool-1",
+            Some("shell".to_owned()),
+            large_tool_output.clone(),
+        ),
+        ModelMessage::user("current prompt must remain"),
+    ];
+
+    let outcome = zen_agent_app::reduce_messages_with_production_context_and_events_for_test(
+        messages.clone(),
+        policy,
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        None,
+        vec![],
+        Some(75),
+        vec![
+            (
+                "ToolCallCompleted",
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: "tool-1".to_owned(),
+                    task_id: "task-1".to_owned(),
+                    tool_name: "shell".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: large_tool_output,
+                })?,
+            ),
+            (
+                "ToolCallCompleted",
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: "tool-2".to_owned(),
+                    task_id: "task-2".to_owned(),
+                    tool_name: "shell".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: serde_json::json!({
+                        "stdout": "noise noise noise repeated_tool_noise"
+                    })
+                    .to_string(),
+                })?,
+            ),
+        ],
+    )?;
+
+    assert_eq!(
+        outcome.outcome.canonical_name(),
+        "microcompact_projection_updated"
+    );
+    assert_eq!(outcome.stage.as_deref(), Some("microcompact"));
+    assert_eq!(
+        outcome.apply_metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::InPlaceMutate
+    );
+    assert_eq!(
+        outcome.apply_metadata.apply_target,
+        Some(zen_agent_domain::ReductionApplyTarget::ToolCallId(
+            "tool-1".to_owned()
+        ))
+    );
+    assert_eq!(outcome.apply_metadata.applied_source_range, Some((1, 2)));
+    assert!(outcome.apply_metadata.degraded_reason.is_none());
+    assert!(
+        outcome.apply_metadata.effective_units_after
+            < outcome.apply_metadata.effective_units_before
+    );
+    assert_eq!(
+        outcome.apply_metadata.effective_units_after,
+        zen_agent_app::final_pressure_recheck_for_test(&outcome.messages)
+    );
+    assert_ne!(outcome.messages, messages);
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("MICROCOMPACT CHECKPOINT")));
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("current prompt must remain")));
+    assert!(!outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains(&"noise ".repeat(80))));
+    Ok(())
+}
+
+#[test]
+fn deterministic_autocompact_stage_reduces_transcript_head() -> Result<()> {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.deterministic_autocompact_enabled = true;
+    policy.compaction_trigger_percent = 60;
+
+    let large_head = format!(
+        "current_task_goal: finish m2. completed_steps: {}",
+        "prior detail ".repeat(600)
+    );
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user(large_head.clone()),
+        ModelMessage::assistant("completed_steps: established prior facts"),
+        ModelMessage::user("current prompt must remain"),
+    ];
+
+    let outcome = zen_agent_app::reduce_messages_with_production_context_and_events_for_test(
+        messages.clone(),
+        policy,
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        None,
+        vec![],
+        Some(85),
+        vec![
+            (
+                "UserPromptSubmitted",
+                serde_json::to_string(&UserPromptSubmittedPayload {
+                    prompt_text: large_head,
+                })?,
+            ),
+            (
+                "AssistantTurnCompleted",
+                serde_json::to_string(&AssistantTurnCompletedPayload {
+                    assistant_text: "completed_steps: established prior facts".to_owned(),
+                })?,
+            ),
+        ],
+    )?;
+
+    assert_eq!(
+        outcome.outcome.canonical_name(),
+        "deterministic_compaction_applied"
+    );
+    assert_eq!(outcome.stage.as_deref(), Some("deterministic_autocompact"));
+    assert_eq!(
+        outcome.apply_metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::InPlaceMutate
+    );
+    assert_eq!(
+        outcome.apply_metadata.apply_target,
+        Some(zen_agent_domain::ReductionApplyTarget::MessageIndexRange { start: 1, end: 3 })
+    );
+    assert_eq!(outcome.apply_metadata.applied_source_range, Some((1, 2)));
+    assert!(
+        outcome.apply_metadata.effective_units_after
+            < outcome.apply_metadata.effective_units_before
+    );
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("SESSION MEMORY CHECKPOINT")));
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("current prompt must remain")));
+    assert!(!outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains(&"prior detail ".repeat(80))));
+    Ok(())
+}
+
+#[test]
+fn final_pressure_recheck_updates_trace_after_apply() -> Result<()> {
+    let original_messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user("large context ".repeat(200)),
+    ];
+    let applied_messages = vec![ModelMessage::system("system"), ModelMessage::user("small")];
+    let mut trace = zen_agent_app::build_prompt_pressure_trace_for_messages_for_test(
+        &original_messages,
+        zen_agent_app::PromptPressureInputForTest::default(),
+    );
+
+    let after = zen_agent_app::final_pressure_recheck_trace_for_test(&mut trace, &applied_messages);
+
+    assert_eq!(
+        after,
+        zen_agent_app::final_pressure_recheck_for_test(&applied_messages)
+    );
+    assert_eq!(trace.used_context_units, after);
+    assert!(
+        trace.used_context_units
+            < zen_agent_app::final_pressure_recheck_for_test(&original_messages)
+    );
+    Ok(())
+}
+
+#[test]
 fn production_pipeline_respects_replay_baseline_without_fallback_compaction() -> Result<()> {
     let mut policy = zen_agent_domain::ContextReductionPolicy::default();
     policy.new_reduction_stages_enabled = true;

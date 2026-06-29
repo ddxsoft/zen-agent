@@ -184,6 +184,63 @@ pub struct ContextReductionStats {
     pub bytes_freed: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReductionApplyMode {
+    InPlaceMutate,
+    ProjectionReload,
+    NoApply,
+}
+
+impl ReductionApplyMode {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::InPlaceMutate => "in_place_mutate",
+            Self::ProjectionReload => "projection_reload",
+            Self::NoApply => "no_apply",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReductionApplyTarget {
+    ToolCallId(String),
+    MessageIndexRange { start: usize, end: usize },
+    SourceSequenceRange { start: i64, end: i64 },
+}
+
+impl ReductionApplyTarget {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::ToolCallId(_) => "tool_call_id",
+            Self::MessageIndexRange { .. } => "message_index_range",
+            Self::SourceSequenceRange { .. } => "source_sequence_range",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReductionApplyMetadata {
+    pub effective_units_before: u32,
+    pub effective_units_after: u32,
+    pub apply_mode: ReductionApplyMode,
+    pub applied_source_range: Option<(i64, i64)>,
+    pub apply_target: Option<ReductionApplyTarget>,
+    pub degraded_reason: Option<String>,
+}
+
+impl ReductionApplyMetadata {
+    pub fn no_apply(effective_units: u32) -> Self {
+        Self {
+            effective_units_before: effective_units,
+            effective_units_after: effective_units,
+            apply_mode: ReductionApplyMode::NoApply,
+            applied_source_range: None,
+            apply_target: None,
+            degraded_reason: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextGuardState {
     pub session_id: crate::SessionId,

@@ -10,6 +10,9 @@ pub(crate) struct DeterministicAutocompactStageResult {
     pub outcome: ReductionOutcome,
     pub bytes_freed: u64,
     pub checkpoint: Option<CompactionCheckpointRecord>,
+    pub decision_summary_text: String,
+    pub source_sequence_start: i64,
+    pub source_sequence_end: i64,
 }
 
 pub(crate) fn run_deterministic_autocompact_stage(
@@ -46,5 +49,8 @@ pub(crate) fn run_deterministic_autocompact_stage(
         outcome: ReductionOutcome::DeterministicCompactionApplied { checkpoint_id },
         bytes_freed: decision.input_bytes.saturating_sub(decision.output_bytes) as u64,
         checkpoint,
+        decision_summary_text: decision.summary_text,
+        source_sequence_start: decision.source_sequence_start,
+        source_sequence_end: decision.source_sequence_end,
     }))
 }

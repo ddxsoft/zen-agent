@@ -404,6 +404,36 @@ fn reduction_orchestrator_noop_records_shadow_stats() {
 }
 
 #[test]
+fn reduction_apply_metadata_defaults_on_noop() {
+    let messages = vec![
+        ModelMessage::system("unchanged"),
+        ModelMessage::user("hello"),
+    ];
+    let outcome = zen_agent_app::reduce_messages_noop_for_test(
+        messages.clone(),
+        zen_agent_domain::ContextReductionPolicy::default(),
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+    );
+
+    assert_eq!(outcome.messages, messages);
+    assert_eq!(
+        outcome.apply_metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::NoApply
+    );
+    assert_eq!(
+        outcome.apply_metadata.effective_units_before,
+        outcome.apply_metadata.effective_units_after
+    );
+    assert_eq!(
+        outcome.apply_metadata.effective_units_after,
+        zen_agent_app::final_pressure_recheck_for_test(&outcome.messages)
+    );
+    assert_eq!(outcome.apply_metadata.applied_source_range, None);
+    assert_eq!(outcome.apply_metadata.apply_target, None);
+    assert_eq!(outcome.apply_metadata.degraded_reason, None);
+}
+
+#[test]
 fn production_reduction_input_carries_session_projection_and_guard_context() {
     let session_id = zen_agent_domain::SessionId(uuid::Uuid::from_u128(0x102));
     let workspace_id = "workspace-m1".to_owned();
@@ -654,6 +684,62 @@ async fn submit_prompt_runs_guard_linked_pipeline_when_new_stages_enabled() -> R
         snapshot.prompt_trace.used_context_units,
         snapshot.prompt_trace.max_context_units
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_prompt_final_recheck_uses_applied_messages() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.microcompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 1;
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            format!(
+                "current_task_goal: seed m2. completed_steps: {}",
+                "prior detail ".repeat(400)
+            ),
+        )
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(
+            started.session_id.clone(),
+            "current prompt must remain for final recheck",
+        )
+        .await?;
+
+    let rechecked = zen_agent_app::final_pressure_recheck_for_test(&snapshot.messages);
+    assert_eq!(snapshot.prompt_trace.used_context_units, rechecked);
+    assert!(
+        snapshot.prompt_trace.reduction_stage == "microcompact"
+            || snapshot.prompt_trace.reduction_stage == "deterministic_autocompact"
+            || snapshot.prompt_trace.reduction_stage == "replay_sequence_guard"
+            || snapshot.prompt_trace.reduction_stage == "guard"
+    );
+    if snapshot.prompt_trace.reduction_stage == "microcompact"
+        || snapshot.prompt_trace.reduction_stage == "deterministic_autocompact"
+    {
+        assert!(snapshot.prompt_trace.reduction_bytes_freed > 0);
+        assert!(snapshot
+            .messages
+            .iter()
+            .any(|message| message.content.contains("CHECKPOINT")));
+    }
+    assert!(snapshot
+        .messages
+        .iter()
+        .any(|message| message.content.contains("current prompt must remain")));
     Ok(())
 }
 

@@ -30,7 +30,9 @@ pub(crate) use orchestrator::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReductionNoopTestOutcome {
     pub outcome: ReductionOutcome,
+    pub messages: Vec<ModelMessage>,
     pub messages_len: usize,
+    pub apply_metadata: zen_agent_domain::ReductionApplyMetadata,
     pub stats: ContextReductionStats,
 }
 
@@ -62,6 +64,7 @@ pub struct ProductionReductionContextTestOutcome {
 pub struct ProductionReductionTestOutcome {
     pub outcome: ReductionOutcome,
     pub messages: Vec<ModelMessage>,
+    pub apply_metadata: zen_agent_domain::ReductionApplyMetadata,
     pub stats: ContextReductionStats,
     pub stage: Option<String>,
 }
@@ -71,6 +74,14 @@ pub struct ReplaySequenceGuardTestOutcome {
     pub allowed: bool,
     pub stage: String,
     pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReductionApplyPlanTestOutcome {
+    pub apply_mode: zen_agent_domain::ReductionApplyMode,
+    pub applied_source_range: Option<(i64, i64)>,
+    pub apply_target: Option<zen_agent_domain::ReductionApplyTarget>,
+    pub degraded_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +104,38 @@ pub(crate) struct AppliedReduction {
     pub messages: Vec<ModelMessage>,
     pub guard_state_update: Option<ContextGuardState>,
     pub checkpoint_update: Option<zen_agent_domain::CompactionCheckpointRecord>,
+}
+
+pub(crate) fn estimate_message_units_for_apply_metadata(messages: &[ModelMessage]) -> u32 {
+    messages
+        .iter()
+        .map(|message| ((message.content.chars().count() + 3) / 4) as u32)
+        .sum::<u32>()
+        .max(1)
+}
+
+pub(crate) fn final_pressure_recheck(messages: &[ModelMessage]) -> u32 {
+    estimate_message_units_for_apply_metadata(messages)
+}
+
+pub fn final_pressure_recheck_for_test(messages: &[ModelMessage]) -> u32 {
+    final_pressure_recheck(messages)
+}
+
+pub(crate) fn final_pressure_recheck_trace(
+    trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
+    messages: &[ModelMessage],
+) -> u32 {
+    let after = final_pressure_recheck(messages);
+    trace.used_context_units = after;
+    after
+}
+
+pub fn final_pressure_recheck_trace_for_test(
+    trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
+    messages: &[ModelMessage],
+) -> u32 {
+    final_pressure_recheck_trace(trace, messages)
 }
 
 pub async fn summarize_tool_output_with_optional_llm_for_test(
@@ -254,6 +297,8 @@ pub fn reduce_messages_noop_for_test(
     ReductionNoopTestOutcome {
         outcome: result.outcome,
         messages_len: result.messages.len(),
+        messages: result.messages,
+        apply_metadata: result.apply_metadata,
         stats: result.stats,
     }
 }
@@ -274,6 +319,7 @@ pub fn reduce_messages_with_production_orchestrator_for_test(
     Ok(ProductionReductionTestOutcome {
         outcome: result.outcome,
         messages: result.messages,
+        apply_metadata: result.apply_metadata,
         stats: result.stats,
         stage: result.stage,
     })
@@ -331,6 +377,7 @@ pub fn reduce_messages_with_production_context_for_test(
     Ok(ProductionReductionTestOutcome {
         outcome: result.outcome,
         messages: result.messages,
+        apply_metadata: result.apply_metadata,
         stats: result.stats,
         stage: result.stage,
     })
@@ -433,6 +480,7 @@ fn reduce_messages_with_production_pressure_context_and_events_for_test(
     Ok(ProductionReductionTestOutcome {
         outcome: result.outcome,
         messages: result.messages,
+        apply_metadata: result.apply_metadata,
         stats: result.stats,
         stage: result.stage,
     })
@@ -518,6 +566,9 @@ pub fn merge_production_reduction_trace_for_test(
     let result = orchestrator::ReductionResult {
         outcome,
         messages,
+        apply_metadata: zen_agent_domain::ReductionApplyMetadata::no_apply(
+            estimate_message_units_for_apply_metadata(&[]),
+        ),
         stats,
         guard_state_update: None,
         checkpoint_update: None,
@@ -703,6 +754,37 @@ pub fn replay_sequence_guard_for_test(
     }
 }
 
+pub fn build_reduction_apply_plan_for_test(
+    messages: &[zen_agent_domain::ModelMessage],
+    source_sequence_start: i64,
+    source_sequence_end: i64,
+    tool_call_id: Option<String>,
+    replay_baseline_ranges: &[(i64, i64)],
+) -> Result<Option<ReductionApplyPlanTestOutcome>> {
+    let ranges = replay_baseline_ranges
+        .iter()
+        .map(
+            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+                source_first_sequence_no: *source_first_sequence_no,
+                source_last_sequence_no: *source_last_sequence_no,
+            },
+        )
+        .collect::<Vec<_>>();
+    Ok(pipeline::build_reduction_apply_plan(
+        messages,
+        source_sequence_start,
+        source_sequence_end,
+        tool_call_id.as_deref(),
+        &ranges,
+    )
+    .map(|plan| ReductionApplyPlanTestOutcome {
+        apply_mode: plan.apply_mode,
+        applied_source_range: plan.applied_source_range,
+        apply_target: plan.apply_target,
+        degraded_reason: plan.degraded_reason,
+    }))
+}
+
 pub fn run_guard_linked_pipeline_fixture_for_test(
     policy: ContextReductionPolicy,
     utilization_pct: u8,
@@ -843,6 +925,7 @@ async fn reduce_messages_for_invocation(
         })
         .await?;
     apply_reduction_result_to_trace(trace, invocation, &result);
+    final_pressure_recheck_trace(trace, &result.messages);
     Ok(AppliedReduction {
         messages: result.messages,
         guard_state_update: result.guard_state_update,

@@ -5,8 +5,8 @@
 use anyhow::Result;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    ContextGuardState, ContextReductionPolicy, ContextReductionStats, ReductionOutcome,
-    RuntimeEventRecord,
+    ContextGuardState, ContextReductionPolicy, ContextReductionStats, ModelMessage,
+    ReductionApplyMetadata, ReductionOutcome, RuntimeEventRecord,
 };
 
 use super::guard;
@@ -19,6 +19,14 @@ pub(crate) struct ReplaySequenceGuardDecision {
     pub allowed: bool,
     pub stage: String,
     pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReductionApplyPlan {
+    pub apply_mode: zen_agent_domain::ReductionApplyMode,
+    pub applied_source_range: Option<(i64, i64)>,
+    pub apply_target: Option<zen_agent_domain::ReductionApplyTarget>,
+    pub degraded_reason: Option<String>,
 }
 
 pub(crate) fn evaluate_replay_sequence_guard(
@@ -44,6 +52,46 @@ pub(crate) fn evaluate_replay_sequence_guard(
         stage: "replay_sequence_guard".to_owned(),
         reason: "eligible_call_time_range".to_owned(),
     }
+}
+
+pub(crate) fn build_reduction_apply_plan(
+    messages: &[zen_agent_domain::ModelMessage],
+    source_sequence_start: i64,
+    source_sequence_end: i64,
+    tool_call_id: Option<&str>,
+    replay_baseline_ranges: &[SourceSequenceRange],
+) -> Option<ReductionApplyPlan> {
+    let replay_decision = evaluate_replay_sequence_guard(
+        replay_baseline_ranges,
+        source_sequence_start,
+        source_sequence_end,
+    );
+    if !replay_decision.allowed {
+        return None;
+    }
+
+    let target = tool_call_id
+        .and_then(|id| {
+            messages
+                .iter()
+                .any(|message| message.tool_call_id.as_deref() == Some(id))
+                .then(|| zen_agent_domain::ReductionApplyTarget::ToolCallId(id.to_owned()))
+        })
+        .or_else(|| {
+            (messages.len() > 2).then(|| {
+                zen_agent_domain::ReductionApplyTarget::MessageIndexRange {
+                    start: 1,
+                    end: messages.len() - 1,
+                }
+            })
+        });
+
+    Some(ReductionApplyPlan {
+        apply_mode: zen_agent_domain::ReductionApplyMode::NoApply,
+        applied_source_range: Some((source_sequence_start, source_sequence_end)),
+        degraded_reason: target.is_none().then(|| "apply_target_missing".to_owned()),
+        apply_target: target,
+    })
 }
 
 pub(crate) async fn reduce_with_guard_linked_pipeline(
@@ -81,6 +129,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
     ) {
         return Ok(ReductionResult {
             outcome: guard_decision.outcome,
+            apply_metadata: no_apply_metadata(&input.messages),
             messages: input.messages,
             stats: ContextReductionStats {
                 invocation_count: 1,
@@ -111,6 +160,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
             if !replay_decision.allowed {
                 return Ok(ReductionResult {
                     outcome: ReductionOutcome::NoOp,
+                    apply_metadata: no_apply_metadata(&input.messages),
                     messages: input.messages,
                     stats: ContextReductionStats {
                         invocation_count: 1,
@@ -132,13 +182,51 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                 &input.runtime_events,
                 replay_baseline_ranges,
             )? {
+                let Some(plan) = build_reduction_apply_plan(
+                    &input.messages,
+                    result.source_sequence_start,
+                    result.source_sequence_end,
+                    result.tool_call_id.as_deref(),
+                    replay_baseline_ranges,
+                ) else {
+                    return Ok(ReductionResult {
+                        outcome: ReductionOutcome::NoOp,
+                        apply_metadata: no_apply_metadata(&input.messages),
+                        messages: input.messages,
+                        stats: ContextReductionStats {
+                            invocation_count: 1,
+                            noop_count: 1,
+                            bytes_freed: 0,
+                        },
+                        guard_state_update,
+                        checkpoint_update: None,
+                        stage: Some("replay_sequence_guard".to_owned()),
+                    });
+                };
+                let applied_messages = apply_microcompact_to_messages(
+                    &input.messages,
+                    &plan,
+                    &result.decision_summary_text,
+                );
+                let apply_metadata = applied_messages
+                    .as_ref()
+                    .map(|messages| applied_metadata(&input.messages, messages, plan.clone()))
+                    .unwrap_or_else(|| degraded_apply_metadata(&input.messages, plan));
+                let bytes_freed = if apply_metadata.apply_mode
+                    == zen_agent_domain::ReductionApplyMode::InPlaceMutate
+                {
+                    result.bytes_freed
+                } else {
+                    0
+                };
                 return Ok(ReductionResult {
                     outcome: result.outcome,
-                    messages: input.messages,
+                    apply_metadata,
+                    messages: applied_messages.unwrap_or(input.messages),
                     stats: ContextReductionStats {
                         invocation_count: 1,
                         noop_count: 0,
-                        bytes_freed: result.bytes_freed,
+                        bytes_freed,
                     },
                     guard_state_update,
                     checkpoint_update: result.checkpoint,
@@ -156,13 +244,51 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                 replay_baseline_ranges,
             )?;
             if let Some(stage_result) = stage_result {
+                let Some(plan) = build_reduction_apply_plan(
+                    &input.messages,
+                    stage_result.source_sequence_start,
+                    stage_result.source_sequence_end,
+                    None,
+                    replay_baseline_ranges,
+                ) else {
+                    return Ok(ReductionResult {
+                        outcome: ReductionOutcome::NoOp,
+                        apply_metadata: no_apply_metadata(&input.messages),
+                        messages: input.messages,
+                        stats: ContextReductionStats {
+                            invocation_count: 1,
+                            noop_count: 1,
+                            bytes_freed: 0,
+                        },
+                        guard_state_update,
+                        checkpoint_update: None,
+                        stage: Some("replay_sequence_guard".to_owned()),
+                    });
+                };
+                let applied_messages = apply_deterministic_autocompact_to_messages(
+                    &input.messages,
+                    &plan,
+                    &stage_result.decision_summary_text,
+                );
+                let apply_metadata = applied_messages
+                    .as_ref()
+                    .map(|messages| applied_metadata(&input.messages, messages, plan.clone()))
+                    .unwrap_or_else(|| degraded_apply_metadata(&input.messages, plan));
+                let bytes_freed = if apply_metadata.apply_mode
+                    == zen_agent_domain::ReductionApplyMode::InPlaceMutate
+                {
+                    stage_result.bytes_freed
+                } else {
+                    0
+                };
                 return Ok(ReductionResult {
                     outcome: stage_result.outcome,
-                    messages: input.messages,
+                    apply_metadata,
+                    messages: applied_messages.unwrap_or(input.messages),
                     stats: ContextReductionStats {
                         invocation_count: 1,
                         noop_count: 0,
-                        bytes_freed: stage_result.bytes_freed,
+                        bytes_freed,
                     },
                     guard_state_update,
                     checkpoint_update: stage_result.checkpoint,
@@ -174,6 +300,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
 
     Ok(ReductionResult {
         outcome: ReductionOutcome::NoOp,
+        apply_metadata: no_apply_metadata(&input.messages),
         messages: input.messages,
         stats: ContextReductionStats {
             invocation_count: 1,
@@ -184,6 +311,97 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
         checkpoint_update: None,
         stage: Some("guard".to_owned()),
     })
+}
+
+fn no_apply_metadata(messages: &[ModelMessage]) -> ReductionApplyMetadata {
+    ReductionApplyMetadata::no_apply(super::final_pressure_recheck(messages))
+}
+
+fn apply_microcompact_to_messages(
+    messages: &[ModelMessage],
+    plan: &ReductionApplyPlan,
+    summary_text: &str,
+) -> Option<Vec<ModelMessage>> {
+    let zen_agent_domain::ReductionApplyTarget::ToolCallId(tool_call_id) =
+        plan.apply_target.as_ref()?
+    else {
+        return None;
+    };
+    let mut applied = messages.to_vec();
+    let target = applied
+        .iter_mut()
+        .find(|message| message.tool_call_id.as_deref() == Some(tool_call_id.as_str()))?;
+    target.content = summary_text.to_owned();
+    Some(applied)
+}
+
+fn apply_deterministic_autocompact_to_messages(
+    messages: &[ModelMessage],
+    plan: &ReductionApplyPlan,
+    summary_text: &str,
+) -> Option<Vec<ModelMessage>> {
+    let zen_agent_domain::ReductionApplyTarget::MessageIndexRange { start, end } =
+        plan.apply_target.as_ref()?
+    else {
+        return None;
+    };
+    if *start == 0 || *end <= *start || *end > messages.len() {
+        return None;
+    }
+
+    let mut applied = Vec::with_capacity(messages.len() - (end - start) + 1);
+    applied.extend_from_slice(&messages[..*start]);
+    applied.push(ModelMessage::system(summary_text.to_owned()));
+    applied.extend_from_slice(&messages[*end..]);
+    Some(applied)
+}
+
+fn applied_metadata(
+    original_messages: &[ModelMessage],
+    applied_messages: &[ModelMessage],
+    mut plan: ReductionApplyPlan,
+) -> ReductionApplyMetadata {
+    let before = super::final_pressure_recheck(original_messages);
+    let after = super::final_pressure_recheck(applied_messages);
+    if after < before && plan.degraded_reason.is_none() {
+        plan.apply_mode = zen_agent_domain::ReductionApplyMode::InPlaceMutate;
+        return ReductionApplyMetadata {
+            effective_units_before: before,
+            effective_units_after: after,
+            apply_mode: plan.apply_mode,
+            applied_source_range: plan.applied_source_range,
+            apply_target: plan.apply_target,
+            degraded_reason: None,
+        };
+    }
+
+    ReductionApplyMetadata {
+        effective_units_before: before,
+        effective_units_after: before,
+        apply_mode: zen_agent_domain::ReductionApplyMode::NoApply,
+        applied_source_range: plan.applied_source_range,
+        apply_target: plan.apply_target,
+        degraded_reason: plan
+            .degraded_reason
+            .or_else(|| Some("apply_units_mismatch".to_owned())),
+    }
+}
+
+fn degraded_apply_metadata(
+    messages: &[ModelMessage],
+    plan: ReductionApplyPlan,
+) -> ReductionApplyMetadata {
+    let effective_units = super::final_pressure_recheck(messages);
+    ReductionApplyMetadata {
+        effective_units_before: effective_units,
+        effective_units_after: effective_units,
+        apply_mode: zen_agent_domain::ReductionApplyMode::NoApply,
+        applied_source_range: plan.applied_source_range,
+        apply_target: plan.apply_target,
+        degraded_reason: plan
+            .degraded_reason
+            .or_else(|| Some("apply_target_missing".to_owned())),
+    }
 }
 
 fn utilization_percent(used_units: u32, max_units: u32) -> u32 {
