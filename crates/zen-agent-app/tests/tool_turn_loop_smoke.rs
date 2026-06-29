@@ -275,6 +275,58 @@ async fn tool_loop_reduction_runs_before_each_model_call() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn tool_loop_runs_guard_linked_pipeline_when_new_stages_enabled() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.microcompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 1;
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "please use a tool to echo hello".to_owned(),
+        )
+        .await?;
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+
+    let signal = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ContextSignalEmitted"
+                && event
+                    .payload_json
+                    .contains("reduction_invocation=tool_loop_recheck")
+                && !event
+                    .payload_json
+                    .contains(r#""reduction_outcome":"legacy_deterministic_preserved""#)
+        })
+        .expect("tool loop guard-linked reduction signal");
+
+    assert!(
+        signal.payload_json.contains("reduction_stage=microcompact")
+            || signal
+                .payload_json
+                .contains("reduction_stage=deterministic_autocompact")
+            || signal
+                .payload_json
+                .contains("reduction_stage=replay_sequence_guard")
+    );
+    Ok(())
+}
+
 #[test]
 fn submit_prompt_and_tool_loop_share_reduction_stage_order() {
     let policy = zen_agent_domain::ContextReductionPolicy::default();
