@@ -155,6 +155,45 @@ async fn context_stats_snapshot_reflects_last_reduction() -> Result<()> {
 }
 
 #[tokio::test]
+async fn context_stats_snapshot_omits_raw_payloads_and_preserves_default_off_policy() -> Result<()>
+{
+    let default_policy = ContextReductionPolicy::default();
+    assert!(!default_policy.new_reduction_stages_enabled);
+    assert!(!default_policy.microcompact_enabled);
+    assert!(!default_policy.deterministic_autocompact_enabled);
+    assert!(!default_policy.tool_llm_summarizer_enabled);
+    assert!(!default_policy.transcript_llm_autocompact_enabled);
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let raw_prompt_sentinel = "m4-context-stats-default-off-raw-prompt-sentinel";
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            format!("{raw_prompt_sentinel} {}", "context stats redaction ".repeat(16)),
+        )
+        .await?;
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 100)
+        .await?;
+    let stats = diagnostics.context_stats.expect("context stats snapshot");
+
+    assert!(!matches!(
+        stats.last_reduction_stage.as_str(),
+        "microcompact" | "deterministic_autocompact" | "replay_sequence_guard"
+    ));
+    assert_eq!(stats.invocation, "submit_prompt");
+    assert!(!format!("{stats:?}").contains(raw_prompt_sentinel));
+    Ok(())
+}
+
+#[tokio::test]
 async fn memory_deposition_and_recall_tool_diagnostics_are_service_owned() -> Result<()> {
     let policy = MemoryDepositionPolicy {
         enabled: true,
