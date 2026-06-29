@@ -5762,7 +5762,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
     assert_eq!(
         snapshot.dependency_counts,
         vec![
-            ("session".to_owned(), 6),
+            ("session".to_owned(), 7),
             ("turn".to_owned(), 14),
             ("task".to_owned(), 11),
             ("tool".to_owned(), 18),

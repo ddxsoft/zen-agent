@@ -65,6 +65,7 @@ pub(crate) struct ResolvedPressureCalibration {
     pub calibration_source: String,
     pub calibration_note: Option<String>,
     pub calibrated_used_units: Option<u32>,
+    pub calibrated_max_units: Option<u32>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -210,6 +211,7 @@ pub(crate) fn resolve_pressure_calibration(
         } else {
             None
         },
+        calibrated_max_units: input.provider_max_context_units,
     }
 }
 

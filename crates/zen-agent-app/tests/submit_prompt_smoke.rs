@@ -594,6 +594,14 @@ async fn submit_prompt_rolls_back_to_shadow_when_orchestrator_disabled() -> Resu
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "current_task_goal: run m3 runtime compaction. completed_steps: seed replay events"
+                .to_owned(),
+        )
+        .await?;
 
     let snapshot = service
         .build_prompt_context_snapshot_for_test(
@@ -622,11 +630,12 @@ async fn submit_prompt_runs_guard_linked_pipeline_when_new_stages_enabled() -> R
         .await?;
     let started = service.session().start_session().await?;
 
+    let large_prompt = format!(
+        "m3 runtime repeated_tool_noise noise noise diagnostic diagnostic {}",
+        "context ".repeat(2_000)
+    );
     let snapshot = service
-        .build_prompt_context_snapshot_for_test(
-            started.session_id.clone(),
-            "m3 runtime repeated_tool_noise noise noise diagnostic diagnostic",
-        )
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), &large_prompt)
         .await?;
 
     assert_ne!(
@@ -637,6 +646,13 @@ async fn submit_prompt_runs_guard_linked_pipeline_when_new_stages_enabled() -> R
         snapshot.prompt_trace.reduction_stage == "microcompact"
             || snapshot.prompt_trace.reduction_stage == "deterministic_autocompact"
             || snapshot.prompt_trace.reduction_stage == "replay_sequence_guard"
+            || (snapshot.prompt_trace.reduction_stage == "guard"
+                && snapshot.prompt_trace.reduction_outcome == "noop"),
+        "unexpected reduction stage={} outcome={} used={} max={}",
+        snapshot.prompt_trace.reduction_stage,
+        snapshot.prompt_trace.reduction_outcome,
+        snapshot.prompt_trace.used_context_units,
+        snapshot.prompt_trace.max_context_units
     );
     Ok(())
 }

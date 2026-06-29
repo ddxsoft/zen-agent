@@ -12,6 +12,7 @@ pub(crate) fn reduce_legacy_preserved(input: ReductionInput) -> ReductionResult 
             bytes_freed: 0,
         },
         guard_state_update: None,
+        checkpoint_update: None,
         stage: Some("production".to_owned()),
     }
 }

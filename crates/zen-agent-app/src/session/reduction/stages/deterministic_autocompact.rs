@@ -1,5 +1,7 @@
 use anyhow::Result;
-use zen_agent_domain::{ReductionOutcome, RuntimeEventRecord};
+use zen_agent_domain::{
+    CompactionCheckpointRecord, ReductionOutcome, RuntimeEventRecord, SessionId,
+};
 
 use crate::session::reduction::{pipeline, SourceSequenceRange};
 
@@ -7,9 +9,11 @@ use crate::session::reduction::{pipeline, SourceSequenceRange};
 pub(crate) struct DeterministicAutocompactStageResult {
     pub outcome: ReductionOutcome,
     pub bytes_freed: u64,
+    pub checkpoint: Option<CompactionCheckpointRecord>,
 }
 
 pub(crate) fn run_deterministic_autocompact_stage(
+    session_id: Option<SessionId>,
     events: &[RuntimeEventRecord],
     replay_baseline_ranges: &[SourceSequenceRange],
 ) -> Result<Option<DeterministicAutocompactStageResult>> {
@@ -27,10 +31,20 @@ pub(crate) fn run_deterministic_autocompact_stage(
         return Ok(None);
     }
 
+    let checkpoint = session_id
+        .map(|session_id| {
+            crate::session::workflow::compression::checkpoint_record_from_decision(
+                session_id, &decision, None,
+            )
+        })
+        .transpose()?;
+    let checkpoint_id = checkpoint
+        .as_ref()
+        .map(|record| record.evidence.checkpoint_id.0.to_string())
+        .unwrap_or_else(|| "call_time_deterministic".to_owned());
     Ok(Some(DeterministicAutocompactStageResult {
-        outcome: ReductionOutcome::DeterministicCompactionApplied {
-            checkpoint_id: "call_time_deterministic".to_owned(),
-        },
+        outcome: ReductionOutcome::DeterministicCompactionApplied { checkpoint_id },
         bytes_freed: decision.input_bytes.saturating_sub(decision.output_bytes) as u64,
+        checkpoint,
     }))
 }

@@ -45,6 +45,11 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
 
     async fn upsert_context_guard_state(&self, state: ContextGuardState) -> Result<()>;
 
+    async fn insert_compaction_checkpoint(
+        &self,
+        checkpoint: zen_agent_domain::CompactionCheckpointRecord,
+    ) -> Result<()>;
+
     async fn append_model_loop_context_runtime_event(
         &self,
         session_id: &SessionId,
@@ -61,7 +66,7 @@ impl ModelLoopContextService {
         runtime: &R,
         input: ModelLoopContextSignalInput,
         next_sequence_no: &mut i64,
-    ) -> Result<()>
+    ) -> Result<crate::session::reduction::AppliedReduction>
     where
         R: ModelLoopContextRuntimePort + ?Sized,
     {
@@ -89,8 +94,15 @@ impl ModelLoopContextService {
             events.clone(),
         )
         .await?;
-        if let Some(guard_state) = applied_reduction.guard_state_update {
-            runtime.upsert_context_guard_state(guard_state).await?;
+        if let Some(ref guard_state) = applied_reduction.guard_state_update {
+            runtime
+                .upsert_context_guard_state(guard_state.clone())
+                .await?;
+        }
+        if let Some(ref checkpoint) = applied_reduction.checkpoint_update {
+            runtime
+                .insert_compaction_checkpoint(checkpoint.clone())
+                .await?;
         }
         Self::record_model_loop_context_signal(
             runtime,
@@ -99,7 +111,8 @@ impl ModelLoopContextService {
             next_sequence_no,
             &trace,
         )
-        .await
+        .await?;
+        Ok(applied_reduction)
     }
 
     pub(crate) async fn record_model_loop_context_signal<R>(

@@ -87,16 +87,18 @@ impl ModelTurnLoopService {
 
         for turn_index in 0..MAX_MODEL_TOOL_TURNS {
             if turn_index > 0 {
-                ModelLoopContextService::emit_repeated_model_loop_context_signal(
-                    runtime,
-                    ModelLoopContextSignalInput {
-                        session: session.clone(),
-                        executing_task: executing_task.clone(),
-                        messages: messages.clone(),
-                    },
-                    &mut next_sequence_no,
-                )
-                .await?;
+                let applied_reduction =
+                    ModelLoopContextService::emit_repeated_model_loop_context_signal(
+                        runtime,
+                        ModelLoopContextSignalInput {
+                            session: session.clone(),
+                            executing_task: executing_task.clone(),
+                            messages: messages.clone(),
+                        },
+                        &mut next_sequence_no,
+                    )
+                    .await?;
+                messages = applied_reduction.messages;
             }
 
             let completion = if turn_index == 0 {

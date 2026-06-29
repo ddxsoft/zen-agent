@@ -1,0 +1,13 @@
+Serialized regression passed on 2026-06-29T17:22:00.4508998+08:00.
+
+Command:
+  cargo test -q -j 1
+
+Summary:
+  2337 passed
+  0 failed
+  1 ignored
+  Duration: 1752.097s
+
+Notes:
+  Existing zen-agent-app unused-import/dead-code warnings repeated.

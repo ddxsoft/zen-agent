@@ -2271,6 +2271,82 @@ fn replay_baseline_prevents_double_microcompact() {
 }
 
 #[test]
+fn production_pipeline_respects_replay_baseline_without_fallback_compaction() -> Result<()> {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.deterministic_autocompact_enabled = true;
+    policy.compaction_trigger_percent = 60;
+
+    let outcome = zen_agent_app::reduce_messages_with_production_context_and_events_for_test(
+        vec![zen_agent_domain::ModelMessage::user(
+            "call-time compaction candidate",
+        )],
+        policy,
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        None,
+        vec![(1, 2)],
+        Some(85),
+        vec![
+            (
+                "UserPromptSubmitted",
+                serde_json::to_string(&UserPromptSubmittedPayload {
+                    prompt_text: "current_task_goal: finish replay guard".to_owned(),
+                })?,
+            ),
+            (
+                "AssistantTurnCompleted",
+                serde_json::to_string(&AssistantTurnCompletedPayload {
+                    assistant_text: "completed_steps: compacted already".to_owned(),
+                })?,
+            ),
+        ],
+    )?;
+
+    assert_eq!(outcome.outcome, zen_agent_domain::ReductionOutcome::NoOp);
+    assert_eq!(outcome.stage.as_deref(), Some("replay_sequence_guard"));
+    assert_eq!(outcome.stats.bytes_freed, 0);
+    Ok(())
+}
+
+#[test]
+fn production_pipeline_uses_pressure_percent_not_raw_used_units() -> Result<()> {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.deterministic_autocompact_enabled = true;
+    policy.compaction_trigger_percent = 60;
+
+    let outcome = zen_agent_app::reduce_messages_with_production_pressure_for_test(
+        vec![zen_agent_domain::ModelMessage::user(
+            "30 percent should not compact",
+        )],
+        policy,
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        300,
+        1_000,
+        vec![
+            (
+                "UserPromptSubmitted",
+                serde_json::to_string(&UserPromptSubmittedPayload {
+                    prompt_text: "current_task_goal: stay below threshold".to_owned(),
+                })?,
+            ),
+            (
+                "AssistantTurnCompleted",
+                serde_json::to_string(&AssistantTurnCompletedPayload {
+                    assistant_text: "completed_steps: enough evidence exists".to_owned(),
+                })?,
+            ),
+        ],
+    )?;
+
+    assert_eq!(outcome.outcome, zen_agent_domain::ReductionOutcome::NoOp);
+    assert_eq!(outcome.stats.bytes_freed, 0);
+    Ok(())
+}
+
+#[test]
 fn production_context_hard_limit_with_disabled_compaction_returns_context_exhausted() {
     let mut policy = zen_agent_domain::ContextReductionPolicy::default();
     policy.new_reduction_stages_enabled = true;

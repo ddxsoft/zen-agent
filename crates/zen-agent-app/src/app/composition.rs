@@ -4417,6 +4417,11 @@ impl RuntimeArchitecture {
                 .upsert_context_guard_state(guard_state)
                 .await?;
         }
+        if let Some(checkpoint) = applied_reduction.checkpoint_update {
+            self.context_projection_store()
+                .insert_compaction_checkpoint(checkpoint)
+                .await?;
+        }
         snapshot.messages = applied_reduction.messages;
         Ok(snapshot)
     }

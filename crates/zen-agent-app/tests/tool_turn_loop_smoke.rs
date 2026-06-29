@@ -182,7 +182,10 @@ async fn tool_loop_rechecks_context_pressure_before_second_model_call() -> Resul
         .session()
         .submit_prompt(
             started.session_id.clone(),
-            "please use a tool to echo hello".to_owned(),
+            format!(
+                "please use a tool to echo hello {}",
+                "context ".repeat(2_000)
+            ),
         )
         .await?;
     let events = service
@@ -323,6 +326,12 @@ async fn tool_loop_runs_guard_linked_pipeline_when_new_stages_enabled() -> Resul
             || signal
                 .payload_json
                 .contains("reduction_stage=replay_sequence_guard")
+            || (signal.payload_json.contains("reduction_stage=guard")
+                && signal
+                    .payload_json
+                    .contains(r#""reduction_outcome":"noop""#)),
+        "unexpected tool-loop reduction signal: {}",
+        signal.payload_json
     );
     Ok(())
 }

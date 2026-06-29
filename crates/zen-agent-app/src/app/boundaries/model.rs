@@ -455,6 +455,17 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         Ok(())
     }
 
+    async fn insert_compaction_checkpoint(
+        &self,
+        checkpoint: zen_agent_domain::CompactionCheckpointRecord,
+    ) -> anyhow::Result<()> {
+        self.handles
+            .context_projections
+            .insert_compaction_checkpoint(checkpoint)
+            .await?;
+        Ok(())
+    }
+
     async fn append_model_loop_context_runtime_event(
         &self,
         session_id: &SessionId,

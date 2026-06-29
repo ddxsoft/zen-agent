@@ -63,6 +63,7 @@ pub struct ProductionReductionTestOutcome {
     pub outcome: ReductionOutcome,
     pub messages: Vec<ModelMessage>,
     pub stats: ContextReductionStats,
+    pub stage: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +92,7 @@ pub struct GuardLinkedPipelineFailureFixtureOutcome {
 pub(crate) struct AppliedReduction {
     pub messages: Vec<ModelMessage>,
     pub guard_state_update: Option<ContextGuardState>,
+    pub checkpoint_update: Option<zen_agent_domain::CompactionCheckpointRecord>,
 }
 
 pub async fn summarize_tool_output_with_optional_llm_for_test(
@@ -273,6 +275,7 @@ pub fn reduce_messages_with_production_orchestrator_for_test(
         outcome: result.outcome,
         messages: result.messages,
         stats: result.stats,
+        stage: result.stage,
     })
 }
 
@@ -309,6 +312,7 @@ pub fn reduce_messages_with_production_context_for_test(
             calibration_source: "fixture".to_owned(),
             calibration_note: None,
             calibrated_used_units: utilization_pct.map(u32::from),
+            calibrated_max_units: Some(100),
         },
         policy,
         invocation,
@@ -328,6 +332,109 @@ pub fn reduce_messages_with_production_context_for_test(
         outcome: result.outcome,
         messages: result.messages,
         stats: result.stats,
+        stage: result.stage,
+    })
+}
+
+pub fn reduce_messages_with_production_context_and_events_for_test(
+    messages: Vec<ModelMessage>,
+    policy: ContextReductionPolicy,
+    invocation: ReductionInvocation,
+    guard_state: Option<ContextGuardState>,
+    replay_baseline_ranges: Vec<(i64, i64)>,
+    utilization_pct: Option<u8>,
+    events: Vec<(&str, String)>,
+) -> Result<ProductionReductionTestOutcome> {
+    reduce_messages_with_production_pressure_context_and_events_for_test(
+        messages,
+        policy,
+        invocation,
+        guard_state,
+        replay_baseline_ranges,
+        utilization_pct.map(u32::from),
+        Some(100),
+        events,
+    )
+}
+
+pub fn reduce_messages_with_production_pressure_for_test(
+    messages: Vec<ModelMessage>,
+    policy: ContextReductionPolicy,
+    invocation: ReductionInvocation,
+    used_units: u32,
+    max_units: u32,
+    events: Vec<(&str, String)>,
+) -> Result<ProductionReductionTestOutcome> {
+    reduce_messages_with_production_pressure_context_and_events_for_test(
+        messages,
+        policy,
+        invocation,
+        None,
+        Vec::new(),
+        Some(used_units),
+        Some(max_units),
+        events,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reduce_messages_with_production_pressure_context_and_events_for_test(
+    messages: Vec<ModelMessage>,
+    policy: ContextReductionPolicy,
+    invocation: ReductionInvocation,
+    guard_state: Option<ContextGuardState>,
+    replay_baseline_ranges: Vec<(i64, i64)>,
+    used_units: Option<u32>,
+    max_units: Option<u32>,
+    events: Vec<(&str, String)>,
+) -> Result<ProductionReductionTestOutcome> {
+    let orchestrator = ProductionContextReductionOrchestrator;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let session_id = guard_state
+        .as_ref()
+        .map(|state| state.session_id.clone())
+        .unwrap_or_else(|| SessionId(uuid::Uuid::from_u128(0x109)));
+    let replay_baseline_ranges = replay_baseline_ranges
+        .into_iter()
+        .map(
+            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+                source_first_sequence_no,
+                source_last_sequence_no,
+            },
+        )
+        .collect();
+    let runtime_events = runtime_events_from_fixture_for_test(session_id.clone(), events)?;
+    let input = ReductionInput {
+        messages,
+        pressure: crate::session::workflow::context_pressure::ResolvedPressureCalibration {
+            pressure_source: ContextPressureSource::HeuristicEstimate,
+            pressure_source_legacy_alias: Some("heuristic".to_owned()),
+            calibration_source: "fixture".to_owned(),
+            calibration_note: None,
+            calibrated_used_units: used_units,
+            calibrated_max_units: max_units,
+        },
+        policy,
+        invocation,
+        production_context: Some(ProductionReductionContext {
+            session_id,
+            workspace_id: "default".to_owned(),
+            invocation,
+            projection_through_sequence_no: None,
+            replay_baseline_ranges,
+            guard_state,
+        }),
+        runtime_events,
+    };
+    let result = runtime.block_on(orchestrator.reduce_before_model_call(input))?;
+
+    Ok(ProductionReductionTestOutcome {
+        outcome: result.outcome,
+        messages: result.messages,
+        stats: result.stats,
+        stage: result.stage,
     })
 }
 
@@ -413,6 +520,7 @@ pub fn merge_production_reduction_trace_for_test(
         messages,
         stats,
         guard_state_update: None,
+        checkpoint_update: None,
         stage: None,
     };
     apply_reduction_result_to_trace(&mut trace, invocation, &result);
@@ -660,6 +768,32 @@ pub fn guard_linked_pipeline_failure_fixture_for_test(
     })
 }
 
+fn runtime_events_from_fixture_for_test(
+    session_id: SessionId,
+    events: Vec<(&str, String)>,
+) -> Result<Vec<RuntimeEventRecord>> {
+    events
+        .into_iter()
+        .enumerate()
+        .map(|(index, (event_kind, payload_json))| {
+            let event_kind = match event_kind {
+                "ToolCallCompleted" => RuntimeEventKind::ToolCallCompleted,
+                "UserPromptSubmitted" => RuntimeEventKind::UserPromptSubmitted,
+                "AssistantTurnCompleted" => RuntimeEventKind::AssistantTurnCompleted,
+                other => anyhow::bail!("unsupported fixture event kind: {other}"),
+            };
+            Ok(RuntimeEventRecord {
+                event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: (index + 1) as i64,
+                event_kind,
+                payload_json,
+                recorded_at: OffsetDateTime::from_unix_timestamp(1_700_000_000)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()
+}
+
 async fn reduce_messages_for_invocation(
     messages: Vec<ModelMessage>,
     trace: &mut crate::session::workflow::submit_prompt::PromptAssemblyTrace,
@@ -676,6 +810,7 @@ async fn reduce_messages_for_invocation(
         return Ok(AppliedReduction {
             messages,
             guard_state_update: None,
+            checkpoint_update: None,
         });
     }
 
@@ -686,6 +821,7 @@ async fn reduce_messages_for_invocation(
         calibration_source: trace.calibration_source.clone(),
         calibration_note: trace.calibration_note.clone(),
         calibrated_used_units: Some(trace.used_context_units),
+        calibrated_max_units: Some(trace.max_context_units),
     };
     let production_context = production_context_from_trace(
         session_id,
@@ -710,6 +846,7 @@ async fn reduce_messages_for_invocation(
     Ok(AppliedReduction {
         messages: result.messages,
         guard_state_update: result.guard_state_update,
+        checkpoint_update: result.checkpoint_update,
     })
 }
 
