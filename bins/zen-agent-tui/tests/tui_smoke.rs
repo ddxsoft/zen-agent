@@ -1058,6 +1058,26 @@ fn tui_session_diagnostics_renders_llm_compaction_operator_surface() {
 }
 
 #[test]
+fn tui_session_diagnostics_renders_v0_10_3_effective_units() {
+    let raw_tool_sentinel = "v0.10.3 m4 raw tool payload should not render";
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        context_effective_units_before: Some(7200),
+        context_effective_units_after: Some(4100),
+        reduction_apply_mode: Some("ProjectionReload".to_owned()),
+        reduction_apply_degraded_reason: Some("none".to_owned()),
+        latest_tool_message: raw_tool_sentinel.to_owned(),
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 260, 30);
+
+    assert!(rendered.contains("context_effective_units before=7200 after=4100"));
+    assert!(rendered.contains("apply=ProjectionReload"));
+    assert!(rendered.contains("degraded=none"));
+    assert!(!rendered.contains(raw_tool_sentinel));
+}
+
+#[test]
 fn tui_session_diagnostics_renders_streaming_provider_evidence() {
     let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
         latest_thinking_delta_count: Some(2),

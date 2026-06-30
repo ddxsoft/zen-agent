@@ -193,6 +193,22 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         _ => String::new(),
     };
     lines.push(format!("context: {context}"));
+    lines.push(format!(
+        "context_effective_units before={} after={} apply={} degraded={}",
+        snapshot
+            .context_effective_units_before
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "unknown".to_owned()),
+        snapshot
+            .context_effective_units_after
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "unknown".to_owned()),
+        snapshot.reduction_apply_mode.as_deref().unwrap_or("unknown"),
+        snapshot
+            .reduction_apply_degraded_reason
+            .as_deref()
+            .unwrap_or("none")
+    ));
     lines.push(format!("latest_experience: {latest_experience}"));
     lines.push(format!("profile context: {profile_context}"));
     lines.push(format!("active skill versions: {active_skill_versions}"));

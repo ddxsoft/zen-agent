@@ -2223,6 +2223,26 @@ fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
 }
 
 #[test]
+fn cli_session_diagnostics_renders_v0_10_3_effective_units() {
+    let raw_prompt_sentinel = "v0.10.3 m4 raw prompt should not render";
+    let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
+        context_effective_units_before: Some(7200),
+        context_effective_units_after: Some(4100),
+        reduction_apply_mode: Some("ProjectionReload".to_owned()),
+        reduction_apply_degraded_reason: Some("none".to_owned()),
+        latest_tool_message: raw_prompt_sentinel.to_owned(),
+        ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_cli::format_diagnostics(&snapshot);
+
+    assert!(rendered.contains("context_effective_units before=7200 after=4100"));
+    assert!(rendered.contains("apply=ProjectionReload"));
+    assert!(rendered.contains("degraded=none"));
+    assert!(!rendered.contains(raw_prompt_sentinel));
+}
+
+#[test]
 fn cli_diagnostics_formats_compression_retry_surface() {
     let rendered =
         zen_agent_cli::format_diagnostics(&zen_agent_cli::client::SessionDiagnosticsSnapshot {

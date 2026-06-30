@@ -1346,7 +1346,7 @@ pub fn draw_session_diagnostics_dashboard(
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\nstreaming_evidence: {}\ncontext: {}\nprofile: {} | learning: {}\nmemory: {}\nrecovery: {} | compression: {}\nexplain: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
+            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\nstreaming_evidence: {}\ncontext: {}\ncontext_effective_units before={} after={} apply={} degraded={}\nprofile: {} | learning: {}\nmemory: {}\nrecovery: {} | compression: {}\nexplain: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
@@ -1368,6 +1368,19 @@ pub fn draw_session_diagnostics_dashboard(
                 (Some(state), _, _) => state.to_owned(),
                 _ => String::new(),
             },
+            snapshot
+                .context_effective_units_before
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "unknown".to_owned()),
+            snapshot
+                .context_effective_units_after
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "unknown".to_owned()),
+            snapshot.reduction_apply_mode.as_deref().unwrap_or("unknown"),
+            snapshot
+                .reduction_apply_degraded_reason
+                .as_deref()
+                .unwrap_or("none"),
             format_profile_context(
                 snapshot.profile_context_state.as_deref(),
                 snapshot.profile_context_count,
