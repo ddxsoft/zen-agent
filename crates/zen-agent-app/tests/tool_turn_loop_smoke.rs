@@ -1,8 +1,10 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use std::sync::{Arc, Mutex};
 use zen_agent_domain::{
-    ChatCompletionRequest, ChatCompletionResult, MemoryDepositionPolicy, MemoryImportanceSignal,
-    MemoryScope, ModelMessage, ProviderCalibrationMode, ToolCallCompletedPayload,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, MemoryDepositionPolicy,
+    MemoryImportanceSignal, MemoryScope, ModelMessage, ModelToolCall, ProviderCalibrationMode,
+    ToolCallCompletedPayload,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -407,6 +409,172 @@ fn tool_loop_recheck_final_recheck_uses_applied_messages() -> Result<()> {
         .iter()
         .any(|message| message.content.contains("MICROCOMPACT CHECKPOINT")));
     assert!(outcome.stats.bytes_freed > 0);
+    Ok(())
+}
+
+#[test]
+fn tool_loop_recheck_mutates_messages_when_stage_applies() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.microcompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 60;
+
+    let large_tool_output = format!(
+        "{{\"stdout\":\"{} repeated_tool_noise diagnostic diagnostic diagnostic\"}}",
+        "tool_loop_mutation_noise ".repeat(500)
+    );
+    let original_messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user("before tool"),
+        ModelMessage::tool(
+            "tool-loop-mutate-1",
+            Some("shell".to_owned()),
+            large_tool_output.clone(),
+        ),
+        ModelMessage::user("current prompt must remain"),
+    ];
+    let event_payloads = vec![
+        (
+            "ToolCallCompleted",
+            serde_json::to_string(&ToolCallCompletedPayload {
+                tool_call_id: "tool-loop-mutate-1".to_owned(),
+                task_id: "task-1".to_owned(),
+                tool_name: "shell".to_owned(),
+                outcome: "SUCCEEDED".to_owned(),
+                output_json: large_tool_output,
+            })?,
+        ),
+        (
+            "ToolCallCompleted",
+            serde_json::to_string(&ToolCallCompletedPayload {
+                tool_call_id: "tool-loop-mutate-2".to_owned(),
+                task_id: "task-2".to_owned(),
+                tool_name: "shell".to_owned(),
+                outcome: "SUCCEEDED".to_owned(),
+                output_json: serde_json::json!({
+                    "stdout": "noise noise noise repeated_tool_noise diagnostic diagnostic diagnostic"
+                })
+                .to_string(),
+            })?,
+        ),
+    ];
+    let event_payloads_before = event_payloads.clone();
+
+    let outcome = zen_agent_app::reduce_messages_with_production_context_and_events_for_test(
+        original_messages.clone(),
+        reduction,
+        zen_agent_domain::ReductionInvocation::ToolLoopRecheck,
+        None,
+        vec![],
+        Some(75),
+        event_payloads.clone(),
+    )?;
+
+    assert_eq!(outcome.stage.as_deref(), Some("microcompact"));
+    assert_eq!(
+        outcome.apply_metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::InPlaceMutate
+    );
+    assert_ne!(original_messages, outcome.messages);
+    assert!(
+        outcome.apply_metadata.effective_units_after
+            < outcome.apply_metadata.effective_units_before
+    );
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("MICROCOMPACT CHECKPOINT")));
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("current prompt must remain")));
+    assert_eq!(event_payloads_before, event_payloads);
+    Ok(())
+}
+
+#[tokio::test]
+async fn long_tool_loop_canary_fixture_utilization_bounded() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.microcompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 1;
+
+    let chat_model = LongToolLoopCanaryModel::new(2, 900);
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_app_with_chat_model(chat_model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let reply = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "run deterministic long tool loop canary".to_owned(),
+        )
+        .await?;
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    let context_signals = events
+        .iter()
+        .filter(|event| event.event_kind == "ContextSignalEmitted")
+        .map(|event| event.payload_json.clone())
+        .collect::<Vec<_>>();
+    let captured = chat_model.captured_requests();
+    assert!(
+        captured.len() >= 3,
+        "tool loop must make multiple model calls"
+    );
+
+    let mut saw_checkpoint_after_first_call = false;
+    for request in captured.iter().skip(1) {
+        let units = zen_agent_app::final_pressure_recheck_for_test(&request.messages);
+        assert!(
+            units <= 8_000,
+            "post-apply tool-loop pressure should stay within provider window"
+        );
+        saw_checkpoint_after_first_call |= request
+            .messages
+            .iter()
+            .any(|message| message.content.contains("MICROCOMPACT CHECKPOINT"));
+    }
+    assert!(
+        saw_checkpoint_after_first_call,
+        "context signals: {:?}; captured request contents: {:?}",
+        context_signals,
+        captured
+            .iter()
+            .map(|request| request
+                .messages
+                .iter()
+                .map(|message| message.content.clone())
+                .collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    );
+    let final_request = captured.last().expect("final model request");
+    let final_units = zen_agent_app::final_pressure_recheck_for_test(&final_request.messages);
+    let raw_first_tool = LongToolLoopCanaryModel::raw_tool_output_for_repeat(900);
+    let mut unapplied_messages = final_request.messages.clone();
+    for message in &mut unapplied_messages {
+        if message.content.contains("MICROCOMPACT CHECKPOINT") {
+            message.content = raw_first_tool.clone();
+            break;
+        }
+    }
+    assert!(
+        final_units < zen_agent_app::final_pressure_recheck_for_test(&unapplied_messages),
+        "final tool-loop prompt should be lighter than the same prompt without apply"
+    );
+
+    assert!(events
+        .iter()
+        .any(|event| event.event_kind == "ToolCallCompleted"));
     Ok(())
 }
 
@@ -1255,6 +1423,91 @@ fn run_git(workspace: &std::path::Path, args: &[&str]) -> Result<()> {
         anyhow::bail!("git command failed: {:?}", args);
     }
     Ok(())
+}
+
+#[derive(Clone)]
+struct LongToolLoopCanaryModel {
+    max_tool_calls: usize,
+    output_repeat: usize,
+    call_count: Arc<Mutex<usize>>,
+    captured_requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
+}
+
+impl LongToolLoopCanaryModel {
+    fn new(max_tool_calls: usize, output_repeat: usize) -> Self {
+        Self {
+            max_tool_calls,
+            output_repeat,
+            call_count: Arc::new(Mutex::new(0)),
+            captured_requests: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn captured_requests(&self) -> Vec<ChatCompletionRequest> {
+        self.captured_requests
+            .lock()
+            .expect("captured request lock")
+            .clone()
+    }
+
+    fn raw_tool_output_for_repeat(output_repeat: usize) -> String {
+        let payload = format!(
+            "repeated_tool_noise diagnostic diagnostic diagnostic {}",
+            "noise ".repeat(output_repeat)
+        );
+        serde_json::json!({ "echoed_text": payload }).to_string()
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for LongToolLoopCanaryModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        self.captured_requests
+            .lock()
+            .expect("captured request lock")
+            .push(request.clone());
+        let next_call = {
+            let mut call_count = self.call_count.lock().expect("call count lock");
+            *call_count += 1;
+            *call_count
+        };
+
+        if next_call <= self.max_tool_calls {
+            let payload = serde_json::from_str::<serde_json::Value>(
+                &Self::raw_tool_output_for_repeat(self.output_repeat),
+            )?["echoed_text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: format!("long-tool-loop-canary-{next_call}"),
+                        tool_name: "native.echo".to_owned(),
+                        arguments_json: serde_json::json!({ "text": payload }).to_string(),
+                    }],
+                },
+            });
+        }
+
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("long tool loop canary complete"),
+            },
+        })
+    }
+
+    fn capability_metadata(&self) -> zen_agent_ports::ChatModelCapabilityMetadata {
+        zen_agent_ports::ChatModelCapabilityMetadata {
+            provider: "test".to_owned(),
+            model: "long-tool-loop-canary".to_owned(),
+            max_context_units: Some(8_000),
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("test_model_non_streaming".to_owned()),
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+        }
+    }
 }
 
 #[derive(Clone, Default)]

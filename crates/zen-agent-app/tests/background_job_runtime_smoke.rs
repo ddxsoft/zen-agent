@@ -132,7 +132,7 @@ async fn context_pressure_threshold_reuses_prompt_assembly_evidence() -> Result<
 }
 
 #[tokio::test]
-async fn archivist_gate_requires_growth_tools_turns_and_in_progress_lock() -> Result<()> {
+async fn archivist_gate_requires_tool_call_floor_and_in_progress_lock() -> Result<()> {
     let mut policy = threshold_policy_with_counts(1, 1, 0);
     policy.thresholds.min_token_growth = 4_000;
     policy.thresholds.min_tool_calls = 8;
@@ -167,8 +167,12 @@ async fn archivist_gate_requires_growth_tools_turns_and_in_progress_lock() -> Re
         .list_task_background_jobs(check_task.task_id.clone())
         .await?;
     let output = jobs[0].output_json.as_deref().expect("threshold output");
-    assert!(output.contains("\"outcome\":\"token_growth\""));
-    assert!(output.contains("\"fired\":false"));
+    assert!(
+        output.contains("\"outcome\":\"tool_call_count\""),
+        "{output}"
+    );
+    assert!(output.contains("\"fired\":true"), "{output}");
+    assert!(output.contains("\"tool_call_count\":0"), "{output}");
     assert!(!output.contains("first turn below m4 gate"));
 
     service
