@@ -31,6 +31,7 @@ mod policy;
 mod profile_store;
 mod provider_check_store;
 mod provider_profile_store;
+mod reduction_metrics_store;
 mod remote_registry;
 mod runtime_event_store;
 mod runtime_resolver;
@@ -47,6 +48,7 @@ mod task_store;
 mod tool_call_store;
 mod tool_executor;
 mod tool_registry;
+mod workspace_reduction_policy_store;
 
 use zen_agent_domain::WorkspaceId;
 
@@ -134,6 +136,7 @@ pub use provider_check_store::ProviderCheckStorePort;
 pub use provider_profile_store::{
     ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
 };
+pub use reduction_metrics_store::ReductionMetricsStorePort;
 pub use remote_registry::{
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceQuery, RemoteRegistryEvidenceStorePort,
     RemoteRegistryRefreshOutcome, RemoteRegistryRefreshRequest, RemoteRegistryRefreshStatus,
@@ -163,6 +166,9 @@ pub use tool_executor::{
     ToolOutputCompactorPort,
 };
 pub use tool_registry::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
+pub use workspace_reduction_policy_store::{
+    WorkspaceReductionPolicyOverrideRecord, WorkspaceReductionPolicyStorePort,
+};
 
 pub trait WorkspacePort {
     fn current_workspace(&self) -> WorkspaceId;

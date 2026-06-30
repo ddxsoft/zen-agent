@@ -31,7 +31,10 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
         events: &[RuntimeEventRecord],
     ) -> PromptPressureInput;
 
-    fn context_reduction_policy(&self) -> ContextReductionPolicy;
+    async fn context_reduction_policy_for_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> Result<ContextReductionPolicy>;
 
     async fn context_guard_state(
         &self,
@@ -56,6 +59,13 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
         next_sequence_no: &mut i64,
         event_kind: RuntimeEventKind,
         payload_json: String,
+    ) -> Result<()>;
+
+    async fn append_model_loop_reduction_metric_sample(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        trace: &PromptAssemblyTrace,
     ) -> Result<()>;
 }
 
@@ -86,7 +96,9 @@ impl ModelLoopContextService {
         let applied_reduction = crate::session::reduction::reduce_tool_loop_recheck_messages(
             messages,
             &mut trace,
-            runtime.context_reduction_policy(),
+            runtime
+                .context_reduction_policy_for_workspace(&session.workspace_id)
+                .await?,
             session.session_id.clone(),
             session.workspace_id.clone(),
             guard_state,
@@ -135,6 +147,9 @@ impl ModelLoopContextService {
                     trace,
                 ))?,
             )
+            .await?;
+        runtime
+            .append_model_loop_reduction_metric_sample(session, executing_task, trace)
             .await
     }
 }

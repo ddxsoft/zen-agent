@@ -759,6 +759,13 @@ pub(crate) enum DiagnosticsCommand {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    ReductionMetrics {
+        workspace_id: String,
+        #[arg(long, default_value_t = 0)]
+        window_start_unix_secs: i64,
+        #[arg(long, default_value_t = i64::MAX)]
+        window_end_unix_secs: i64,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -3422,6 +3429,22 @@ async fn run_cli(cli: Cli) -> Result<()> {
                         goal_id,
                         channel_adapter_id,
                         limit,
+                    )
+                    .await?
+                );
+            }
+            DiagnosticsCommand::ReductionMetrics {
+                workspace_id,
+                window_start_unix_secs,
+                window_end_unix_secs,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_reduction_metrics_command(
+                        endpoint,
+                        workspace_id,
+                        window_start_unix_secs,
+                        window_end_unix_secs,
                     )
                     .await?
                 );

@@ -2753,6 +2753,39 @@ message GetAggregatedDiagnosticsRequest {
   uint32 limit = 4;
 }
 
+message GetWorkspaceReductionMetricsRequest {
+  string workspace_id = 1;
+  int64 window_start_unix_secs = 2;
+  int64 window_end_unix_secs = 3;
+}
+
+message ReductionMetricsRollup {
+  string workspace_id = 1;
+  string policy_digest = 2;
+  string policy_source = 3;
+  string provider = 4;
+  string model = 5;
+  uint32 effective_max_context_units = 6;
+  string invocation_kind = 7;
+  uint32 sample_schema_revision = 8;
+  int64 window_start_unix_secs = 9;
+  int64 window_end_unix_secs = 10;
+  uint64 eligible_invocation_count = 11;
+  uint64 apply_success_count = 12;
+  uint64 noop_count = 13;
+  uint64 context_exhausted_count = 14;
+  uint64 compaction_disabled_count = 15;
+  uint64 replay_baseline_skip_count = 16;
+  uint64 degraded_reason_nonzero_count = 17;
+  optional uint32 effective_units_ratio_p95_x100 = 18;
+  bool insufficient_data = 19;
+  optional string insufficient_data_reason = 20;
+}
+
+message GetWorkspaceReductionMetricsReply {
+  repeated ReductionMetricsRollup rollups = 1;
+}
+
 message AggregatedDiagnosticsSnapshot {
   string scope_kind = 1;
   string session_id = 2;
@@ -3426,6 +3459,7 @@ service DiagnosticsControl {
   rpc GetSessionDiagnostics(GetSessionDiagnosticsRequest) returns (GetSessionDiagnosticsReply);
   rpc GetTaskDiagnostics(GetTaskDiagnosticsRequest) returns (GetTaskDiagnosticsReply);
   rpc GetAggregatedDiagnostics(GetAggregatedDiagnosticsRequest) returns (GetAggregatedDiagnosticsReply);
+  rpc GetWorkspaceReductionMetrics(GetWorkspaceReductionMetricsRequest) returns (GetWorkspaceReductionMetricsReply);
   rpc GetReadiness(GetReadinessRequest) returns (GetReadinessReply);
   rpc BootstrapManagedRuntime(BootstrapManagedRuntimeRequest) returns (BootstrapManagedRuntimeReply);
   rpc ListExternalSourceTrustPolicies(ListExternalSourceTrustPoliciesRequest) returns (ListExternalSourceTrustPoliciesReply);

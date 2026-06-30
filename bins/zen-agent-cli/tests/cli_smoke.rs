@@ -1761,6 +1761,73 @@ async fn cli_aggregated_diagnostics_renders_session_goal_channel_summary() -> Re
     Ok(())
 }
 
+#[test]
+fn cli_formats_reduction_metrics_rollups_without_raw_payload_fields() {
+    let rendered = zen_agent_cli::format_reduction_metrics_rollups(&[
+        zen_agent_cli::client::ReductionMetricsRollupSnapshot {
+            workspace_id: "default".to_owned(),
+            policy_digest: "sha256:policy".to_owned(),
+            policy_source: "workspace_override".to_owned(),
+            provider: "stub".to_owned(),
+            model: "stub-model".to_owned(),
+            effective_max_context_units: 1000,
+            invocation_kind: "submit_prompt".to_owned(),
+            sample_schema_revision: 1,
+            window_start_unix_secs: 10,
+            window_end_unix_secs: 20,
+            eligible_invocation_count: 50,
+            apply_success_count: 48,
+            noop_count: 1,
+            context_exhausted_count: 1,
+            compaction_disabled_count: 0,
+            replay_baseline_skip_count: 0,
+            degraded_reason_nonzero_count: 2,
+            effective_units_ratio_p95_x100: Some(9700),
+            insufficient_data: false,
+            insufficient_data_reason: None,
+        },
+    ]);
+
+    assert!(rendered.contains("reduction_metrics_rollups: 1"));
+    assert!(rendered.contains("workspace_id=default"));
+    assert!(rendered.contains("policy_digest=sha256:policy"));
+    assert!(rendered.contains("invocation=submit_prompt"));
+    assert!(rendered.contains("eligible=50"));
+    assert!(rendered.contains("p95_effective_units_ratio_x100=9700"));
+    assert!(!rendered.contains("raw_prompt"));
+    assert!(!rendered.contains("raw_tool"));
+}
+
+#[tokio::test]
+async fn cli_reduction_metrics_command_renders_sanitized_rollups() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let started = zen_agent_cli::run_start_session_command(endpoint.clone()).await?;
+    let session_id = extract_field(&started, "session_id");
+    submit_prompt(
+        endpoint.clone(),
+        session_id,
+        "CLI_REDUCTION_METRICS_RAW_PROMPT_SENTINEL",
+    )
+    .await?;
+
+    let rendered = zen_agent_cli::run_reduction_metrics_command(
+        endpoint.clone(),
+        "default".to_owned(),
+        0,
+        i64::MAX,
+    )
+    .await?;
+
+    assert!(rendered.contains("reduction_metrics_rollups:"));
+    assert!(!rendered.contains("CLI_REDUCTION_METRICS_RAW_PROMPT_SENTINEL"));
+    assert!(!rendered.contains("raw_prompt"));
+    assert!(!rendered.contains("raw_tool"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 #[tokio::test]
 async fn cli_lists_memory_evidence_for_session_scope() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

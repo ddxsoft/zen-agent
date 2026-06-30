@@ -2281,6 +2281,52 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
     )
 }
 
+pub fn format_reduction_metrics_rollups(
+    rollups: &[client::ReductionMetricsRollupSnapshot],
+) -> String {
+    let mut lines = vec![format!("reduction_metrics_rollups: {}", rollups.len())];
+    for rollup in rollups {
+        lines.push(format!(
+            concat!(
+                "workspace_id={workspace_id} policy_digest={policy_digest} ",
+                "policy_source={policy_source} provider={provider} model={model} ",
+                "max_units={max_units} invocation={invocation} schema={schema} ",
+                "window={window_start}..{window_end} eligible={eligible} ",
+                "apply_success={apply_success} noop={noop} context_exhausted={context_exhausted} ",
+                "compaction_disabled={compaction_disabled} replay_baseline_skip={replay_baseline_skip} ",
+                "degraded_reason_nonzero={degraded_reason_nonzero} ",
+                "p95_effective_units_ratio_x100={p95} insufficient_data={insufficient_data} ",
+                "insufficient_data_reason={insufficient_data_reason}"
+            ),
+            workspace_id = rollup.workspace_id,
+            policy_digest = rollup.policy_digest,
+            policy_source = rollup.policy_source,
+            provider = rollup.provider,
+            model = rollup.model,
+            max_units = rollup.effective_max_context_units,
+            invocation = rollup.invocation_kind,
+            schema = rollup.sample_schema_revision,
+            window_start = rollup.window_start_unix_secs,
+            window_end = rollup.window_end_unix_secs,
+            eligible = rollup.eligible_invocation_count,
+            apply_success = rollup.apply_success_count,
+            noop = rollup.noop_count,
+            context_exhausted = rollup.context_exhausted_count,
+            compaction_disabled = rollup.compaction_disabled_count,
+            replay_baseline_skip = rollup.replay_baseline_skip_count,
+            degraded_reason_nonzero = rollup.degraded_reason_nonzero_count,
+            p95 = rollup
+                .effective_units_ratio_p95_x100
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "n/a".to_owned()),
+            insufficient_data = rollup.insufficient_data,
+            insufficient_data_reason = rollup.insufficient_data_reason.as_deref().unwrap_or("")
+        ));
+    }
+    lines.push(String::new());
+    lines.join("\n")
+}
+
 pub fn format_readiness(snapshot: &client::ReadinessSnapshot) -> String {
     let mut lines = vec![
         format!("readiness: {}", snapshot.overall_state),
@@ -4242,6 +4288,22 @@ pub async fn run_aggregated_diagnostics_command(
     )
     .await?;
     Ok(format_aggregated_diagnostics(&snapshot))
+}
+
+pub async fn run_reduction_metrics_command(
+    endpoint: String,
+    workspace_id: String,
+    window_start_unix_secs: i64,
+    window_end_unix_secs: i64,
+) -> Result<String> {
+    let rollups = client::fetch_workspace_reduction_metrics(
+        endpoint,
+        workspace_id,
+        window_start_unix_secs,
+        window_end_unix_secs,
+    )
+    .await?;
+    Ok(format_reduction_metrics_rollups(&rollups))
 }
 
 pub async fn run_readiness_command(

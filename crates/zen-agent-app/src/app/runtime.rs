@@ -138,6 +138,54 @@ impl ZenAgentApp {
             .await
     }
 
+    pub async fn upsert_workspace_reduction_policy_override_for_test(
+        &self,
+        workspace_id: String,
+        override_policy: zen_agent_domain::ContextReductionPolicyOverride,
+    ) -> anyhow::Result<()> {
+        self.architecture()
+            .workspace_reduction_policy_store()
+            .upsert_workspace_reduction_policy_override(
+                workspace_id,
+                override_policy,
+                "test".to_owned(),
+                time::OffsetDateTime::now_utc(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn get_workspace_reduction_policy_override_for_test(
+        &self,
+        workspace_id: &str,
+    ) -> anyhow::Result<Option<zen_agent_ports::WorkspaceReductionPolicyOverrideRecord>> {
+        self.architecture()
+            .workspace_reduction_policy_store()
+            .get_workspace_reduction_policy_override(workspace_id)
+            .await
+    }
+
+    pub async fn append_reduction_metric_sample_for_test(
+        &self,
+        sample: zen_agent_domain::ReductionInvocationMetricSample,
+    ) -> anyhow::Result<()> {
+        self.architecture()
+            .reduction_metrics_store()
+            .append_reduction_invocation_metric_sample(sample)
+            .await
+    }
+
+    pub async fn get_workspace_reduction_metrics_rollup_for_test(
+        &self,
+        key: zen_agent_domain::ReductionMetricsComparabilityKey,
+        window: zen_agent_domain::ReductionMetricsWindow,
+    ) -> anyhow::Result<zen_agent_domain::ReductionMetricsRollup> {
+        self.architecture()
+            .reduction_metrics_store()
+            .get_reduction_metrics_rollup(key, window)
+            .await
+    }
+
     pub async fn get_readiness(
         &self,
         request: crate::ReadinessRequest,
@@ -224,6 +272,34 @@ impl DiagnosticsAppService<'_> {
     ) -> anyhow::Result<crate::AggregatedDiagnosticsSnapshot> {
         self.runtime
             .inspect_aggregated_diagnostics(self.runtime, request)
+            .await
+    }
+
+    pub async fn inspect_workspace_reduction_metrics(
+        &self,
+        workspace_id: String,
+        start_unix_secs: i64,
+        end_unix_secs: i64,
+    ) -> anyhow::Result<Vec<zen_agent_domain::ReductionMetricsRollup>> {
+        self.runtime
+            .reduction_metrics_store()
+            .list_reduction_metrics_rollups_for_workspace(
+                workspace_id,
+                zen_agent_domain::ReductionMetricsWindow {
+                    start_unix_secs,
+                    end_unix_secs,
+                },
+            )
+            .await
+    }
+
+    pub async fn inspect_workspace_reduction_metrics_for_test(
+        &self,
+        workspace_id: String,
+        start_unix_secs: i64,
+        end_unix_secs: i64,
+    ) -> anyhow::Result<Vec<zen_agent_domain::ReductionMetricsRollup>> {
+        self.inspect_workspace_reduction_metrics(workspace_id, start_unix_secs, end_unix_secs)
             .await
     }
 }

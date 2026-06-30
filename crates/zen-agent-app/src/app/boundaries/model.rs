@@ -55,7 +55,7 @@ use crate::{
             },
             replay::load_or_rebuild_session_prompt_context,
             skill_attachment::SkillAttachmentResolution,
-            submit_prompt::PromptPressureInput,
+            submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
         },
     },
     task::workflow::tool_calls::ParsedToolPrompt,
@@ -411,8 +411,14 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         self.prompt_pressure_input(session, events, None)
     }
 
-    fn context_reduction_policy(&self) -> zen_agent_domain::ContextReductionPolicy {
-        self.options().context_reduction_policy.clone()
+    async fn context_reduction_policy_for_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> anyhow::Result<zen_agent_domain::ContextReductionPolicy> {
+        Ok(self
+            .resolved_context_reduction_policy_for_workspace(workspace_id)
+            .await?
+            .policy)
     }
 
     async fn context_guard_state(
@@ -476,6 +482,20 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         self.append_runtime_event(session_id, next_sequence_no, event_kind, payload_json)
             .await?;
         Ok(())
+    }
+
+    async fn append_model_loop_reduction_metric_sample(
+        &self,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        trace: &PromptAssemblyTrace,
+    ) -> anyhow::Result<()> {
+        self.append_reduction_metric_sample_from_trace(
+            &session.session_id,
+            &executing_task.task_id,
+            trace,
+        )
+        .await
     }
 }
 
@@ -775,11 +795,11 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         input: &PreparedModelPromptContext,
         next_sequence_no: &mut i64,
     ) -> anyhow::Result<Option<SubmitPromptResult>> {
-        if !self
-            .options()
-            .context_reduction_policy
-            .new_reduction_stages_enabled
-        {
+        let reduction_policy = self
+            .resolved_context_reduction_policy_for_workspace(&input.inline.session.workspace_id)
+            .await?
+            .policy;
+        if !reduction_policy.new_reduction_stages_enabled {
             return Ok(None);
         }
         let guard_state = self
@@ -788,7 +808,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             .await?;
         let decision = evaluate_context_guard(
             guard_state.as_ref(),
-            &self.options().context_reduction_policy,
+            &reduction_policy,
             input.prompt_trace.used_context_units,
             input.prompt_trace.max_context_units,
         );

@@ -21,6 +21,7 @@ mod memory_store;
 mod profile_store;
 mod provider_check_store;
 mod provider_profile_store;
+mod reduction_metrics_store;
 mod remote_registry_evidence_store;
 mod remote_registry_review_store;
 mod runtime_event_store;
@@ -35,6 +36,7 @@ mod task_event_store;
 mod task_graph_store;
 mod task_store;
 mod tool_call_store;
+mod workspace_reduction_policy_store;
 
 use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};

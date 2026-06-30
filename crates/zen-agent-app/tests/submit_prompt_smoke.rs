@@ -249,6 +249,10 @@ async fn default_policy_keeps_prompt_sections_untrimmed_under_budget() -> Result
             "Prompt sections should remain selected when budget is generous.".to_owned(),
         )
         .await?;
+    assert!(service
+        .get_workspace_reduction_policy_override_for_test(&started.workspace_id)
+        .await?
+        .is_some());
 
     let snapshot = service
         .build_prompt_context_snapshot_for_test(started.session_id, "budget rich")
@@ -1624,6 +1628,106 @@ async fn draft_resume_prompt_does_not_execute_tools_even_if_action_summary_menti
         .list_task_tool_calls(draft.draft_task_id)
         .await?
         .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_without_reduction_override_preserves_default_off_submit_prompt() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            format!("default-off pressure {}", "context ".repeat(2_000)),
+        )
+        .await?;
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let latest_context = events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == "ContextSignalEmitted")
+        .expect("context signal");
+    assert!(latest_context
+        .payload_json
+        .contains(r#""reduction_outcome":"legacy_deterministic_preserved""#));
+    assert!(latest_context
+        .payload_json
+        .contains("reduction_stage=production"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_canary_override_applies_reduction_on_submit_prompt() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            format!(
+                "current_task_goal: seed submit prompt workspace canary. completed_steps: {}",
+                "prior detail ".repeat(700)
+            ),
+        )
+        .await?;
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            started.workspace_id.clone(),
+            zen_agent_domain::ContextReductionPolicyOverride {
+                new_reduction_stages_enabled: Some(true),
+                microcompact_enabled: Some(true),
+                deterministic_autocompact_enabled: Some(true),
+                compaction_trigger_percent: Some(1),
+                hard_limit_percent: Some(90),
+                max_consecutive_compaction_failures: Some(3),
+            },
+        )
+        .await?;
+    assert!(service
+        .get_workspace_reduction_policy_override_for_test(&started.workspace_id)
+        .await?
+        .is_some());
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            format!(
+                "current_task_goal: submit prompt workspace canary. completed_steps: {}",
+                "prior detail ".repeat(700)
+            ),
+        )
+        .await?;
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let signal = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ContextSignalEmitted"
+                && event
+                    .payload_json
+                    .contains("reduction_invocation=submit_prompt")
+                && !event
+                    .payload_json
+                    .contains(r#""reduction_outcome":"legacy_deterministic_preserved""#)
+        })
+        .expect("workspace canary reduction signal");
+    assert!(signal.payload_json.contains("effective_units_before"));
+    assert!(signal.payload_json.contains("effective_units_after"));
+    assert!(!signal.payload_json.contains("prompt_text"));
     Ok(())
 }
 

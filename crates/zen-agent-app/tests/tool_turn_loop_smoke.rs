@@ -338,6 +338,78 @@ async fn tool_loop_runs_guard_linked_pipeline_when_new_stages_enabled() -> Resul
     Ok(())
 }
 
+#[tokio::test]
+async fn workspace_canary_override_applies_reduction_on_tool_loop_recheck() -> Result<()> {
+    let chat_model = LongToolLoopCanaryModel::new(2, 900);
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(chat_model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            started.workspace_id.clone(),
+            zen_agent_domain::ContextReductionPolicyOverride {
+                new_reduction_stages_enabled: Some(true),
+                microcompact_enabled: Some(true),
+                deterministic_autocompact_enabled: Some(true),
+                compaction_trigger_percent: Some(1),
+                hard_limit_percent: Some(90),
+                max_consecutive_compaction_failures: Some(3),
+            },
+        )
+        .await?;
+
+    let reply = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "run deterministic long tool loop canary".to_owned(),
+        )
+        .await?;
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+
+    let signal = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ContextSignalEmitted"
+                && event
+                    .payload_json
+                    .contains("reduction_invocation=tool_loop_recheck")
+                && !event
+                    .payload_json
+                    .contains(r#""reduction_outcome":"legacy_deterministic_preserved""#)
+        })
+        .expect("workspace canary tool-loop reduction signal");
+
+    assert!(
+        signal.payload_json.contains("reduction_stage=microcompact")
+            || signal
+                .payload_json
+                .contains("reduction_stage=deterministic_autocompact")
+            || signal
+                .payload_json
+                .contains("reduction_stage=replay_sequence_guard")
+            || (signal.payload_json.contains("reduction_stage=guard")
+                && signal
+                    .payload_json
+                    .contains(r#""reduction_outcome":"noop""#)),
+        "unexpected workspace canary tool-loop reduction signal: {}",
+        signal.payload_json
+    );
+    assert!(!signal.payload_json.contains("output_json"));
+    assert!(
+        chat_model.captured_requests().len() >= 3,
+        "tool loop must make multiple model calls"
+    );
+    Ok(())
+}
+
 #[test]
 fn tool_loop_recheck_final_recheck_uses_applied_messages() -> Result<()> {
     let mut reduction = zen_agent_domain::ContextReductionPolicy::default();

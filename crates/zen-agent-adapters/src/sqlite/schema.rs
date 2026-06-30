@@ -2135,6 +2135,78 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS workspace_reduction_policy_overrides (
+            workspace_id TEXT PRIMARY KEY NOT NULL,
+            override_json TEXT NOT NULL,
+            policy_digest TEXT NOT NULL,
+            rollback_owner_note TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_workspace_reduction_policy_overrides_updated
+        ON workspace_reduction_policy_overrides(updated_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS reduction_invocation_metric_samples (
+            sample_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            task_id TEXT NULL,
+            policy_digest TEXT NOT NULL,
+            policy_source TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            model TEXT NOT NULL,
+            effective_max_context_units INTEGER NOT NULL,
+            invocation_kind TEXT NOT NULL,
+            sample_schema_revision INTEGER NOT NULL,
+            effective_units_before INTEGER NOT NULL,
+            effective_units_after INTEGER NOT NULL,
+            reduction_apply_mode TEXT NOT NULL,
+            reduction_outcome TEXT NOT NULL,
+            reduction_stage TEXT NOT NULL,
+            context_exhausted INTEGER NOT NULL,
+            compaction_disabled INTEGER NOT NULL,
+            replay_baseline_skipped INTEGER NOT NULL,
+            degraded_reason TEXT NULL,
+            recorded_at_unix_secs INTEGER NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_reduction_invocation_metric_samples_rollup
+        ON reduction_invocation_metric_samples(
+            workspace_id,
+            policy_digest,
+            policy_source,
+            provider,
+            model,
+            effective_max_context_units,
+            invocation_kind,
+            sample_schema_revision,
+            recorded_at_unix_secs
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS context_guard_states (
             session_id TEXT PRIMARY KEY NOT NULL,
             compaction_disabled INTEGER NOT NULL,

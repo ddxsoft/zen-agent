@@ -27,9 +27,9 @@ use zen_agent_domain::{
     MemoryDepositionPolicy, MemoryImportanceSignal, MemoryImportanceTag, MemoryRecallAdapterPath,
     MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
     MemoryRecallResult, MemoryRecord, MemoryScope, MemoryVectorCandidate, ModelMessage,
-    RuntimeBootstrapEvidence, RuntimeEventKind, RuntimeResolutionEvidence, RuntimeResolutionSource,
-    RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode, SessionId,
-    SessionLifecycleState, SessionRecord, SourceDiagnosticsVisibility, SourceTransport,
+    ModelToolCall, RuntimeBootstrapEvidence, RuntimeEventKind, RuntimeResolutionEvidence,
+    RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode,
+    SessionId, SessionLifecycleState, SessionRecord, SourceDiagnosticsVisibility, SourceTransport,
     TaskGraphPropagationPolicy, TaskLifecycleState, ToolPermissionLevel, TrustApprovalRequirement,
 };
 use zen_agent_ports::{
@@ -234,6 +234,94 @@ async fn context_stats_snapshot_omits_raw_payloads_and_preserves_default_off_pol
     ));
     assert_eq!(stats.invocation, "submit_prompt");
     assert!(!format!("{stats:?}").contains(raw_prompt_sentinel));
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_reduction_metrics_samples_submit_prompt_and_tool_loop_without_raw_payloads(
+) -> Result<()> {
+    let chat_model = LongToolLoopCanaryModel::new(1, 300);
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(chat_model)
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            started.workspace_id.clone(),
+            zen_agent_domain::ContextReductionPolicyOverride {
+                new_reduction_stages_enabled: Some(true),
+                microcompact_enabled: Some(true),
+                deterministic_autocompact_enabled: Some(true),
+                compaction_trigger_percent: Some(1),
+                hard_limit_percent: Some(90),
+                max_consecutive_compaction_failures: Some(3),
+            },
+        )
+        .await?;
+
+    let raw_sentinel = "m3-raw-payload-must-not-appear";
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            format!("{raw_sentinel} {}", "noise ".repeat(400)),
+        )
+        .await?;
+
+    let rollups = service
+        .diagnostics()
+        .inspect_workspace_reduction_metrics_for_test(started.workspace_id.clone(), 0, i64::MAX)
+        .await?;
+
+    assert!(rollups.iter().any(|rollup| {
+        rollup.comparability_key.invocation_kind
+            == zen_agent_domain::ReductionInvocationKind::SubmitPrompt
+    }));
+    assert!(rollups.iter().any(|rollup| {
+        rollup.comparability_key.invocation_kind
+            == zen_agent_domain::ReductionInvocationKind::ToolLoopRecheck
+    }));
+    assert!(!format!("{rollups:?}").contains(raw_sentinel));
+    assert!(rollups.iter().all(|rollup| rollup.insufficient_data));
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_reduction_metrics_marks_insufficient_data_below_sample_size() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let key = zen_agent_domain::ReductionMetricsComparabilityKey {
+        workspace_id: started.workspace_id.clone(),
+        policy_digest: "sha256:test".to_owned(),
+        policy_source: zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+        provider: "test".to_owned(),
+        model: "model".to_owned(),
+        effective_max_context_units: 8_000,
+        invocation_kind: zen_agent_domain::ReductionInvocationKind::SubmitPrompt,
+        sample_schema_revision: 1,
+    };
+    service
+        .append_reduction_metric_sample_for_test(sample_metric_for_app(&key, 1))
+        .await?;
+
+    let rollups = service
+        .diagnostics()
+        .inspect_workspace_reduction_metrics_for_test(started.workspace_id, 0, 60)
+        .await?;
+
+    let rollup = rollups
+        .iter()
+        .find(|item| item.comparability_key == key)
+        .expect("seeded rollup");
+    assert_eq!(rollup.eligible_invocation_count, 1);
+    assert!(rollup.insufficient_data);
+    assert_eq!(
+        rollup.insufficient_data_reason.as_deref(),
+        Some("eligible_count_below_50")
+    );
     Ok(())
 }
 
@@ -7072,6 +7160,112 @@ fn feishu_transport_adapter(
             .with_app_secret("credential.channel.feishu.app_secret", "fixture-app-secret"),
         http,
     )
+}
+
+#[derive(Clone)]
+struct LongToolLoopCanaryModel {
+    max_tool_calls: usize,
+    output_repeat: usize,
+    call_count: Arc<Mutex<usize>>,
+}
+
+impl LongToolLoopCanaryModel {
+    fn new(max_tool_calls: usize, output_repeat: usize) -> Self {
+        Self {
+            max_tool_calls,
+            output_repeat,
+            call_count: Arc::new(Mutex::new(0)),
+        }
+    }
+
+    fn raw_tool_output_for_repeat(output_repeat: usize) -> String {
+        let payload = format!(
+            "repeated_tool_noise diagnostic diagnostic diagnostic {}",
+            "noise ".repeat(output_repeat)
+        );
+        serde_json::json!({ "echoed_text": payload }).to_string()
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for LongToolLoopCanaryModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let next_call = {
+            let mut call_count = self.call_count.lock().expect("call count lock");
+            *call_count += 1;
+            *call_count
+        };
+
+        if next_call <= self.max_tool_calls {
+            let payload = serde_json::from_str::<serde_json::Value>(
+                &Self::raw_tool_output_for_repeat(self.output_repeat),
+            )?["echoed_text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: format!("diagnostics-long-tool-loop-{next_call}"),
+                        tool_name: "native.echo".to_owned(),
+                        arguments_json: serde_json::json!({ "text": payload }).to_string(),
+                    }],
+                },
+            });
+        }
+
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("long tool loop canary complete"),
+            },
+        })
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "test".to_owned(),
+            model: "long-tool-loop-canary".to_owned(),
+            max_context_units: Some(8_000),
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("test_model_non_streaming".to_owned()),
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+        }
+    }
+
+    fn provider_label(&self) -> String {
+        "test".to_owned()
+    }
+
+    fn model_label(&self) -> String {
+        "long-tool-loop-canary".to_owned()
+    }
+
+    fn supports_tools(&self) -> bool {
+        true
+    }
+}
+
+fn sample_metric_for_app(
+    key: &zen_agent_domain::ReductionMetricsComparabilityKey,
+    index: i64,
+) -> zen_agent_domain::ReductionInvocationMetricSample {
+    zen_agent_domain::ReductionInvocationMetricSample {
+        sample_id: format!("app-sample-{index}"),
+        task_id: Some(format!("task-{index}")),
+        session_id: format!("session-{index}"),
+        comparability_key: key.clone(),
+        effective_units_before: 7_200,
+        effective_units_after: 4_100,
+        reduction_apply_mode: zen_agent_domain::ReductionApplyMode::InPlaceMutate,
+        reduction_outcome: "applied".to_owned(),
+        reduction_stage: "microcompact".to_owned(),
+        context_exhausted: false,
+        compaction_disabled: false,
+        replay_baseline_skipped: false,
+        degraded_reason: None,
+        recorded_at_unix_secs: index,
+    }
 }
 
 #[test]

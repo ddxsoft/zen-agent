@@ -100,12 +100,13 @@ use crate::{
 };
 use anyhow::anyhow;
 use async_trait::async_trait;
+use sha2::{Digest, Sha256};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
     AssistantTurnCompletedPayload, CompressionLayer, ContextBudgetPolicy,
-    ContextBudgetPolicyOverride, ContextGuardState, ContextReductionPolicy,
+    ContextBudgetPolicyOverride, ContextGuardState, ContextPolicySource, ContextReductionPolicy,
     ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, ExperienceRecord,
     ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind,
     HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionMode,
@@ -133,13 +134,13 @@ use zen_agent_ports::{
     McpOAuthPkceCallbackSessionPort, McpOAuthTokenStorePort, McpOperatorStorePort,
     McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort,
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
+    PromptGuardPort, PromptGuardRequest, ReductionMetricsStorePort, RemoteRegistryCatalogPort,
     RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
     SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
     SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
     TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
     ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
-    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
+    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery, WorkspaceReductionPolicyStorePort,
 };
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct McpPkceAuthorizationSecretMaterial {
@@ -250,6 +251,8 @@ pub(crate) struct RuntimeDependencyHandles {
     pub memory_deposition: Arc<dyn MemoryDepositionStorePort>,
     pub context_guard: Arc<dyn ContextGuardStorePort>,
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
+    pub workspace_reduction_policy: Arc<dyn WorkspaceReductionPolicyStorePort>,
+    pub reduction_metrics: Arc<dyn ReductionMetricsStorePort>,
     pub tool_registry: Arc<dyn ToolRegistryPort>,
     pub tool_executor: Arc<dyn ToolExecutorPort>,
     pub prompt_guard: Arc<dyn PromptGuardPort>,
@@ -738,6 +741,49 @@ impl RuntimeArchitecture {
 
     pub(crate) fn context_projection_store(&self) -> &dyn ContextProjectionStorePort {
         self.handles.context_projections.as_ref()
+    }
+
+    pub(crate) fn workspace_reduction_policy_store(
+        &self,
+    ) -> &dyn WorkspaceReductionPolicyStorePort {
+        self.handles.workspace_reduction_policy.as_ref()
+    }
+
+    pub(crate) fn reduction_metrics_store(&self) -> &dyn ReductionMetricsStorePort {
+        self.handles.reduction_metrics.as_ref()
+    }
+
+    pub(crate) async fn resolved_context_reduction_policy_for_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> anyhow::Result<zen_agent_domain::ResolvedContextReductionPolicy> {
+        Ok(self
+            .resolved_context_reduction_policy_with_digest_for_workspace(workspace_id)
+            .await?
+            .0)
+    }
+
+    pub(crate) async fn resolved_context_reduction_policy_with_digest_for_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> anyhow::Result<(zen_agent_domain::ResolvedContextReductionPolicy, String)> {
+        let override_record = self
+            .workspace_reduction_policy_store()
+            .get_workspace_reduction_policy_override(workspace_id)
+            .await?;
+        let policy_digest = override_record
+            .as_ref()
+            .map(|record| record.policy_digest.clone())
+            .unwrap_or_else(|| {
+                digest_context_reduction_policy(&self.options.context_reduction_policy)
+            });
+        let resolved = zen_agent_domain::ContextReductionPolicy::resolve(
+            zen_agent_domain::ContextReductionPolicyResolutionInput {
+                release_default: self.options.context_reduction_policy.clone(),
+                workspace_override: override_record.map(|record| record.override_policy),
+            },
+        );
+        Ok((resolved, policy_digest))
     }
 
     pub(crate) fn chat_model(&self) -> &dyn ChatModelPort {
@@ -4401,10 +4447,13 @@ impl RuntimeArchitecture {
             .await?;
         let replay_baseline_ranges =
             crate::session::reduction::replay_baseline_ranges_from_trace(&snapshot.prompt_trace);
+        let resolved_reduction_policy = self
+            .resolved_context_reduction_policy_for_workspace(&session.workspace_id)
+            .await?;
         let applied_reduction = crate::session::reduction::reduce_submit_prompt_messages(
             snapshot.messages,
             &mut snapshot.prompt_trace,
-            self.options.context_reduction_policy.clone(),
+            resolved_reduction_policy.policy,
             session.session_id.clone(),
             session.workspace_id.clone(),
             guard_state,
@@ -4678,7 +4727,42 @@ impl RuntimeArchitecture {
             ))?,
         )
         .await?;
+        self.append_reduction_metric_sample_from_trace(session_id, task_id, trace)
+            .await?;
         Ok(())
+    }
+
+    pub(crate) async fn append_reduction_metric_sample_from_trace(
+        &self,
+        session_id: &SessionId,
+        task_id: &TaskId,
+        trace: &PromptAssemblyTrace,
+    ) -> anyhow::Result<()> {
+        let Some(session) = self.get_session_record(session_id).await? else {
+            return Ok(());
+        };
+        let (resolved_policy, policy_digest) = self
+            .resolved_context_reduction_policy_with_digest_for_workspace(&session.workspace_id)
+            .await?;
+        let metadata = self.handles.chat_model.capability_metadata();
+        let Some(sample) = build_reduction_metric_sample(
+            session.workspace_id.clone(),
+            session.session_id.0.to_string(),
+            Some(task_id.0.to_string()),
+            resolved_policy.policy_source,
+            policy_digest,
+            metadata.provider,
+            metadata.model,
+            metadata
+                .max_context_units
+                .unwrap_or(trace.max_context_units),
+            trace,
+        ) else {
+            return Ok(());
+        };
+        self.reduction_metrics_store()
+            .append_reduction_invocation_metric_sample(sample)
+            .await
     }
 
     async fn record_provider_usage_and_cost(
@@ -4781,6 +4865,74 @@ fn latest_provider_usage_record(
 
 fn nonnegative_sequence_no(sequence_no: i64) -> Option<u64> {
     u64::try_from(sequence_no).ok()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_reduction_metric_sample(
+    workspace_id: String,
+    session_id: String,
+    task_id: Option<String>,
+    policy_source: ContextPolicySource,
+    policy_digest: String,
+    provider: String,
+    model: String,
+    effective_max_context_units: u32,
+    trace: &PromptAssemblyTrace,
+) -> Option<zen_agent_domain::ReductionInvocationMetricSample> {
+    let effective_units_before = trace.effective_units_before?;
+    let effective_units_after = trace.effective_units_after?;
+    Some(zen_agent_domain::ReductionInvocationMetricSample {
+        sample_id: Uuid::new_v4().to_string(),
+        task_id,
+        session_id,
+        comparability_key: zen_agent_domain::ReductionMetricsComparabilityKey {
+            workspace_id,
+            policy_digest,
+            policy_source,
+            provider,
+            model,
+            effective_max_context_units,
+            invocation_kind: reduction_invocation_kind_from_str(&trace.reduction_invocation)?,
+            sample_schema_revision: 1,
+        },
+        effective_units_before,
+        effective_units_after,
+        reduction_apply_mode: reduction_apply_mode_from_str(&trace.reduction_apply_mode)?,
+        reduction_outcome: trace.reduction_outcome.clone(),
+        reduction_stage: trace.reduction_stage.clone(),
+        context_exhausted: trace.reduction_outcome == "context_exhausted",
+        compaction_disabled: false,
+        replay_baseline_skipped: trace.reduction_stage == "replay_sequence_guard",
+        degraded_reason: trace
+            .reduction_apply_degraded_reason
+            .clone()
+            .or_else(|| trace.degraded_reason.clone()),
+        recorded_at_unix_secs: time::OffsetDateTime::now_utc().unix_timestamp(),
+    })
+}
+
+fn reduction_invocation_kind_from_str(
+    value: &str,
+) -> Option<zen_agent_domain::ReductionInvocationKind> {
+    match value {
+        "submit_prompt" => Some(zen_agent_domain::ReductionInvocationKind::SubmitPrompt),
+        "tool_loop_recheck" => Some(zen_agent_domain::ReductionInvocationKind::ToolLoopRecheck),
+        _ => None,
+    }
+}
+
+fn reduction_apply_mode_from_str(value: &str) -> Option<zen_agent_domain::ReductionApplyMode> {
+    match value {
+        "in_place_mutate" => Some(zen_agent_domain::ReductionApplyMode::InPlaceMutate),
+        "projection_reload" => Some(zen_agent_domain::ReductionApplyMode::ProjectionReload),
+        "no_apply" => Some(zen_agent_domain::ReductionApplyMode::NoApply),
+        _ => None,
+    }
+}
+
+fn digest_context_reduction_policy(policy: &ContextReductionPolicy) -> String {
+    let payload = serde_json::to_vec(policy).unwrap_or_default();
+    format!("sha256:{:x}", Sha256::digest(payload))
 }
 
 fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {

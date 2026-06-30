@@ -228,6 +228,83 @@ fn m4_policy_defaults_keep_optional_llm_and_working_memory_off() {
 }
 
 #[test]
+fn context_reduction_policy_default_parity_with_v0_10_3() {
+    let default_policy = zen_agent_domain::ContextReductionPolicy::default();
+    let resolved = zen_agent_domain::ContextReductionPolicy::resolve(
+        zen_agent_domain::ContextReductionPolicyResolutionInput {
+            release_default: default_policy.clone(),
+            workspace_override: None,
+        },
+    );
+
+    assert_eq!(resolved.policy, default_policy);
+    assert_eq!(
+        resolved.policy_source,
+        zen_agent_domain::ContextPolicySource::ReleaseDefault
+    );
+    assert!(!resolved.canary_active);
+    assert!(!resolved.policy.new_reduction_stages_enabled);
+    assert!(!resolved.policy.microcompact_enabled);
+    assert!(!resolved.policy.deterministic_autocompact_enabled);
+    assert!(!resolved.policy.tool_llm_summarizer_enabled);
+    assert!(!resolved.policy.transcript_llm_autocompact_enabled);
+}
+
+#[test]
+fn workspace_reduction_override_enables_canary_stages_only() {
+    let resolved = zen_agent_domain::ContextReductionPolicy::resolve(
+        zen_agent_domain::ContextReductionPolicyResolutionInput {
+            release_default: zen_agent_domain::ContextReductionPolicy::default(),
+            workspace_override: Some(zen_agent_domain::ContextReductionPolicyOverride {
+                new_reduction_stages_enabled: Some(true),
+                microcompact_enabled: Some(true),
+                deterministic_autocompact_enabled: Some(true),
+                compaction_trigger_percent: Some(60),
+                hard_limit_percent: Some(90),
+                max_consecutive_compaction_failures: Some(3),
+            }),
+        },
+    );
+
+    assert_eq!(
+        resolved.policy_source,
+        zen_agent_domain::ContextPolicySource::WorkspaceOverride
+    );
+    assert!(resolved.canary_active);
+    assert!(resolved.policy.new_reduction_stages_enabled);
+    assert!(resolved.policy.microcompact_enabled);
+    assert!(resolved.policy.deterministic_autocompact_enabled);
+    assert_eq!(resolved.policy.compaction_trigger_percent, 60);
+    assert!(!resolved.policy.tool_llm_summarizer_enabled);
+    assert!(!resolved.policy.transcript_llm_autocompact_enabled);
+}
+
+#[test]
+fn workspace_reduction_override_cannot_enable_llm_stages() {
+    let mut release_default = zen_agent_domain::ContextReductionPolicy::default();
+    release_default.tool_llm_summarizer_enabled = false;
+    release_default.transcript_llm_autocompact_enabled = false;
+
+    let resolved = zen_agent_domain::ContextReductionPolicy::resolve(
+        zen_agent_domain::ContextReductionPolicyResolutionInput {
+            release_default,
+            workspace_override: Some(zen_agent_domain::ContextReductionPolicyOverride {
+                new_reduction_stages_enabled: Some(true),
+                microcompact_enabled: Some(true),
+                deterministic_autocompact_enabled: Some(false),
+                compaction_trigger_percent: Some(60),
+                hard_limit_percent: None,
+                max_consecutive_compaction_failures: None,
+            }),
+        },
+    );
+
+    assert!(resolved.canary_active);
+    assert!(!resolved.policy.tool_llm_summarizer_enabled);
+    assert!(!resolved.policy.transcript_llm_autocompact_enabled);
+}
+
+#[test]
 fn context_guard_state_transitions_disable_compaction_and_exhaust() {
     let session_id = zen_agent_domain::SessionId(Uuid::from_u128(0x101));
     let now = time::OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
@@ -257,4 +334,106 @@ fn context_guard_state_transitions_disable_compaction_and_exhaust() {
     assert!(!recovered.compaction_disabled);
     assert_eq!(recovered.consecutive_compaction_failures, 0);
     assert!(!recovered.should_abort_for_context_exhausted(&policy, 91));
+}
+
+#[test]
+fn reduction_metrics_rollup_marks_insufficient_data_below_sample_size() {
+    let key = zen_agent_domain::ReductionMetricsComparabilityKey {
+        workspace_id: "workspace-a".to_owned(),
+        policy_digest: "sha256:policy".to_owned(),
+        policy_source: zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+        provider: "test".to_owned(),
+        model: "model-a".to_owned(),
+        effective_max_context_units: 8_000,
+        invocation_kind: zen_agent_domain::ReductionInvocationKind::SubmitPrompt,
+        sample_schema_revision: 1,
+    };
+    let samples = vec![zen_agent_domain::ReductionInvocationMetricSample {
+        sample_id: "sample-1".to_owned(),
+        task_id: Some("task-1".to_owned()),
+        session_id: "session-1".to_owned(),
+        comparability_key: key.clone(),
+        effective_units_before: 7_200,
+        effective_units_after: 4_100,
+        reduction_apply_mode: zen_agent_domain::ReductionApplyMode::InPlaceMutate,
+        reduction_outcome: "applied".to_owned(),
+        reduction_stage: "microcompact".to_owned(),
+        context_exhausted: false,
+        compaction_disabled: false,
+        replay_baseline_skipped: false,
+        degraded_reason: None,
+        recorded_at_unix_secs: 1,
+    }];
+
+    let rollup = zen_agent_domain::ReductionMetricsRollup::from_samples(
+        zen_agent_domain::ReductionMetricsWindow {
+            start_unix_secs: 0,
+            end_unix_secs: 60,
+        },
+        key,
+        &samples,
+    );
+
+    assert_eq!(rollup.eligible_invocation_count, 1);
+    assert!(rollup.insufficient_data);
+    assert_eq!(
+        rollup.insufficient_data_reason.as_deref(),
+        Some("eligible_count_below_50")
+    );
+    assert_eq!(rollup.effective_units_ratio_p95_x100, Some(51));
+}
+
+#[test]
+fn reduction_metrics_rollup_computes_p95_and_rates() {
+    let key = zen_agent_domain::ReductionMetricsComparabilityKey {
+        workspace_id: "workspace-a".to_owned(),
+        policy_digest: "sha256:policy".to_owned(),
+        policy_source: zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+        provider: "test".to_owned(),
+        model: "model-a".to_owned(),
+        effective_max_context_units: 10_000,
+        invocation_kind: zen_agent_domain::ReductionInvocationKind::ToolLoopRecheck,
+        sample_schema_revision: 1,
+    };
+    let samples = (0..50)
+        .map(|index| zen_agent_domain::ReductionInvocationMetricSample {
+            sample_id: format!("sample-{index}"),
+            task_id: Some(format!("task-{index}")),
+            session_id: format!("session-{index}"),
+            comparability_key: key.clone(),
+            effective_units_before: 9_000,
+            effective_units_after: if index == 49 { 8_000 } else { 4_000 },
+            reduction_apply_mode: if index < 45 {
+                zen_agent_domain::ReductionApplyMode::InPlaceMutate
+            } else {
+                zen_agent_domain::ReductionApplyMode::NoApply
+            },
+            reduction_outcome: if index < 45 { "applied" } else { "noop" }.to_owned(),
+            reduction_stage: "microcompact".to_owned(),
+            context_exhausted: index == 48,
+            compaction_disabled: index == 47,
+            replay_baseline_skipped: index == 46,
+            degraded_reason: (index == 45).then(|| "guard_disabled".to_owned()),
+            recorded_at_unix_secs: index,
+        })
+        .collect::<Vec<_>>();
+
+    let rollup = zen_agent_domain::ReductionMetricsRollup::from_samples(
+        zen_agent_domain::ReductionMetricsWindow {
+            start_unix_secs: 0,
+            end_unix_secs: 60,
+        },
+        key,
+        &samples,
+    );
+
+    assert_eq!(rollup.eligible_invocation_count, 50);
+    assert_eq!(rollup.apply_success_count, 45);
+    assert_eq!(rollup.noop_count, 5);
+    assert_eq!(rollup.context_exhausted_count, 1);
+    assert_eq!(rollup.compaction_disabled_count, 1);
+    assert_eq!(rollup.replay_baseline_skip_count, 1);
+    assert_eq!(rollup.degraded_reason_nonzero_count, 1);
+    assert_eq!(rollup.effective_units_ratio_p95_x100, Some(40));
+    assert!(!rollup.insufficient_data);
 }

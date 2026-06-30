@@ -45,8 +45,8 @@ use zen_agent_proto::control::{
     GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
     GetProviderStatusRequest, GetReadinessRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
     GetSessionShellRequest, GetSessionTranscriptRequest, GetTaskDiagnosticsRequest,
-    GetTaskGraphRequest, GetTaskRequest, GetVersionRequest, HealthCheckRequest,
-    ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    GetTaskGraphRequest, GetTaskRequest, GetVersionRequest, GetWorkspaceReductionMetricsRequest,
+    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
     InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
@@ -5002,6 +5002,47 @@ async fn grpc_aggregated_diagnostics_returns_goal_evidence_graph() -> Result<()>
     assert!(snapshot.latest_tool_compaction_original_bytes > 0);
     assert!(snapshot.latest_tool_compaction_compacted_bytes > 0);
     assert!(snapshot.schedule_intent_count >= 1);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_workspace_reduction_metrics_returns_sanitized_rollups() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let started = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id,
+            prompt_text: "M3_REDUCTION_METRICS_RAW_PROMPT_SENTINEL".to_owned(),
+            skill_names: vec![],
+        })
+        .await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let reply = diagnostics
+        .get_workspace_reduction_metrics(GetWorkspaceReductionMetricsRequest {
+            workspace_id: "default".to_owned(),
+            window_start_unix_secs: 0,
+            window_end_unix_secs: i64::MAX,
+        })
+        .await?
+        .into_inner();
+
+    let rendered = format!("{reply:?}");
+    assert!(!rendered.contains("M3_REDUCTION_METRICS_RAW_PROMPT_SENTINEL"));
+    assert!(!rendered.contains("raw_prompt"));
+    assert!(!rendered.contains("raw_tool"));
+    for rollup in &reply.rollups {
+        assert_eq!(rollup.workspace_id, "default");
+        assert!(rollup.window_end_unix_secs > rollup.window_start_unix_secs);
+    }
 
     let _ = shutdown_tx.send(());
     server_task.await??;

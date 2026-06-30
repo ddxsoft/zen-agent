@@ -37,15 +37,16 @@ use zen_agent_app::{
     ServiceShellAppService, ZenAgentApp,
 };
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, CredentialKind, CredentialReference,
-    CredentialScope, DependencyManagerKind, DependencyPreparationDeclaration,
+    ChatCompletionOutcome, ChatCompletionRequest, ContextPolicySource, CredentialKind,
+    CredentialReference, CredentialScope, DependencyManagerKind, DependencyPreparationDeclaration,
     DependencyPreparationProposal, DependencyPreparationReviewDecision, ExternalSourceId,
     ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
     ExternalSourceTrustReadinessState, ManagedRuntimeConfig, ManagedRuntimeKind,
     MemoryImportanceRecord, MemoryImportanceSignal, MemoryImportanceTag,
     MemoryRecallCitationPayload, ModelMessage, NormalizedProviderError, ProviderApiFormat,
     ProviderAuthSource, ProviderModelDescriptor, ProviderProfile, ProviderProfileId,
-    ProviderProfileName, ProviderProfileReadinessState, RuntimeBootstrapEvidence,
+    ProviderProfileName, ProviderProfileReadinessState,
+    ReductionMetricsRollup as DomainReductionMetricsRollup, RuntimeBootstrapEvidence,
     RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode,
     RuntimeCacheManifestStatus, RuntimeCachePruneProposal, RuntimeCacheVerificationState,
     RuntimeResolutionEvidence, RuntimeSourcePolicy, SecretInjectionMode,
@@ -127,16 +128,17 @@ use zen_agent_proto::control::{
     GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
     GetStewardshipGoalReply, GetStewardshipGoalRequest, GetTaskDiagnosticsReply,
     GetTaskDiagnosticsRequest, GetTaskGraphReply, GetTaskGraphRequest, GetTaskReply,
-    GetTaskRequest, GetVersionReply, GetVersionRequest,
-    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
-    GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
-    ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
-    InspectDependencyPreparationReply, InspectDependencyPreparationRequest,
-    InspectExecutableSourceLifecycleReply, InspectExecutableSourceLifecycleRequest,
-    InspectMcpServerReply, InspectMcpServerRequest, InspectRemoteCatalogEntryReply,
-    InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply, InspectRemoteRegistryRequest,
-    InspectRuntimeCacheEntryReply, InspectRuntimeCacheEntryRequest, InspectSkillPackageReply,
-    InspectSkillPackageRequest, InterruptSessionReply, InterruptSessionRequest,
+    GetTaskRequest, GetVersionReply, GetVersionRequest, GetWorkspaceReductionMetricsReply,
+    GetWorkspaceReductionMetricsRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
+    GrantDelegationScopeReply, GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest,
+    ImportSkillCandidateReply, ImportSkillCandidateRequest, ImportSkillPackageReply,
+    ImportSkillPackageRequest, InspectDependencyPreparationReply,
+    InspectDependencyPreparationRequest, InspectExecutableSourceLifecycleReply,
+    InspectExecutableSourceLifecycleRequest, InspectMcpServerReply, InspectMcpServerRequest,
+    InspectRemoteCatalogEntryReply, InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply,
+    InspectRemoteRegistryRequest, InspectRuntimeCacheEntryReply, InspectRuntimeCacheEntryRequest,
+    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
+    InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
@@ -188,13 +190,14 @@ use zen_agent_proto::control::{
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
     RebindChannelThreadRequest, RecallMemoryOnDemandReply, RecallMemoryOnDemandRequest,
-    RefreshRemoteRegistryReply, RefreshRemoteRegistryRequest, RejectChannelBindingReply,
-    RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest, RejectScheduleIntentReply,
-    RejectScheduleIntentRequest, RememberedApprovalDecisionSnapshot,
-    RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
-    RemoteRegistryRefreshSnapshot, RemoteRegistryReviewReply, RemoteRegistrySourceOperatorSnapshot,
-    RemoteRegistryStagedProposalSnapshot, ResetChannelBindingReply, ResetChannelBindingRequest,
-    ResetProfileFactsReply, ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
+    ReductionMetricsRollup as ProtoReductionMetricsRollup, RefreshRemoteRegistryReply,
+    RefreshRemoteRegistryRequest, RejectChannelBindingReply, RejectChannelBindingRequest,
+    RejectRemoteRegistryReviewRequest, RejectScheduleIntentReply, RejectScheduleIntentRequest,
+    RememberedApprovalDecisionSnapshot, RemoteCatalogEntryOperatorSnapshot,
+    RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot, RemoteRegistryReviewReply,
+    RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
+    ResetChannelBindingReply, ResetChannelBindingRequest, ResetProfileFactsReply,
+    ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
     ResumeParentFromTaskGraphReply, ResumeParentFromTaskGraphRequest, ResumeRecurringTriggerReply,
     ResumeRecurringTriggerRequest, ResumeSessionReply, ResumeSessionRequest,
     RetireSkillRegistryEntryRequest, ReviewDelegatedTaskPlanReply, ReviewDelegatedTaskPlanRequest,
@@ -4972,6 +4975,39 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             snapshot: Some(map_aggregated_diagnostics_snapshot(snapshot)),
         }))
     }
+
+    async fn get_workspace_reduction_metrics(
+        &self,
+        request: tonic::Request<GetWorkspaceReductionMetricsRequest>,
+    ) -> Result<tonic::Response<GetWorkspaceReductionMetricsReply>, tonic::Status> {
+        let request = request.into_inner();
+        if request.workspace_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("workspace_id is required"));
+        }
+        if request.window_end_unix_secs <= request.window_start_unix_secs {
+            return Err(tonic::Status::invalid_argument(
+                "window end must be after start",
+            ));
+        }
+
+        let rollups = self
+            .app
+            .diagnostics()
+            .inspect_workspace_reduction_metrics(
+                request.workspace_id,
+                request.window_start_unix_secs,
+                request.window_end_unix_secs,
+            )
+            .await
+            .map_err(map_app_service_error)?;
+
+        Ok(tonic::Response::new(GetWorkspaceReductionMetricsReply {
+            rollups: rollups
+                .into_iter()
+                .map(map_reduction_metrics_rollup)
+                .collect(),
+        }))
+    }
 }
 
 pub async fn serve_with_listener_shutdown_and_config<F>(
@@ -6696,6 +6732,43 @@ fn map_aggregated_diagnostics_snapshot(
             .into_iter()
             .map(map_goal_memory_link_snapshot)
             .collect(),
+    }
+}
+
+fn map_reduction_metrics_rollup(
+    rollup: DomainReductionMetricsRollup,
+) -> ProtoReductionMetricsRollup {
+    let key = rollup.comparability_key;
+    ProtoReductionMetricsRollup {
+        workspace_id: key.workspace_id,
+        policy_digest: key.policy_digest,
+        policy_source: map_context_policy_source(key.policy_source).to_owned(),
+        provider: key.provider,
+        model: key.model,
+        effective_max_context_units: key.effective_max_context_units,
+        invocation_kind: key.invocation_kind.as_str().to_owned(),
+        sample_schema_revision: key.sample_schema_revision,
+        window_start_unix_secs: rollup.window.start_unix_secs,
+        window_end_unix_secs: rollup.window.end_unix_secs,
+        eligible_invocation_count: rollup.eligible_invocation_count,
+        apply_success_count: rollup.apply_success_count,
+        noop_count: rollup.noop_count,
+        context_exhausted_count: rollup.context_exhausted_count,
+        compaction_disabled_count: rollup.compaction_disabled_count,
+        replay_baseline_skip_count: rollup.replay_baseline_skip_count,
+        degraded_reason_nonzero_count: rollup.degraded_reason_nonzero_count,
+        effective_units_ratio_p95_x100: rollup.effective_units_ratio_p95_x100,
+        insufficient_data: rollup.insufficient_data,
+        insufficient_data_reason: rollup.insufficient_data_reason,
+    }
+}
+
+fn map_context_policy_source(source: ContextPolicySource) -> &'static str {
+    match source {
+        ContextPolicySource::WorkspaceOverride => "workspace_override",
+        ContextPolicySource::ProviderMetadata => "provider_metadata",
+        ContextPolicySource::ReleaseDefault => "release_default",
+        ContextPolicySource::Degraded => "degraded",
     }
 }
 

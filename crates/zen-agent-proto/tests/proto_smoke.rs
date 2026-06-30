@@ -2839,3 +2839,25 @@ fn proto_exposes_v054_m4_lifecycle_filesystem_interop_messages() {
         "exported/skill.package.skill.planner/SKILL.md"
     );
 }
+
+#[test]
+fn proto_exposes_v0_10_4_workspace_reduction_metrics_contract() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto.contains("message GetWorkspaceReductionMetricsRequest"));
+    assert!(proto.contains("message ReductionMetricsRollup"));
+    assert!(proto.contains("message GetWorkspaceReductionMetricsReply"));
+    assert!(proto.contains("rpc GetWorkspaceReductionMetrics"));
+    assert!(proto.contains("eligible_invocation_count"));
+    assert!(proto.contains("effective_units_ratio_p95_x100"));
+    let rollup = proto
+        .split("message ReductionMetricsRollup")
+        .nth(1)
+        .and_then(|remaining| {
+            remaining
+                .split("message GetWorkspaceReductionMetricsReply")
+                .next()
+        })
+        .expect("reduction metrics rollup block");
+    assert!(!rollup.contains("raw_prompt"));
+    assert!(!rollup.contains("raw_tool"));
+}

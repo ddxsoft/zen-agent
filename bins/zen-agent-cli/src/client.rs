@@ -49,9 +49,10 @@ use zen_agent_proto::control::{
     GetScheduleIntentRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
     GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
     GetStewardshipGoalRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
-    GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
-    GrantDelegationScopeRequest, HealthCheckRequest, ImportSkillCandidateRequest,
-    ImportSkillPackageRequest, InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
+    GetVersionRequest, GetWorkspaceReductionMetricsRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeRequest,
+    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
@@ -95,8 +96,9 @@ use zen_agent_proto::control::{
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadRequest,
-    RecallMemoryOnDemandRequest, RefreshRemoteRegistryRequest, RejectChannelBindingRequest,
-    RejectRemoteRegistryReviewRequest, RejectScheduleIntentRequest,
+    RecallMemoryOnDemandRequest, ReductionMetricsRollup as ProtoReductionMetricsRollup,
+    RefreshRemoteRegistryRequest, RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest,
+    RejectScheduleIntentRequest,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
     RemoteCatalogEntryOperatorSnapshot as ProtoRemoteCatalogEntryOperatorSnapshot,
     RemoteRegistryInstallReviewSnapshot as ProtoRemoteRegistryInstallReviewSnapshot,
@@ -2045,6 +2047,30 @@ pub struct AggregatedDiagnosticsSnapshot {
     pub scheduled_automation_degraded_reason: Option<String>,
     pub degraded_sections: Vec<String>,
     pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReductionMetricsRollupSnapshot {
+    pub workspace_id: String,
+    pub policy_digest: String,
+    pub policy_source: String,
+    pub provider: String,
+    pub model: String,
+    pub effective_max_context_units: u32,
+    pub invocation_kind: String,
+    pub sample_schema_revision: u32,
+    pub window_start_unix_secs: i64,
+    pub window_end_unix_secs: i64,
+    pub eligible_invocation_count: u64,
+    pub apply_success_count: u64,
+    pub noop_count: u64,
+    pub context_exhausted_count: u64,
+    pub compaction_disabled_count: u64,
+    pub replay_baseline_skip_count: u64,
+    pub degraded_reason_nonzero_count: u64,
+    pub effective_units_ratio_p95_x100: Option<u32>,
+    pub insufficient_data: bool,
+    pub insufficient_data_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4260,6 +4286,28 @@ pub async fn fetch_aggregated_diagnostics(
         .snapshot
         .map(map_aggregated_diagnostics_snapshot)
         .ok_or_else(|| anyhow::anyhow!("aggregated diagnostics not returned"))
+}
+
+pub async fn fetch_workspace_reduction_metrics(
+    endpoint: String,
+    workspace_id: String,
+    window_start_unix_secs: i64,
+    window_end_unix_secs: i64,
+) -> Result<Vec<ReductionMetricsRollupSnapshot>> {
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let reply = diagnostics
+        .get_workspace_reduction_metrics(GetWorkspaceReductionMetricsRequest {
+            workspace_id,
+            window_start_unix_secs,
+            window_end_unix_secs,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .rollups
+        .into_iter()
+        .map(map_reduction_metrics_rollup_snapshot)
+        .collect())
 }
 
 pub async fn get_readiness(
@@ -6971,6 +7019,35 @@ fn map_aggregated_diagnostics_snapshot(
             .into_iter()
             .map(map_goal_memory_link_snapshot)
             .collect(),
+    }
+}
+
+fn map_reduction_metrics_rollup_snapshot(
+    snapshot: ProtoReductionMetricsRollup,
+) -> ReductionMetricsRollupSnapshot {
+    ReductionMetricsRollupSnapshot {
+        workspace_id: snapshot.workspace_id,
+        policy_digest: snapshot.policy_digest,
+        policy_source: snapshot.policy_source,
+        provider: snapshot.provider,
+        model: snapshot.model,
+        effective_max_context_units: snapshot.effective_max_context_units,
+        invocation_kind: snapshot.invocation_kind,
+        sample_schema_revision: snapshot.sample_schema_revision,
+        window_start_unix_secs: snapshot.window_start_unix_secs,
+        window_end_unix_secs: snapshot.window_end_unix_secs,
+        eligible_invocation_count: snapshot.eligible_invocation_count,
+        apply_success_count: snapshot.apply_success_count,
+        noop_count: snapshot.noop_count,
+        context_exhausted_count: snapshot.context_exhausted_count,
+        compaction_disabled_count: snapshot.compaction_disabled_count,
+        replay_baseline_skip_count: snapshot.replay_baseline_skip_count,
+        degraded_reason_nonzero_count: snapshot.degraded_reason_nonzero_count,
+        effective_units_ratio_p95_x100: snapshot.effective_units_ratio_p95_x100,
+        insufficient_data: snapshot.insufficient_data,
+        insufficient_data_reason: snapshot
+            .insufficient_data_reason
+            .filter(|reason| !reason.is_empty()),
     }
 }
 

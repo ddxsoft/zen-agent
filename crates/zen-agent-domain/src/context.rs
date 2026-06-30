@@ -82,6 +82,29 @@ pub struct ContextReductionPolicy {
     pub max_consecutive_compaction_failures: u8,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ContextReductionPolicyOverride {
+    pub new_reduction_stages_enabled: Option<bool>,
+    pub microcompact_enabled: Option<bool>,
+    pub deterministic_autocompact_enabled: Option<bool>,
+    pub compaction_trigger_percent: Option<u8>,
+    pub hard_limit_percent: Option<u8>,
+    pub max_consecutive_compaction_failures: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextReductionPolicyResolutionInput {
+    pub release_default: ContextReductionPolicy,
+    pub workspace_override: Option<ContextReductionPolicyOverride>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedContextReductionPolicy {
+    pub policy: ContextReductionPolicy,
+    pub policy_source: ContextPolicySource,
+    pub canary_active: bool,
+}
+
 impl Default for ContextReductionPolicy {
     fn default() -> Self {
         Self {
@@ -105,6 +128,45 @@ impl Default for ContextReductionPolicy {
             compaction_trigger_percent: LEGACY_WARN_CONTEXT_PERCENT,
             hard_limit_percent: LEGACY_CRITICAL_CONTEXT_PERCENT,
             max_consecutive_compaction_failures: 3,
+        }
+    }
+}
+
+impl ContextReductionPolicy {
+    pub fn resolve(input: ContextReductionPolicyResolutionInput) -> ResolvedContextReductionPolicy {
+        let mut policy = input.release_default;
+        let mut policy_source = ContextPolicySource::ReleaseDefault;
+
+        if let Some(override_policy) = input.workspace_override {
+            policy_source = ContextPolicySource::WorkspaceOverride;
+            if let Some(value) = override_policy.new_reduction_stages_enabled {
+                policy.new_reduction_stages_enabled = value;
+            }
+            if let Some(value) = override_policy.microcompact_enabled {
+                policy.microcompact_enabled = value;
+            }
+            if let Some(value) = override_policy.deterministic_autocompact_enabled {
+                policy.deterministic_autocompact_enabled = value;
+            }
+            if let Some(value) = override_policy.compaction_trigger_percent {
+                policy.compaction_trigger_percent = value;
+            }
+            if let Some(value) = override_policy.hard_limit_percent {
+                policy.hard_limit_percent = value;
+            }
+            if let Some(value) = override_policy.max_consecutive_compaction_failures {
+                policy.max_consecutive_compaction_failures = value;
+            }
+        }
+
+        let canary_active = policy_source == ContextPolicySource::WorkspaceOverride
+            && policy.new_reduction_stages_enabled
+            && (policy.microcompact_enabled || policy.deterministic_autocompact_enabled);
+
+        ResolvedContextReductionPolicy {
+            policy,
+            policy_source,
+            canary_active,
         }
     }
 }
@@ -197,6 +259,141 @@ impl ReductionApplyMode {
             Self::InPlaceMutate => "in_place_mutate",
             Self::ProjectionReload => "projection_reload",
             Self::NoApply => "no_apply",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReductionInvocationKind {
+    SubmitPrompt,
+    ToolLoopRecheck,
+}
+
+impl ReductionInvocationKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::SubmitPrompt => "submit_prompt",
+            Self::ToolLoopRecheck => "tool_loop_recheck",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReductionMetricsWindow {
+    pub start_unix_secs: i64,
+    pub end_unix_secs: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReductionMetricsComparabilityKey {
+    pub workspace_id: String,
+    pub policy_digest: String,
+    pub policy_source: ContextPolicySource,
+    pub provider: String,
+    pub model: String,
+    pub effective_max_context_units: u32,
+    pub invocation_kind: ReductionInvocationKind,
+    pub sample_schema_revision: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReductionInvocationMetricSample {
+    pub sample_id: String,
+    pub task_id: Option<String>,
+    pub session_id: String,
+    pub comparability_key: ReductionMetricsComparabilityKey,
+    pub effective_units_before: u32,
+    pub effective_units_after: u32,
+    pub reduction_apply_mode: ReductionApplyMode,
+    pub reduction_outcome: String,
+    pub reduction_stage: String,
+    pub context_exhausted: bool,
+    pub compaction_disabled: bool,
+    pub replay_baseline_skipped: bool,
+    pub degraded_reason: Option<String>,
+    pub recorded_at_unix_secs: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReductionMetricsRollup {
+    pub window: ReductionMetricsWindow,
+    pub comparability_key: ReductionMetricsComparabilityKey,
+    pub eligible_invocation_count: u64,
+    pub apply_success_count: u64,
+    pub noop_count: u64,
+    pub context_exhausted_count: u64,
+    pub compaction_disabled_count: u64,
+    pub replay_baseline_skip_count: u64,
+    pub degraded_reason_nonzero_count: u64,
+    pub effective_units_ratio_p95_x100: Option<u32>,
+    pub insufficient_data: bool,
+    pub insufficient_data_reason: Option<String>,
+}
+
+impl ReductionMetricsRollup {
+    pub fn from_samples(
+        window: ReductionMetricsWindow,
+        key: ReductionMetricsComparabilityKey,
+        samples: &[ReductionInvocationMetricSample],
+    ) -> Self {
+        let matching = samples
+            .iter()
+            .filter(|sample| sample.comparability_key == key)
+            .collect::<Vec<_>>();
+        let eligible_invocation_count = matching.len() as u64;
+        let mut ratios = matching
+            .iter()
+            .filter_map(|sample| {
+                (key.effective_max_context_units > 0).then_some(
+                    sample.effective_units_after.saturating_mul(100)
+                        / key.effective_max_context_units,
+                )
+            })
+            .collect::<Vec<_>>();
+        ratios.sort_unstable();
+        let effective_units_ratio_p95_x100 = if ratios.is_empty() {
+            None
+        } else {
+            let p95_index = ((ratios.len() * 95).div_ceil(100)).saturating_sub(1);
+            ratios.get(p95_index.min(ratios.len() - 1)).copied()
+        };
+        let insufficient_data = eligible_invocation_count < 50;
+
+        Self {
+            window,
+            comparability_key: key,
+            eligible_invocation_count,
+            apply_success_count: matching
+                .iter()
+                .filter(|sample| {
+                    sample.reduction_apply_mode == ReductionApplyMode::InPlaceMutate
+                        && sample.effective_units_after < sample.effective_units_before
+                })
+                .count() as u64,
+            noop_count: matching
+                .iter()
+                .filter(|sample| sample.reduction_apply_mode != ReductionApplyMode::InPlaceMutate)
+                .count() as u64,
+            context_exhausted_count: matching
+                .iter()
+                .filter(|sample| sample.context_exhausted)
+                .count() as u64,
+            compaction_disabled_count: matching
+                .iter()
+                .filter(|sample| sample.compaction_disabled)
+                .count() as u64,
+            replay_baseline_skip_count: matching
+                .iter()
+                .filter(|sample| sample.replay_baseline_skipped)
+                .count() as u64,
+            degraded_reason_nonzero_count: matching
+                .iter()
+                .filter(|sample| sample.degraded_reason.is_some())
+                .count() as u64,
+            effective_units_ratio_p95_x100,
+            insufficient_data,
+            insufficient_data_reason: insufficient_data
+                .then(|| "eligible_count_below_50".to_owned()),
         }
     }
 }
