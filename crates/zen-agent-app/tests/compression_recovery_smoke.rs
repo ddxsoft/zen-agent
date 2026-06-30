@@ -2415,6 +2415,146 @@ fn microcompact_stage_mutates_in_flight_tool_messages() -> Result<()> {
 }
 
 #[test]
+fn no_apply_metadata_preserves_original_messages_on_units_mismatch() -> Result<()> {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.compaction_trigger_percent = 60;
+
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::tool("tool-1", Some("shell".to_owned()), "tiny"),
+        ModelMessage::user("current prompt must remain"),
+    ];
+    let original_messages = messages.clone();
+    let large_event_output = format!(
+        "{{\"stdout\":\"{} repeated_tool_noise diagnostic diagnostic diagnostic\"}}",
+        "noise ".repeat(400)
+    );
+
+    let outcome = zen_agent_app::reduce_messages_with_production_context_and_events_for_test(
+        messages,
+        policy,
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        None,
+        vec![],
+        Some(75),
+        vec![
+            (
+                "ToolCallCompleted",
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: "tool-1".to_owned(),
+                    task_id: "task-1".to_owned(),
+                    tool_name: "shell".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: large_event_output.clone(),
+                })?,
+            ),
+            (
+                "ToolCallCompleted",
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: "tool-2".to_owned(),
+                    task_id: "task-2".to_owned(),
+                    tool_name: "shell".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: large_event_output,
+                })?,
+            ),
+        ],
+    )?;
+
+    assert_eq!(outcome.stage.as_deref(), Some("microcompact"));
+    assert_eq!(
+        outcome.apply_metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::NoApply
+    );
+    assert_eq!(
+        outcome.apply_metadata.degraded_reason.as_deref(),
+        Some("apply_units_mismatch")
+    );
+    assert_eq!(outcome.messages, original_messages);
+    assert_eq!(outcome.stats.bytes_freed, 0);
+    Ok(())
+}
+
+#[test]
+fn microcompact_message_range_fallback_replaces_only_tool_messages() -> Result<()> {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.compaction_trigger_percent = 60;
+
+    let large_tool_output = format!(
+        "{{\"stdout\":\"{} repeated_tool_noise diagnostic diagnostic diagnostic\"}}",
+        "fallback_noise ".repeat(500)
+    );
+    let important_context = "important prior user context must survive fallback";
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user(important_context),
+        ModelMessage::tool(
+            "runtime-generated-id",
+            Some("shell".to_owned()),
+            large_tool_output.clone(),
+        ),
+        ModelMessage::user("current prompt must remain"),
+    ];
+
+    let outcome = zen_agent_app::reduce_messages_with_production_context_and_events_for_test(
+        messages,
+        policy,
+        zen_agent_domain::ReductionInvocation::ToolLoopRecheck,
+        None,
+        vec![],
+        Some(75),
+        vec![
+            (
+                "ToolCallCompleted",
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: "unmatched-event-id-1".to_owned(),
+                    task_id: "task-1".to_owned(),
+                    tool_name: "shell".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: large_tool_output,
+                })?,
+            ),
+            (
+                "ToolCallCompleted",
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: "unmatched-event-id-2".to_owned(),
+                    task_id: "task-2".to_owned(),
+                    tool_name: "shell".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: serde_json::json!({
+                        "stdout": "noise noise noise repeated_tool_noise"
+                    })
+                    .to_string(),
+                })?,
+            ),
+        ],
+    )?;
+
+    assert_eq!(outcome.stage.as_deref(), Some("microcompact"));
+    assert_eq!(
+        outcome.apply_metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::InPlaceMutate
+    );
+    assert_eq!(
+        outcome.apply_metadata.apply_target,
+        Some(zen_agent_domain::ReductionApplyTarget::MessageIndexRange { start: 2, end: 3 })
+    );
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains(important_context)));
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("current prompt must remain")));
+    Ok(())
+}
+
+#[test]
 fn deterministic_autocompact_stage_reduces_transcript_head() -> Result<()> {
     let mut policy = zen_agent_domain::ContextReductionPolicy::default();
     policy.new_reduction_stages_enabled = true;

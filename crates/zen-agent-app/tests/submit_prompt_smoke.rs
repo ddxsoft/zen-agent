@@ -743,6 +743,91 @@ async fn submit_prompt_final_recheck_uses_applied_messages() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn submit_prompt_same_turn_utilization_drops_after_stage() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.microcompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 60;
+
+    let large_tool_output = format!(
+        "{{\"stdout\":\"{} repeated_tool_noise diagnostic diagnostic diagnostic\"}}",
+        "same_turn_submit_noise ".repeat(500)
+    );
+    let original_messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user("before tool"),
+        ModelMessage::tool(
+            "submit-tool-1",
+            Some("shell".to_owned()),
+            large_tool_output.clone(),
+        ),
+        ModelMessage::user("current prompt must remain after m3 same-turn apply"),
+    ];
+    let event_payloads = vec![
+        (
+            "ToolCallCompleted",
+            serde_json::to_string(&zen_agent_domain::ToolCallCompletedPayload {
+                tool_call_id: "submit-tool-1".to_owned(),
+                task_id: "task-1".to_owned(),
+                tool_name: "shell".to_owned(),
+                outcome: "SUCCEEDED".to_owned(),
+                output_json: large_tool_output,
+            })?,
+        ),
+        (
+            "ToolCallCompleted",
+            serde_json::to_string(&zen_agent_domain::ToolCallCompletedPayload {
+                tool_call_id: "submit-tool-2".to_owned(),
+                task_id: "task-2".to_owned(),
+                tool_name: "shell".to_owned(),
+                outcome: "SUCCEEDED".to_owned(),
+                output_json: serde_json::json!({
+                    "stdout": "noise noise noise repeated_tool_noise diagnostic diagnostic diagnostic"
+                })
+                .to_string(),
+            })?,
+        ),
+    ];
+    let event_bytes_before = event_payloads.clone();
+
+    let outcome = zen_agent_app::reduce_messages_with_production_context_and_events_for_test(
+        original_messages.clone(),
+        reduction,
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        None,
+        vec![],
+        Some(75),
+        event_payloads.clone(),
+    )?;
+
+    assert_eq!(outcome.stage.as_deref(), Some("microcompact"));
+    assert_eq!(
+        outcome.apply_metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::InPlaceMutate
+    );
+    assert_ne!(original_messages, outcome.messages);
+    assert!(
+        outcome.apply_metadata.effective_units_after
+            < outcome.apply_metadata.effective_units_before,
+        "same-turn prompt units must drop after apply"
+    );
+    assert_eq!(
+        outcome.apply_metadata.effective_units_after,
+        zen_agent_app::final_pressure_recheck_for_test(&outcome.messages)
+    );
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("CHECKPOINT")));
+    assert!(outcome.messages.iter().any(|message| message
+        .content
+        .contains("current prompt must remain after m3 same-turn apply")));
+    assert_eq!(event_bytes_before, event_payloads);
+    Ok(())
+}
+
 #[tokio::test]
 async fn production_reduction_context_uses_prompt_checkpoint_and_guard_state() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -1086,6 +1171,29 @@ fn default_policy_matches_legacy_hardcoded_budgets() -> Result<()> {
     );
     assert_eq!(trace.pressure_state, "OK");
     Ok(())
+}
+
+#[test]
+fn final_pressure_recheck_reclassifies_pressure_state() {
+    let original_messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user("large context ".repeat(400)),
+    ];
+    let applied_messages = vec![ModelMessage::system("system"), ModelMessage::user("small")];
+    let mut trace = zen_agent_app::build_prompt_pressure_trace_for_messages_for_test(
+        &original_messages,
+        zen_agent_app::PromptPressureInputForTest {
+            provider_max_context_units: Some(500),
+            ..zen_agent_app::PromptPressureInputForTest::default()
+        },
+    );
+
+    assert_ne!(trace.pressure_state, "OK");
+
+    zen_agent_app::final_pressure_recheck_trace_for_test(&mut trace, &applied_messages);
+
+    assert_eq!(trace.pressure_state, "OK");
+    assert_eq!(trace.pressure_controller_decision, "normal");
 }
 
 #[tokio::test]

@@ -77,14 +77,17 @@ pub(crate) fn build_reduction_apply_plan(
                 .any(|message| message.tool_call_id.as_deref() == Some(id))
                 .then(|| zen_agent_domain::ReductionApplyTarget::ToolCallId(id.to_owned()))
         })
-        .or_else(|| {
+        .or_else(|| fallback_tool_message_range(messages));
+    let target = target.or_else(|| {
+        tool_call_id.is_none().then(|| {
             (messages.len() > 2).then(|| {
                 zen_agent_domain::ReductionApplyTarget::MessageIndexRange {
                     start: 1,
                     end: messages.len() - 1,
                 }
             })
-        });
+        })?
+    });
 
     Some(ReductionApplyPlan {
         apply_mode: zen_agent_domain::ReductionApplyMode::NoApply,
@@ -219,10 +222,17 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                 } else {
                     0
                 };
+                let messages = if apply_metadata.apply_mode
+                    == zen_agent_domain::ReductionApplyMode::InPlaceMutate
+                {
+                    applied_messages.unwrap_or_else(|| input.messages.clone())
+                } else {
+                    input.messages.clone()
+                };
                 return Ok(ReductionResult {
                     outcome: result.outcome,
                     apply_metadata,
-                    messages: applied_messages.unwrap_or(input.messages),
+                    messages,
                     stats: ContextReductionStats {
                         invocation_count: 1,
                         noop_count: 0,
@@ -281,10 +291,17 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                 } else {
                     0
                 };
+                let messages = if apply_metadata.apply_mode
+                    == zen_agent_domain::ReductionApplyMode::InPlaceMutate
+                {
+                    applied_messages.unwrap_or_else(|| input.messages.clone())
+                } else {
+                    input.messages.clone()
+                };
                 return Ok(ReductionResult {
                     outcome: stage_result.outcome,
                     apply_metadata,
-                    messages: applied_messages.unwrap_or(input.messages),
+                    messages,
                     stats: ContextReductionStats {
                         invocation_count: 1,
                         noop_count: 0,
@@ -317,22 +334,40 @@ fn no_apply_metadata(messages: &[ModelMessage]) -> ReductionApplyMetadata {
     ReductionApplyMetadata::no_apply(super::final_pressure_recheck(messages))
 }
 
+fn fallback_tool_message_range(
+    messages: &[ModelMessage],
+) -> Option<zen_agent_domain::ReductionApplyTarget> {
+    let start = messages
+        .iter()
+        .position(|message| message.role == zen_agent_domain::ModelMessageRole::Tool)?;
+    let end = messages[start..]
+        .iter()
+        .position(|message| message.role != zen_agent_domain::ModelMessageRole::Tool)
+        .map(|offset| start + offset)
+        .unwrap_or(messages.len());
+    (end > start)
+        .then_some(zen_agent_domain::ReductionApplyTarget::MessageIndexRange { start, end })
+}
+
 fn apply_microcompact_to_messages(
     messages: &[ModelMessage],
     plan: &ReductionApplyPlan,
     summary_text: &str,
 ) -> Option<Vec<ModelMessage>> {
-    let zen_agent_domain::ReductionApplyTarget::ToolCallId(tool_call_id) =
-        plan.apply_target.as_ref()?
-    else {
-        return None;
-    };
-    let mut applied = messages.to_vec();
-    let target = applied
-        .iter_mut()
-        .find(|message| message.tool_call_id.as_deref() == Some(tool_call_id.as_str()))?;
-    target.content = summary_text.to_owned();
-    Some(applied)
+    match plan.apply_target.as_ref()? {
+        zen_agent_domain::ReductionApplyTarget::ToolCallId(tool_call_id) => {
+            let mut applied = messages.to_vec();
+            let target = applied
+                .iter_mut()
+                .find(|message| message.tool_call_id.as_deref() == Some(tool_call_id.as_str()))?;
+            target.content = summary_text.to_owned();
+            Some(applied)
+        }
+        zen_agent_domain::ReductionApplyTarget::MessageIndexRange { start, end } => {
+            apply_message_range_summary(messages, *start, *end, summary_text)
+        }
+        zen_agent_domain::ReductionApplyTarget::SourceSequenceRange { .. } => None,
+    }
 }
 
 fn apply_deterministic_autocompact_to_messages(
@@ -345,14 +380,23 @@ fn apply_deterministic_autocompact_to_messages(
     else {
         return None;
     };
-    if *start == 0 || *end <= *start || *end > messages.len() {
+    apply_message_range_summary(messages, *start, *end, summary_text)
+}
+
+fn apply_message_range_summary(
+    messages: &[ModelMessage],
+    start: usize,
+    end: usize,
+    summary_text: &str,
+) -> Option<Vec<ModelMessage>> {
+    if start == 0 || end <= start || end > messages.len() {
         return None;
     }
 
     let mut applied = Vec::with_capacity(messages.len() - (end - start) + 1);
-    applied.extend_from_slice(&messages[..*start]);
+    applied.extend_from_slice(&messages[..start]);
     applied.push(ModelMessage::system(summary_text.to_owned()));
-    applied.extend_from_slice(&messages[*end..]);
+    applied.extend_from_slice(&messages[end..]);
     Some(applied)
 }
 

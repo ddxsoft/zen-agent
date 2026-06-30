@@ -7,10 +7,10 @@ pub(crate) mod stages;
 use anyhow::Result;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    CompressionLayer, ContextGuardState, ContextPressureSource, ContextReductionPolicy,
-    ContextReductionStats, LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy,
-    ModelMessage, ReductionInvocation, ReductionOutcome, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, SessionId,
+    CompressionLayer, ContextBudgetPolicy, ContextGuardState, ContextPressureSource,
+    ContextReductionPolicy, ContextReductionStats, LlmCompactionBreakerPolicy, LlmCompactionMode,
+    LlmCompactionPolicy, ModelMessage, ReductionInvocation, ReductionOutcome, RuntimeEventId,
+    RuntimeEventKind, RuntimeEventRecord, SessionId,
 };
 
 use crate::session::workflow::{
@@ -128,6 +128,13 @@ pub(crate) fn final_pressure_recheck_trace(
 ) -> u32 {
     let after = final_pressure_recheck(messages);
     trace.used_context_units = after;
+    let policy = ContextBudgetPolicy::legacy_default();
+    trace.pressure_state = rechecked_pressure_state(after, trace.max_context_units, &policy);
+    trace.pressure_controller_decision = pressure_controller_decision_for_rechecked_state(
+        &trace.pressure_state,
+        after,
+        trace.max_context_units,
+    );
     after
 }
 
@@ -136,6 +143,42 @@ pub fn final_pressure_recheck_trace_for_test(
     messages: &[ModelMessage],
 ) -> u32 {
     final_pressure_recheck_trace(trace, messages)
+}
+
+fn rechecked_pressure_state(
+    used_context_units: u32,
+    max_context_units: u32,
+    policy: &ContextBudgetPolicy,
+) -> String {
+    let percent = if max_context_units == 0 {
+        0
+    } else {
+        used_context_units.saturating_mul(100) / max_context_units
+    };
+    if percent >= u32::from(policy.critical_context_percent) {
+        "CRITICAL".to_owned()
+    } else if percent >= u32::from(policy.warn_context_percent) {
+        "WARN".to_owned()
+    } else {
+        "OK".to_owned()
+    }
+}
+
+fn pressure_controller_decision_for_rechecked_state(
+    pressure_state: &str,
+    used_context_units: u32,
+    max_context_units: u32,
+) -> String {
+    if used_context_units > max_context_units {
+        return "critical".to_owned();
+    }
+    match pressure_state.to_ascii_lowercase().as_str() {
+        "retry_over_budget" => "retry_over_budget",
+        "critical" => "critical",
+        "warn" => "warn",
+        _ => "normal",
+    }
+    .to_owned()
 }
 
 pub async fn summarize_tool_output_with_optional_llm_for_test(
@@ -929,7 +972,9 @@ async fn reduce_messages_for_invocation(
         })
         .await?;
     apply_reduction_result_to_trace(trace, invocation, &result);
-    final_pressure_recheck_trace(trace, &result.messages);
+    if result.apply_metadata.apply_mode != zen_agent_domain::ReductionApplyMode::NoApply {
+        final_pressure_recheck_trace(trace, &result.messages);
+    }
     Ok(AppliedReduction {
         messages: result.messages,
         guard_state_update: result.guard_state_update,
