@@ -155,6 +155,47 @@ async fn context_stats_snapshot_reflects_last_reduction() -> Result<()> {
 }
 
 #[tokio::test]
+async fn context_stats_includes_effective_units_before_and_after() -> Result<()> {
+    let mut reduction = ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.microcompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 1;
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let raw_prompt_sentinel = "v0-10-3-m4-effective-units-raw-prompt-sentinel";
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            format!(
+                "{raw_prompt_sentinel} repeated_tool_noise diagnostic diagnostic {}",
+                "same turn reduction effective units ".repeat(96)
+            ),
+        )
+        .await?;
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 100)
+        .await?;
+    let stats = diagnostics.context_stats.expect("context stats snapshot");
+
+    assert!(stats.effective_units_before.is_some());
+    assert!(stats.effective_units_after.is_some());
+    assert!(stats.effective_units_after <= stats.effective_units_before);
+    assert!(!stats.reduction_apply_mode.is_empty());
+    assert_ne!(stats.reduction_apply_mode, "unknown");
+    assert!(!format!("{stats:?}").contains(raw_prompt_sentinel));
+    Ok(())
+}
+
+#[tokio::test]
 async fn context_stats_snapshot_omits_raw_payloads_and_preserves_default_off_policy() -> Result<()>
 {
     let default_policy = ContextReductionPolicy::default();
