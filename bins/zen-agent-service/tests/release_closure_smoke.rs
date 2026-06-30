@@ -3593,6 +3593,128 @@ fn v0_10_3_boundary_audit_keeps_call_time_reduction_explicit_opt_in_and_redacted
     assert!(!lower.contains("clients recompute reduction"));
 }
 
+#[test]
+fn v0_10_4_release_closure_links_canary_production_hardening_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.10/v0.10.4/2026-06-30-zen-agent-v0.10.4-canary-production-hardening-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.10/v0.10.4/2026-06-30-zen-agent-v0.10.4-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.10/v0.10.4/2026-07-01-zen-agent-v0.10.4-release-closure.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-01-zen-agent-v0.10.4-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-01-zen-agent-v0.10.4-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-07-01-zen-agent-v0.10.4-release-validation-notes.md",
+    );
+    let promotion_workflow = read_workspace_file(
+        "docs/operations/2026-07-01-zen-agent-v0.10.4-canary-promotion-workflow.md",
+    );
+    let m5_evidence = read_workspace_file(
+        "docs/plans/v0.10.4/2026-07-01-zen-agent-v0.10.4-m5-implementation-evidence.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let source = format!(
+        "{design}\n{milestones}\n{closure}\n{limitations}\n{rollback}\n{validation}\n{promotion_workflow}\n{m5_evidence}\n{matrix}"
+    );
+
+    for milestone in [
+        "V0.10.4-M1",
+        "V0.10.4-M2",
+        "V0.10.4-M3",
+        "V0.10.4-M4",
+        "V0.10.4-M5",
+    ] {
+        assert!(source.contains(milestone), "missing milestone {milestone}");
+    }
+    for contract in [
+        "Context Reduction Canary & Production Hardening",
+        "limited canary-ready",
+        "replay regression corpus",
+        "workspace-scoped reduction policy",
+        "workspace override",
+        "aggregated reduction metrics",
+        "ReductionMetricsRollup",
+        "CanaryPromotionRecord",
+        "diagnostics canary-promotion record",
+        "promotion evidence",
+        "rollback owner",
+        "clear workspace override",
+        "v0.10.3 rollback flags",
+        "cargo test -q -j 1",
+    ] {
+        assert!(
+            source.contains(contract),
+            "missing v0.10.4 contract {contract}"
+        );
+    }
+    assert!(closure
+        .contains("2026-07-01-zen-agent-v0.10.4-m5-release-closure-implementation-plan.md"));
+    assert!(closure.contains("2026-07-01-zen-agent-v0.10.4-m5-implementation-evidence.md"));
+}
+
+#[test]
+fn v0_10_4_boundary_audit_keeps_canary_limited_and_redacted() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.10/v0.10.4/2026-07-01-zen-agent-v0.10.4-release-closure.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-01-zen-agent-v0.10.4-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-01-zen-agent-v0.10.4-rollback-boundary.md");
+    let promotion = read_workspace_file(
+        "docs/operations/2026-07-01-zen-agent-v0.10.4-canary-promotion-workflow.md",
+    );
+    let source = format!("{closure}\n{limitations}\n{rollback}\n{promotion}");
+    let lower = source.to_ascii_lowercase();
+
+    for required in [
+        "limited canary-ready",
+        "no default-on",
+        "no default production reduction",
+        "no auto-promote",
+        "no automatic promotion",
+        "no silent rollout widening",
+        "no optional llm",
+        "no vector production",
+        "no session-level reduction override",
+        "no client-side slo recomputation",
+        "no client-side reduction recomputation",
+    ] {
+        assert!(lower.contains(required), "missing boundary {required}");
+    }
+    for redaction in [
+        "raw prompt",
+        "raw tool payload",
+        "raw tool output",
+        "message content",
+        "summarizer",
+        "provider payload",
+        "query vector",
+        "embedding vector",
+        "secret",
+        "credential",
+    ] {
+        assert!(
+            lower.contains(redaction),
+            "missing redaction class {redaction}"
+        );
+    }
+    assert!(!lower.contains("default-on production reduction"));
+    assert!(!lower.contains("pass automatically widens rollout"));
+    assert!(!lower.contains("pass applies promotion"));
+    assert!(!lower.contains("auto-promote on pass"));
+    assert!(!lower.contains("optional llm production"));
+    assert!(!lower.contains("vector production ready"));
+    assert!(!lower.contains("memory tree is available"));
+    assert!(!lower.contains("graph recall is available"));
+    assert!(!lower.contains("clients recompute promotion"));
+}
+
 #[tokio::test]
 async fn v0_8_5_release_validation_covers_memory_quality_loop_operator_surfaces() -> Result<()> {
     let temp = tempfile::tempdir()?;
