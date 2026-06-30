@@ -437,3 +437,212 @@ fn reduction_metrics_rollup_computes_p95_and_rates() {
     assert_eq!(rollup.effective_units_ratio_p95_x100, Some(40));
     assert!(!rollup.insufficient_data);
 }
+
+fn canary_rollup(
+    policy_digest: &str,
+    policy_source: zen_agent_domain::ContextPolicySource,
+    eligible_invocation_count: u64,
+    pressure_p95_x100: Option<u32>,
+    context_exhausted_count: u64,
+    compaction_disabled_count: u64,
+    replay_baseline_skip_count: u64,
+    degraded_reason_nonzero_count: u64,
+    insufficient_data: bool,
+) -> zen_agent_domain::ReductionMetricsRollup {
+    zen_agent_domain::ReductionMetricsRollup {
+        window: zen_agent_domain::ReductionMetricsWindow {
+            start_unix_secs: 0,
+            end_unix_secs: 60,
+        },
+        comparability_key: zen_agent_domain::ReductionMetricsComparabilityKey {
+            workspace_id: "workspace-a".to_owned(),
+            policy_digest: policy_digest.to_owned(),
+            policy_source,
+            provider: "test".to_owned(),
+            model: "model-a".to_owned(),
+            effective_max_context_units: 10_000,
+            invocation_kind: zen_agent_domain::ReductionInvocationKind::SubmitPrompt,
+            sample_schema_revision: 1,
+        },
+        eligible_invocation_count,
+        apply_success_count: eligible_invocation_count,
+        noop_count: 0,
+        context_exhausted_count,
+        compaction_disabled_count,
+        replay_baseline_skip_count,
+        degraded_reason_nonzero_count,
+        effective_units_ratio_p95_x100: pressure_p95_x100,
+        insufficient_data,
+        insufficient_data_reason: insufficient_data.then(|| "eligible_count_below_50".to_owned()),
+    }
+}
+
+#[test]
+fn canary_promotion_assessment_marks_insufficient_data_below_sample_size() {
+    let baseline = canary_rollup(
+        "sha256:baseline",
+        zen_agent_domain::ContextPolicySource::ReleaseDefault,
+        49,
+        Some(80),
+        0,
+        0,
+        0,
+        0,
+        true,
+    );
+    let canary = canary_rollup(
+        "sha256:canary",
+        zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+        50,
+        Some(70),
+        0,
+        0,
+        0,
+        0,
+        false,
+    );
+
+    let record = zen_agent_domain::CanaryPromotionRecord::assess(
+        "record-1".to_owned(),
+        baseline,
+        canary,
+        "ops@example".to_owned(),
+        None,
+        zen_agent_domain::CanaryPromotionAssessmentIntent::Assess,
+        1_700_000_000,
+    );
+
+    assert_eq!(
+        record.slo_verdict,
+        zen_agent_domain::CanarySloVerdict::InsufficientData
+    );
+    assert_eq!(
+        record.insufficient_data_reason.as_deref(),
+        Some("eligible_count_below_50")
+    );
+}
+
+#[test]
+fn canary_promotion_assessment_passes_when_pressure_improves_and_no_stops() {
+    let baseline = canary_rollup(
+        "sha256:baseline",
+        zen_agent_domain::ContextPolicySource::ReleaseDefault,
+        50,
+        Some(80),
+        1,
+        1,
+        1,
+        0,
+        false,
+    );
+    let canary = canary_rollup(
+        "sha256:canary",
+        zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+        50,
+        Some(74),
+        1,
+        1,
+        1,
+        0,
+        false,
+    );
+
+    let record = zen_agent_domain::CanaryPromotionRecord::assess(
+        "record-2".to_owned(),
+        baseline,
+        canary,
+        " ops@example ".to_owned(),
+        Some(" manual canary assessment ".to_owned()),
+        zen_agent_domain::CanaryPromotionAssessmentIntent::Assess,
+        1_700_000_001,
+    );
+
+    assert_eq!(record.slo_verdict, zen_agent_domain::CanarySloVerdict::Pass);
+    assert_eq!(record.pressure_improvement_x100, Some(6));
+    assert_eq!(record.rollback_owner, "ops@example");
+    assert_eq!(
+        record.operator_note.as_deref(),
+        Some("manual canary assessment")
+    );
+}
+
+#[test]
+fn canary_promotion_assessment_fails_on_degraded_reason() {
+    let baseline = canary_rollup(
+        "sha256:baseline",
+        zen_agent_domain::ContextPolicySource::ReleaseDefault,
+        50,
+        Some(80),
+        0,
+        0,
+        0,
+        0,
+        false,
+    );
+    let canary = canary_rollup(
+        "sha256:canary",
+        zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+        50,
+        Some(74),
+        0,
+        0,
+        0,
+        1,
+        false,
+    );
+
+    let record = zen_agent_domain::CanaryPromotionRecord::assess(
+        "record-3".to_owned(),
+        baseline,
+        canary,
+        "ops@example".to_owned(),
+        None,
+        zen_agent_domain::CanaryPromotionAssessmentIntent::Assess,
+        1_700_000_002,
+    );
+
+    assert_eq!(record.slo_verdict, zen_agent_domain::CanarySloVerdict::Fail);
+    assert!(record.degraded_reason_nonzero);
+}
+
+#[test]
+fn canary_promotion_assessment_stopped_is_explicit_and_non_promoting() {
+    let baseline = canary_rollup(
+        "sha256:baseline",
+        zen_agent_domain::ContextPolicySource::ReleaseDefault,
+        50,
+        Some(80),
+        0,
+        0,
+        0,
+        0,
+        false,
+    );
+    let canary = canary_rollup(
+        "sha256:canary",
+        zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+        50,
+        Some(60),
+        0,
+        0,
+        0,
+        0,
+        false,
+    );
+
+    let record = zen_agent_domain::CanaryPromotionRecord::assess(
+        "record-4".to_owned(),
+        baseline,
+        canary,
+        "ops@example".to_owned(),
+        Some("stop canary without promotion".to_owned()),
+        zen_agent_domain::CanaryPromotionAssessmentIntent::Stopped,
+        1_700_000_003,
+    );
+
+    assert_eq!(
+        record.slo_verdict,
+        zen_agent_domain::CanarySloVerdict::Stopped
+    );
+    assert_eq!(record.pressure_improvement_x100, Some(20));
+}

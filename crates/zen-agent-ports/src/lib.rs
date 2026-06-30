@@ -2,6 +2,7 @@ mod approval_request_store;
 mod autonomy_store;
 mod background_job_store;
 mod budget;
+mod canary_promotion_store;
 mod channel_adapter;
 mod channel_store;
 mod chat_model;
@@ -56,6 +57,7 @@ pub use approval_request_store::ApprovalRequestStorePort;
 pub use autonomy_store::AutonomyStorePort;
 pub use background_job_store::BackgroundJobStorePort;
 pub use budget::{BudgetLedgerPort, BudgetUsageQuery};
+pub use canary_promotion_store::CanaryPromotionStorePort;
 pub use channel_adapter::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelTransportPort, NormalizedChannelInbound,
     OutboundChannelMessage, TransportPollBatch, TransportSendOutcome, TransportTestResult,

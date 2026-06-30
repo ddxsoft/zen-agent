@@ -24,7 +24,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, McpOAuthDeviceAuthorizationStorePort,
-    McpOAuthMetadataRecord,
+    McpOAuthMetadataRecord, ReductionMetricsStorePort,
 };
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
@@ -42,21 +42,24 @@ use zen_agent_proto::control::{
     CancelTaskRequest, CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
     CreateDelegatedTaskPlanRequest, DisableProfileFactRequest, ExplainProfileFactRequest,
     ExplainSkillPackageRequest, ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest,
-    GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
-    GetProviderStatusRequest, GetReadinessRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
-    GetSessionShellRequest, GetSessionTranscriptRequest, GetTaskDiagnosticsRequest,
-    GetTaskGraphRequest, GetTaskRequest, GetVersionRequest, GetWorkspaceReductionMetricsRequest,
-    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    GetCanaryPromotionAssessmentRequest, GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest,
+    GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
+    GetVersionRequest, GetWorkspaceReductionMetricsRequest, HealthCheckRequest,
+    ImportSkillCandidateRequest, ImportSkillPackageRequest,
     InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
-    InterruptSessionRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
-    ListLearningIntentsRequest, ListManagedRuntimesRequest, ListMcpServersRequest,
-    ListMemoryEvidenceRequest, ListMemoryImportanceRequest, ListProfileFactsRequest,
-    ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
-    ListRemoteRegistryStagedProposalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
-    ListSkillRegistryEntriesRequest, ListTaskGraphsRequest, ListTasksRequest,
-    McpAuthorizationGrantIntent, McpServerAuthorizationStartSnapshot,
-    OverrideMemoryImportanceRequest, PollChannelTransportRequest, RecallMemoryOnDemandRequest,
+    InterruptSessionRequest, ListCanaryPromotionAssessmentsRequest, ListExtensionsRequest,
+    ListExternalSourceTrustPoliciesRequest, ListLearningIntentsRequest, ListManagedRuntimesRequest,
+    ListMcpServersRequest, ListMemoryEvidenceRequest, ListMemoryImportanceRequest,
+    ListProfileFactsRequest, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest,
+    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
+    ListSkillCandidatesRequest, ListSkillPackagesRequest, ListSkillRegistryEntriesRequest,
+    ListTaskGraphsRequest, ListTasksRequest, McpAuthorizationGrantIntent,
+    McpServerAuthorizationStartSnapshot, OverrideMemoryImportanceRequest,
+    PollChannelTransportRequest, RecallMemoryOnDemandRequest,
+    RecordCanaryPromotionAssessmentRequest, ReductionMetricsRollupKey,
     RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
     ResumeParentFromTaskGraphRequest, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
     ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest,
@@ -5050,6 +5053,109 @@ async fn grpc_workspace_reduction_metrics_returns_sanitized_rollups() -> Result<
 }
 
 #[tokio::test]
+async fn grpc_canary_promotion_assessment_record_is_explicit_and_sanitized() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    seed_canary_promotion_metric_samples(&config.database_url, "default").await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let reply = diagnostics
+        .record_canary_promotion_assessment(RecordCanaryPromotionAssessmentRequest {
+            workspace_id: "default".to_owned(),
+            baseline_key: Some(canary_promotion_rollup_key(
+                "default",
+                "sha256:baseline",
+                "release_default",
+            )),
+            canary_key: Some(canary_promotion_rollup_key(
+                "default",
+                "sha256:canary",
+                "workspace_override",
+            )),
+            baseline_window_start_unix_secs: 0,
+            baseline_window_end_unix_secs: 50,
+            canary_window_start_unix_secs: 100,
+            canary_window_end_unix_secs: 150,
+            rollback_owner: "ops@example".to_owned(),
+            operator_note: Some("manual canary assessment".to_owned()),
+            intent: "ASSESS".to_owned(),
+        })
+        .await?
+        .into_inner();
+
+    let record = reply.record.expect("record");
+    assert_eq!(record.workspace_id, "default");
+    assert_eq!(record.slo_verdict, "pass");
+    assert_eq!(record.pressure_improvement_x100, Some(6));
+    assert_eq!(record.rollback_owner, "ops@example");
+    let rendered = format!("{record:?}");
+    assert!(!rendered.contains("raw_prompt"));
+    assert!(!rendered.contains("raw_tool"));
+    assert!(!rendered.contains("message_content"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_canary_promotion_assessment_list_is_read_only_projection() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    seed_canary_promotion_metric_samples(&config.database_url, "default").await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let recorded = diagnostics
+        .record_canary_promotion_assessment(RecordCanaryPromotionAssessmentRequest {
+            workspace_id: "default".to_owned(),
+            baseline_key: Some(canary_promotion_rollup_key(
+                "default",
+                "sha256:baseline",
+                "release_default",
+            )),
+            canary_key: Some(canary_promotion_rollup_key(
+                "default",
+                "sha256:canary",
+                "workspace_override",
+            )),
+            baseline_window_start_unix_secs: 0,
+            baseline_window_end_unix_secs: 50,
+            canary_window_start_unix_secs: 100,
+            canary_window_end_unix_secs: 150,
+            rollback_owner: "ops@example".to_owned(),
+            operator_note: None,
+            intent: "ASSESS".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .record
+        .expect("record");
+
+    let listed = diagnostics
+        .list_canary_promotion_assessments(ListCanaryPromotionAssessmentsRequest {
+            workspace_id: "default".to_owned(),
+            limit: 10,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(listed.records.len(), 1);
+    assert_eq!(listed.records[0].record_id, recorded.record_id);
+    assert_eq!(listed.records[0].slo_verdict, recorded.slo_verdict);
+
+    let fetched = diagnostics
+        .get_canary_promotion_assessment(GetCanaryPromotionAssessmentRequest {
+            record_id: recorded.record_id,
+        })
+        .await?
+        .into_inner()
+        .record
+        .expect("fetched record");
+    assert_eq!(fetched.slo_verdict, "pass");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_task_diagnostics_returns_background_job_history_after_reconnect() -> Result<()> {
     use tokio::time::{sleep, Duration, Instant};
 
@@ -6017,6 +6123,97 @@ async fn submit_prompt_and_return_task(
         .await?
         .into_inner();
     Ok(reply.task_id)
+}
+
+fn canary_promotion_rollup_key(
+    workspace_id: &str,
+    policy_digest: &str,
+    policy_source: &str,
+) -> ReductionMetricsRollupKey {
+    ReductionMetricsRollupKey {
+        workspace_id: workspace_id.to_owned(),
+        policy_digest: policy_digest.to_owned(),
+        policy_source: policy_source.to_owned(),
+        provider: "test".to_owned(),
+        model: "model-a".to_owned(),
+        effective_max_context_units: 10_000,
+        invocation_kind: "submit_prompt".to_owned(),
+        sample_schema_revision: 1,
+    }
+}
+
+async fn seed_canary_promotion_metric_samples(
+    database_url: &str,
+    workspace_id: &str,
+) -> Result<()> {
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(database_url).await?;
+    let baseline_key = canary_promotion_domain_key(
+        workspace_id,
+        "sha256:baseline",
+        zen_agent_domain::ContextPolicySource::ReleaseDefault,
+    );
+    let canary_key = canary_promotion_domain_key(
+        workspace_id,
+        "sha256:canary",
+        zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+    );
+    for index in 0..50 {
+        store
+            .append_reduction_invocation_metric_sample(canary_promotion_metric_sample(
+                &baseline_key,
+                index,
+                8_000,
+            ))
+            .await?;
+        store
+            .append_reduction_invocation_metric_sample(canary_promotion_metric_sample(
+                &canary_key,
+                index + 100,
+                7_400,
+            ))
+            .await?;
+    }
+    Ok(())
+}
+
+fn canary_promotion_domain_key(
+    workspace_id: &str,
+    policy_digest: &str,
+    policy_source: zen_agent_domain::ContextPolicySource,
+) -> zen_agent_domain::ReductionMetricsComparabilityKey {
+    zen_agent_domain::ReductionMetricsComparabilityKey {
+        workspace_id: workspace_id.to_owned(),
+        policy_digest: policy_digest.to_owned(),
+        policy_source,
+        provider: "test".to_owned(),
+        model: "model-a".to_owned(),
+        effective_max_context_units: 10_000,
+        invocation_kind: zen_agent_domain::ReductionInvocationKind::SubmitPrompt,
+        sample_schema_revision: 1,
+    }
+}
+
+fn canary_promotion_metric_sample(
+    key: &zen_agent_domain::ReductionMetricsComparabilityKey,
+    index: i64,
+    effective_units_after: u32,
+) -> zen_agent_domain::ReductionInvocationMetricSample {
+    zen_agent_domain::ReductionInvocationMetricSample {
+        sample_id: format!("grpc-canary-promotion-sample-{index}"),
+        task_id: Some(format!("task-{index}")),
+        session_id: format!("session-{index}"),
+        comparability_key: key.clone(),
+        effective_units_before: 9_500,
+        effective_units_after,
+        reduction_apply_mode: zen_agent_domain::ReductionApplyMode::InPlaceMutate,
+        reduction_outcome: "applied".to_owned(),
+        reduction_stage: "microcompact".to_owned(),
+        context_exhausted: false,
+        compaction_disabled: false,
+        replay_baseline_skipped: false,
+        degraded_reason: None,
+        recorded_at_unix_secs: index,
+    }
 }
 
 #[derive(Debug, Clone)]

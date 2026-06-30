@@ -88,10 +88,11 @@ use zen_agent_proto::control::{
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
     BootstrapManagedRuntimeReply, BootstrapManagedRuntimeRequest, BudgetUsageSnapshot,
-    CancelChildTaskReply, CancelChildTaskRequest, CancelFollowUpReply, CancelFollowUpRequest,
-    CancelRecurringTriggerReply, CancelRecurringTriggerRequest, CancelScheduleIntentReply,
-    CancelScheduleIntentRequest, CancelTaskGraphReply, CancelTaskGraphRequest, CancelTaskReply,
-    CancelTaskRequest, ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
+    CanaryPromotionRecordSnapshot, CancelChildTaskReply, CancelChildTaskRequest,
+    CancelFollowUpReply, CancelFollowUpRequest, CancelRecurringTriggerReply,
+    CancelRecurringTriggerRequest, CancelScheduleIntentReply, CancelScheduleIntentRequest,
+    CancelTaskGraphReply, CancelTaskGraphRequest, CancelTaskReply, CancelTaskRequest,
+    ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
     ChannelPromptEvidenceSnapshot, ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply,
     CheckMcpServerRequest, CheckProviderProfileReply, CheckProviderProfileRequest,
     CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CommitMemoryImportanceReply,
@@ -119,48 +120,49 @@ use zen_agent_proto::control::{
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsReply,
     GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
-    GetFollowUpReply, GetFollowUpRequest, GetMcpAuthorizationStatusReply,
-    GetMcpAuthorizationStatusRequest, GetMemoryQualityReply, GetMemoryQualityRequest,
-    GetProfileFactReply, GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
-    GetReadinessReply, GetReadinessRequest, GetScheduleIntentReply, GetScheduleIntentRequest,
-    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
-    GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
-    GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
-    GetStewardshipGoalReply, GetStewardshipGoalRequest, GetTaskDiagnosticsReply,
-    GetTaskDiagnosticsRequest, GetTaskGraphReply, GetTaskGraphRequest, GetTaskReply,
-    GetTaskRequest, GetVersionReply, GetVersionRequest, GetWorkspaceReductionMetricsReply,
-    GetWorkspaceReductionMetricsRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
-    GrantDelegationScopeReply, GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest,
-    ImportSkillCandidateReply, ImportSkillCandidateRequest, ImportSkillPackageReply,
-    ImportSkillPackageRequest, InspectDependencyPreparationReply,
-    InspectDependencyPreparationRequest, InspectExecutableSourceLifecycleReply,
-    InspectExecutableSourceLifecycleRequest, InspectMcpServerReply, InspectMcpServerRequest,
-    InspectRemoteCatalogEntryReply, InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply,
-    InspectRemoteRegistryRequest, InspectRuntimeCacheEntryReply, InspectRuntimeCacheEntryRequest,
-    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
-    InterruptSessionRequest,
+    GetCanaryPromotionAssessmentReply, GetCanaryPromotionAssessmentRequest, GetFollowUpReply,
+    GetFollowUpRequest, GetMcpAuthorizationStatusReply, GetMcpAuthorizationStatusRequest,
+    GetMemoryQualityReply, GetMemoryQualityRequest, GetProfileFactReply, GetProfileFactRequest,
+    GetProviderStatusReply, GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest,
+    GetScheduleIntentReply, GetScheduleIntentRequest, GetSessionDiagnosticsReply,
+    GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
+    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
+    GetSkillCandidateReply, GetSkillCandidateRequest, GetStewardshipGoalReply,
+    GetStewardshipGoalRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest,
+    GetTaskGraphReply, GetTaskGraphRequest, GetTaskReply, GetTaskRequest, GetVersionReply,
+    GetVersionRequest, GetWorkspaceReductionMetricsReply, GetWorkspaceReductionMetricsRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
+    GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
+    ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
+    InspectDependencyPreparationReply, InspectDependencyPreparationRequest,
+    InspectExecutableSourceLifecycleReply, InspectExecutableSourceLifecycleRequest,
+    InspectMcpServerReply, InspectMcpServerRequest, InspectRemoteCatalogEntryReply,
+    InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply, InspectRemoteRegistryRequest,
+    InspectRuntimeCacheEntryReply, InspectRuntimeCacheEntryRequest, InspectSkillPackageReply,
+    InspectSkillPackageRequest, InterruptSessionReply, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
-    ListAutonomyAuditEventsReply, ListAutonomyAuditEventsRequest, ListChannelBindingDecisionsReply,
-    ListChannelBindingDecisionsRequest, ListChannelBindingsReply, ListChannelBindingsRequest,
-    ListChannelDeliveryAttemptsReply, ListChannelDeliveryAttemptsRequest,
-    ListChannelIngressDiagnosticsReply, ListChannelIngressDiagnosticsRequest,
-    ListChannelThreadBindingsReply, ListChannelThreadBindingsRequest, ListChannelsReply,
-    ListChannelsRequest, ListCompatibilityReply, ListCompatibilityRequest,
-    ListDelegationScopesReply, ListDelegationScopesRequest, ListExtensionsReply,
-    ListExtensionsRequest, ListExternalSourceTrustPoliciesReply,
-    ListExternalSourceTrustPoliciesRequest, ListFollowUpsReply, ListFollowUpsRequest,
-    ListGoalMemoryLinksReply, ListGoalMemoryLinksRequest, ListLearningIntentsReply,
-    ListLearningIntentsRequest, ListManagedRuntimesReply, ListManagedRuntimesRequest,
-    ListMcpServersReply, ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
-    ListMemoryImportanceReply, ListMemoryImportanceRequest, ListModelsReply, ListModelsRequest,
-    ListProfileFactsReply, ListProfileFactsRequest, ListProviderProfilesReply,
-    ListProviderProfilesRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
-    ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply,
-    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
-    ListRemoteRegistryStagedProposalsRequest, ListRuntimeCacheEntriesReply,
-    ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesReply,
+    ListAutonomyAuditEventsReply, ListAutonomyAuditEventsRequest,
+    ListCanaryPromotionAssessmentsReply, ListCanaryPromotionAssessmentsRequest,
+    ListChannelBindingDecisionsReply, ListChannelBindingDecisionsRequest, ListChannelBindingsReply,
+    ListChannelBindingsRequest, ListChannelDeliveryAttemptsReply,
+    ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsReply,
+    ListChannelIngressDiagnosticsRequest, ListChannelThreadBindingsReply,
+    ListChannelThreadBindingsRequest, ListChannelsReply, ListChannelsRequest,
+    ListCompatibilityReply, ListCompatibilityRequest, ListDelegationScopesReply,
+    ListDelegationScopesRequest, ListExtensionsReply, ListExtensionsRequest,
+    ListExternalSourceTrustPoliciesReply, ListExternalSourceTrustPoliciesRequest,
+    ListFollowUpsReply, ListFollowUpsRequest, ListGoalMemoryLinksReply, ListGoalMemoryLinksRequest,
+    ListLearningIntentsReply, ListLearningIntentsRequest, ListManagedRuntimesReply,
+    ListManagedRuntimesRequest, ListMcpServersReply, ListMcpServersRequest,
+    ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListMemoryImportanceReply,
+    ListMemoryImportanceRequest, ListModelsReply, ListModelsRequest, ListProfileFactsReply,
+    ListProfileFactsRequest, ListProviderProfilesReply, ListProviderProfilesRequest,
+    ListRememberedApprovalsReply, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesReply,
+    ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply, ListRemoteRegistriesRequest,
+    ListRemoteRegistryStagedProposalsReply, ListRemoteRegistryStagedProposalsRequest,
+    ListRuntimeCacheEntriesReply, ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesReply,
     ListRuntimeSourcePoliciesRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
@@ -190,14 +192,15 @@ use zen_agent_proto::control::{
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
     RebindChannelThreadRequest, RecallMemoryOnDemandReply, RecallMemoryOnDemandRequest,
-    ReductionMetricsRollup as ProtoReductionMetricsRollup, RefreshRemoteRegistryReply,
-    RefreshRemoteRegistryRequest, RejectChannelBindingReply, RejectChannelBindingRequest,
-    RejectRemoteRegistryReviewRequest, RejectScheduleIntentReply, RejectScheduleIntentRequest,
-    RememberedApprovalDecisionSnapshot, RemoteCatalogEntryOperatorSnapshot,
-    RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot, RemoteRegistryReviewReply,
-    RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
-    ResetChannelBindingReply, ResetChannelBindingRequest, ResetProfileFactsReply,
-    ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
+    RecordCanaryPromotionAssessmentReply, RecordCanaryPromotionAssessmentRequest,
+    ReductionMetricsRollup as ProtoReductionMetricsRollup, ReductionMetricsRollupKey,
+    RefreshRemoteRegistryReply, RefreshRemoteRegistryRequest, RejectChannelBindingReply,
+    RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest, RejectScheduleIntentReply,
+    RejectScheduleIntentRequest, RememberedApprovalDecisionSnapshot,
+    RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
+    RemoteRegistryRefreshSnapshot, RemoteRegistryReviewReply, RemoteRegistrySourceOperatorSnapshot,
+    RemoteRegistryStagedProposalSnapshot, ResetChannelBindingReply, ResetChannelBindingRequest,
+    ResetProfileFactsReply, ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
     ResumeParentFromTaskGraphReply, ResumeParentFromTaskGraphRequest, ResumeRecurringTriggerReply,
     ResumeRecurringTriggerRequest, ResumeSessionReply, ResumeSessionRequest,
     RetireSkillRegistryEntryRequest, ReviewDelegatedTaskPlanReply, ReviewDelegatedTaskPlanRequest,
@@ -5008,6 +5011,101 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .collect(),
         }))
     }
+
+    async fn record_canary_promotion_assessment(
+        &self,
+        request: tonic::Request<RecordCanaryPromotionAssessmentRequest>,
+    ) -> Result<tonic::Response<RecordCanaryPromotionAssessmentReply>, tonic::Status> {
+        let request = request.into_inner();
+        if request.workspace_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("workspace_id is required"));
+        }
+        if request.rollback_owner.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument(
+                "rollback_owner is required",
+            ));
+        }
+        let baseline_key = request
+            .baseline_key
+            .ok_or_else(|| tonic::Status::invalid_argument("baseline_key is required"))
+            .and_then(proto_reduction_metrics_rollup_key_to_domain)?;
+        let canary_key = request
+            .canary_key
+            .ok_or_else(|| tonic::Status::invalid_argument("canary_key is required"))
+            .and_then(proto_reduction_metrics_rollup_key_to_domain)?;
+        let intent = parse_canary_promotion_intent(&request.intent)?;
+        let record = self
+            .app
+            .diagnostics()
+            .record_canary_promotion_assessment(zen_agent_domain::CanaryPromotionAssessmentInput {
+                workspace_id: request.workspace_id,
+                baseline_key,
+                canary_key,
+                baseline_window: zen_agent_domain::ReductionMetricsWindow {
+                    start_unix_secs: request.baseline_window_start_unix_secs,
+                    end_unix_secs: request.baseline_window_end_unix_secs,
+                },
+                canary_window: zen_agent_domain::ReductionMetricsWindow {
+                    start_unix_secs: request.canary_window_start_unix_secs,
+                    end_unix_secs: request.canary_window_end_unix_secs,
+                },
+                rollback_owner: request.rollback_owner,
+                operator_note: request.operator_note,
+                intent,
+            })
+            .await
+            .map_err(map_app_service_error)?;
+
+        Ok(tonic::Response::new(RecordCanaryPromotionAssessmentReply {
+            record: Some(map_canary_promotion_record(record)),
+        }))
+    }
+
+    async fn get_canary_promotion_assessment(
+        &self,
+        request: tonic::Request<GetCanaryPromotionAssessmentRequest>,
+    ) -> Result<tonic::Response<GetCanaryPromotionAssessmentReply>, tonic::Status> {
+        let request = request.into_inner();
+        if request.record_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("record_id is required"));
+        }
+        let record = self
+            .app
+            .diagnostics()
+            .get_canary_promotion_assessment(request.record_id)
+            .await
+            .map_err(map_app_service_error)?;
+
+        Ok(tonic::Response::new(GetCanaryPromotionAssessmentReply {
+            record: record.map(map_canary_promotion_record),
+        }))
+    }
+
+    async fn list_canary_promotion_assessments(
+        &self,
+        request: tonic::Request<ListCanaryPromotionAssessmentsRequest>,
+    ) -> Result<tonic::Response<ListCanaryPromotionAssessmentsReply>, tonic::Status> {
+        let request = request.into_inner();
+        if request.workspace_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("workspace_id is required"));
+        }
+        let records = self
+            .app
+            .diagnostics()
+            .list_canary_promotion_assessments(
+                request.workspace_id,
+                limit_or_default(request.limit, 20),
+            )
+            .await
+            .map_err(map_app_service_error)?;
+
+        Ok(tonic::Response::new(ListCanaryPromotionAssessmentsReply {
+            records: records
+                .into_iter()
+                .map(map_canary_promotion_record)
+                .collect(),
+        }))
+    }
 }
 
 pub async fn serve_with_listener_shutdown_and_config<F>(
@@ -6763,12 +6861,125 @@ fn map_reduction_metrics_rollup(
     }
 }
 
+fn proto_reduction_metrics_rollup_key_to_domain(
+    key: ReductionMetricsRollupKey,
+) -> Result<zen_agent_domain::ReductionMetricsComparabilityKey, tonic::Status> {
+    if key.workspace_id.trim().is_empty() {
+        return Err(tonic::Status::invalid_argument(
+            "key workspace_id is required",
+        ));
+    }
+    if key.provider.trim().is_empty() {
+        return Err(tonic::Status::invalid_argument("provider is required"));
+    }
+    if key.model.trim().is_empty() {
+        return Err(tonic::Status::invalid_argument("model is required"));
+    }
+    if key.effective_max_context_units == 0 {
+        return Err(tonic::Status::invalid_argument(
+            "effective_max_context_units is required",
+        ));
+    }
+    Ok(zen_agent_domain::ReductionMetricsComparabilityKey {
+        workspace_id: key.workspace_id,
+        policy_digest: key.policy_digest,
+        policy_source: parse_context_policy_source(&key.policy_source)?,
+        provider: key.provider,
+        model: key.model,
+        effective_max_context_units: key.effective_max_context_units,
+        invocation_kind: parse_reduction_invocation_kind(&key.invocation_kind)?,
+        sample_schema_revision: key.sample_schema_revision,
+    })
+}
+
+fn map_canary_promotion_record(
+    record: zen_agent_domain::CanaryPromotionRecord,
+) -> CanaryPromotionRecordSnapshot {
+    CanaryPromotionRecordSnapshot {
+        record_id: record.record_id,
+        workspace_id: record.workspace_id,
+        baseline_policy_digest: record.baseline_policy_digest,
+        canary_policy_digest: record.canary_policy_digest,
+        baseline_policy_source: map_context_policy_source(record.baseline_policy_source).to_owned(),
+        canary_policy_source: map_context_policy_source(record.canary_policy_source).to_owned(),
+        provider: record.provider,
+        model: record.model,
+        effective_max_context_units: record.effective_max_context_units,
+        invocation_kind: record.invocation_kind.as_str().to_owned(),
+        sample_schema_revision: record.sample_schema_revision,
+        baseline_window_start_unix_secs: record.baseline_window.start_unix_secs,
+        baseline_window_end_unix_secs: record.baseline_window.end_unix_secs,
+        canary_window_start_unix_secs: record.canary_window.start_unix_secs,
+        canary_window_end_unix_secs: record.canary_window.end_unix_secs,
+        baseline_eligible_invocation_count: record.baseline_eligible_invocation_count,
+        canary_eligible_invocation_count: record.canary_eligible_invocation_count,
+        baseline_context_exhausted_rate_bps: record.baseline_context_exhausted_rate_bps,
+        canary_context_exhausted_rate_bps: record.canary_context_exhausted_rate_bps,
+        baseline_compaction_disabled_rate_bps: record.baseline_compaction_disabled_rate_bps,
+        canary_compaction_disabled_rate_bps: record.canary_compaction_disabled_rate_bps,
+        baseline_replay_baseline_skip_rate_bps: record.baseline_replay_baseline_skip_rate_bps,
+        canary_replay_baseline_skip_rate_bps: record.canary_replay_baseline_skip_rate_bps,
+        baseline_pressure_p95_x100: record.baseline_pressure_p95_x100,
+        canary_pressure_p95_x100: record.canary_pressure_p95_x100,
+        pressure_improvement_x100: record.pressure_improvement_x100,
+        degraded_reason_nonzero: record.degraded_reason_nonzero,
+        slo_verdict: map_canary_slo_verdict(record.slo_verdict).to_owned(),
+        insufficient_data_reason: record.insufficient_data_reason,
+        rollback_owner: record.rollback_owner,
+        operator_note: record.operator_note,
+        recorded_at_unix_secs: record.recorded_at_unix_secs,
+    }
+}
+
+fn parse_canary_promotion_intent(
+    value: &str,
+) -> Result<zen_agent_domain::CanaryPromotionAssessmentIntent, tonic::Status> {
+    match value {
+        "ASSESS" | "assess" => Ok(zen_agent_domain::CanaryPromotionAssessmentIntent::Assess),
+        "STOPPED" | "stopped" => Ok(zen_agent_domain::CanaryPromotionAssessmentIntent::Stopped),
+        _ => Err(tonic::Status::invalid_argument(
+            "intent must be ASSESS or STOPPED",
+        )),
+    }
+}
+
+fn map_canary_slo_verdict(verdict: zen_agent_domain::CanarySloVerdict) -> &'static str {
+    match verdict {
+        zen_agent_domain::CanarySloVerdict::InsufficientData => "insufficient_data",
+        zen_agent_domain::CanarySloVerdict::Pass => "pass",
+        zen_agent_domain::CanarySloVerdict::Fail => "fail",
+        zen_agent_domain::CanarySloVerdict::Stopped => "stopped",
+    }
+}
+
 fn map_context_policy_source(source: ContextPolicySource) -> &'static str {
     match source {
         ContextPolicySource::WorkspaceOverride => "workspace_override",
         ContextPolicySource::ProviderMetadata => "provider_metadata",
         ContextPolicySource::ReleaseDefault => "release_default",
         ContextPolicySource::Degraded => "degraded",
+    }
+}
+
+fn parse_context_policy_source(value: &str) -> Result<ContextPolicySource, tonic::Status> {
+    match value {
+        "workspace_override" => Ok(ContextPolicySource::WorkspaceOverride),
+        "provider_metadata" => Ok(ContextPolicySource::ProviderMetadata),
+        "release_default" => Ok(ContextPolicySource::ReleaseDefault),
+        "degraded" => Ok(ContextPolicySource::Degraded),
+        _ => Err(tonic::Status::invalid_argument("unsupported policy_source")),
+    }
+}
+
+fn parse_reduction_invocation_kind(
+    value: &str,
+) -> Result<zen_agent_domain::ReductionInvocationKind, tonic::Status> {
+    match value {
+        "submit_prompt" => Ok(zen_agent_domain::ReductionInvocationKind::SubmitPrompt),
+        "tool_loop_recheck" => Ok(zen_agent_domain::ReductionInvocationKind::ToolLoopRecheck),
+        _ => Err(tonic::Status::invalid_argument(
+            "unsupported invocation_kind",
+        )),
     }
 }
 

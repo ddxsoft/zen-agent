@@ -2327,6 +2327,73 @@ pub fn format_reduction_metrics_rollups(
     lines.join("\n")
 }
 
+pub fn format_canary_promotion_records(
+    records: &[client::CanaryPromotionRecordSnapshot],
+) -> String {
+    let mut lines = vec![format!("canary_promotion_records: {}", records.len())];
+    for record in records {
+        lines.push(format!(
+            concat!(
+                "record_id={record_id} workspace_id={workspace_id} ",
+                "baseline_policy_digest={baseline_policy_digest} canary_policy_digest={canary_policy_digest} ",
+                "baseline_policy_source={baseline_policy_source} canary_policy_source={canary_policy_source} ",
+                "provider={provider} model={model} max_units={max_units} invocation={invocation} schema={schema} ",
+                "baseline_window={baseline_window_start}..{baseline_window_end} canary_window={canary_window_start}..{canary_window_end} ",
+                "baseline_eligible={baseline_eligible} canary_eligible={canary_eligible} ",
+                "baseline_context_exhausted_bps={baseline_context_exhausted_bps} canary_context_exhausted_bps={canary_context_exhausted_bps} ",
+                "baseline_compaction_disabled_bps={baseline_compaction_disabled_bps} canary_compaction_disabled_bps={canary_compaction_disabled_bps} ",
+                "baseline_replay_baseline_skip_bps={baseline_replay_baseline_skip_bps} canary_replay_baseline_skip_bps={canary_replay_baseline_skip_bps} ",
+                "baseline_p95_effective_units_ratio_x100={baseline_p95} canary_p95_effective_units_ratio_x100={canary_p95} ",
+                "pressure_improvement_x100={pressure_improvement} degraded_reason_nonzero={degraded_reason_nonzero} ",
+                "slo_verdict={slo_verdict} insufficient_data_reason={insufficient_data_reason} ",
+                "rollback_owner={rollback_owner} recorded_at_unix_secs={recorded_at}"
+            ),
+            record_id = record.record_id,
+            workspace_id = record.workspace_id,
+            baseline_policy_digest = record.baseline_policy_digest,
+            canary_policy_digest = record.canary_policy_digest,
+            baseline_policy_source = record.baseline_policy_source,
+            canary_policy_source = record.canary_policy_source,
+            provider = record.provider,
+            model = record.model,
+            max_units = record.effective_max_context_units,
+            invocation = record.invocation_kind,
+            schema = record.sample_schema_revision,
+            baseline_window_start = record.baseline_window_start_unix_secs,
+            baseline_window_end = record.baseline_window_end_unix_secs,
+            canary_window_start = record.canary_window_start_unix_secs,
+            canary_window_end = record.canary_window_end_unix_secs,
+            baseline_eligible = record.baseline_eligible_invocation_count,
+            canary_eligible = record.canary_eligible_invocation_count,
+            baseline_context_exhausted_bps = record.baseline_context_exhausted_rate_bps,
+            canary_context_exhausted_bps = record.canary_context_exhausted_rate_bps,
+            baseline_compaction_disabled_bps = record.baseline_compaction_disabled_rate_bps,
+            canary_compaction_disabled_bps = record.canary_compaction_disabled_rate_bps,
+            baseline_replay_baseline_skip_bps = record.baseline_replay_baseline_skip_rate_bps,
+            canary_replay_baseline_skip_bps = record.canary_replay_baseline_skip_rate_bps,
+            baseline_p95 = optional_u32(record.baseline_pressure_p95_x100),
+            canary_p95 = optional_u32(record.canary_pressure_p95_x100),
+            pressure_improvement = record
+                .pressure_improvement_x100
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "n/a".to_owned()),
+            degraded_reason_nonzero = record.degraded_reason_nonzero,
+            slo_verdict = record.slo_verdict,
+            insufficient_data_reason = record.insufficient_data_reason.as_deref().unwrap_or(""),
+            rollback_owner = record.rollback_owner,
+            recorded_at = record.recorded_at_unix_secs
+        ));
+    }
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+fn optional_u32(value: Option<u32>) -> String {
+    value
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "n/a".to_owned())
+}
+
 pub fn format_readiness(snapshot: &client::ReadinessSnapshot) -> String {
     let mut lines = vec![
         format!("readiness: {}", snapshot.overall_state),
@@ -4304,6 +4371,34 @@ pub async fn run_reduction_metrics_command(
     )
     .await?;
     Ok(format_reduction_metrics_rollups(&rollups))
+}
+
+pub async fn run_canary_promotion_record_command(
+    endpoint: String,
+    input: client::RecordCanaryPromotionAssessmentInput,
+) -> Result<String> {
+    let record = client::record_canary_promotion_assessment(endpoint, input).await?;
+    Ok(format_canary_promotion_records(&[record]))
+}
+
+pub async fn run_canary_promotion_get_command(
+    endpoint: String,
+    record_id: String,
+) -> Result<String> {
+    let records = client::get_canary_promotion_assessment(endpoint, record_id)
+        .await?
+        .into_iter()
+        .collect::<Vec<_>>();
+    Ok(format_canary_promotion_records(&records))
+}
+
+pub async fn run_canary_promotion_list_command(
+    endpoint: String,
+    workspace_id: String,
+    limit: usize,
+) -> Result<String> {
+    let records = client::list_canary_promotion_assessments(endpoint, workspace_id, limit).await?;
+    Ok(format_canary_promotion_records(&records))
 }
 
 pub async fn run_readiness_command(

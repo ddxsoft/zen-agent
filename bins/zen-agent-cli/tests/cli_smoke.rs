@@ -1798,6 +1798,60 @@ fn cli_formats_reduction_metrics_rollups_without_raw_payload_fields() {
     assert!(!rendered.contains("raw_tool"));
 }
 
+#[test]
+fn cli_formats_canary_promotion_assessment_without_raw_payload_fields() {
+    let rendered = zen_agent_cli::format_canary_promotion_records(&[
+        zen_agent_cli::client::CanaryPromotionRecordSnapshot {
+            record_id: "canary-1".to_owned(),
+            workspace_id: "default".to_owned(),
+            baseline_policy_digest: "sha256:baseline".to_owned(),
+            canary_policy_digest: "sha256:canary".to_owned(),
+            baseline_policy_source: "release_default".to_owned(),
+            canary_policy_source: "workspace_override".to_owned(),
+            provider: "stub".to_owned(),
+            model: "stub-model".to_owned(),
+            effective_max_context_units: 1000,
+            invocation_kind: "submit_prompt".to_owned(),
+            sample_schema_revision: 1,
+            baseline_window_start_unix_secs: 10,
+            baseline_window_end_unix_secs: 20,
+            canary_window_start_unix_secs: 20,
+            canary_window_end_unix_secs: 30,
+            baseline_eligible_invocation_count: 50,
+            canary_eligible_invocation_count: 52,
+            baseline_context_exhausted_rate_bps: 10,
+            canary_context_exhausted_rate_bps: 0,
+            baseline_compaction_disabled_rate_bps: 0,
+            canary_compaction_disabled_rate_bps: 0,
+            baseline_replay_baseline_skip_rate_bps: 0,
+            canary_replay_baseline_skip_rate_bps: 0,
+            baseline_pressure_p95_x100: Some(80),
+            canary_pressure_p95_x100: Some(74),
+            pressure_improvement_x100: Some(6),
+            degraded_reason_nonzero: false,
+            slo_verdict: "pass".to_owned(),
+            insufficient_data_reason: None,
+            rollback_owner: "platform-oncall".to_owned(),
+            operator_note: Some("CLI_CANARY_RAW_PROMPT_SENTINEL".to_owned()),
+            recorded_at_unix_secs: 40,
+        },
+    ]);
+
+    assert!(rendered.contains("canary_promotion_records: 1"));
+    assert!(rendered.contains("record_id=canary-1"));
+    assert!(rendered.contains("workspace_id=default"));
+    assert!(rendered.contains("slo_verdict=pass"));
+    assert!(rendered.contains("baseline_eligible=50"));
+    assert!(rendered.contains("canary_eligible=52"));
+    assert!(rendered.contains("baseline_p95_effective_units_ratio_x100=80"));
+    assert!(rendered.contains("canary_p95_effective_units_ratio_x100=74"));
+    assert!(rendered.contains("pressure_improvement_x100=6"));
+    assert!(rendered.contains("rollback_owner=platform-oncall"));
+    assert!(!rendered.contains("CLI_CANARY_RAW_PROMPT_SENTINEL"));
+    assert!(!rendered.contains("raw_prompt"));
+    assert!(!rendered.contains("raw_tool"));
+}
+
 #[tokio::test]
 async fn cli_reduction_metrics_command_renders_sanitized_rollups() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -1822,6 +1876,59 @@ async fn cli_reduction_metrics_command_renders_sanitized_rollups() -> Result<()>
     assert!(!rendered.contains("CLI_REDUCTION_METRICS_RAW_PROMPT_SENTINEL"));
     assert!(!rendered.contains("raw_prompt"));
     assert!(!rendered.contains("raw_tool"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cli_canary_promotion_assessment_record_is_explicit_and_non_promoting() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let rendered = zen_agent_cli::run_canary_promotion_record_command(
+        endpoint.clone(),
+        canary_promotion_assessment_input(),
+    )
+    .await?;
+
+    assert!(rendered.contains("canary_promotion_records: 1"));
+    assert!(rendered.contains("slo_verdict=insufficient_data"));
+    assert!(rendered.contains("insufficient_data_reason="));
+    assert!(rendered.contains("rollback_owner=platform-oncall"));
+    assert!(!rendered.contains("promoted=true"));
+    assert!(!rendered.contains("CLI_CANARY_RAW_PROMPT_SENTINEL"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cli_canary_promotion_assessment_is_read_only_projection() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let recorded = zen_agent_cli::run_canary_promotion_record_command(
+        endpoint.clone(),
+        canary_promotion_assessment_input(),
+    )
+    .await?;
+    let record_id = extract_inline_field(&recorded, "record_id");
+
+    let fetched =
+        zen_agent_cli::run_canary_promotion_get_command(endpoint.clone(), record_id.clone())
+            .await?;
+    let listed = zen_agent_cli::run_canary_promotion_list_command(
+        endpoint.clone(),
+        "default".to_owned(),
+        20,
+    )
+    .await?;
+
+    assert!(fetched.contains(&format!("record_id={record_id}")));
+    assert!(listed.contains(&format!("record_id={record_id}")));
+    assert!(fetched.contains("slo_verdict=insufficient_data"));
+    assert!(listed.contains("slo_verdict=insufficient_data"));
+    assert!(!fetched.contains("promoted=true"));
+    assert!(!listed.contains("promoted=true"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -3825,6 +3932,52 @@ fn profile_endpoint(layout: &zen_agent_core::LocalProfileLayout) -> Result<Strin
     let client = zen_agent_core::load_client_profile_config(&layout.client_config_path)?
         .expect("client config");
     Ok(client.service_endpoint)
+}
+
+fn canary_promotion_assessment_input() -> zen_agent_cli::client::RecordCanaryPromotionAssessmentInput
+{
+    let baseline_key = zen_agent_cli::client::ReductionMetricsRollupKeySnapshot {
+        workspace_id: "default".to_owned(),
+        policy_digest: "sha256:baseline".to_owned(),
+        policy_source: "release_default".to_owned(),
+        provider: "stub".to_owned(),
+        model: "stub".to_owned(),
+        effective_max_context_units: 8000,
+        invocation_kind: "submit_prompt".to_owned(),
+        sample_schema_revision: 1,
+    };
+    let canary_key = zen_agent_cli::client::ReductionMetricsRollupKeySnapshot {
+        workspace_id: "default".to_owned(),
+        policy_digest: "sha256:canary".to_owned(),
+        policy_source: "workspace_override".to_owned(),
+        provider: "stub".to_owned(),
+        model: "stub".to_owned(),
+        effective_max_context_units: 8000,
+        invocation_kind: "submit_prompt".to_owned(),
+        sample_schema_revision: 1,
+    };
+    zen_agent_cli::client::RecordCanaryPromotionAssessmentInput {
+        workspace_id: "default".to_owned(),
+        baseline_key,
+        canary_key,
+        baseline_window_start_unix_secs: 0,
+        baseline_window_end_unix_secs: 10,
+        canary_window_start_unix_secs: 10,
+        canary_window_end_unix_secs: 20,
+        rollback_owner: "platform-oncall".to_owned(),
+        operator_note: Some("CLI_CANARY_RAW_PROMPT_SENTINEL".to_owned()),
+        intent: "ASSESS".to_owned(),
+    }
+}
+
+fn extract_inline_field(output: &str, field: &str) -> String {
+    let prefix = format!("{field}=");
+    output
+        .split_whitespace()
+        .find_map(|part| part.strip_prefix(&prefix))
+        .expect(field)
+        .trim()
+        .to_owned()
 }
 
 fn extract_field(output: &str, field: &str) -> String {

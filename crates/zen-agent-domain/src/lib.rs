@@ -70,13 +70,15 @@ pub use coder_tools::{
 };
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context::{
-    ContextAssemblyPlan, ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextDropReason,
-    ContextGuardState, ContextPolicyResolutionInput, ContextPolicySource, ContextPressureSource,
-    ContextReductionPolicy, ContextReductionPolicyOverride, ContextReductionPolicyResolutionInput,
-    ContextReductionStats, ContextSectionBudget, ContextSectionBudgetSource, ContextSectionPlan,
-    ContextSectionPlanState, ContextSectionPriority, ProviderCalibrationMode,
-    ProviderUsageCalibrationKey, ProviderUsageCalibrationRecord, ReductionApplyMetadata,
-    ReductionApplyMode, ReductionApplyTarget, ReductionInvocation, ReductionInvocationKind,
+    CanaryPromotionAssessmentInput, CanaryPromotionAssessmentIntent, CanaryPromotionRecord,
+    CanarySloVerdict, ContextAssemblyPlan, ContextBudgetPolicy, ContextBudgetPolicyOverride,
+    ContextDropReason, ContextGuardState, ContextPolicyResolutionInput, ContextPolicySource,
+    ContextPressureSource, ContextReductionPolicy, ContextReductionPolicyOverride,
+    ContextReductionPolicyResolutionInput, ContextReductionStats, ContextSectionBudget,
+    ContextSectionBudgetSource, ContextSectionPlan, ContextSectionPlanState,
+    ContextSectionPriority, ProviderCalibrationMode, ProviderUsageCalibrationKey,
+    ProviderUsageCalibrationRecord, ReductionApplyMetadata, ReductionApplyMode,
+    ReductionApplyTarget, ReductionInvocation, ReductionInvocationKind,
     ReductionInvocationMetricSample, ReductionMetricsComparabilityKey, ReductionMetricsRollup,
     ReductionMetricsWindow, ReductionOutcome, ResolvedContextBudgetPolicy,
     ResolvedContextReductionPolicy, LEGACY_CRITICAL_CONTEXT_PERCENT,

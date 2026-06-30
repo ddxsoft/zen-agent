@@ -2786,6 +2786,86 @@ message GetWorkspaceReductionMetricsReply {
   repeated ReductionMetricsRollup rollups = 1;
 }
 
+message ReductionMetricsRollupKey {
+  string workspace_id = 1;
+  string policy_digest = 2;
+  string policy_source = 3;
+  string provider = 4;
+  string model = 5;
+  uint32 effective_max_context_units = 6;
+  string invocation_kind = 7;
+  uint32 sample_schema_revision = 8;
+}
+
+message RecordCanaryPromotionAssessmentRequest {
+  string workspace_id = 1;
+  ReductionMetricsRollupKey baseline_key = 2;
+  ReductionMetricsRollupKey canary_key = 3;
+  int64 baseline_window_start_unix_secs = 4;
+  int64 baseline_window_end_unix_secs = 5;
+  int64 canary_window_start_unix_secs = 6;
+  int64 canary_window_end_unix_secs = 7;
+  string rollback_owner = 8;
+  optional string operator_note = 9;
+  string intent = 10;
+}
+
+message CanaryPromotionRecordSnapshot {
+  string record_id = 1;
+  string workspace_id = 2;
+  string baseline_policy_digest = 3;
+  string canary_policy_digest = 4;
+  string baseline_policy_source = 5;
+  string canary_policy_source = 6;
+  string provider = 7;
+  string model = 8;
+  uint32 effective_max_context_units = 9;
+  string invocation_kind = 10;
+  uint32 sample_schema_revision = 11;
+  int64 baseline_window_start_unix_secs = 12;
+  int64 baseline_window_end_unix_secs = 13;
+  int64 canary_window_start_unix_secs = 14;
+  int64 canary_window_end_unix_secs = 15;
+  uint64 baseline_eligible_invocation_count = 16;
+  uint64 canary_eligible_invocation_count = 17;
+  uint32 baseline_context_exhausted_rate_bps = 18;
+  uint32 canary_context_exhausted_rate_bps = 19;
+  uint32 baseline_compaction_disabled_rate_bps = 20;
+  uint32 canary_compaction_disabled_rate_bps = 21;
+  uint32 baseline_replay_baseline_skip_rate_bps = 22;
+  uint32 canary_replay_baseline_skip_rate_bps = 23;
+  optional uint32 baseline_pressure_p95_x100 = 24;
+  optional uint32 canary_pressure_p95_x100 = 25;
+  optional int32 pressure_improvement_x100 = 26;
+  bool degraded_reason_nonzero = 27;
+  string slo_verdict = 28;
+  optional string insufficient_data_reason = 29;
+  string rollback_owner = 30;
+  optional string operator_note = 31;
+  int64 recorded_at_unix_secs = 32;
+}
+
+message RecordCanaryPromotionAssessmentReply {
+  optional CanaryPromotionRecordSnapshot record = 1;
+}
+
+message GetCanaryPromotionAssessmentRequest {
+  string record_id = 1;
+}
+
+message GetCanaryPromotionAssessmentReply {
+  optional CanaryPromotionRecordSnapshot record = 1;
+}
+
+message ListCanaryPromotionAssessmentsRequest {
+  string workspace_id = 1;
+  uint32 limit = 2;
+}
+
+message ListCanaryPromotionAssessmentsReply {
+  repeated CanaryPromotionRecordSnapshot records = 1;
+}
+
 message AggregatedDiagnosticsSnapshot {
   string scope_kind = 1;
   string session_id = 2;
@@ -3460,6 +3540,9 @@ service DiagnosticsControl {
   rpc GetTaskDiagnostics(GetTaskDiagnosticsRequest) returns (GetTaskDiagnosticsReply);
   rpc GetAggregatedDiagnostics(GetAggregatedDiagnosticsRequest) returns (GetAggregatedDiagnosticsReply);
   rpc GetWorkspaceReductionMetrics(GetWorkspaceReductionMetricsRequest) returns (GetWorkspaceReductionMetricsReply);
+  rpc RecordCanaryPromotionAssessment(RecordCanaryPromotionAssessmentRequest) returns (RecordCanaryPromotionAssessmentReply);
+  rpc GetCanaryPromotionAssessment(GetCanaryPromotionAssessmentRequest) returns (GetCanaryPromotionAssessmentReply);
+  rpc ListCanaryPromotionAssessments(ListCanaryPromotionAssessmentsRequest) returns (ListCanaryPromotionAssessmentsReply);
   rpc GetReadiness(GetReadinessRequest) returns (GetReadinessReply);
   rpc BootstrapManagedRuntime(BootstrapManagedRuntimeRequest) returns (BootstrapManagedRuntimeReply);
   rpc ListExternalSourceTrustPolicies(ListExternalSourceTrustPoliciesRequest) returns (ListExternalSourceTrustPoliciesReply);

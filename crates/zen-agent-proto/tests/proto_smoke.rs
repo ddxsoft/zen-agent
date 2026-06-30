@@ -2861,3 +2861,41 @@ fn proto_exposes_v0_10_4_workspace_reduction_metrics_contract() {
     assert!(!rollup.contains("raw_prompt"));
     assert!(!rollup.contains("raw_tool"));
 }
+
+#[test]
+fn proto_exposes_v0_10_4_m4_canary_promotion_contract() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto.contains("message RecordCanaryPromotionAssessmentRequest"));
+    assert!(proto.contains("message ReductionMetricsRollupKey"));
+    assert!(proto.contains("message CanaryPromotionRecordSnapshot"));
+    assert!(proto.contains("message RecordCanaryPromotionAssessmentReply"));
+    assert!(proto.contains("message GetCanaryPromotionAssessmentRequest"));
+    assert!(proto.contains("message ListCanaryPromotionAssessmentsRequest"));
+    assert!(proto.contains("rpc RecordCanaryPromotionAssessment"));
+    assert!(proto.contains("rpc GetCanaryPromotionAssessment"));
+    assert!(proto.contains("rpc ListCanaryPromotionAssessments"));
+    assert!(proto.contains("slo_verdict"));
+    assert!(proto.contains("rollback_owner"));
+    let record = proto
+        .split("message CanaryPromotionRecordSnapshot")
+        .nth(1)
+        .and_then(|remaining| {
+            remaining
+                .split("message RecordCanaryPromotionAssessmentReply")
+                .next()
+        })
+        .expect("canary promotion record block");
+    for forbidden in [
+        "raw_prompt",
+        "raw_tool",
+        "prompt_text",
+        "output_json",
+        "message_content",
+        "embedding_vector",
+        "query_vector",
+        "secret",
+        "credential",
+    ] {
+        assert!(!record.contains(forbidden));
+    }
+}

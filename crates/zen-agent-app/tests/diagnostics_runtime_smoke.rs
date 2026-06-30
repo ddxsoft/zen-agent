@@ -326,6 +326,198 @@ async fn workspace_reduction_metrics_marks_insufficient_data_below_sample_size()
 }
 
 #[tokio::test]
+async fn canary_promotion_assessment_records_pass_from_workspace_rollups() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    let baseline_key = canary_assessment_key(
+        &started.workspace_id,
+        "sha256:baseline",
+        zen_agent_domain::ContextPolicySource::ReleaseDefault,
+    );
+    let canary_key = canary_assessment_key(
+        &started.workspace_id,
+        "sha256:canary",
+        zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+    );
+    for index in 0..50 {
+        service
+            .append_reduction_metric_sample_for_test(canary_assessment_sample(
+                &baseline_key,
+                index,
+                8_000,
+            ))
+            .await?;
+        service
+            .append_reduction_metric_sample_for_test(canary_assessment_sample(
+                &canary_key,
+                index + 100,
+                7_400,
+            ))
+            .await?;
+    }
+
+    let record = service
+        .diagnostics()
+        .record_canary_promotion_assessment(zen_agent_domain::CanaryPromotionAssessmentInput {
+            workspace_id: started.workspace_id.clone(),
+            baseline_key,
+            canary_key,
+            baseline_window: zen_agent_domain::ReductionMetricsWindow {
+                start_unix_secs: 0,
+                end_unix_secs: 50,
+            },
+            canary_window: zen_agent_domain::ReductionMetricsWindow {
+                start_unix_secs: 100,
+                end_unix_secs: 150,
+            },
+            rollback_owner: "ops@example".to_owned(),
+            operator_note: Some("manual canary assessment".to_owned()),
+            intent: zen_agent_domain::CanaryPromotionAssessmentIntent::Assess,
+        })
+        .await?;
+
+    assert_eq!(record.slo_verdict, zen_agent_domain::CanarySloVerdict::Pass);
+    assert_eq!(record.pressure_improvement_x100, Some(6));
+    let listed = service
+        .diagnostics()
+        .list_canary_promotion_assessments(started.workspace_id, 10)
+        .await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].record_id, record.record_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn canary_promotion_assessment_marks_incomparable_windows_insufficient_data() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    let baseline_key = canary_assessment_key(
+        &started.workspace_id,
+        "sha256:baseline",
+        zen_agent_domain::ContextPolicySource::ReleaseDefault,
+    );
+    let mut canary_key = canary_assessment_key(
+        &started.workspace_id,
+        "sha256:canary",
+        zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+    );
+    canary_key.model = "different-model".to_owned();
+    for index in 0..50 {
+        service
+            .append_reduction_metric_sample_for_test(canary_assessment_sample(
+                &baseline_key,
+                index,
+                8_000,
+            ))
+            .await?;
+        service
+            .append_reduction_metric_sample_for_test(canary_assessment_sample(
+                &canary_key,
+                index + 100,
+                7_400,
+            ))
+            .await?;
+    }
+
+    let record = service
+        .diagnostics()
+        .record_canary_promotion_assessment(zen_agent_domain::CanaryPromotionAssessmentInput {
+            workspace_id: started.workspace_id,
+            baseline_key,
+            canary_key,
+            baseline_window: zen_agent_domain::ReductionMetricsWindow {
+                start_unix_secs: 0,
+                end_unix_secs: 50,
+            },
+            canary_window: zen_agent_domain::ReductionMetricsWindow {
+                start_unix_secs: 100,
+                end_unix_secs: 150,
+            },
+            rollback_owner: "ops@example".to_owned(),
+            operator_note: None,
+            intent: zen_agent_domain::CanaryPromotionAssessmentIntent::Assess,
+        })
+        .await?;
+
+    assert_eq!(
+        record.slo_verdict,
+        zen_agent_domain::CanarySloVerdict::InsufficientData
+    );
+    assert_eq!(
+        record.insufficient_data_reason.as_deref(),
+        Some("model_mismatch")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn canary_promotion_assessment_does_not_mutate_workspace_override() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            started.workspace_id.clone(),
+            zen_agent_domain::ContextReductionPolicyOverride {
+                new_reduction_stages_enabled: Some(true),
+                microcompact_enabled: Some(true),
+                deterministic_autocompact_enabled: Some(true),
+                compaction_trigger_percent: Some(60),
+                hard_limit_percent: Some(90),
+                max_consecutive_compaction_failures: Some(3),
+            },
+        )
+        .await?;
+    let before = service
+        .get_workspace_reduction_policy_override_for_test(&started.workspace_id)
+        .await?
+        .expect("override before assessment");
+    let baseline_key = canary_assessment_key(
+        &started.workspace_id,
+        "sha256:baseline",
+        zen_agent_domain::ContextPolicySource::ReleaseDefault,
+    );
+    let canary_key = canary_assessment_key(
+        &started.workspace_id,
+        "sha256:canary",
+        zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+    );
+
+    service
+        .diagnostics()
+        .record_canary_promotion_assessment(zen_agent_domain::CanaryPromotionAssessmentInput {
+            workspace_id: started.workspace_id.clone(),
+            baseline_key,
+            canary_key,
+            baseline_window: zen_agent_domain::ReductionMetricsWindow {
+                start_unix_secs: 0,
+                end_unix_secs: 50,
+            },
+            canary_window: zen_agent_domain::ReductionMetricsWindow {
+                start_unix_secs: 100,
+                end_unix_secs: 150,
+            },
+            rollback_owner: "ops@example".to_owned(),
+            operator_note: Some("stop before rollout widening".to_owned()),
+            intent: zen_agent_domain::CanaryPromotionAssessmentIntent::Stopped,
+        })
+        .await?;
+
+    let after = service
+        .get_workspace_reduction_policy_override_for_test(&started.workspace_id)
+        .await?
+        .expect("override after assessment");
+    assert_eq!(after.override_policy, before.override_policy);
+    assert_eq!(after.policy_digest, before.policy_digest);
+    Ok(())
+}
+
+#[tokio::test]
 async fn memory_deposition_and_recall_tool_diagnostics_are_service_owned() -> Result<()> {
     let policy = MemoryDepositionPolicy {
         enabled: true,
@@ -7257,6 +7449,46 @@ fn sample_metric_for_app(
         comparability_key: key.clone(),
         effective_units_before: 7_200,
         effective_units_after: 4_100,
+        reduction_apply_mode: zen_agent_domain::ReductionApplyMode::InPlaceMutate,
+        reduction_outcome: "applied".to_owned(),
+        reduction_stage: "microcompact".to_owned(),
+        context_exhausted: false,
+        compaction_disabled: false,
+        replay_baseline_skipped: false,
+        degraded_reason: None,
+        recorded_at_unix_secs: index,
+    }
+}
+
+fn canary_assessment_key(
+    workspace_id: &str,
+    policy_digest: &str,
+    policy_source: zen_agent_domain::ContextPolicySource,
+) -> zen_agent_domain::ReductionMetricsComparabilityKey {
+    zen_agent_domain::ReductionMetricsComparabilityKey {
+        workspace_id: workspace_id.to_owned(),
+        policy_digest: policy_digest.to_owned(),
+        policy_source,
+        provider: "test".to_owned(),
+        model: "model-a".to_owned(),
+        effective_max_context_units: 10_000,
+        invocation_kind: zen_agent_domain::ReductionInvocationKind::SubmitPrompt,
+        sample_schema_revision: 1,
+    }
+}
+
+fn canary_assessment_sample(
+    key: &zen_agent_domain::ReductionMetricsComparabilityKey,
+    index: i64,
+    effective_units_after: u32,
+) -> zen_agent_domain::ReductionInvocationMetricSample {
+    zen_agent_domain::ReductionInvocationMetricSample {
+        sample_id: format!("canary-assessment-sample-{index}"),
+        task_id: Some(format!("task-{index}")),
+        session_id: format!("session-{index}"),
+        comparability_key: key.clone(),
+        effective_units_before: 9_500,
+        effective_units_after,
         reduction_apply_mode: zen_agent_domain::ReductionApplyMode::InPlaceMutate,
         reduction_outcome: "applied".to_owned(),
         reduction_stage: "microcompact".to_owned(),

@@ -10,6 +10,9 @@ const V0_10_3_CANARY_SLO: &str =
 const V0_10_3_APPLY_CONTRACT: &str = include_str!(
     "../../../docs/operations/2026-06-30-zen-agent-v0.10.3-replay-call-time-apply-contract.md"
 );
+const V0_10_4_CANARY_PROMOTION_WORKFLOW: &str = include_str!(
+    "../../../docs/operations/2026-07-01-zen-agent-v0.10.4-canary-promotion-workflow.md"
+);
 
 #[test]
 fn v0_10_2_m4_docs_capture_rollout_and_replay_contracts() {
@@ -76,6 +79,53 @@ fn v0_10_3_m4_docs_capture_canary_slo_apply_contract_and_non_goals() {
     ] {
         assert!(
             !combined.contains(forbidden_claim),
+            "forbidden claim {forbidden_claim}"
+        );
+    }
+}
+
+#[test]
+fn v0_10_4_m4_docs_capture_promotion_boundary_and_non_goals() {
+    for required in [
+        "M4 records assessment evidence only",
+        "diagnostics reduction-metrics",
+        "diagnostics canary-promotion record",
+        "diagnostics canary-promotion get",
+        "diagnostics canary-promotion list",
+        "Pass permits discussion of wider explicit opt-in; it does not widen rollout",
+        "Stopped is explicit evidence; rollback is a separate operator action",
+        "rollback owner is required",
+        "minimum eligible invocation count is 50",
+        "5% p95 pressure improvement",
+        "clear the workspace override",
+        "v0.10.3 rollback flags",
+    ] {
+        assert!(
+            V0_10_4_CANARY_PROMOTION_WORKFLOW.contains(required),
+            "missing {required}"
+        );
+    }
+
+    for non_goal in [
+        "no default-on",
+        "no auto-promote",
+        "no optional LLM",
+        "no vector production",
+    ] {
+        assert!(
+            V0_10_4_CANARY_PROMOTION_WORKFLOW.contains(non_goal),
+            "missing non-goal {non_goal}"
+        );
+    }
+
+    for forbidden_claim in [
+        "Pass automatically widens rollout",
+        "Pass applies promotion",
+        "default-on reduction",
+        "auto-promote on pass",
+    ] {
+        assert!(
+            !V0_10_4_CANARY_PROMOTION_WORKFLOW.contains(forbidden_claim),
             "forbidden claim {forbidden_claim}"
         );
     }

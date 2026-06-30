@@ -766,6 +766,59 @@ pub(crate) enum DiagnosticsCommand {
         #[arg(long, default_value_t = i64::MAX)]
         window_end_unix_secs: i64,
     },
+    CanaryPromotion {
+        #[command(subcommand)]
+        command: CanaryPromotionCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum CanaryPromotionCommand {
+    Record {
+        #[arg(long = "workspace", default_value = "default")]
+        workspace_id: String,
+        #[arg(long)]
+        baseline_policy_digest: String,
+        #[arg(long)]
+        canary_policy_digest: String,
+        #[arg(long, default_value = "release_default")]
+        baseline_policy_source: String,
+        #[arg(long, default_value = "workspace_override")]
+        canary_policy_source: String,
+        #[arg(long, default_value = "stub")]
+        provider: String,
+        #[arg(long, default_value = "stub")]
+        model: String,
+        #[arg(long, default_value_t = 8000)]
+        effective_max_context_units: u32,
+        #[arg(long, default_value = "submit_prompt")]
+        invocation_kind: String,
+        #[arg(long, default_value_t = 1)]
+        sample_schema_revision: u32,
+        #[arg(long, default_value_t = 0)]
+        baseline_window_start_unix_secs: i64,
+        #[arg(long, default_value_t = i64::MAX)]
+        baseline_window_end_unix_secs: i64,
+        #[arg(long, default_value_t = 0)]
+        canary_window_start_unix_secs: i64,
+        #[arg(long, default_value_t = i64::MAX)]
+        canary_window_end_unix_secs: i64,
+        #[arg(long, default_value = "operator")]
+        rollback_owner: String,
+        #[arg(long)]
+        operator_note: Option<String>,
+        #[arg(long, default_value = "ASSESS")]
+        intent: String,
+    },
+    Get {
+        record_id: String,
+    },
+    List {
+        #[arg(long = "workspace", default_value = "default")]
+        workspace_id: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -3449,6 +3502,88 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     .await?
                 );
             }
+            DiagnosticsCommand::CanaryPromotion { command } => match command {
+                CanaryPromotionCommand::Record {
+                    workspace_id,
+                    baseline_policy_digest,
+                    canary_policy_digest,
+                    baseline_policy_source,
+                    canary_policy_source,
+                    provider,
+                    model,
+                    effective_max_context_units,
+                    invocation_kind,
+                    sample_schema_revision,
+                    baseline_window_start_unix_secs,
+                    baseline_window_end_unix_secs,
+                    canary_window_start_unix_secs,
+                    canary_window_end_unix_secs,
+                    rollback_owner,
+                    operator_note,
+                    intent,
+                } => {
+                    let baseline_key = zen_agent_cli::client::ReductionMetricsRollupKeySnapshot {
+                        workspace_id: workspace_id.clone(),
+                        policy_digest: baseline_policy_digest,
+                        policy_source: baseline_policy_source,
+                        provider: provider.clone(),
+                        model: model.clone(),
+                        effective_max_context_units,
+                        invocation_kind: invocation_kind.clone(),
+                        sample_schema_revision,
+                    };
+                    let canary_key = zen_agent_cli::client::ReductionMetricsRollupKeySnapshot {
+                        workspace_id: workspace_id.clone(),
+                        policy_digest: canary_policy_digest,
+                        policy_source: canary_policy_source,
+                        provider,
+                        model,
+                        effective_max_context_units,
+                        invocation_kind,
+                        sample_schema_revision,
+                    };
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_canary_promotion_record_command(
+                            endpoint,
+                            zen_agent_cli::client::RecordCanaryPromotionAssessmentInput {
+                                workspace_id,
+                                baseline_key,
+                                canary_key,
+                                baseline_window_start_unix_secs,
+                                baseline_window_end_unix_secs,
+                                canary_window_start_unix_secs,
+                                canary_window_end_unix_secs,
+                                rollback_owner,
+                                operator_note,
+                                intent,
+                            },
+                        )
+                        .await?
+                    );
+                }
+                CanaryPromotionCommand::Get { record_id } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_canary_promotion_get_command(endpoint, record_id)
+                            .await?
+                    );
+                }
+                CanaryPromotionCommand::List {
+                    workspace_id,
+                    limit,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_canary_promotion_list_command(
+                            endpoint,
+                            workspace_id,
+                            limit,
+                        )
+                        .await?
+                    );
+                }
+            },
         },
         Command::Tasks => {
             print!("{}", zen_agent_cli::run_tasks_command(endpoint).await?);

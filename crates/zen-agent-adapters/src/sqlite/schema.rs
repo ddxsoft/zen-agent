@@ -2207,6 +2207,56 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS canary_promotion_records (
+          record_id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL,
+          baseline_policy_digest TEXT NOT NULL,
+          canary_policy_digest TEXT NOT NULL,
+          baseline_policy_source TEXT NOT NULL,
+          canary_policy_source TEXT NOT NULL,
+          provider TEXT NOT NULL,
+          model TEXT NOT NULL,
+          effective_max_context_units INTEGER NOT NULL,
+          invocation_kind TEXT NOT NULL,
+          sample_schema_revision INTEGER NOT NULL,
+          baseline_window_start_unix_secs INTEGER NOT NULL,
+          baseline_window_end_unix_secs INTEGER NOT NULL,
+          canary_window_start_unix_secs INTEGER NOT NULL,
+          canary_window_end_unix_secs INTEGER NOT NULL,
+          baseline_eligible_invocation_count INTEGER NOT NULL,
+          canary_eligible_invocation_count INTEGER NOT NULL,
+          baseline_context_exhausted_rate_bps INTEGER NOT NULL,
+          canary_context_exhausted_rate_bps INTEGER NOT NULL,
+          baseline_compaction_disabled_rate_bps INTEGER NOT NULL,
+          canary_compaction_disabled_rate_bps INTEGER NOT NULL,
+          baseline_replay_baseline_skip_rate_bps INTEGER NOT NULL,
+          canary_replay_baseline_skip_rate_bps INTEGER NOT NULL,
+          baseline_pressure_p95_x100 INTEGER,
+          canary_pressure_p95_x100 INTEGER,
+          pressure_improvement_x100 INTEGER,
+          degraded_reason_nonzero INTEGER NOT NULL,
+          slo_verdict TEXT NOT NULL,
+          insufficient_data_reason TEXT,
+          rollback_owner TEXT NOT NULL,
+          operator_note TEXT,
+          recorded_at_unix_secs INTEGER NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_canary_promotion_records_workspace_time
+        ON canary_promotion_records(workspace_id, recorded_at_unix_secs DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS context_guard_states (
             session_id TEXT PRIMARY KEY NOT NULL,
             compaction_disabled INTEGER NOT NULL,

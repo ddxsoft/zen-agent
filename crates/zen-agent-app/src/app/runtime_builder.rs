@@ -12,10 +12,10 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort,
-    CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort,
-    HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort,
+    CanaryPromotionStorePort, ChannelStorePort, ChatModelPort, ContextGuardStorePort,
+    ContextProjectionStorePort, CredentialPoolPort, ExecutableSourceLifecycleStorePort,
+    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
+    GatewayBindingStorePort, HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort,
     McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
     McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
@@ -671,7 +671,11 @@ where
     N: MemoryStorePort + MemoryEvidenceStorePort + MemoryDepositionStorePort + Clone + 'static,
     CG: ContextGuardStorePort + Clone + 'static,
     P: ContextProjectionStorePort + Clone + 'static,
-    W: WorkspaceReductionPolicyStorePort + ReductionMetricsStorePort + Clone + 'static,
+    W: WorkspaceReductionPolicyStorePort
+        + ReductionMetricsStorePort
+        + CanaryPromotionStorePort
+        + Clone
+        + 'static,
     R: ToolRegistryPort + Clone + 'static,
     X: ToolExecutorPort + Clone + 'static,
     M: ChatModelPort + Clone + 'static,
@@ -709,6 +713,7 @@ where
             context_projections: Arc::new(context_projection_store.clone()),
             workspace_reduction_policy: Arc::new(workspace_reduction_policy_store.clone()),
             reduction_metrics: Arc::new(workspace_reduction_policy_store.clone()),
+            canary_promotion: Arc::new(workspace_reduction_policy_store.clone()),
             tool_registry: Arc::new(tool_registry.clone()),
             tool_executor: Arc::new(tool_executor.clone()),
             prompt_guard: Arc::new(prompt_guard.clone()),

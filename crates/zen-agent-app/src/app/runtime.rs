@@ -302,4 +302,91 @@ impl DiagnosticsAppService<'_> {
         self.inspect_workspace_reduction_metrics(workspace_id, start_unix_secs, end_unix_secs)
             .await
     }
+
+    pub async fn record_canary_promotion_assessment(
+        &self,
+        input: zen_agent_domain::CanaryPromotionAssessmentInput,
+    ) -> anyhow::Result<zen_agent_domain::CanaryPromotionRecord> {
+        validate_canary_promotion_assessment_input(&input)?;
+        let baseline = self
+            .runtime
+            .reduction_metrics_store()
+            .get_reduction_metrics_rollup(input.baseline_key.clone(), input.baseline_window)
+            .await?;
+        let canary = self
+            .runtime
+            .reduction_metrics_store()
+            .get_reduction_metrics_rollup(input.canary_key.clone(), input.canary_window)
+            .await?;
+        let record = zen_agent_domain::CanaryPromotionRecord::assess(
+            uuid::Uuid::new_v4().to_string(),
+            baseline,
+            canary,
+            input.rollback_owner,
+            input.operator_note,
+            input.intent,
+            time::OffsetDateTime::now_utc().unix_timestamp(),
+        );
+        self.runtime
+            .canary_promotion_store()
+            .append_canary_promotion_record(record.clone())
+            .await?;
+        Ok(record)
+    }
+
+    pub async fn get_canary_promotion_assessment(
+        &self,
+        record_id: String,
+    ) -> anyhow::Result<Option<zen_agent_domain::CanaryPromotionRecord>> {
+        self.runtime
+            .canary_promotion_store()
+            .get_canary_promotion_record(record_id)
+            .await
+    }
+
+    pub async fn list_canary_promotion_assessments(
+        &self,
+        workspace_id: String,
+        limit: usize,
+    ) -> anyhow::Result<Vec<zen_agent_domain::CanaryPromotionRecord>> {
+        if workspace_id.trim().is_empty() {
+            anyhow::bail!("workspace_id is required");
+        }
+        self.runtime
+            .canary_promotion_store()
+            .list_canary_promotion_records_for_workspace(workspace_id, limit)
+            .await
+    }
+}
+
+fn validate_canary_promotion_assessment_input(
+    input: &zen_agent_domain::CanaryPromotionAssessmentInput,
+) -> anyhow::Result<()> {
+    if input.workspace_id.trim().is_empty() {
+        anyhow::bail!("workspace_id is required");
+    }
+    if input.rollback_owner.trim().is_empty() {
+        anyhow::bail!("rollback_owner is required");
+    }
+    if input
+        .operator_note
+        .as_ref()
+        .is_some_and(|note| note.len() > 1_024)
+    {
+        anyhow::bail!("operator_note exceeds 1024 bytes");
+    }
+    for (name, window) in [
+        ("baseline_window", &input.baseline_window),
+        ("canary_window", &input.canary_window),
+    ] {
+        if window.start_unix_secs >= window.end_unix_secs {
+            anyhow::bail!("{name} must have start before end");
+        }
+    }
+    if input.baseline_key.workspace_id != input.workspace_id
+        || input.canary_key.workspace_id != input.workspace_id
+    {
+        anyhow::bail!("rollup keys must match workspace_id");
+    }
+    Ok(())
 }

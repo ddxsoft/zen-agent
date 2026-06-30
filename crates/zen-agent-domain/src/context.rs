@@ -398,6 +398,271 @@ impl ReductionMetricsRollup {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CanarySloVerdict {
+    InsufficientData,
+    Pass,
+    Fail,
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CanaryPromotionAssessmentIntent {
+    Assess,
+    Stopped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanaryPromotionAssessmentInput {
+    pub workspace_id: String,
+    pub baseline_key: ReductionMetricsComparabilityKey,
+    pub canary_key: ReductionMetricsComparabilityKey,
+    pub baseline_window: ReductionMetricsWindow,
+    pub canary_window: ReductionMetricsWindow,
+    pub rollback_owner: String,
+    pub operator_note: Option<String>,
+    pub intent: CanaryPromotionAssessmentIntent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanaryPromotionRecord {
+    pub record_id: String,
+    pub workspace_id: String,
+    pub baseline_policy_digest: String,
+    pub canary_policy_digest: String,
+    pub baseline_policy_source: ContextPolicySource,
+    pub canary_policy_source: ContextPolicySource,
+    pub provider: String,
+    pub model: String,
+    pub effective_max_context_units: u32,
+    pub invocation_kind: ReductionInvocationKind,
+    pub sample_schema_revision: u32,
+    pub baseline_window: ReductionMetricsWindow,
+    pub canary_window: ReductionMetricsWindow,
+    pub baseline_eligible_invocation_count: u64,
+    pub canary_eligible_invocation_count: u64,
+    pub baseline_context_exhausted_rate_bps: u32,
+    pub canary_context_exhausted_rate_bps: u32,
+    pub baseline_compaction_disabled_rate_bps: u32,
+    pub canary_compaction_disabled_rate_bps: u32,
+    pub baseline_replay_baseline_skip_rate_bps: u32,
+    pub canary_replay_baseline_skip_rate_bps: u32,
+    pub baseline_pressure_p95_x100: Option<u32>,
+    pub canary_pressure_p95_x100: Option<u32>,
+    pub pressure_improvement_x100: Option<i32>,
+    pub degraded_reason_nonzero: bool,
+    pub slo_verdict: CanarySloVerdict,
+    pub insufficient_data_reason: Option<String>,
+    pub rollback_owner: String,
+    pub operator_note: Option<String>,
+    pub recorded_at_unix_secs: i64,
+}
+
+impl CanaryPromotionRecord {
+    pub fn assess(
+        record_id: String,
+        baseline: ReductionMetricsRollup,
+        canary: ReductionMetricsRollup,
+        rollback_owner: String,
+        operator_note: Option<String>,
+        intent: CanaryPromotionAssessmentIntent,
+        recorded_at_unix_secs: i64,
+    ) -> Self {
+        let baseline_key = baseline.comparability_key.clone();
+        let canary_key = canary.comparability_key.clone();
+        let baseline_context_exhausted_rate_bps = rate_bps(
+            baseline.context_exhausted_count,
+            baseline.eligible_invocation_count,
+        );
+        let canary_context_exhausted_rate_bps = rate_bps(
+            canary.context_exhausted_count,
+            canary.eligible_invocation_count,
+        );
+        let baseline_compaction_disabled_rate_bps = rate_bps(
+            baseline.compaction_disabled_count,
+            baseline.eligible_invocation_count,
+        );
+        let canary_compaction_disabled_rate_bps = rate_bps(
+            canary.compaction_disabled_count,
+            canary.eligible_invocation_count,
+        );
+        let baseline_replay_baseline_skip_rate_bps = rate_bps(
+            baseline.replay_baseline_skip_count,
+            baseline.eligible_invocation_count,
+        );
+        let canary_replay_baseline_skip_rate_bps = rate_bps(
+            canary.replay_baseline_skip_count,
+            canary.eligible_invocation_count,
+        );
+        let baseline_pressure_p95_x100 = baseline.effective_units_ratio_p95_x100;
+        let canary_pressure_p95_x100 = canary.effective_units_ratio_p95_x100;
+        let pressure_improvement_x100 = baseline_pressure_p95_x100
+            .zip(canary_pressure_p95_x100)
+            .map(|(baseline, canary)| baseline as i32 - canary as i32);
+        let degraded_reason_nonzero = canary.degraded_reason_nonzero_count > 0;
+        let insufficient_data_reason =
+            canary_promotion_insufficient_data_reason(&baseline, &canary);
+        let slo_verdict = match intent {
+            CanaryPromotionAssessmentIntent::Stopped => CanarySloVerdict::Stopped,
+            CanaryPromotionAssessmentIntent::Assess => {
+                if insufficient_data_reason.is_some() {
+                    CanarySloVerdict::InsufficientData
+                } else if degraded_reason_nonzero
+                    || pressure_improvement_x100.unwrap_or_default() < 5
+                    || canary_context_exhausted_regressed(
+                        baseline_context_exhausted_rate_bps,
+                        canary_context_exhausted_rate_bps,
+                        pressure_improvement_x100,
+                    )
+                    || rate_regressed_by_percent(
+                        baseline_compaction_disabled_rate_bps,
+                        canary_compaction_disabled_rate_bps,
+                        10,
+                    )
+                    || replay_baseline_skip_rate_dropped_materially(
+                        baseline_replay_baseline_skip_rate_bps,
+                        canary_replay_baseline_skip_rate_bps,
+                    )
+                {
+                    CanarySloVerdict::Fail
+                } else {
+                    CanarySloVerdict::Pass
+                }
+            }
+        };
+
+        Self {
+            record_id,
+            workspace_id: baseline_key.workspace_id.clone(),
+            baseline_policy_digest: baseline_key.policy_digest,
+            canary_policy_digest: canary_key.policy_digest,
+            baseline_policy_source: baseline_key.policy_source,
+            canary_policy_source: canary_key.policy_source,
+            provider: baseline_key.provider,
+            model: baseline_key.model,
+            effective_max_context_units: baseline_key.effective_max_context_units,
+            invocation_kind: baseline_key.invocation_kind,
+            sample_schema_revision: baseline_key.sample_schema_revision,
+            baseline_window: baseline.window,
+            canary_window: canary.window,
+            baseline_eligible_invocation_count: baseline.eligible_invocation_count,
+            canary_eligible_invocation_count: canary.eligible_invocation_count,
+            baseline_context_exhausted_rate_bps,
+            canary_context_exhausted_rate_bps,
+            baseline_compaction_disabled_rate_bps,
+            canary_compaction_disabled_rate_bps,
+            baseline_replay_baseline_skip_rate_bps,
+            canary_replay_baseline_skip_rate_bps,
+            baseline_pressure_p95_x100,
+            canary_pressure_p95_x100,
+            pressure_improvement_x100,
+            degraded_reason_nonzero,
+            slo_verdict,
+            insufficient_data_reason,
+            rollback_owner: sanitize_metadata(rollback_owner, 256).unwrap_or_default(),
+            operator_note: operator_note.and_then(|note| sanitize_metadata(note, 1_024)),
+            recorded_at_unix_secs,
+        }
+    }
+}
+
+fn canary_promotion_insufficient_data_reason(
+    baseline: &ReductionMetricsRollup,
+    canary: &ReductionMetricsRollup,
+) -> Option<String> {
+    let baseline_key = &baseline.comparability_key;
+    let canary_key = &canary.comparability_key;
+    if baseline.insufficient_data {
+        return Some(
+            baseline
+                .insufficient_data_reason
+                .clone()
+                .unwrap_or_else(|| "baseline_rollup_insufficient_data".to_owned()),
+        );
+    }
+    if canary.insufficient_data {
+        return Some(
+            canary
+                .insufficient_data_reason
+                .clone()
+                .unwrap_or_else(|| "canary_rollup_insufficient_data".to_owned()),
+        );
+    }
+    if baseline.eligible_invocation_count < 50 || canary.eligible_invocation_count < 50 {
+        return Some("eligible_count_below_50".to_owned());
+    }
+    if baseline.effective_units_ratio_p95_x100.is_none()
+        || canary.effective_units_ratio_p95_x100.is_none()
+    {
+        return Some("missing_pressure_p95".to_owned());
+    }
+    if baseline_key.workspace_id != canary_key.workspace_id {
+        return Some("workspace_id_mismatch".to_owned());
+    }
+    if baseline_key.provider != canary_key.provider {
+        return Some("provider_mismatch".to_owned());
+    }
+    if baseline_key.model != canary_key.model {
+        return Some("model_mismatch".to_owned());
+    }
+    if baseline_key.effective_max_context_units != canary_key.effective_max_context_units {
+        return Some("effective_max_context_units_mismatch".to_owned());
+    }
+    if baseline_key.invocation_kind != canary_key.invocation_kind {
+        return Some("invocation_kind_mismatch".to_owned());
+    }
+    if baseline_key.sample_schema_revision != canary_key.sample_schema_revision {
+        return Some("sample_schema_revision_mismatch".to_owned());
+    }
+    if baseline_key.workspace_id.trim().is_empty()
+        || baseline_key.provider.trim().is_empty()
+        || baseline_key.model.trim().is_empty()
+        || baseline_key.effective_max_context_units == 0
+    {
+        return Some("missing_comparable_fields".to_owned());
+    }
+    if baseline.window.start_unix_secs >= baseline.window.end_unix_secs
+        || canary.window.start_unix_secs >= canary.window.end_unix_secs
+    {
+        return Some("incomparable_windows".to_owned());
+    }
+    None
+}
+
+fn rate_bps(count: u64, total: u64) -> u32 {
+    if total == 0 {
+        return 0;
+    }
+    let bps = (count as u128).saturating_mul(10_000) / total as u128;
+    bps.min(u32::MAX as u128) as u32
+}
+
+fn rate_regressed_by_percent(baseline_bps: u32, canary_bps: u32, percent: u32) -> bool {
+    (canary_bps as u128).saturating_mul(100)
+        > (baseline_bps as u128).saturating_mul(100 + percent as u128)
+}
+
+fn canary_context_exhausted_regressed(
+    baseline_bps: u32,
+    canary_bps: u32,
+    pressure_improvement_x100: Option<i32>,
+) -> bool {
+    pressure_improvement_x100.unwrap_or_default() < 5
+        && rate_regressed_by_percent(baseline_bps, canary_bps, 20)
+}
+
+fn replay_baseline_skip_rate_dropped_materially(baseline_bps: u32, canary_bps: u32) -> bool {
+    baseline_bps > 0 && (canary_bps as u128).saturating_mul(100) < baseline_bps as u128 * 90
+}
+
+fn sanitize_metadata(value: String, max_len: usize) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.chars().take(max_len).collect())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReductionApplyTarget {
     ToolCallId(String),

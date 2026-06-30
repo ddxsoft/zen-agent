@@ -123,13 +123,13 @@ use zen_agent_domain::{
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ContextGuardStorePort,
-    ContextProjectionStorePort, CredentialPoolPort, ExecutableSourceLifecycleStorePort,
-    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
-    FeishuCallbackVerifierPort, FeishuOutboundTransportPort, GatewayBindingStorePort,
-    HookLifecycleObservationRequest, HookLifecycleObserverPort, HookRegistryPort,
-    LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
-    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    CanaryPromotionStorePort, ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort,
+    ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
+    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
+    ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort, FeishuOutboundTransportPort,
+    GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
+    HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
+    McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthPkceCallbackSessionPort, McpOAuthTokenStorePort, McpOperatorStorePort,
     McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort,
@@ -253,6 +253,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
     pub workspace_reduction_policy: Arc<dyn WorkspaceReductionPolicyStorePort>,
     pub reduction_metrics: Arc<dyn ReductionMetricsStorePort>,
+    pub canary_promotion: Arc<dyn CanaryPromotionStorePort>,
     pub tool_registry: Arc<dyn ToolRegistryPort>,
     pub tool_executor: Arc<dyn ToolExecutorPort>,
     pub prompt_guard: Arc<dyn PromptGuardPort>,
@@ -751,6 +752,10 @@ impl RuntimeArchitecture {
 
     pub(crate) fn reduction_metrics_store(&self) -> &dyn ReductionMetricsStorePort {
         self.handles.reduction_metrics.as_ref()
+    }
+
+    pub(crate) fn canary_promotion_store(&self) -> &dyn CanaryPromotionStorePort {
+        self.handles.canary_promotion.as_ref()
     }
 
     pub(crate) async fn resolved_context_reduction_policy_for_workspace(

@@ -21,9 +21,11 @@ use zen_agent_proto::control::{
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot, BootstrapManagedRuntimeRequest,
-    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelChildTaskRequest, CancelFollowUpRequest,
-    CancelRecurringTriggerRequest, CancelScheduleIntentRequest, CancelTaskGraphRequest,
-    CancelTaskRequest, ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
+    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot,
+    CanaryPromotionRecordSnapshot as ProtoCanaryPromotionRecordSnapshot, CancelChildTaskRequest,
+    CancelFollowUpRequest, CancelRecurringTriggerRequest, CancelScheduleIntentRequest,
+    CancelTaskGraphRequest, CancelTaskRequest,
+    ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
     ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
     ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot,
@@ -44,21 +46,22 @@ use zen_agent_proto::control::{
     ExplainSkillPackageRequest, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
-    GetAutonomyLevelRequest, GetFollowUpRequest, GetMcpAuthorizationStatusRequest,
-    GetMemoryQualityRequest, GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
-    GetScheduleIntentRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
-    GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
-    GetStewardshipGoalRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
-    GetVersionRequest, GetWorkspaceReductionMetricsRequest,
-    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeRequest,
-    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
-    InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
+    GetAutonomyLevelRequest, GetCanaryPromotionAssessmentRequest, GetFollowUpRequest,
+    GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
+    GetProviderStatusRequest, GetReadinessRequest, GetScheduleIntentRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
+    GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest, GetVersionRequest,
+    GetWorkspaceReductionMetricsRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
+    GrantDelegationScopeRequest, HealthCheckRequest, ImportSkillCandidateRequest,
+    ImportSkillPackageRequest, InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
-    ListAutonomyAuditEventsRequest, ListChannelBindingDecisionsRequest, ListChannelBindingsRequest,
+    ListAutonomyAuditEventsRequest, ListCanaryPromotionAssessmentsRequest,
+    ListChannelBindingDecisionsRequest, ListChannelBindingsRequest,
     ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsRequest,
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
     ListDelegationScopesRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
@@ -96,7 +99,8 @@ use zen_agent_proto::control::{
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadRequest,
-    RecallMemoryOnDemandRequest, ReductionMetricsRollup as ProtoReductionMetricsRollup,
+    RecallMemoryOnDemandRequest, RecordCanaryPromotionAssessmentRequest,
+    ReductionMetricsRollup as ProtoReductionMetricsRollup, ReductionMetricsRollupKey,
     RefreshRemoteRegistryRequest, RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest,
     RejectScheduleIntentRequest,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
@@ -2071,6 +2075,68 @@ pub struct ReductionMetricsRollupSnapshot {
     pub effective_units_ratio_p95_x100: Option<u32>,
     pub insufficient_data: bool,
     pub insufficient_data_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReductionMetricsRollupKeySnapshot {
+    pub workspace_id: String,
+    pub policy_digest: String,
+    pub policy_source: String,
+    pub provider: String,
+    pub model: String,
+    pub effective_max_context_units: u32,
+    pub invocation_kind: String,
+    pub sample_schema_revision: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordCanaryPromotionAssessmentInput {
+    pub workspace_id: String,
+    pub baseline_key: ReductionMetricsRollupKeySnapshot,
+    pub canary_key: ReductionMetricsRollupKeySnapshot,
+    pub baseline_window_start_unix_secs: i64,
+    pub baseline_window_end_unix_secs: i64,
+    pub canary_window_start_unix_secs: i64,
+    pub canary_window_end_unix_secs: i64,
+    pub rollback_owner: String,
+    pub operator_note: Option<String>,
+    pub intent: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanaryPromotionRecordSnapshot {
+    pub record_id: String,
+    pub workspace_id: String,
+    pub baseline_policy_digest: String,
+    pub canary_policy_digest: String,
+    pub baseline_policy_source: String,
+    pub canary_policy_source: String,
+    pub provider: String,
+    pub model: String,
+    pub effective_max_context_units: u32,
+    pub invocation_kind: String,
+    pub sample_schema_revision: u32,
+    pub baseline_window_start_unix_secs: i64,
+    pub baseline_window_end_unix_secs: i64,
+    pub canary_window_start_unix_secs: i64,
+    pub canary_window_end_unix_secs: i64,
+    pub baseline_eligible_invocation_count: u64,
+    pub canary_eligible_invocation_count: u64,
+    pub baseline_context_exhausted_rate_bps: u32,
+    pub canary_context_exhausted_rate_bps: u32,
+    pub baseline_compaction_disabled_rate_bps: u32,
+    pub canary_compaction_disabled_rate_bps: u32,
+    pub baseline_replay_baseline_skip_rate_bps: u32,
+    pub canary_replay_baseline_skip_rate_bps: u32,
+    pub baseline_pressure_p95_x100: Option<u32>,
+    pub canary_pressure_p95_x100: Option<u32>,
+    pub pressure_improvement_x100: Option<i32>,
+    pub degraded_reason_nonzero: bool,
+    pub slo_verdict: String,
+    pub insufficient_data_reason: Option<String>,
+    pub rollback_owner: String,
+    pub operator_note: Option<String>,
+    pub recorded_at_unix_secs: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4307,6 +4373,64 @@ pub async fn fetch_workspace_reduction_metrics(
         .rollups
         .into_iter()
         .map(map_reduction_metrics_rollup_snapshot)
+        .collect())
+}
+
+pub async fn record_canary_promotion_assessment(
+    endpoint: String,
+    input: RecordCanaryPromotionAssessmentInput,
+) -> Result<CanaryPromotionRecordSnapshot> {
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let reply = diagnostics
+        .record_canary_promotion_assessment(RecordCanaryPromotionAssessmentRequest {
+            workspace_id: input.workspace_id,
+            baseline_key: Some(map_reduction_metrics_rollup_key(input.baseline_key)),
+            canary_key: Some(map_reduction_metrics_rollup_key(input.canary_key)),
+            baseline_window_start_unix_secs: input.baseline_window_start_unix_secs,
+            baseline_window_end_unix_secs: input.baseline_window_end_unix_secs,
+            canary_window_start_unix_secs: input.canary_window_start_unix_secs,
+            canary_window_end_unix_secs: input.canary_window_end_unix_secs,
+            rollback_owner: input.rollback_owner,
+            operator_note: input.operator_note,
+            intent: input.intent,
+        })
+        .await?
+        .into_inner();
+    reply
+        .record
+        .map(map_canary_promotion_record_snapshot)
+        .ok_or_else(|| anyhow::anyhow!("canary promotion assessment record not returned"))
+}
+
+pub async fn get_canary_promotion_assessment(
+    endpoint: String,
+    record_id: String,
+) -> Result<Option<CanaryPromotionRecordSnapshot>> {
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let reply = diagnostics
+        .get_canary_promotion_assessment(GetCanaryPromotionAssessmentRequest { record_id })
+        .await?
+        .into_inner();
+    Ok(reply.record.map(map_canary_promotion_record_snapshot))
+}
+
+pub async fn list_canary_promotion_assessments(
+    endpoint: String,
+    workspace_id: String,
+    limit: usize,
+) -> Result<Vec<CanaryPromotionRecordSnapshot>> {
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let reply = diagnostics
+        .list_canary_promotion_assessments(ListCanaryPromotionAssessmentsRequest {
+            workspace_id,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .records
+        .into_iter()
+        .map(map_canary_promotion_record_snapshot)
         .collect())
 }
 
@@ -7048,6 +7172,62 @@ fn map_reduction_metrics_rollup_snapshot(
         insufficient_data_reason: snapshot
             .insufficient_data_reason
             .filter(|reason| !reason.is_empty()),
+    }
+}
+
+fn map_reduction_metrics_rollup_key(
+    key: ReductionMetricsRollupKeySnapshot,
+) -> ReductionMetricsRollupKey {
+    ReductionMetricsRollupKey {
+        workspace_id: key.workspace_id,
+        policy_digest: key.policy_digest,
+        policy_source: key.policy_source,
+        provider: key.provider,
+        model: key.model,
+        effective_max_context_units: key.effective_max_context_units,
+        invocation_kind: key.invocation_kind,
+        sample_schema_revision: key.sample_schema_revision,
+    }
+}
+
+fn map_canary_promotion_record_snapshot(
+    snapshot: ProtoCanaryPromotionRecordSnapshot,
+) -> CanaryPromotionRecordSnapshot {
+    CanaryPromotionRecordSnapshot {
+        record_id: snapshot.record_id,
+        workspace_id: snapshot.workspace_id,
+        baseline_policy_digest: snapshot.baseline_policy_digest,
+        canary_policy_digest: snapshot.canary_policy_digest,
+        baseline_policy_source: snapshot.baseline_policy_source,
+        canary_policy_source: snapshot.canary_policy_source,
+        provider: snapshot.provider,
+        model: snapshot.model,
+        effective_max_context_units: snapshot.effective_max_context_units,
+        invocation_kind: snapshot.invocation_kind,
+        sample_schema_revision: snapshot.sample_schema_revision,
+        baseline_window_start_unix_secs: snapshot.baseline_window_start_unix_secs,
+        baseline_window_end_unix_secs: snapshot.baseline_window_end_unix_secs,
+        canary_window_start_unix_secs: snapshot.canary_window_start_unix_secs,
+        canary_window_end_unix_secs: snapshot.canary_window_end_unix_secs,
+        baseline_eligible_invocation_count: snapshot.baseline_eligible_invocation_count,
+        canary_eligible_invocation_count: snapshot.canary_eligible_invocation_count,
+        baseline_context_exhausted_rate_bps: snapshot.baseline_context_exhausted_rate_bps,
+        canary_context_exhausted_rate_bps: snapshot.canary_context_exhausted_rate_bps,
+        baseline_compaction_disabled_rate_bps: snapshot.baseline_compaction_disabled_rate_bps,
+        canary_compaction_disabled_rate_bps: snapshot.canary_compaction_disabled_rate_bps,
+        baseline_replay_baseline_skip_rate_bps: snapshot.baseline_replay_baseline_skip_rate_bps,
+        canary_replay_baseline_skip_rate_bps: snapshot.canary_replay_baseline_skip_rate_bps,
+        baseline_pressure_p95_x100: snapshot.baseline_pressure_p95_x100,
+        canary_pressure_p95_x100: snapshot.canary_pressure_p95_x100,
+        pressure_improvement_x100: snapshot.pressure_improvement_x100,
+        degraded_reason_nonzero: snapshot.degraded_reason_nonzero,
+        slo_verdict: snapshot.slo_verdict,
+        insufficient_data_reason: snapshot
+            .insufficient_data_reason
+            .filter(|reason| !reason.is_empty()),
+        rollback_owner: snapshot.rollback_owner,
+        operator_note: snapshot.operator_note.filter(|note| !note.is_empty()),
+        recorded_at_unix_secs: snapshot.recorded_at_unix_secs,
     }
 }
 
