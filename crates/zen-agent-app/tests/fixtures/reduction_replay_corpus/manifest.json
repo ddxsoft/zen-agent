@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "name": "tool_loop_single_apply_microcompact",
+      "scenario": "tool_loop_recheck_single_invocation_microcompact",
+      "invocation": "tool_loop_recheck",
+      "expect_apply": true,
+      "expect_on_beats_off": true,
+      "expect_context_exhausted_off": false,
+      "expect_context_exhausted_on": false,
+      "expect_replay_skip": false,
+      "min_effective_units_drop": 1
+    },
+    {
+      "name": "hard_limit_compaction_disabled",
+      "scenario": "submit_prompt_hard_limit_disabled_compaction",
+      "invocation": "submit_prompt",
+      "expect_apply": false,
+      "expect_on_beats_off": false,
+      "expect_context_exhausted_off": false,
+      "expect_context_exhausted_on": true,
+      "expect_replay_skip": false,
+      "min_effective_units_drop": 0
+    },
+    {
+      "name": "replay_baseline_covered",
+      "scenario": "submit_prompt_replay_guard_skip",
+      "invocation": "submit_prompt",
+      "expect_apply": false,
+      "expect_on_beats_off": false,
+      "expect_context_exhausted_off": false,
+      "expect_context_exhausted_on": false,
+      "expect_replay_skip": true,
+      "min_effective_units_drop": 0
+    }
+  ]
+}
