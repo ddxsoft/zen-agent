@@ -5,9 +5,8 @@ const V0_10_2_REPLAY_CONTRACT: &str = include_str!(
 );
 const V0_10_3_OPERATOR_GUIDE: &str =
     include_str!("../../../docs/operations/2026-06-30-zen-agent-v0.10.3-operator-guide.md");
-const V0_10_3_CANARY_SLO: &str = include_str!(
-    "../../../docs/operations/2026-06-30-zen-agent-v0.10.3-canary-slo-contract.md"
-);
+const V0_10_3_CANARY_SLO: &str =
+    include_str!("../../../docs/operations/2026-06-30-zen-agent-v0.10.3-canary-slo-contract.md");
 const V0_10_3_APPLY_CONTRACT: &str = include_str!(
     "../../../docs/operations/2026-06-30-zen-agent-v0.10.3-replay-call-time-apply-contract.md"
 );

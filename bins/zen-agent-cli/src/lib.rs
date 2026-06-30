@@ -203,7 +203,10 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
             .context_effective_units_after
             .map(|value| value.to_string())
             .unwrap_or_else(|| "unknown".to_owned()),
-        snapshot.reduction_apply_mode.as_deref().unwrap_or("unknown"),
+        snapshot
+            .reduction_apply_mode
+            .as_deref()
+            .unwrap_or("unknown"),
         snapshot
             .reduction_apply_degraded_reason
             .as_deref()

@@ -552,7 +552,8 @@ impl PromptExecutionWorkflow {
             reduction_invocation: latest_context
                 .map(|payload| payload.reduction_invocation.clone())
                 .unwrap_or_else(|| "submit_prompt".to_owned()),
-            effective_units_before: latest_context.and_then(|payload| payload.effective_units_before),
+            effective_units_before: latest_context
+                .and_then(|payload| payload.effective_units_before),
             effective_units_after: latest_context.and_then(|payload| payload.effective_units_after),
             reduction_apply_mode: latest_context
                 .map(|payload| payload.reduction_apply_mode.clone())
