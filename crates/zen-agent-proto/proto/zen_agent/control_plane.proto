@@ -2091,6 +2091,10 @@ message GetSessionDiagnosticsReply {
   uint32 tool_rule_projection_rendered_chars = 131;
   bool tool_rule_projection_truncated = 132;
   string tool_rule_projection_note = 133;
+  uint32 context_effective_units_before = 134;
+  uint32 context_effective_units_after = 135;
+  string reduction_apply_mode = 136;
+  string reduction_apply_degraded_reason = 137;
 }
 
 message MemoryRecallCitationSnapshot {

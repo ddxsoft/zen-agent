@@ -4130,6 +4130,37 @@ async fn grpc_session_diagnostics_reports_m3_recovery_state() -> Result<()> {
 }
 
 #[tokio::test]
+async fn grpc_session_diagnostics_reports_v0_10_3_effective_units() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    let raw_prompt_sentinel = "v0.10.3 m4 effective units diagnostic fixture";
+    submit_prompt(endpoint.clone(), session_id.clone(), raw_prompt_sentinel).await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let reply = diagnostics
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id,
+            after_sequence_no: 0,
+            limit: 20,
+        })
+        .await?
+        .into_inner();
+
+    assert!(reply.context_effective_units_before > 0);
+    assert!(reply.context_effective_units_after > 0);
+    assert!(reply.context_effective_units_after <= reply.context_effective_units_before);
+    assert!(!reply.reduction_apply_mode.is_empty());
+    assert!(!reply.reduction_apply_mode.contains(raw_prompt_sentinel));
+    assert!(!reply
+        .reduction_apply_degraded_reason
+        .contains(raw_prompt_sentinel));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_session_diagnostics_maps_compression_retry_surface() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
     let service = RuntimeTestBuilder::sqlite()

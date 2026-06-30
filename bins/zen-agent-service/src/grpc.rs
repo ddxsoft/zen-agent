@@ -4875,6 +4875,26 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             llm_compaction_deterministic_fallback_available: snapshot
                 .llm_compaction_deterministic_fallback_available
                 .unwrap_or_default(),
+            context_effective_units_before: snapshot
+                .context_stats
+                .as_ref()
+                .and_then(|stats| stats.effective_units_before)
+                .unwrap_or_default(),
+            context_effective_units_after: snapshot
+                .context_stats
+                .as_ref()
+                .and_then(|stats| stats.effective_units_after)
+                .unwrap_or_default(),
+            reduction_apply_mode: snapshot
+                .context_stats
+                .as_ref()
+                .map(|stats| stats.reduction_apply_mode.clone())
+                .unwrap_or_default(),
+            reduction_apply_degraded_reason: snapshot
+                .context_stats
+                .as_ref()
+                .and_then(|stats| stats.reduction_apply_degraded_reason.clone())
+                .unwrap_or_default(),
             memory_deposition: snapshot
                 .memory_deposition
                 .map(map_memory_deposition_diagnostics_snapshot),
