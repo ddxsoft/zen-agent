@@ -384,6 +384,20 @@ impl PromptExecutionWorkflow {
         note.push_str(&trace.reduction_bytes_freed.to_string());
         note.push_str(" reduction_invocation=");
         note.push_str(&trace.reduction_invocation);
+        if let Some(units) = trace.effective_units_before {
+            note.push_str(" effective_units_before=");
+            note.push_str(&units.to_string());
+        }
+        if let Some(units) = trace.effective_units_after {
+            note.push_str(" effective_units_after=");
+            note.push_str(&units.to_string());
+        }
+        note.push_str(" reduction_apply_mode=");
+        note.push_str(&trace.reduction_apply_mode);
+        if let Some(reason) = trace.reduction_apply_degraded_reason.as_deref() {
+            note.push_str(" reduction_apply_degraded_reason=");
+            note.push_str(reason);
+        }
 
         ContextSignalEmittedPayload {
             task_id,
@@ -429,6 +443,10 @@ impl PromptExecutionWorkflow {
             reduction_stage: trace.reduction_stage.clone(),
             reduction_bytes_freed: trace.reduction_bytes_freed,
             reduction_invocation: trace.reduction_invocation.clone(),
+            effective_units_before: trace.effective_units_before,
+            effective_units_after: trace.effective_units_after,
+            reduction_apply_mode: trace.reduction_apply_mode.clone(),
+            reduction_apply_degraded_reason: trace.reduction_apply_degraded_reason.clone(),
         }
     }
 
@@ -534,6 +552,14 @@ impl PromptExecutionWorkflow {
             reduction_invocation: latest_context
                 .map(|payload| payload.reduction_invocation.clone())
                 .unwrap_or_else(|| "submit_prompt".to_owned()),
+            effective_units_before: latest_context.and_then(|payload| payload.effective_units_before),
+            effective_units_after: latest_context.and_then(|payload| payload.effective_units_after),
+            reduction_apply_mode: latest_context
+                .map(|payload| payload.reduction_apply_mode.clone())
+                .filter(|mode| !mode.is_empty())
+                .unwrap_or_else(|| "no_apply".to_owned()),
+            reduction_apply_degraded_reason: latest_context
+                .and_then(|payload| payload.reduction_apply_degraded_reason.clone()),
         }
     }
 

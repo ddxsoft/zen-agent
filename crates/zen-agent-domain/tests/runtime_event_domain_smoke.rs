@@ -105,6 +105,10 @@ fn assert_runtime_event_domain_smoke() {
         reduction_stage: "shadow".to_owned(),
         reduction_bytes_freed: 0,
         reduction_invocation: "submit_prompt".to_owned(),
+        effective_units_before: None,
+        effective_units_after: None,
+        reduction_apply_mode: "no_apply".to_owned(),
+        reduction_apply_degraded_reason: None,
     };
     let tool_requested = ToolCallRequestedPayload {
         tool_call_id: "call-1".to_owned(),
@@ -248,6 +252,10 @@ fn context_pressure_payload_carries_non_placeholder_accounting() {
         reduction_stage: "shadow".to_owned(),
         reduction_bytes_freed: 0,
         reduction_invocation: "submit_prompt".to_owned(),
+        effective_units_before: None,
+        effective_units_after: None,
+        reduction_apply_mode: "no_apply".to_owned(),
+        reduction_apply_degraded_reason: None,
     };
 
     assert_eq!(payload.pressure_state, "WARN");
@@ -300,6 +308,10 @@ fn context_signal_payload_carries_safe_hybrid_recall_diagnostics() -> anyhow::Re
         reduction_stage: "shadow".to_owned(),
         reduction_bytes_freed: 0,
         reduction_invocation: "submit_prompt".to_owned(),
+        effective_units_before: None,
+        effective_units_after: None,
+        reduction_apply_mode: "no_apply".to_owned(),
+        reduction_apply_degraded_reason: None,
     };
 
     let encoded = serde_json::to_string(&payload)?;

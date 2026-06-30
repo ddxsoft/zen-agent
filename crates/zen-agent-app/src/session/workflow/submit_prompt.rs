@@ -82,6 +82,10 @@ pub struct PromptAssemblyTrace {
     pub reduction_stage: String,
     pub reduction_bytes_freed: u64,
     pub reduction_invocation: String,
+    pub effective_units_before: Option<u32>,
+    pub effective_units_after: Option<u32>,
+    pub reduction_apply_mode: String,
+    pub reduction_apply_degraded_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -407,6 +411,12 @@ pub fn build_prompt_pressure_trace_for_messages(
         reduction_invocation: zen_agent_domain::ReductionInvocation::SubmitPrompt
             .canonical_name()
             .to_owned(),
+        effective_units_before: None,
+        effective_units_after: None,
+        reduction_apply_mode: zen_agent_domain::ReductionApplyMode::NoApply
+            .canonical_name()
+            .to_owned(),
+        reduction_apply_degraded_reason: None,
     };
     apply_prompt_pressure_input(&mut trace, pressure_input);
     apply_submit_prompt_reduction_shadow(&mut trace);
@@ -896,6 +906,12 @@ fn prompt_trace_from_assembly_plan(
         reduction_invocation: zen_agent_domain::ReductionInvocation::SubmitPrompt
             .canonical_name()
             .to_owned(),
+        effective_units_before: None,
+        effective_units_after: None,
+        reduction_apply_mode: zen_agent_domain::ReductionApplyMode::NoApply
+            .canonical_name()
+            .to_owned(),
+        reduction_apply_degraded_reason: None,
     }
 }
 

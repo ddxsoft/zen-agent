@@ -67,6 +67,10 @@ pub struct ContextStatsSnapshot {
     pub last_reduction_stage: String,
     pub last_reduction_bytes_freed: u64,
     pub invocation: String,
+    pub effective_units_before: Option<u32>,
+    pub effective_units_after: Option<u32>,
+    pub reduction_apply_mode: String,
+    pub reduction_apply_degraded_reason: Option<String>,
 }
 
 pub(crate) fn build_context_stats_snapshot(
@@ -93,6 +97,17 @@ pub(crate) fn build_context_stats_snapshot(
         last_reduction_stage: latest_context.reduction_stage.clone(),
         last_reduction_bytes_freed: latest_context.reduction_bytes_freed,
         invocation: latest_context.reduction_invocation.clone(),
+        effective_units_before: latest_context.effective_units_before,
+        effective_units_after: latest_context.effective_units_after,
+        reduction_apply_mode: if latest_context.reduction_apply_mode.is_empty() {
+            "no_apply".to_owned()
+        } else {
+            latest_context.reduction_apply_mode.clone()
+        },
+        reduction_apply_degraded_reason: latest_context
+            .reduction_apply_degraded_reason
+            .clone()
+            .filter(|reason| !reason.is_empty()),
     })
 }
 

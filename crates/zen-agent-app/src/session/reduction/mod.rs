@@ -550,6 +550,10 @@ pub(crate) fn apply_reduction_result_to_trace(
     });
     trace.reduction_bytes_freed = result.stats.bytes_freed;
     trace.reduction_invocation = invocation.canonical_name().to_owned();
+    trace.effective_units_before = Some(result.apply_metadata.effective_units_before);
+    trace.effective_units_after = Some(result.apply_metadata.effective_units_after);
+    trace.reduction_apply_mode = result.apply_metadata.apply_mode.canonical_name().to_owned();
+    trace.reduction_apply_degraded_reason = result.apply_metadata.degraded_reason.clone();
 }
 
 pub fn merge_production_reduction_trace_for_test(

@@ -324,6 +324,14 @@ pub struct ContextSignalEmittedPayload {
     pub reduction_bytes_freed: u64,
     #[serde(default)]
     pub reduction_invocation: String,
+    #[serde(default)]
+    pub effective_units_before: Option<u32>,
+    #[serde(default)]
+    pub effective_units_after: Option<u32>,
+    #[serde(default)]
+    pub reduction_apply_mode: String,
+    #[serde(default)]
+    pub reduction_apply_degraded_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
