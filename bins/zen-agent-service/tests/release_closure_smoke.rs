@@ -3470,6 +3470,129 @@ fn v0_10_2_boundary_audit_keeps_production_reduction_explicit_opt_in_and_redacte
     assert!(!lower.contains("clients recompute reduction"));
 }
 
+#[test]
+fn v0_10_3_release_closure_links_call_time_reduction_operator_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.10/v0.10.3/2026-06-29-zen-agent-v0.10.3-call-time-reduction-closure-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.10/v0.10.3/2026-06-29-zen-agent-v0.10.3-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.10/v0.10.3/2026-06-30-zen-agent-v0.10.3-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-30-zen-agent-v0.10.3-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-30-zen-agent-v0.10.3-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-30-zen-agent-v0.10.3-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-30-zen-agent-v0.10.3-release-validation-notes.md",
+    );
+    let evidence = read_workspace_file(
+        "docs/plans/v0.10.3/2026-06-30-zen-agent-v0.10.3-m5-implementation-evidence.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let source = format!(
+        "{design}\n{milestones}\n{closure}\n{operator}\n{limitations}\n{rollback}\n{validation}\n{evidence}\n{matrix}"
+    );
+
+    for milestone in [
+        "V0.10.3-M1",
+        "V0.10.3-M2",
+        "V0.10.3-M3",
+        "V0.10.3-M4",
+        "V0.10.3-M5",
+    ] {
+        assert!(source.contains(milestone), "missing milestone {milestone}");
+    }
+    for contract in [
+        "Call-Time Reduction Closure",
+        "ReductionApplyMetadata",
+        "ReductionApplyMode",
+        "final pressure recheck",
+        "ReductionInvocation::ToolLoopRecheck",
+        "effective_units_before",
+        "effective_units_after",
+        "context_effective_units",
+        "Canary SLO",
+        "explicit opt-in",
+        "default-off",
+        "rollback boundary",
+        "cargo test -q -j 1",
+    ] {
+        assert!(
+            source.contains(contract),
+            "missing v0.10.3 contract {contract}"
+        );
+    }
+    assert!(
+        closure.contains("2026-06-30-zen-agent-v0.10.3-m5-release-closure-implementation-plan.md")
+    );
+    assert!(closure.contains("2026-06-30-zen-agent-v0.10.3-m5-implementation-evidence.md"));
+}
+
+#[test]
+fn v0_10_3_boundary_audit_keeps_call_time_reduction_explicit_opt_in_and_redacted() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.10/v0.10.3/2026-06-30-zen-agent-v0.10.3-release-closure.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-30-zen-agent-v0.10.3-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-30-zen-agent-v0.10.3-rollback-boundary.md");
+    let operator =
+        read_workspace_file("docs/operations/2026-06-30-zen-agent-v0.10.3-operator-guide.md");
+    let canary =
+        read_workspace_file("docs/operations/2026-06-30-zen-agent-v0.10.3-canary-slo-contract.md");
+    let source = format!("{closure}\n{limitations}\n{rollback}\n{operator}\n{canary}");
+    let lower = source.to_ascii_lowercase();
+
+    for non_goal in [
+        "no default production reduction stages",
+        "no default llm reduction",
+        "no default llm summarizer",
+        "no default vector production",
+        "no external vector database",
+        "no external memory backend",
+        "no memory tree",
+        "no graph recall",
+        "no automatic memory rewrite",
+        "no automatic user memory commit",
+        "no client-side reduction apply",
+    ] {
+        assert!(lower.contains(non_goal), "missing non-goal {non_goal}");
+    }
+    for redaction in [
+        "raw prompt",
+        "raw memory",
+        "raw tool payload",
+        "raw tool output",
+        "raw summarizer prompt",
+        "full summarizer output",
+        "provider payload",
+        "query vector",
+        "embedding vector",
+        "secret",
+        "credential",
+    ] {
+        assert!(
+            lower.contains(redaction),
+            "missing redaction class {redaction}"
+        );
+    }
+    assert!(!lower.contains("new reduction stages are enabled by default"));
+    assert!(!lower.contains("llm reduction is enabled by default"));
+    assert!(!lower.contains("llm summarizer is enabled by default"));
+    assert!(!lower.contains("vector recall is enabled by default"));
+    assert!(!lower.contains("external vector backend is production ready"));
+    assert!(!lower.contains("memory tree is available"));
+    assert!(!lower.contains("graph recall is available"));
+    assert!(!lower.contains("automatic memory rewrite is supported"));
+    assert!(!lower.contains("clients recompute reduction"));
+}
+
 #[tokio::test]
 async fn v0_8_5_release_validation_covers_memory_quality_loop_operator_surfaces() -> Result<()> {
     let temp = tempfile::tempdir()?;
