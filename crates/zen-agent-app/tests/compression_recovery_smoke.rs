@@ -2346,6 +2346,59 @@ fn reduction_apply_plan_maps_source_range_to_prompt_target() {
 }
 
 #[test]
+fn tool_projection_reload_updates_messages_from_stub_projection() {
+    let raw_tool_output = format!(
+        "{{\"stdout\":\"{} raw diagnostic payload should not reach model\"}}",
+        "raw-noise ".repeat(200)
+    );
+    let projection = "TOOL PROJECTION\n- bounded diagnostic summary".to_owned();
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user("before tool"),
+        ModelMessage::tool("tool-1", Some("shell".to_owned()), raw_tool_output.clone()),
+        ModelMessage::user("current prompt must remain"),
+    ];
+
+    let outcome = zen_agent_app::run_tool_projection_reload_stage_for_test(
+        messages.clone(),
+        vec![("tool-1".to_owned(), projection.clone())],
+    );
+
+    assert_eq!(
+        outcome.stage.as_deref(),
+        Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD)
+    );
+    assert_eq!(
+        outcome.apply_metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::ProjectionReload
+    );
+    assert_eq!(
+        outcome.apply_metadata.apply_target,
+        Some(zen_agent_domain::ReductionApplyTarget::ToolCallId(
+            "tool-1".to_owned()
+        ))
+    );
+    assert!(outcome.apply_metadata.degraded_reason.is_none());
+    assert!(
+        outcome.apply_metadata.effective_units_after
+            < outcome.apply_metadata.effective_units_before
+    );
+    assert_ne!(outcome.messages, messages);
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains(&projection)));
+    assert!(!outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("raw diagnostic payload")));
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("current prompt must remain")));
+}
+
+#[test]
 fn microcompact_stage_mutates_in_flight_tool_messages() -> Result<()> {
     let mut policy = zen_agent_domain::ContextReductionPolicy::default();
     policy.new_reduction_stages_enabled = true;

@@ -833,6 +833,40 @@ pub fn build_reduction_apply_plan_for_test(
     }))
 }
 
+pub fn run_tool_projection_reload_stage_for_test(
+    messages: Vec<zen_agent_domain::ModelMessage>,
+    stub_projections: Vec<(String, String)>,
+) -> ProductionReductionTestOutcome {
+    let result = stages::tool_projection_reload::run_tool_projection_reload_stage(
+        messages,
+        stub_projections
+            .into_iter()
+            .map(
+                |(tool_call_id, projected_content)| {
+                    stages::tool_projection_reload::ToolProjectionReloadProjection {
+                        tool_call_id,
+                        projected_content,
+                    }
+                },
+            )
+            .collect(),
+    );
+    let applied =
+        result.apply_metadata.apply_mode == zen_agent_domain::ReductionApplyMode::ProjectionReload;
+
+    ProductionReductionTestOutcome {
+        outcome: ReductionOutcome::NoOp,
+        messages: result.messages,
+        apply_metadata: result.apply_metadata,
+        stats: ContextReductionStats {
+            invocation_count: 1,
+            noop_count: u64::from(!applied),
+            bytes_freed: 0,
+        },
+        stage: Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD.to_owned()),
+    }
+}
+
 pub fn run_guard_linked_pipeline_fixture_for_test(
     policy: ContextReductionPolicy,
     utilization_pct: u8,

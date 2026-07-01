@@ -215,6 +215,7 @@ pub use session::reduction::{
     reduce_messages_with_production_orchestrator_for_test,
     reduce_messages_with_production_pressure_for_test, reduce_tool_output_projection_for_test,
     replay_sequence_guard_for_test, run_guard_linked_pipeline_fixture_for_test,
+    run_tool_projection_reload_stage_for_test,
     summarize_tool_output_with_optional_llm_for_test, OptionalLlmToolSummaryTestOutcome,
 };
 pub use session::snapshot::{
