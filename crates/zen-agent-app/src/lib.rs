@@ -214,9 +214,10 @@ pub use session::reduction::{
     reduce_messages_with_production_context_for_test,
     reduce_messages_with_production_orchestrator_for_test,
     reduce_messages_with_production_pressure_for_test, reduce_tool_output_projection_for_test,
-    replay_sequence_guard_for_test, run_guard_linked_pipeline_fixture_for_test,
-    run_tool_projection_reload_stage_for_test, run_transcript_llm_autocompact_stage_for_test,
-    summarize_tool_output_with_optional_llm_for_test, OptionalLlmToolSummaryTestOutcome,
+    reduce_messages_with_transcript_llm_pipeline_for_test, replay_sequence_guard_for_test,
+    run_guard_linked_pipeline_fixture_for_test, run_tool_projection_reload_stage_for_test,
+    run_transcript_llm_autocompact_stage_for_test, summarize_tool_output_with_optional_llm_for_test,
+    OptionalLlmToolSummaryTestOutcome,
 };
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, ContextStatsSnapshot, RuntimeEventDeltaSnapshot,
@@ -243,7 +244,7 @@ pub use session::workflow::llm_compaction_breaker::{
 pub use session::workflow::llm_compaction_integration::{
     apply_llm_compaction_summary as apply_llm_compaction_summary_for_test, ApplyLlmCompactionInput,
     ApplyLlmCompactionOutput, DeterministicCompactionSummarizer, LlmCompactionSummarizer,
-    StubLlmCompactionSummarizer,
+    OwnedChatModelLlmCompactionSummarizer, StubLlmCompactionSummarizer,
 };
 pub use session::workflow::prompt_sanitization::sanitize_context_diagnostic_note_for_test;
 pub use session::workflow::prompt_sections::{

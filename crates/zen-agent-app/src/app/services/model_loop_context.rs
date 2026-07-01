@@ -1,12 +1,16 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use std::sync::Arc;
 use zen_agent_domain::{
-    ContextGuardState, ContextReductionPolicy, ModelMessage, RuntimeEventKind, RuntimeEventRecord,
-    SessionId, SessionRecord, TaskRecord, ToolCallCompletedPayload,
+    ContextGuardState, ContextReductionPolicy, LlmCompactionBreakerPolicy, ModelMessage,
+    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, TaskRecord,
+    ToolCallCompletedPayload,
     ToolOutputContextProjectionRecord,
 };
+use zen_agent_ports::ContextProjectionStorePort;
 
 use crate::session::workflow::{
+    llm_compaction_integration::LlmCompactionSummarizer,
     prompt_execution::PromptExecutionWorkflow,
     submit_prompt::{
         build_prompt_pressure_trace_for_messages, PromptAssemblyTrace, PromptPressureInput,
@@ -51,6 +55,16 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
         &self,
         tool_call_id: &str,
     ) -> Result<Option<ToolOutputContextProjectionRecord>>;
+
+    fn transcript_llm_projection_store(&self) -> Arc<dyn ContextProjectionStorePort>;
+
+    fn transcript_llm_summarizer(&self) -> Arc<dyn LlmCompactionSummarizer>;
+
+    fn transcript_llm_breaker_policy(&self) -> LlmCompactionBreakerPolicy;
+
+    fn transcript_llm_provider_label(&self) -> Option<String>;
+
+    fn transcript_llm_model_label(&self, policy: &ContextReductionPolicy) -> Option<String>;
 
     async fn upsert_context_guard_state(&self, state: ContextGuardState) -> Result<()>;
 
@@ -138,18 +152,24 @@ impl ModelLoopContextService {
                 tool_output_projections.push(projection);
             }
         }
+        let reduction_policy = runtime
+            .context_reduction_policy_for_workspace(&session.workspace_id)
+            .await?;
         let applied_reduction = crate::session::reduction::reduce_tool_loop_recheck_messages(
             messages,
             &mut trace,
-            runtime
-                .context_reduction_policy_for_workspace(&session.workspace_id)
-                .await?,
+            reduction_policy.clone(),
             session.session_id.clone(),
             session.workspace_id.clone(),
             guard_state,
             replay_baseline_ranges,
             events.clone(),
             tool_output_projections,
+            Some(runtime.transcript_llm_projection_store()),
+            Some(runtime.transcript_llm_summarizer()),
+            runtime.transcript_llm_breaker_policy(),
+            runtime.transcript_llm_provider_label(),
+            runtime.transcript_llm_model_label(&reduction_policy),
         )
         .await?;
         if let Some(ref guard_state) = applied_reduction.guard_state_update {

@@ -11,7 +11,9 @@ use zen_agent_domain::{
 
 use super::guard;
 use super::orchestrator::{ReductionInput, ReductionResult};
-use super::stages::{deterministic_autocompact, microcompact, tool_projection_reload};
+use super::stages::{
+    deterministic_autocompact, microcompact, tool_projection_reload, transcript_llm_autocompact,
+};
 use super::SourceSequenceRange;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,7 +172,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                         noop_count: 1,
                         bytes_freed: 0,
                     },
-                    guard_state_update,
+                    guard_state_update: guard_state_update.clone(),
                     checkpoint_update: None,
                     stage: Some("replay_sequence_guard".to_owned()),
                 });
@@ -204,7 +206,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                     },
                     apply_metadata: stage_result.apply_metadata,
                     messages: stage_result.messages,
-                    guard_state_update,
+                    guard_state_update: guard_state_update.clone(),
                     checkpoint_update: None,
                     stage: Some(
                         zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD.to_owned(),
@@ -274,12 +276,14 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                         noop_count: 0,
                         bytes_freed,
                     },
-                    guard_state_update,
+                    guard_state_update: guard_state_update.clone(),
                     checkpoint_update: result.checkpoint,
                     stage: Some("microcompact".to_owned()),
                 });
             }
         }
+        let mut transcript_input_messages = input.messages.clone();
+        let mut deterministic_result_for_fallback = None;
         if input.policy.deterministic_autocompact_enabled {
             let stage_result = deterministic_autocompact::run_deterministic_autocompact_stage(
                 input
@@ -334,7 +338,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                 } else {
                     input.messages.clone()
                 };
-                return Ok(ReductionResult {
+                let reduction_result = ReductionResult {
                     outcome: stage_result.outcome,
                     apply_metadata,
                     messages,
@@ -343,9 +347,88 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                         noop_count: 0,
                         bytes_freed,
                     },
-                    guard_state_update,
+                    guard_state_update: guard_state_update.clone(),
                     checkpoint_update: stage_result.checkpoint,
                     stage: Some("deterministic_autocompact".to_owned()),
+                };
+                if !input.policy.transcript_llm_autocompact_enabled
+                    || reduction_result.apply_metadata.apply_mode
+                        != zen_agent_domain::ReductionApplyMode::InPlaceMutate
+                {
+                    return Ok(reduction_result);
+                }
+                let rechecked_units = super::final_pressure_recheck(&reduction_result.messages);
+                if rechecked_units < u32::from(input.policy.compaction_trigger_percent) {
+                    return Ok(reduction_result);
+                }
+                transcript_input_messages = reduction_result.messages.clone();
+                deterministic_result_for_fallback = Some(reduction_result);
+            }
+        }
+        if input.policy.transcript_llm_autocompact_enabled
+            && input.policy.transcript_summarizer_threshold_tokens > 0
+            && input.policy.transcript_summarizer_max_payload_tokens > 1
+        {
+            if let (Some(context), Some(projection_store), Some(summarizer)) = (
+                input.production_context.as_ref(),
+                input.transcript_llm_projection_store.as_ref(),
+                input.transcript_llm_summarizer.as_ref(),
+            ) {
+                let stage_result =
+                    transcript_llm_autocompact::run_transcript_llm_autocompact_stage(
+                        transcript_input_messages.clone(),
+                        context.session_id.clone(),
+                        &input.runtime_events,
+                        replay_baseline_ranges,
+                        projection_store.as_ref(),
+                        summarizer.as_ref(),
+                        &input.policy,
+                        &input.transcript_llm_breaker_policy,
+                        input.transcript_llm_provider_label.clone(),
+                        input.transcript_llm_model_label.clone(),
+                        OffsetDateTime::now_utc(),
+                    )
+                    .await?;
+                if stage_result.apply_metadata.apply_mode
+                    == zen_agent_domain::ReductionApplyMode::InPlaceMutate
+                {
+                    return Ok(ReductionResult {
+                        outcome: ReductionOutcome::NoOp,
+                        stats: ContextReductionStats {
+                            invocation_count: 1,
+                            noop_count: 0,
+                            bytes_freed: message_content_bytes(&transcript_input_messages)
+                                .saturating_sub(message_content_bytes(&stage_result.messages))
+                                as u64,
+                        },
+                        apply_metadata: stage_result.apply_metadata,
+                        messages: stage_result.messages,
+                        guard_state_update,
+                        checkpoint_update: stage_result.checkpoint_update,
+                        stage: Some(
+                            zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT
+                                .to_owned(),
+                        ),
+                    });
+                }
+                if let Some(result) = deterministic_result_for_fallback {
+                    return Ok(result);
+                }
+                return Ok(ReductionResult {
+                    outcome: ReductionOutcome::NoOp,
+                    stats: ContextReductionStats {
+                        invocation_count: 1,
+                        noop_count: 1,
+                        bytes_freed: 0,
+                    },
+                    apply_metadata: stage_result.apply_metadata,
+                    messages: stage_result.messages,
+                    guard_state_update,
+                    checkpoint_update: stage_result.checkpoint_update,
+                    stage: Some(
+                        zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT
+                            .to_owned(),
+                    ),
                 });
             }
         }

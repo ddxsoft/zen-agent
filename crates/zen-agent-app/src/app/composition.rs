@@ -69,7 +69,7 @@ use crate::{
         workflow::{
             llm_compaction_integration::{
                 apply_llm_compaction_summary, ApplyLlmCompactionInput,
-                ChatModelLlmCompactionSummarizer,
+                ChatModelLlmCompactionSummarizer, OwnedChatModelLlmCompactionSummarizer,
             },
             prompt_execution::PromptExecutionWorkflow,
             replay::SessionPromptContext,
@@ -4461,6 +4461,10 @@ impl RuntimeArchitecture {
         let resolved_reduction_policy = self
             .resolved_context_reduction_policy_for_workspace(&session.workspace_id)
             .await?;
+        let transcript_model_label = resolved_reduction_policy
+            .policy
+            .transcript_summarizer_model
+            .clone();
         let applied_reduction = crate::session::reduction::reduce_submit_prompt_messages(
             snapshot.messages,
             &mut snapshot.prompt_trace,
@@ -4470,6 +4474,13 @@ impl RuntimeArchitecture {
             guard_state,
             replay_baseline_ranges,
             snapshot.replay_events.clone(),
+            Some(self.handles.context_projections.clone()),
+            Some(Arc::new(OwnedChatModelLlmCompactionSummarizer::new(
+                self.handles.chat_model.clone(),
+            ))),
+            self.options.llm_compaction_breaker_policy.clone(),
+            Some("chat_model".to_owned()),
+            transcript_model_label,
         )
         .await?;
         if let Some(guard_state) = applied_reduction.guard_state_update {

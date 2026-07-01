@@ -1,12 +1,16 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use std::sync::Arc;
 use zen_agent_domain::{
     CompactionCheckpointRecord, ContextGuardState, ContextPressureSource, ContextReductionPolicy,
-    ContextReductionStats, ModelMessage, ReductionApplyMetadata, ReductionInvocation,
-    ReductionOutcome, RuntimeEventRecord, SessionId, ToolOutputContextProjectionRecord,
+    ContextReductionStats, LlmCompactionBreakerPolicy, ModelMessage, ReductionApplyMetadata,
+    ReductionInvocation, ReductionOutcome, RuntimeEventRecord, SessionId,
+    ToolOutputContextProjectionRecord,
 };
+use zen_agent_ports::ContextProjectionStorePort;
 
 use crate::session::workflow::context_pressure::ResolvedPressureCalibration;
+use crate::session::workflow::llm_compaction_integration::LlmCompactionSummarizer;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SourceSequenceRange {
@@ -24,7 +28,7 @@ pub(crate) struct ProductionReductionContext {
     pub guard_state: Option<ContextGuardState>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct ReductionInput {
     pub messages: Vec<ModelMessage>,
     pub pressure: ResolvedPressureCalibration,
@@ -33,6 +37,11 @@ pub(crate) struct ReductionInput {
     pub production_context: Option<ProductionReductionContext>,
     pub runtime_events: Vec<RuntimeEventRecord>,
     pub tool_output_projections: Vec<ToolOutputContextProjectionRecord>,
+    pub transcript_llm_projection_store: Option<Arc<dyn ContextProjectionStorePort>>,
+    pub transcript_llm_summarizer: Option<Arc<dyn LlmCompactionSummarizer>>,
+    pub transcript_llm_breaker_policy: LlmCompactionBreakerPolicy,
+    pub transcript_llm_provider_label: Option<String>,
+    pub transcript_llm_model_label: Option<String>,
 }
 
 impl ReductionInput {
@@ -56,6 +65,11 @@ impl ReductionInput {
             production_context: None,
             runtime_events: Vec::new(),
             tool_output_projections: Vec::new(),
+            transcript_llm_projection_store: None,
+            transcript_llm_summarizer: None,
+            transcript_llm_breaker_policy: LlmCompactionBreakerPolicy::default(),
+            transcript_llm_provider_label: None,
+            transcript_llm_model_label: None,
         }
     }
 }

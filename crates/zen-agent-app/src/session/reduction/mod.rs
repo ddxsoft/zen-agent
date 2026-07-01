@@ -5,6 +5,7 @@ pub(crate) mod pipeline;
 pub(crate) mod stages;
 
 use anyhow::Result;
+use std::sync::Arc;
 use time::OffsetDateTime;
 use zen_agent_domain::{
     CompressionLayer, ContextBudgetPolicy, ContextGuardState, ContextPressureSource,
@@ -416,6 +417,11 @@ pub fn reduce_messages_with_production_context_for_test(
         }),
         runtime_events: Vec::new(),
         tool_output_projections: Vec::new(),
+        transcript_llm_projection_store: None,
+        transcript_llm_summarizer: None,
+        transcript_llm_breaker_policy: LlmCompactionBreakerPolicy::default(),
+        transcript_llm_provider_label: None,
+        transcript_llm_model_label: None,
     };
     let result = runtime.block_on(orchestrator.reduce_before_model_call(input))?;
 
@@ -470,6 +476,66 @@ pub fn reduce_messages_with_production_pressure_for_test(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub async fn reduce_messages_with_transcript_llm_pipeline_for_test<P, S>(
+    messages: Vec<ModelMessage>,
+    session_id: SessionId,
+    policy: ContextReductionPolicy,
+    invocation: ReductionInvocation,
+    used_units: u32,
+    max_units: u32,
+    events: Vec<(&str, String)>,
+    projection_store: &P,
+    summarizer: &S,
+    breaker_policy: LlmCompactionBreakerPolicy,
+    provider_label: Option<String>,
+    model_label: Option<String>,
+) -> Result<ProductionReductionTestOutcome>
+where
+    P: zen_agent_ports::ContextProjectionStorePort + Clone + 'static,
+    S: LlmCompactionSummarizer + Clone + 'static,
+{
+    let orchestrator = ProductionContextReductionOrchestrator;
+    let runtime_events = runtime_events_from_fixture_for_test(session_id.clone(), events)?;
+    let input = ReductionInput {
+        messages,
+        pressure: crate::session::workflow::context_pressure::ResolvedPressureCalibration {
+            pressure_source: ContextPressureSource::HeuristicEstimate,
+            pressure_source_legacy_alias: Some("heuristic".to_owned()),
+            calibration_source: "fixture".to_owned(),
+            calibration_note: None,
+            calibrated_used_units: Some(used_units),
+            calibrated_max_units: Some(max_units),
+        },
+        policy,
+        invocation,
+        production_context: Some(ProductionReductionContext {
+            session_id,
+            workspace_id: "default".to_owned(),
+            invocation,
+            projection_through_sequence_no: None,
+            replay_baseline_ranges: Vec::new(),
+            guard_state: None,
+        }),
+        runtime_events,
+        tool_output_projections: Vec::new(),
+        transcript_llm_projection_store: Some(Arc::new(projection_store.clone())),
+        transcript_llm_summarizer: Some(Arc::new(summarizer.clone())),
+        transcript_llm_breaker_policy: breaker_policy,
+        transcript_llm_provider_label: provider_label,
+        transcript_llm_model_label: model_label,
+    };
+    let result = orchestrator.reduce_before_model_call(input).await?;
+
+    Ok(ProductionReductionTestOutcome {
+        outcome: result.outcome,
+        messages: result.messages,
+        apply_metadata: result.apply_metadata,
+        stats: result.stats,
+        stage: result.stage,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn reduce_messages_with_production_pressure_context_and_events_for_test(
     messages: Vec<ModelMessage>,
     policy: ContextReductionPolicy,
@@ -520,6 +586,11 @@ fn reduce_messages_with_production_pressure_context_and_events_for_test(
         }),
         runtime_events,
         tool_output_projections: Vec::new(),
+        transcript_llm_projection_store: None,
+        transcript_llm_summarizer: None,
+        transcript_llm_breaker_policy: LlmCompactionBreakerPolicy::default(),
+        transcript_llm_provider_label: None,
+        transcript_llm_model_label: None,
     };
     let result = runtime.block_on(orchestrator.reduce_before_model_call(input))?;
 
@@ -709,6 +780,11 @@ pub(crate) async fn reduce_submit_prompt_messages(
     guard_state: Option<ContextGuardState>,
     replay_baseline_ranges: Vec<SourceSequenceRange>,
     runtime_events: Vec<RuntimeEventRecord>,
+    transcript_llm_projection_store: Option<Arc<dyn zen_agent_ports::ContextProjectionStorePort>>,
+    transcript_llm_summarizer: Option<Arc<dyn LlmCompactionSummarizer>>,
+    transcript_llm_breaker_policy: LlmCompactionBreakerPolicy,
+    transcript_llm_provider_label: Option<String>,
+    transcript_llm_model_label: Option<String>,
 ) -> Result<AppliedReduction> {
     reduce_messages_for_invocation(
         messages,
@@ -721,6 +797,11 @@ pub(crate) async fn reduce_submit_prompt_messages(
         runtime_events,
         ReductionInvocation::SubmitPrompt,
         Vec::new(),
+        transcript_llm_projection_store,
+        transcript_llm_summarizer,
+        transcript_llm_breaker_policy,
+        transcript_llm_provider_label,
+        transcript_llm_model_label,
     )
     .await
 }
@@ -735,6 +816,11 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
     replay_baseline_ranges: Vec<SourceSequenceRange>,
     runtime_events: Vec<RuntimeEventRecord>,
     tool_output_projections: Vec<zen_agent_domain::ToolOutputContextProjectionRecord>,
+    transcript_llm_projection_store: Option<Arc<dyn zen_agent_ports::ContextProjectionStorePort>>,
+    transcript_llm_summarizer: Option<Arc<dyn LlmCompactionSummarizer>>,
+    transcript_llm_breaker_policy: LlmCompactionBreakerPolicy,
+    transcript_llm_provider_label: Option<String>,
+    transcript_llm_model_label: Option<String>,
 ) -> Result<AppliedReduction> {
     reduce_messages_for_invocation(
         messages,
@@ -747,6 +833,11 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
         runtime_events,
         ReductionInvocation::ToolLoopRecheck,
         tool_output_projections,
+        transcript_llm_projection_store,
+        transcript_llm_summarizer,
+        transcript_llm_breaker_policy,
+        transcript_llm_provider_label,
+        transcript_llm_model_label,
     )
     .await
 }
@@ -1026,6 +1117,11 @@ async fn reduce_messages_for_invocation(
     runtime_events: Vec<RuntimeEventRecord>,
     invocation: ReductionInvocation,
     tool_output_projections: Vec<zen_agent_domain::ToolOutputContextProjectionRecord>,
+    transcript_llm_projection_store: Option<Arc<dyn zen_agent_ports::ContextProjectionStorePort>>,
+    transcript_llm_summarizer: Option<Arc<dyn LlmCompactionSummarizer>>,
+    transcript_llm_breaker_policy: LlmCompactionBreakerPolicy,
+    transcript_llm_provider_label: Option<String>,
+    transcript_llm_model_label: Option<String>,
 ) -> Result<AppliedReduction> {
     if !policy.orchestrator_enabled {
         apply_reduction_trace_shadow(trace, invocation);
@@ -1063,6 +1159,11 @@ async fn reduce_messages_for_invocation(
             production_context: Some(production_context),
             runtime_events,
             tool_output_projections,
+            transcript_llm_projection_store,
+            transcript_llm_summarizer,
+            transcript_llm_breaker_policy,
+            transcript_llm_provider_label,
+            transcript_llm_model_label,
         })
         .await?;
     apply_reduction_result_to_trace(trace, invocation, &result);

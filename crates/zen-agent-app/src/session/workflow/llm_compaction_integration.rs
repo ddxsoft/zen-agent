@@ -1,5 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use std::sync::Arc;
 use time::OffsetDateTime;
 use zen_agent_domain::{
     CompactionCheckpointId, CompressionLayer, LlmCompactionAttemptId, LlmCompactionAttemptRecord,
@@ -68,6 +69,29 @@ pub struct ChatModelLlmCompactionSummarizer<'a> {
 impl<'a> ChatModelLlmCompactionSummarizer<'a> {
     pub fn new(chat_model: &'a dyn ChatModelPort) -> Self {
         Self { chat_model }
+    }
+}
+
+#[derive(Clone)]
+pub struct OwnedChatModelLlmCompactionSummarizer {
+    chat_model: Arc<dyn ChatModelPort>,
+}
+
+impl OwnedChatModelLlmCompactionSummarizer {
+    pub fn new(chat_model: Arc<dyn ChatModelPort>) -> Self {
+        Self { chat_model }
+    }
+}
+
+#[async_trait]
+impl LlmCompactionSummarizer for OwnedChatModelLlmCompactionSummarizer {
+    async fn summarize(
+        &self,
+        request: CompactionSummarizerRequest,
+    ) -> Result<CompactionSummarizerResult> {
+        ChatModelLlmCompactionSummarizer::new(self.chat_model.as_ref())
+            .summarize(request)
+            .await
     }
 }
 

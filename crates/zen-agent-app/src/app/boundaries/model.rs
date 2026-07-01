@@ -1,5 +1,6 @@
 use anyhow::anyhow;
 use async_trait::async_trait;
+use std::sync::Arc;
 use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
@@ -8,7 +9,7 @@ use zen_agent_domain::{
     RuntimeEventRecord, SessionId, SessionLifecycleState, SessionRecord, TaskEventRecord, TaskId,
     TaskLifecycleState, TaskRecord,
 };
-use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream};
+use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream, ContextProjectionStorePort};
 
 use crate::{
     app::{
@@ -51,7 +52,8 @@ use crate::{
         workflow::{
             compression::PreparedReactiveRetryCompaction,
             llm_compaction_integration::{
-                apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
+                apply_llm_compaction_summary, ApplyLlmCompactionInput, LlmCompactionSummarizer,
+                OwnedChatModelLlmCompactionSummarizer, StubLlmCompactionSummarizer,
             },
             replay::load_or_rebuild_session_prompt_context,
             skill_attachment::SkillAttachmentResolution,
@@ -458,6 +460,31 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
             .context_projections
             .get_tool_output_projection(tool_call_id)
             .await
+    }
+
+    fn transcript_llm_projection_store(&self) -> Arc<dyn ContextProjectionStorePort> {
+        self.handles.context_projections.clone()
+    }
+
+    fn transcript_llm_summarizer(&self) -> Arc<dyn LlmCompactionSummarizer> {
+        Arc::new(OwnedChatModelLlmCompactionSummarizer::new(
+            self.handles.chat_model.clone(),
+        ))
+    }
+
+    fn transcript_llm_breaker_policy(&self) -> zen_agent_domain::LlmCompactionBreakerPolicy {
+        self.options.llm_compaction_breaker_policy.clone()
+    }
+
+    fn transcript_llm_provider_label(&self) -> Option<String> {
+        Some("chat_model".to_owned())
+    }
+
+    fn transcript_llm_model_label(
+        &self,
+        policy: &zen_agent_domain::ContextReductionPolicy,
+    ) -> Option<String> {
+        policy.transcript_summarizer_model.clone()
     }
 
     async fn upsert_context_guard_state(
