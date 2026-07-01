@@ -841,14 +841,12 @@ pub fn run_tool_projection_reload_stage_for_test(
         messages,
         stub_projections
             .into_iter()
-            .map(
-                |(tool_call_id, projected_content)| {
-                    stages::tool_projection_reload::ToolProjectionReloadProjection {
-                        tool_call_id,
-                        projected_content,
-                    }
-                },
-            )
+            .map(|(tool_call_id, projected_content)| {
+                stages::tool_projection_reload::ToolProjectionReloadProjection {
+                    tool_call_id,
+                    projected_content,
+                }
+            })
             .collect(),
     );
     let applied =
