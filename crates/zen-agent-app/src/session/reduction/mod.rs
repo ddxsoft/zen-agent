@@ -16,7 +16,8 @@ use zen_agent_domain::{
 use crate::session::workflow::{
     compression::{deterministic_compaction_summary, CompactionSummarizerRequest},
     llm_compaction_integration::{
-        apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
+        apply_llm_compaction_summary, ApplyLlmCompactionInput, LlmCompactionSummarizer,
+        StubLlmCompactionSummarizer,
     },
 };
 
@@ -869,6 +870,58 @@ pub fn run_tool_projection_reload_stage_for_test(
         },
         stage: Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD.to_owned()),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_transcript_llm_autocompact_stage_for_test<P, S>(
+    messages: Vec<zen_agent_domain::ModelMessage>,
+    session_id: SessionId,
+    runtime_events: Vec<RuntimeEventRecord>,
+    projection_store: &P,
+    summarizer: &S,
+    policy: ContextReductionPolicy,
+    breaker_policy: LlmCompactionBreakerPolicy,
+    provider_label: Option<String>,
+    model_label: Option<String>,
+) -> Result<ProductionReductionTestOutcome>
+where
+    P: zen_agent_ports::ContextProjectionStorePort + ?Sized,
+    S: LlmCompactionSummarizer + ?Sized,
+{
+    let result = stages::transcript_llm_autocompact::run_transcript_llm_autocompact_stage(
+        messages,
+        session_id,
+        &runtime_events,
+        &[],
+        projection_store,
+        summarizer,
+        &policy,
+        &breaker_policy,
+        provider_label,
+        model_label,
+        OffsetDateTime::from_unix_timestamp(1_700_000_000)?,
+    )
+    .await?;
+    let applied =
+        result.apply_metadata.apply_mode == zen_agent_domain::ReductionApplyMode::InPlaceMutate;
+    let bytes_freed = result
+        .apply_metadata
+        .effective_units_before
+        .saturating_sub(result.apply_metadata.effective_units_after) as u64;
+
+    Ok(ProductionReductionTestOutcome {
+        outcome: ReductionOutcome::NoOp,
+        messages: result.messages,
+        apply_metadata: result.apply_metadata,
+        stats: ContextReductionStats {
+            invocation_count: 1,
+            noop_count: u64::from(!applied),
+            bytes_freed,
+        },
+        stage: Some(
+            zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT.to_owned(),
+        ),
+    })
 }
 
 pub fn run_guard_linked_pipeline_fixture_for_test(

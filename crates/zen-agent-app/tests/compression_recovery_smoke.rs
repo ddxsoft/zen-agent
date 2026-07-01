@@ -2056,6 +2056,22 @@ fn llm_compaction_request() -> zen_agent_app::CompactionSummarizerRequest {
     summarizer_request_for_test()
 }
 
+fn transcript_event(
+    session_id: SessionId,
+    sequence_no: i64,
+    event_kind: RuntimeEventKind,
+    payload_json: String,
+) -> Result<RuntimeEventRecord> {
+    Ok(RuntimeEventRecord {
+        event_id: RuntimeEventId(Uuid::new_v4()),
+        session_id,
+        sequence_no,
+        event_kind,
+        payload_json,
+        recorded_at: OffsetDateTime::from_unix_timestamp(1_700_000_000)?,
+    })
+}
+
 async fn create_session_for_compaction_test(
     store: &SqliteRuntimeStateStore,
     session_id: SessionId,
@@ -2396,6 +2412,104 @@ fn tool_projection_reload_updates_messages_from_stub_projection() {
         .messages
         .iter()
         .any(|message| message.content.contains("current prompt must remain")));
+}
+
+#[tokio::test]
+async fn transcript_llm_autocompact_pipeline_stage_mutates_messages() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "m3-transcript-stage-mutates",
+    ))
+    .await?;
+    let session_id = SessionId(Uuid::new_v4());
+    create_session_for_compaction_test(&store, session_id.clone()).await?;
+    let summarizer = zen_agent_app::StubLlmCompactionSummarizer::new(
+        "LLM COMPACTION CHECKPOINT\n- bounded transcript summary",
+    );
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.transcript_llm_autocompact_enabled = true;
+    policy.transcript_summarizer_threshold_tokens = 1;
+    policy.transcript_summarizer_max_payload_tokens = 128;
+    policy.transcript_summarizer_model = Some("cheap-test-model".to_owned());
+    let breaker_policy = LlmCompactionBreakerPolicy::default();
+    let prior_context = "low value repeated transcript context ".repeat(160);
+    let current_prompt = "current prompt must remain";
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user(prior_context.clone()),
+        ModelMessage::assistant(format!("assistant prior answer {prior_context}")),
+        ModelMessage::user(current_prompt),
+    ];
+    let events = vec![
+        transcript_event(
+            session_id.clone(),
+            1,
+            RuntimeEventKind::UserPromptSubmitted,
+            serde_json::to_string(&UserPromptSubmittedPayload {
+                prompt_text: prior_context.clone(),
+            })?,
+        )?,
+        transcript_event(
+            session_id.clone(),
+            2,
+            RuntimeEventKind::AssistantTurnCompleted,
+            serde_json::to_string(&AssistantTurnCompletedPayload {
+                assistant_text: format!("assistant prior answer {prior_context}"),
+            })?,
+        )?,
+        transcript_event(
+            session_id.clone(),
+            3,
+            RuntimeEventKind::UserPromptSubmitted,
+            serde_json::to_string(&UserPromptSubmittedPayload {
+                prompt_text: current_prompt.to_owned(),
+            })?,
+        )?,
+    ];
+
+    let outcome = zen_agent_app::run_transcript_llm_autocompact_stage_for_test(
+        messages.clone(),
+        session_id.clone(),
+        events.clone(),
+        &store,
+        &summarizer,
+        policy,
+        breaker_policy,
+        Some("stub".to_owned()),
+        Some("cheap-test-model".to_owned()),
+    )
+    .await?;
+
+    assert_eq!(
+        outcome.stage.as_deref(),
+        Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT)
+    );
+    assert_eq!(
+        outcome.apply_metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::InPlaceMutate
+    );
+    assert!(
+        outcome.apply_metadata.effective_units_after
+            < outcome.apply_metadata.effective_units_before
+    );
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("LLM COMPACTION CHECKPOINT")));
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains(current_prompt)));
+    assert!(events
+        .iter()
+        .any(|event| event.payload_json.contains("low value repeated transcript context")));
+
+    let latest = store
+        .get_latest_llm_compaction_attempt(&session_id)
+        .await?
+        .expect("latest attempt");
+    assert_eq!(latest.layer, CompressionLayer::PromptReplay);
+    assert_eq!(latest.result_state, LlmCompactionAttemptState::Succeeded);
+    Ok(())
 }
 
 #[test]
