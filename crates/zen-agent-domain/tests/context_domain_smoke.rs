@@ -258,6 +258,33 @@ fn tool_projection_reload_degraded_reason_vocabulary_is_stable() {
 }
 
 #[test]
+fn transcript_llm_autocompact_stage_vocabulary_is_stable() {
+    assert_eq!(
+        zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+        "transcript_llm_autocompact"
+    );
+    assert_eq!(
+        zen_agent_domain::ReductionApplyMode::InPlaceMutate.canonical_name(),
+        "in_place_mutate"
+    );
+
+    let reused_degraded_reasons = [
+        zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_VALIDATION_FAILED,
+        zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_BREAKER_OPEN,
+        zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_PROVIDER_TIMEOUT,
+    ];
+
+    assert_eq!(
+        reused_degraded_reasons,
+        [
+            "llm_validation_failed",
+            "llm_breaker_open",
+            "llm_provider_timeout",
+        ]
+    );
+}
+
+#[test]
 fn m4_policy_defaults_keep_optional_llm_and_working_memory_off() {
     let budget = zen_agent_domain::ContextBudgetPolicy::default();
     let reduction = zen_agent_domain::ContextReductionPolicy::default();

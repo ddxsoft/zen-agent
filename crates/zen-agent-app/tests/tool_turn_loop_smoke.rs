@@ -851,7 +851,11 @@ async fn tool_loop_recheck_records_single_llm_attempt_per_tool_call_across_reche
 
 #[test]
 fn submit_prompt_and_tool_loop_share_reduction_stage_order() {
-    let policy = zen_agent_domain::ContextReductionPolicy::default();
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.deterministic_autocompact_enabled = true;
+    policy.transcript_llm_autocompact_enabled = true;
 
     let submit = zen_agent_app::production_reduction_stage_order_for_test(
         zen_agent_domain::ReductionInvocation::SubmitPrompt,
@@ -865,8 +869,17 @@ fn submit_prompt_and_tool_loop_share_reduction_stage_order() {
     assert_eq!(submit[1..], tool_loop[1..]);
     assert_eq!(submit[0], "submit_prompt");
     assert_eq!(tool_loop[0], "tool_loop_recheck");
-    assert_eq!(submit[1], "production");
-    assert_eq!(submit[2], "legacy_deterministic_preserved");
+    assert_eq!(
+        &submit[1..],
+        [
+            "guard",
+            "replay_sequence_guard",
+            "tool_projection_reload",
+            "microcompact",
+            "deterministic_autocompact",
+            "transcript_llm_autocompact",
+        ]
+    );
 }
 
 #[tokio::test]

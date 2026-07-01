@@ -507,6 +507,7 @@ fn production_reduction_stage_order_expands_when_new_stages_enabled() {
     policy.new_reduction_stages_enabled = true;
     policy.microcompact_enabled = true;
     policy.deterministic_autocompact_enabled = true;
+    policy.transcript_llm_autocompact_enabled = true;
 
     let order = zen_agent_app::production_reduction_stage_order_for_test(
         zen_agent_domain::ReductionInvocation::SubmitPrompt,
@@ -514,10 +515,18 @@ fn production_reduction_stage_order_expands_when_new_stages_enabled() {
     );
 
     assert_eq!(order[0], "submit_prompt");
-    assert_eq!(order[1], "guard");
-    assert_eq!(order[2], "replay_sequence_guard");
-    assert_eq!(order[3], "microcompact");
-    assert_eq!(order[4], "deterministic_autocompact");
+    assert_eq!(
+        order,
+        vec![
+            "submit_prompt",
+            "guard",
+            "replay_sequence_guard",
+            "tool_projection_reload",
+            "microcompact",
+            "deterministic_autocompact",
+            "transcript_llm_autocompact",
+        ]
+    );
 }
 
 #[tokio::test]

@@ -777,6 +777,7 @@ pub fn production_reduction_stage_order_for_test(
         zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD.to_owned(),
         "microcompact".to_owned(),
         "deterministic_autocompact".to_owned(),
+        zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT.to_owned(),
     ]
 }
 
