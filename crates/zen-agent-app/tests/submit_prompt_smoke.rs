@@ -756,6 +756,82 @@ async fn submit_prompt_final_recheck_uses_applied_messages() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn submit_prompt_transcript_llm_same_turn_utilization_drops_via_pipeline() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.transcript_llm_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 1;
+    reduction.hard_limit_percent = 100;
+    reduction.transcript_summarizer_threshold_tokens = 1;
+    reduction.transcript_summarizer_max_payload_tokens = 128;
+    reduction.transcript_summarizer_model = Some("cheap-test-model".to_owned());
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .session()
+            .submit_prompt(
+                started.session_id.clone(),
+                format!(
+                    "submit transcript pressure turn {turn}: {}",
+                    "low value repeated transcript context ".repeat(90)
+                ),
+            )
+            .await?;
+    }
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(
+            started.session_id.clone(),
+            "current submit prompt must remain",
+        )
+        .await?;
+
+    assert_eq!(snapshot.prompt_trace.reduction_invocation, "submit_prompt");
+    assert_eq!(
+        snapshot.prompt_trace.reduction_stage,
+        zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT
+    );
+    assert_eq!(
+        snapshot.prompt_trace.reduction_apply_mode,
+        zen_agent_domain::ReductionApplyMode::InPlaceMutate.canonical_name()
+    );
+    let before = snapshot
+        .prompt_trace
+        .effective_units_before
+        .expect("effective units before");
+    let after = snapshot
+        .prompt_trace
+        .effective_units_after
+        .expect("effective units after");
+    assert!(after < before, "after={after} before={before}");
+    assert!(snapshot
+        .messages
+        .iter()
+        .any(|message| message.content.contains("current submit prompt must remain")));
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 32)
+        .await?;
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_layer.as_deref(),
+        Some("prompt_replay")
+    );
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_state.as_deref(),
+        Some("succeeded")
+    );
+    Ok(())
+}
+
 #[test]
 fn submit_prompt_same_turn_utilization_drops_after_stage() -> Result<()> {
     let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
