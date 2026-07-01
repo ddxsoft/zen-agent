@@ -327,6 +327,85 @@ async fn workspace_reduction_metrics_marks_insufficient_data_below_sample_size()
 }
 
 #[tokio::test]
+async fn workspace_llm_canary_metrics_are_service_owned_and_sanitized() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    assert!(service
+        .get_workspace_reduction_policy_override_for_test(&started.workspace_id)
+        .await?
+        .is_none());
+
+    let key = zen_agent_domain::ReductionMetricsComparabilityKey {
+        workspace_id: started.workspace_id.clone(),
+        policy_digest: "sha256:llm-canary".to_owned(),
+        policy_source: zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+        provider: "test".to_owned(),
+        model: "model".to_owned(),
+        effective_max_context_units: 8_000,
+        invocation_kind: zen_agent_domain::ReductionInvocationKind::SubmitPrompt,
+        sample_schema_revision: 1,
+    };
+    for index in 0..50 {
+        let (stage, degraded_reason) = match index {
+            0..=1 => (
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                Some(zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_BREAKER_OPEN),
+            ),
+            2..=4 => (
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                Some(zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_VALIDATION_FAILED),
+            ),
+            5 => (
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                Some(zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_PROVIDER_TIMEOUT),
+            ),
+            6..=24 => (
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                None,
+            ),
+            _ => ("tool_llm_summarizer", None),
+        };
+        service
+            .append_reduction_metric_sample_for_test(llm_metric_for_app(
+                &key,
+                index,
+                stage,
+                degraded_reason,
+            ))
+            .await?;
+    }
+
+    let rollups = service
+        .diagnostics()
+        .inspect_workspace_reduction_metrics_for_test(started.workspace_id.clone(), 0, 60)
+        .await?;
+    let rollup = rollups
+        .iter()
+        .find(|item| item.comparability_key == key)
+        .expect("seeded llm rollup");
+    assert_eq!(rollup.llm_attempt_count, 50);
+    assert_eq!(rollup.llm_breaker_open_count, 2);
+    assert_eq!(rollup.llm_validation_failure_count, 3);
+    assert_eq!(rollup.llm_provider_timeout_count, 1);
+    assert!(!rollup.insufficient_data);
+
+    let raw_sentinel = "raw transcript summarizer prompt provider payload sk-test";
+    let debug = format!("{rollups:?}");
+    assert!(!debug.contains(raw_sentinel));
+    assert!(!debug.contains("raw transcript"));
+    assert!(!debug.contains("summarizer prompt"));
+    assert!(!debug.contains("provider payload"));
+    assert!(!debug.contains("sk-"));
+    assert!(service
+        .get_workspace_reduction_policy_override_for_test(&started.workspace_id)
+        .await?
+        .is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn canary_promotion_assessment_records_pass_from_workspace_rollups() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
@@ -7460,6 +7539,18 @@ fn sample_metric_for_app(
         degraded_reason: None,
         recorded_at_unix_secs: index,
     }
+}
+
+fn llm_metric_for_app(
+    key: &zen_agent_domain::ReductionMetricsComparabilityKey,
+    index: i64,
+    stage: &str,
+    degraded_reason: Option<&str>,
+) -> zen_agent_domain::ReductionInvocationMetricSample {
+    let mut sample = sample_metric_for_app(key, index);
+    sample.reduction_stage = stage.to_owned();
+    sample.degraded_reason = degraded_reason.map(str::to_owned);
+    sample
 }
 
 fn canary_assessment_key(
