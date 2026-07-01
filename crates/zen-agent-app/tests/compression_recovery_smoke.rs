@@ -2134,6 +2134,58 @@ impl ChatModelPort for PromptTooLongThenSuccessChatModel {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+struct CountingTranscriptSummarizerChatModel {
+    summarizer_requests: Arc<AtomicUsize>,
+}
+
+impl CountingTranscriptSummarizerChatModel {
+    fn reset_summarizer_requests(&self) {
+        self.summarizer_requests.store(0, Ordering::SeqCst);
+    }
+
+    fn summarizer_request_count(&self) -> usize {
+        self.summarizer_requests.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for CountingTranscriptSummarizerChatModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let is_summarizer_request = request.tools.is_empty()
+            && request
+                .messages
+                .iter()
+                .any(|message| message.content.contains("COMPACTION SUMMARIZER REQUEST"));
+        if is_summarizer_request {
+            self.summarizer_requests.fetch_add(1, Ordering::SeqCst);
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant(
+                        "LLM COMPACTION CHECKPOINT\n- counted transcript summary",
+                    ),
+                },
+            });
+        }
+
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant(
+                    "completed_steps: counted transcript pressure response",
+                ),
+            },
+        })
+    }
+
+    fn provider_label(&self) -> String {
+        "stub".to_owned()
+    }
+
+    fn model_label(&self) -> String {
+        "counting-transcript-model".to_owned()
+    }
+}
+
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
@@ -2604,6 +2656,66 @@ async fn transcript_llm_autocompact_pipeline_runs_after_deterministic_when_still
         .expect("latest prompt replay attempt");
     assert_eq!(latest.layer, CompressionLayer::PromptReplay);
     assert_eq!(latest.result_state, LlmCompactionAttemptState::Succeeded);
+    Ok(())
+}
+
+#[tokio::test]
+async fn transcript_llm_autocompact_does_not_execute_composition_hot_path_when_pipeline_enabled(
+) -> Result<()> {
+    let model = CountingTranscriptSummarizerChatModel::default();
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.transcript_llm_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 1;
+    reduction.hard_limit_percent = 100;
+    reduction.transcript_summarizer_threshold_tokens = 1;
+    reduction.transcript_summarizer_max_payload_tokens = 128;
+    reduction.transcript_summarizer_model = Some("cheap-test-model".to_owned());
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .session()
+            .submit_prompt(
+                started.session_id.clone(),
+                format!(
+                    "transcript pressure turn {turn} {}",
+                    "low value transcript payload ".repeat(80)
+                ),
+            )
+            .await?;
+    }
+    model.reset_summarizer_requests();
+
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "follow-up".to_owned())
+        .await?;
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 50)
+        .await?;
+    let context_stats = diagnostics.context_stats.expect("context stats");
+
+    assert_eq!(
+        model.summarizer_request_count(),
+        1,
+        "new-stage invocation must not execute both composition and pipeline transcript LLM"
+    );
+    assert_eq!(
+        context_stats.last_reduction_stage,
+        zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT
+    );
+    assert_eq!(
+        context_stats.reduction_apply_mode,
+        zen_agent_domain::ReductionApplyMode::InPlaceMutate.canonical_name()
+    );
     Ok(())
 }
 

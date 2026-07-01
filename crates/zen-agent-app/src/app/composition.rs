@@ -3867,13 +3867,16 @@ impl RuntimeArchitecture {
         prompt_context: &mut SessionPromptContext,
     ) -> anyhow::Result<()> {
         let reduction_policy = &self.options.context_reduction_policy;
-        let m4_transcript_enabled = reduction_policy.new_reduction_stages_enabled
+        let pipeline_transcript_enabled = reduction_policy.new_reduction_stages_enabled
             && reduction_policy.transcript_llm_autocompact_enabled
             && reduction_policy.transcript_summarizer_threshold_tokens > 0
             && reduction_policy.transcript_summarizer_max_payload_tokens > 1;
+        if pipeline_transcript_enabled {
+            return Ok(());
+        }
         let legacy_enabled = self.options.llm_compaction_policy.enabled
             && self.options.llm_compaction_policy.mode == LlmCompactionMode::LlmAssisted;
-        if !legacy_enabled && !m4_transcript_enabled {
+        if !legacy_enabled {
             return Ok(());
         }
         if let Some(guard) = self
@@ -3886,20 +3889,8 @@ impl RuntimeArchitecture {
                 return Ok(());
             }
         }
-        let mut effective_policy = self.options.llm_compaction_policy.clone();
-        let mut effective_model_label = Some(self.handles.chat_model.model_label());
-        if !legacy_enabled && m4_transcript_enabled {
-            effective_policy.enabled = true;
-            effective_policy.mode = LlmCompactionMode::LlmAssisted;
-            effective_policy.max_input_units =
-                reduction_policy.transcript_summarizer_max_payload_tokens as u32;
-            effective_policy.max_output_units = (effective_policy.max_input_units / 2).max(1);
-            effective_policy.min_pressure_state = "OK".to_owned();
-            effective_model_label = reduction_policy
-                .transcript_summarizer_model
-                .clone()
-                .or(effective_model_label);
-        }
+        let effective_policy = self.options.llm_compaction_policy.clone();
+        let effective_model_label = Some(self.handles.chat_model.model_label());
         if effective_policy.mode != LlmCompactionMode::LlmAssisted {
             return Ok(());
         }
@@ -3927,15 +3918,11 @@ impl RuntimeArchitecture {
         else {
             return Ok(());
         };
-        let layer = if m4_transcript_enabled {
-            CompressionLayer::PromptReplay
-        } else {
-            prompt_context
-                .checkpoint_layer
-                .as_deref()
-                .and_then(compression_layer_from_str)
-                .unwrap_or(CompressionLayer::SessionMemoryCheckpoint)
-        };
+        let layer = prompt_context
+            .checkpoint_layer
+            .as_deref()
+            .and_then(compression_layer_from_str)
+            .unwrap_or(CompressionLayer::SessionMemoryCheckpoint);
         let latest_checkpoint = self
             .handles
             .context_projections
