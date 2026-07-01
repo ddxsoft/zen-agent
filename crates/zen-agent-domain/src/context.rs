@@ -348,6 +348,10 @@ pub struct ReductionMetricsRollup {
     pub compaction_disabled_count: u64,
     pub replay_baseline_skip_count: u64,
     pub degraded_reason_nonzero_count: u64,
+    pub llm_attempt_count: u64,
+    pub llm_breaker_open_count: u64,
+    pub llm_validation_failure_count: u64,
+    pub llm_provider_timeout_count: u64,
     pub effective_units_ratio_p95_x100: Option<u32>,
     pub insufficient_data: bool,
     pub insufficient_data_reason: Option<String>,
@@ -413,12 +417,44 @@ impl ReductionMetricsRollup {
                 .iter()
                 .filter(|sample| sample.degraded_reason.is_some())
                 .count() as u64,
+            llm_attempt_count: matching
+                .iter()
+                .filter(|sample| is_llm_reduction_stage(&sample.reduction_stage))
+                .count() as u64,
+            llm_breaker_open_count: matching
+                .iter()
+                .filter(|sample| {
+                    sample.degraded_reason.as_deref()
+                        == Some(CONTEXT_REDUCTION_DEGRADED_LLM_BREAKER_OPEN)
+                })
+                .count() as u64,
+            llm_validation_failure_count: matching
+                .iter()
+                .filter(|sample| {
+                    sample.degraded_reason.as_deref()
+                        == Some(CONTEXT_REDUCTION_DEGRADED_LLM_VALIDATION_FAILED)
+                })
+                .count() as u64,
+            llm_provider_timeout_count: matching
+                .iter()
+                .filter(|sample| {
+                    sample.degraded_reason.as_deref()
+                        == Some(CONTEXT_REDUCTION_DEGRADED_LLM_PROVIDER_TIMEOUT)
+                })
+                .count() as u64,
             effective_units_ratio_p95_x100,
             insufficient_data,
             insufficient_data_reason: insufficient_data
                 .then(|| "eligible_count_below_50".to_owned()),
         }
     }
+}
+
+fn is_llm_reduction_stage(stage: &str) -> bool {
+    matches!(
+        stage,
+        CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT | "tool_llm_summarizer"
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -74,6 +74,67 @@ async fn reduction_metrics_rollup_marks_incomparable_windows_insufficient_data()
     Ok(())
 }
 
+#[tokio::test]
+async fn reduction_metrics_include_llm_breaker_and_validation_buckets() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("reduction-metrics-llm"))
+            .await?;
+    let key = sample_key(
+        "workspace-llm",
+        zen_agent_domain::ReductionInvocationKind::SubmitPrompt,
+    );
+
+    for index in 0..50 {
+        let (stage, degraded_reason) = match index {
+            0..=1 => (
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                Some(zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_BREAKER_OPEN),
+            ),
+            2..=4 => (
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                Some(zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_VALIDATION_FAILED),
+            ),
+            5 => (
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                Some(zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_PROVIDER_TIMEOUT),
+            ),
+            6..=24 => (
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                None,
+            ),
+            _ => ("tool_llm_summarizer", None),
+        };
+        store
+            .append_reduction_invocation_metric_sample(llm_sample_metric(
+                &key,
+                index,
+                stage,
+                degraded_reason,
+            ))
+            .await?;
+    }
+
+    let rollup = store
+        .get_reduction_metrics_rollup(
+            key,
+            zen_agent_domain::ReductionMetricsWindow {
+                start_unix_secs: 0,
+                end_unix_secs: 100,
+            },
+        )
+        .await?;
+
+    assert_eq!(rollup.llm_attempt_count, 50);
+    assert_eq!(rollup.llm_breaker_open_count, 2);
+    assert_eq!(rollup.llm_validation_failure_count, 3);
+    assert_eq!(rollup.llm_provider_timeout_count, 1);
+    assert_eq!(rollup.degraded_reason_nonzero_count, 6);
+    assert!(!rollup.insufficient_data);
+    assert!(!format!("{rollup:?}").contains("raw summarizer"));
+    assert!(!format!("{rollup:?}").contains("sk-test"));
+    Ok(())
+}
+
 fn sample_key(
     workspace_id: &str,
     invocation_kind: zen_agent_domain::ReductionInvocationKind,
@@ -110,6 +171,18 @@ fn sample_metric(
         degraded_reason: None,
         recorded_at_unix_secs: index,
     }
+}
+
+fn llm_sample_metric(
+    key: &zen_agent_domain::ReductionMetricsComparabilityKey,
+    index: i64,
+    stage: &str,
+    degraded_reason: Option<&str>,
+) -> zen_agent_domain::ReductionInvocationMetricSample {
+    let mut sample = sample_metric(key, index);
+    sample.reduction_stage = stage.to_owned();
+    sample.degraded_reason = degraded_reason.map(str::to_owned);
+    sample
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {
