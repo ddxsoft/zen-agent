@@ -620,7 +620,7 @@ fn normalize_noise_text(value: &str) -> String {
 fn sanitize_bounded_line(value: &str) -> String {
     value
         .chars()
-        .filter(|ch| !ch.is_control() || *ch == ' ')
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
         .take(256)
         .collect::<String>()
 }

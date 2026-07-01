@@ -155,7 +155,7 @@ where
                 start: apply_start,
                 end: apply_end,
             }),
-            degraded_reason: None,
+            degraded_reason: output.fallback_reason.clone(),
         },
         checkpoint_update: source.checkpoint,
         output,

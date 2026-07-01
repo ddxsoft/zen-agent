@@ -69,6 +69,7 @@ pub struct ProductionReductionTestOutcome {
     pub apply_metadata: zen_agent_domain::ReductionApplyMetadata,
     pub stats: ContextReductionStats,
     pub stage: Option<String>,
+    pub guard_state_update: Option<ContextGuardState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,6 +368,7 @@ pub fn reduce_messages_with_production_orchestrator_for_test(
         apply_metadata: result.apply_metadata,
         stats: result.stats,
         stage: result.stage,
+        guard_state_update: result.guard_state_update,
     })
 }
 
@@ -431,6 +433,7 @@ pub fn reduce_messages_with_production_context_for_test(
         apply_metadata: result.apply_metadata,
         stats: result.stats,
         stage: result.stage,
+        guard_state_update: result.guard_state_update,
     })
 }
 
@@ -532,6 +535,7 @@ where
         apply_metadata: result.apply_metadata,
         stats: result.stats,
         stage: result.stage,
+        guard_state_update: result.guard_state_update,
     })
 }
 
@@ -600,6 +604,7 @@ fn reduce_messages_with_production_pressure_context_and_events_for_test(
         apply_metadata: result.apply_metadata,
         stats: result.stats,
         stage: result.stage,
+        guard_state_update: result.guard_state_update,
     })
 }
 
@@ -960,6 +965,7 @@ pub fn run_tool_projection_reload_stage_for_test(
             bytes_freed: 0,
         },
         stage: Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD.to_owned()),
+        guard_state_update: None,
     }
 }
 
@@ -1012,6 +1018,7 @@ where
         stage: Some(
             zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT.to_owned(),
         ),
+        guard_state_update: None,
     })
 }
 

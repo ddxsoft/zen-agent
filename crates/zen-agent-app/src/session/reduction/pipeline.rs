@@ -389,6 +389,14 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                         OffsetDateTime::now_utc(),
                     )
                     .await?;
+                let transcript_guard_state_update = transcript_guard_state_update(
+                    context,
+                    guard_state_update.clone(),
+                    &input.policy,
+                    guard_decision.utilization_pct,
+                    &stage_result.apply_metadata,
+                    OffsetDateTime::now_utc(),
+                );
                 if stage_result.apply_metadata.apply_mode
                     == zen_agent_domain::ReductionApplyMode::InPlaceMutate
                 {
@@ -403,7 +411,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                         },
                         apply_metadata: stage_result.apply_metadata,
                         messages: stage_result.messages,
-                        guard_state_update,
+                        guard_state_update: transcript_guard_state_update,
                         checkpoint_update: stage_result.checkpoint_update,
                         stage: Some(
                             zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT
@@ -423,7 +431,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                     },
                     apply_metadata: stage_result.apply_metadata,
                     messages: stage_result.messages,
-                    guard_state_update,
+                    guard_state_update: transcript_guard_state_update,
                     checkpoint_update: stage_result.checkpoint_update,
                     stage: Some(
                         zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT
@@ -580,6 +588,26 @@ fn message_content_bytes(messages: &[ModelMessage]) -> usize {
         .iter()
         .map(|message| message.content.len())
         .sum::<usize>()
+}
+
+fn transcript_guard_state_update(
+    context: &super::orchestrator::ProductionReductionContext,
+    observed: Option<ContextGuardState>,
+    policy: &ContextReductionPolicy,
+    utilization_pct: u8,
+    apply_metadata: &ReductionApplyMetadata,
+    now: OffsetDateTime,
+) -> Option<ContextGuardState> {
+    let state = observed
+        .or_else(|| context.guard_state.clone())
+        .unwrap_or_else(|| ContextGuardState::new(context.session_id.clone(), now));
+    if let Some(reason) = apply_metadata.degraded_reason.as_deref() {
+        return Some(state.record_compaction_failure(policy, utilization_pct, reason, now));
+    }
+    if apply_metadata.apply_mode == zen_agent_domain::ReductionApplyMode::InPlaceMutate {
+        return Some(state.record_compaction_success(utilization_pct, now));
+    }
+    Some(state)
 }
 
 fn event_sequence_range(events: &[RuntimeEventRecord]) -> Option<(i64, i64)> {

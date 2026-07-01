@@ -383,47 +383,88 @@ async fn optional_llm_tool_summarizer_is_guarded_redacted_and_falls_back() -> Re
 
 #[tokio::test]
 async fn optional_llm_transcript_autocompact_uses_guarded_attempt_records() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "m3-transcript-guarded-attempt",
+    ))
+    .await?;
+    let session_id = SessionId(Uuid::new_v4());
+    create_session_for_compaction_test(&store, session_id.clone()).await?;
+    let summarizer = zen_agent_app::StubLlmCompactionSummarizer::new(
+        "LLM COMPACTION CHECKPOINT\n- guarded bounded summary",
+    );
     let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
     reduction.new_reduction_stages_enabled = true;
+    reduction.deterministic_autocompact_enabled = false;
     reduction.transcript_llm_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 1;
     reduction.transcript_summarizer_threshold_tokens = 1;
     reduction.transcript_summarizer_max_payload_tokens = 128;
     reduction.transcript_summarizer_model = Some("cheap-test-model".to_owned());
+    let raw_payload = "guarded raw transcript payload ".repeat(180);
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user(raw_payload.clone()),
+        ModelMessage::assistant(format!("assistant prior answer {raw_payload}")),
+        ModelMessage::user("current prompt must remain"),
+    ];
+    let events = vec![
+        (
+            "UserPromptSubmitted",
+            serde_json::to_string(&UserPromptSubmittedPayload {
+                prompt_text: raw_payload.clone(),
+            })?,
+        ),
+        (
+            "AssistantTurnCompleted",
+            serde_json::to_string(&AssistantTurnCompletedPayload {
+                assistant_text: format!("assistant prior answer {raw_payload}"),
+            })?,
+        ),
+    ];
 
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .with_context_reduction_policy(reduction)
-        .build_memory_aware()
-        .await?;
-    let started = service.session().start_session().await?;
+    let outcome = zen_agent_app::reduce_messages_with_transcript_llm_pipeline_for_test(
+        messages,
+        session_id.clone(),
+        reduction,
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        95,
+        100,
+        events,
+        &store,
+        &summarizer,
+        LlmCompactionBreakerPolicy::default(),
+        Some("stub".to_owned()),
+        Some("cheap-test-model".to_owned()),
+    )
+    .await?;
 
-    for turn in 0..6 {
-        service
-            .session()
-            .submit_prompt(
-                started.session_id.clone(),
-                format!("autocompact turn {turn}"),
-            )
-            .await?;
-    }
-
-    let captured = service
-        .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
-        .await?;
-    let system = captured.first().expect("system").content.as_str();
-    assert!(system.contains("LLM COMPACTION CHECKPOINT"));
-
-    let diagnostics = service
-        .session()
-        .inspect_session(started.session_id.clone(), 0, 20)
-        .await?;
     assert_eq!(
-        diagnostics.latest_llm_compaction_attempt_state.as_deref(),
-        Some("succeeded")
+        outcome.stage.as_deref(),
+        Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT)
     );
     assert_eq!(
-        diagnostics.latest_llm_compaction_attempt_layer.as_deref(),
-        Some("prompt_replay")
+        outcome.apply_metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::InPlaceMutate
     );
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("LLM COMPACTION CHECKPOINT")));
+    assert!(outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("current prompt must remain")));
+    assert!(!outcome.messages.iter().any(|message| {
+        message.content.contains("COMPACTION SUMMARIZER REQUEST")
+            || message.content.contains("guarded raw transcript payload")
+    }));
+
+    let latest = store
+        .get_latest_llm_compaction_attempt(&session_id)
+        .await?
+        .expect("latest attempt");
+    assert_eq!(latest.result_state, LlmCompactionAttemptState::Succeeded);
+    assert_eq!(latest.layer, CompressionLayer::PromptReplay);
     Ok(())
 }
 
@@ -468,43 +509,200 @@ async fn optional_llm_transcript_autocompact_respects_threshold_tokens() -> Resu
 
 #[tokio::test]
 async fn optional_llm_transcript_failure_updates_context_guard_state() -> Result<()> {
+    #[derive(Debug, Clone)]
+    struct ToolRequestingSummarizer;
+
+    #[async_trait]
+    impl zen_agent_app::LlmCompactionSummarizer for ToolRequestingSummarizer {
+        async fn summarize(
+            &self,
+            request: zen_agent_app::CompactionSummarizerRequest,
+        ) -> Result<zen_agent_app::CompactionSummarizerResult> {
+            Ok(zen_agent_app::CompactionSummarizerResult {
+                mode: LlmCompactionMode::LlmAssisted,
+                attempt_state: LlmCompactionAttemptState::Succeeded,
+                summary_text: "LLM COMPACTION CHECKPOINT\n- invalid tool request".to_owned(),
+                retained_fact_count: 1,
+                dropped_noise_count: 1,
+                input_units: request.max_input_units,
+                output_units: 1,
+                provider_label: request.provider_label.clone(),
+                model_label: request.model_label.clone(),
+                fallback_reason: None,
+                validation_failure: None,
+                requested_tool_call: true,
+            })
+        }
+    }
+
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("m3-transcript-guard-failure"))
+            .await?;
+    let session_id = SessionId(Uuid::new_v4());
+    create_session_for_compaction_test(&store, session_id.clone()).await?;
     let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
     reduction.new_reduction_stages_enabled = true;
+    reduction.deterministic_autocompact_enabled = false;
     reduction.transcript_llm_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 1;
+    reduction.max_consecutive_compaction_failures = 1;
     reduction.transcript_summarizer_threshold_tokens = 1;
     reduction.transcript_summarizer_max_payload_tokens = 128;
-    reduction.transcript_summarizer_model = Some("bad-tool-model".to_owned());
+    reduction.transcript_summarizer_model = Some("invalid-model".to_owned());
+    let raw_payload = "blocked transcript context ".repeat(180);
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user(raw_payload.clone()),
+        ModelMessage::assistant(format!("assistant prior answer {raw_payload}")),
+        ModelMessage::user("current prompt must remain"),
+    ];
+    let events = vec![
+        (
+            "UserPromptSubmitted",
+            serde_json::to_string(&UserPromptSubmittedPayload {
+                prompt_text: raw_payload.clone(),
+            })?,
+        ),
+        (
+            "AssistantTurnCompleted",
+            serde_json::to_string(&AssistantTurnCompletedPayload {
+                assistant_text: format!("assistant prior answer {raw_payload}"),
+            })?,
+        ),
+    ];
 
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .with_context_reduction_policy(reduction)
-        .build_app()
-        .await?;
-    let started = service.session().start_session().await?;
+    let outcome = zen_agent_app::reduce_messages_with_transcript_llm_pipeline_for_test(
+        messages,
+        session_id,
+        reduction,
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        95,
+        100,
+        events,
+        &store,
+        &ToolRequestingSummarizer,
+        LlmCompactionBreakerPolicy::default(),
+        Some("stub".to_owned()),
+        Some("invalid-model".to_owned()),
+    )
+    .await?;
 
-    for turn in 0..6 {
-        service
-            .session()
-            .submit_prompt(
-                started.session_id.clone(),
-                format!("blocked transcript turn {turn}"),
-            )
-            .await?;
-    }
-    service
-        .session()
-        .submit_prompt(started.session_id.clone(), "follow-up".to_owned())
-        .await?;
-
-    let guard = service
-        .get_context_guard_state_for_test(SessionId(Uuid::parse_str(&started.session_id)?))
-        .await?
-        .expect("guard state updated");
+    assert_eq!(
+        outcome.stage.as_deref(),
+        Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT)
+    );
+    assert_eq!(
+        outcome.apply_metadata.degraded_reason.as_deref(),
+        Some("tool_call_requested")
+    );
+    let guard = outcome
+        .guard_state_update
+        .expect("guard state updated by transcript fallback");
     assert!(guard.consecutive_compaction_failures >= 1);
     assert!(guard.compaction_disabled);
     assert!(matches!(
         guard.last_failure_reason.as_deref(),
-        Some("tool_call_requested" | "breaker_open" | "compaction_disabled_hard_limit")
+        Some("tool_call_requested")
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn transcript_llm_autocompact_breaker_open_degrades_without_provider_call() -> Result<()> {
+    #[derive(Debug)]
+    struct CountingSummarizer<'a>(&'a AtomicUsize);
+
+    #[async_trait]
+    impl zen_agent_app::LlmCompactionSummarizer for CountingSummarizer<'_> {
+        async fn summarize(
+            &self,
+            request: zen_agent_app::CompactionSummarizerRequest,
+        ) -> Result<zen_agent_app::CompactionSummarizerResult> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            zen_agent_app::stub_llm_compaction_summary_for_test(
+                &request,
+                "LLM COMPACTION CHECKPOINT\n- should not be called",
+            )
+        }
+    }
+
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("m3-transcript-breaker-open"))
+            .await?;
+    let session_id = SessionId(Uuid::new_v4());
+    create_session_for_compaction_test(&store, session_id.clone()).await?;
+    let now = OffsetDateTime::now_utc();
+    store
+        .upsert_llm_compaction_breaker(LlmCompactionBreakerRecord {
+            session_id: session_id.clone(),
+            state: LlmCompactionBreakerState::Open,
+            reason: Some(LlmCompactionBreakerReason::ProviderUnavailable),
+            consecutive_failures: 3,
+            opened_at: Some(now),
+            half_open_probe_started_at: None,
+            latest_attempt_id: None,
+            updated_at: now,
+        })
+        .await?;
+
+    let repeated_context = "breaker open transcript payload ".repeat(180);
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user(repeated_context.clone()),
+        ModelMessage::assistant(format!("assistant prior answer {repeated_context}")),
+        ModelMessage::user("current prompt must remain"),
+    ];
+    let events = vec![
+        transcript_event(
+            session_id.clone(),
+            1,
+            RuntimeEventKind::UserPromptSubmitted,
+            serde_json::to_string(&UserPromptSubmittedPayload {
+                prompt_text: repeated_context.clone(),
+            })?,
+        )?,
+        transcript_event(
+            session_id.clone(),
+            2,
+            RuntimeEventKind::AssistantTurnCompleted,
+            serde_json::to_string(&AssistantTurnCompletedPayload {
+                assistant_text: format!("assistant prior answer {repeated_context}"),
+            })?,
+        )?,
+    ];
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.transcript_llm_autocompact_enabled = true;
+    policy.transcript_summarizer_threshold_tokens = 1;
+    policy.transcript_summarizer_max_payload_tokens = 128;
+    policy.transcript_summarizer_model = Some("cheap-test-model".to_owned());
+    let calls = AtomicUsize::new(0);
+
+    let outcome = zen_agent_app::run_transcript_llm_autocompact_stage_for_test(
+        messages,
+        session_id.clone(),
+        events,
+        &store,
+        &CountingSummarizer(&calls),
+        policy,
+        LlmCompactionBreakerPolicy::default(),
+        Some("stub".to_owned()),
+        Some("cheap-test-model".to_owned()),
+    )
+    .await?;
+
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        outcome.stage.as_deref(),
+        Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT)
+    );
+    assert_eq!(
+        outcome.apply_metadata.degraded_reason.as_deref(),
+        Some("breaker_open")
+    );
+    assert!(store
+        .get_latest_llm_compaction_attempt(&session_id)
+        .await?
+        .is_none());
     Ok(())
 }
 
