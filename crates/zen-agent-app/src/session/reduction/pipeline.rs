@@ -182,10 +182,12 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                 input
                     .tool_output_projections
                     .iter()
-                    .map(|projection| tool_projection_reload::ToolProjectionReloadProjection {
-                        tool_call_id: projection.tool_call_id.clone(),
-                        projected_content: projection.compacted_output_json.clone(),
-                    })
+                    .map(
+                        |projection| tool_projection_reload::ToolProjectionReloadProjection {
+                            tool_call_id: projection.tool_call_id.clone(),
+                            projected_content: projection.compacted_output_json.clone(),
+                        },
+                    )
                     .collect(),
             );
             if stage_result.apply_metadata.apply_mode
@@ -205,8 +207,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                     guard_state_update,
                     checkpoint_update: None,
                     stage: Some(
-                        zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD
-                            .to_owned(),
+                        zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD.to_owned(),
                     ),
                 });
             }

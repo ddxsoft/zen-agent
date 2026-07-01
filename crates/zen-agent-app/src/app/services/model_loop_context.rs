@@ -2,7 +2,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ContextGuardState, ContextReductionPolicy, ModelMessage, RuntimeEventKind, RuntimeEventRecord,
-    SessionId, SessionRecord, TaskRecord, ToolCallCompletedPayload, ToolOutputContextProjectionRecord,
+    SessionId, SessionRecord, TaskRecord, ToolCallCompletedPayload,
+    ToolOutputContextProjectionRecord,
 };
 
 use crate::session::workflow::{
@@ -102,11 +103,16 @@ impl ModelLoopContextService {
             .iter()
             .filter_map(|message| message.tool_call_id.as_deref().map(str::to_owned))
             .collect::<Vec<_>>();
-        let mut event_tool_call_ids = events.iter().filter_map(|event| {
-            (event.event_kind == RuntimeEventKind::ToolCallCompleted)
-                .then(|| serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json).ok())?
-                .map(|payload| payload.tool_call_id)
-        }).collect::<Vec<_>>();
+        let mut event_tool_call_ids = events
+            .iter()
+            .filter_map(|event| {
+                (event.event_kind == RuntimeEventKind::ToolCallCompleted)
+                    .then(|| {
+                        serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json).ok()
+                    })?
+                    .map(|payload| payload.tool_call_id)
+            })
+            .collect::<Vec<_>>();
         event_tool_call_ids.sort();
         event_tool_call_ids.dedup();
         let mut tool_output_projections = Vec::new();

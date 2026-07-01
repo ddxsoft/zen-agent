@@ -3781,7 +3781,11 @@ impl RuntimeArchitecture {
                 &original_output_json,
             )
             .await?;
-        if !self.options.context_reduction_policy.new_reduction_stages_enabled {
+        if !self
+            .options
+            .context_reduction_policy
+            .new_reduction_stages_enabled
+        {
             outcome.tool_result_message.content = compacted_output_json;
         }
         Ok(())
