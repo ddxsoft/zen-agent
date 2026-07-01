@@ -2399,6 +2399,58 @@ fn tool_projection_reload_updates_messages_from_stub_projection() {
 }
 
 #[test]
+fn tool_projection_reload_default_off_preserves_v0_10_4_parity() -> Result<()> {
+    let policy = zen_agent_domain::ContextReductionPolicy::default();
+    let raw_tool_output = format!(
+        "{{\"stdout\":\"{} default policy keeps raw prompt view unchanged\"}}",
+        "raw-noise ".repeat(160)
+    );
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user("before tool"),
+        ModelMessage::tool("tool-1", Some("shell".to_owned()), raw_tool_output.clone()),
+        ModelMessage::user("current prompt must remain"),
+    ];
+
+    let outcome = zen_agent_app::reduce_messages_with_production_context_and_events_for_test(
+        messages.clone(),
+        policy,
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        None,
+        vec![],
+        Some(95),
+        vec![(
+            "ToolCallCompleted",
+            serde_json::to_string(&ToolCallCompletedPayload {
+                tool_call_id: "tool-1".to_owned(),
+                task_id: "task-1".to_owned(),
+                tool_name: "shell".to_owned(),
+                outcome: "SUCCEEDED".to_owned(),
+                output_json: raw_tool_output,
+            })?,
+        )],
+    )?;
+
+    assert_eq!(outcome.messages, messages);
+    assert_eq!(
+        outcome.apply_metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::NoApply
+    );
+    assert_eq!(outcome.apply_metadata.apply_target, None);
+    assert_eq!(outcome.apply_metadata.degraded_reason, None);
+    assert!(!outcome
+        .messages
+        .iter()
+        .any(|message| message.content.contains("TOOL PROJECTION")));
+    assert_eq!(
+        outcome.apply_metadata.effective_units_before,
+        outcome.apply_metadata.effective_units_after
+    );
+
+    Ok(())
+}
+
+#[test]
 fn microcompact_stage_mutates_in_flight_tool_messages() -> Result<()> {
     let mut policy = zen_agent_domain::ContextReductionPolicy::default();
     policy.new_reduction_stages_enabled = true;
