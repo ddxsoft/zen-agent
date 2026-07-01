@@ -255,6 +255,7 @@ async fn workspace_reduction_metrics_samples_submit_prompt_and_tool_loop_without
                 compaction_trigger_percent: Some(1),
                 hard_limit_percent: Some(90),
                 max_consecutive_compaction_failures: Some(3),
+                ..Default::default()
             },
         )
         .await?;
@@ -470,6 +471,7 @@ async fn canary_promotion_assessment_does_not_mutate_workspace_override() -> Res
                 compaction_trigger_percent: Some(60),
                 hard_limit_percent: Some(90),
                 max_consecutive_compaction_failures: Some(3),
+                ..Default::default()
             },
         )
         .await?;

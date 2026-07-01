@@ -25,6 +25,7 @@ async fn workspace_override_round_trip_replace_and_clear() -> Result<()> {
         compaction_trigger_percent: Some(60),
         hard_limit_percent: Some(90),
         max_consecutive_compaction_failures: Some(3),
+        ..Default::default()
     };
     store
         .upsert_workspace_reduction_policy_override(

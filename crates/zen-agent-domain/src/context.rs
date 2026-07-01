@@ -90,6 +90,12 @@ pub struct ContextReductionPolicy {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ContextReductionLlmCanaryOverride {
+    pub tool_llm_summarizer_enabled: Option<bool>,
+    pub transcript_llm_autocompact_enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ContextReductionPolicyOverride {
     pub new_reduction_stages_enabled: Option<bool>,
     pub microcompact_enabled: Option<bool>,
@@ -97,6 +103,8 @@ pub struct ContextReductionPolicyOverride {
     pub compaction_trigger_percent: Option<u8>,
     pub hard_limit_percent: Option<u8>,
     pub max_consecutive_compaction_failures: Option<u8>,
+    #[serde(default)]
+    pub llm: Option<ContextReductionLlmCanaryOverride>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,6 +171,14 @@ impl ContextReductionPolicy {
             }
             if let Some(value) = override_policy.max_consecutive_compaction_failures {
                 policy.max_consecutive_compaction_failures = value;
+            }
+            if let Some(llm) = override_policy.llm {
+                if let Some(value) = llm.tool_llm_summarizer_enabled {
+                    policy.tool_llm_summarizer_enabled = value;
+                }
+                if let Some(value) = llm.transcript_llm_autocompact_enabled {
+                    policy.transcript_llm_autocompact_enabled = value;
+                }
             }
         }
 

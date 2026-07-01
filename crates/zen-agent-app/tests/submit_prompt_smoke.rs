@@ -1774,6 +1774,7 @@ async fn workspace_canary_override_applies_reduction_on_submit_prompt() -> Resul
                 compaction_trigger_percent: Some(1),
                 hard_limit_percent: Some(90),
                 max_consecutive_compaction_failures: Some(3),
+                ..Default::default()
             },
         )
         .await?;

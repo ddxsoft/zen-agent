@@ -336,6 +336,7 @@ fn workspace_reduction_override_enables_canary_stages_only() {
                 compaction_trigger_percent: Some(60),
                 hard_limit_percent: Some(90),
                 max_consecutive_compaction_failures: Some(3),
+                ..Default::default()
             }),
         },
     );
@@ -369,11 +370,96 @@ fn workspace_reduction_override_cannot_enable_llm_stages() {
                 compaction_trigger_percent: Some(60),
                 hard_limit_percent: None,
                 max_consecutive_compaction_failures: None,
+                ..Default::default()
             }),
         },
     );
 
     assert!(resolved.canary_active);
+    assert!(!resolved.policy.tool_llm_summarizer_enabled);
+    assert!(!resolved.policy.transcript_llm_autocompact_enabled);
+}
+
+#[test]
+fn context_reduction_policy_override_llm_child_preserves_default_parity() {
+    let default_policy = zen_agent_domain::ContextReductionPolicy::default();
+    let default_override = zen_agent_domain::ContextReductionPolicyOverride::default();
+
+    assert!(!default_policy.tool_llm_summarizer_enabled);
+    assert!(!default_policy.transcript_llm_autocompact_enabled);
+    assert_eq!(default_override.llm, None);
+
+    let resolved = zen_agent_domain::ContextReductionPolicy::resolve(
+        zen_agent_domain::ContextReductionPolicyResolutionInput {
+            release_default: default_policy,
+            workspace_override: Some(zen_agent_domain::ContextReductionPolicyOverride {
+                llm: Some(zen_agent_domain::ContextReductionLlmCanaryOverride::default()),
+                ..Default::default()
+            }),
+        },
+    );
+
+    assert!(!resolved.policy.tool_llm_summarizer_enabled);
+    assert!(!resolved.policy.transcript_llm_autocompact_enabled);
+}
+
+#[test]
+fn context_reduction_policy_override_llm_child_explicitly_enables_llm_flags() {
+    let tool_only = zen_agent_domain::ContextReductionPolicy::resolve(
+        zen_agent_domain::ContextReductionPolicyResolutionInput {
+            release_default: zen_agent_domain::ContextReductionPolicy::default(),
+            workspace_override: Some(zen_agent_domain::ContextReductionPolicyOverride {
+                new_reduction_stages_enabled: Some(true),
+                llm: Some(zen_agent_domain::ContextReductionLlmCanaryOverride {
+                    tool_llm_summarizer_enabled: Some(true),
+                    transcript_llm_autocompact_enabled: Some(false),
+                }),
+                ..Default::default()
+            }),
+        },
+    );
+
+    assert!(tool_only.policy.tool_llm_summarizer_enabled);
+    assert!(!tool_only.policy.transcript_llm_autocompact_enabled);
+
+    let transcript_only = zen_agent_domain::ContextReductionPolicy::resolve(
+        zen_agent_domain::ContextReductionPolicyResolutionInput {
+            release_default: zen_agent_domain::ContextReductionPolicy::default(),
+            workspace_override: Some(zen_agent_domain::ContextReductionPolicyOverride {
+                llm: Some(zen_agent_domain::ContextReductionLlmCanaryOverride {
+                    tool_llm_summarizer_enabled: Some(false),
+                    transcript_llm_autocompact_enabled: Some(true),
+                }),
+                ..Default::default()
+            }),
+        },
+    );
+
+    assert!(!transcript_only.policy.tool_llm_summarizer_enabled);
+    assert!(transcript_only.policy.transcript_llm_autocompact_enabled);
+}
+
+#[test]
+fn context_reduction_policy_deterministic_override_does_not_enable_llm_flags() {
+    let resolved = zen_agent_domain::ContextReductionPolicy::resolve(
+        zen_agent_domain::ContextReductionPolicyResolutionInput {
+            release_default: zen_agent_domain::ContextReductionPolicy::default(),
+            workspace_override: Some(zen_agent_domain::ContextReductionPolicyOverride {
+                new_reduction_stages_enabled: Some(true),
+                microcompact_enabled: Some(true),
+                deterministic_autocompact_enabled: Some(true),
+                compaction_trigger_percent: Some(60),
+                hard_limit_percent: Some(90),
+                max_consecutive_compaction_failures: Some(3),
+                ..Default::default()
+            }),
+        },
+    );
+
+    assert!(resolved.canary_active);
+    assert!(resolved.policy.new_reduction_stages_enabled);
+    assert!(resolved.policy.microcompact_enabled);
+    assert!(resolved.policy.deterministic_autocompact_enabled);
     assert!(!resolved.policy.tool_llm_summarizer_enabled);
     assert!(!resolved.policy.transcript_llm_autocompact_enabled);
 }
