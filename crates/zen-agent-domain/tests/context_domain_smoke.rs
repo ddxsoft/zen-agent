@@ -211,6 +211,53 @@ fn message_apply_contract_default_parity_with_v0_10_2() {
 }
 
 #[test]
+fn tool_projection_reload_apply_mode_is_projection_reload_when_eligible() {
+    let metadata = zen_agent_domain::ReductionApplyMetadata {
+        effective_units_before: 900,
+        effective_units_after: 300,
+        apply_mode: zen_agent_domain::ReductionApplyMode::ProjectionReload,
+        applied_source_range: None,
+        apply_target: Some(zen_agent_domain::ReductionApplyTarget::ToolCallId(
+            "tool-1".to_owned(),
+        )),
+        degraded_reason: None,
+    };
+
+    assert_eq!(
+        metadata.apply_mode,
+        zen_agent_domain::ReductionApplyMode::ProjectionReload
+    );
+    assert_eq!(
+        zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD,
+        "tool_projection_reload"
+    );
+    assert_eq!(metadata.effective_units_before, 900);
+    assert_eq!(metadata.effective_units_after, 300);
+}
+
+#[test]
+fn tool_projection_reload_degraded_reason_vocabulary_is_stable() {
+    let reasons = [
+        zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_PROJECTION_MISSING,
+        zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_PROJECTION_STALE,
+        zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_VALIDATION_FAILED,
+        zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_BREAKER_OPEN,
+        zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_PROVIDER_TIMEOUT,
+    ];
+
+    assert_eq!(
+        reasons,
+        [
+            "projection_missing",
+            "projection_stale",
+            "llm_validation_failed",
+            "llm_breaker_open",
+            "llm_provider_timeout",
+        ]
+    );
+}
+
+#[test]
 fn m4_policy_defaults_keep_optional_llm_and_working_memory_off() {
     let budget = zen_agent_domain::ContextBudgetPolicy::default();
     let reduction = zen_agent_domain::ContextReductionPolicy::default();
