@@ -2231,6 +2231,14 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
           canary_compaction_disabled_rate_bps INTEGER NOT NULL,
           baseline_replay_baseline_skip_rate_bps INTEGER NOT NULL,
           canary_replay_baseline_skip_rate_bps INTEGER NOT NULL,
+          baseline_llm_attempt_count INTEGER NOT NULL DEFAULT 0,
+          canary_llm_attempt_count INTEGER NOT NULL DEFAULT 0,
+          baseline_llm_breaker_open_count INTEGER NOT NULL DEFAULT 0,
+          canary_llm_breaker_open_count INTEGER NOT NULL DEFAULT 0,
+          baseline_llm_validation_failure_count INTEGER NOT NULL DEFAULT 0,
+          canary_llm_validation_failure_count INTEGER NOT NULL DEFAULT 0,
+          baseline_llm_provider_timeout_count INTEGER NOT NULL DEFAULT 0,
+          canary_llm_provider_timeout_count INTEGER NOT NULL DEFAULT 0,
           baseline_pressure_p95_x100 INTEGER,
           canary_pressure_p95_x100 INTEGER,
           pressure_improvement_x100 INTEGER,
@@ -2244,6 +2252,63 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         "#,
     )
     .execute(pool)
+    .await?;
+
+    ensure_column(
+        pool,
+        "canary_promotion_records",
+        "baseline_llm_attempt_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "canary_promotion_records",
+        "canary_llm_attempt_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "canary_promotion_records",
+        "baseline_llm_breaker_open_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "canary_promotion_records",
+        "canary_llm_breaker_open_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "canary_promotion_records",
+        "baseline_llm_validation_failure_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "canary_promotion_records",
+        "canary_llm_validation_failure_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "canary_promotion_records",
+        "baseline_llm_provider_timeout_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "canary_promotion_records",
+        "canary_llm_provider_timeout_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
     .await?;
 
     sqlx::query(

@@ -38,6 +38,14 @@ impl CanaryPromotionStorePort for SqliteRuntimeStateStore {
                 canary_compaction_disabled_rate_bps,
                 baseline_replay_baseline_skip_rate_bps,
                 canary_replay_baseline_skip_rate_bps,
+                baseline_llm_attempt_count,
+                canary_llm_attempt_count,
+                baseline_llm_breaker_open_count,
+                canary_llm_breaker_open_count,
+                baseline_llm_validation_failure_count,
+                canary_llm_validation_failure_count,
+                baseline_llm_provider_timeout_count,
+                canary_llm_provider_timeout_count,
                 baseline_pressure_p95_x100,
                 canary_pressure_p95_x100,
                 pressure_improvement_x100,
@@ -49,7 +57,8 @@ impl CanaryPromotionStorePort for SqliteRuntimeStateStore {
                 recorded_at_unix_secs
             )
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                    ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)
+                    ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31,
+                    ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40)
             "#,
         )
         .bind(&record.record_id)
@@ -75,6 +84,14 @@ impl CanaryPromotionStorePort for SqliteRuntimeStateStore {
         .bind(i64::from(record.canary_compaction_disabled_rate_bps))
         .bind(i64::from(record.baseline_replay_baseline_skip_rate_bps))
         .bind(i64::from(record.canary_replay_baseline_skip_rate_bps))
+        .bind(u64_to_i64(record.baseline_llm_attempt_count)?)
+        .bind(u64_to_i64(record.canary_llm_attempt_count)?)
+        .bind(u64_to_i64(record.baseline_llm_breaker_open_count)?)
+        .bind(u64_to_i64(record.canary_llm_breaker_open_count)?)
+        .bind(u64_to_i64(record.baseline_llm_validation_failure_count)?)
+        .bind(u64_to_i64(record.canary_llm_validation_failure_count)?)
+        .bind(u64_to_i64(record.baseline_llm_provider_timeout_count)?)
+        .bind(u64_to_i64(record.canary_llm_provider_timeout_count)?)
         .bind(record.baseline_pressure_p95_x100.map(i64::from))
         .bind(record.canary_pressure_p95_x100.map(i64::from))
         .bind(record.pressure_improvement_x100.map(i64::from))
@@ -172,6 +189,22 @@ fn map_record_row(row: sqlx::sqlite::SqliteRow) -> Result<CanaryPromotionRecord>
         )?,
         canary_replay_baseline_skip_rate_bps: i64_to_u32(
             row.get("canary_replay_baseline_skip_rate_bps"),
+        )?,
+        baseline_llm_attempt_count: i64_to_u64(row.get("baseline_llm_attempt_count"))?,
+        canary_llm_attempt_count: i64_to_u64(row.get("canary_llm_attempt_count"))?,
+        baseline_llm_breaker_open_count: i64_to_u64(row.get("baseline_llm_breaker_open_count"))?,
+        canary_llm_breaker_open_count: i64_to_u64(row.get("canary_llm_breaker_open_count"))?,
+        baseline_llm_validation_failure_count: i64_to_u64(
+            row.get("baseline_llm_validation_failure_count"),
+        )?,
+        canary_llm_validation_failure_count: i64_to_u64(
+            row.get("canary_llm_validation_failure_count"),
+        )?,
+        baseline_llm_provider_timeout_count: i64_to_u64(
+            row.get("baseline_llm_provider_timeout_count"),
+        )?,
+        canary_llm_provider_timeout_count: i64_to_u64(
+            row.get("canary_llm_provider_timeout_count"),
         )?,
         baseline_pressure_p95_x100: optional_i64_to_u32(row.get("baseline_pressure_p95_x100"))?,
         canary_pressure_p95_x100: optional_i64_to_u32(row.get("canary_pressure_p95_x100"))?,

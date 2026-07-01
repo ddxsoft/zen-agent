@@ -731,6 +731,101 @@ fn canary_promotion_assessment_passes_when_pressure_improves_and_no_stops() {
 }
 
 #[test]
+fn canary_promotion_record_includes_llm_evidence_without_auto_promotion() {
+    let mut baseline = canary_rollup(
+        "sha256:baseline",
+        zen_agent_domain::ContextPolicySource::ReleaseDefault,
+        50,
+        Some(80),
+        0,
+        0,
+        0,
+        0,
+        false,
+    );
+    baseline.llm_attempt_count = 10;
+
+    let mut canary = canary_rollup(
+        "sha256:canary",
+        zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+        50,
+        Some(74),
+        0,
+        0,
+        0,
+        0,
+        false,
+    );
+    canary.llm_attempt_count = 12;
+
+    let record = zen_agent_domain::CanaryPromotionRecord::assess(
+        "record-llm-pass".to_owned(),
+        baseline,
+        canary,
+        "ops@example".to_owned(),
+        Some("manual read-only LLM canary assessment".to_owned()),
+        zen_agent_domain::CanaryPromotionAssessmentIntent::Assess,
+        1_700_000_000,
+    );
+
+    assert_eq!(record.baseline_llm_attempt_count, 10);
+    assert_eq!(record.canary_llm_attempt_count, 12);
+    assert_eq!(record.baseline_llm_breaker_open_count, 0);
+    assert_eq!(record.canary_llm_breaker_open_count, 0);
+    assert_eq!(record.baseline_llm_validation_failure_count, 0);
+    assert_eq!(record.canary_llm_validation_failure_count, 0);
+    assert_eq!(record.baseline_llm_provider_timeout_count, 0);
+    assert_eq!(record.canary_llm_provider_timeout_count, 0);
+    assert_eq!(record.slo_verdict, zen_agent_domain::CanarySloVerdict::Pass);
+    assert!(!record.degraded_reason_nonzero);
+
+    let mut failed_canary = canary_rollup(
+        "sha256:canary",
+        zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+        50,
+        Some(74),
+        0,
+        0,
+        0,
+        0,
+        false,
+    );
+    failed_canary.llm_attempt_count = 12;
+    failed_canary.llm_breaker_open_count = 1;
+    failed_canary.llm_validation_failure_count = 2;
+    failed_canary.llm_provider_timeout_count = 1;
+
+    let failed_record = zen_agent_domain::CanaryPromotionRecord::assess(
+        "record-llm-fail".to_owned(),
+        canary_rollup(
+            "sha256:baseline",
+            zen_agent_domain::ContextPolicySource::ReleaseDefault,
+            50,
+            Some(80),
+            0,
+            0,
+            0,
+            0,
+            false,
+        ),
+        failed_canary,
+        "ops@example".to_owned(),
+        None,
+        zen_agent_domain::CanaryPromotionAssessmentIntent::Assess,
+        1_700_000_001,
+    );
+
+    assert_eq!(failed_record.canary_llm_breaker_open_count, 1);
+    assert_eq!(failed_record.canary_llm_validation_failure_count, 2);
+    assert_eq!(failed_record.canary_llm_provider_timeout_count, 1);
+    assert_eq!(
+        failed_record.slo_verdict,
+        zen_agent_domain::CanarySloVerdict::Fail
+    );
+    assert!(failed_record.degraded_reason_nonzero);
+}
+
+#[test]
 fn canary_promotion_assessment_fails_on_degraded_reason() {
     let baseline = canary_rollup(
         "sha256:baseline",

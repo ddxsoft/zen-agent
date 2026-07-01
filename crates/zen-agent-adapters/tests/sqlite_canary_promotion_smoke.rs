@@ -18,6 +18,14 @@ async fn canary_promotion_record_persists_slo_verdict() -> Result<()> {
     assert_eq!(loaded.record_id, record.record_id);
     assert_eq!(loaded.slo_verdict, zen_agent_domain::CanarySloVerdict::Pass);
     assert_eq!(loaded.pressure_improvement_x100, Some(600));
+    assert_eq!(loaded.baseline_llm_attempt_count, 8);
+    assert_eq!(loaded.canary_llm_attempt_count, 13);
+    assert_eq!(loaded.baseline_llm_breaker_open_count, 0);
+    assert_eq!(loaded.canary_llm_breaker_open_count, 0);
+    assert_eq!(loaded.baseline_llm_validation_failure_count, 0);
+    assert_eq!(loaded.canary_llm_validation_failure_count, 0);
+    assert_eq!(loaded.baseline_llm_provider_timeout_count, 0);
+    assert_eq!(loaded.canary_llm_provider_timeout_count, 0);
     assert_eq!(loaded.rollback_owner, "ops@example");
     Ok(())
 }
@@ -91,18 +99,20 @@ fn sample_record(
     workspace_id: &str,
     recorded_at_unix_secs: i64,
 ) -> zen_agent_domain::CanaryPromotionRecord {
-    let baseline = sample_rollup(
+    let mut baseline = sample_rollup(
         workspace_id,
         "sha256:baseline",
         zen_agent_domain::ContextPolicySource::ReleaseDefault,
         8_000,
     );
-    let canary = sample_rollup(
+    baseline.llm_attempt_count = 8;
+    let mut canary = sample_rollup(
         workspace_id,
         "sha256:canary",
         zen_agent_domain::ContextPolicySource::WorkspaceOverride,
         7_400,
     );
+    canary.llm_attempt_count = 13;
     zen_agent_domain::CanaryPromotionRecord::assess(
         record_id.to_owned(),
         baseline,

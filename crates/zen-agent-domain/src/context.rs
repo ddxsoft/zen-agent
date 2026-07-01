@@ -506,6 +506,14 @@ pub struct CanaryPromotionRecord {
     pub canary_compaction_disabled_rate_bps: u32,
     pub baseline_replay_baseline_skip_rate_bps: u32,
     pub canary_replay_baseline_skip_rate_bps: u32,
+    pub baseline_llm_attempt_count: u64,
+    pub canary_llm_attempt_count: u64,
+    pub baseline_llm_breaker_open_count: u64,
+    pub canary_llm_breaker_open_count: u64,
+    pub baseline_llm_validation_failure_count: u64,
+    pub canary_llm_validation_failure_count: u64,
+    pub baseline_llm_provider_timeout_count: u64,
+    pub canary_llm_provider_timeout_count: u64,
     pub baseline_pressure_p95_x100: Option<u32>,
     pub canary_pressure_p95_x100: Option<u32>,
     pub pressure_improvement_x100: Option<i32>,
@@ -558,7 +566,11 @@ impl CanaryPromotionRecord {
         let pressure_improvement_x100 = baseline_pressure_p95_x100
             .zip(canary_pressure_p95_x100)
             .map(|(baseline, canary)| baseline as i32 - canary as i32);
-        let degraded_reason_nonzero = canary.degraded_reason_nonzero_count > 0;
+        let canary_llm_slo_failure = canary.llm_breaker_open_count > 0
+            || canary.llm_validation_failure_count > 0
+            || canary.llm_provider_timeout_count > 0;
+        let degraded_reason_nonzero =
+            canary.degraded_reason_nonzero_count > 0 || canary_llm_slo_failure;
         let insufficient_data_reason =
             canary_promotion_insufficient_data_reason(&baseline, &canary);
         let slo_verdict = match intent {
@@ -612,6 +624,14 @@ impl CanaryPromotionRecord {
             canary_compaction_disabled_rate_bps,
             baseline_replay_baseline_skip_rate_bps,
             canary_replay_baseline_skip_rate_bps,
+            baseline_llm_attempt_count: baseline.llm_attempt_count,
+            canary_llm_attempt_count: canary.llm_attempt_count,
+            baseline_llm_breaker_open_count: baseline.llm_breaker_open_count,
+            canary_llm_breaker_open_count: canary.llm_breaker_open_count,
+            baseline_llm_validation_failure_count: baseline.llm_validation_failure_count,
+            canary_llm_validation_failure_count: canary.llm_validation_failure_count,
+            baseline_llm_provider_timeout_count: baseline.llm_provider_timeout_count,
+            canary_llm_provider_timeout_count: canary.llm_provider_timeout_count,
             baseline_pressure_p95_x100,
             canary_pressure_p95_x100,
             pressure_improvement_x100,
