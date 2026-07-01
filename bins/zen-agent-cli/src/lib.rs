@@ -2295,6 +2295,8 @@ pub fn format_reduction_metrics_rollups(
                 "apply_success={apply_success} noop={noop} context_exhausted={context_exhausted} ",
                 "compaction_disabled={compaction_disabled} replay_baseline_skip={replay_baseline_skip} ",
                 "degraded_reason_nonzero={degraded_reason_nonzero} ",
+                "llm_attempt_count={llm_attempt_count} llm_breaker_open_count={llm_breaker_open_count} ",
+                "llm_validation_failure_count={llm_validation_failure_count} llm_provider_timeout_count={llm_provider_timeout_count} ",
                 "p95_effective_units_ratio_x100={p95} insufficient_data={insufficient_data} ",
                 "insufficient_data_reason={insufficient_data_reason}"
             ),
@@ -2315,6 +2317,10 @@ pub fn format_reduction_metrics_rollups(
             compaction_disabled = rollup.compaction_disabled_count,
             replay_baseline_skip = rollup.replay_baseline_skip_count,
             degraded_reason_nonzero = rollup.degraded_reason_nonzero_count,
+            llm_attempt_count = rollup.llm_attempt_count,
+            llm_breaker_open_count = rollup.llm_breaker_open_count,
+            llm_validation_failure_count = rollup.llm_validation_failure_count,
+            llm_provider_timeout_count = rollup.llm_provider_timeout_count,
             p95 = rollup
                 .effective_units_ratio_p95_x100
                 .map(|value| value.to_string())
@@ -2343,6 +2349,10 @@ pub fn format_canary_promotion_records(
                 "baseline_context_exhausted_bps={baseline_context_exhausted_bps} canary_context_exhausted_bps={canary_context_exhausted_bps} ",
                 "baseline_compaction_disabled_bps={baseline_compaction_disabled_bps} canary_compaction_disabled_bps={canary_compaction_disabled_bps} ",
                 "baseline_replay_baseline_skip_bps={baseline_replay_baseline_skip_bps} canary_replay_baseline_skip_bps={canary_replay_baseline_skip_bps} ",
+                "baseline_llm_attempt_count={baseline_llm_attempt_count} canary_llm_attempt_count={canary_llm_attempt_count} ",
+                "baseline_llm_breaker_open_count={baseline_llm_breaker_open_count} canary_llm_breaker_open_count={canary_llm_breaker_open_count} ",
+                "baseline_llm_validation_failure_count={baseline_llm_validation_failure_count} canary_llm_validation_failure_count={canary_llm_validation_failure_count} ",
+                "baseline_llm_provider_timeout_count={baseline_llm_provider_timeout_count} canary_llm_provider_timeout_count={canary_llm_provider_timeout_count} ",
                 "baseline_p95_effective_units_ratio_x100={baseline_p95} canary_p95_effective_units_ratio_x100={canary_p95} ",
                 "pressure_improvement_x100={pressure_improvement} degraded_reason_nonzero={degraded_reason_nonzero} ",
                 "slo_verdict={slo_verdict} insufficient_data_reason={insufficient_data_reason} ",
@@ -2371,6 +2381,14 @@ pub fn format_canary_promotion_records(
             canary_compaction_disabled_bps = record.canary_compaction_disabled_rate_bps,
             baseline_replay_baseline_skip_bps = record.baseline_replay_baseline_skip_rate_bps,
             canary_replay_baseline_skip_bps = record.canary_replay_baseline_skip_rate_bps,
+            baseline_llm_attempt_count = record.baseline_llm_attempt_count,
+            canary_llm_attempt_count = record.canary_llm_attempt_count,
+            baseline_llm_breaker_open_count = record.baseline_llm_breaker_open_count,
+            canary_llm_breaker_open_count = record.canary_llm_breaker_open_count,
+            baseline_llm_validation_failure_count = record.baseline_llm_validation_failure_count,
+            canary_llm_validation_failure_count = record.canary_llm_validation_failure_count,
+            baseline_llm_provider_timeout_count = record.baseline_llm_provider_timeout_count,
+            canary_llm_provider_timeout_count = record.canary_llm_provider_timeout_count,
             baseline_p95 = optional_u32(record.baseline_pressure_p95_x100),
             canary_p95 = optional_u32(record.canary_pressure_p95_x100),
             pressure_improvement = record

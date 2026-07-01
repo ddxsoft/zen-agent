@@ -1782,6 +1782,10 @@ fn cli_formats_reduction_metrics_rollups_without_raw_payload_fields() {
             compaction_disabled_count: 0,
             replay_baseline_skip_count: 0,
             degraded_reason_nonzero_count: 2,
+            llm_attempt_count: 0,
+            llm_breaker_open_count: 0,
+            llm_validation_failure_count: 0,
+            llm_provider_timeout_count: 0,
             effective_units_ratio_p95_x100: Some(9700),
             insufficient_data: false,
             insufficient_data_reason: None,
@@ -1825,6 +1829,14 @@ fn cli_formats_canary_promotion_assessment_without_raw_payload_fields() {
             canary_compaction_disabled_rate_bps: 0,
             baseline_replay_baseline_skip_rate_bps: 0,
             canary_replay_baseline_skip_rate_bps: 0,
+            baseline_llm_attempt_count: 0,
+            canary_llm_attempt_count: 0,
+            baseline_llm_breaker_open_count: 0,
+            canary_llm_breaker_open_count: 0,
+            baseline_llm_validation_failure_count: 0,
+            canary_llm_validation_failure_count: 0,
+            baseline_llm_provider_timeout_count: 0,
+            canary_llm_provider_timeout_count: 0,
             baseline_pressure_p95_x100: Some(80),
             canary_pressure_p95_x100: Some(74),
             pressure_improvement_x100: Some(6),
@@ -1850,6 +1862,101 @@ fn cli_formats_canary_promotion_assessment_without_raw_payload_fields() {
     assert!(!rendered.contains("CLI_CANARY_RAW_PROMPT_SENTINEL"));
     assert!(!rendered.contains("raw_prompt"));
     assert!(!rendered.contains("raw_tool"));
+}
+
+#[test]
+fn cli_workspace_llm_canary_metrics_are_sanitized() {
+    let metrics = zen_agent_cli::format_reduction_metrics_rollups(&[
+        zen_agent_cli::client::ReductionMetricsRollupSnapshot {
+            workspace_id: "default".to_owned(),
+            policy_digest: "sha256:llm-canary".to_owned(),
+            policy_source: "workspace_override".to_owned(),
+            provider: "stub".to_owned(),
+            model: "stub-model".to_owned(),
+            effective_max_context_units: 1000,
+            invocation_kind: "submit_prompt".to_owned(),
+            sample_schema_revision: 1,
+            window_start_unix_secs: 10,
+            window_end_unix_secs: 20,
+            eligible_invocation_count: 50,
+            apply_success_count: 44,
+            noop_count: 0,
+            context_exhausted_count: 0,
+            compaction_disabled_count: 0,
+            replay_baseline_skip_count: 0,
+            degraded_reason_nonzero_count: 6,
+            llm_attempt_count: 50,
+            llm_breaker_open_count: 2,
+            llm_validation_failure_count: 3,
+            llm_provider_timeout_count: 1,
+            effective_units_ratio_p95_x100: Some(7400),
+            insufficient_data: false,
+            insufficient_data_reason: None,
+        },
+    ]);
+
+    assert!(metrics.contains("llm_attempt_count=50"));
+    assert!(metrics.contains("llm_breaker_open_count=2"));
+    assert!(metrics.contains("llm_validation_failure_count=3"));
+    assert!(metrics.contains("llm_provider_timeout_count=1"));
+    assert!(!metrics.contains("raw prompt"));
+    assert!(!metrics.contains("raw transcript"));
+    assert!(!metrics.contains("provider payload"));
+    assert!(!metrics.contains("sk-test"));
+
+    let promotion = zen_agent_cli::format_canary_promotion_records(&[
+        zen_agent_cli::client::CanaryPromotionRecordSnapshot {
+            record_id: "canary-llm".to_owned(),
+            workspace_id: "default".to_owned(),
+            baseline_policy_digest: "sha256:baseline".to_owned(),
+            canary_policy_digest: "sha256:canary".to_owned(),
+            baseline_policy_source: "release_default".to_owned(),
+            canary_policy_source: "workspace_override".to_owned(),
+            provider: "stub".to_owned(),
+            model: "stub-model".to_owned(),
+            effective_max_context_units: 1000,
+            invocation_kind: "submit_prompt".to_owned(),
+            sample_schema_revision: 1,
+            baseline_window_start_unix_secs: 10,
+            baseline_window_end_unix_secs: 20,
+            canary_window_start_unix_secs: 20,
+            canary_window_end_unix_secs: 30,
+            baseline_eligible_invocation_count: 50,
+            canary_eligible_invocation_count: 50,
+            baseline_context_exhausted_rate_bps: 0,
+            canary_context_exhausted_rate_bps: 0,
+            baseline_compaction_disabled_rate_bps: 0,
+            canary_compaction_disabled_rate_bps: 0,
+            baseline_replay_baseline_skip_rate_bps: 0,
+            canary_replay_baseline_skip_rate_bps: 0,
+            baseline_llm_attempt_count: 0,
+            canary_llm_attempt_count: 50,
+            baseline_llm_breaker_open_count: 0,
+            canary_llm_breaker_open_count: 0,
+            baseline_llm_validation_failure_count: 0,
+            canary_llm_validation_failure_count: 0,
+            baseline_llm_provider_timeout_count: 0,
+            canary_llm_provider_timeout_count: 0,
+            baseline_pressure_p95_x100: Some(80),
+            canary_pressure_p95_x100: Some(74),
+            pressure_improvement_x100: Some(6),
+            degraded_reason_nonzero: false,
+            slo_verdict: "pass".to_owned(),
+            insufficient_data_reason: None,
+            rollback_owner: "platform-oncall".to_owned(),
+            operator_note: Some("raw prompt provider payload sk-test".to_owned()),
+            recorded_at_unix_secs: 40,
+        },
+    ]);
+
+    assert!(promotion.contains("baseline_llm_attempt_count=0"));
+    assert!(promotion.contains("canary_llm_attempt_count=50"));
+    assert!(promotion.contains("canary_llm_breaker_open_count=0"));
+    assert!(promotion.contains("canary_llm_validation_failure_count=0"));
+    assert!(promotion.contains("canary_llm_provider_timeout_count=0"));
+    assert!(!promotion.contains("raw prompt"));
+    assert!(!promotion.contains("provider payload"));
+    assert!(!promotion.contains("sk-test"));
 }
 
 #[tokio::test]
