@@ -252,7 +252,7 @@ async fn default_policy_keeps_prompt_sections_untrimmed_under_budget() -> Result
     assert!(service
         .get_workspace_reduction_policy_override_for_test(&started.workspace_id)
         .await?
-        .is_some());
+        .is_none());
 
     let snapshot = service
         .build_prompt_context_snapshot_for_test(started.session_id, "budget rich")

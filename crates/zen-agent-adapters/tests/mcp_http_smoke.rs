@@ -263,6 +263,7 @@ impl HttpMcpFixture {
                         Err(error) => http_response(400, "Bad Request", error.to_string()),
                     };
                     let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.shutdown().await;
                 });
             }
         });

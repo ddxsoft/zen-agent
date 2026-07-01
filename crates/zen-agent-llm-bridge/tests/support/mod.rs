@@ -139,6 +139,7 @@ impl TestHttpServer {
                     spec.body
                 );
                 let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
             }
         });
 
