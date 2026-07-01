@@ -2468,10 +2468,9 @@ fn tool_projection_reload_updates_messages_from_stub_projection() {
 
 #[tokio::test]
 async fn transcript_llm_autocompact_pipeline_stage_mutates_messages() -> Result<()> {
-    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
-        "m3-transcript-stage-mutates",
-    ))
-    .await?;
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("m3-transcript-stage-mutates"))
+            .await?;
     let session_id = SessionId(Uuid::new_v4());
     create_session_for_compaction_test(&store, session_id.clone()).await?;
     let summarizer = zen_agent_app::StubLlmCompactionSummarizer::new(
@@ -2551,9 +2550,9 @@ async fn transcript_llm_autocompact_pipeline_stage_mutates_messages() -> Result<
         .messages
         .iter()
         .any(|message| message.content.contains(current_prompt)));
-    assert!(events
-        .iter()
-        .any(|event| event.payload_json.contains("low value repeated transcript context")));
+    assert!(events.iter().any(|event| event
+        .payload_json
+        .contains("low value repeated transcript context")));
 
     let latest = store
         .get_latest_llm_compaction_attempt(&session_id)

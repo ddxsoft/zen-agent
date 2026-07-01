@@ -4,8 +4,7 @@ use std::sync::Arc;
 use zen_agent_domain::{
     ContextGuardState, ContextReductionPolicy, LlmCompactionBreakerPolicy, ModelMessage,
     RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, TaskRecord,
-    ToolCallCompletedPayload,
-    ToolOutputContextProjectionRecord,
+    ToolCallCompletedPayload, ToolOutputContextProjectionRecord,
 };
 use zen_agent_ports::ContextProjectionStorePort;
 

@@ -849,6 +849,109 @@ async fn tool_loop_recheck_records_single_llm_attempt_per_tool_call_across_reche
     Ok(())
 }
 
+#[tokio::test]
+async fn tool_loop_recheck_transcript_llm_same_turn_utilization_drops_via_pipeline() -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.transcript_llm_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 90;
+    reduction.hard_limit_percent = 100;
+    reduction.transcript_summarizer_threshold_tokens = 1;
+    reduction.transcript_summarizer_max_payload_tokens = 128;
+    reduction.transcript_summarizer_model = Some("cheap-test-model".to_owned());
+
+    let chat_model = LongToolLoopCanaryModel::new(1, 9_000);
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_app_with_chat_model(chat_model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+
+    for turn in 0..2 {
+        service
+            .session()
+            .submit_prompt(
+                started.session_id.clone(),
+                format!("prior transcript turn {turn} with bounded context"),
+            )
+            .await?;
+    }
+
+    let reply = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "run deterministic long tool loop canary".to_owned(),
+        )
+        .await?;
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    let context_signals = events
+        .iter()
+        .filter(|event| event.event_kind == "ContextSignalEmitted")
+        .map(|event| event.payload_json.clone())
+        .collect::<Vec<_>>();
+    let signal = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ContextSignalEmitted"
+                && event
+                    .payload_json
+                    .contains("reduction_invocation=tool_loop_recheck")
+                && event
+                    .payload_json
+                    .contains("reduction_stage=transcript_llm_autocompact")
+                && event
+                    .payload_json
+                    .contains(r#""reduction_apply_mode":"in_place_mutate""#)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "tool-loop transcript llm context signal; saw context signals: {:?}",
+                context_signals
+            )
+        });
+    let signal_payload: serde_json::Value = serde_json::from_str(&signal.payload_json)?;
+    let before = signal_payload["effective_units_before"]
+        .as_u64()
+        .expect("effective_units_before");
+    let after = signal_payload["effective_units_after"]
+        .as_u64()
+        .expect("effective_units_after");
+    assert!(after < before);
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 20)
+        .await?;
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_layer.as_deref(),
+        Some("prompt_replay")
+    );
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_state.as_deref(),
+        Some("succeeded")
+    );
+    let summarizer_request_count = chat_model
+        .captured_requests()
+        .iter()
+        .filter(|request| {
+            request.tools.is_empty()
+                && request
+                    .messages
+                    .iter()
+                    .any(|message| message.content.contains("COMPACTION SUMMARIZER REQUEST"))
+        })
+        .count();
+    assert_eq!(summarizer_request_count, 1);
+    Ok(())
+}
+
 #[test]
 fn submit_prompt_and_tool_loop_share_reduction_stage_order() {
     let mut policy = zen_agent_domain::ContextReductionPolicy::default();

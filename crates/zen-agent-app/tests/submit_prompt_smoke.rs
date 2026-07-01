@@ -812,10 +812,9 @@ async fn submit_prompt_transcript_llm_same_turn_utilization_drops_via_pipeline()
         .effective_units_after
         .expect("effective units after");
     assert!(after < before, "after={after} before={before}");
-    assert!(snapshot
-        .messages
-        .iter()
-        .any(|message| message.content.contains("current submit prompt must remain")));
+    assert!(snapshot.messages.iter().any(|message| message
+        .content
+        .contains("current submit prompt must remain")));
 
     let diagnostics = service
         .session()
