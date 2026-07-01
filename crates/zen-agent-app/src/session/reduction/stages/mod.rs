@@ -4,3 +4,4 @@
 
 pub(crate) mod deterministic_autocompact;
 pub(crate) mod microcompact;
+pub(crate) mod tool_projection_reload;

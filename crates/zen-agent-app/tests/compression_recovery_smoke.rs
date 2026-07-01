@@ -2271,6 +2271,35 @@ fn replay_baseline_prevents_double_microcompact() {
 }
 
 #[test]
+fn tool_projection_reload_stage_order_is_after_replay_guard_before_microcompact() {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.deterministic_autocompact_enabled = true;
+
+    let stages = zen_agent_app::production_reduction_stage_order_for_test(
+        zen_agent_domain::ReductionInvocation::SubmitPrompt,
+        policy,
+    );
+
+    let replay = stages
+        .iter()
+        .position(|stage| stage == "replay_sequence_guard")
+        .expect("replay_sequence_guard stage must exist");
+    let reload = stages
+        .iter()
+        .position(|stage| stage == "tool_projection_reload")
+        .expect("tool_projection_reload stage must exist");
+    let microcompact = stages
+        .iter()
+        .position(|stage| stage == "microcompact")
+        .expect("microcompact stage must exist");
+
+    assert!(replay < reload, "reload must run after replay guard");
+    assert!(reload < microcompact, "reload must run before microcompact");
+}
+
+#[test]
 fn reduction_apply_plan_maps_source_range_to_prompt_target() {
     let messages = vec![
         ModelMessage::system("system"),

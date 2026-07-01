@@ -769,6 +769,7 @@ pub fn production_reduction_stage_order_for_test(
         invocation.canonical_name().to_owned(),
         "guard".to_owned(),
         "replay_sequence_guard".to_owned(),
+        zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD.to_owned(),
         "microcompact".to_owned(),
         "deterministic_autocompact".to_owned(),
     ]
