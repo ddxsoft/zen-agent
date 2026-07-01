@@ -748,6 +748,107 @@ async fn tool_loop_recheck_projection_reload_drops_effective_units_without_secon
     Ok(())
 }
 
+#[tokio::test]
+async fn tool_loop_recheck_records_single_llm_attempt_per_tool_call_across_rechecks() -> Result<()>
+{
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.tool_llm_summarizer_enabled = true;
+    reduction.tool_summarizer_threshold_tokens = 1;
+    reduction.tool_summarizer_max_payload_tokens = 256;
+    reduction.tool_summarizer_model = Some("cheap-test-model".to_owned());
+    reduction.microcompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 1;
+
+    let chat_model = LongToolLoopCanaryModel::new(2, 900);
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_app_with_chat_model(chat_model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let reply = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "run deterministic long tool loop canary".to_owned(),
+        )
+        .await?;
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
+    assert_eq!(tool_calls.len(), 2);
+    for tool_call in &tool_calls {
+        let projection = service
+            .task()
+            .get_tool_output_projection(tool_call.tool_call_id.clone())
+            .await?
+            .expect("tool projection");
+        assert!(projection
+            .compacted_output_json
+            .contains("LLM COMPACTION CHECKPOINT"));
+    }
+
+    let summarizer_request_count = chat_model
+        .captured_requests()
+        .iter()
+        .filter(|request| {
+            request.tools.is_empty()
+                && request
+                    .messages
+                    .iter()
+                    .any(|message| message.content.contains("COMPACTION SUMMARIZER REQUEST"))
+        })
+        .count();
+    assert_eq!(
+        summarizer_request_count,
+        tool_calls.len(),
+        "tool-loop rechecks must consume projections without another summarizer call"
+    );
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    let projection_reload_signals = events
+        .iter()
+        .filter(|event| {
+            event.event_kind == "ContextSignalEmitted"
+                && event
+                    .payload_json
+                    .contains("reduction_invocation=tool_loop_recheck")
+                && event
+                    .payload_json
+                    .contains("reduction_stage=tool_projection_reload")
+                && event
+                    .payload_json
+                    .contains(r#""reduction_apply_mode":"projection_reload""#)
+        })
+        .count();
+    assert!(
+        projection_reload_signals >= 1,
+        "expected at least one post-tool projection reload"
+    );
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 20)
+        .await?;
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_layer.as_deref(),
+        Some("tool_output_compaction")
+    );
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_state.as_deref(),
+        Some("succeeded")
+    );
+    Ok(())
+}
+
 #[test]
 fn submit_prompt_and_tool_loop_share_reduction_stage_order() {
     let policy = zen_agent_domain::ContextReductionPolicy::default();
