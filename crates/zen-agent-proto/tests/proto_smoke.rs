@@ -2849,6 +2849,10 @@ fn proto_exposes_v0_10_4_workspace_reduction_metrics_contract() {
     assert!(proto.contains("rpc GetWorkspaceReductionMetrics"));
     assert!(proto.contains("eligible_invocation_count"));
     assert!(proto.contains("effective_units_ratio_p95_x100"));
+    assert!(proto.contains("llm_attempt_count"));
+    assert!(proto.contains("llm_breaker_open_count"));
+    assert!(proto.contains("llm_validation_failure_count"));
+    assert!(proto.contains("llm_provider_timeout_count"));
     let rollup = proto
         .split("message ReductionMetricsRollup")
         .nth(1)
@@ -2876,6 +2880,14 @@ fn proto_exposes_v0_10_4_m4_canary_promotion_contract() {
     assert!(proto.contains("rpc ListCanaryPromotionAssessments"));
     assert!(proto.contains("slo_verdict"));
     assert!(proto.contains("rollback_owner"));
+    assert!(proto.contains("baseline_llm_attempt_count"));
+    assert!(proto.contains("canary_llm_attempt_count"));
+    assert!(proto.contains("baseline_llm_breaker_open_count"));
+    assert!(proto.contains("canary_llm_breaker_open_count"));
+    assert!(proto.contains("baseline_llm_validation_failure_count"));
+    assert!(proto.contains("canary_llm_validation_failure_count"));
+    assert!(proto.contains("baseline_llm_provider_timeout_count"));
+    assert!(proto.contains("canary_llm_provider_timeout_count"));
     let record = proto
         .split("message CanaryPromotionRecordSnapshot")
         .nth(1)

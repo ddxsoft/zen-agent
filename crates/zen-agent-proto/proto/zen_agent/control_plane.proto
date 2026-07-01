@@ -2780,6 +2780,10 @@ message ReductionMetricsRollup {
   optional uint32 effective_units_ratio_p95_x100 = 18;
   bool insufficient_data = 19;
   optional string insufficient_data_reason = 20;
+  uint64 llm_attempt_count = 21;
+  uint64 llm_breaker_open_count = 22;
+  uint64 llm_validation_failure_count = 23;
+  uint64 llm_provider_timeout_count = 24;
 }
 
 message GetWorkspaceReductionMetricsReply {
@@ -2843,6 +2847,14 @@ message CanaryPromotionRecordSnapshot {
   string rollback_owner = 30;
   optional string operator_note = 31;
   int64 recorded_at_unix_secs = 32;
+  uint64 baseline_llm_attempt_count = 33;
+  uint64 canary_llm_attempt_count = 34;
+  uint64 baseline_llm_breaker_open_count = 35;
+  uint64 canary_llm_breaker_open_count = 36;
+  uint64 baseline_llm_validation_failure_count = 37;
+  uint64 canary_llm_validation_failure_count = 38;
+  uint64 baseline_llm_provider_timeout_count = 39;
+  uint64 canary_llm_provider_timeout_count = 40;
 }
 
 message RecordCanaryPromotionAssessmentReply {

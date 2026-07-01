@@ -5053,6 +5053,72 @@ async fn grpc_workspace_reduction_metrics_returns_sanitized_rollups() -> Result<
 }
 
 #[tokio::test]
+async fn grpc_workspace_llm_canary_metrics_are_sanitized() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    seed_grpc_llm_reduction_metric_samples(&config.database_url, "default").await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let metrics = diagnostics
+        .get_workspace_reduction_metrics(GetWorkspaceReductionMetricsRequest {
+            workspace_id: "default".to_owned(),
+            window_start_unix_secs: 0,
+            window_end_unix_secs: 60,
+        })
+        .await?
+        .into_inner();
+    let rollup = metrics
+        .rollups
+        .iter()
+        .find(|item| item.policy_digest == "sha256:llm-canary")
+        .expect("llm canary rollup");
+    assert_eq!(rollup.llm_attempt_count, 50);
+    assert_eq!(rollup.llm_breaker_open_count, 2);
+    assert_eq!(rollup.llm_validation_failure_count, 3);
+    assert_eq!(rollup.llm_provider_timeout_count, 1);
+    let rendered = format!("{metrics:?}");
+    assert!(!rendered.contains("raw prompt"));
+    assert!(!rendered.contains("raw transcript"));
+    assert!(!rendered.contains("provider payload"));
+    assert!(!rendered.contains("sk-test"));
+
+    seed_canary_promotion_metric_samples(&config.database_url, "default").await?;
+    let assessment = diagnostics
+        .record_canary_promotion_assessment(RecordCanaryPromotionAssessmentRequest {
+            workspace_id: "default".to_owned(),
+            baseline_key: Some(canary_promotion_rollup_key(
+                "default",
+                "sha256:baseline",
+                "release_default",
+            )),
+            canary_key: Some(canary_promotion_rollup_key(
+                "default",
+                "sha256:canary",
+                "workspace_override",
+            )),
+            baseline_window_start_unix_secs: 0,
+            baseline_window_end_unix_secs: 50,
+            canary_window_start_unix_secs: 100,
+            canary_window_end_unix_secs: 150,
+            rollback_owner: "ops@example".to_owned(),
+            operator_note: Some("manual llm canary assessment".to_owned()),
+            intent: "ASSESS".to_owned(),
+        })
+        .await?
+        .into_inner();
+    let record = assessment.record.expect("promotion record");
+    assert_eq!(record.baseline_llm_attempt_count, 0);
+    assert_eq!(record.canary_llm_attempt_count, 50);
+    assert_eq!(record.canary_llm_breaker_open_count, 0);
+    assert_eq!(record.canary_llm_validation_failure_count, 0);
+    assert_eq!(record.canary_llm_provider_timeout_count, 0);
+    assert!(!format!("{record:?}").contains("raw transcript"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_canary_promotion_assessment_record_is_explicit_and_sanitized() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
     seed_canary_promotion_metric_samples(&config.database_url, "default").await?;
@@ -6163,6 +6229,8 @@ async fn seed_canary_promotion_metric_samples(
                 &baseline_key,
                 index,
                 8_000,
+                "microcompact",
+                None,
             ))
             .await?;
         store
@@ -6170,6 +6238,51 @@ async fn seed_canary_promotion_metric_samples(
                 &canary_key,
                 index + 100,
                 7_400,
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                None,
+            ))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn seed_grpc_llm_reduction_metric_samples(
+    database_url: &str,
+    workspace_id: &str,
+) -> Result<()> {
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(database_url).await?;
+    let key = canary_promotion_domain_key(
+        workspace_id,
+        "sha256:llm-canary",
+        zen_agent_domain::ContextPolicySource::WorkspaceOverride,
+    );
+    for index in 0..50 {
+        let (stage, degraded_reason) = match index {
+            0..=1 => (
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                Some(zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_BREAKER_OPEN),
+            ),
+            2..=4 => (
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                Some(zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_VALIDATION_FAILED),
+            ),
+            5 => (
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                Some(zen_agent_domain::CONTEXT_REDUCTION_DEGRADED_LLM_PROVIDER_TIMEOUT),
+            ),
+            6..=24 => (
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT,
+                None,
+            ),
+            _ => ("tool_llm_summarizer", None),
+        };
+        store
+            .append_reduction_invocation_metric_sample(canary_promotion_metric_sample(
+                &key,
+                index,
+                7_400,
+                stage,
+                degraded_reason,
             ))
             .await?;
     }
@@ -6197,9 +6310,12 @@ fn canary_promotion_metric_sample(
     key: &zen_agent_domain::ReductionMetricsComparabilityKey,
     index: i64,
     effective_units_after: u32,
+    reduction_stage: &str,
+    degraded_reason: Option<&str>,
 ) -> zen_agent_domain::ReductionInvocationMetricSample {
+    let sample_policy = key.policy_digest.replace(':', "-");
     zen_agent_domain::ReductionInvocationMetricSample {
-        sample_id: format!("grpc-canary-promotion-sample-{index}"),
+        sample_id: format!("grpc-canary-promotion-sample-{sample_policy}-{index}"),
         task_id: Some(format!("task-{index}")),
         session_id: format!("session-{index}"),
         comparability_key: key.clone(),
@@ -6207,11 +6323,11 @@ fn canary_promotion_metric_sample(
         effective_units_after,
         reduction_apply_mode: zen_agent_domain::ReductionApplyMode::InPlaceMutate,
         reduction_outcome: "applied".to_owned(),
-        reduction_stage: "microcompact".to_owned(),
+        reduction_stage: reduction_stage.to_owned(),
         context_exhausted: false,
         compaction_disabled: false,
         replay_baseline_skipped: false,
-        degraded_reason: None,
+        degraded_reason: degraded_reason.map(str::to_owned),
         recorded_at_unix_secs: index,
     }
 }

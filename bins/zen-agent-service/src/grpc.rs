@@ -6858,6 +6858,10 @@ fn map_reduction_metrics_rollup(
         effective_units_ratio_p95_x100: rollup.effective_units_ratio_p95_x100,
         insufficient_data: rollup.insufficient_data,
         insufficient_data_reason: rollup.insufficient_data_reason,
+        llm_attempt_count: rollup.llm_attempt_count,
+        llm_breaker_open_count: rollup.llm_breaker_open_count,
+        llm_validation_failure_count: rollup.llm_validation_failure_count,
+        llm_provider_timeout_count: rollup.llm_provider_timeout_count,
     }
 }
 
@@ -6919,6 +6923,14 @@ fn map_canary_promotion_record(
         canary_compaction_disabled_rate_bps: record.canary_compaction_disabled_rate_bps,
         baseline_replay_baseline_skip_rate_bps: record.baseline_replay_baseline_skip_rate_bps,
         canary_replay_baseline_skip_rate_bps: record.canary_replay_baseline_skip_rate_bps,
+        baseline_llm_attempt_count: record.baseline_llm_attempt_count,
+        canary_llm_attempt_count: record.canary_llm_attempt_count,
+        baseline_llm_breaker_open_count: record.baseline_llm_breaker_open_count,
+        canary_llm_breaker_open_count: record.canary_llm_breaker_open_count,
+        baseline_llm_validation_failure_count: record.baseline_llm_validation_failure_count,
+        canary_llm_validation_failure_count: record.canary_llm_validation_failure_count,
+        baseline_llm_provider_timeout_count: record.baseline_llm_provider_timeout_count,
+        canary_llm_provider_timeout_count: record.canary_llm_provider_timeout_count,
         baseline_pressure_p95_x100: record.baseline_pressure_p95_x100,
         canary_pressure_p95_x100: record.canary_pressure_p95_x100,
         pressure_improvement_x100: record.pressure_improvement_x100,
