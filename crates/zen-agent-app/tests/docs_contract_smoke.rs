@@ -13,6 +13,11 @@ const V0_10_3_APPLY_CONTRACT: &str = include_str!(
 const V0_10_4_CANARY_PROMOTION_WORKFLOW: &str = include_str!(
     "../../../docs/operations/2026-07-01-zen-agent-v0.10.4-canary-promotion-workflow.md"
 );
+const V0_10_5_OPERATOR_GUIDE: &str =
+    include_str!("../../../docs/operations/2026-07-02-zen-agent-v0.10.5-operator-guide.md");
+const V0_10_5_LLM_CANARY_SLO: &str = include_str!(
+    "../../../docs/operations/2026-07-02-zen-agent-v0.10.5-llm-canary-slo-contract.md"
+);
 
 #[test]
 fn v0_10_2_m4_docs_capture_rollout_and_replay_contracts() {
@@ -128,5 +133,25 @@ fn v0_10_4_m4_docs_capture_promotion_boundary_and_non_goals() {
             !V0_10_4_CANARY_PROMOTION_WORKFLOW.contains(forbidden_claim),
             "forbidden claim {forbidden_claim}"
         );
+    }
+}
+
+#[test]
+fn v0_10_5_m4_docs_capture_llm_canary_boundary_and_non_goals() {
+    let combined = format!("{V0_10_5_OPERATOR_GUIDE}\n{V0_10_5_LLM_CANARY_SLO}");
+    for required in [
+        "ContextReductionPolicyOverride.llm",
+        "ContextReductionLlmCanaryOverride",
+        "tool_llm_summarizer_enabled",
+        "transcript_llm_autocompact_enabled",
+        "llm_breaker_open",
+        "llm_validation_failed",
+        "llm_provider_timeout",
+        "no default-on LLM",
+        "no automatic LLM promotion",
+        "full serialized regression remains M5",
+        "raw summarizer payloads are never exposed",
+    ] {
+        assert!(combined.contains(required), "missing {required}");
     }
 }
