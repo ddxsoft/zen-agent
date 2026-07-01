@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use zen_agent_domain::{
     CompactionCheckpointRecord, ContextGuardState, ContextPressureSource, ContextReductionPolicy,
     ContextReductionStats, ModelMessage, ReductionApplyMetadata, ReductionInvocation,
-    ReductionOutcome, RuntimeEventRecord, SessionId,
+    ReductionOutcome, RuntimeEventRecord, SessionId, ToolOutputContextProjectionRecord,
 };
 
 use crate::session::workflow::context_pressure::ResolvedPressureCalibration;
@@ -32,6 +32,7 @@ pub(crate) struct ReductionInput {
     pub invocation: ReductionInvocation,
     pub production_context: Option<ProductionReductionContext>,
     pub runtime_events: Vec<RuntimeEventRecord>,
+    pub tool_output_projections: Vec<ToolOutputContextProjectionRecord>,
 }
 
 impl ReductionInput {
@@ -54,6 +55,7 @@ impl ReductionInput {
             invocation,
             production_context: None,
             runtime_events: Vec::new(),
+            tool_output_projections: Vec::new(),
         }
     }
 }

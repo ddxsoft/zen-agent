@@ -650,6 +650,104 @@ async fn long_tool_loop_canary_fixture_utilization_bounded() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn tool_loop_recheck_projection_reload_drops_effective_units_without_second_llm_call(
+) -> Result<()> {
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.new_reduction_stages_enabled = true;
+    reduction.tool_llm_summarizer_enabled = true;
+    reduction.tool_summarizer_threshold_tokens = 1;
+    reduction.tool_summarizer_max_payload_tokens = 256;
+    reduction.tool_summarizer_model = Some("cheap-test-model".to_owned());
+    reduction.microcompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = true;
+    reduction.compaction_trigger_percent = 1;
+
+    let raw_marker = "repeated_tool_noise diagnostic diagnostic diagnostic";
+    let chat_model = LongToolLoopCanaryModel::new(1, 900);
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_app_with_chat_model(chat_model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let reply = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "run deterministic long tool loop canary".to_owned(),
+        )
+        .await?;
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
+    assert_eq!(tool_calls.len(), 1);
+    let projection = service
+        .task()
+        .get_tool_output_projection(tool_calls[0].tool_call_id.clone())
+        .await?
+        .expect("tool projection");
+    assert!(projection
+        .compacted_output_json
+        .contains("LLM COMPACTION CHECKPOINT"));
+    assert!(!projection.compacted_output_json.contains(raw_marker));
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    let context_signals = events
+        .iter()
+        .filter(|event| event.event_kind == "ContextSignalEmitted")
+        .map(|event| event.payload_json.clone())
+        .collect::<Vec<_>>();
+    let signal = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ContextSignalEmitted"
+                && event
+                    .payload_json
+                    .contains("reduction_invocation=tool_loop_recheck")
+                && event
+                    .payload_json
+                    .contains("reduction_stage=tool_projection_reload")
+                && event
+                    .payload_json
+                    .contains(r#""reduction_apply_mode":"projection_reload""#)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "tool-loop projection reload context signal; saw context signals: {:?}",
+                context_signals
+            )
+        });
+    let signal_payload: serde_json::Value = serde_json::from_str(&signal.payload_json)?;
+    let before = signal_payload["effective_units_before"]
+        .as_u64()
+        .expect("effective_units_before");
+    let after = signal_payload["effective_units_after"]
+        .as_u64()
+        .expect("effective_units_after");
+    assert!(after < before);
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 20)
+        .await?;
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_layer.as_deref(),
+        Some("tool_output_compaction")
+    );
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_state.as_deref(),
+        Some("succeeded")
+    );
+    Ok(())
+}
+
 #[test]
 fn submit_prompt_and_tool_loop_share_reduction_stage_order() {
     let policy = zen_agent_domain::ContextReductionPolicy::default();
@@ -1538,6 +1636,20 @@ impl ChatModelPort for LongToolLoopCanaryModel {
             .lock()
             .expect("captured request lock")
             .push(request.clone());
+        if request.tools.is_empty()
+            && request
+                .messages
+                .iter()
+                .any(|message| message.content.contains("COMPACTION SUMMARIZER REQUEST"))
+        {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant(
+                        "LLM COMPACTION CHECKPOINT\n- bounded diagnostic summary",
+                    ),
+                },
+            });
+        }
         let next_call = {
             let mut call_count = self.call_count.lock().expect("call count lock");
             *call_count += 1;

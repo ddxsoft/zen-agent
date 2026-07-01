@@ -2,7 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ContextGuardState, ContextReductionPolicy, ModelMessage, RuntimeEventKind, RuntimeEventRecord,
-    SessionId, SessionRecord, TaskRecord,
+    SessionId, SessionRecord, TaskRecord, ToolCallCompletedPayload, ToolOutputContextProjectionRecord,
 };
 
 use crate::session::workflow::{
@@ -45,6 +45,11 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
         &self,
         session_id: &SessionId,
     ) -> Result<Vec<crate::session::reduction::SourceSequenceRange>>;
+
+    async fn get_tool_output_projection(
+        &self,
+        tool_call_id: &str,
+    ) -> Result<Option<ToolOutputContextProjectionRecord>>;
 
     async fn upsert_context_guard_state(&self, state: ContextGuardState) -> Result<()>;
 
@@ -93,6 +98,40 @@ impl ModelLoopContextService {
         let replay_baseline_ranges = runtime
             .latest_compaction_replay_baseline_ranges(&session.session_id)
             .await?;
+        let message_tool_call_ids = messages
+            .iter()
+            .filter_map(|message| message.tool_call_id.as_deref().map(str::to_owned))
+            .collect::<Vec<_>>();
+        let mut event_tool_call_ids = events.iter().filter_map(|event| {
+            (event.event_kind == RuntimeEventKind::ToolCallCompleted)
+                .then(|| serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json).ok())?
+                .map(|payload| payload.tool_call_id)
+        }).collect::<Vec<_>>();
+        event_tool_call_ids.sort();
+        event_tool_call_ids.dedup();
+        let mut tool_output_projections = Vec::new();
+        for tool_call_id in &message_tool_call_ids {
+            if let Some(projection) = runtime.get_tool_output_projection(&tool_call_id).await? {
+                tool_output_projections.push(projection);
+            }
+        }
+        for (message_tool_call_id, event_tool_call_id) in
+            message_tool_call_ids.iter().zip(event_tool_call_ids.iter())
+        {
+            if tool_output_projections
+                .iter()
+                .any(|projection| projection.tool_call_id == *message_tool_call_id)
+            {
+                continue;
+            }
+            if let Some(mut projection) = runtime
+                .get_tool_output_projection(event_tool_call_id)
+                .await?
+            {
+                projection.tool_call_id = message_tool_call_id.clone();
+                tool_output_projections.push(projection);
+            }
+        }
         let applied_reduction = crate::session::reduction::reduce_tool_loop_recheck_messages(
             messages,
             &mut trace,
@@ -104,6 +143,7 @@ impl ModelLoopContextService {
             guard_state,
             replay_baseline_ranges,
             events.clone(),
+            tool_output_projections,
         )
         .await?;
         if let Some(ref guard_state) = applied_reduction.guard_state_update {

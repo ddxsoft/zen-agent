@@ -450,6 +450,16 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
             .unwrap_or_default())
     }
 
+    async fn get_tool_output_projection(
+        &self,
+        tool_call_id: &str,
+    ) -> anyhow::Result<Option<zen_agent_domain::ToolOutputContextProjectionRecord>> {
+        self.handles
+            .context_projections
+            .get_tool_output_projection(tool_call_id)
+            .await
+    }
+
     async fn upsert_context_guard_state(
         &self,
         state: zen_agent_domain::ContextGuardState,

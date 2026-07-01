@@ -11,7 +11,7 @@ use zen_agent_domain::{
 
 use super::guard;
 use super::orchestrator::{ReductionInput, ReductionResult};
-use super::stages::{deterministic_autocompact, microcompact};
+use super::stages::{deterministic_autocompact, microcompact, tool_projection_reload};
 use super::SourceSequenceRange;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,6 +173,41 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                     guard_state_update,
                     checkpoint_update: None,
                     stage: Some("replay_sequence_guard".to_owned()),
+                });
+            }
+        }
+        if !input.tool_output_projections.is_empty() {
+            let stage_result = tool_projection_reload::run_tool_projection_reload_stage(
+                input.messages.clone(),
+                input
+                    .tool_output_projections
+                    .iter()
+                    .map(|projection| tool_projection_reload::ToolProjectionReloadProjection {
+                        tool_call_id: projection.tool_call_id.clone(),
+                        projected_content: projection.compacted_output_json.clone(),
+                    })
+                    .collect(),
+            );
+            if stage_result.apply_metadata.apply_mode
+                == zen_agent_domain::ReductionApplyMode::ProjectionReload
+            {
+                return Ok(ReductionResult {
+                    outcome: ReductionOutcome::NoOp,
+                    stats: ContextReductionStats {
+                        invocation_count: 1,
+                        noop_count: 0,
+                        bytes_freed: message_content_bytes(&input.messages)
+                            .saturating_sub(message_content_bytes(&stage_result.messages))
+                            as u64,
+                    },
+                    apply_metadata: stage_result.apply_metadata,
+                    messages: stage_result.messages,
+                    guard_state_update,
+                    checkpoint_update: None,
+                    stage: Some(
+                        zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD
+                            .to_owned(),
+                    ),
                 });
             }
         }
@@ -454,6 +489,13 @@ fn utilization_percent(used_units: u32, max_units: u32) -> u32 {
     } else {
         used_units.saturating_mul(100) / max_units
     }
+}
+
+fn message_content_bytes(messages: &[ModelMessage]) -> usize {
+    messages
+        .iter()
+        .map(|message| message.content.len())
+        .sum::<usize>()
 }
 
 fn event_sequence_range(events: &[RuntimeEventRecord]) -> Option<(i64, i64)> {

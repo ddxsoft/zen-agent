@@ -414,6 +414,7 @@ pub fn reduce_messages_with_production_context_for_test(
             guard_state,
         }),
         runtime_events: Vec::new(),
+        tool_output_projections: Vec::new(),
     };
     let result = runtime.block_on(orchestrator.reduce_before_model_call(input))?;
 
@@ -517,6 +518,7 @@ fn reduce_messages_with_production_pressure_context_and_events_for_test(
             guard_state,
         }),
         runtime_events,
+        tool_output_projections: Vec::new(),
     };
     let result = runtime.block_on(orchestrator.reduce_before_model_call(input))?;
 
@@ -717,6 +719,7 @@ pub(crate) async fn reduce_submit_prompt_messages(
         replay_baseline_ranges,
         runtime_events,
         ReductionInvocation::SubmitPrompt,
+        Vec::new(),
     )
     .await
 }
@@ -730,6 +733,7 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
     guard_state: Option<ContextGuardState>,
     replay_baseline_ranges: Vec<SourceSequenceRange>,
     runtime_events: Vec<RuntimeEventRecord>,
+    tool_output_projections: Vec<zen_agent_domain::ToolOutputContextProjectionRecord>,
 ) -> Result<AppliedReduction> {
     reduce_messages_for_invocation(
         messages,
@@ -741,6 +745,7 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
         replay_baseline_ranges,
         runtime_events,
         ReductionInvocation::ToolLoopRecheck,
+        tool_output_projections,
     )
     .await
 }
@@ -966,6 +971,7 @@ async fn reduce_messages_for_invocation(
     replay_baseline_ranges: Vec<SourceSequenceRange>,
     runtime_events: Vec<RuntimeEventRecord>,
     invocation: ReductionInvocation,
+    tool_output_projections: Vec<zen_agent_domain::ToolOutputContextProjectionRecord>,
 ) -> Result<AppliedReduction> {
     if !policy.orchestrator_enabled {
         apply_reduction_trace_shadow(trace, invocation);
@@ -1002,6 +1008,7 @@ async fn reduce_messages_for_invocation(
             invocation,
             production_context: Some(production_context),
             runtime_events,
+            tool_output_projections,
         })
         .await?;
     apply_reduction_result_to_trace(trace, invocation, &result);
