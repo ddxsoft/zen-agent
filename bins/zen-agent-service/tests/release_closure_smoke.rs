@@ -3652,8 +3652,9 @@ fn v0_10_4_release_closure_links_canary_production_hardening_limits_and_rollback
             "missing v0.10.4 contract {contract}"
         );
     }
-    assert!(closure
-        .contains("2026-07-01-zen-agent-v0.10.4-m5-release-closure-implementation-plan.md"));
+    assert!(
+        closure.contains("2026-07-01-zen-agent-v0.10.4-m5-release-closure-implementation-plan.md")
+    );
     assert!(closure.contains("2026-07-01-zen-agent-v0.10.4-m5-implementation-evidence.md"));
 }
 
