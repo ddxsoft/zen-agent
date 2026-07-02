@@ -5100,7 +5100,7 @@ async fn grpc_workspace_llm_canary_metrics_are_sanitized() -> Result<()> {
             canary_window_start_unix_secs: 100,
             canary_window_end_unix_secs: 150,
             rollback_owner: "ops@example".to_owned(),
-            operator_note: Some("manual llm canary assessment".to_owned()),
+            operator_note: Some("raw prompt provider payload sk-test".to_owned()),
             intent: "ASSESS".to_owned(),
         })
         .await?
@@ -5111,7 +5111,10 @@ async fn grpc_workspace_llm_canary_metrics_are_sanitized() -> Result<()> {
     assert_eq!(record.canary_llm_breaker_open_count, 0);
     assert_eq!(record.canary_llm_validation_failure_count, 0);
     assert_eq!(record.canary_llm_provider_timeout_count, 0);
-    assert!(!format!("{record:?}").contains("raw transcript"));
+    let rendered_record = format!("{record:?}");
+    assert!(!rendered_record.contains("raw prompt"));
+    assert!(!rendered_record.contains("provider payload"));
+    assert!(!rendered_record.contains("sk-test"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

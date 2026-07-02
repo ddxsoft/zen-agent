@@ -739,7 +739,32 @@ fn sanitize_metadata(value: String, max_len: usize) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    Some(trimmed.chars().take(max_len).collect())
+    let sanitized = trimmed
+        .split_whitespace()
+        .map(redact_sensitive_metadata_token)
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(sanitized.chars().take(max_len).collect())
+}
+
+fn redact_sensitive_metadata_token(token: &str) -> String {
+    let normalized = token.to_ascii_lowercase();
+    if normalized.starts_with("sk-")
+        || normalized.contains("=sk-")
+        || normalized.contains("secret")
+        || normalized.contains("token")
+        || normalized.contains("credential")
+        || normalized.contains("raw")
+        || normalized.contains("prompt")
+        || normalized.contains("transcript")
+        || normalized.contains("provider")
+        || normalized.contains("payload")
+        || normalized.contains("summarizer")
+    {
+        "[REDACTED]".to_owned()
+    } else {
+        token.to_owned()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

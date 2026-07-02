@@ -746,6 +746,14 @@ async fn tool_loop_recheck_projection_reload_drops_effective_units_without_secon
         diagnostics.latest_llm_compaction_attempt_state.as_deref(),
         Some("succeeded")
     );
+    let rollups = service
+        .diagnostics()
+        .inspect_workspace_reduction_metrics_for_test("default".to_owned(), 0, i64::MAX)
+        .await?;
+    assert!(
+        rollups.iter().any(|rollup| rollup.llm_attempt_count > 0),
+        "tool LLM summarizer attempts must contribute to LLM canary rollups: {rollups:?}"
+    );
     Ok(())
 }
 

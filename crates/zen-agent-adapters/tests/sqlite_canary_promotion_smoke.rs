@@ -94,6 +94,99 @@ async fn canary_promotion_record_schema_excludes_raw_payload_fields() -> Result<
     Ok(())
 }
 
+#[tokio::test]
+async fn canary_promotion_schema_backfills_llm_columns_for_existing_rows() -> Result<()> {
+    let database_url = temp_sqlite_database_url("canary-promotion-existing-schema");
+    std::fs::File::create(database_url.trim_start_matches("sqlite://"))?;
+    let pool = sqlx::SqlitePool::connect(&database_url).await?;
+    sqlx::query(
+        r#"
+        CREATE TABLE canary_promotion_records (
+          record_id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL,
+          baseline_policy_digest TEXT NOT NULL,
+          canary_policy_digest TEXT NOT NULL,
+          baseline_policy_source TEXT NOT NULL,
+          canary_policy_source TEXT NOT NULL,
+          provider TEXT NOT NULL,
+          model TEXT NOT NULL,
+          effective_max_context_units INTEGER NOT NULL,
+          invocation_kind TEXT NOT NULL,
+          sample_schema_revision INTEGER NOT NULL,
+          baseline_window_start_unix_secs INTEGER NOT NULL,
+          baseline_window_end_unix_secs INTEGER NOT NULL,
+          canary_window_start_unix_secs INTEGER NOT NULL,
+          canary_window_end_unix_secs INTEGER NOT NULL,
+          baseline_eligible_invocation_count INTEGER NOT NULL,
+          canary_eligible_invocation_count INTEGER NOT NULL,
+          baseline_context_exhausted_rate_bps INTEGER NOT NULL,
+          canary_context_exhausted_rate_bps INTEGER NOT NULL,
+          baseline_compaction_disabled_rate_bps INTEGER NOT NULL,
+          canary_compaction_disabled_rate_bps INTEGER NOT NULL,
+          baseline_replay_baseline_skip_rate_bps INTEGER NOT NULL,
+          canary_replay_baseline_skip_rate_bps INTEGER NOT NULL,
+          baseline_pressure_p95_x100 INTEGER,
+          canary_pressure_p95_x100 INTEGER,
+          pressure_improvement_x100 INTEGER,
+          degraded_reason_nonzero INTEGER NOT NULL,
+          slo_verdict TEXT NOT NULL,
+          insufficient_data_reason TEXT,
+          rollback_owner TEXT NOT NULL,
+          operator_note TEXT,
+          recorded_at_unix_secs INTEGER NOT NULL
+        )
+        "#,
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO canary_promotion_records (
+          record_id, workspace_id, baseline_policy_digest, canary_policy_digest,
+          baseline_policy_source, canary_policy_source, provider, model,
+          effective_max_context_units, invocation_kind, sample_schema_revision,
+          baseline_window_start_unix_secs, baseline_window_end_unix_secs,
+          canary_window_start_unix_secs, canary_window_end_unix_secs,
+          baseline_eligible_invocation_count, canary_eligible_invocation_count,
+          baseline_context_exhausted_rate_bps, canary_context_exhausted_rate_bps,
+          baseline_compaction_disabled_rate_bps, canary_compaction_disabled_rate_bps,
+          baseline_replay_baseline_skip_rate_bps, canary_replay_baseline_skip_rate_bps,
+          baseline_pressure_p95_x100, canary_pressure_p95_x100, pressure_improvement_x100,
+          degraded_reason_nonzero, slo_verdict, insufficient_data_reason,
+          rollback_owner, operator_note, recorded_at_unix_secs
+        )
+        VALUES (
+          'legacy-record', 'workspace-a', 'sha256:baseline', 'sha256:canary',
+          'release_default', 'workspace_override', 'test', 'model-a',
+          10000, 'submit_prompt', 1,
+          0, 60, 60, 120,
+          50, 50, 0, 0, 0, 0, 0, 0,
+          8000, 7400, 600,
+          0, 'pass', NULL,
+          'ops@example', NULL, 1700000000
+        )
+        "#,
+    )
+    .execute(&pool)
+    .await?;
+    pool.close().await;
+
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let loaded = store
+        .get_canary_promotion_record("legacy-record".to_owned())
+        .await?
+        .expect("legacy record");
+    assert_eq!(loaded.baseline_llm_attempt_count, 0);
+    assert_eq!(loaded.canary_llm_attempt_count, 0);
+    assert_eq!(loaded.baseline_llm_breaker_open_count, 0);
+    assert_eq!(loaded.canary_llm_breaker_open_count, 0);
+    assert_eq!(loaded.baseline_llm_validation_failure_count, 0);
+    assert_eq!(loaded.canary_llm_validation_failure_count, 0);
+    assert_eq!(loaded.baseline_llm_provider_timeout_count, 0);
+    assert_eq!(loaded.canary_llm_provider_timeout_count, 0);
+    Ok(())
+}
+
 fn sample_record(
     record_id: &str,
     workspace_id: &str,
