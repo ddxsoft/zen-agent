@@ -171,6 +171,51 @@ async fn queue_channel_assistant_response_for_thread_targets_exact_binding() -> 
 }
 
 #[tokio::test]
+async fn task_completion_queues_channel_delivery_from_prompt_evidence() -> anyhow::Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:m2-auto-hook".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve auto hook thread".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let accepted = service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "m2-auto-hook-msg".to_owned(),
+            external_thread_id: "subject:m2-auto-hook".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            text: "please produce a normal answer".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    assert_eq!(accepted.task_lifecycle_state, "COMPLETED");
+    let attempts = service.channel().list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].state, "QUEUED");
+    Ok(())
+}
+
+#[tokio::test]
 async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() -> anyhow::Result<()>
 {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()

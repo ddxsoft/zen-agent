@@ -5,7 +5,8 @@ use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer,
-    HookLifecycleEvent, ReductionInvocation, ReductionOutcome, RuntimeEventKind,
+    ChannelPromptEvidenceRecordedPayload, HookLifecycleEvent, ReductionInvocation, ReductionOutcome,
+    RuntimeEventKind,
     RuntimeEventRecord, SessionId, SessionLifecycleState, SessionRecord, TaskEventRecord, TaskId,
     TaskLifecycleState, TaskRecord,
 };
@@ -313,6 +314,54 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
             task_events,
         )
         .await
+    }
+
+    async fn maybe_queue_channel_delivery_on_task_completion(
+        &self,
+        completed_task: &TaskRecord,
+        assistant_text: &str,
+    ) {
+        if completed_task.lifecycle_state != TaskLifecycleState::Completed {
+            return;
+        }
+        let Ok(events) = self
+            .handles
+            .runtime_events
+            .list_session_events(&completed_task.session_id)
+            .await
+        else {
+            return;
+        };
+        let Some(evidence) = crate::task::diagnostics::latest_channel_prompt_evidence(
+            &events,
+            Some(&completed_task.task_id.0.to_string()),
+        ) else {
+            return;
+        };
+        let payload = ChannelPromptEvidenceRecordedPayload {
+            task_id: evidence.task_id,
+            adapter_id: evidence.adapter_id,
+            channel_kind: evidence.channel_kind,
+            risk_class: evidence.risk_class,
+            external_message_id: evidence.external_message_id,
+            external_thread_id: evidence.external_thread_id,
+            external_user_id: evidence.external_user_id,
+            identity_binding_id: evidence.identity_binding_id,
+            thread_binding_id: evidence.thread_binding_id,
+            binding_state: evidence.binding_state,
+            attachment_skipped_reason: evidence.attachment_skipped_reason,
+            ingress_diagnostic_id: evidence.ingress_diagnostic_id,
+            source_ingress_event_id: evidence.source_ingress_event_id,
+        };
+        let _queue_result = self
+            .services
+            .channel
+            .queue_channel_task_completion_delivery(
+                completed_task.task_id.clone(),
+                payload,
+                assistant_text.to_owned(),
+            )
+            .await;
     }
 
     async fn append_task_state_changed(

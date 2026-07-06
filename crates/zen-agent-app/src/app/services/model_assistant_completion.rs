@@ -69,6 +69,12 @@ pub(crate) trait ModelAssistantCompletionRuntimePort: Sync {
         task_events: &mut Vec<TaskEventRecord>,
     ) -> Result<TaskRecord>;
 
+    async fn maybe_queue_channel_delivery_on_task_completion(
+        &self,
+        completed_task: &TaskRecord,
+        assistant_text: &str,
+    );
+
     async fn append_task_state_changed(
         &self,
         session_id: &SessionId,
@@ -181,6 +187,9 @@ impl ModelAssistantCompletionService {
                 task_events,
             )
             .await?;
+        runtime
+            .maybe_queue_channel_delivery_on_task_completion(&completed_task, &assistant_text)
+            .await;
         runtime
             .append_task_state_changed(
                 &session.session_id,
