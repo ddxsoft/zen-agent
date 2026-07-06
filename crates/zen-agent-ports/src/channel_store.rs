@@ -4,9 +4,10 @@ use time::OffsetDateTime;
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelId, ChannelIdentityBinding,
     ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
-    ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt,
-    DeliveryAttemptId, EgressEvent, EgressEventId, FeishuCallbackEvidence, FeishuCallbackReceipt,
-    FeishuChannelCheckEvidence, FeishuChannelConfig, IngressEvent, SessionId,
+    ChannelTaskDeliveryLink, ChannelThreadBinding, ChannelThreadBindingId,
+    ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, EgressEvent, EgressEventId,
+    FeishuCallbackEvidence, FeishuCallbackReceipt, FeishuChannelCheckEvidence, FeishuChannelConfig,
+    IngressEvent, SessionId, TaskId,
 };
 
 #[async_trait]
@@ -92,6 +93,15 @@ pub trait ChannelStorePort: Send + Sync {
         &self,
         attempt_id: &DeliveryAttemptId,
     ) -> Result<Option<DeliveryAttempt>>;
+    async fn record_task_delivery_link(
+        &self,
+        link: ChannelTaskDeliveryLink,
+    ) -> Result<ChannelTaskDeliveryLink>;
+    async fn get_task_delivery_link(
+        &self,
+        task_id: &TaskId,
+        delivery_purpose: &str,
+    ) -> Result<Option<ChannelTaskDeliveryLink>>;
     async fn update_delivery_attempt(&self, attempt: DeliveryAttempt) -> Result<DeliveryAttempt>;
     async fn list_delivery_attempts(&self, limit: usize) -> Result<Vec<DeliveryAttempt>>;
     async fn list_due_delivery_attempts(

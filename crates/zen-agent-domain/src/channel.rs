@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::SessionId;
+use crate::{SessionId, TaskId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ChannelId(pub Uuid);
@@ -28,6 +28,9 @@ pub struct ChannelBindingDecisionId(pub Uuid);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ChannelIngressDiagnosticId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ChannelTaskDeliveryLinkId(pub Uuid);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FeishuChannelConfigId(pub Uuid);
@@ -575,6 +578,77 @@ impl DeliveryAttemptState {
             Self::Canceled => "CANCELED",
         }
     }
+}
+
+pub const CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY: &str = "task_completion_reply";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChannelDeliveryPurpose {
+    TaskCompletionReply,
+}
+
+impl ChannelDeliveryPurpose {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TaskCompletionReply => CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelDeliverySource {
+    pub delivery_purpose: ChannelDeliveryPurpose,
+    pub task_id: Option<String>,
+}
+
+impl ChannelDeliverySource {
+    pub fn task_completion_reply(task_id: impl Into<String>) -> Self {
+        Self {
+            delivery_purpose: ChannelDeliveryPurpose::TaskCompletionReply,
+            task_id: Some(task_id.into()),
+        }
+    }
+
+    pub fn delivery_purpose(&self) -> &'static str {
+        self.delivery_purpose.as_str()
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if let Some(task_id) = self.task_id.as_deref() {
+            ensure_redaction_safe_summary("channel delivery source task id", task_id)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn build_external_thread_key(
+    channel_family: impl AsRef<str>,
+    external_thread_id: impl AsRef<str>,
+) -> Result<String> {
+    let family = channel_family.as_ref().trim().to_ascii_lowercase();
+    let thread_id = external_thread_id.as_ref().trim();
+    ensure_redaction_safe_summary("channel external thread key family", &family)?;
+    ensure_redaction_safe_summary("channel external thread id", thread_id)?;
+    ensure!(
+        family.chars().all(|ch| ch.is_ascii_lowercase()
+            || ch.is_ascii_digit()
+            || ch == '.'
+            || ch == '-'
+            || ch == '_'),
+        "channel external thread key family must be canonical"
+    );
+    Ok(format!("{family}:{thread_id}"))
+}
+
+pub fn build_delivery_target(
+    adapter_id: impl AsRef<str>,
+    external_thread_key: impl AsRef<str>,
+) -> Result<String> {
+    let adapter_id = adapter_id.as_ref().trim();
+    let external_thread_key = external_thread_key.as_ref().trim();
+    ensure_redaction_safe_summary("channel delivery target adapter id", adapter_id)?;
+    ensure_redaction_safe_summary("channel delivery target thread key", external_thread_key)?;
+    Ok(format!("{adapter_id}:{external_thread_key}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1127,6 +1201,23 @@ impl DeliveryAttempt {
                 "sent delivery requires adapter payload hash"
             );
         }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelTaskDeliveryLink {
+    pub task_delivery_link_id: ChannelTaskDeliveryLinkId,
+    pub task_id: TaskId,
+    pub delivery_purpose: String,
+    pub egress_event_id: EgressEventId,
+    pub delivery_attempt_id: DeliveryAttemptId,
+    pub created_at: OffsetDateTime,
+}
+
+impl ChannelTaskDeliveryLink {
+    pub fn validate(&self) -> Result<()> {
+        ensure_redaction_safe_summary("channel task delivery purpose", &self.delivery_purpose)?;
         Ok(())
     }
 }

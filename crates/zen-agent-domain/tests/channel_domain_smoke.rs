@@ -455,6 +455,74 @@ fn existing_feishu_channel_kind_rows_remain_valid() {
 }
 
 #[test]
+fn external_thread_keys_are_canonical_and_redaction_safe() {
+    use zen_agent_domain::{build_delivery_target, build_external_thread_key};
+
+    let feishu = build_external_thread_key("feishu", " oc_fixture_chat ").unwrap();
+    let email = build_external_thread_key("email", " subject:v0.11 ").unwrap();
+    let gateway = build_external_thread_key("gateway.loopback", " thread-123 ").unwrap();
+
+    assert_eq!(feishu, "feishu:oc_fixture_chat");
+    assert_eq!(email, "email:subject:v0.11");
+    assert_eq!(gateway, "gateway.loopback:thread-123");
+    assert_eq!(
+        build_delivery_target("feishu.default", &feishu).unwrap(),
+        "feishu.default:feishu:oc_fixture_chat"
+    );
+    assert!(build_external_thread_key("feishu", "tenant_access_token=plain").is_err());
+    assert!(build_delivery_target("app_secret=plain", &feishu).is_err());
+}
+
+#[test]
+fn channel_delivery_source_and_purpose_strings_are_stable() {
+    use zen_agent_domain::{
+        ChannelDeliveryPurpose, ChannelDeliverySource,
+        CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
+    };
+
+    assert_eq!(
+        ChannelDeliveryPurpose::TaskCompletionReply.as_str(),
+        "task_completion_reply"
+    );
+    assert_eq!(
+        CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
+        "task_completion_reply"
+    );
+
+    let source = ChannelDeliverySource::task_completion_reply("task-123");
+    assert_eq!(source.delivery_purpose(), "task_completion_reply");
+    assert_eq!(source.task_id.as_deref(), Some("task-123"));
+    assert!(source.validate().is_ok());
+
+    let unsafe_source = ChannelDeliverySource::task_completion_reply("app_secret=plain");
+    assert!(unsafe_source.validate().is_err());
+}
+
+#[test]
+fn channel_task_delivery_link_validates_task_delivery_idempotency_contract() {
+    use zen_agent_domain::{
+        ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, DeliveryAttemptId, EgressEventId,
+        TaskId, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
+    };
+
+    let now = OffsetDateTime::now_utc();
+    let link = ChannelTaskDeliveryLink {
+        task_delivery_link_id: ChannelTaskDeliveryLinkId(Uuid::new_v4()),
+        task_id: TaskId(Uuid::new_v4()),
+        delivery_purpose: CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY.to_owned(),
+        egress_event_id: EgressEventId(Uuid::new_v4()),
+        delivery_attempt_id: DeliveryAttemptId(Uuid::new_v4()),
+        created_at: now,
+    };
+
+    assert!(link.validate().is_ok());
+
+    let mut invalid = link;
+    invalid.delivery_purpose = " ".to_owned();
+    assert!(invalid.validate().is_err());
+}
+
+#[test]
 fn feishu_callback_receipt_rejects_raw_payload_and_secret_like_summaries() {
     let now = OffsetDateTime::now_utc();
     let receipt = FeishuCallbackReceipt {

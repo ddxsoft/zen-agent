@@ -4,11 +4,11 @@ use uuid::Uuid;
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
     ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
-    ChannelIngressDiagnostic, ChannelKind, ChannelRiskClass, ChannelThreadBinding,
-    ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId,
-    EgressEvent, EgressEventId, FeishuCallbackEventMode, FeishuCallbackEvidence,
+    ChannelIngressDiagnostic, ChannelKind, ChannelRiskClass, ChannelTaskDeliveryLink,
+    ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt,
+    DeliveryAttemptId, EgressEvent, EgressEventId, FeishuCallbackEventMode, FeishuCallbackEvidence,
     FeishuCallbackReceipt, FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
-    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, SessionId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, SessionId, TaskId,
 };
 use zen_agent_ports::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelStorePort, ChannelTransportPort,
@@ -238,6 +238,19 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
             &self,
             _attempt_id: &DeliveryAttemptId,
         ) -> anyhow::Result<Option<DeliveryAttempt>> {
+            Ok(None)
+        }
+        async fn record_task_delivery_link(
+            &self,
+            link: ChannelTaskDeliveryLink,
+        ) -> anyhow::Result<ChannelTaskDeliveryLink> {
+            Ok(link)
+        }
+        async fn get_task_delivery_link(
+            &self,
+            _task_id: &TaskId,
+            _delivery_purpose: &str,
+        ) -> anyhow::Result<Option<ChannelTaskDeliveryLink>> {
             Ok(None)
         }
         async fn update_delivery_attempt(
@@ -509,6 +522,19 @@ async fn feishu_channel_store_port_exposes_config_and_evidence_contracts() -> an
             &self,
             _attempt_id: &DeliveryAttemptId,
         ) -> anyhow::Result<Option<DeliveryAttempt>> {
+            Ok(None)
+        }
+        async fn record_task_delivery_link(
+            &self,
+            link: ChannelTaskDeliveryLink,
+        ) -> anyhow::Result<ChannelTaskDeliveryLink> {
+            Ok(link)
+        }
+        async fn get_task_delivery_link(
+            &self,
+            _task_id: &TaskId,
+            _delivery_purpose: &str,
+        ) -> anyhow::Result<Option<ChannelTaskDeliveryLink>> {
             Ok(None)
         }
         async fn update_delivery_attempt(

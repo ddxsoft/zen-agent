@@ -5,12 +5,13 @@ use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
     ChannelIdentityBinding, ChannelIdentityBindingState, ChannelIngressDiagnostic,
-    ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState, ChannelThreadBinding,
-    DeliveryAttempt, DeliveryAttemptState, EgressEvent, FeishuCallbackEventMode,
+    ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState,
+    ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding, DeliveryAttempt,
+    DeliveryAttemptId, DeliveryAttemptState, EgressEvent, EgressEventId, FeishuCallbackEventMode,
     FeishuCallbackEvidence, FeishuCallbackReceipt, FeishuCallbackReceiptId,
     FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
     FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, SessionId,
-    SessionLifecycleState, SessionRecord,
+    SessionLifecycleState, SessionRecord, TaskId, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
 };
 use zen_agent_ports::{ChannelStorePort, SessionStorePort};
 
@@ -573,5 +574,66 @@ async fn sqlite_channel_store_persists_delivery_retry_diagnostics() -> Result<()
         .get_egress_event(&egress.egress_event_id)
         .await?
         .is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_channel_store_persists_task_delivery_link() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-task-delivery-link");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    let task_id = TaskId(Uuid::new_v4());
+    let link = ChannelTaskDeliveryLink {
+        task_delivery_link_id: ChannelTaskDeliveryLinkId(Uuid::new_v4()),
+        task_id: task_id.clone(),
+        delivery_purpose: CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY.to_owned(),
+        egress_event_id: EgressEventId(Uuid::new_v4()),
+        delivery_attempt_id: DeliveryAttemptId(Uuid::new_v4()),
+        created_at: now,
+    };
+
+    let saved = store.record_task_delivery_link(link.clone()).await?;
+    let loaded = store
+        .get_task_delivery_link(&task_id, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY)
+        .await?
+        .expect("task delivery link");
+
+    assert_eq!(saved.task_delivery_link_id, loaded.task_delivery_link_id);
+    assert_eq!(loaded.egress_event_id, link.egress_event_id);
+    assert_eq!(loaded.delivery_attempt_id, link.delivery_attempt_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_channel_store_rejects_duplicate_task_delivery_purpose() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-task-delivery-link-duplicate");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let task_id = TaskId(Uuid::new_v4());
+
+    let first = ChannelTaskDeliveryLink {
+        task_delivery_link_id: ChannelTaskDeliveryLinkId(Uuid::new_v4()),
+        task_id: task_id.clone(),
+        delivery_purpose: CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY.to_owned(),
+        egress_event_id: EgressEventId(Uuid::new_v4()),
+        delivery_attempt_id: DeliveryAttemptId(Uuid::new_v4()),
+        created_at: now,
+    };
+    let duplicate = ChannelTaskDeliveryLink {
+        task_delivery_link_id: ChannelTaskDeliveryLinkId(Uuid::new_v4()),
+        egress_event_id: EgressEventId(Uuid::new_v4()),
+        delivery_attempt_id: DeliveryAttemptId(Uuid::new_v4()),
+        ..first.clone()
+    };
+
+    store.record_task_delivery_link(first.clone()).await?;
+    assert!(store.record_task_delivery_link(duplicate).await.is_err());
+
+    let loaded = store
+        .get_task_delivery_link(&task_id, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY)
+        .await?
+        .expect("original link remains");
+    assert_eq!(loaded.task_delivery_link_id, first.task_delivery_link_id);
     Ok(())
 }

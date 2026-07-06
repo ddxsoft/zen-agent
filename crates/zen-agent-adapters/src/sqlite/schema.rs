@@ -1366,6 +1366,22 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS channel_task_delivery_links (
+            task_delivery_link_id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            delivery_purpose TEXT NOT NULL,
+            egress_event_id TEXT NOT NULL,
+            delivery_attempt_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(task_id, delivery_purpose)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS feishu_channel_configs (
             config_id TEXT PRIMARY KEY,
             adapter_id TEXT NOT NULL UNIQUE,
@@ -2583,6 +2599,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_channel_delivery_state
         ON channel_delivery_attempts(state, created_at DESC, delivery_attempt_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_task_delivery_links_task
+        ON channel_task_delivery_links(task_id, delivery_purpose);
         "#,
     )
     .execute(pool)

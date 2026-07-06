@@ -7,12 +7,13 @@ use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelBindingDecisionKind,
     ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
     ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
-    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
-    ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState,
-    EgressEvent, EgressEventId, EgressEventKind, FeishuCallbackEventMode, FeishuCallbackEvidence,
-    FeishuCallbackReceipt, FeishuCallbackReceiptId, FeishuChannelCheckEvidence,
-    FeishuChannelConfig, FeishuChannelConfigId, FeishuChannelReadinessState,
-    FeishuChannelReasonCode, IngressEvent, IngressEventId, IngressEventKind, SessionId,
+    ChannelRiskClass, ChannelState, ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId,
+    ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt,
+    DeliveryAttemptId, DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind,
+    FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackReceipt,
+    FeishuCallbackReceiptId, FeishuChannelCheckEvidence, FeishuChannelConfig,
+    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent,
+    IngressEventId, IngressEventKind, SessionId, TaskId,
 };
 use zen_agent_ports::ChannelStorePort;
 
@@ -566,6 +567,51 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         row.map(map_delivery_attempt_row).transpose()
     }
 
+    async fn record_task_delivery_link(
+        &self,
+        link: ChannelTaskDeliveryLink,
+    ) -> Result<ChannelTaskDeliveryLink> {
+        link.validate()?;
+        sqlx::query(
+            r#"
+            INSERT INTO channel_task_delivery_links (
+                task_delivery_link_id, task_id, delivery_purpose,
+                egress_event_id, delivery_attempt_id, created_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "#,
+        )
+        .bind(link.task_delivery_link_id.0.to_string())
+        .bind(link.task_id.0.to_string())
+        .bind(link.delivery_purpose.clone())
+        .bind(link.egress_event_id.0.to_string())
+        .bind(link.delivery_attempt_id.0.to_string())
+        .bind(format_timestamp(link.created_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(link)
+    }
+
+    async fn get_task_delivery_link(
+        &self,
+        task_id: &TaskId,
+        delivery_purpose: &str,
+    ) -> Result<Option<ChannelTaskDeliveryLink>> {
+        let row = sqlx::query(
+            r#"
+            SELECT task_delivery_link_id, task_id, delivery_purpose,
+                   egress_event_id, delivery_attempt_id, created_at
+            FROM channel_task_delivery_links
+            WHERE task_id = ?1 AND delivery_purpose = ?2
+            "#,
+        )
+        .bind(task_id.0.to_string())
+        .bind(delivery_purpose)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_task_delivery_link_row).transpose()
+    }
+
     async fn update_delivery_attempt(&self, attempt: DeliveryAttempt) -> Result<DeliveryAttempt> {
         attempt.validate()?;
         sqlx::query(
@@ -1112,6 +1158,21 @@ fn map_delivery_attempt_row(row: sqlx::sqlite::SqliteRow) -> Result<DeliveryAtte
         adapter_payload_hash: row.get("adapter_payload_hash"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+    })
+}
+
+fn map_task_delivery_link_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelTaskDeliveryLink> {
+    Ok(ChannelTaskDeliveryLink {
+        task_delivery_link_id: ChannelTaskDeliveryLinkId(Uuid::parse_str(
+            row.get::<&str, _>("task_delivery_link_id"),
+        )?),
+        task_id: TaskId(Uuid::parse_str(row.get::<&str, _>("task_id"))?),
+        delivery_purpose: row.get("delivery_purpose"),
+        egress_event_id: EgressEventId(Uuid::parse_str(row.get::<&str, _>("egress_event_id"))?),
+        delivery_attempt_id: DeliveryAttemptId(Uuid::parse_str(
+            row.get::<&str, _>("delivery_attempt_id"),
+        )?),
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     })
 }
 
