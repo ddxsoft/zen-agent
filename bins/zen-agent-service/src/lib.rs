@@ -23,6 +23,10 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
         background_scheduler_enabled: config::default_background_scheduler_enabled(),
         background_scheduler_tick_interval_ms:
             config::default_background_scheduler_tick_interval_ms(),
+        channel_delivery_ticker_enabled: config::default_channel_delivery_ticker_enabled(),
+        channel_delivery_tick_interval_ms: config::default_channel_delivery_tick_interval_ms(),
+        channel_delivery_tick_batch_limit: config::default_channel_delivery_tick_batch_limit(),
+        channel_delivery_ticker_adapter_ids: config::default_channel_delivery_ticker_adapter_ids(),
         memory_deposition_policy: Default::default(),
         chat_model: ResolvedChatModelConfig::stub_default(),
     })
@@ -70,6 +74,11 @@ where
             background_scheduler_enabled: config::default_background_scheduler_enabled(),
             background_scheduler_tick_interval_ms:
                 config::default_background_scheduler_tick_interval_ms(),
+            channel_delivery_ticker_enabled: config::default_channel_delivery_ticker_enabled(),
+            channel_delivery_tick_interval_ms: config::default_channel_delivery_tick_interval_ms(),
+            channel_delivery_tick_batch_limit: config::default_channel_delivery_tick_batch_limit(),
+            channel_delivery_ticker_adapter_ids:
+                config::default_channel_delivery_ticker_adapter_ids(),
             memory_deposition_policy: Default::default(),
             chat_model: ResolvedChatModelConfig::stub_default(),
         },
@@ -96,6 +105,11 @@ where
             background_scheduler_enabled: config::default_background_scheduler_enabled(),
             background_scheduler_tick_interval_ms:
                 config::default_background_scheduler_tick_interval_ms(),
+            channel_delivery_ticker_enabled: config::default_channel_delivery_ticker_enabled(),
+            channel_delivery_tick_interval_ms: config::default_channel_delivery_tick_interval_ms(),
+            channel_delivery_tick_batch_limit: config::default_channel_delivery_tick_batch_limit(),
+            channel_delivery_ticker_adapter_ids:
+                config::default_channel_delivery_ticker_adapter_ids(),
             memory_deposition_policy: Default::default(),
             chat_model: ResolvedChatModelConfig::stub_default(),
         },

@@ -4,8 +4,9 @@ use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use zen_agent_core::{
-    load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
-    ChatModelProfileConfig, LocalProfileLayout, MemoryDepositionProfileConfig, ModelProfileEntry,
+    load_service_profile_config, BackgroundSchedulerProfileConfig,
+    ChannelDeliveryTickerProfileConfig, CapabilitySupportState, ChatModelProfileConfig,
+    LocalProfileLayout, MemoryDepositionProfileConfig, ModelProfileEntry,
     ProviderCapabilityProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
@@ -21,6 +22,10 @@ pub struct ResolvedServiceConfig {
     pub workspace_root: PathBuf,
     pub background_scheduler_enabled: bool,
     pub background_scheduler_tick_interval_ms: u64,
+    pub channel_delivery_ticker_enabled: bool,
+    pub channel_delivery_tick_interval_ms: u64,
+    pub channel_delivery_tick_batch_limit: usize,
+    pub channel_delivery_ticker_adapter_ids: Vec<String>,
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub chat_model: ResolvedChatModelConfig,
 }
@@ -270,6 +275,22 @@ pub fn default_background_scheduler_tick_interval_ms() -> u64 {
     100
 }
 
+pub fn default_channel_delivery_ticker_enabled() -> bool {
+    false
+}
+
+pub fn default_channel_delivery_tick_interval_ms() -> u64 {
+    2_000
+}
+
+pub fn default_channel_delivery_tick_batch_limit() -> usize {
+    20
+}
+
+pub fn default_channel_delivery_ticker_adapter_ids() -> Vec<String> {
+    vec!["feishu.default".to_owned()]
+}
+
 pub fn resolve_service_config(
     explicit_bind_address: Option<SocketAddr>,
     explicit_database_url: Option<String>,
@@ -328,6 +349,26 @@ pub fn resolve_service_config(
             .as_ref()
             .and_then(|config| config.background_scheduler.as_ref()),
     )?;
+    let channel_delivery_ticker_enabled = resolve_channel_delivery_ticker_enabled(
+        profile
+            .as_ref()
+            .and_then(|config| config.channel_delivery_ticker.as_ref()),
+    )?;
+    let channel_delivery_tick_interval_ms = resolve_channel_delivery_tick_interval_ms(
+        profile
+            .as_ref()
+            .and_then(|config| config.channel_delivery_ticker.as_ref()),
+    )?;
+    let channel_delivery_tick_batch_limit = resolve_channel_delivery_tick_batch_limit(
+        profile
+            .as_ref()
+            .and_then(|config| config.channel_delivery_ticker.as_ref()),
+    )?;
+    let channel_delivery_ticker_adapter_ids = resolve_channel_delivery_ticker_adapter_ids(
+        profile
+            .as_ref()
+            .and_then(|config| config.channel_delivery_ticker.as_ref()),
+    )?;
     let memory_deposition_policy = resolve_memory_deposition_policy(
         profile
             .as_ref()
@@ -341,6 +382,10 @@ pub fn resolve_service_config(
         workspace_root,
         background_scheduler_enabled,
         background_scheduler_tick_interval_ms,
+        channel_delivery_ticker_enabled,
+        channel_delivery_tick_interval_ms,
+        channel_delivery_tick_batch_limit,
+        channel_delivery_ticker_adapter_ids,
         memory_deposition_policy,
         chat_model,
     })
@@ -452,6 +497,95 @@ fn resolve_background_scheduler_tick_interval_ms(
     }
 
     Ok(value)
+}
+
+fn resolve_channel_delivery_ticker_enabled(
+    profile: Option<&ChannelDeliveryTickerProfileConfig>,
+) -> Result<bool> {
+    env::var("ZEN_AGENT_CHANNEL_DELIVERY_TICKER_ENABLED")
+        .ok()
+        .map(|raw| parse_bool("ZEN_AGENT_CHANNEL_DELIVERY_TICKER_ENABLED", &raw))
+        .transpose()
+        .map(|value| {
+            value
+                .or_else(|| profile.and_then(|config| config.enabled))
+                .unwrap_or_else(default_channel_delivery_ticker_enabled)
+        })
+}
+
+fn resolve_channel_delivery_tick_interval_ms(
+    profile: Option<&ChannelDeliveryTickerProfileConfig>,
+) -> Result<u64> {
+    let value = env::var("ZEN_AGENT_CHANNEL_DELIVERY_TICK_INTERVAL_MS")
+        .ok()
+        .map(|raw| {
+            raw.parse::<u64>()
+                .context("invalid ZEN_AGENT_CHANNEL_DELIVERY_TICK_INTERVAL_MS")
+        })
+        .transpose()?
+        .or_else(|| profile.and_then(|config| config.tick_interval_ms))
+        .unwrap_or_else(default_channel_delivery_tick_interval_ms);
+
+    if value == 0 {
+        return Err(anyhow!(
+            "channel delivery ticker tick_interval_ms must be greater than 0"
+        ));
+    }
+
+    Ok(value)
+}
+
+fn resolve_channel_delivery_tick_batch_limit(
+    profile: Option<&ChannelDeliveryTickerProfileConfig>,
+) -> Result<usize> {
+    let value = env::var("ZEN_AGENT_CHANNEL_DELIVERY_TICK_BATCH_LIMIT")
+        .ok()
+        .map(|raw| {
+            raw.parse::<usize>()
+                .context("invalid ZEN_AGENT_CHANNEL_DELIVERY_TICK_BATCH_LIMIT")
+        })
+        .transpose()?
+        .or_else(|| profile.and_then(|config| config.batch_limit))
+        .unwrap_or_else(default_channel_delivery_tick_batch_limit);
+
+    if value == 0 {
+        return Err(anyhow!(
+            "channel delivery ticker batch_limit must be greater than 0"
+        ));
+    }
+
+    Ok(value)
+}
+
+fn resolve_channel_delivery_ticker_adapter_ids(
+    profile: Option<&ChannelDeliveryTickerProfileConfig>,
+) -> Result<Vec<String>> {
+    let raw_ids = env::var("ZEN_AGENT_CHANNEL_DELIVERY_TICKER_ADAPTER_IDS")
+        .ok()
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .map(ToOwned::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .or_else(|| profile.map(|config| config.adapter_ids.clone()))
+        .unwrap_or_else(default_channel_delivery_ticker_adapter_ids);
+
+    let mut seen = HashSet::new();
+    let mut ids = Vec::new();
+    for id in raw_ids {
+        let id = id.trim().to_owned();
+        if id.is_empty() {
+            return Err(anyhow!(
+                "channel delivery ticker adapter_ids must be non-empty"
+            ));
+        }
+        if seen.insert(id.clone()) {
+            ids.push(id);
+        }
+    }
+
+    Ok(ids)
 }
 
 fn parse_bool(name: &str, raw: &str) -> Result<bool> {
@@ -780,4 +914,20 @@ fn required_chat_model_field(
     }
 
     Ok(value)
+}
+
+#[cfg(test)]
+mod channel_delivery_ticker_config_tests {
+    use super::*;
+
+    #[test]
+    fn channel_delivery_ticker_defaults_to_disabled() {
+        assert!(!default_channel_delivery_ticker_enabled());
+        assert_eq!(default_channel_delivery_tick_interval_ms(), 2_000);
+        assert_eq!(default_channel_delivery_tick_batch_limit(), 20);
+        assert_eq!(
+            default_channel_delivery_ticker_adapter_ids(),
+            vec!["feishu.default".to_owned()]
+        );
+    }
 }

@@ -83,6 +83,8 @@ pub struct ServiceProfileConfig {
     pub workspace_root: Option<String>,
     pub background_scheduler: Option<BackgroundSchedulerProfileConfig>,
     #[serde(default)]
+    pub channel_delivery_ticker: Option<ChannelDeliveryTickerProfileConfig>,
+    #[serde(default)]
     pub memory_deposition: Option<MemoryDepositionProfileConfig>,
     pub chat_model: ChatModelProfileConfig,
 }
@@ -119,6 +121,15 @@ pub struct MemoryArchivistThresholdProfileConfig {
 pub struct BackgroundSchedulerProfileConfig {
     pub enabled: Option<bool>,
     pub tick_interval_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelDeliveryTickerProfileConfig {
+    pub enabled: Option<bool>,
+    pub tick_interval_ms: Option<u64>,
+    pub batch_limit: Option<usize>,
+    #[serde(default)]
+    pub adapter_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +218,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
                 enabled: Some(DEFAULT_BACKGROUND_SCHEDULER_ENABLED),
                 tick_interval_ms: Some(DEFAULT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS),
             }),
+            channel_delivery_ticker: None,
             memory_deposition: None,
             chat_model: ChatModelProfileConfig {
                 provider: DEFAULT_CHAT_MODEL_PROVIDER.to_owned(),

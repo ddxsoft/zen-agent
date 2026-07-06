@@ -7,9 +7,10 @@ pub use compression::{
 pub use local_profile::{
     initialize_workspace_local_profile, load_client_profile_config, load_service_profile_config,
     BackgroundSchedulerProfileConfig, CapabilityName, CapabilitySupportProfileConfig,
-    CapabilitySupportState, ChatModelProfileConfig, ClientProfileConfig, LocalProfileLayout,
-    MemoryArchivistThresholdProfileConfig, MemoryDepositionProfileConfig, ModelProfileEntry,
-    ProviderCapabilityProfileConfig, ServiceProfileConfig, UnsupportedCapabilityReason,
+    CapabilitySupportState, ChannelDeliveryTickerProfileConfig, ChatModelProfileConfig,
+    ClientProfileConfig, LocalProfileLayout, MemoryArchivistThresholdProfileConfig,
+    MemoryDepositionProfileConfig, ModelProfileEntry, ProviderCapabilityProfileConfig,
+    ServiceProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::WorkspaceId;
 

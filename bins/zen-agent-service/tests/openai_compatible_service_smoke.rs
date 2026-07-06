@@ -19,6 +19,14 @@ async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
                 zen_agent_service::config::default_background_scheduler_enabled(),
             background_scheduler_tick_interval_ms:
                 zen_agent_service::config::default_background_scheduler_tick_interval_ms(),
+            channel_delivery_ticker_enabled:
+                zen_agent_service::config::default_channel_delivery_ticker_enabled(),
+            channel_delivery_tick_interval_ms:
+                zen_agent_service::config::default_channel_delivery_tick_interval_ms(),
+            channel_delivery_tick_batch_limit:
+                zen_agent_service::config::default_channel_delivery_tick_batch_limit(),
+            channel_delivery_ticker_adapter_ids:
+                zen_agent_service::config::default_channel_delivery_ticker_adapter_ids(),
             memory_deposition_policy: Default::default(),
             chat_model: zen_agent_service::config::ResolvedChatModelConfig::stub_default(),
         })
@@ -69,6 +77,14 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
                 zen_agent_service::config::default_background_scheduler_enabled(),
             background_scheduler_tick_interval_ms:
                 zen_agent_service::config::default_background_scheduler_tick_interval_ms(),
+            channel_delivery_ticker_enabled:
+                zen_agent_service::config::default_channel_delivery_ticker_enabled(),
+            channel_delivery_tick_interval_ms:
+                zen_agent_service::config::default_channel_delivery_tick_interval_ms(),
+            channel_delivery_tick_batch_limit:
+                zen_agent_service::config::default_channel_delivery_tick_batch_limit(),
+            channel_delivery_ticker_adapter_ids:
+                zen_agent_service::config::default_channel_delivery_ticker_adapter_ids(),
             memory_deposition_policy: Default::default(),
             chat_model: zen_agent_service::config::ResolvedChatModelConfig::openai_compatible(
                 provider.base_url(),
@@ -139,6 +155,14 @@ async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
             zen_agent_service::config::default_background_scheduler_enabled(),
         background_scheduler_tick_interval_ms:
             zen_agent_service::config::default_background_scheduler_tick_interval_ms(),
+        channel_delivery_ticker_enabled:
+            zen_agent_service::config::default_channel_delivery_ticker_enabled(),
+        channel_delivery_tick_interval_ms:
+            zen_agent_service::config::default_channel_delivery_tick_interval_ms(),
+        channel_delivery_tick_batch_limit:
+            zen_agent_service::config::default_channel_delivery_tick_batch_limit(),
+        channel_delivery_ticker_adapter_ids:
+            zen_agent_service::config::default_channel_delivery_ticker_adapter_ids(),
         memory_deposition_policy: Default::default(),
         chat_model: zen_agent_service::config::ResolvedChatModelConfig::openai_compatible(
             "http://127.0.0.1:1/v1".to_owned(),
