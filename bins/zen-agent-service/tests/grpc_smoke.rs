@@ -1286,6 +1286,70 @@ async fn channel_delivery_ticker_is_disabled_by_default() -> Result<()> {
 }
 
 #[tokio::test]
+async fn channel_delivery_ticker_sends_due_email_attempts_when_enabled() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) =
+        spawn_test_server_with_channel_delivery_ticker().await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "ticker-email@example.com".to_owned(),
+            external_thread_id: "subject:ticker-email-enabled".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "ticker enabled smoke".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "ticker-email-enabled-msg".to_owned(),
+            external_thread_id: "subject:ticker-email-enabled".to_owned(),
+            external_user_id: "ticker-email@example.com".to_owned(),
+            text: "produce an auto queued completion".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
+    let mut sent = false;
+    for _ in 0..20 {
+        let attempts = client
+            .list_channel_delivery_attempts(
+                zen_agent_proto::control::ListChannelDeliveryAttemptsRequest { limit: 10 },
+            )
+            .await?
+            .into_inner();
+        if attempts.attempts.iter().any(|attempt| attempt.state == "SENT") {
+            sent = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    assert!(sent, "enabled ticker should send due email delivery attempt");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_channel_binding_review_blocks_then_approves_ingress() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
@@ -6089,6 +6153,31 @@ async fn spawn_test_server_with_config() -> Result<(
     let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
     seed_default_skill_descriptors(&layout)?;
     spawn_profile_service_with_config(&layout.profile_dir).await
+}
+
+async fn spawn_test_server_with_channel_delivery_ticker() -> Result<(
+    String,
+    zen_agent_service::config::ResolvedServiceConfig,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root = std::env::temp_dir().join(format!("zen-agent-grpc-ticker-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.background_scheduler_enabled = false;
+    config.channel_delivery_ticker_enabled = true;
+    config.channel_delivery_tick_interval_ms = 50;
+    config.channel_delivery_tick_batch_limit = 10;
+    config.channel_delivery_ticker_adapter_ids = vec![];
+    let returned_config = config.clone();
+    let (endpoint, shutdown, task) = spawn_service_with_resolved_config(config).await?;
+    Ok((endpoint, returned_config, shutdown, task))
 }
 
 async fn spawn_test_server_with_memory_deposition_policy(
