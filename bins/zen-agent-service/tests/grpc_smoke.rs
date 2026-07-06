@@ -1350,6 +1350,74 @@ async fn channel_delivery_ticker_sends_due_email_attempts_when_enabled() -> Resu
 }
 
 #[tokio::test]
+async fn channel_delivery_ticker_sends_due_feishu_attempts_when_enabled() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) =
+        spawn_test_server_with_feishu_channel_delivery_ticker().await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    service
+        .channel()
+        .upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "ou_ticker_feishu_user".to_owned(),
+            external_thread_id: "oc_ticker_feishu_chat".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "feishu ticker enabled smoke".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: "ticker-feishu-enabled-msg".to_owned(),
+            external_thread_id: "oc_ticker_feishu_chat".to_owned(),
+            external_user_id: "ou_ticker_feishu_user".to_owned(),
+            text: "produce an auto queued feishu completion".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
+    let mut sent = false;
+    for _ in 0..20 {
+        let attempts = client
+            .list_channel_delivery_attempts(
+                zen_agent_proto::control::ListChannelDeliveryAttemptsRequest { limit: 10 },
+            )
+            .await?
+            .into_inner();
+        if attempts.attempts.iter().any(|attempt| attempt.state == "SENT") {
+            sent = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    assert!(sent, "enabled ticker should send due feishu delivery attempt");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_channel_binding_review_blocks_then_approves_ingress() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
@@ -6180,6 +6248,64 @@ async fn spawn_test_server_with_channel_delivery_ticker() -> Result<(
     Ok((endpoint, returned_config, shutdown, task))
 }
 
+async fn spawn_test_server_with_feishu_channel_delivery_ticker() -> Result<(
+    String,
+    zen_agent_service::config::ResolvedServiceConfig,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root = std::env::temp_dir().join(format!(
+        "zen-agent-grpc-feishu-ticker-{}",
+        Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.background_scheduler_enabled = false;
+    config.channel_delivery_ticker_enabled = true;
+    config.channel_delivery_tick_interval_ms = 50;
+    config.channel_delivery_tick_batch_limit = 10;
+    config.channel_delivery_ticker_adapter_ids = vec!["feishu.default".to_owned()];
+
+    let transport = zen_agent_adapters::FeishuOutboundTransport::new(
+        zen_agent_adapters::StaticFeishuOutboundSecretResolver::new()
+            .with_app_secret("credential.channel.feishu.app_secret", "fixture-app-secret"),
+        zen_agent_adapters::ScriptedFeishuHttpClient::new()
+            .push_response(zen_agent_adapters::FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"tenant_access_token":"t-test"}"#,
+            ))
+            .push_response(zen_agent_adapters::FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"data":{"message_id":"om_ticker_feishu"}}"#,
+            )),
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let returned_config = config.clone();
+    let server_task = tokio::spawn(async move {
+        zen_agent_service::grpc::serve_with_listener_shutdown_config_and_feishu_transport_for_test(
+            listener,
+            config,
+            Arc::new(transport),
+            async move {
+                let _ = shutdown_rx.await;
+            },
+        )
+        .await
+    });
+    wait_for_health(endpoint.clone()).await?;
+
+    Ok((endpoint, returned_config, shutdown_tx, server_task))
+}
+
 async fn spawn_test_server_with_memory_deposition_policy(
     memory_deposition_policy: MemoryDepositionPolicy,
 ) -> Result<(
@@ -6199,6 +6325,33 @@ async fn spawn_test_server_with_memory_deposition_policy(
     config.background_scheduler_enabled = false;
     config.memory_deposition_policy = memory_deposition_policy;
     spawn_service_with_resolved_config(config).await
+}
+
+fn feishu_delivery_config(adapter_id: &str) -> zen_agent_domain::FeishuChannelConfig {
+    let now = time::OffsetDateTime::now_utc();
+    zen_agent_domain::FeishuChannelConfig {
+        config_id: zen_agent_domain::FeishuChannelConfigId(Uuid::new_v4()),
+        adapter_id: adapter_id.to_owned(),
+        tenant_key_summary: "tenant:***test".to_owned(),
+        app_id_summary: "cli_a***test".to_owned(),
+        app_secret_ref: "credential.channel.feishu.app_secret".to_owned(),
+        verification_token_ref: "credential.channel.feishu.verification_token".to_owned(),
+        encrypt_key_ref: None,
+        encrypted_callback_enabled: false,
+        bot_user_id_summary: "ou_***bot".to_owned(),
+        base_url_host_summary: "open.feishu.cn".to_owned(),
+        callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
+        event_mode: zen_agent_domain::FeishuCallbackEventMode::CallbackHttp,
+        enabled_event_types: vec!["im.message.receive_v1".to_owned()],
+        allowed_chat_types: vec!["group".to_owned()],
+        outbound_text_enabled: true,
+        network_egress_policy_ref: Some("network.egress.feishu.test".to_owned()),
+        trust_policy_ref: Some("trust.channel.feishu.test".to_owned()),
+        readiness_state: zen_agent_domain::FeishuChannelReadinessState::Ready,
+        reason_code: zen_agent_domain::FeishuChannelReasonCode::ConfigReady,
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 async fn spawn_profile_service(

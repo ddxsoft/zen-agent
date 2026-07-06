@@ -5160,7 +5160,49 @@ pub async fn serve_with_listener_shutdown_and_config<F>(
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
+    let feishu_transport_factory = build_feishu_transport_factory(&config)?;
+    serve_with_listener_shutdown_config_and_factory(
+        listener,
+        config,
+        feishu_transport_factory,
+        shutdown,
+    )
+    .await
+}
+
+#[doc(hidden)]
+pub async fn serve_with_listener_shutdown_config_and_feishu_transport_for_test<F>(
+    listener: TcpListener,
+    config: ResolvedServiceConfig,
+    transport: Arc<dyn FeishuOutboundTransportPort + Send + Sync>,
+    shutdown: F,
+) -> Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    serve_with_listener_shutdown_config_and_factory(
+        listener,
+        config,
+        ServiceFeishuTransportFactory::new(transport),
+        shutdown,
+    )
+    .await
+}
+
+async fn serve_with_listener_shutdown_config_and_factory<F>(
+    listener: TcpListener,
+    config: ResolvedServiceConfig,
+    feishu_transport_factory: ServiceFeishuTransportFactory,
+    shutdown: F,
+) -> Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
     let grpc = ControlPlaneGrpc::new(&config).await?;
+    let grpc = ControlPlaneGrpc {
+        feishu_transport_factory,
+        ..grpc
+    };
     let (scheduler_stop_tx, mut scheduler_stop_rx) = watch::channel(false);
     let scheduler_task = if config.background_scheduler_enabled {
         let scheduler_runtime = grpc.app.background_scheduler_runner();
