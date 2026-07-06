@@ -1206,6 +1206,26 @@ async fn grpc_channel_feishu_transport_check_records_latest_evidence() -> Result
     Ok(())
 }
 
+#[test]
+fn grpc_feishu_transport_check_does_not_construct_scripted_transport_inline() -> Result<()> {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join("grpc.rs"),
+    )?;
+    let method = source
+        .split("async fn run_feishu_transport_check")
+        .nth(1)
+        .expect("run_feishu_transport_check method")
+        .split("impl CompatibilityControl")
+        .next()
+        .expect("method body section");
+
+    assert!(!method.contains("ScriptedFeishuHttpClient::new()"));
+    assert!(!method.contains("StaticFeishuOutboundSecretResolver::new()"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn grpc_channel_binding_review_blocks_then_approves_ingress() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

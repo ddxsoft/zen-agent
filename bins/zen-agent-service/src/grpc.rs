@@ -18,15 +18,15 @@ use tokio_stream::{
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
-    load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, CredentialDefinition,
-    FeishuOutboundTransport, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
-    InMemoryProtectedSecretBackend, LocalCredentialPool, LocalRuntimeBootstrapper,
-    LocalRuntimeCacheLifecycle, LocalRuntimeResolver, McpClientRouter, McpHttpClient,
-    McpHttpServerConfig, McpOAuthHttpClient, McpOAuthProtectedTokenStore,
-    McpPkceLoopbackCallbackListenerFactory, McpRoute, McpServerConfig, McpSseClient,
-    McpSseServerConfig, McpStdioClient, McpStdioServerConfig, OpenAiCompatibleChatModel,
-    ScriptedFeishuHttpClient, SqliteRuntimeStateStore, StaticCompatibilityCatalog,
-    StaticFeishuOutboundSecretResolver, StubChatModel,
+    load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, BoundedFeishuHttpClient,
+    CredentialDefinition, EnvFeishuOutboundSecretResolver, FeishuOutboundTransport,
+    FileRemoteRegistryCatalog, FilesystemSkillCatalog, InMemoryProtectedSecretBackend,
+    LocalCredentialPool, LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle,
+    LocalRuntimeResolver, McpClientRouter, McpHttpClient, McpHttpServerConfig,
+    McpOAuthHttpClient, McpOAuthProtectedTokenStore, McpPkceLoopbackCallbackListenerFactory,
+    McpRoute, McpServerConfig, McpSseClient, McpSseServerConfig, McpStdioClient,
+    McpStdioServerConfig, OpenAiCompatibleChatModel, SqliteRuntimeStateStore,
+    StaticCompatibilityCatalog, StubChatModel,
 };
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
@@ -58,8 +58,8 @@ use zen_agent_llm_bridge::{
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, ExternalSourceTrustPolicyQuery,
-    ExternalSourceTrustPolicyStorePort, ProviderCheckStorePort, ProviderProfileStorePort,
-    SwitchActiveModelRequest, SwitchActiveProfileRequest,
+    ExternalSourceTrustPolicyStorePort, FeishuOutboundTransportPort, ProviderCheckStorePort,
+    ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
 };
 use zen_agent_proto::control::{
     approval_control_server::{ApprovalControl, ApprovalControlServer},
@@ -363,11 +363,54 @@ pub struct ControlPlaneGrpc {
     shell: ServiceShellAppService,
     app: ZenAgentApp,
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
+    feishu_transport_factory: ServiceFeishuTransportFactory,
     provider_state: SwitchableChatModel,
     provider_profiles: SqliteRuntimeStateStore,
     latest_runtime_bootstrap: Arc<RwLock<BTreeMap<String, RuntimeBootstrapEvidence>>>,
     workspace_root: PathBuf,
     dependency_preparation_proposals: Arc<RwLock<BTreeMap<String, DependencyPreparationProposal>>>,
+}
+
+#[derive(Clone)]
+struct ServiceFeishuTransportFactory {
+    transport: Arc<dyn FeishuOutboundTransportPort + Send + Sync>,
+}
+
+impl std::fmt::Debug for ServiceFeishuTransportFactory {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ServiceFeishuTransportFactory")
+            .finish_non_exhaustive()
+    }
+}
+
+impl ServiceFeishuTransportFactory {
+    fn new(transport: Arc<dyn FeishuOutboundTransportPort + Send + Sync>) -> Self {
+        Self { transport }
+    }
+
+    fn transport_for(
+        &self,
+        _adapter_id: &str,
+    ) -> Arc<dyn FeishuOutboundTransportPort + Send + Sync> {
+        self.transport.clone()
+    }
+}
+
+fn build_feishu_transport_factory(
+    config: &ResolvedServiceConfig,
+) -> Result<ServiceFeishuTransportFactory> {
+    let transport = build_service_feishu_outbound_transport(config)?;
+    Ok(ServiceFeishuTransportFactory::new(Arc::new(transport)))
+}
+
+fn build_service_feishu_outbound_transport(
+    _config: &ResolvedServiceConfig,
+) -> Result<FeishuOutboundTransport<EnvFeishuOutboundSecretResolver, BoundedFeishuHttpClient>> {
+    Ok(FeishuOutboundTransport::new(
+        EnvFeishuOutboundSecretResolver,
+        BoundedFeishuHttpClient::new()?,
+    ))
 }
 
 #[derive(Debug, Clone)]
@@ -615,11 +658,13 @@ impl ControlPlaneGrpc {
                 ),
             )
             .await?;
+        let feishu_transport_factory = build_feishu_transport_factory(config)?;
 
         Ok(Self {
             shell: ServiceShellAppService::for_phase4_ready(),
             app,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
+            feishu_transport_factory,
             provider_state,
             provider_profiles,
             latest_runtime_bootstrap: Arc::new(RwLock::new(BTreeMap::new())),
@@ -2295,10 +2340,9 @@ impl ChannelControl for ControlPlaneGrpc {
         tonic::Status,
     > {
         let request = request.into_inner();
-        let transport = FeishuOutboundTransport::new(
-            StaticFeishuOutboundSecretResolver::new(),
-            ScriptedFeishuHttpClient::new(),
-        );
+        let transport = self
+            .feishu_transport_factory
+            .transport_for(&request.adapter_id);
         let snapshot = self
             .app
             .channel()
@@ -2307,7 +2351,7 @@ impl ChannelControl for ControlPlaneGrpc {
                     adapter_id: request.adapter_id,
                     operator_id: request.operator_id,
                 },
-                &transport,
+                transport.as_ref(),
             )
             .await
             .map_err(map_app_service_error)?;

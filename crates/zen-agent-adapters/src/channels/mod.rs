@@ -4,7 +4,8 @@ mod feishu_callback;
 
 pub use email::EmailChannelAdapter;
 pub use feishu::{
-    FeishuChannelAdapter, FeishuHttpFailure, FeishuHttpResponse, FeishuOutboundSecretResolverPort,
+    BoundedFeishuHttpClient, EnvFeishuOutboundSecretResolver, FeishuChannelAdapter,
+    FeishuHttpFailure, FeishuHttpResponse, FeishuOutboundSecretResolverPort,
     FeishuOutboundTransport, ScriptedFeishuHttpClient, StaticFeishuOutboundSecretResolver,
 };
 pub use feishu_callback::{

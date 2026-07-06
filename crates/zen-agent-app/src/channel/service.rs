@@ -261,13 +261,11 @@ impl<'a> ChannelAppService<'a> {
         }
     }
 
-    pub async fn run_feishu_transport_check<F>(
+    pub async fn run_feishu_transport_check(
         &self,
         request: FeishuTransportCheckRequest,
-        transport: &F,
+        transport: &(dyn FeishuOutboundTransportPort + Send + Sync),
     ) -> Result<FeishuTransportCheckSnapshot>
-    where
-        F: FeishuOutboundTransportPort,
     {
         self.runtime
             .run_feishu_transport_check(request, transport)

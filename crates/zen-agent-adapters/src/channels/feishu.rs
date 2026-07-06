@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use serde_json::json;
 use serde_json::Value;
@@ -112,6 +112,20 @@ impl FeishuOutboundSecretResolverPort for StaticFeishuOutboundSecretResolver {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct EnvFeishuOutboundSecretResolver;
+
+#[async_trait]
+impl FeishuOutboundSecretResolverPort for EnvFeishuOutboundSecretResolver {
+    async fn resolve_app_secret(&self, secret_ref: &str) -> Result<String> {
+        let env_key = secret_ref.strip_prefix("env:").unwrap_or(secret_ref).trim();
+        if env_key.is_empty() {
+            return Err(anyhow!("missing Feishu app secret ref"));
+        }
+        std::env::var(env_key).map_err(|_| anyhow!("missing Feishu app secret"))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeishuHttpRequest {
     pub method: String,
@@ -149,6 +163,55 @@ pub trait FeishuHttpClientPort: Clone + Send + Sync + 'static {
         request: FeishuHttpRequest,
     ) -> Result<FeishuHttpResponse, FeishuHttpFailure>;
     fn calls(&self) -> Vec<FeishuHttpRequest>;
+}
+
+#[derive(Debug, Clone)]
+pub struct BoundedFeishuHttpClient {
+    client: reqwest::Client,
+}
+
+impl BoundedFeishuHttpClient {
+    pub fn new() -> Result<Self> {
+        let client = reqwest::Client::builder()
+            .https_only(true)
+            .build()
+            .context("failed to build Feishu HTTP client")?;
+        Ok(Self { client })
+    }
+}
+
+#[async_trait]
+impl FeishuHttpClientPort for BoundedFeishuHttpClient {
+    async fn post_json(
+        &self,
+        request: FeishuHttpRequest,
+    ) -> Result<FeishuHttpResponse, FeishuHttpFailure> {
+        let url = format!("https://open.feishu.cn{}", request.path);
+        let mut builder = self
+            .client
+            .post(url)
+            .timeout(std::time::Duration::from_millis(request.timeout_ms))
+            .json(&request.json_body);
+        if let Some(authorization) = request.authorization {
+            builder = builder.header(reqwest::header::AUTHORIZATION, authorization);
+        }
+        let response = builder.send().await.map_err(map_feishu_reqwest_error)?;
+        let status = response.status().as_u16();
+        let body = response.text().await.map_err(map_feishu_reqwest_error)?;
+        Ok(FeishuHttpResponse { status, body })
+    }
+
+    fn calls(&self) -> Vec<FeishuHttpRequest> {
+        Vec::new()
+    }
+}
+
+fn map_feishu_reqwest_error(error: reqwest::Error) -> FeishuHttpFailure {
+    if error.is_timeout() {
+        FeishuHttpFailure::Timeout
+    } else {
+        FeishuHttpFailure::Network
+    }
 }
 
 #[derive(Debug, Clone, Default)]

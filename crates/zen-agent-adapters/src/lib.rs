@@ -27,8 +27,9 @@ mod sqlite;
 
 pub struct InMemoryWorkspacePort;
 pub use channels::{
-    EmailChannelAdapter, FeishuCallbackSecretResolverPort, FeishuCallbackVerifier,
-    FeishuChannelAdapter, FeishuHttpFailure, FeishuHttpResponse, FeishuOutboundSecretResolverPort,
+    BoundedFeishuHttpClient, EmailChannelAdapter, EnvFeishuOutboundSecretResolver,
+    FeishuCallbackSecretResolverPort, FeishuCallbackVerifier, FeishuChannelAdapter,
+    FeishuHttpFailure, FeishuHttpResponse, FeishuOutboundSecretResolverPort,
     FeishuOutboundTransport, ScriptedFeishuHttpClient, StaticFeishuCallbackSecretResolver,
     StaticFeishuOutboundSecretResolver,
 };
