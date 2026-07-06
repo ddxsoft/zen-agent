@@ -4780,9 +4780,37 @@ impl RuntimeArchitecture {
         ) else {
             return Ok(());
         };
+        let sample = self
+            .annotate_tool_llm_reduction_metric_sample(session_id, sample)
+            .await?;
         self.reduction_metrics_store()
             .append_reduction_invocation_metric_sample(sample)
             .await
+    }
+
+    async fn annotate_tool_llm_reduction_metric_sample(
+        &self,
+        session_id: &SessionId,
+        mut sample: zen_agent_domain::ReductionInvocationMetricSample,
+    ) -> anyhow::Result<zen_agent_domain::ReductionInvocationMetricSample> {
+        if sample.reduction_stage
+            != zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD
+        {
+            return Ok(sample);
+        }
+        let latest_attempt = self
+            .handles
+            .context_projections
+            .get_latest_llm_compaction_attempt(session_id)
+            .await?;
+        if latest_attempt
+            .as_ref()
+            .is_some_and(|attempt| attempt.layer == CompressionLayer::ToolOutputCompaction)
+        {
+            sample.reduction_stage =
+                zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_LLM_SUMMARIZER.to_owned();
+        }
+        Ok(sample)
     }
 
     async fn record_provider_usage_and_cost(

@@ -12,6 +12,7 @@ pub const LEGACY_PROFILE_FACT_LIMIT: usize = 16;
 pub const LEGACY_SKILL_BLOCK_LIMIT: usize = usize::MAX;
 pub const DEFAULT_EMBEDDING_QUERY_MAX_CHARS: usize = 512;
 pub const CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD: &str = "tool_projection_reload";
+pub const CONTEXT_REDUCTION_STAGE_TOOL_LLM_SUMMARIZER: &str = "tool_llm_summarizer";
 pub const CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT: &str = "transcript_llm_autocompact";
 pub const CONTEXT_REDUCTION_DEGRADED_PROJECTION_MISSING: &str = "projection_missing";
 pub const CONTEXT_REDUCTION_DEGRADED_PROJECTION_STALE: &str = "projection_stale";
@@ -453,7 +454,8 @@ impl ReductionMetricsRollup {
 fn is_llm_reduction_stage(stage: &str) -> bool {
     matches!(
         stage,
-        CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT | "tool_llm_summarizer"
+        CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT
+            | CONTEXT_REDUCTION_STAGE_TOOL_LLM_SUMMARIZER
     )
 }
 
