@@ -139,7 +139,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mcp_mutation_audit_output_omits_raw_payload_fields() -> Result<()> {
+    fn mcp_mutation_audit_output_omits_unredacted_input_fields() -> Result<()> {
         let output = build_mcp_mutation_audit_output_json(McpMutationAuditInput {
             approval_request_id: Some("approval-1".to_owned()),
             approval_binding_digest: "sha256:abc".to_owned(),

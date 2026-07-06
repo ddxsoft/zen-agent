@@ -1565,6 +1565,7 @@ async fn grpc_channel_delivery_tick_reports_retry_and_degraded_diagnostics() -> 
         .channel()
         .enable_channel_by_adapter_id("email.default")
         .await?;
+    let session = service.session().start_session().await?;
     service
         .channel()
         .approve_channel_binding(ChannelBindingReviewRequest {
@@ -1572,29 +1573,15 @@ async fn grpc_channel_delivery_tick_reports_retry_and_degraded_diagnostics() -> 
             external_user_id: "grpc@example.com".to_owned(),
             external_thread_id: "subject:grpc-retry".to_owned(),
             workspace_id: "default".to_owned(),
-            session_id: None,
+            session_id: Some(session.session_id.clone()),
             reason: "approved by grpc delivery smoke".to_owned(),
             operator_id: "operator:test".to_owned(),
         })
         .await?;
 
-    let ingress = service
-        .channel()
-        .submit_channel_ingress(ChannelIngressRequest {
-            adapter_id: "email.default".to_owned(),
-            external_message_id: "grpc-delivery-1".to_owned(),
-            external_thread_id: "subject:grpc-retry".to_owned(),
-            external_user_id: "grpc@example.com".to_owned(),
-            text: "please draft a reply".to_owned(),
-            attachments_json: "[]".to_owned(),
-            cursor: None,
-            received_at: None,
-            skill_names: vec![],
-        })
-        .await?;
     service
         .channel()
-        .queue_channel_assistant_response(&ingress.session_id, "simulate:render-failure".to_owned())
+        .queue_channel_assistant_response(&session.session_id, "simulate:render-failure".to_owned())
         .await?;
 
     let mut client = ChannelControlClient::connect(endpoint.clone()).await?;

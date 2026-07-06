@@ -28,11 +28,8 @@ impl FeishuChannelAdapter {
 
 #[async_trait]
 impl ChannelAdapterPort for FeishuChannelAdapter {
-    async fn normalize_inbound(
-        &self,
-        raw_payload_json: String,
-    ) -> Result<NormalizedChannelInbound> {
-        let payload: serde_json::Value = serde_json::from_str(&raw_payload_json)?;
+    async fn normalize_inbound(&self, payload_json: String) -> Result<NormalizedChannelInbound> {
+        let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
         Ok(NormalizedChannelInbound {
             external_message_id: required_string(&payload, "message_id")?,
             external_thread_id: required_string(&payload, "chat_id")?,
