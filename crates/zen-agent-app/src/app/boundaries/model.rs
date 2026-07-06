@@ -4,11 +4,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer,
-    ChannelPromptEvidenceRecordedPayload, HookLifecycleEvent, ReductionInvocation, ReductionOutcome,
-    RuntimeEventKind,
-    RuntimeEventRecord, SessionId, SessionLifecycleState, SessionRecord, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord,
+    ChannelPromptEvidenceRecordedPayload, ChatCompletionRequest, ChatCompletionResult,
+    CompactionCheckpointRecord, CompressionLayer, HookLifecycleEvent, ReductionInvocation,
+    ReductionOutcome, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
+    SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream, ContextProjectionStorePort};
 

@@ -85,12 +85,6 @@ async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_tr
         })
         .await?;
 
-    let queued = service
-        .channel()
-        .queue_channel_assistant_response(&result.session_id, "draft response body".to_owned())
-        .await?;
-    assert_eq!(queued.delivery_state, "QUEUED");
-
     let attempts = service.channel().list_channel_delivery_attempts(10).await?;
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].state, "QUEUED");
@@ -278,7 +272,10 @@ async fn task_completion_uses_thread_binding_id_not_session_thread_scan() -> any
     assert_eq!(accepted.task_lifecycle_state, "COMPLETED");
     let attempts = service.channel().list_channel_delivery_attempts(10).await?;
     assert_eq!(attempts.len(), 1);
-    assert_eq!(attempts[0].thread_binding_id, right_binding.thread_binding_id);
+    assert_eq!(
+        attempts[0].thread_binding_id,
+        right_binding.thread_binding_id
+    );
 
     let tick = service
         .channel()
@@ -299,6 +296,7 @@ async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() ->
         .channel()
         .enable_channel_by_adapter_id("email.default")
         .await?;
+    let session = service.session().start_session().await?;
     service
         .channel()
         .approve_channel_binding(ChannelBindingReviewRequest {
@@ -306,29 +304,14 @@ async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() ->
             external_user_id: "user@example.com".to_owned(),
             external_thread_id: "subject:retry".to_owned(),
             workspace_id: "default".to_owned(),
-            session_id: None,
+            session_id: Some(session.session_id.clone()),
             reason: "approved delivery retry path".to_owned(),
             operator_id: "operator:test".to_owned(),
         })
         .await?;
-
-    let result = service
-        .channel()
-        .submit_channel_ingress(ChannelIngressRequest {
-            adapter_id: "email.default".to_owned(),
-            external_message_id: "mail-retry-1".to_owned(),
-            external_thread_id: "subject:retry".to_owned(),
-            external_user_id: "user@example.com".to_owned(),
-            text: "please draft a retry reply".to_owned(),
-            attachments_json: "[]".to_owned(),
-            cursor: None,
-            received_at: None,
-            skill_names: vec![],
-        })
-        .await?;
     service
         .channel()
-        .queue_channel_assistant_response(&result.session_id, "simulate:render-failure".to_owned())
+        .queue_channel_assistant_response(&session.session_id, "simulate:render-failure".to_owned())
         .await?;
 
     let first = service.channel().tick_channel_delivery(10).await?;
@@ -405,7 +388,7 @@ async fn delivery_degraded_does_not_rewrite_task_terminal_state() -> anyhow::Res
 }
 
 #[tokio::test]
-async fn channel_message_trigger_ready_does_not_enqueue_or_tick_delivery() -> anyhow::Result<()> {
+async fn channel_message_trigger_ready_only_queues_completion_delivery() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
@@ -472,15 +455,9 @@ async fn channel_message_trigger_ready_does_not_enqueue_or_tick_delivery() -> an
         })
         .await?;
 
-    assert!(service
-        .channel()
-        .list_channel_delivery_attempts(10)
-        .await?
-        .is_empty());
-    let tick = service.channel().tick_channel_delivery(10).await?;
-    assert_eq!(tick.processed_attempts, 0);
-    assert_eq!(tick.retry_scheduled, 0);
-    assert_eq!(tick.degraded, 0);
+    let attempts = service.channel().list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].state, "QUEUED");
 
     let ready = service.stewardship().list_ready_follow_ups(10).await?;
     assert_eq!(ready.len(), 1);
@@ -498,6 +475,7 @@ async fn email_transport_send_tick_uses_delivery_outbox_lifecycle() -> anyhow::R
         .channel()
         .enable_channel_by_adapter_id("email.default")
         .await?;
+    let session = service.session().start_session().await?;
     service
         .channel()
         .approve_channel_binding(ChannelBindingReviewRequest {
@@ -505,29 +483,15 @@ async fn email_transport_send_tick_uses_delivery_outbox_lifecycle() -> anyhow::R
             external_user_id: "pilot@example.com".to_owned(),
             external_thread_id: "subject:v0.5.2-pilot".to_owned(),
             workspace_id: "default".to_owned(),
-            session_id: None,
+            session_id: Some(session.session_id.clone()),
             reason: "approve pilot sender".to_owned(),
             operator_id: "operator:test".to_owned(),
-        })
-        .await?;
-    let accepted = service
-        .channel()
-        .submit_channel_ingress(ChannelIngressRequest {
-            adapter_id: "email.default".to_owned(),
-            external_message_id: "send-pilot-msg".to_owned(),
-            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
-            external_user_id: "pilot@example.com".to_owned(),
-            text: "please reply".to_owned(),
-            attachments_json: "[]".to_owned(),
-            cursor: None,
-            received_at: None,
-            skill_names: vec![],
         })
         .await?;
 
     let queued = service
         .channel()
-        .queue_channel_assistant_response(&accepted.session_id, "pilot reply".to_owned())
+        .queue_channel_assistant_response(&session.session_id, "pilot reply".to_owned())
         .await?;
     assert_eq!(queued.delivery_state, "QUEUED");
 
@@ -692,6 +656,7 @@ async fn feishu_delivery_tick_blocks_missing_config() -> anyhow::Result<()> {
         .channel()
         .enable_channel_by_adapter_id("feishu.default")
         .await?;
+    let session = service.session().start_session().await?;
     service
         .channel()
         .approve_channel_binding(ChannelBindingReviewRequest {
@@ -699,28 +664,14 @@ async fn feishu_delivery_tick_blocks_missing_config() -> anyhow::Result<()> {
             external_user_id: "ou_missing_config".to_owned(),
             external_thread_id: "oc_missing_config".to_owned(),
             workspace_id: "default".to_owned(),
-            session_id: None,
+            session_id: Some(session.session_id.clone()),
             reason: "approve missing config fixture".to_owned(),
             operator_id: "operator:test".to_owned(),
         })
         .await?;
-    let accepted = service
-        .channel()
-        .submit_channel_ingress(ChannelIngressRequest {
-            adapter_id: "feishu.default".to_owned(),
-            external_message_id: "feishu-missing-config-msg".to_owned(),
-            external_thread_id: "oc_missing_config".to_owned(),
-            external_user_id: "ou_missing_config".to_owned(),
-            text: "please reply".to_owned(),
-            attachments_json: "[]".to_owned(),
-            cursor: None,
-            received_at: None,
-            skill_names: vec![],
-        })
-        .await?;
     service
         .channel()
-        .queue_channel_assistant_response(&accepted.session_id, "fixture reply".to_owned())
+        .queue_channel_assistant_response(&session.session_id, "fixture reply".to_owned())
         .await?;
     let adapter = feishu_send_adapter(ScriptedFeishuHttpClient::new());
 
@@ -1249,6 +1200,7 @@ async fn setup_feishu_queued_delivery_with_config(
         .channel()
         .upsert_feishu_channel_config(config)
         .await?;
+    let session = service.session().start_session().await?;
     service
         .channel()
         .approve_channel_binding(ChannelBindingReviewRequest {
@@ -1256,28 +1208,14 @@ async fn setup_feishu_queued_delivery_with_config(
             external_user_id: "ou_fixture_sender".to_owned(),
             external_thread_id: external_thread_id.to_owned(),
             workspace_id: "default".to_owned(),
-            session_id: None,
+            session_id: Some(session.session_id.clone()),
             reason: "approve feishu delivery path".to_owned(),
             operator_id: "operator:test".to_owned(),
         })
         .await?;
-    let accepted = service
-        .channel()
-        .submit_channel_ingress(ChannelIngressRequest {
-            adapter_id: "feishu.default".to_owned(),
-            external_message_id: format!("msg-{external_thread_id}"),
-            external_thread_id: external_thread_id.to_owned(),
-            external_user_id: "ou_fixture_sender".to_owned(),
-            text: "please reply".to_owned(),
-            attachments_json: "[]".to_owned(),
-            cursor: None,
-            received_at: None,
-            skill_names: vec![],
-        })
-        .await?;
     service
         .channel()
-        .queue_channel_assistant_response(&accepted.session_id, "fixture reply".to_owned())
+        .queue_channel_assistant_response(&session.session_id, "fixture reply".to_owned())
         .await?;
     Ok(feishu_send_adapter(ScriptedFeishuHttpClient::new()))
 }

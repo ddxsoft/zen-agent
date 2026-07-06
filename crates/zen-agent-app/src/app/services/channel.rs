@@ -2198,9 +2198,7 @@ mod tests {
         Ok(ChannelServiceUnitFixture {
             app,
             external_thread_id,
-            thread_binding_id: ChannelThreadBindingId(Uuid::parse_str(
-                &binding.thread_binding_id,
-            )?),
+            thread_binding_id: ChannelThreadBindingId(Uuid::parse_str(&binding.thread_binding_id)?),
         })
     }
 }
