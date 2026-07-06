@@ -1206,6 +1206,57 @@ async fn grpc_channel_feishu_transport_check_records_latest_evidence() -> Result
     Ok(())
 }
 
+#[tokio::test]
+async fn feishu_transport_check_uses_service_owned_transport_without_delivery_side_effects(
+) -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) =
+        spawn_test_server_with_feishu_transport_check().await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    service
+        .channel()
+        .upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))
+        .await?;
+
+    let mut client = ChannelControlClient::connect(endpoint).await?;
+    let reply = client
+        .run_feishu_transport_check(zen_agent_proto::control::RunFeishuTransportCheckRequest {
+            adapter_id: "feishu.default".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?
+        .into_inner();
+    let check = reply.check.expect("check snapshot");
+
+    assert_eq!(check.adapter_id, "feishu.default");
+    assert_eq!(check.state, "ready");
+    assert_eq!(check.reason_code, "channel.feishu.delivery.ready");
+    assert_eq!(check.redaction_marker, "redacted:feishu-transport-check:v1");
+
+    let attempts = client
+        .list_channel_delivery_attempts(
+            zen_agent_proto::control::ListChannelDeliveryAttemptsRequest { limit: 10 },
+        )
+        .await?
+        .into_inner();
+    assert!(
+        attempts.attempts.is_empty(),
+        "feishu check must not queue or send delivery attempts"
+    );
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 #[test]
 fn grpc_feishu_transport_check_does_not_construct_scripted_transport_inline() -> Result<()> {
     let source = std::fs::read_to_string(
@@ -1335,14 +1386,21 @@ async fn channel_delivery_ticker_sends_due_email_attempts_when_enabled() -> Resu
             )
             .await?
             .into_inner();
-        if attempts.attempts.iter().any(|attempt| attempt.state == "SENT") {
+        if attempts
+            .attempts
+            .iter()
+            .any(|attempt| attempt.state == "SENT")
+        {
             sent = true;
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
-    assert!(sent, "enabled ticker should send due email delivery attempt");
+    assert!(
+        sent,
+        "enabled ticker should send due email delivery attempt"
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -1403,14 +1461,21 @@ async fn channel_delivery_ticker_sends_due_feishu_attempts_when_enabled() -> Res
             )
             .await?
             .into_inner();
-        if attempts.attempts.iter().any(|attempt| attempt.state == "SENT") {
+        if attempts
+            .attempts
+            .iter()
+            .any(|attempt| attempt.state == "SENT")
+        {
             sent = true;
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
-    assert!(sent, "enabled ticker should send due feishu delivery attempt");
+    assert!(
+        sent,
+        "enabled ticker should send due feishu delivery attempt"
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -6254,10 +6319,8 @@ async fn spawn_test_server_with_feishu_channel_delivery_ticker() -> Result<(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<Result<()>>,
 )> {
-    let temp_root = std::env::temp_dir().join(format!(
-        "zen-agent-grpc-feishu-ticker-{}",
-        Uuid::new_v4()
-    ));
+    let temp_root =
+        std::env::temp_dir().join(format!("zen-agent-grpc-feishu-ticker-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_root)?;
     let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
     seed_default_skill_descriptors(&layout)?;
@@ -6284,6 +6347,56 @@ async fn spawn_test_server_with_feishu_channel_delivery_ticker() -> Result<(
                 200,
                 r#"{"code":0,"data":{"message_id":"om_ticker_feishu"}}"#,
             )),
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let returned_config = config.clone();
+    let server_task = tokio::spawn(async move {
+        zen_agent_service::grpc::serve_with_listener_shutdown_config_and_feishu_transport_for_test(
+            listener,
+            config,
+            Arc::new(transport),
+            async move {
+                let _ = shutdown_rx.await;
+            },
+        )
+        .await
+    });
+    wait_for_health(endpoint.clone()).await?;
+
+    Ok((endpoint, returned_config, shutdown_tx, server_task))
+}
+
+async fn spawn_test_server_with_feishu_transport_check() -> Result<(
+    String,
+    zen_agent_service::config::ResolvedServiceConfig,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root =
+        std::env::temp_dir().join(format!("zen-agent-grpc-feishu-check-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.background_scheduler_enabled = false;
+    config.channel_delivery_ticker_enabled = false;
+
+    let transport = zen_agent_adapters::FeishuOutboundTransport::new(
+        zen_agent_adapters::StaticFeishuOutboundSecretResolver::new()
+            .with_app_secret("credential.channel.feishu.app_secret", "fixture-app-secret"),
+        zen_agent_adapters::ScriptedFeishuHttpClient::new().push_response(
+            zen_agent_adapters::FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"tenant_access_token":"t-check"}"#,
+            ),
+        ),
     );
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;

@@ -22,11 +22,10 @@ use zen_agent_adapters::{
     CredentialDefinition, EnvFeishuOutboundSecretResolver, FeishuOutboundTransport,
     FileRemoteRegistryCatalog, FilesystemSkillCatalog, InMemoryProtectedSecretBackend,
     LocalCredentialPool, LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle,
-    LocalRuntimeResolver, McpClientRouter, McpHttpClient, McpHttpServerConfig,
-    McpOAuthHttpClient, McpOAuthProtectedTokenStore, McpPkceLoopbackCallbackListenerFactory,
-    McpRoute, McpServerConfig, McpSseClient, McpSseServerConfig, McpStdioClient,
-    McpStdioServerConfig, OpenAiCompatibleChatModel, SqliteRuntimeStateStore,
-    StaticCompatibilityCatalog, StubChatModel,
+    LocalRuntimeResolver, McpClientRouter, McpHttpClient, McpHttpServerConfig, McpOAuthHttpClient,
+    McpOAuthProtectedTokenStore, McpPkceLoopbackCallbackListenerFactory, McpRoute, McpServerConfig,
+    McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
+    OpenAiCompatibleChatModel, SqliteRuntimeStateStore, StaticCompatibilityCatalog, StubChatModel,
 };
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,

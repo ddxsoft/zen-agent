@@ -4,10 +4,10 @@ use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use zen_agent_core::{
-    load_service_profile_config, BackgroundSchedulerProfileConfig,
-    ChannelDeliveryTickerProfileConfig, CapabilitySupportState, ChatModelProfileConfig,
-    LocalProfileLayout, MemoryDepositionProfileConfig, ModelProfileEntry,
-    ProviderCapabilityProfileConfig, UnsupportedCapabilityReason,
+    load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
+    ChannelDeliveryTickerProfileConfig, ChatModelProfileConfig, LocalProfileLayout,
+    MemoryDepositionProfileConfig, ModelProfileEntry, ProviderCapabilityProfileConfig,
+    UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
     MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,

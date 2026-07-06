@@ -265,8 +265,7 @@ impl<'a> ChannelAppService<'a> {
         &self,
         request: FeishuTransportCheckRequest,
         transport: &(dyn FeishuOutboundTransportPort + Send + Sync),
-    ) -> Result<FeishuTransportCheckSnapshot>
-    {
+    ) -> Result<FeishuTransportCheckSnapshot> {
         self.runtime
             .run_feishu_transport_check(request, transport)
             .await
@@ -403,8 +402,7 @@ impl<'a> ChannelAppService<'a> {
         adapter_id: &str,
         limit: usize,
         transport: &(dyn FeishuOutboundTransportPort + Send + Sync),
-    ) -> Result<ChannelDeliveryTickResult>
-    {
+    ) -> Result<ChannelDeliveryTickResult> {
         self.runtime
             .tick_feishu_delivery(adapter_id, limit, transport)
             .await
