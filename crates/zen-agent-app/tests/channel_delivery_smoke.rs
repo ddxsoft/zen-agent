@@ -216,6 +216,79 @@ async fn task_completion_queues_channel_delivery_from_prompt_evidence() -> anyho
 }
 
 #[tokio::test]
+async fn task_completion_uses_thread_binding_id_not_session_thread_scan() -> anyhow::Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+
+    let session = service.session().start_session().await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:m2-wrong-thread".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: Some(session.session_id.clone()),
+            reason: "bind first thread".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:m2-right-thread".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: Some(session.session_id.clone()),
+            reason: "bind second thread".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let right_binding = service
+        .channel()
+        .list_channel_thread_bindings(Some("email.default"))
+        .await?
+        .into_iter()
+        .find(|binding| binding.external_thread_id == "subject:m2-right-thread")
+        .expect("right thread binding");
+
+    let accepted = service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "m2-right-thread-msg".to_owned(),
+            external_thread_id: "subject:m2-right-thread".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            text: "reply to the right thread".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    assert_eq!(accepted.task_lifecycle_state, "COMPLETED");
+    let attempts = service.channel().list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].thread_binding_id, right_binding.thread_binding_id);
+
+    let tick = service
+        .channel()
+        .tick_channel_transport_delivery("email.default", 10)
+        .await?;
+    assert_eq!(tick.sent, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() -> anyhow::Result<()>
 {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
