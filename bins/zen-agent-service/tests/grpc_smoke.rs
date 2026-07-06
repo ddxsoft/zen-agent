@@ -1227,6 +1227,65 @@ fn grpc_feishu_transport_check_does_not_construct_scripted_transport_inline() ->
 }
 
 #[tokio::test]
+async fn channel_delivery_ticker_is_disabled_by_default() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "ticker-default@example.com".to_owned(),
+            external_thread_id: "subject:ticker-default-disabled".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "ticker disabled smoke".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "ticker-default-disabled-msg".to_owned(),
+            external_thread_id: "subject:ticker-default-disabled".to_owned(),
+            external_user_id: "ticker-default@example.com".to_owned(),
+            text: "produce an auto queued completion".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
+    let attempts = client
+        .list_channel_delivery_attempts(
+            zen_agent_proto::control::ListChannelDeliveryAttemptsRequest { limit: 10 },
+        )
+        .await?
+        .into_inner();
+
+    assert!(attempts
+        .attempts
+        .iter()
+        .any(|attempt| attempt.state == "QUEUED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_channel_binding_review_blocks_then_approves_ingress() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = ChannelControlClient::connect(endpoint.clone()).await?;

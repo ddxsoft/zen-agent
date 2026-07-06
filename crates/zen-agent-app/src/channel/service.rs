@@ -398,14 +398,12 @@ impl<'a> ChannelAppService<'a> {
             .await
     }
 
-    pub async fn tick_feishu_delivery<F>(
+    pub async fn tick_feishu_delivery(
         &self,
         adapter_id: &str,
         limit: usize,
-        transport: &F,
+        transport: &(dyn FeishuOutboundTransportPort + Send + Sync),
     ) -> Result<ChannelDeliveryTickResult>
-    where
-        F: FeishuOutboundTransportPort,
     {
         self.runtime
             .tick_feishu_delivery(adapter_id, limit, transport)

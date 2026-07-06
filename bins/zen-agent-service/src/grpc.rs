@@ -5189,6 +5189,37 @@ where
         None
     };
     let scheduler_stop_for_shutdown = scheduler_stop_tx.clone();
+    let (delivery_stop_tx, mut delivery_stop_rx) = watch::channel(false);
+    let delivery_ticker_task = if config.channel_delivery_ticker_enabled {
+        let app = grpc.app.clone();
+        let adapter_ids = config.channel_delivery_ticker_adapter_ids.clone();
+        let batch_limit = config.channel_delivery_tick_batch_limit;
+        let interval = Duration::from_millis(config.channel_delivery_tick_interval_ms);
+        let feishu_transport_factory = grpc.feishu_transport_factory.clone();
+        Some(tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    changed = delivery_stop_rx.changed() => {
+                        if changed.is_err() || *delivery_stop_rx.borrow() {
+                            break;
+                        }
+                    }
+                    _ = sleep(interval) => {
+                        run_channel_delivery_tick_once(
+                            app.clone(),
+                            adapter_ids.clone(),
+                            batch_limit,
+                            feishu_transport_factory.clone(),
+                        )
+                        .await;
+                    }
+                }
+            }
+        }))
+    } else {
+        None
+    };
+    let delivery_stop_for_shutdown = delivery_stop_tx.clone();
 
     let server_result = Server::builder()
         .add_service(HealthControlServer::new(grpc.clone()))
@@ -5211,16 +5242,44 @@ where
         .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async move {
             shutdown.await;
             let _ = scheduler_stop_for_shutdown.send(true);
+            let _ = delivery_stop_for_shutdown.send(true);
         })
         .await;
 
     let _ = scheduler_stop_tx.send(true);
+    let _ = delivery_stop_tx.send(true);
     if let Some(scheduler_task) = scheduler_task {
         let _ = scheduler_task.await;
+    }
+    if let Some(delivery_ticker_task) = delivery_ticker_task {
+        let _ = delivery_ticker_task.await;
     }
     server_result?;
 
     Ok(())
+}
+
+async fn run_channel_delivery_tick_once(
+    app: ZenAgentApp,
+    adapter_ids: Vec<String>,
+    batch_limit: usize,
+    feishu_transport_factory: ServiceFeishuTransportFactory,
+) {
+    if let Err(error) = app.channel().tick_channel_delivery(batch_limit).await {
+        tracing::warn!(%error, "channel delivery generic tick failed");
+    }
+    for adapter_id in adapter_ids {
+        if adapter_id == "feishu.default" || adapter_id.starts_with("feishu.") {
+            let transport = feishu_transport_factory.transport_for(&adapter_id);
+            if let Err(error) = app
+                .channel()
+                .tick_feishu_delivery(&adapter_id, batch_limit, transport.as_ref())
+                .await
+            {
+                tracing::warn!(%error, %adapter_id, "feishu delivery tick failed");
+            }
+        }
+    }
 }
 
 fn build_chat_model(config: &ResolvedChatModelConfig) -> Result<ConfiguredChatModel> {
