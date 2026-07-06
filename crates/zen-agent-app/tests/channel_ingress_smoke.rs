@@ -14,6 +14,39 @@ use zen_agent_ports::{
     FeishuCallbackVerificationRequest, FeishuCallbackVerificationResult, FeishuCallbackVerifierPort,
 };
 
+#[test]
+fn channel_ingress_and_binding_workflow_bodies_are_extracted_from_service() -> anyhow::Result<()> {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let service = std::fs::read_to_string(format!("{manifest_dir}/src/app/services/channel.rs"))?;
+    let ingress =
+        std::fs::read_to_string(format!("{manifest_dir}/src/channel/workflow/ingress.rs"))?;
+    let binding =
+        std::fs::read_to_string(format!("{manifest_dir}/src/channel/workflow/binding.rs"))?;
+
+    assert!(ingress.contains("pub async fn submit_channel_ingress"));
+    assert!(binding.contains("pub async fn approve_channel_binding"));
+    assert!(binding.contains("pub async fn reject_channel_binding"));
+    assert!(binding.contains("pub async fn reset_channel_identity_binding"));
+    assert!(binding.contains("pub async fn reset_channel_thread_binding"));
+    assert!(binding.contains("pub async fn rebind_channel_thread"));
+
+    assert!(!ingress.contains("Channel ingress workflow will move here"));
+    assert!(!binding.contains("Channel binding workflow will move here"));
+
+    let submit_method = service
+        .split("pub(crate) async fn submit_channel_ingress")
+        .nth(1)
+        .expect("service submit_channel_ingress facade")
+        .split("pub(crate) async fn poll_channel_transport")
+        .next()
+        .expect("submit_channel_ingress section");
+    assert!(submit_method.contains("ingress_workflow::submit_channel_ingress"));
+    assert!(!submit_method.contains("record_ingress_diagnostic"));
+    assert!(!submit_method.contains("record_ingress_event"));
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn unbound_channel_ingress_records_review_and_does_not_create_task() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -116,6 +149,170 @@ async fn approved_binding_allows_later_ingress_to_create_runtime_task() -> anyho
 
     assert_eq!(accepted.binding_state, "ACTIVE");
     assert!(!accepted.task_id.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejected_binding_blocks_later_ingress() -> anyhow::Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+
+    service
+        .channel()
+        .reject_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "blocked@example.com".to_owned(),
+            external_thread_id: "subject:blocked".to_owned(),
+            workspace_id: "default".to_owned(),
+            reason: "operator rejected sender".to_owned(),
+            operator_id: "operator:test".to_owned(),
+            session_id: None,
+        })
+        .await?;
+
+    let result = service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "blocked-msg".to_owned(),
+            external_thread_id: "subject:blocked".to_owned(),
+            external_user_id: "blocked@example.com".to_owned(),
+            text: "should not start task".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    assert_eq!(result.binding_state, "REJECTED");
+    assert!(result.task_id.is_empty());
+    assert!(result.binding_decision_id.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn reset_identity_binding_returns_review_needed_on_next_ingress() -> anyhow::Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "reset@example.com".to_owned(),
+            external_thread_id: "subject:reset".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve before reset".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    let identity = service
+        .channel()
+        .list_channel_identity_bindings(Some("email.default"))
+        .await?
+        .into_iter()
+        .find(|binding| binding.external_user_id == "reset@example.com")
+        .expect("identity binding");
+    service
+        .channel()
+        .reset_channel_identity_binding(
+            &identity.identity_binding_id,
+            "reset for review".to_owned(),
+            "operator:test".to_owned(),
+        )
+        .await?;
+
+    let result = service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "reset-msg".to_owned(),
+            external_thread_id: "subject:reset".to_owned(),
+            external_user_id: "reset@example.com".to_owned(),
+            text: "should require review again".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    assert_eq!(result.binding_state, "REVIEW_NEEDED");
+    assert!(result.task_id.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn rebind_channel_thread_moves_later_ingress_to_requested_session() -> anyhow::Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+    let requested_session = service.session().start_session().await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "rebind@example.com".to_owned(),
+            external_thread_id: "subject:rebind".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "initial approval".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    let binding = service
+        .channel()
+        .list_channel_thread_bindings(Some("email.default"))
+        .await?
+        .into_iter()
+        .find(|binding| binding.external_thread_id == "subject:rebind")
+        .expect("thread binding");
+
+    service
+        .channel()
+        .rebind_channel_thread(
+            &binding.thread_binding_id,
+            &requested_session.session_id,
+            "default".to_owned(),
+            "operator selected session".to_owned(),
+            "operator:test".to_owned(),
+        )
+        .await?;
+    let result = service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "rebind-msg".to_owned(),
+            external_thread_id: "subject:rebind".to_owned(),
+            external_user_id: "rebind@example.com".to_owned(),
+            text: "should use requested session".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    assert_eq!(result.binding_state, "ACTIVE");
+    assert_eq!(result.session_id, requested_session.session_id);
     Ok(())
 }
 

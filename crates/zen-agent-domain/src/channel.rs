@@ -376,6 +376,25 @@ impl FeishuChannelConfig {
         }
         Ok(())
     }
+
+    pub fn has_required_credential_refs(&self) -> bool {
+        !self.app_secret_ref.trim().is_empty() && !self.verification_token_ref.trim().is_empty()
+    }
+
+    pub fn credential_ref_presence_summary(&self) -> Vec<String> {
+        let mut refs = vec![
+            "app secret ref:present".to_owned(),
+            "verification token ref:present".to_owned(),
+        ];
+        if self
+            .encrypt_key_ref
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty())
+        {
+            refs.push("encrypt key ref:present".to_owned());
+        }
+        refs
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

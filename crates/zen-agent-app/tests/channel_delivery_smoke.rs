@@ -46,6 +46,37 @@ fn feishu_callback_m2_does_not_mutate_scheduler_state() {
     assert!(!workflow.contains("execute_scheduled"));
 }
 
+#[test]
+fn channel_delivery_workflow_bodies_are_extracted_from_service() -> anyhow::Result<()> {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let service = std::fs::read_to_string(format!("{manifest_dir}/src/app/services/channel.rs"))?;
+    let delivery =
+        std::fs::read_to_string(format!("{manifest_dir}/src/channel/workflow/delivery.rs"))?;
+
+    assert!(delivery.contains("pub async fn queue_channel_assistant_response"));
+    assert!(delivery.contains("pub async fn queue_channel_assistant_response_for_thread"));
+    assert!(delivery.contains("pub async fn queue_channel_task_completion_delivery"));
+    assert!(delivery.contains("pub async fn tick_channel_delivery"));
+    assert!(delivery.contains("pub async fn tick_channel_transport_delivery"));
+    assert!(delivery.contains("pub async fn tick_feishu_delivery"));
+    assert!(delivery.contains("async fn apply_delivery_failure"));
+    assert!(delivery.contains("async fn mark_feishu_degraded"));
+    assert!(!delivery.contains("Channel delivery workflow will move here"));
+
+    let tick_method = service
+        .split("pub(crate) async fn tick_channel_delivery")
+        .nth(1)
+        .expect("service tick_channel_delivery facade")
+        .split("pub(crate) async fn tick_channel_transport_delivery")
+        .next()
+        .expect("tick_channel_delivery section");
+    assert!(tick_method.contains("delivery_workflow::tick_channel_delivery"));
+    assert!(!tick_method.contains("list_due_delivery_attempts"));
+    assert!(!tick_method.contains("render_outbound"));
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_truth(
 ) -> anyhow::Result<()> {

@@ -23,7 +23,7 @@ where
         .get_feishu_channel_config_by_adapter_id(&request.adapter_id)
         .await?
     {
-        Some(config) if missing_credentials(&config) => FeishuChannelCheckEvidence {
+        Some(config) if !config.has_required_credential_refs() => FeishuChannelCheckEvidence {
             evidence_id: Uuid::new_v4().to_string(),
             adapter_id: request.adapter_id,
             state: FeishuChannelReadinessState::Blocked,
@@ -50,7 +50,7 @@ where
                 reason_code: FeishuChannelReasonCode::DeliveryNetworkEgressDenied,
                 transport: "http".to_owned(),
                 endpoint_host_summary: config.base_url_host_summary.clone(),
-                credential_ref_summary: credential_summaries(&config),
+                credential_ref_summary: config.credential_ref_presence_summary(),
                 trust_posture: trust_posture(config.trust_policy_ref.as_deref()),
                 network_egress_posture: "blocked".to_owned(),
                 redaction_marker: "redacted:feishu-transport-check:v1".to_owned(),
@@ -118,25 +118,6 @@ fn snapshot_from_evidence(
         message: evidence.message,
         checked_at: evidence.checked_at.format(&Rfc3339)?,
     })
-}
-
-fn missing_credentials(config: &zen_agent_domain::FeishuChannelConfig) -> bool {
-    config.app_secret_ref.trim().is_empty() || config.verification_token_ref.trim().is_empty()
-}
-
-fn credential_summaries(config: &zen_agent_domain::FeishuChannelConfig) -> Vec<String> {
-    let mut refs = vec![
-        "app secret ref:present".to_owned(),
-        "verification token ref:present".to_owned(),
-    ];
-    if config
-        .encrypt_key_ref
-        .as_deref()
-        .is_some_and(|value| !value.trim().is_empty())
-    {
-        refs.push("encrypt key ref:present".to_owned());
-    }
-    refs
 }
 
 fn trust_posture(value: Option<&str>) -> String {
