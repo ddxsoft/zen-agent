@@ -7,11 +7,14 @@ use uuid::Uuid;
 use zen_agent_adapters::{EmailChannelAdapter, FeishuChannelAdapter};
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelBindingDecisionKind,
-    ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
-    ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
-    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
-    ChannelThreadBindingState, DeliveryAttempt, EgressEvent, FeishuChannelConfig, IngressEvent,
-    RuntimeEventRecord, SessionId, SessionLifecycleState, SessionRecord,
+    ChannelCapability, ChannelDeliverySource, ChannelId, ChannelIdentityBinding,
+    ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
+    ChannelIngressDiagnosticId, ChannelKind, ChannelPromptEvidenceRecordedPayload,
+    ChannelRiskClass, ChannelState, ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId,
+    ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt,
+    DeliveryAttemptId, EgressEvent, EgressEventId, FeishuChannelConfig, IngressEvent,
+    RuntimeEventRecord, SessionId, SessionLifecycleState, SessionRecord, TaskId,
+    CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
 };
 use zen_agent_ports::{
     ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ExtensionCatalogPort,
@@ -1356,6 +1359,54 @@ impl ChannelService {
             .await
     }
 
+    pub(crate) async fn queue_channel_task_completion_delivery(
+        &self,
+        task_id: TaskId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+    ) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+        if assistant_text.trim().is_empty() {
+            return Ok(None);
+        }
+        let Some(thread_binding_id) = evidence.thread_binding_id.as_deref() else {
+            return Ok(None);
+        };
+        let purpose = CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY;
+        if let Some(existing) = self
+            .deps
+            .channels
+            .get_task_delivery_link(&task_id, purpose)
+            .await?
+        {
+            return Ok(Some(QueuedChannelDeliverySnapshot {
+                egress_event_id: existing.egress_event_id.0.to_string(),
+                delivery_attempt_id: existing.delivery_attempt_id.0.to_string(),
+                delivery_state: "LINKED".to_owned(),
+            }));
+        }
+
+        let task_id_summary = format!("task:***{}", &task_id.0.to_string()[28..]);
+        let source = ChannelDeliverySource::task_completion_reply(task_id_summary);
+        source.validate()?;
+        let queued = self
+            .queue_channel_assistant_response_for_thread(thread_binding_id, assistant_text)
+            .await?;
+        self.deps
+            .channels
+            .record_task_delivery_link(ChannelTaskDeliveryLink {
+                task_delivery_link_id: ChannelTaskDeliveryLinkId(Uuid::new_v4()),
+                task_id,
+                delivery_purpose: source.delivery_purpose().to_owned(),
+                egress_event_id: EgressEventId(Uuid::parse_str(&queued.egress_event_id)?),
+                delivery_attempt_id: DeliveryAttemptId(Uuid::parse_str(
+                    &queued.delivery_attempt_id,
+                )?),
+                created_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        Ok(Some(queued))
+    }
+
     async fn queue_channel_assistant_response_for_binding(
         &self,
         thread: ChannelThreadBinding,
@@ -2045,5 +2096,111 @@ fn build_channel_transport(
         ChannelKind::Feishu => Err(anyhow!(
             "transport pilot not enabled for channel: {adapter_id}"
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+    use zen_agent_domain::{ChannelPromptEvidenceRecordedPayload, TaskId};
+
+    use super::*;
+    use crate::{app::test_support::RuntimeTestBuilder, channel::api::ChannelBindingReviewRequest};
+
+    struct ChannelServiceUnitFixture {
+        app: crate::ZenAgentApp,
+        external_thread_id: String,
+        thread_binding_id: ChannelThreadBindingId,
+    }
+
+    #[tokio::test]
+    async fn task_completion_delivery_is_idempotent_per_task() -> anyhow::Result<()> {
+        let fixture = build_channel_service_unit_fixture().await?;
+        let task_id = TaskId(Uuid::new_v4());
+        let evidence = ChannelPromptEvidenceRecordedPayload {
+            task_id: task_id.0.to_string(),
+            adapter_id: "email.default".to_owned(),
+            channel_kind: "EMAIL".to_owned(),
+            risk_class: "ASYNC_PERSONAL".to_owned(),
+            external_message_id: "m2-idempotent-msg".to_owned(),
+            external_thread_id: fixture.external_thread_id.clone(),
+            external_user_id: "pilot@example.com".to_owned(),
+            identity_binding_id: None,
+            thread_binding_id: Some(fixture.thread_binding_id.0.to_string()),
+            binding_state: "ACTIVE".to_owned(),
+            attachment_skipped_reason: None,
+            ingress_diagnostic_id: None,
+            source_ingress_event_id: None,
+        };
+
+        let first = fixture
+            .app
+            .architecture()
+            .channel_service()
+            .queue_channel_task_completion_delivery(
+                task_id.clone(),
+                evidence.clone(),
+                "final assistant reply".to_owned(),
+            )
+            .await?;
+        let second = fixture
+            .app
+            .architecture()
+            .channel_service()
+            .queue_channel_task_completion_delivery(
+                task_id,
+                evidence,
+                "final assistant reply".to_owned(),
+            )
+            .await?;
+
+        let first = first.expect("first queue");
+        let second = second.expect("second queue returns existing link");
+        assert_eq!(first.delivery_attempt_id, second.delivery_attempt_id);
+        assert_eq!(
+            fixture
+                .app
+                .channel()
+                .list_channel_delivery_attempts(10)
+                .await?
+                .len(),
+            1
+        );
+        Ok(())
+    }
+
+    async fn build_channel_service_unit_fixture() -> anyhow::Result<ChannelServiceUnitFixture> {
+        let app = RuntimeTestBuilder::sqlite().build_app().await?;
+        app.channel().ensure_builtin_channel_seeds().await?;
+        app.channel()
+            .enable_channel_by_adapter_id("email.default")
+            .await?;
+        let external_thread_id = "subject:m2-idempotent".to_owned();
+        app.channel()
+            .approve_channel_binding(ChannelBindingReviewRequest {
+                adapter_id: "email.default".to_owned(),
+                external_user_id: "pilot@example.com".to_owned(),
+                external_thread_id: external_thread_id.clone(),
+                workspace_id: "default".to_owned(),
+                session_id: None,
+                reason: "approve idempotency fixture".to_owned(),
+                operator_id: "operator:test".to_owned(),
+            })
+            .await?;
+        let binding = app
+            .channel()
+            .list_channel_thread_bindings(Some("email.default"))
+            .await?
+            .into_iter()
+            .find(|binding| binding.external_thread_id == external_thread_id)
+            .expect("fixture thread binding");
+
+        Ok(ChannelServiceUnitFixture {
+            app,
+            external_thread_id,
+            thread_binding_id: ChannelThreadBindingId(Uuid::parse_str(
+                &binding.thread_binding_id,
+            )?),
+        })
     }
 }
