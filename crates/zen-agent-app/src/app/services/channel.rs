@@ -1331,6 +1331,36 @@ impl ChannelService {
             return Err(anyhow!("channel thread binding not found for session"));
         };
 
+        self.queue_channel_assistant_response_for_binding(thread, body_text)
+            .await
+    }
+
+    pub(crate) async fn queue_channel_assistant_response_for_thread(
+        &self,
+        thread_binding_id: &str,
+        body_text: String,
+    ) -> Result<QueuedChannelDeliverySnapshot> {
+        let thread_binding_id = ChannelThreadBindingId(Uuid::parse_str(thread_binding_id)?);
+        let Some(thread) = self
+            .deps
+            .channels
+            .list_thread_bindings(None)
+            .await?
+            .into_iter()
+            .find(|binding| binding.thread_binding_id == thread_binding_id)
+        else {
+            return Err(anyhow!("channel thread binding not found"));
+        };
+
+        self.queue_channel_assistant_response_for_binding(thread, body_text)
+            .await
+    }
+
+    async fn queue_channel_assistant_response_for_binding(
+        &self,
+        thread: ChannelThreadBinding,
+        body_text: String,
+    ) -> Result<QueuedChannelDeliverySnapshot> {
         let now = OffsetDateTime::now_utc();
         let egress = self
             .deps
@@ -1363,15 +1393,20 @@ impl ChannelService {
         &self,
         limit: usize,
     ) -> Result<Vec<ChannelDeliveryAttemptSnapshot>> {
-        Ok(self
-            .deps
-            .channels
-            .list_delivery_attempts(limit)
-            .await?
-            .into_iter()
-            .map(|attempt| ChannelDeliveryAttemptSnapshot {
+        let mut snapshots = Vec::new();
+        for attempt in self.deps.channels.list_delivery_attempts(limit).await? {
+            let egress = self
+                .deps
+                .channels
+                .get_egress_event(&attempt.egress_event_id)
+                .await?;
+            snapshots.push(ChannelDeliveryAttemptSnapshot {
                 delivery_attempt_id: attempt.delivery_attempt_id.0.to_string(),
                 egress_event_id: attempt.egress_event_id.0.to_string(),
+                thread_binding_id: egress
+                    .as_ref()
+                    .map(|event| event.thread_binding_id.0.to_string())
+                    .unwrap_or_default(),
                 state: attempt.state.as_str().to_owned(),
                 details: attempt.details,
                 retry_count: attempt.retry_count,
@@ -1380,8 +1415,9 @@ impl ChannelService {
                 last_error: attempt.last_error.unwrap_or_default(),
                 terminal_reason: attempt.terminal_reason.unwrap_or_default(),
                 adapter_payload_hash: attempt.adapter_payload_hash.unwrap_or_default(),
-            })
-            .collect())
+            });
+        }
+        Ok(snapshots)
     }
 
     pub(crate) async fn tick_channel_delivery(

@@ -105,6 +105,72 @@ async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_tr
 }
 
 #[tokio::test]
+async fn queue_channel_assistant_response_for_thread_targets_exact_binding() -> anyhow::Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:m2-thread-a".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve first thread".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:m2-thread-b".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve second thread".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let bindings = service
+        .channel()
+        .list_channel_thread_bindings(Some("email.default"))
+        .await?;
+    let target = bindings
+        .iter()
+        .find(|binding| binding.external_thread_id == "subject:m2-thread-b")
+        .expect("target binding");
+
+    let queued = service
+        .channel()
+        .queue_channel_assistant_response_for_thread(
+            &target.thread_binding_id,
+            "reply for thread b".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(queued.delivery_state, "QUEUED");
+    let attempts = service.channel().list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].thread_binding_id, target.thread_binding_id);
+
+    let tick = service
+        .channel()
+        .tick_channel_transport_delivery("email.default", 10)
+        .await?;
+    assert_eq!(tick.sent, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() -> anyhow::Result<()>
 {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()

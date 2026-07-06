@@ -205,6 +205,19 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
         RuntimeArchitecture::queue_channel_assistant_response(self, task_id, payload_json).await
     }
 
+    async fn queue_channel_assistant_response_for_thread(
+        &self,
+        thread_binding_id: &str,
+        payload_json: String,
+    ) -> anyhow::Result<QueuedChannelDeliverySnapshot> {
+        RuntimeArchitecture::queue_channel_assistant_response_for_thread(
+            self,
+            thread_binding_id,
+            payload_json,
+        )
+        .await
+    }
+
     async fn list_channel_delivery_attempts(
         &self,
         limit: usize,

@@ -1367,6 +1367,17 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn queue_channel_assistant_response_for_thread(
+        &self,
+        thread_binding_id: &str,
+        body_text: String,
+    ) -> anyhow::Result<QueuedChannelDeliverySnapshot> {
+        self.services
+            .channel
+            .queue_channel_assistant_response_for_thread(thread_binding_id, body_text)
+            .await
+    }
+
     pub(crate) async fn list_channel_delivery_attempts(
         &self,
         limit: usize,

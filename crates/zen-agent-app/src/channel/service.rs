@@ -114,6 +114,11 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         task_id: &str,
         payload_json: String,
     ) -> Result<QueuedChannelDeliverySnapshot>;
+    async fn queue_channel_assistant_response_for_thread(
+        &self,
+        thread_binding_id: &str,
+        payload_json: String,
+    ) -> Result<QueuedChannelDeliverySnapshot>;
     async fn list_channel_delivery_attempts(
         &self,
         limit: usize,
@@ -361,6 +366,16 @@ impl<'a> ChannelAppService<'a> {
     ) -> Result<QueuedChannelDeliverySnapshot> {
         self.runtime
             .queue_channel_assistant_response(task_id, payload_json)
+            .await
+    }
+
+    pub async fn queue_channel_assistant_response_for_thread(
+        &self,
+        thread_binding_id: &str,
+        payload_json: String,
+    ) -> Result<QueuedChannelDeliverySnapshot> {
+        self.runtime
+            .queue_channel_assistant_response_for_thread(thread_binding_id, payload_json)
             .await
     }
 

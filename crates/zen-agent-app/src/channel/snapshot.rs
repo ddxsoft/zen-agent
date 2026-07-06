@@ -131,6 +131,7 @@ pub struct ChannelIngressDiagnosticSnapshot {
 pub struct ChannelDeliveryAttemptSnapshot {
     pub delivery_attempt_id: String,
     pub egress_event_id: String,
+    pub thread_binding_id: String,
     pub state: String,
     pub details: String,
     pub retry_count: u32,
