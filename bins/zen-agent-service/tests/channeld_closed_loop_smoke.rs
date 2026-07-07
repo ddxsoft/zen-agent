@@ -50,7 +50,7 @@ async fn feishu_channeld_path_closes_loop_under_explicit_config() -> Result<()> 
         .await?;
     service
         .channel()
-        .upsert_feishu_channel_config(feishu_callback_delivery_config("feishu.default"))
+        .upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))
         .await?;
     service
         .channel()
@@ -264,12 +264,6 @@ fn feishu_delivery_config(adapter_id: &str) -> zen_agent_domain::FeishuChannelCo
         created_at: now,
         updated_at: now,
     }
-}
-
-fn feishu_callback_delivery_config(adapter_id: &str) -> zen_agent_domain::FeishuChannelConfig {
-    let mut config = feishu_delivery_config(adapter_id);
-    config.verification_token_ref = "credential://channel/feishu/verification-token".to_owned();
-    config
 }
 
 fn text_event_body(message_id: &str) -> String {

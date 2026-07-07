@@ -1951,11 +1951,11 @@ impl ChannelControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ForwardFeishuCallbackRequest>,
     ) -> Result<tonic::Response<ForwardFeishuCallbackReply>, tonic::Status> {
-        let verifier =
-            FeishuCallbackVerifier::new(StaticFeishuCallbackSecretResolver::new().with_secret(
-                "credential://channel/feishu/verification-token",
-                "fixture-token",
-            ));
+        let verifier = FeishuCallbackVerifier::new(
+            StaticFeishuCallbackSecretResolver::new()
+                .with_secret("credential://channel/feishu/verification-token", "fixture-token")
+                .with_secret("credential.channel.feishu.verification_token", "fixture-token"),
+        );
         let reply = crate::feishu_callback_bridge::forward_feishu_callback_with_verifier(
             &self.app,
             request.into_inner(),
