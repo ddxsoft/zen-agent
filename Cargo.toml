@@ -4,6 +4,7 @@ members = [
   "bins/zen-agent-service",
   "bins/zen-agent-tui",
   "bins/zen-agent-cli",
+  "bins/zen-agent-channeld",
   "crates/zen-agent-domain",
   "crates/zen-agent-core",
   "crates/zen-agent-ports",
