@@ -1290,6 +1290,61 @@ async fn channeld_feishu_callback_bridge_rejects_oversized_body_without_logging_
 }
 
 #[tokio::test]
+async fn channeld_email_ingress_bridge_submits_channel_ingress() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = ChannelControlClient::connect(endpoint).await?;
+
+    client
+        .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
+            adapter_id: "email.default".to_owned(),
+            enabled: true,
+        })
+        .await?;
+
+    let reply = client
+        .submit_channel_ingress(SubmitChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "email-m2-1".to_owned(),
+            external_thread_id: "email-thread-m2".to_owned(),
+            external_user_id: "email-user-m2@example.test".to_owned(),
+            text: "hello from fixture email poll bridge".to_owned(),
+            attachments_json: "[]".to_owned(),
+            skill_names: vec![],
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(reply.binding_state, "REVIEW_NEEDED");
+    assert!(reply.task_id.is_empty());
+    assert!(!reply.duplicate_ingress);
+
+    let duplicate = client
+        .submit_channel_ingress(SubmitChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "email-m2-1".to_owned(),
+            external_thread_id: "email-thread-m2".to_owned(),
+            external_user_id: "email-user-m2@example.test".to_owned(),
+            text: "hello from fixture email poll bridge".to_owned(),
+            attachments_json: "[]".to_owned(),
+            skill_names: vec![],
+        })
+        .await?
+        .into_inner();
+
+    assert!(duplicate.duplicate_ingress);
+    assert!(!duplicate.duplicate_reason.is_empty());
+
+    let rendered = format!("{reply:?}{duplicate:?}");
+    assert!(!rendered.contains("raw_payload"));
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("Bearer "));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_channel_feishu_transport_check_records_latest_evidence() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) =
         spawn_test_server_without_background_scheduler().await?;
