@@ -627,6 +627,26 @@ message SubmitChannelIngressReply {
   string duplicate_reason = 9;
 }
 
+message ForwardFeishuCallbackRequest {
+  string adapter_id = 1;
+  string x_lark_request_timestamp = 2;
+  string x_lark_request_nonce = 3;
+  string x_lark_signature = 4;
+  map<string, string> query_summary = 5;
+  bytes body = 6;
+  string received_at_rfc3339 = 7;
+  string remote_addr_summary = 8;
+}
+
+message ForwardFeishuCallbackReply {
+  int32 http_status = 1;
+  bytes response_body = 2;
+  string reason_code = 3;
+  string receipt_id = 4;
+  string adapter_payload_hash = 5;
+  string redaction_marker = 6;
+}
+
 message ChannelBindingDecisionSnapshot {
   string binding_decision_id = 1;
   string adapter_id = 2;
@@ -3405,6 +3425,7 @@ service ChannelControl {
   rpc TestChannel(TestChannelRequest) returns (TestChannelReply);
   rpc TestChannelTransport(TestChannelTransportRequest) returns (TestChannelTransportReply);
   rpc SubmitChannelIngress(SubmitChannelIngressRequest) returns (SubmitChannelIngressReply);
+  rpc ForwardFeishuCallback(ForwardFeishuCallbackRequest) returns (ForwardFeishuCallbackReply);
   rpc ListChannelBindings(ListChannelBindingsRequest) returns (ListChannelBindingsReply);
   rpc ApproveChannelBinding(ApproveChannelBindingRequest) returns (ApproveChannelBindingReply);
   rpc RejectChannelBinding(RejectChannelBindingRequest) returns (RejectChannelBindingReply);

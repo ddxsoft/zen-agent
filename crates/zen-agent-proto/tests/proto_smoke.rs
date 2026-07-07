@@ -2911,3 +2911,52 @@ fn proto_exposes_v0_10_4_m4_canary_promotion_contract() {
         assert!(!record.contains(forbidden));
     }
 }
+
+#[test]
+fn proto_exposes_v0_11_1_m2_forward_feishu_callback_contract() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto.contains("message ForwardFeishuCallbackRequest"));
+    assert!(proto.contains("string adapter_id = 1;"));
+    assert!(proto.contains("string x_lark_request_timestamp = 2;"));
+    assert!(proto.contains("string x_lark_request_nonce = 3;"));
+    assert!(proto.contains("string x_lark_signature = 4;"));
+    assert!(proto.contains("map<string, string> query_summary = 5;"));
+    assert!(proto.contains("bytes body = 6;"));
+    assert!(proto.contains("string received_at_rfc3339 = 7;"));
+    assert!(proto.contains("string remote_addr_summary = 8;"));
+    assert!(proto.contains("message ForwardFeishuCallbackReply"));
+    assert!(proto.contains("int32 http_status = 1;"));
+    assert!(proto.contains("bytes response_body = 2;"));
+    assert!(proto.contains("string reason_code = 3;"));
+    assert!(proto.contains("string receipt_id = 4;"));
+    assert!(proto.contains("string adapter_payload_hash = 5;"));
+    assert!(proto.contains("string redaction_marker = 6;"));
+    assert!(proto.contains(
+        "rpc ForwardFeishuCallback(ForwardFeishuCallbackRequest) returns (ForwardFeishuCallbackReply);"
+    ));
+}
+
+#[test]
+fn proto_forward_feishu_callback_reply_is_redaction_safe() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    let reply = proto
+        .split("message ForwardFeishuCallbackReply")
+        .nth(1)
+        .and_then(|remaining| remaining.split("message ChannelBindingDecisionSnapshot").next())
+        .expect("ForwardFeishuCallbackReply block");
+    for forbidden in [
+        "app_secret",
+        "verification_token",
+        "encrypt_key",
+        "tenant_access_token",
+        "Bearer",
+        "raw_payload",
+        "raw_response",
+        "body_text",
+    ] {
+        assert!(
+            !reply.contains(forbidden),
+            "reply leaked forbidden proto field: {forbidden}"
+        );
+    }
+}
