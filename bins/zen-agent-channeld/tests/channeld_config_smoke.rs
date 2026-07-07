@@ -254,3 +254,24 @@ fn channeld_m3_manifest_allows_channel_composition_but_excludes_runtime_truth_de
     }
     Ok(())
 }
+
+#[test]
+fn channeld_m3_dependency_tree_boundary_is_documented_in_manifest() -> anyhow::Result<()> {
+    let manifest_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let manifest = std::fs::read_to_string(manifest_path)?;
+    assert!(manifest.contains("zen-agent-channel-composition"));
+    assert!(manifest.contains("zen-agent-ports"));
+    assert!(manifest.contains("zen-agent-proto"));
+    for forbidden in [
+        "zen-agent-app",
+        "zen-agent-service",
+        "zen-agent-llm-bridge",
+        "sqlx",
+    ] {
+        assert!(
+            !manifest.contains(forbidden),
+            "channeld manifest must not include forbidden dependency: {forbidden}"
+        );
+    }
+    Ok(())
+}

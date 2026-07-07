@@ -5142,8 +5142,10 @@ pub async fn serve_with_listener_shutdown_and_config<F>(
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    serve_with_listener_shutdown_config_and_feishu_transport_override(listener, config, None, shutdown)
-        .await
+    serve_with_listener_shutdown_config_and_feishu_transport_override(
+        listener, config, None, shutdown,
+    )
+    .await
 }
 
 #[doc(hidden)]

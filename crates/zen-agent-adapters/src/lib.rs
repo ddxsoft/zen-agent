@@ -1,31 +1,57 @@
+#[cfg(feature = "channels")]
 mod channels;
+#[cfg(feature = "full")]
 mod compatibility;
+#[cfg(feature = "full")]
 mod credential_pool;
+#[cfg(feature = "full")]
 mod dependency_preparation;
+#[cfg(feature = "full")]
 mod extensions;
+#[cfg(feature = "full")]
 mod llm;
+#[cfg(feature = "full")]
 mod managed_runtime;
+#[cfg(feature = "full")]
 mod mcp_auth;
+#[cfg(feature = "full")]
 mod mcp_catalog;
+#[cfg(feature = "full")]
 mod mcp_client_router;
+#[cfg(feature = "full")]
 mod mcp_config;
+#[cfg(feature = "full")]
 mod mcp_http;
+#[cfg(feature = "full")]
 mod mcp_oauth_http;
+#[cfg(feature = "full")]
 mod mcp_oauth_token_store;
+#[cfg(feature = "full")]
 mod mcp_pkce_callback;
+#[cfg(feature = "full")]
 mod mcp_protocol;
+#[cfg(feature = "full")]
 mod mcp_sse;
+#[cfg(feature = "full")]
 mod mcp_stdio;
+#[cfg(feature = "full")]
 mod mcp_stdio_session;
+#[cfg(feature = "full")]
 mod policy;
+#[cfg(feature = "full")]
 mod tools;
 
+#[cfg(feature = "full")]
 use zen_agent_domain::WorkspaceId;
+#[cfg(feature = "full")]
 use zen_agent_ports::WorkspacePort;
 
+#[cfg(feature = "full")]
 mod sqlite;
 
+#[cfg(feature = "full")]
 pub struct InMemoryWorkspacePort;
+#[cfg(feature = "channels")]
 pub use channels::{
     BoundedFeishuHttpClient, EmailChannelAdapter, EnvFeishuOutboundSecretResolver,
     FeishuCallbackSecretResolverPort, FeishuCallbackVerifier, FeishuChannelAdapter,
@@ -33,9 +59,13 @@ pub use channels::{
     FeishuOutboundTransport, ScriptedFeishuHttpClient, StaticFeishuCallbackSecretResolver,
     StaticFeishuOutboundSecretResolver,
 };
+#[cfg(feature = "full")]
 pub use compatibility::StaticCompatibilityCatalog;
+#[cfg(feature = "full")]
 pub use credential_pool::{CredentialDefinition, LocalCredentialPool};
+#[cfg(feature = "full")]
 pub use dependency_preparation::LocalDependencyPreparationInspector;
+#[cfg(feature = "full")]
 pub use extensions::{
     local_plugin_executable_tool_spec_from_manifest,
     local_skill_executable_tool_spec_from_manifest, normalize_remote_registry_index,
@@ -44,29 +74,39 @@ pub use extensions::{
     McpRegistryVerificationOutcome, McpRegistryVerificationStatus, NormalizedRemoteRegistryIndex,
     StaticExtensionCatalog,
 };
+#[cfg(feature = "full")]
 pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};
+#[cfg(feature = "full")]
 pub use managed_runtime::{
     LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle, LocalRuntimeResolver,
 };
+#[cfg(feature = "full")]
 pub use mcp_catalog::{
     normalize_mcp_catalog, McpCatalogInput, NormalizedMcpCatalog, NormalizedMcpResource,
 };
+#[cfg(feature = "full")]
 pub use mcp_client_router::{McpClientRouter, McpRoute};
+#[cfg(feature = "full")]
 pub use mcp_config::{
     load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport, McpCredentialDefinition,
     McpHeaderBinding, McpServerConfig,
 };
+#[cfg(feature = "full")]
 pub use mcp_http::{McpHttpClient, McpHttpServerConfig};
+#[cfg(feature = "full")]
 pub use mcp_oauth_http::{
     McpOAuthDeviceCode, McpOAuthHttpClient, McpOAuthHttpDeviceAuthorizationStart,
 };
+#[cfg(feature = "full")]
 pub use mcp_oauth_token_store::{
     InMemoryProtectedSecretBackend, KeyringProtectedSecretBackend, McpOAuthProtectedTokenStore,
     ProtectedSecretBackend,
 };
+#[cfg(feature = "full")]
 pub use mcp_pkce_callback::{
     McpPkceCallback, McpPkceLoopbackCallbackListener, McpPkceLoopbackCallbackListenerFactory,
 };
+#[cfg(feature = "full")]
 pub use mcp_protocol::{
     build_mcp_json_rpc_request as build_mcp_json_rpc_request_for_test, decode_mcp_stdio_message,
     encode_mcp_stdio_message, extract_mcp_json_rpc_result as extract_mcp_json_rpc_result_for_test,
@@ -75,15 +115,20 @@ pub use mcp_protocol::{
     map_mcp_tool_call_result as map_mcp_tool_call_result_for_test,
     map_mcp_tools_list_result as map_mcp_tools_list_result_for_test,
 };
+#[cfg(feature = "full")]
 pub use mcp_sse::{McpSseClient, McpSseServerConfig};
+#[cfg(feature = "full")]
 pub use mcp_stdio::{
     mcp_stdio_command_args_for_test, FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient,
     McpStdioServerConfig,
 };
+#[cfg(feature = "full")]
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
 };
+#[cfg(feature = "full")]
 pub use sqlite::SqliteRuntimeStateStore;
+#[cfg(feature = "full")]
 pub use tools::{
     apply_native_fs_edit, apply_native_fs_patch, build_mcp_mutation_preview,
     classify_glob_pattern as classify_glob_pattern_for_test, classify_shell_command,
@@ -103,6 +148,7 @@ pub use tools::{
     StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
 };
 
+#[cfg(feature = "full")]
 impl WorkspacePort for InMemoryWorkspacePort {
     fn current_workspace(&self) -> WorkspaceId {
         WorkspaceId("default".to_owned())

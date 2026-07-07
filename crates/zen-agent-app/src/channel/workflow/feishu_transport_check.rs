@@ -58,8 +58,9 @@ where
             }
         }
         Some(config) => {
-            let Some(ChannelCheckHandle::Feishu(transport)) =
-                registry.resolve_check_transport(&request.adapter_id).await?
+            let Some(ChannelCheckHandle::Feishu(transport)) = registry
+                .resolve_check_transport(&request.adapter_id)
+                .await?
             else {
                 return Err(anyhow::anyhow!(
                     "channel.registry.check_unsupported: {}",

@@ -9,7 +9,7 @@ anyhow.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 time.workspace = true
-zen-agent-adapters = { path = "../zen-agent-adapters" }
+zen-agent-adapters = { path = "../zen-agent-adapters", default-features = false, features = ["channels"] }
 zen-agent-domain = { path = "../zen-agent-domain" }
 zen-agent-ports = { path = "../zen-agent-ports" }
 

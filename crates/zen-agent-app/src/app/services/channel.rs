@@ -560,8 +560,7 @@ impl ChannelService {
     pub(crate) async fn run_feishu_transport_check(
         &self,
         request: FeishuTransportCheckRequest,
-    ) -> Result<FeishuTransportCheckSnapshot>
-    {
+    ) -> Result<FeishuTransportCheckSnapshot> {
         feishu_transport_check_workflow::run_feishu_transport_check(
             self.deps.channels.as_ref(),
             request,
@@ -897,8 +896,7 @@ impl ChannelService {
         &self,
         adapter_id: &str,
         limit: usize,
-    ) -> Result<ChannelDeliveryTickResult>
-    {
+    ) -> Result<ChannelDeliveryTickResult> {
         delivery_workflow::tick_feishu_delivery(
             self.deps.channels.as_ref(),
             self.deps.transport_registry.as_ref(),

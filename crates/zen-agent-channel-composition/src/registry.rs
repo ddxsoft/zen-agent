@@ -102,7 +102,10 @@ impl ChannelTransportRegistryPort for ChannelTransportRegistry {
         }
     }
 
-    async fn resolve_check_transport(&self, adapter_id: &str) -> Result<Option<ChannelCheckHandle>> {
+    async fn resolve_check_transport(
+        &self,
+        adapter_id: &str,
+    ) -> Result<Option<ChannelCheckHandle>> {
         match Self::adapter_kind(adapter_id)? {
             RegistryAdapterKind::Email => Ok(Some(ChannelCheckHandle::ChannelTransport(
                 Self::email_transport(adapter_id),

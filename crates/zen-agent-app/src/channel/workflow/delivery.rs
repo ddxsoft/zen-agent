@@ -235,7 +235,10 @@ pub async fn tick_channel_transport_delivery(
             apply_delivery_failure(
                 channels,
                 in_progress,
-                format!("channel.registry.outbound_unsupported: {}", channel.adapter_id),
+                format!(
+                    "channel.registry.outbound_unsupported: {}",
+                    channel.adapter_id
+                ),
                 now,
                 &mut result,
             )
@@ -289,8 +292,7 @@ pub async fn tick_feishu_delivery(
     registry: &dyn ChannelTransportRegistryPort,
     adapter_id: &str,
     limit: usize,
-) -> Result<ChannelDeliveryTickResult>
-{
+) -> Result<ChannelDeliveryTickResult> {
     let now = OffsetDateTime::now_utc();
     let attempts = channels.list_due_delivery_attempts(now, limit).await?;
     let mut result = ChannelDeliveryTickResult {

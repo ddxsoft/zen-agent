@@ -140,7 +140,10 @@ struct NoopRegistry {
 
 #[async_trait]
 impl ChannelTransportRegistryPort for NoopRegistry {
-    async fn resolve_adapter(&self, _adapter_id: &str) -> anyhow::Result<Arc<dyn ChannelAdapterPort>> {
+    async fn resolve_adapter(
+        &self,
+        _adapter_id: &str,
+    ) -> anyhow::Result<Arc<dyn ChannelAdapterPort>> {
         Ok(self.adapter.clone())
     }
 
@@ -256,7 +259,10 @@ async fn registry_contract_exposes_adapter_transport_and_check_slots() -> anyhow
         "raw_payload",
         "raw_response",
     ] {
-        assert!(!rendered.contains(forbidden), "diagnostic leaked {forbidden}");
+        assert!(
+            !rendered.contains(forbidden),
+            "diagnostic leaked {forbidden}"
+        );
     }
     Ok(())
 }

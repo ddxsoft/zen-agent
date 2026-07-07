@@ -51,8 +51,11 @@ pub trait ChannelTransportRegistryPort: Send + Sync {
         adapter_id: &str,
     ) -> Result<Option<ChannelOutboundHandle>>;
 
-    async fn resolve_check_transport(&self, adapter_id: &str) -> Result<Option<ChannelCheckHandle>>;
+    async fn resolve_check_transport(&self, adapter_id: &str)
+        -> Result<Option<ChannelCheckHandle>>;
 
-    async fn diagnose_adapter(&self, adapter_id: &str)
-        -> Result<ChannelTransportRegistryDiagnostic>;
+    async fn diagnose_adapter(
+        &self,
+        adapter_id: &str,
+    ) -> Result<ChannelTransportRegistryDiagnostic>;
 }

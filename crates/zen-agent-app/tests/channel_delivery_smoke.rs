@@ -1298,7 +1298,10 @@ fn feishu_send_adapter(
 }
 
 async fn build_app_with_feishu_transport(
-    transport: FeishuOutboundTransport<StaticFeishuOutboundSecretResolver, ScriptedFeishuHttpClient>,
+    transport: FeishuOutboundTransport<
+        StaticFeishuOutboundSecretResolver,
+        ScriptedFeishuHttpClient,
+    >,
 ) -> anyhow::Result<zen_agent_app::ZenAgentApp> {
     let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
         .with_feishu_outbound_for_test(std::sync::Arc::new(transport));

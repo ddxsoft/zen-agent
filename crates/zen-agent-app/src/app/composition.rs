@@ -125,10 +125,9 @@ use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     CanaryPromotionStorePort, ChannelStorePort, ChannelTransportRegistryPort,
     ChatModelCapabilityMetadata, ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort,
-    CredentialPoolPort,
-    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
-    ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort, GatewayBindingStorePort,
-    HookLifecycleObservationRequest, HookLifecycleObserverPort,
+    CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
+    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
+    GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
     HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
     McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
@@ -1005,8 +1004,7 @@ impl RuntimeArchitecture {
     pub(crate) async fn run_feishu_transport_check(
         &self,
         request: crate::channel::api::FeishuTransportCheckRequest,
-    ) -> anyhow::Result<FeishuTransportCheckSnapshot>
-    {
+    ) -> anyhow::Result<FeishuTransportCheckSnapshot> {
         self.services
             .channel
             .run_feishu_transport_check(request)
@@ -1411,8 +1409,7 @@ impl RuntimeArchitecture {
         &self,
         adapter_id: &str,
         limit: usize,
-    ) -> anyhow::Result<ChannelDeliveryTickResult>
-    {
+    ) -> anyhow::Result<ChannelDeliveryTickResult> {
         self.services
             .channel
             .tick_feishu_delivery(adapter_id, limit)

@@ -43,8 +43,7 @@ impl FeishuOutboundTransportPort for NoopFeishuTransport {
             retryable: false,
             provider_message_id_summary: Some("om:***sent".to_owned()),
             adapter_payload_hash:
-                "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-                    .to_owned(),
+                "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
             redaction_marker: "redacted:feishu-send-text:v1".to_owned(),
             message: Some("sent".to_owned()),
         })
@@ -83,7 +82,10 @@ async fn shared_registry_resolves_email_adapter_inbound_outbound_and_check() -> 
         .expect("email check");
     match check {
         ChannelCheckHandle::ChannelTransport(transport) => {
-            assert_eq!(transport.test_transport().await?.adapter_id, "email.default");
+            assert_eq!(
+                transport.test_transport().await?.adapter_id,
+                "email.default"
+            );
         }
         ChannelCheckHandle::Feishu(_) => panic!("email must not resolve Feishu check"),
     }
@@ -93,8 +95,8 @@ async fn shared_registry_resolves_email_adapter_inbound_outbound_and_check() -> 
 #[tokio::test]
 async fn shared_registry_resolves_feishu_adapter_and_outbound_without_inbound_poll(
 ) -> anyhow::Result<()> {
-    let registry =
-        ChannelTransportRegistry::default().with_feishu_outbound_for_test(Arc::new(NoopFeishuTransport));
+    let registry = ChannelTransportRegistry::default()
+        .with_feishu_outbound_for_test(Arc::new(NoopFeishuTransport));
     let adapter = registry.resolve_adapter("feishu.default").await?;
     assert_eq!(adapter.test_channel().await?.adapter_id, "feishu.default");
     assert!(registry
@@ -124,7 +126,8 @@ async fn shared_registry_resolves_feishu_adapter_and_outbound_without_inbound_po
 }
 
 #[tokio::test]
-async fn shared_registry_returns_stable_redacted_reason_for_unknown_adapter() -> anyhow::Result<()> {
+async fn shared_registry_returns_stable_redacted_reason_for_unknown_adapter() -> anyhow::Result<()>
+{
     let registry = ChannelTransportRegistry::default();
     let error = match registry.resolve_adapter("unknown.default").await {
         Ok(_) => panic!("unknown adapter must fail"),
