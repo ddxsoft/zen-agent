@@ -4,6 +4,7 @@ pub mod email_poll;
 pub mod feishu_webhook;
 pub mod health;
 pub mod registry;
+pub mod supervision;
 
 use anyhow::Result;
 use config::ChanneldConfig;

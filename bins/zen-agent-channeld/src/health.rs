@@ -21,6 +21,9 @@ pub struct ChanneldHealthSnapshot {
     pub health_listen_addr: String,
     pub listener_state: String,
     pub poll_state: String,
+    pub last_error_reason_code: Option<String>,
+    pub email_checkpoint_cursor_summary: Option<String>,
+    pub shutdown_requested: bool,
 }
 
 impl ChanneldHealthSnapshot {
@@ -43,6 +46,9 @@ impl ChanneldHealthSnapshot {
             health_listen_addr: config.health.listen_addr.clone(),
             listener_state: "not_started".to_owned(),
             poll_state: "not_started".to_owned(),
+            last_error_reason_code: None,
+            email_checkpoint_cursor_summary: None,
+            shutdown_requested: false,
         }
     }
 
