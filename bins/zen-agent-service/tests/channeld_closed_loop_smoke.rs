@@ -8,9 +8,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 use zen_agent_app::{ChannelBindingReviewRequest, RuntimeTestBuilder};
 use zen_agent_channeld::config::FeishuWebhookConfig;
-use zen_agent_channeld::feishu_webhook::{
-    feishu_webhook_router, FeishuCallbackForwarder,
-};
+use zen_agent_channeld::feishu_webhook::{feishu_webhook_router, FeishuCallbackForwarder};
 use zen_agent_proto::control::{
     channel_control_client::ChannelControlClient, health_control_client::HealthControlClient,
     ForwardFeishuCallbackReply, ForwardFeishuCallbackRequest, HealthCheckRequest,
@@ -101,14 +99,21 @@ async fn feishu_channeld_path_closes_loop_under_explicit_config() -> Result<()> 
             .list_channel_delivery_attempts(ListChannelDeliveryAttemptsRequest { limit: 20 })
             .await?
             .into_inner();
-        if attempts.attempts.iter().any(|attempt| attempt.state == "SENT") {
+        if attempts
+            .attempts
+            .iter()
+            .any(|attempt| attempt.state == "SENT")
+        {
             sent = true;
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
-    assert!(sent, "channeld path should close through service-owned ticker");
+    assert!(
+        sent,
+        "channeld path should close through service-owned ticker"
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;

@@ -42,11 +42,11 @@ pub fn validate_single_public_ingress_per_adapter(
                 reason_code: "DUAL_INGRESS_WARNING".to_owned(),
                 adapter_id: adapter_id.to_owned(),
                 public_route_count: routes.len(),
-                process_summaries: routes
+                process_summaries: routes.iter().map(|route| route.process.clone()).collect(),
+                route_kinds: routes
                     .iter()
-                    .map(|route| route.process.clone())
+                    .map(|route| route.route_kind.clone())
                     .collect(),
-                route_kinds: routes.iter().map(|route| route.route_kind.clone()).collect(),
             })
         })
         .collect()
