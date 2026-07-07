@@ -7155,3 +7155,32 @@ fn feishu_transport_check_uses_registry_transport() -> anyhow::Result<()> {
     assert!(!method.contains("ScriptedFeishuHttpClient::new()"));
     Ok(())
 }
+
+#[test]
+fn channel_stream_config_is_disabled_by_default_and_redaction_safe() -> anyhow::Result<()> {
+    assert!(!zen_agent_service::config::default_channel_streaming_enabled());
+    assert_eq!(
+        zen_agent_service::config::default_channel_stream_update_interval_ms(),
+        1_500
+    );
+    assert_eq!(
+        zen_agent_service::config::default_channel_stream_min_chars_delta(),
+        48
+    );
+    assert_eq!(
+        zen_agent_service::config::default_channel_stream_edit_failure_threshold(),
+        2
+    );
+
+    let config = zen_agent_service::config::resolve_service_config(None, None, None)?;
+    assert!(!config.channel_streaming.enabled);
+    assert_eq!(config.channel_streaming.stream_update_interval_ms, 1_500);
+    assert_eq!(config.channel_streaming.stream_min_chars_delta, 48);
+    assert_eq!(config.channel_streaming.edit_failure_threshold, 2);
+
+    let rendered = format!("{:?}", config.channel_streaming);
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("app_secret"));
+    assert!(!rendered.contains("Bearer "));
+    Ok(())
+}

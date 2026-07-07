@@ -5,9 +5,9 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use zen_agent_core::{
     load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
-    ChannelDeliveryTickerProfileConfig, ChatModelProfileConfig, LocalProfileLayout,
-    MemoryDepositionProfileConfig, ModelProfileEntry, ProviderCapabilityProfileConfig,
-    UnsupportedCapabilityReason,
+    ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig, ChatModelProfileConfig,
+    LocalProfileLayout, MemoryDepositionProfileConfig, ModelProfileEntry,
+    ProviderCapabilityProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
     MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
@@ -26,8 +26,17 @@ pub struct ResolvedServiceConfig {
     pub channel_delivery_tick_interval_ms: u64,
     pub channel_delivery_tick_batch_limit: usize,
     pub channel_delivery_ticker_adapter_ids: Vec<String>,
+    pub channel_streaming: ResolvedChannelStreamingConfig,
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub chat_model: ResolvedChatModelConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedChannelStreamingConfig {
+    pub enabled: bool,
+    pub stream_update_interval_ms: u64,
+    pub stream_min_chars_delta: usize,
+    pub edit_failure_threshold: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,6 +300,22 @@ pub fn default_channel_delivery_ticker_adapter_ids() -> Vec<String> {
     vec!["feishu.default".to_owned()]
 }
 
+pub fn default_channel_streaming_enabled() -> bool {
+    false
+}
+
+pub fn default_channel_stream_update_interval_ms() -> u64 {
+    1_500
+}
+
+pub fn default_channel_stream_min_chars_delta() -> usize {
+    48
+}
+
+pub fn default_channel_stream_edit_failure_threshold() -> u32 {
+    2
+}
+
 pub fn resolve_service_config(
     explicit_bind_address: Option<SocketAddr>,
     explicit_database_url: Option<String>,
@@ -369,6 +394,11 @@ pub fn resolve_service_config(
             .as_ref()
             .and_then(|config| config.channel_delivery_ticker.as_ref()),
     )?;
+    let channel_streaming = resolve_channel_streaming_config(
+        profile
+            .as_ref()
+            .and_then(|config| config.channel_streaming.as_ref()),
+    )?;
     let memory_deposition_policy = resolve_memory_deposition_policy(
         profile
             .as_ref()
@@ -386,6 +416,7 @@ pub fn resolve_service_config(
         channel_delivery_tick_interval_ms,
         channel_delivery_tick_batch_limit,
         channel_delivery_ticker_adapter_ids,
+        channel_streaming,
         memory_deposition_policy,
         chat_model,
     })
@@ -586,6 +617,67 @@ fn resolve_channel_delivery_ticker_adapter_ids(
     }
 
     Ok(ids)
+}
+
+fn resolve_channel_streaming_config(
+    profile: Option<&ChannelStreamingProfileConfig>,
+) -> Result<ResolvedChannelStreamingConfig> {
+    let enabled = env::var("ZEN_AGENT_CHANNEL_STREAMING_ENABLED")
+        .ok()
+        .map(|raw| parse_bool("ZEN_AGENT_CHANNEL_STREAMING_ENABLED", &raw))
+        .transpose()?
+        .or_else(|| profile.and_then(|config| config.enabled))
+        .unwrap_or_else(default_channel_streaming_enabled);
+    let stream_update_interval_ms = env::var("ZEN_AGENT_CHANNEL_STREAM_UPDATE_INTERVAL_MS")
+        .ok()
+        .map(|raw| {
+            raw.parse::<u64>()
+                .context("invalid ZEN_AGENT_CHANNEL_STREAM_UPDATE_INTERVAL_MS")
+        })
+        .transpose()?
+        .or_else(|| profile.and_then(|config| config.stream_update_interval_ms))
+        .unwrap_or_else(default_channel_stream_update_interval_ms);
+    let stream_min_chars_delta = env::var("ZEN_AGENT_CHANNEL_STREAM_MIN_CHARS_DELTA")
+        .ok()
+        .map(|raw| {
+            raw.parse::<usize>()
+                .context("invalid ZEN_AGENT_CHANNEL_STREAM_MIN_CHARS_DELTA")
+        })
+        .transpose()?
+        .or_else(|| profile.and_then(|config| config.stream_min_chars_delta))
+        .unwrap_or_else(default_channel_stream_min_chars_delta);
+    let edit_failure_threshold = env::var("ZEN_AGENT_CHANNEL_STREAM_EDIT_FAILURE_THRESHOLD")
+        .ok()
+        .map(|raw| {
+            raw.parse::<u32>()
+                .context("invalid ZEN_AGENT_CHANNEL_STREAM_EDIT_FAILURE_THRESHOLD")
+        })
+        .transpose()?
+        .or_else(|| profile.and_then(|config| config.edit_failure_threshold))
+        .unwrap_or_else(default_channel_stream_edit_failure_threshold);
+
+    if stream_update_interval_ms == 0 {
+        return Err(anyhow!(
+            "channel streaming stream_update_interval_ms must be greater than 0"
+        ));
+    }
+    if stream_min_chars_delta == 0 {
+        return Err(anyhow!(
+            "channel streaming stream_min_chars_delta must be greater than 0"
+        ));
+    }
+    if edit_failure_threshold == 0 {
+        return Err(anyhow!(
+            "channel streaming edit_failure_threshold must be greater than 0"
+        ));
+    }
+
+    Ok(ResolvedChannelStreamingConfig {
+        enabled,
+        stream_update_interval_ms,
+        stream_min_chars_delta,
+        edit_failure_threshold,
+    })
 }
 
 fn parse_bool(name: &str, raw: &str) -> Result<bool> {
@@ -929,5 +1021,13 @@ mod channel_delivery_ticker_config_tests {
             default_channel_delivery_ticker_adapter_ids(),
             vec!["feishu.default".to_owned()]
         );
+    }
+
+    #[test]
+    fn channel_streaming_defaults_to_disabled() {
+        assert!(!default_channel_streaming_enabled());
+        assert_eq!(default_channel_stream_update_interval_ms(), 1_500);
+        assert_eq!(default_channel_stream_min_chars_delta(), 48);
+        assert_eq!(default_channel_stream_edit_failure_threshold(), 2);
     }
 }

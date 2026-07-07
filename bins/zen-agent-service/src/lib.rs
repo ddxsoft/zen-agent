@@ -28,6 +28,12 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
         channel_delivery_tick_interval_ms: config::default_channel_delivery_tick_interval_ms(),
         channel_delivery_tick_batch_limit: config::default_channel_delivery_tick_batch_limit(),
         channel_delivery_ticker_adapter_ids: config::default_channel_delivery_ticker_adapter_ids(),
+        channel_streaming: config::ResolvedChannelStreamingConfig {
+            enabled: config::default_channel_streaming_enabled(),
+            stream_update_interval_ms: config::default_channel_stream_update_interval_ms(),
+            stream_min_chars_delta: config::default_channel_stream_min_chars_delta(),
+            edit_failure_threshold: config::default_channel_stream_edit_failure_threshold(),
+        },
         memory_deposition_policy: Default::default(),
         chat_model: ResolvedChatModelConfig::stub_default(),
     })
@@ -80,6 +86,12 @@ where
             channel_delivery_tick_batch_limit: config::default_channel_delivery_tick_batch_limit(),
             channel_delivery_ticker_adapter_ids:
                 config::default_channel_delivery_ticker_adapter_ids(),
+            channel_streaming: config::ResolvedChannelStreamingConfig {
+                enabled: config::default_channel_streaming_enabled(),
+                stream_update_interval_ms: config::default_channel_stream_update_interval_ms(),
+                stream_min_chars_delta: config::default_channel_stream_min_chars_delta(),
+                edit_failure_threshold: config::default_channel_stream_edit_failure_threshold(),
+            },
             memory_deposition_policy: Default::default(),
             chat_model: ResolvedChatModelConfig::stub_default(),
         },
@@ -111,6 +123,12 @@ where
             channel_delivery_tick_batch_limit: config::default_channel_delivery_tick_batch_limit(),
             channel_delivery_ticker_adapter_ids:
                 config::default_channel_delivery_ticker_adapter_ids(),
+            channel_streaming: config::ResolvedChannelStreamingConfig {
+                enabled: config::default_channel_streaming_enabled(),
+                stream_update_interval_ms: config::default_channel_stream_update_interval_ms(),
+                stream_min_chars_delta: config::default_channel_stream_min_chars_delta(),
+                edit_failure_threshold: config::default_channel_stream_edit_failure_threshold(),
+            },
             memory_deposition_policy: Default::default(),
             chat_model: ResolvedChatModelConfig::stub_default(),
         },

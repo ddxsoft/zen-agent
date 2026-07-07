@@ -85,8 +85,18 @@ pub struct ServiceProfileConfig {
     #[serde(default)]
     pub channel_delivery_ticker: Option<ChannelDeliveryTickerProfileConfig>,
     #[serde(default)]
+    pub channel_streaming: Option<ChannelStreamingProfileConfig>,
+    #[serde(default)]
     pub memory_deposition: Option<MemoryDepositionProfileConfig>,
     pub chat_model: ChatModelProfileConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelStreamingProfileConfig {
+    pub enabled: Option<bool>,
+    pub stream_update_interval_ms: Option<u64>,
+    pub stream_min_chars_delta: Option<usize>,
+    pub edit_failure_threshold: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +229,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
                 tick_interval_ms: Some(DEFAULT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS),
             }),
             channel_delivery_ticker: None,
+            channel_streaming: None,
             memory_deposition: None,
             chat_model: ChatModelProfileConfig {
                 provider: DEFAULT_CHAT_MODEL_PROVIDER.to_owned(),
