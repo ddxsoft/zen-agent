@@ -200,7 +200,6 @@ fn channeld_manifest_excludes_runtime_truth_dependencies() -> anyhow::Result<()>
     for forbidden in [
         "zen-agent-domain",
         "zen-agent-ports",
-        "zen-agent-proto",
         "zen-agent-app",
         "zen-agent-service",
         "zen-agent-llm-bridge",

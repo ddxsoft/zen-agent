@@ -4273,8 +4273,10 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+ "tonic",
  "tracing",
  "tracing-subscriber",
+ "zen-agent-proto",
 ]
 
 [[package]]
