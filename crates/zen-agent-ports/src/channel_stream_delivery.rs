@@ -47,7 +47,7 @@ impl ChannelStreamCapability {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct DraftHandle {
     adapter_id: String,
     thread_binding_id: String,
@@ -115,7 +115,7 @@ pub struct ChannelStreamDraftRequest {
     pub timeout_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChannelStreamDraftResult {
     pub adapter_id: String,
     pub handle: DraftHandle,
@@ -125,21 +125,21 @@ pub struct ChannelStreamDraftResult {
     pub message: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChannelStreamUpdateRequest {
     pub handle: DraftHandle,
     pub text: String,
     pub timeout_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChannelStreamFinalizeRequest {
     pub handle: DraftHandle,
     pub text: String,
     pub timeout_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChannelStreamAbandonRequest {
     pub handle: DraftHandle,
     pub timeout_ms: u64,
