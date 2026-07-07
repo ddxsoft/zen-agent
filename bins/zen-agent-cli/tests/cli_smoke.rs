@@ -1657,9 +1657,8 @@ async fn cli_task_diagnostics_renders_channel_source_evidence() -> Result<()> {
     assert!(rendered.contains("channel_source.adapter_id: email.default"));
     assert!(rendered.contains("channel_source.external_message_id: cli-m2-msg"));
     assert!(rendered.contains("channel_source.external_thread_id: subject:v0.5.2-pilot"));
-    assert!(rendered.contains(
-        "channel_source.delivery_target: email.default:email:subject:v0.5.2-pilot"
-    ));
+    assert!(rendered
+        .contains("channel_source.delivery_target: email.default:email:subject:v0.5.2-pilot"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
