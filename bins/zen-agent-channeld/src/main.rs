@@ -31,7 +31,10 @@ async fn main() -> Result<()> {
     match Cli::parse().command {
         Command::CheckConfig { config } => {
             let config = load_channeld_config(config.as_deref())?;
-            println!("{}", serde_json::to_string_pretty(&config.redacted_summary())?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&config.redacted_summary())?
+            );
             Ok(())
         }
         Command::HealthSnapshot { config } => {

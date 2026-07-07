@@ -4263,6 +4263,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "zen-agent-channeld"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "zen-agent-cli"
 version = "0.1.0"
 dependencies = [

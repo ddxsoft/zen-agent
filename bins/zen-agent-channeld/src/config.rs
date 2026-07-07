@@ -143,12 +143,21 @@ impl Default for SupervisionConfig {
 impl ChanneldConfig {
     pub fn validate(&self) -> Result<()> {
         validate_http_endpoint(&self.service.grpc_endpoint)?;
-        validate_positive("service.connect_timeout_ms", self.service.connect_timeout_ms)?;
-        validate_positive("service.request_timeout_ms", self.service.request_timeout_ms)?;
+        validate_positive(
+            "service.connect_timeout_ms",
+            self.service.connect_timeout_ms,
+        )?;
+        validate_positive(
+            "service.request_timeout_ms",
+            self.service.request_timeout_ms,
+        )?;
         validate_adapter_id("feishu_webhook.adapter_id", &self.feishu_webhook.adapter_id)?;
         validate_adapter_id("email_poll.adapter_id", &self.email_poll.adapter_id)?;
         validate_path("feishu_webhook.path", &self.feishu_webhook.path)?;
-        validate_socket_addr("feishu_webhook.listen_addr", &self.feishu_webhook.listen_addr)?;
+        validate_socket_addr(
+            "feishu_webhook.listen_addr",
+            &self.feishu_webhook.listen_addr,
+        )?;
         validate_socket_addr("health.listen_addr", &self.health.listen_addr)?;
         validate_health_loopback(&self.health)?;
         validate_positive("email_poll.interval_ms", self.email_poll.interval_ms)?;
@@ -159,7 +168,10 @@ impl ChanneldConfig {
             "supervision.initial_backoff_ms",
             self.supervision.initial_backoff_ms,
         )?;
-        validate_positive("supervision.max_backoff_ms", self.supervision.max_backoff_ms)?;
+        validate_positive(
+            "supervision.max_backoff_ms",
+            self.supervision.max_backoff_ms,
+        )?;
         if self.supervision.initial_backoff_ms > self.supervision.max_backoff_ms {
             return Err(anyhow!(
                 "supervision.initial_backoff_ms must be <= supervision.max_backoff_ms"
