@@ -1,7 +1,7 @@
 use zen_agent_channeld::config::FeishuWebhookConfig;
 use zen_agent_channeld::feishu_webhook::{
-    build_forward_feishu_callback_request, forward_feishu_webhook_once, FeishuCallbackForwarder,
-    FeishuWebhookHeaders, CHANNELD_FEISHU_WEBHOOK_REDACTION_MARKER,
+    build_forward_feishu_callback_request, feishu_webhook_router, forward_feishu_webhook_once,
+    FeishuCallbackForwarder, FeishuWebhookHeaders, CHANNELD_FEISHU_WEBHOOK_REDACTION_MARKER,
 };
 use zen_agent_proto::control::{ForwardFeishuCallbackReply, ForwardFeishuCallbackRequest};
 
@@ -139,4 +139,45 @@ async fn returns_unavailable_when_service_bridge_fails() {
     ] {
         assert!(!rendered.contains(forbidden));
     }
+}
+
+#[tokio::test]
+async fn feishu_http_router_returns_service_reply_body() -> anyhow::Result<()> {
+    use axum::body::Body;
+    use http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    let config = FeishuWebhookConfig {
+        enabled: true,
+        listen_addr: "127.0.0.1:18088".to_owned(),
+        adapter_id: "feishu.ops".to_owned(),
+        path: "/webhook/ops".to_owned(),
+    };
+    let forwarder = ScriptedForwarder {
+        reply: Some(Ok(ForwardFeishuCallbackReply {
+            http_status: 200,
+            response_body: br#"{"challenge":"OK"}"#.to_vec(),
+            reason_code: "feishu.callback.challenge_accepted".to_owned(),
+            receipt_id: "receipt-1".to_owned(),
+            adapter_payload_hash: "sha256:redacted".to_owned(),
+            redaction_marker: "redacted:feishu-callback:v1".to_owned(),
+        })),
+        ..Default::default()
+    };
+    let app = feishu_webhook_router(config, forwarder);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/webhook/ops")
+                .header("x-lark-request-timestamp", "1770000000")
+                .header("x-lark-request-nonce", "nonce-m4")
+                .header("x-lark-signature", "signature-m4")
+                .body(Body::from(r#"{"type":"url_verification"}"#))?,
+        )
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    Ok(())
 }

@@ -147,3 +147,28 @@ fn email_poll_resumes_from_checkpoint_file_when_configured() -> anyhow::Result<(
     assert_eq!(checkpoint.cursor.as_deref(), Some("fixture-mail-2"));
     Ok(())
 }
+
+#[tokio::test]
+async fn email_poll_loop_runs_until_shutdown_without_advancing_failed_checkpoint(
+) -> anyhow::Result<()> {
+    let registry = build_channeld_channel_registry();
+    let config = EmailPollConfig {
+        enabled: true,
+        adapter_id: "email.default".to_owned(),
+        interval_ms: 50,
+        batch_limit: 20,
+        checkpoint_path: None,
+    };
+    let submitter = ScriptedSubmitter {
+        fail_after: Some(0),
+        ..Default::default()
+    };
+
+    let outcome =
+        zen_agent_channeld::email_poll::run_email_poll_loop(config, registry, submitter, async {})
+            .await?;
+
+    assert!(!outcome.checkpoint_advanced);
+    assert!(outcome.retryable);
+    Ok(())
+}

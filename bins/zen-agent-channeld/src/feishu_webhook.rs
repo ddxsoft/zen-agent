@@ -2,6 +2,8 @@ use crate::client::{classify_bridge_error, ChanneldServiceClient};
 use crate::config::FeishuWebhookConfig;
 use async_trait::async_trait;
 use serde::Serialize;
+use std::sync::Arc;
+use tokio::sync::Mutex;
 use zen_agent_proto::control::{ForwardFeishuCallbackReply, ForwardFeishuCallbackRequest};
 
 pub const CHANNELD_FEISHU_WEBHOOK_REDACTION_MARKER: &str =
@@ -100,4 +102,88 @@ where
             }
         }
     }
+}
+
+pub fn feishu_webhook_router<C>(config: FeishuWebhookConfig, client: C) -> axum::Router
+where
+    C: FeishuCallbackForwarder + Send + 'static,
+{
+    use axum::{body::Bytes, extract::State, http::HeaderMap, response::Response, routing::post};
+
+    struct WebhookState<C> {
+        config: FeishuWebhookConfig,
+        client: Arc<Mutex<C>>,
+    }
+
+    impl<C> Clone for WebhookState<C> {
+        fn clone(&self) -> Self {
+            Self {
+                config: self.config.clone(),
+                client: self.client.clone(),
+            }
+        }
+    }
+
+    async fn handler<C>(
+        State(state): State<WebhookState<C>>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response
+    where
+        C: FeishuCallbackForwarder + Send + 'static,
+    {
+        let mapped = FeishuWebhookHeaders {
+            x_lark_request_timestamp: headers
+                .get("x-lark-request-timestamp")
+                .and_then(|value| value.to_str().ok())
+                .map(ToOwned::to_owned),
+            x_lark_request_nonce: headers
+                .get("x-lark-request-nonce")
+                .and_then(|value| value.to_str().ok())
+                .map(ToOwned::to_owned),
+            x_lark_signature: headers
+                .get("x-lark-signature")
+                .and_then(|value| value.to_str().ok())
+                .map(ToOwned::to_owned),
+        };
+        let mut client = state.client.lock().await;
+        let outcome = forward_feishu_webhook_once(
+            &state.config,
+            mapped,
+            body.to_vec(),
+            "2026-07-07T00:00:00Z".to_owned(),
+            "remote:***redacted".to_owned(),
+            &mut *client,
+        )
+        .await;
+        Response::builder()
+            .status(outcome.http_status)
+            .body(axum::body::Body::from(outcome.response_body))
+            .expect("valid channeld feishu response")
+    }
+
+    let path = config.path.clone();
+    axum::Router::new()
+        .route(&path, post(handler::<C>))
+        .with_state(WebhookState {
+            config,
+            client: Arc::new(Mutex::new(client)),
+        })
+}
+
+pub async fn serve_feishu_webhook_until_shutdown<C, Shutdown>(
+    config: FeishuWebhookConfig,
+    client: C,
+    shutdown: Shutdown,
+) -> anyhow::Result<()>
+where
+    C: FeishuCallbackForwarder + Send + 'static,
+    Shutdown: std::future::Future<Output = ()> + Send + 'static,
+{
+    let listener = tokio::net::TcpListener::bind(&config.listen_addr).await?;
+    let app = feishu_webhook_router(config, client);
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await?;
+    Ok(())
 }

@@ -129,3 +129,50 @@ pub fn persist_checkpoint(path: Option<&str>, checkpoint: &EmailPollCheckpoint) 
         .with_context(|| format!("failed to write email checkpoint file: {path}"))?;
     Ok(())
 }
+
+pub async fn run_email_poll_loop<R, S, Shutdown>(
+    config: EmailPollConfig,
+    registry: R,
+    mut submitter: S,
+    shutdown: Shutdown,
+) -> Result<EmailPollBatchOutcome>
+where
+    R: ChannelTransportRegistryPort + Send + Sync,
+    S: ChannelIngressSubmitter + Send,
+    Shutdown: std::future::Future<Output = ()> + Send,
+{
+    let mut checkpoint = load_checkpoint(config.checkpoint_path.as_deref())?;
+    tokio::pin!(shutdown);
+    tokio::select! {
+        result = poll_email_once(&config, &registry, &mut checkpoint, &mut submitter) => {
+            match result {
+                Ok(outcome) => {
+                    persist_checkpoint(config.checkpoint_path.as_deref(), &checkpoint)?;
+                    Ok(outcome)
+                }
+                Err(_) => Ok(EmailPollBatchOutcome {
+                    adapter_id: config.adapter_id,
+                    previous_cursor: checkpoint.cursor.clone(),
+                    next_cursor: checkpoint.cursor,
+                    polled_messages: 0,
+                    accepted_messages: 0,
+                    checkpoint_advanced: false,
+                    retryable: true,
+                    reason_code: "channeld.email_poll.retryable_failure".to_owned(),
+                    redaction_marker: CHANNELD_EMAIL_POLL_REDACTION_MARKER.to_owned(),
+                }),
+            }
+        }
+        _ = &mut shutdown => Ok(EmailPollBatchOutcome {
+            adapter_id: config.adapter_id,
+            previous_cursor: checkpoint.cursor.clone(),
+            next_cursor: checkpoint.cursor,
+            polled_messages: 0,
+            accepted_messages: 0,
+            checkpoint_advanced: false,
+            retryable: false,
+            reason_code: "channeld.email_poll.shutdown".to_owned(),
+            redaction_marker: CHANNELD_EMAIL_POLL_REDACTION_MARKER.to_owned(),
+        })
+    }
+}

@@ -42,12 +42,12 @@ serde_yaml = "0.9"
 sha2 = "0.10"
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
 time = { version = "0.3", features = ["formatting", "macros", "parsing", "serde"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "signal", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "process", "signal", "time"] }
 tokio-stream = { version = "0.1", features = ["net"] }
 toml = "0.8"
 tonic = { version = "0.12", features = ["transport"] }
 tonic-build = "0.12"
-tower = "0.5"
+tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 unicode-width = "0.2"
