@@ -241,7 +241,7 @@ async fn task_completion_queues_channel_delivery_from_prompt_evidence() -> anyho
 }
 
 #[tokio::test]
-async fn task_completion_uses_thread_binding_id_not_session_thread_scan() -> anyhow::Result<()> {
+async fn task_completion_uses_thread_binding_id_not_prompt_delivery_target() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;

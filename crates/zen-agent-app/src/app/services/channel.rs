@@ -1125,6 +1125,7 @@ mod tests {
             attachment_skipped_reason: None,
             ingress_diagnostic_id: None,
             source_ingress_event_id: None,
+            delivery_target: Some("email.default:email:subject:m2-idempotent".to_owned()),
         };
 
         let first = fixture
@@ -1159,6 +1160,52 @@ mod tests {
                 .await?
                 .len(),
             1
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn task_completion_uses_thread_binding_id_not_prompt_delivery_target(
+    ) -> anyhow::Result<()> {
+        let fixture = build_channel_service_unit_fixture().await?;
+        let task_id = TaskId(Uuid::new_v4());
+        let evidence = ChannelPromptEvidenceRecordedPayload {
+            task_id: task_id.0.to_string(),
+            adapter_id: "email.default".to_owned(),
+            channel_kind: "EMAIL".to_owned(),
+            risk_class: "ASYNC_PERSONAL".to_owned(),
+            external_message_id: "m2-target-routing-msg".to_owned(),
+            external_thread_id: fixture.external_thread_id.clone(),
+            external_user_id: "pilot@example.com".to_owned(),
+            identity_binding_id: None,
+            thread_binding_id: Some(fixture.thread_binding_id.0.to_string()),
+            binding_state: "ACTIVE".to_owned(),
+            attachment_skipped_reason: None,
+            ingress_diagnostic_id: None,
+            source_ingress_event_id: None,
+            delivery_target: Some("email.default:email:wrong-thread".to_owned()),
+        };
+
+        fixture
+            .app
+            .architecture()
+            .channel_service()
+            .queue_channel_task_completion_delivery(
+                task_id,
+                evidence,
+                "final assistant reply".to_owned(),
+            )
+            .await?;
+
+        let attempts = fixture
+            .app
+            .channel()
+            .list_channel_delivery_attempts(10)
+            .await?;
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(
+            attempts[0].thread_binding_id,
+            fixture.thread_binding_id.0.to_string()
         );
         Ok(())
     }
