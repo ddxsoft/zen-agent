@@ -3,12 +3,15 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 use zen_agent_domain::{EgressEvent, FeishuChannelReadinessState, FeishuChannelReasonCode};
 use zen_agent_ports::{
+    ChannelStreamAbandonRequest, ChannelStreamCapability, ChannelStreamDeliveryPort,
+    ChannelStreamDraftRequest, ChannelStreamDraftResult, ChannelStreamFinalizeRequest,
+    ChannelStreamHandle, ChannelStreamUpdateRequest, DraftHandle,
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelCheckHandle, ChannelInboundHandle,
     ChannelOutboundHandle, ChannelTransportPort, ChannelTransportRegistryDiagnostic,
     ChannelTransportRegistryPort, FeishuOutboundTransportPort, FeishuSendTextRequest,
     FeishuSendTextResult, FeishuTransportCheckRequest, FeishuTransportCheckResult,
     NormalizedChannelInbound, OutboundChannelMessage, TransportPollBatch, TransportSendOutcome,
-    TransportTestResult,
+    TransportTestResult, CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
 };
 
 #[derive(Clone, Default)]
@@ -131,11 +134,51 @@ impl FeishuOutboundTransportPort for NoopFeishuTransport {
     }
 }
 
+#[derive(Clone, Default)]
+struct NoopStreamTransport;
+
+#[async_trait]
+impl ChannelStreamDeliveryPort for NoopStreamTransport {
+    async fn send_draft(
+        &self,
+        request: ChannelStreamDraftRequest,
+    ) -> anyhow::Result<ChannelStreamDraftResult> {
+        Ok(ChannelStreamDraftResult {
+            adapter_id: request.adapter_id.clone(),
+            handle: DraftHandle::new(
+                request.adapter_id,
+                request.thread_binding_id,
+                request.external_thread_id,
+                "om_registry_stream_fixture".to_owned(),
+            ),
+            provider_message_id_summary: Some("om:***ture".to_owned()),
+            adapter_payload_hash:
+                "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                    .to_owned(),
+            redaction_marker: CHANNEL_STREAM_DELIVERY_REDACTION_MARKER.to_owned(),
+            message: Some("stream ready".to_owned()),
+        })
+    }
+
+    async fn update_draft(&self, _request: ChannelStreamUpdateRequest) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    async fn finalize_draft(&self, _request: ChannelStreamFinalizeRequest) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    async fn abandon_draft(&self, _request: ChannelStreamAbandonRequest) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 struct NoopRegistry {
     adapter: Arc<dyn ChannelAdapterPort>,
     channel_transport: Arc<dyn ChannelTransportPort>,
     feishu_transport: Arc<dyn FeishuOutboundTransportPort>,
+    stream_transport: Arc<dyn ChannelStreamDeliveryPort>,
 }
 
 #[async_trait]
@@ -190,6 +233,33 @@ impl ChannelTransportRegistryPort for NoopRegistry {
         }
     }
 
+    async fn resolve_stream_transport(
+        &self,
+        adapter_id: &str,
+    ) -> anyhow::Result<Option<ChannelStreamHandle>> {
+        if adapter_id.starts_with("feishu.") {
+            Ok(Some(ChannelStreamHandle::StreamDelivery(
+                self.stream_transport.clone(),
+            )))
+        } else {
+            Ok(None)
+        }
+    }
+
+    async fn stream_capability(
+        &self,
+        adapter_id: &str,
+    ) -> anyhow::Result<ChannelStreamCapability> {
+        if adapter_id.starts_with("feishu.") {
+            Ok(ChannelStreamCapability::supported(adapter_id, 1_500, 48))
+        } else {
+            Ok(ChannelStreamCapability::unsupported(
+                adapter_id,
+                "channel.stream.unsupported_adapter",
+            ))
+        }
+    }
+
     async fn diagnose_adapter(
         &self,
         adapter_id: &str,
@@ -201,6 +271,8 @@ impl ChannelTransportRegistryPort for NoopRegistry {
             inbound_supported: true,
             outbound_supported: true,
             check_supported: true,
+            stream_supported: false,
+            stream_reason_code: "channel.stream.unsupported_adapter".to_owned(),
             reason_code: "channel.registry.ready".to_owned(),
             redaction_marker: "redacted:channel-transport-registry:v1".to_owned(),
         })
@@ -213,6 +285,7 @@ async fn registry_contract_exposes_adapter_transport_and_check_slots() -> anyhow
         adapter: Arc::new(NoopAdapter),
         channel_transport: Arc::new(NoopChannelTransport),
         feishu_transport: Arc::new(NoopFeishuTransport),
+        stream_transport: Arc::new(NoopStreamTransport),
     };
 
     let adapter = registry.resolve_adapter("email.default").await?;
@@ -243,6 +316,28 @@ async fn registry_contract_exposes_adapter_transport_and_check_slots() -> anyhow
         }
         ChannelCheckHandle::ChannelTransport(_) => panic!("feishu must resolve Feishu check slot"),
     }
+
+    let stream = registry
+        .resolve_stream_transport("feishu.default")
+        .await?
+        .expect("feishu stream");
+    match stream {
+        ChannelStreamHandle::StreamDelivery(transport) => {
+            let draft = transport
+                .send_draft(ChannelStreamDraftRequest {
+                    adapter_id: "feishu.default".to_owned(),
+                    thread_binding_id: "thread-binding-1".to_owned(),
+                    external_thread_id: "oc_fixture_chat".to_owned(),
+                    receive_id_type: "chat_id".to_owned(),
+                    text: "draft".to_owned(),
+                    timeout_ms: 1_000,
+                })
+                .await?;
+            assert_eq!(draft.adapter_id, "feishu.default");
+        }
+    }
+    assert!(registry.stream_capability("feishu.default").await?.supported);
+    assert!(!registry.stream_capability("email.default").await?.supported);
 
     let diagnostic = registry.diagnose_adapter("email.default").await?;
     assert_eq!(

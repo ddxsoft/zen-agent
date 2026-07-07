@@ -14,7 +14,7 @@ use zen_agent_domain::{
     FeishuCallbackEventMode, FeishuChannelConfig, FeishuChannelConfigId,
     FeishuChannelReadinessState, FeishuChannelReasonCode,
 };
-use zen_agent_ports::StewardshipStorePort;
+use zen_agent_ports::{ChannelTransportRegistryPort, StewardshipStorePort};
 
 #[test]
 fn feishu_callback_m2_does_not_enable_transport_send() {
@@ -1221,6 +1221,28 @@ async fn registry_resolves_feishu_delivery_transport() -> anyhow::Result<()> {
         .await?;
     assert_eq!(tick.sent, 1);
     assert_eq!(feishu_transport.http_calls().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn registry_resolves_real_feishu_text_draft_adapter_when_enabled() -> anyhow::Result<()> {
+    let registry = zen_agent_channel_composition::ChannelTransportRegistry::default();
+    let capability = registry.stream_capability("feishu.default").await?;
+    assert!(capability.supported);
+    assert_eq!(capability.reason_code, "channel.stream.supported");
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_unsupported_adapter_uses_atomic_outbox() -> anyhow::Result<()> {
+    let registry = zen_agent_channel_composition::ChannelTransportRegistry::default();
+    let capability = registry.stream_capability("email.default").await?;
+    assert!(!capability.supported);
+    assert_eq!(capability.reason_code, "channel.stream.unsupported_adapter");
+    assert!(registry
+        .resolve_stream_transport("email.default")
+        .await?
+        .is_none());
     Ok(())
 }
 

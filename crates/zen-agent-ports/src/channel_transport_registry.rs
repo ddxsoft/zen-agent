@@ -1,4 +1,5 @@
 use crate::channel_adapter::{ChannelAdapterPort, ChannelTransportPort};
+use crate::channel_stream_delivery::{ChannelStreamCapability, ChannelStreamDeliveryPort};
 use crate::feishu_delivery::FeishuOutboundTransportPort;
 use anyhow::Result;
 use async_trait::async_trait;
@@ -25,6 +26,11 @@ pub enum ChannelCheckHandle {
     Feishu(Arc<dyn FeishuOutboundTransportPort>),
 }
 
+#[derive(Clone)]
+pub enum ChannelStreamHandle {
+    StreamDelivery(Arc<dyn ChannelStreamDeliveryPort>),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelTransportRegistryDiagnostic {
     pub adapter_id: String,
@@ -33,6 +39,8 @@ pub struct ChannelTransportRegistryDiagnostic {
     pub inbound_supported: bool,
     pub outbound_supported: bool,
     pub check_supported: bool,
+    pub stream_supported: bool,
+    pub stream_reason_code: String,
     pub reason_code: String,
     pub redaction_marker: String,
 }
@@ -53,6 +61,13 @@ pub trait ChannelTransportRegistryPort: Send + Sync {
 
     async fn resolve_check_transport(&self, adapter_id: &str)
         -> Result<Option<ChannelCheckHandle>>;
+
+    async fn resolve_stream_transport(
+        &self,
+        adapter_id: &str,
+    ) -> Result<Option<ChannelStreamHandle>>;
+
+    async fn stream_capability(&self, adapter_id: &str) -> Result<ChannelStreamCapability>;
 
     async fn diagnose_adapter(
         &self,

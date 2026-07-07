@@ -71,7 +71,7 @@ pub use channel_stream_delivery::{
 };
 pub use channel_store::ChannelStorePort;
 pub use channel_transport_registry::{
-    ChannelCheckHandle, ChannelInboundHandle, ChannelOutboundHandle,
+    ChannelCheckHandle, ChannelInboundHandle, ChannelOutboundHandle, ChannelStreamHandle,
     ChannelTransportRegistryDiagnostic, ChannelTransportRegistryPort,
     CHANNEL_TRANSPORT_REGISTRY_REDACTION_MARKER,
 };

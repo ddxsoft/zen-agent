@@ -4,6 +4,7 @@ use time::OffsetDateTime;
 use zen_agent_channel_composition::ChannelTransportRegistry;
 use zen_agent_domain::{FeishuChannelReadinessState, FeishuChannelReasonCode};
 use zen_agent_ports::{
+    ChannelStreamHandle,
     ChannelCheckHandle, ChannelInboundHandle, ChannelOutboundHandle, ChannelTransportRegistryPort,
     FeishuOutboundTransportPort, FeishuSendTextRequest, FeishuSendTextResult,
     FeishuTransportCheckRequest, FeishuTransportCheckResult,
@@ -147,6 +148,37 @@ async fn shared_registry_returns_stable_redacted_reason_for_unknown_adapter() ->
         diagnostic.redaction_marker,
         "redacted:channel-transport-registry:v1"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn shared_registry_resolves_real_feishu_stream_transport_when_enabled(
+) -> anyhow::Result<()> {
+    let registry = ChannelTransportRegistry::default();
+    let capability = registry.stream_capability("feishu.default").await?;
+    assert!(capability.supported);
+    assert_eq!(capability.reason_code, "channel.stream.supported");
+
+    let stream = registry
+        .resolve_stream_transport("feishu.default")
+        .await?
+        .expect("feishu stream transport");
+    match stream {
+        ChannelStreamHandle::StreamDelivery(_) => {}
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn shared_registry_reports_email_stream_unsupported() -> anyhow::Result<()> {
+    let registry = ChannelTransportRegistry::default();
+    assert!(registry
+        .resolve_stream_transport("email.default")
+        .await?
+        .is_none());
+    let capability = registry.stream_capability("email.default").await?;
+    assert!(!capability.supported);
+    assert_eq!(capability.reason_code, "channel.stream.unsupported_adapter");
     Ok(())
 }
 
