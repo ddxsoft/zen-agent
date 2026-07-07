@@ -1,12 +1,3 @@
-mod zen_agent_core {
-    #[path = "../../../../crates/zen-agent-core/src/deployment_ingress.rs"]
-    mod deployment_ingress;
-
-    pub use deployment_ingress::{
-        validate_single_public_ingress_per_adapter, PublicIngressExposure,
-    };
-}
-
 #[test]
 fn channeld_package_smoke_compiles() {
     assert_eq!(zen_agent_channeld::package_name(), "zen-agent-channeld");
