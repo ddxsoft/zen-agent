@@ -553,6 +553,67 @@ fn channel_task_delivery_link_validates_task_delivery_idempotency_contract() {
 }
 
 #[test]
+fn channel_delivery_worker_lease_record_validates_redaction_safe_state() -> anyhow::Result<()> {
+    use zen_agent_domain::{
+        summarize_channel_delivery_tick_result, summarize_channel_delivery_worker_holder,
+        ChannelDeliveryWorkerLeaseRecord, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
+    };
+
+    let now = OffsetDateTime::now_utc();
+    let holder_summary =
+        summarize_channel_delivery_worker_holder("service-instance-aaaaaaaaaaaaaaaa")?;
+    assert_eq!(holder_summary, "holder:***aaaa");
+
+    let last_tick_result_summary = summarize_channel_delivery_tick_result(3, 1, 1, 1, 0)?;
+    assert_eq!(
+        last_tick_result_summary,
+        "processed=3 sent=1 retry_scheduled=1 degraded=1 failed=0"
+    );
+
+    let record = ChannelDeliveryWorkerLeaseRecord {
+        lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+        holder_id: "service-instance-aaaaaaaaaaaaaaaa".to_owned(),
+        acquired_at: now,
+        heartbeat_at: now,
+        expires_at: now + time::Duration::seconds(30),
+        last_tick_started_at: Some(now),
+        last_tick_finished_at: Some(now + time::Duration::seconds(1)),
+        last_tick_result_summary: Some(last_tick_result_summary),
+    };
+
+    record.validate()?;
+    assert_eq!(record.holder_summary()?, "holder:***aaaa");
+    Ok(())
+}
+
+#[test]
+fn channel_delivery_worker_lease_rejects_secret_like_holder_and_result() {
+    use zen_agent_domain::{
+        ChannelDeliveryWorkerLeaseRecord, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
+    };
+
+    let now = OffsetDateTime::now_utc();
+    let secret_holder = ChannelDeliveryWorkerLeaseRecord {
+        lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+        holder_id: "tenant_access_token=secret".to_owned(),
+        acquired_at: now,
+        heartbeat_at: now,
+        expires_at: now + time::Duration::seconds(30),
+        last_tick_started_at: None,
+        last_tick_finished_at: None,
+        last_tick_result_summary: None,
+    };
+    assert!(secret_holder.validate().is_err());
+
+    let secret_result = ChannelDeliveryWorkerLeaseRecord {
+        holder_id: "service-instance-safe".to_owned(),
+        last_tick_result_summary: Some("raw_response={}".to_owned()),
+        ..secret_holder
+    };
+    assert!(secret_result.validate().is_err());
+}
+
+#[test]
 fn feishu_callback_receipt_rejects_raw_payload_and_secret_like_summaries() {
     let now = OffsetDateTime::now_utc();
     let receipt = FeishuCallbackReceipt {

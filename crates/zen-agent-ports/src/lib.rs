@@ -6,6 +6,7 @@ mod canary_promotion_store;
 mod channel_adapter;
 mod channel_stream_delivery;
 mod channel_store;
+mod channel_worker_lease;
 mod channel_transport_registry;
 mod chat_model;
 mod coder_tools;
@@ -70,6 +71,10 @@ pub use channel_stream_delivery::{
     ChannelStreamUpdateRequest, DraftHandle, CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
 };
 pub use channel_store::ChannelStorePort;
+pub use channel_worker_lease::{
+    ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult, ChannelWorkerLeasePort,
+    ChannelWorkerLeaseTickRecordRequest,
+};
 pub use channel_transport_registry::{
     ChannelCheckHandle, ChannelInboundHandle, ChannelOutboundHandle, ChannelStreamHandle,
     ChannelTransportRegistryDiagnostic, ChannelTransportRegistryPort,

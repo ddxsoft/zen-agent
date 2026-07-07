@@ -12,7 +12,9 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelStorePort, ChannelTransportPort,
-    FeishuCallbackHeaders, FeishuCallbackVerificationRequest, FeishuCallbackVerificationResult,
+    ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult, ChannelWorkerLeasePort,
+    ChannelWorkerLeaseTickRecordRequest, FeishuCallbackHeaders,
+    FeishuCallbackVerificationRequest, FeishuCallbackVerificationResult,
     FeishuCallbackVerifierPort, FeishuOutboundTransportPort, FeishuSendTextRequest,
     FeishuSendTextResult, FeishuTransportCheckRequest, FeishuTransportCheckResult,
     NormalizedChannelInbound, OutboundChannelMessage, TransportPollBatch, TransportSendOutcome,
@@ -125,6 +127,40 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
 
     fn assert_store_port<T: ChannelStorePort>() {}
     struct PlaceholderStore;
+
+    #[async_trait]
+    impl ChannelWorkerLeasePort for PlaceholderStore {
+        async fn acquire_or_renew_channel_delivery_worker_lease(
+            &self,
+            _request: ChannelWorkerLeaseAcquireRequest,
+        ) -> anyhow::Result<ChannelWorkerLeaseAcquireResult> {
+            unimplemented!("placeholder lease port")
+        }
+
+        async fn release_channel_delivery_worker_lease(
+            &self,
+            _lease_name: &str,
+            _holder_id: &str,
+            _now: OffsetDateTime,
+        ) -> anyhow::Result<()> {
+            unimplemented!("placeholder lease port")
+        }
+
+        async fn record_channel_delivery_worker_tick(
+            &self,
+            _request: ChannelWorkerLeaseTickRecordRequest,
+        ) -> anyhow::Result<Option<zen_agent_domain::ChannelDeliveryWorkerLeaseRecord>> {
+            unimplemented!("placeholder lease port")
+        }
+
+        async fn get_channel_delivery_worker_lease(
+            &self,
+            _lease_name: &str,
+        ) -> anyhow::Result<Option<zen_agent_domain::ChannelDeliveryWorkerLeaseRecord>> {
+            unimplemented!("placeholder lease port")
+        }
+    }
+
     #[async_trait]
     impl ChannelStorePort for PlaceholderStore {
         async fn upsert_channel(&self, channel: Channel) -> anyhow::Result<Channel> {
@@ -388,6 +424,39 @@ async fn feishu_channel_store_port_exposes_config_and_evidence_contracts() -> an
 
     #[derive(Clone, Default)]
     struct PlaceholderStore;
+
+    #[async_trait]
+    impl ChannelWorkerLeasePort for PlaceholderStore {
+        async fn acquire_or_renew_channel_delivery_worker_lease(
+            &self,
+            _request: ChannelWorkerLeaseAcquireRequest,
+        ) -> anyhow::Result<ChannelWorkerLeaseAcquireResult> {
+            unimplemented!("placeholder lease port")
+        }
+
+        async fn release_channel_delivery_worker_lease(
+            &self,
+            _lease_name: &str,
+            _holder_id: &str,
+            _now: OffsetDateTime,
+        ) -> anyhow::Result<()> {
+            unimplemented!("placeholder lease port")
+        }
+
+        async fn record_channel_delivery_worker_tick(
+            &self,
+            _request: ChannelWorkerLeaseTickRecordRequest,
+        ) -> anyhow::Result<Option<zen_agent_domain::ChannelDeliveryWorkerLeaseRecord>> {
+            unimplemented!("placeholder lease port")
+        }
+
+        async fn get_channel_delivery_worker_lease(
+            &self,
+            _lease_name: &str,
+        ) -> anyhow::Result<Option<zen_agent_domain::ChannelDeliveryWorkerLeaseRecord>> {
+            unimplemented!("placeholder lease port")
+        }
+    }
 
     #[async_trait]
     impl ChannelStorePort for PlaceholderStore {
@@ -902,6 +971,122 @@ async fn feishu_delivery_port_exposes_transport_check_and_text_send_contracts() 
     assert_eq!(
         sent.provider_message_id_summary.as_deref(),
         Some("om:***sent")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_worker_lease_port_contract_acquires_and_records_tick() -> anyhow::Result<()> {
+    use std::sync::{Arc, Mutex};
+    use zen_agent_domain::{
+        ChannelDeliveryWorkerLeaseRecord, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
+    };
+
+    #[derive(Default)]
+    struct MemoryLease {
+        record: Arc<Mutex<Option<ChannelDeliveryWorkerLeaseRecord>>>,
+    }
+
+    #[async_trait]
+    impl ChannelWorkerLeasePort for MemoryLease {
+        async fn acquire_or_renew_channel_delivery_worker_lease(
+            &self,
+            request: ChannelWorkerLeaseAcquireRequest,
+        ) -> anyhow::Result<ChannelWorkerLeaseAcquireResult> {
+            let mut guard = self.record.lock().expect("lease lock");
+            let now = request.now;
+            let record = ChannelDeliveryWorkerLeaseRecord {
+                lease_name: request.lease_name,
+                holder_id: request.holder_id,
+                acquired_at: now,
+                heartbeat_at: now,
+                expires_at: now + request.ttl,
+                last_tick_started_at: None,
+                last_tick_finished_at: None,
+                last_tick_result_summary: None,
+            };
+            record.validate()?;
+            *guard = Some(record.clone());
+            Ok(ChannelWorkerLeaseAcquireResult {
+                acquired: true,
+                record: Some(record),
+                contention_state: "held_by_current_process".to_owned(),
+                backoff_reason: None,
+            })
+        }
+
+        async fn release_channel_delivery_worker_lease(
+            &self,
+            lease_name: &str,
+            holder_id: &str,
+            _now: OffsetDateTime,
+        ) -> anyhow::Result<()> {
+            let mut guard = self.record.lock().expect("lease lock");
+            if guard.as_ref().is_some_and(|record| {
+                record.lease_name == lease_name && record.holder_id == holder_id
+            }) {
+                *guard = None;
+            }
+            Ok(())
+        }
+
+        async fn record_channel_delivery_worker_tick(
+            &self,
+            request: ChannelWorkerLeaseTickRecordRequest,
+        ) -> anyhow::Result<Option<ChannelDeliveryWorkerLeaseRecord>> {
+            let mut guard = self.record.lock().expect("lease lock");
+            let Some(record) = guard.as_mut() else {
+                return Ok(None);
+            };
+            if record.lease_name != request.lease_name || record.holder_id != request.holder_id {
+                return Ok(None);
+            }
+            record.last_tick_started_at = Some(request.started_at);
+            record.last_tick_finished_at = Some(request.finished_at);
+            record.last_tick_result_summary = Some(request.result_summary);
+            record.validate()?;
+            Ok(Some(record.clone()))
+        }
+
+        async fn get_channel_delivery_worker_lease(
+            &self,
+            lease_name: &str,
+        ) -> anyhow::Result<Option<ChannelDeliveryWorkerLeaseRecord>> {
+            Ok(self
+                .record
+                .lock()
+                .expect("lease lock")
+                .clone()
+                .filter(|record| record.lease_name == lease_name))
+        }
+    }
+
+    let lease = MemoryLease::default();
+    let now = OffsetDateTime::now_utc();
+    let acquired = lease
+        .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: "worker-contract-1".to_owned(),
+            now,
+            ttl: time::Duration::seconds(30),
+        })
+        .await?;
+    assert!(acquired.acquired);
+    assert_eq!(acquired.contention_state, "held_by_current_process");
+
+    let recorded = lease
+        .record_channel_delivery_worker_tick(ChannelWorkerLeaseTickRecordRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: "worker-contract-1".to_owned(),
+            started_at: now,
+            finished_at: now + time::Duration::seconds(1),
+            result_summary: "processed=1 sent=1 retry_scheduled=0 degraded=0 failed=0".to_owned(),
+        })
+        .await?
+        .expect("tick record");
+    assert_eq!(
+        recorded.last_tick_result_summary.as_deref(),
+        Some("processed=1 sent=1 retry_scheduled=0 degraded=0 failed=0")
     );
     Ok(())
 }

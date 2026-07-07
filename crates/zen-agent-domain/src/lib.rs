@@ -53,7 +53,8 @@ pub use budget::{
 pub use channel::{
     build_delivery_target, build_external_thread_key, Channel, ChannelBindingDecision,
     ChannelBindingDecisionId, ChannelBindingDecisionKind, ChannelCapability,
-    ChannelDeliveryPurpose, ChannelDeliverySource, ChannelId, ChannelIdentityBinding,
+    ChannelDeliveryPurpose, ChannelDeliverySource, ChannelDeliveryWorkerLeaseRecord,
+    ChannelDeliveryWorkerLeaseStatus, ChannelId, ChannelIdentityBinding,
     ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
     ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState,
     ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding,
@@ -63,7 +64,8 @@ pub use channel::{
     FeishuCallbackReceipt, FeishuCallbackReceiptId, FeishuChannelCheckEvidence,
     FeishuChannelConfig, FeishuChannelConfigId, FeishuChannelReadinessState,
     FeishuChannelReasonCode, IngressEvent, IngressEventId, IngressEventKind,
-    CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
+    summarize_channel_delivery_tick_result, summarize_channel_delivery_worker_holder,
+    CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
 };
 pub use coder_tools::{
     CoderBudgetDecision, CoderChangedFileSummary, CoderDiffPreview, CoderMutationOutcome,

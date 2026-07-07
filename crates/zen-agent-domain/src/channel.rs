@@ -600,6 +600,7 @@ impl DeliveryAttemptState {
 }
 
 pub const CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY: &str = "task_completion_reply";
+pub const CHANNEL_DELIVERY_WORKER_LEASE_NAME: &str = "channel_delivery_worker";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelDeliveryPurpose {
@@ -1241,6 +1242,87 @@ impl ChannelTaskDeliveryLink {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelDeliveryWorkerLeaseRecord {
+    pub lease_name: String,
+    pub holder_id: String,
+    pub acquired_at: OffsetDateTime,
+    pub heartbeat_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
+    pub last_tick_started_at: Option<OffsetDateTime>,
+    pub last_tick_finished_at: Option<OffsetDateTime>,
+    pub last_tick_result_summary: Option<String>,
+}
+
+impl ChannelDeliveryWorkerLeaseRecord {
+    pub fn validate(&self) -> Result<()> {
+        ensure_redaction_safe_summary("channel delivery worker lease name", &self.lease_name)?;
+        ensure_redaction_safe_holder_id("channel delivery worker holder id", &self.holder_id)?;
+        ensure!(
+            self.expires_at > self.heartbeat_at,
+            "channel delivery worker lease expiry must be after heartbeat"
+        );
+        if let (Some(started), Some(finished)) =
+            (self.last_tick_started_at, self.last_tick_finished_at)
+        {
+            ensure!(
+                finished >= started,
+                "channel delivery worker tick finish cannot precede start"
+            );
+        }
+        if let Some(summary) = self.last_tick_result_summary.as_deref() {
+            ensure_redaction_safe_tick_summary("channel delivery worker tick summary", summary)?;
+        }
+        Ok(())
+    }
+
+    pub fn holder_summary(&self) -> Result<String> {
+        summarize_channel_delivery_worker_holder(&self.holder_id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelDeliveryWorkerLeaseStatus {
+    pub enabled: bool,
+    pub lease_name: String,
+    pub holder_summary: Option<String>,
+    pub held_by_current_process: bool,
+    pub heartbeat_at: Option<OffsetDateTime>,
+    pub expires_at: Option<OffsetDateTime>,
+    pub last_tick_started_at: Option<OffsetDateTime>,
+    pub last_tick_finished_at: Option<OffsetDateTime>,
+    pub last_tick_result_summary: Option<String>,
+    pub contention_state: String,
+    pub backoff_reason: Option<String>,
+}
+
+pub fn summarize_channel_delivery_worker_holder(holder_id: &str) -> Result<String> {
+    ensure_redaction_safe_holder_id("channel delivery worker holder id", holder_id)?;
+    let suffix = holder_id
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<String>();
+    Ok(format!("holder:***{suffix}"))
+}
+
+pub fn summarize_channel_delivery_tick_result(
+    processed_attempts: usize,
+    sent: usize,
+    retry_scheduled: usize,
+    degraded: usize,
+    failed: usize,
+) -> Result<String> {
+    let summary = format!(
+        "processed={processed_attempts} sent={sent} retry_scheduled={retry_scheduled} degraded={degraded} failed={failed}"
+    );
+    ensure_redaction_safe_tick_summary("channel delivery worker tick summary", &summary)?;
+    Ok(summary)
+}
+
 fn ensure_non_empty(label: &str, value: &str) -> Result<()> {
     ensure!(!value.trim().is_empty(), "{label} is required");
     Ok(())
@@ -1270,6 +1352,29 @@ fn ensure_redaction_safe_message(label: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+fn ensure_redaction_safe_holder_id(label: &str, value: &str) -> Result<()> {
+    ensure_non_empty(label, value)?;
+    ensure!(
+        !contains_query_secret(value)
+            && !looks_like_raw_callback_json(value)
+            && !contains_protocol_secret_marker(value),
+        "{label} must be redaction safe"
+    );
+    Ok(())
+}
+
+fn ensure_redaction_safe_tick_summary(label: &str, value: &str) -> Result<()> {
+    ensure_non_empty(label, value)?;
+    ensure!(
+        !contains_query_secret(value)
+            && !looks_like_raw_callback_json(value)
+            && !contains_protocol_secret_marker(value),
+        "{label} must be redaction safe"
+    );
+    ensure!(value.len() <= 160, "{label} must be short");
+    Ok(())
+}
+
 fn contains_query_secret(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     lower.contains("?token=")
@@ -1286,6 +1391,8 @@ fn contains_protocol_secret_marker(value: &str) -> bool {
         || lower.contains("verification_token")
         || lower.contains("encrypt_key")
         || lower.contains("tenant_access_token")
+        || lower.contains("raw_payload")
+        || lower.contains("raw_response")
         || lower.contains("\"token\"")
 }
 

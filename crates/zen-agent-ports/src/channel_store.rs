@@ -10,8 +10,10 @@ use zen_agent_domain::{
     IngressEvent, SessionId, TaskId,
 };
 
+use crate::ChannelWorkerLeasePort;
+
 #[async_trait]
-pub trait ChannelStorePort: Send + Sync {
+pub trait ChannelStorePort: ChannelWorkerLeasePort + Send + Sync {
     async fn upsert_channel(&self, channel: Channel) -> Result<Channel>;
     async fn get_channel(&self, channel_id: &ChannelId) -> Result<Option<Channel>>;
     async fn get_channel_by_adapter_id(&self, adapter_id: &str) -> Result<Option<Channel>>;
