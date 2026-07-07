@@ -2,6 +2,10 @@ pub mod config;
 pub mod error;
 pub mod probe;
 
+pub use config::{
+    default_profile_dir, resolve_service_endpoint, service_endpoint,
+    service_endpoint_with_profile, DEFAULT_SERVICE_ENDPOINT,
+};
 pub use error::{format_client_error, redact_sensitive, validate_endpoint, ClientError};
 
 use std::time::Duration;
