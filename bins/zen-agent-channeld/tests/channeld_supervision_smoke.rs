@@ -53,3 +53,23 @@ fn health_snapshot_reports_runtime_state_without_secret_material() -> anyhow::Re
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn reconnect_backoff_and_shutdown_are_bounded() -> anyhow::Result<()> {
+    let mut config = ChanneldConfig::default();
+    config.email_poll.enabled = true;
+    config.email_poll.interval_ms = 50;
+    config.service.grpc_endpoint = "http://127.0.0.1:9".to_owned();
+    config.service.connect_timeout_ms = 50;
+    config.service.request_timeout_ms = 50;
+
+    let snapshot = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        zen_agent_channeld::run_channeld_runtime(config, async {}),
+    )
+    .await??;
+
+    assert!(snapshot.shutdown_requested);
+    assert_ne!(snapshot.poll_state, "not_started");
+    Ok(())
+}

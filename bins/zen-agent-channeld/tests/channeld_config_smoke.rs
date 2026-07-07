@@ -179,18 +179,20 @@ fn serve_skeleton_returns_snapshot_when_all_runtime_features_are_disabled() -> a
     Ok(())
 }
 
-#[test]
-fn serve_skeleton_rejects_enabled_runtime_features_until_m4() {
+#[tokio::test]
+async fn serve_runtime_accepts_enabled_features_in_m4() -> anyhow::Result<()> {
     let mut config = zen_agent_channeld::config::ChanneldConfig::default();
     config.feishu_webhook.enabled = true;
     config.email_poll.enabled = true;
     config.health.enabled = true;
 
-    let error = zen_agent_channeld::run_m1_serve_skeleton(config)
-        .expect_err("M1 serve must reject enabled runtime features");
-    assert!(error
-        .to_string()
-        .contains("runtime loops are not implemented until v0.11.1-M4"));
+    let snapshot = zen_agent_channeld::run_channeld_runtime(config, async {}).await?;
+
+    assert!(snapshot.feishu_webhook_enabled);
+    assert!(snapshot.email_poll_enabled);
+    assert!(snapshot.health_enabled);
+    assert!(snapshot.shutdown_requested);
+    Ok(())
 }
 
 #[test]

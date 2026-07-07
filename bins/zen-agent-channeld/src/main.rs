@@ -45,14 +45,15 @@ async fn main() -> Result<()> {
         }
         Command::Serve { config } => {
             let config = load_channeld_config(config.as_deref())?;
-            let snapshot = zen_agent_channeld::run_m1_serve_skeleton(config)?;
+            let snapshot = zen_agent_channeld::run_channeld_runtime_until_shutdown(config).await?;
             tracing::info!(
                 feishu_webhook_enabled = snapshot.feishu_webhook_enabled,
                 email_poll_enabled = snapshot.email_poll_enabled,
                 health_enabled = snapshot.health_enabled,
                 listener_state = snapshot.listener_state,
                 poll_state = snapshot.poll_state,
-                "channeld M1 serve skeleton completed without starting runtime loops"
+                shutdown_requested = snapshot.shutdown_requested,
+                "channeld runtime stopped"
             );
             Ok(())
         }
