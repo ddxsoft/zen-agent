@@ -82,3 +82,51 @@ health_log_interval_ms = 45000
     config.validate()?;
     Ok(())
 }
+
+#[test]
+fn invalid_endpoint_or_backoff_is_rejected() {
+    let mut config = zen_agent_channeld::config::ChanneldConfig::default();
+    config.service.grpc_endpoint = "127.0.0.1:50051".to_owned();
+    let error = config.validate().expect_err("endpoint must be rejected");
+    assert!(error.to_string().contains("service.grpc_endpoint"));
+
+    let mut config = zen_agent_channeld::config::ChanneldConfig::default();
+    config.supervision.initial_backoff_ms = 30_001;
+    config.supervision.max_backoff_ms = 30_000;
+    let error = config
+        .validate()
+        .expect_err("backoff ordering must be rejected");
+    assert!(error.to_string().contains("initial_backoff_ms"));
+}
+
+#[test]
+fn invalid_listener_path_adapter_and_batch_are_rejected() {
+    let mut config = zen_agent_channeld::config::ChanneldConfig::default();
+    config.feishu_webhook.path = "webhook/no-leading-slash".to_owned();
+    let error = config.validate().expect_err("path must be rejected");
+    assert!(error.to_string().contains("feishu_webhook.path"));
+
+    let mut config = zen_agent_channeld::config::ChanneldConfig::default();
+    config.email_poll.adapter_id = "email default".to_owned();
+    let error = config.validate().expect_err("adapter id must be rejected");
+    assert!(error.to_string().contains("email_poll.adapter_id"));
+
+    let mut config = zen_agent_channeld::config::ChanneldConfig::default();
+    config.email_poll.batch_limit = 0;
+    let error = config.validate().expect_err("batch limit must be rejected");
+    assert!(error.to_string().contains("email_poll.batch_limit"));
+}
+
+#[test]
+fn health_endpoint_must_be_loopback_when_enabled() {
+    let mut config = zen_agent_channeld::config::ChanneldConfig::default();
+    config.health.enabled = true;
+    config.health.listen_addr = "0.0.0.0:8089".to_owned();
+    let error = config
+        .validate()
+        .expect_err("public health bind must be rejected");
+    assert!(error.to_string().contains("health.listen_addr"));
+
+    config.health.listen_addr = "127.0.0.1:8089".to_owned();
+    config.validate().expect("loopback health bind is valid");
+}
