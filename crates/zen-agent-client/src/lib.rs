@@ -17,12 +17,29 @@ pub fn crate_name() -> &'static str {
 }
 
 /// Shared tonic connection handle. RPC mapping lands in M2/M3.
+#[derive(Debug)]
 pub struct ZenAgentClient {
     endpoint: String,
     channel: tonic::transport::Channel,
 }
 
 impl ZenAgentClient {
+    pub async fn connect(endpoint: impl Into<String>) -> Result<Self, ClientError> {
+        let endpoint = endpoint.into();
+        validate_endpoint(&endpoint)?;
+        let channel = tonic::transport::Endpoint::from_shared(endpoint.clone())
+            .map_err(|err| ClientError::InvalidEndpoint {
+                endpoint: endpoint.clone(),
+                reason: err.to_string(),
+            })?
+            .connect()
+            .await
+            .map_err(|_| ClientError::Unreachable {
+                endpoint: endpoint.clone(),
+            })?;
+        Ok(Self { endpoint, channel })
+    }
+
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
