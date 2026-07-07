@@ -1053,90 +1053,97 @@ impl ChannelWorkerLeasePort for SqliteRuntimeStateStore {
         let now_s = format_timestamp(request.now)?;
         let expires_s = format_timestamp(expires_at)?;
         let mut tx = self.pool.begin().await?;
-
-        let existing = sqlx::query(
+        let renewed = sqlx::query(
             r#"
-            SELECT lease_name, holder_id, acquired_at, heartbeat_at, expires_at,
-                   last_tick_started_at, last_tick_finished_at, last_tick_result_summary
-            FROM channel_worker_leases
-            WHERE lease_name = ?1
+            UPDATE channel_worker_leases
+            SET heartbeat_at = ?3,
+                expires_at = ?4
+            WHERE lease_name = ?1 AND holder_id = ?2
             "#,
         )
         .bind(&request.lease_name)
-        .fetch_optional(&mut *tx)
-        .await?
-        .map(map_worker_lease_row)
-        .transpose()?;
-
-        let contention_state = match existing.as_ref() {
-            None => "held_by_current_process",
-            Some(record) if record.holder_id == request.holder_id => "held_by_current_process",
-            Some(record) if record.expires_at <= request.now => "stale_reacquired",
-            Some(_) => {
-                tx.commit().await?;
-                return Ok(ChannelWorkerLeaseAcquireResult {
-                    acquired: false,
-                    record: existing,
-                    contention_state: "held_by_other_process".to_owned(),
-                    backoff_reason: Some("lease_held_by_other_process".to_owned()),
-                });
-            }
-        };
-
-        if existing.is_none() {
-            sqlx::query(
-                r#"
-                INSERT INTO channel_worker_leases (
-                    lease_name, holder_id, acquired_at, heartbeat_at, expires_at,
-                    last_tick_started_at, last_tick_finished_at, last_tick_result_summary
-                )
-                VALUES (?1, ?2, ?3, ?3, ?4, NULL, NULL, NULL)
-                "#,
-            )
-            .bind(&request.lease_name)
-            .bind(&request.holder_id)
-            .bind(&now_s)
-            .bind(&expires_s)
-            .execute(&mut *tx)
-            .await?;
-        } else {
-            sqlx::query(
-                r#"
-                UPDATE channel_worker_leases
-                SET holder_id = ?2,
-                    heartbeat_at = ?3,
-                    expires_at = ?4,
-                    acquired_at = CASE WHEN holder_id = ?2 THEN acquired_at ELSE ?3 END
-                WHERE lease_name = ?1
-                "#,
-            )
-            .bind(&request.lease_name)
-            .bind(&request.holder_id)
-            .bind(&now_s)
-            .bind(&expires_s)
-            .execute(&mut *tx)
-            .await?;
+        .bind(&request.holder_id)
+        .bind(&now_s)
+        .bind(&expires_s)
+        .execute(&mut *tx)
+        .await?;
+        if renewed.rows_affected() == 1 {
+            let record = load_worker_lease_for_holder(&mut tx, &request.lease_name, &request.holder_id)
+                .await?
+                .ok_or_else(|| anyhow!("renewed worker lease missing after update"))?;
+            tx.commit().await?;
+            return Ok(ChannelWorkerLeaseAcquireResult {
+                acquired: true,
+                record: Some(record),
+                contention_state: "held_by_current_process".to_owned(),
+                backoff_reason: None,
+            });
         }
 
-        let row = sqlx::query(
+        let inserted = sqlx::query(
             r#"
-            SELECT lease_name, holder_id, acquired_at, heartbeat_at, expires_at,
-                   last_tick_started_at, last_tick_finished_at, last_tick_result_summary
-            FROM channel_worker_leases
-            WHERE lease_name = ?1
+            INSERT OR IGNORE INTO channel_worker_leases (
+                lease_name, holder_id, acquired_at, heartbeat_at, expires_at,
+                last_tick_started_at, last_tick_finished_at, last_tick_result_summary
+            )
+            VALUES (?1, ?2, ?3, ?3, ?4, NULL, NULL, NULL)
             "#,
         )
         .bind(&request.lease_name)
-        .fetch_one(&mut *tx)
+        .bind(&request.holder_id)
+        .bind(&now_s)
+        .bind(&expires_s)
+        .execute(&mut *tx)
         .await?;
-        let record = map_worker_lease_row(row)?;
-        tx.commit().await?;
+        if inserted.rows_affected() == 1 {
+            let record = load_worker_lease_for_holder(&mut tx, &request.lease_name, &request.holder_id)
+                .await?
+                .ok_or_else(|| anyhow!("inserted worker lease missing after insert"))?;
+            tx.commit().await?;
+            return Ok(ChannelWorkerLeaseAcquireResult {
+                acquired: true,
+                record: Some(record),
+                contention_state: "held_by_current_process".to_owned(),
+                backoff_reason: None,
+            });
+        }
 
+        let reacquired = sqlx::query(
+            r#"
+            UPDATE channel_worker_leases
+            SET holder_id = ?2,
+                acquired_at = ?3,
+                heartbeat_at = ?3,
+                expires_at = ?4
+            WHERE lease_name = ?1 AND expires_at <= ?3
+            "#,
+        )
+        .bind(&request.lease_name)
+        .bind(&request.holder_id)
+        .bind(&now_s)
+        .bind(&expires_s)
+        .execute(&mut *tx)
+        .await?;
+        if reacquired.rows_affected() == 1 {
+            let record = load_worker_lease_for_holder(&mut tx, &request.lease_name, &request.holder_id)
+                .await?
+                .ok_or_else(|| anyhow!("reacquired worker lease missing after update"))?;
+            tx.commit().await?;
+            return Ok(ChannelWorkerLeaseAcquireResult {
+                acquired: true,
+                record: Some(record),
+                contention_state: "stale_reacquired".to_owned(),
+                backoff_reason: None,
+            });
+        }
+
+        let existing = load_worker_lease(&mut tx, &request.lease_name).await?;
+        tx.commit().await?;
         Ok(ChannelWorkerLeaseAcquireResult {
-            acquired: true,
-            record: Some(record),
-            contention_state: contention_state.to_owned(),
-            backoff_reason: None,
+            acquired: false,
+            record: existing,
+            contention_state: "held_by_other_process".to_owned(),
+            backoff_reason: Some("lease_held_by_other_process".to_owned()),
         })
     }
 
@@ -1158,7 +1165,8 @@ impl ChannelWorkerLeasePort for SqliteRuntimeStateStore {
         &self,
         request: ChannelWorkerLeaseTickRecordRequest,
     ) -> Result<Option<ChannelDeliveryWorkerLeaseRecord>> {
-        sqlx::query(
+        let mut tx = self.pool.begin().await?;
+        let updated = sqlx::query(
             r#"
             UPDATE channel_worker_leases
             SET last_tick_started_at = ?3,
@@ -1172,9 +1180,16 @@ impl ChannelWorkerLeasePort for SqliteRuntimeStateStore {
         .bind(format_timestamp(request.started_at)?)
         .bind(format_timestamp(request.finished_at)?)
         .bind(&request.result_summary)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
-        self.get_channel_delivery_worker_lease(&request.lease_name).await
+        if updated.rows_affected() == 0 {
+            tx.commit().await?;
+            return Ok(None);
+        }
+        let record = load_worker_lease_for_holder(&mut tx, &request.lease_name, &request.holder_id)
+            .await?;
+        tx.commit().await?;
+        Ok(record)
     }
 
     async fn get_channel_delivery_worker_lease(
@@ -1331,6 +1346,44 @@ fn map_task_delivery_link_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelTas
         )?),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     })
+}
+
+async fn load_worker_lease(
+    executor: &mut sqlx::SqliteConnection,
+    lease_name: &str,
+) -> Result<Option<ChannelDeliveryWorkerLeaseRecord>> {
+    let row = sqlx::query(
+        r#"
+        SELECT lease_name, holder_id, acquired_at, heartbeat_at, expires_at,
+               last_tick_started_at, last_tick_finished_at, last_tick_result_summary
+        FROM channel_worker_leases
+        WHERE lease_name = ?1
+        "#,
+    )
+    .bind(lease_name)
+    .fetch_optional(&mut *executor)
+    .await?;
+    row.map(map_worker_lease_row).transpose()
+}
+
+async fn load_worker_lease_for_holder(
+    executor: &mut sqlx::SqliteConnection,
+    lease_name: &str,
+    holder_id: &str,
+) -> Result<Option<ChannelDeliveryWorkerLeaseRecord>> {
+    let row = sqlx::query(
+        r#"
+        SELECT lease_name, holder_id, acquired_at, heartbeat_at, expires_at,
+               last_tick_started_at, last_tick_finished_at, last_tick_result_summary
+        FROM channel_worker_leases
+        WHERE lease_name = ?1 AND holder_id = ?2
+        "#
+    )
+    .bind(lease_name)
+    .bind(holder_id)
+    .fetch_optional(&mut *executor)
+    .await?;
+    row.map(map_worker_lease_row).transpose()
 }
 
 fn map_worker_lease_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelDeliveryWorkerLeaseRecord> {

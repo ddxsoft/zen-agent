@@ -691,6 +691,10 @@ async fn channel_worker_lease_acquire_renew_release() -> Result<()> {
         renewed.record.as_ref().map(|record| record.holder_id.as_str()),
         Some("worker-a")
     );
+    assert_eq!(
+        renewed.record.as_ref().map(|record| record.acquired_at),
+        first.record.as_ref().map(|record| record.acquired_at)
+    );
 
     let recorded = store
         .record_channel_delivery_worker_tick(ChannelWorkerLeaseTickRecordRequest {
@@ -707,11 +711,31 @@ async fn channel_worker_lease_acquire_renew_release() -> Result<()> {
         Some("processed=2 sent=1 retry_scheduled=1 degraded=0 failed=0")
     );
 
+    let rejected_tick = store
+        .record_channel_delivery_worker_tick(ChannelWorkerLeaseTickRecordRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: "worker-b".to_owned(),
+            started_at: now + Duration::seconds(14),
+            finished_at: now + Duration::seconds(15),
+            result_summary: "processed=99 sent=99 retry_scheduled=0 degraded=0 failed=0".to_owned(),
+        })
+        .await?;
+    assert!(rejected_tick.is_none());
+    let after_rejected_tick = store
+        .get_channel_delivery_worker_lease(CHANNEL_DELIVERY_WORKER_LEASE_NAME)
+        .await?
+        .expect("lease remains held by original worker");
+    assert_eq!(after_rejected_tick.holder_id, "worker-a");
+    assert_eq!(
+        after_rejected_tick.last_tick_result_summary.as_deref(),
+        Some("processed=2 sent=1 retry_scheduled=1 degraded=0 failed=0")
+    );
+
     store
         .release_channel_delivery_worker_lease(
             CHANNEL_DELIVERY_WORKER_LEASE_NAME,
             "worker-a",
-            now + Duration::seconds(13),
+            now + Duration::seconds(16),
         )
         .await?;
     assert!(
@@ -755,5 +779,119 @@ async fn stale_channel_worker_lease_can_be_reacquired() -> Result<()> {
         reacquired.record.as_ref().map(|record| record.holder_id.as_str()),
         Some("worker-b")
     );
+    assert_eq!(
+        reacquired.record.as_ref().map(|record| record.acquired_at),
+        Some(now + Duration::seconds(6))
+    );
+    assert_ne!(
+        reacquired.record.as_ref().map(|record| record.acquired_at),
+        first.record.as_ref().map(|record| record.acquired_at)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_worker_lease_blocked_acquire_does_not_mutate_row() -> Result<()> {
+    use time::Duration;
+
+    let db_url = temp_sqlite_database_url("channel-worker-lease-blocked");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = OffsetDateTime::now_utc();
+
+    let first = store
+        .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: "worker-a".to_owned(),
+            now,
+            ttl: Duration::seconds(30),
+        })
+        .await?
+        .record
+        .expect("initial lease record");
+
+    let blocked = store
+        .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: "worker-b".to_owned(),
+            now: now + Duration::seconds(5),
+            ttl: Duration::seconds(30),
+        })
+        .await?;
+    assert!(!blocked.acquired);
+
+    let after_blocked = store
+        .get_channel_delivery_worker_lease(CHANNEL_DELIVERY_WORKER_LEASE_NAME)
+        .await?
+        .expect("original lease record");
+    assert_eq!(after_blocked.holder_id, "worker-a");
+    assert_eq!(after_blocked.acquired_at, first.acquired_at);
+    assert_eq!(after_blocked.heartbeat_at, first.heartbeat_at);
+    assert_eq!(after_blocked.expires_at, first.expires_at);
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_worker_lease_concurrent_acquire_has_single_winner() -> Result<()> {
+    use std::sync::Arc;
+    use time::Duration;
+    use tokio::sync::Barrier;
+
+    let db_url = temp_sqlite_database_url("channel-worker-lease-concurrent");
+    let setup = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = OffsetDateTime::now_utc();
+    let race_now = now + Duration::seconds(2);
+
+    for attempt in 0..20 {
+        setup.release_channel_delivery_worker_lease(
+            CHANNEL_DELIVERY_WORKER_LEASE_NAME,
+            "worker-a",
+            race_now,
+        )
+        .await?;
+        setup.release_channel_delivery_worker_lease(
+            CHANNEL_DELIVERY_WORKER_LEASE_NAME,
+            "worker-b",
+            race_now,
+        )
+        .await?;
+
+        let barrier = Arc::new(Barrier::new(3));
+        let mut tasks = Vec::new();
+        for holder in ["worker-a", "worker-b"] {
+            let db_url = db_url.clone();
+            let holder_id = holder.to_owned();
+            let barrier = Arc::clone(&barrier);
+            tasks.push(tokio::spawn(async move {
+                let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+                barrier.wait().await;
+                store
+                    .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
+                        lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+                        holder_id,
+                        now: race_now,
+                        ttl: Duration::seconds(30),
+                    })
+                    .await
+            }));
+        }
+
+        barrier.wait().await;
+        let mut results = Vec::new();
+        for task in tasks {
+            results.push(task.await??);
+        }
+
+        let winners = results.iter().filter(|result| result.acquired).count();
+        assert_eq!(winners, 1, "attempt {attempt} should have exactly one winner");
+        assert!(results.iter().all(|result| {
+            result.acquired || result.contention_state == "held_by_other_process"
+        }));
+
+        let stored = setup
+            .get_channel_delivery_worker_lease(CHANNEL_DELIVERY_WORKER_LEASE_NAME)
+            .await?
+            .expect("winning lease stored");
+        assert!(matches!(stored.holder_id.as_str(), "worker-a" | "worker-b"));
+    }
     Ok(())
 }
