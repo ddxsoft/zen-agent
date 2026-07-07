@@ -4263,6 +4263,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "zen-agent-channel-composition"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "serde",
+ "time",
+ "tokio",
+ "uuid",
+ "zen-agent-adapters",
+ "zen-agent-domain",
+ "zen-agent-ports",
+]
+
+[[package]]
 name = "zen-agent-channeld"
 version = "0.1.0"
 dependencies = [
