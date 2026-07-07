@@ -135,6 +135,7 @@ fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
             tick_interval_ms: Some(250),
         }),
         channel_delivery_ticker: None,
+        channel_streaming: None,
         memory_deposition: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
@@ -162,6 +163,7 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
         workspace_root: None,
         background_scheduler: None,
         channel_delivery_ticker: None,
+        channel_streaming: None,
         memory_deposition: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
@@ -223,6 +225,7 @@ fn service_profile_round_trips_model_level_capability_reasons() -> Result<()> {
         workspace_root: None,
         background_scheduler: None,
         channel_delivery_ticker: None,
+        channel_streaming: None,
         memory_deposition: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),

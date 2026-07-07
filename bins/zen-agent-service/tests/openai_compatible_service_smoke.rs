@@ -27,6 +27,15 @@ async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
                 zen_agent_service::config::default_channel_delivery_tick_batch_limit(),
             channel_delivery_ticker_adapter_ids:
                 zen_agent_service::config::default_channel_delivery_ticker_adapter_ids(),
+            channel_streaming: zen_agent_service::config::ResolvedChannelStreamingConfig {
+                enabled: zen_agent_service::config::default_channel_streaming_enabled(),
+                stream_update_interval_ms:
+                    zen_agent_service::config::default_channel_stream_update_interval_ms(),
+                stream_min_chars_delta:
+                    zen_agent_service::config::default_channel_stream_min_chars_delta(),
+                edit_failure_threshold:
+                    zen_agent_service::config::default_channel_stream_edit_failure_threshold(),
+            },
             memory_deposition_policy: Default::default(),
             chat_model: zen_agent_service::config::ResolvedChatModelConfig::stub_default(),
         })
@@ -85,6 +94,15 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
                 zen_agent_service::config::default_channel_delivery_tick_batch_limit(),
             channel_delivery_ticker_adapter_ids:
                 zen_agent_service::config::default_channel_delivery_ticker_adapter_ids(),
+            channel_streaming: zen_agent_service::config::ResolvedChannelStreamingConfig {
+                enabled: zen_agent_service::config::default_channel_streaming_enabled(),
+                stream_update_interval_ms:
+                    zen_agent_service::config::default_channel_stream_update_interval_ms(),
+                stream_min_chars_delta:
+                    zen_agent_service::config::default_channel_stream_min_chars_delta(),
+                edit_failure_threshold:
+                    zen_agent_service::config::default_channel_stream_edit_failure_threshold(),
+            },
             memory_deposition_policy: Default::default(),
             chat_model: zen_agent_service::config::ResolvedChatModelConfig::openai_compatible(
                 provider.base_url(),
@@ -163,6 +181,15 @@ async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
             zen_agent_service::config::default_channel_delivery_tick_batch_limit(),
         channel_delivery_ticker_adapter_ids:
             zen_agent_service::config::default_channel_delivery_ticker_adapter_ids(),
+        channel_streaming: zen_agent_service::config::ResolvedChannelStreamingConfig {
+            enabled: zen_agent_service::config::default_channel_streaming_enabled(),
+            stream_update_interval_ms:
+                zen_agent_service::config::default_channel_stream_update_interval_ms(),
+            stream_min_chars_delta:
+                zen_agent_service::config::default_channel_stream_min_chars_delta(),
+            edit_failure_threshold:
+                zen_agent_service::config::default_channel_stream_edit_failure_threshold(),
+        },
         memory_deposition_policy: Default::default(),
         chat_model: zen_agent_service::config::ResolvedChatModelConfig::openai_compatible(
             "http://127.0.0.1:1/v1".to_owned(),
