@@ -1,3 +1,12 @@
+mod zen_agent_core {
+    #[path = "../../../../crates/zen-agent-core/src/deployment_ingress.rs"]
+    mod deployment_ingress;
+
+    pub use deployment_ingress::{
+        validate_single_public_ingress_per_adapter, PublicIngressExposure,
+    };
+}
+
 #[test]
 fn channeld_package_smoke_compiles() {
     assert_eq!(zen_agent_channeld::package_name(), "zen-agent-channeld");
@@ -296,4 +305,46 @@ fn channeld_m4_manifest_still_excludes_runtime_truth_dependencies() -> anyhow::R
         );
     }
     Ok(())
+}
+
+#[test]
+fn shared_dual_ingress_configuration_is_rejected_or_warned() {
+    let warnings = zen_agent_core::validate_single_public_ingress_per_adapter(&[
+        zen_agent_core::PublicIngressExposure {
+            process: "zen-agent-service".to_owned(),
+            adapter_id: "feishu.default".to_owned(),
+            route_kind: "legacy_service_http".to_owned(),
+            public_enabled: true,
+            public_url_summary: Some("https://agent.example.com/feishu/service".to_owned()),
+        },
+        zen_agent_core::PublicIngressExposure {
+            process: "zen-agent-channeld".to_owned(),
+            adapter_id: "feishu.default".to_owned(),
+            route_kind: "channeld_webhook".to_owned(),
+            public_enabled: true,
+            public_url_summary: Some("https://agent.example.com/feishu/channeld".to_owned()),
+        },
+        zen_agent_core::PublicIngressExposure {
+            process: "zen-agent-channeld".to_owned(),
+            adapter_id: "email.default".to_owned(),
+            route_kind: "fixture_email_poll".to_owned(),
+            public_enabled: false,
+            public_url_summary: None,
+        },
+    ]);
+
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].reason_code, "DUAL_INGRESS_WARNING");
+    assert_eq!(warnings[0].adapter_id, "feishu.default");
+    assert_eq!(warnings[0].public_route_count, 2);
+    let rendered = format!("{warnings:?}");
+    assert!(rendered.contains("zen-agent-service"));
+    assert!(rendered.contains("zen-agent-channeld"));
+    assert!(!rendered.contains("app_secret"));
+    assert!(!rendered.contains("verification_token"));
+    assert!(!rendered.contains("encrypt_key"));
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("Bearer "));
+    assert!(!rendered.contains("raw_payload"));
+    assert!(!rendered.contains("raw_response"));
 }
