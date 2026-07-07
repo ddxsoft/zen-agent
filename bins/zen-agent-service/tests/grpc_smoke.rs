@@ -1520,7 +1520,7 @@ async fn channel_delivery_ticker_sends_due_email_attempts_when_enabled() -> Resu
         .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
             external_user_id: "ticker-email@example.com".to_owned(),
-            external_thread_id: "subject:ticker-email-enabled".to_owned(),
+            external_thread_id: "ticker-email".to_owned(),
             workspace_id: "default".to_owned(),
             session_id: None,
             reason: "ticker enabled smoke".to_owned(),
@@ -1532,7 +1532,7 @@ async fn channel_delivery_ticker_sends_due_email_attempts_when_enabled() -> Resu
         .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "ticker-email-enabled-msg".to_owned(),
-            external_thread_id: "subject:ticker-email-enabled".to_owned(),
+            external_thread_id: "ticker-email".to_owned(),
             external_user_id: "ticker-email@example.com".to_owned(),
             text: "produce an auto queued completion".to_owned(),
             attachments_json: "[]".to_owned(),
