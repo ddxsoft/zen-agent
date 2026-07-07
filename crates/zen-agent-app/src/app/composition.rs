@@ -1419,6 +1419,16 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn release_channel_delivery_worker_lease(
+        &self,
+        holder_id: String,
+    ) -> anyhow::Result<()> {
+        self.services
+            .channel
+            .release_channel_delivery_worker_lease(holder_id)
+            .await
+    }
+
     pub(crate) async fn tick_channel_transport_delivery(
         &self,
         adapter_id: &str,

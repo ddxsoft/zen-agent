@@ -257,6 +257,10 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
         RuntimeArchitecture::inspect_channel_delivery_worker_status(self, enabled, holder_id).await
     }
 
+    async fn release_channel_delivery_worker_lease(&self, holder_id: String) -> anyhow::Result<()> {
+        RuntimeArchitecture::release_channel_delivery_worker_lease(self, holder_id).await
+    }
+
     async fn tick_channel_transport_delivery(
         &self,
         adapter_id: &str,

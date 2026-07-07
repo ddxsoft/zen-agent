@@ -5218,6 +5218,9 @@ where
         let app = grpc.app.clone();
         let adapter_ids = config.channel_delivery_ticker_adapter_ids.clone();
         let batch_limit = config.channel_delivery_tick_batch_limit;
+        let lease_enabled = config.channel_delivery_worker_lease_enabled;
+        let lease_ttl_ms = config.channel_delivery_worker_lease_ttl_ms;
+        let holder_id = config.channel_delivery_worker_holder_id.clone();
         let interval = Duration::from_millis(config.channel_delivery_tick_interval_ms);
         Some(tokio::spawn(async move {
             loop {
@@ -5232,6 +5235,9 @@ where
                             app.clone(),
                             adapter_ids.clone(),
                             batch_limit,
+                            lease_enabled,
+                            lease_ttl_ms,
+                            holder_id.clone(),
                         )
                         .await;
                     }
@@ -5242,6 +5248,7 @@ where
         None
     };
     let delivery_stop_for_shutdown = delivery_stop_tx.clone();
+    let app_for_shutdown_release = grpc.app.clone();
 
     let server_result = Server::builder()
         .add_service(HealthControlServer::new(grpc.clone()))
@@ -5276,6 +5283,14 @@ where
     if let Some(delivery_ticker_task) = delivery_ticker_task {
         let _ = delivery_ticker_task.await;
     }
+    if config.channel_delivery_worker_lease_enabled {
+        let _ = app_for_shutdown_release
+            .channel()
+            .release_channel_delivery_worker_lease(
+                config.channel_delivery_worker_holder_id.clone(),
+            )
+            .await;
+    }
     server_result?;
 
     Ok(())
@@ -5285,7 +5300,26 @@ async fn run_channel_delivery_tick_once(
     app: ZenAgentApp,
     adapter_ids: Vec<String>,
     batch_limit: usize,
+    lease_enabled: bool,
+    lease_ttl_ms: u64,
+    holder_id: String,
 ) {
+    if lease_enabled {
+        if let Err(error) = app
+            .channel()
+            .tick_channel_delivery_under_worker_lease(
+                holder_id,
+                (lease_ttl_ms / 1000) as i64,
+                batch_limit,
+                adapter_ids,
+            )
+            .await
+        {
+            tracing::warn!(%error, "leased channel delivery tick failed");
+        }
+        return;
+    }
+
     if let Err(error) = app.channel().tick_channel_delivery(batch_limit).await {
         tracing::warn!(%error, "channel delivery generic tick failed");
     }

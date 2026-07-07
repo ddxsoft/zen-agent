@@ -140,6 +140,12 @@ pub struct ChannelDeliveryTickerProfileConfig {
     pub batch_limit: Option<usize>,
     #[serde(default)]
     pub adapter_ids: Vec<String>,
+    #[serde(default)]
+    pub lease_enabled: Option<bool>,
+    #[serde(default)]
+    pub lease_ttl_ms: Option<u64>,
+    #[serde(default)]
+    pub holder_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

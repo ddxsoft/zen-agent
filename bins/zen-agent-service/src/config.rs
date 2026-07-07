@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use uuid::Uuid;
 use zen_agent_core::{
     load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
     ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig, ChatModelProfileConfig,
@@ -11,7 +12,7 @@ use zen_agent_core::{
 };
 use zen_agent_domain::{
     MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
-    MemoryDepositionPolicy,
+    MemoryDepositionPolicy, summarize_channel_delivery_worker_holder,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +27,9 @@ pub struct ResolvedServiceConfig {
     pub channel_delivery_tick_interval_ms: u64,
     pub channel_delivery_tick_batch_limit: usize,
     pub channel_delivery_ticker_adapter_ids: Vec<String>,
+    pub channel_delivery_worker_lease_enabled: bool,
+    pub channel_delivery_worker_lease_ttl_ms: u64,
+    pub channel_delivery_worker_holder_id: String,
     pub channel_streaming: ResolvedChannelStreamingConfig,
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub chat_model: ResolvedChatModelConfig,
@@ -300,6 +304,18 @@ pub fn default_channel_delivery_ticker_adapter_ids() -> Vec<String> {
     vec!["feishu.default".to_owned()]
 }
 
+pub fn default_channel_delivery_worker_lease_enabled() -> bool {
+    true
+}
+
+pub fn default_channel_delivery_worker_lease_ttl_ms() -> u64 {
+    10_000
+}
+
+pub fn default_channel_delivery_worker_holder_id() -> String {
+    format!("zen-agent-service:{}", Uuid::new_v4())
+}
+
 pub fn default_channel_streaming_enabled() -> bool {
     false
 }
@@ -394,6 +410,21 @@ pub fn resolve_service_config(
             .as_ref()
             .and_then(|config| config.channel_delivery_ticker.as_ref()),
     )?;
+    let channel_delivery_worker_lease_enabled = resolve_channel_delivery_worker_lease_enabled(
+        profile
+            .as_ref()
+            .and_then(|config| config.channel_delivery_ticker.as_ref()),
+    )?;
+    let channel_delivery_worker_lease_ttl_ms = resolve_channel_delivery_worker_lease_ttl_ms(
+        profile
+            .as_ref()
+            .and_then(|config| config.channel_delivery_ticker.as_ref()),
+    )?;
+    let channel_delivery_worker_holder_id = resolve_channel_delivery_worker_holder_id(
+        profile
+            .as_ref()
+            .and_then(|config| config.channel_delivery_ticker.as_ref()),
+    )?;
     let channel_streaming = resolve_channel_streaming_config(
         profile
             .as_ref()
@@ -416,6 +447,9 @@ pub fn resolve_service_config(
         channel_delivery_tick_interval_ms,
         channel_delivery_tick_batch_limit,
         channel_delivery_ticker_adapter_ids,
+        channel_delivery_worker_lease_enabled,
+        channel_delivery_worker_lease_ttl_ms,
+        channel_delivery_worker_holder_id,
         channel_streaming,
         memory_deposition_policy,
         chat_model,
@@ -617,6 +651,51 @@ fn resolve_channel_delivery_ticker_adapter_ids(
     }
 
     Ok(ids)
+}
+
+fn resolve_channel_delivery_worker_lease_enabled(
+    profile: Option<&ChannelDeliveryTickerProfileConfig>,
+) -> Result<bool> {
+    env::var("ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_ENABLED")
+        .ok()
+        .map(|raw| parse_bool("ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_ENABLED", &raw))
+        .transpose()
+        .map(|value| {
+            value
+                .or_else(|| profile.and_then(|config| config.lease_enabled))
+                .unwrap_or_else(default_channel_delivery_worker_lease_enabled)
+        })
+}
+
+fn resolve_channel_delivery_worker_lease_ttl_ms(
+    profile: Option<&ChannelDeliveryTickerProfileConfig>,
+) -> Result<u64> {
+    let value = env::var("ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_TTL_MS")
+        .ok()
+        .map(|raw| {
+            raw.parse::<u64>()
+                .context("invalid ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_TTL_MS")
+        })
+        .transpose()?
+        .or_else(|| profile.and_then(|config| config.lease_ttl_ms))
+        .unwrap_or_else(default_channel_delivery_worker_lease_ttl_ms);
+    if value < 1_000 {
+        return Err(anyhow!(
+            "channel delivery worker lease_ttl_ms must be at least 1000"
+        ));
+    }
+    Ok(value)
+}
+
+fn resolve_channel_delivery_worker_holder_id(
+    profile: Option<&ChannelDeliveryTickerProfileConfig>,
+) -> Result<String> {
+    let holder_id = env::var("ZEN_AGENT_CHANNEL_DELIVERY_WORKER_HOLDER_ID")
+        .ok()
+        .or_else(|| profile.and_then(|config| config.holder_id.clone()))
+        .unwrap_or_else(default_channel_delivery_worker_holder_id);
+    summarize_channel_delivery_worker_holder(&holder_id)?;
+    Ok(holder_id)
 }
 
 fn resolve_channel_streaming_config(
@@ -1021,6 +1100,9 @@ mod channel_delivery_ticker_config_tests {
             default_channel_delivery_ticker_adapter_ids(),
             vec!["feishu.default".to_owned()]
         );
+        assert!(default_channel_delivery_worker_lease_enabled());
+        assert_eq!(default_channel_delivery_worker_lease_ttl_ms(), 10_000);
+        assert!(default_channel_delivery_worker_holder_id().starts_with("zen-agent-service:"));
     }
 
     #[test]

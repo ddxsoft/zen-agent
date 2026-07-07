@@ -136,6 +136,7 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         enabled: bool,
         holder_id: &str,
     ) -> Result<ChannelDeliveryWorkerStatusSnapshot>;
+    async fn release_channel_delivery_worker_lease(&self, holder_id: String) -> Result<()>;
     async fn tick_channel_transport_delivery(
         &self,
         adapter_id: &str,
@@ -414,6 +415,12 @@ impl<'a> ChannelAppService<'a> {
     ) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
         self.runtime
             .inspect_channel_delivery_worker_status(enabled, holder_id)
+            .await
+    }
+
+    pub async fn release_channel_delivery_worker_lease(&self, holder_id: String) -> Result<()> {
+        self.runtime
+            .release_channel_delivery_worker_lease(holder_id)
             .await
     }
 

@@ -27,6 +27,12 @@ async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
                 zen_agent_service::config::default_channel_delivery_tick_batch_limit(),
             channel_delivery_ticker_adapter_ids:
                 zen_agent_service::config::default_channel_delivery_ticker_adapter_ids(),
+            channel_delivery_worker_lease_enabled:
+                zen_agent_service::config::default_channel_delivery_worker_lease_enabled(),
+            channel_delivery_worker_lease_ttl_ms:
+                zen_agent_service::config::default_channel_delivery_worker_lease_ttl_ms(),
+            channel_delivery_worker_holder_id:
+                zen_agent_service::config::default_channel_delivery_worker_holder_id(),
             channel_streaming: zen_agent_service::config::ResolvedChannelStreamingConfig {
                 enabled: zen_agent_service::config::default_channel_streaming_enabled(),
                 stream_update_interval_ms:
@@ -94,6 +100,12 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
                 zen_agent_service::config::default_channel_delivery_tick_batch_limit(),
             channel_delivery_ticker_adapter_ids:
                 zen_agent_service::config::default_channel_delivery_ticker_adapter_ids(),
+            channel_delivery_worker_lease_enabled:
+                zen_agent_service::config::default_channel_delivery_worker_lease_enabled(),
+            channel_delivery_worker_lease_ttl_ms:
+                zen_agent_service::config::default_channel_delivery_worker_lease_ttl_ms(),
+            channel_delivery_worker_holder_id:
+                zen_agent_service::config::default_channel_delivery_worker_holder_id(),
             channel_streaming: zen_agent_service::config::ResolvedChannelStreamingConfig {
                 enabled: zen_agent_service::config::default_channel_streaming_enabled(),
                 stream_update_interval_ms:
@@ -181,6 +193,12 @@ async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
             zen_agent_service::config::default_channel_delivery_tick_batch_limit(),
         channel_delivery_ticker_adapter_ids:
             zen_agent_service::config::default_channel_delivery_ticker_adapter_ids(),
+        channel_delivery_worker_lease_enabled:
+            zen_agent_service::config::default_channel_delivery_worker_lease_enabled(),
+        channel_delivery_worker_lease_ttl_ms:
+            zen_agent_service::config::default_channel_delivery_worker_lease_ttl_ms(),
+        channel_delivery_worker_holder_id:
+            zen_agent_service::config::default_channel_delivery_worker_holder_id(),
         channel_streaming: zen_agent_service::config::ResolvedChannelStreamingConfig {
             enabled: zen_agent_service::config::default_channel_streaming_enabled(),
             stream_update_interval_ms:

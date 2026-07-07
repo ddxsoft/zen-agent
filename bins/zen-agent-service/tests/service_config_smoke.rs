@@ -22,6 +22,9 @@ fn clear_service_env() {
         "ZEN_AGENT_WORKSPACE_ROOT",
         "ZEN_AGENT_BACKGROUND_SCHEDULER_ENABLED",
         "ZEN_AGENT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS",
+        "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_ENABLED",
+        "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_TTL_MS",
+        "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_HOLDER_ID",
     ] {
         std::env::remove_var(key);
     }
@@ -717,5 +720,69 @@ fn model_capability_rejects_non_positive_max_context() -> anyhow::Result<()> {
     assert!(error
         .to_string()
         .contains("max_context_units must be greater than 0"));
+    Ok(())
+}
+
+#[test]
+fn channel_delivery_worker_lease_defaults_to_enabled_for_ticker() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+
+    assert!(config.channel_delivery_worker_lease_enabled);
+    assert_eq!(config.channel_delivery_worker_lease_ttl_ms, 10_000);
+    assert!(config
+        .channel_delivery_worker_holder_id
+        .starts_with("zen-agent-service:"));
+    Ok(())
+}
+
+#[test]
+fn channel_delivery_worker_lease_profile_and_env_are_bounded() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50051",
+  "database_url":null,
+  "channel_delivery_ticker": {
+    "enabled": true,
+    "tick_interval_ms": 50,
+    "batch_limit": 10,
+    "lease_enabled": true,
+    "lease_ttl_ms": 5000,
+    "holder_id": "profile-worker"
+  },
+  "chat_model": { "provider":"stub" }
+}"#,
+    )?;
+
+    let profile =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir.clone()))?;
+    assert_eq!(profile.channel_delivery_worker_lease_ttl_ms, 5_000);
+    assert_eq!(profile.channel_delivery_worker_holder_id, "profile-worker");
+
+    std::env::set_var("ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_TTL_MS", "7000");
+    std::env::set_var("ZEN_AGENT_CHANNEL_DELIVERY_WORKER_HOLDER_ID", "env-worker");
+    let env =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir.clone()))?;
+    assert_eq!(env.channel_delivery_worker_lease_ttl_ms, 7_000);
+    assert_eq!(env.channel_delivery_worker_holder_id, "env-worker");
+
+    std::env::set_var("ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_TTL_MS", "999");
+    let error =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+            .expect_err("lease ttl under 1000ms should fail");
+    assert!(error
+        .to_string()
+        .contains("channel delivery worker lease_ttl_ms must be at least 1000"));
+    clear_service_env();
     Ok(())
 }

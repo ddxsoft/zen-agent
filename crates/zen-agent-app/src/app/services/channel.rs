@@ -931,6 +931,20 @@ impl ChannelService {
         )
     }
 
+    pub(crate) async fn release_channel_delivery_worker_lease(
+        &self,
+        holder_id: String,
+    ) -> Result<()> {
+        self.deps
+            .channels
+            .release_channel_delivery_worker_lease(
+                zen_agent_domain::CHANNEL_DELIVERY_WORKER_LEASE_NAME,
+                &holder_id,
+                OffsetDateTime::now_utc(),
+            )
+            .await
+    }
+
     pub(crate) async fn tick_feishu_delivery(
         &self,
         adapter_id: &str,
