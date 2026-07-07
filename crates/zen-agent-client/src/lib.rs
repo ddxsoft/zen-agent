@@ -2,6 +2,8 @@ pub mod config;
 pub mod error;
 pub mod probe;
 
+pub use error::{format_client_error, redact_sensitive, validate_endpoint, ClientError};
+
 use std::time::Duration;
 
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration::from_millis(200);

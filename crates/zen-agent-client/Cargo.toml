@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 zen-agent-core = { path = "../zen-agent-core" }
 zen-agent-proto = { path = "../zen-agent-proto" }
+http.workspace = true
 tokio.workspace = true
 tonic.workspace = true
 tracing.workspace = true

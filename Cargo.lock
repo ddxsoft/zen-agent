@@ -4342,6 +4342,7 @@ dependencies = [
 name = "zen-agent-client"
 version = "0.1.0"
 dependencies = [
+ "http",
  "tempfile",
  "tokio",
  "tonic",
