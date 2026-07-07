@@ -1,5 +1,6 @@
 pub mod client;
 pub mod config;
+pub mod email_poll;
 pub mod feishu_webhook;
 pub mod health;
 pub mod registry;
