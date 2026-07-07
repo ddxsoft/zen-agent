@@ -5,17 +5,21 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelBindingDecisionKind,
-    ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
-    ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
-    ChannelRiskClass, ChannelState, ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId,
-    ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt,
-    DeliveryAttemptId, DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind,
+    ChannelCapability, ChannelDeliveryWorkerLeaseRecord, ChannelId, ChannelIdentityBinding,
+    ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
+    ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState,
+    ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding,
+    ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId,
+    DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind,
     FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackReceipt,
     FeishuCallbackReceiptId, FeishuChannelCheckEvidence, FeishuChannelConfig,
     FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent,
     IngressEventId, IngressEventKind, SessionId, TaskId,
 };
-use zen_agent_ports::ChannelStorePort;
+use zen_agent_ports::{
+    ChannelStorePort, ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult,
+    ChannelWorkerLeasePort, ChannelWorkerLeaseTickRecordRequest,
+};
 
 use super::{
     session_store::{format_timestamp, parse_timestamp},
@@ -1039,6 +1043,159 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     }
 }
 
+#[async_trait]
+impl ChannelWorkerLeasePort for SqliteRuntimeStateStore {
+    async fn acquire_or_renew_channel_delivery_worker_lease(
+        &self,
+        request: ChannelWorkerLeaseAcquireRequest,
+    ) -> Result<ChannelWorkerLeaseAcquireResult> {
+        let expires_at = request.now + request.ttl;
+        let now_s = format_timestamp(request.now)?;
+        let expires_s = format_timestamp(expires_at)?;
+        let mut tx = self.pool.begin().await?;
+
+        let existing = sqlx::query(
+            r#"
+            SELECT lease_name, holder_id, acquired_at, heartbeat_at, expires_at,
+                   last_tick_started_at, last_tick_finished_at, last_tick_result_summary
+            FROM channel_worker_leases
+            WHERE lease_name = ?1
+            "#,
+        )
+        .bind(&request.lease_name)
+        .fetch_optional(&mut *tx)
+        .await?
+        .map(map_worker_lease_row)
+        .transpose()?;
+
+        let contention_state = match existing.as_ref() {
+            None => "held_by_current_process",
+            Some(record) if record.holder_id == request.holder_id => "held_by_current_process",
+            Some(record) if record.expires_at <= request.now => "stale_reacquired",
+            Some(_) => {
+                tx.commit().await?;
+                return Ok(ChannelWorkerLeaseAcquireResult {
+                    acquired: false,
+                    record: existing,
+                    contention_state: "held_by_other_process".to_owned(),
+                    backoff_reason: Some("lease_held_by_other_process".to_owned()),
+                });
+            }
+        };
+
+        if existing.is_none() {
+            sqlx::query(
+                r#"
+                INSERT INTO channel_worker_leases (
+                    lease_name, holder_id, acquired_at, heartbeat_at, expires_at,
+                    last_tick_started_at, last_tick_finished_at, last_tick_result_summary
+                )
+                VALUES (?1, ?2, ?3, ?3, ?4, NULL, NULL, NULL)
+                "#,
+            )
+            .bind(&request.lease_name)
+            .bind(&request.holder_id)
+            .bind(&now_s)
+            .bind(&expires_s)
+            .execute(&mut *tx)
+            .await?;
+        } else {
+            sqlx::query(
+                r#"
+                UPDATE channel_worker_leases
+                SET holder_id = ?2,
+                    heartbeat_at = ?3,
+                    expires_at = ?4,
+                    acquired_at = CASE WHEN holder_id = ?2 THEN acquired_at ELSE ?3 END
+                WHERE lease_name = ?1
+                "#,
+            )
+            .bind(&request.lease_name)
+            .bind(&request.holder_id)
+            .bind(&now_s)
+            .bind(&expires_s)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        let row = sqlx::query(
+            r#"
+            SELECT lease_name, holder_id, acquired_at, heartbeat_at, expires_at,
+                   last_tick_started_at, last_tick_finished_at, last_tick_result_summary
+            FROM channel_worker_leases
+            WHERE lease_name = ?1
+            "#,
+        )
+        .bind(&request.lease_name)
+        .fetch_one(&mut *tx)
+        .await?;
+        let record = map_worker_lease_row(row)?;
+        tx.commit().await?;
+
+        Ok(ChannelWorkerLeaseAcquireResult {
+            acquired: true,
+            record: Some(record),
+            contention_state: contention_state.to_owned(),
+            backoff_reason: None,
+        })
+    }
+
+    async fn release_channel_delivery_worker_lease(
+        &self,
+        lease_name: &str,
+        holder_id: &str,
+        _now: OffsetDateTime,
+    ) -> Result<()> {
+        sqlx::query("DELETE FROM channel_worker_leases WHERE lease_name = ?1 AND holder_id = ?2")
+            .bind(lease_name)
+            .bind(holder_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn record_channel_delivery_worker_tick(
+        &self,
+        request: ChannelWorkerLeaseTickRecordRequest,
+    ) -> Result<Option<ChannelDeliveryWorkerLeaseRecord>> {
+        sqlx::query(
+            r#"
+            UPDATE channel_worker_leases
+            SET last_tick_started_at = ?3,
+                last_tick_finished_at = ?4,
+                last_tick_result_summary = ?5
+            WHERE lease_name = ?1 AND holder_id = ?2
+            "#,
+        )
+        .bind(&request.lease_name)
+        .bind(&request.holder_id)
+        .bind(format_timestamp(request.started_at)?)
+        .bind(format_timestamp(request.finished_at)?)
+        .bind(&request.result_summary)
+        .execute(&self.pool)
+        .await?;
+        self.get_channel_delivery_worker_lease(&request.lease_name).await
+    }
+
+    async fn get_channel_delivery_worker_lease(
+        &self,
+        lease_name: &str,
+    ) -> Result<Option<ChannelDeliveryWorkerLeaseRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT lease_name, holder_id, acquired_at, heartbeat_at, expires_at,
+                   last_tick_started_at, last_tick_finished_at, last_tick_result_summary
+            FROM channel_worker_leases
+            WHERE lease_name = ?1
+            "#,
+        )
+        .bind(lease_name)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_worker_lease_row).transpose()
+    }
+}
+
 fn map_channel_row(row: sqlx::sqlite::SqliteRow) -> Result<Channel> {
     Ok(Channel {
         channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
@@ -1174,6 +1331,25 @@ fn map_task_delivery_link_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelTas
         )?),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     })
+}
+
+fn map_worker_lease_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelDeliveryWorkerLeaseRecord> {
+    let record = ChannelDeliveryWorkerLeaseRecord {
+        lease_name: row.try_get("lease_name")?,
+        holder_id: row.try_get("holder_id")?,
+        acquired_at: parse_timestamp(row.try_get::<String, _>("acquired_at")?.as_str())?,
+        heartbeat_at: parse_timestamp(row.try_get::<String, _>("heartbeat_at")?.as_str())?,
+        expires_at: parse_timestamp(row.try_get::<String, _>("expires_at")?.as_str())?,
+        last_tick_started_at: parse_optional_timestamp(
+            row.try_get::<Option<String>, _>("last_tick_started_at")?.as_deref(),
+        )?,
+        last_tick_finished_at: parse_optional_timestamp(
+            row.try_get::<Option<String>, _>("last_tick_finished_at")?.as_deref(),
+        )?,
+        last_tick_result_summary: row.try_get("last_tick_result_summary")?,
+    };
+    record.validate()?;
+    Ok(record)
 }
 
 fn map_egress_event_row(row: sqlx::sqlite::SqliteRow) -> Result<EgressEvent> {

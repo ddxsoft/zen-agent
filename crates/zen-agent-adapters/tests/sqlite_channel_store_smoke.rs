@@ -12,8 +12,12 @@ use zen_agent_domain::{
     FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
     FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, SessionId,
     SessionLifecycleState, SessionRecord, TaskId, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
+    CHANNEL_DELIVERY_WORKER_LEASE_NAME,
 };
-use zen_agent_ports::{ChannelStorePort, SessionStorePort};
+use zen_agent_ports::{
+    ChannelStorePort, ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeasePort,
+    ChannelWorkerLeaseTickRecordRequest, SessionStorePort,
+};
 
 #[tokio::test]
 async fn sqlite_channel_store_persists_channel_bindings_events_and_delivery_across_reopen(
@@ -635,5 +639,121 @@ async fn sqlite_channel_store_rejects_duplicate_task_delivery_purpose() -> Resul
         .await?
         .expect("original link remains");
     assert_eq!(loaded.task_delivery_link_id, first.task_delivery_link_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_worker_lease_acquire_renew_release() -> Result<()> {
+    use time::Duration;
+
+    let db_url = temp_sqlite_database_url("channel-worker-lease-acquire");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = OffsetDateTime::now_utc();
+
+    let first = store
+        .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: "worker-a".to_owned(),
+            now,
+            ttl: Duration::seconds(30),
+        })
+        .await?;
+    assert!(first.acquired);
+    assert_eq!(first.contention_state, "held_by_current_process");
+
+    let blocked = store
+        .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: "worker-b".to_owned(),
+            now: now + Duration::seconds(5),
+            ttl: Duration::seconds(30),
+        })
+        .await?;
+    assert!(!blocked.acquired);
+    assert_eq!(blocked.contention_state, "held_by_other_process");
+    assert!(
+        blocked
+            .backoff_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("lease_held"))
+    );
+
+    let renewed = store
+        .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: "worker-a".to_owned(),
+            now: now + Duration::seconds(10),
+            ttl: Duration::seconds(30),
+        })
+        .await?;
+    assert!(renewed.acquired);
+    assert_eq!(
+        renewed.record.as_ref().map(|record| record.holder_id.as_str()),
+        Some("worker-a")
+    );
+
+    let recorded = store
+        .record_channel_delivery_worker_tick(ChannelWorkerLeaseTickRecordRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: "worker-a".to_owned(),
+            started_at: now + Duration::seconds(11),
+            finished_at: now + Duration::seconds(12),
+            result_summary: "processed=2 sent=1 retry_scheduled=1 degraded=0 failed=0".to_owned(),
+        })
+        .await?
+        .expect("tick record");
+    assert_eq!(
+        recorded.last_tick_result_summary.as_deref(),
+        Some("processed=2 sent=1 retry_scheduled=1 degraded=0 failed=0")
+    );
+
+    store
+        .release_channel_delivery_worker_lease(
+            CHANNEL_DELIVERY_WORKER_LEASE_NAME,
+            "worker-a",
+            now + Duration::seconds(13),
+        )
+        .await?;
+    assert!(
+        store
+            .get_channel_delivery_worker_lease(CHANNEL_DELIVERY_WORKER_LEASE_NAME)
+            .await?
+            .is_none()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_channel_worker_lease_can_be_reacquired() -> Result<()> {
+    use time::Duration;
+
+    let db_url = temp_sqlite_database_url("channel-worker-lease-stale");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = OffsetDateTime::now_utc();
+
+    let first = store
+        .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: "worker-a".to_owned(),
+            now,
+            ttl: Duration::seconds(5),
+        })
+        .await?;
+    assert!(first.acquired);
+
+    let reacquired = store
+        .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: "worker-b".to_owned(),
+            now: now + Duration::seconds(6),
+            ttl: Duration::seconds(30),
+        })
+        .await?;
+    assert!(reacquired.acquired);
+    assert_eq!(reacquired.contention_state, "stale_reacquired");
+    assert_eq!(
+        reacquired.record.as_ref().map(|record| record.holder_id.as_str()),
+        Some("worker-b")
+    );
     Ok(())
 }

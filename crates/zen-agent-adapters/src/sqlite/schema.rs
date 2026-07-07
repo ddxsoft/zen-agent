@@ -1366,6 +1366,23 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS channel_worker_leases (
+            lease_name TEXT PRIMARY KEY,
+            holder_id TEXT NOT NULL,
+            acquired_at TEXT NOT NULL,
+            heartbeat_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            last_tick_started_at TEXT,
+            last_tick_finished_at TEXT,
+            last_tick_result_summary TEXT
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS channel_task_delivery_links (
             task_delivery_link_id TEXT PRIMARY KEY,
             task_id TEXT NOT NULL,
@@ -2599,6 +2616,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_channel_delivery_state
         ON channel_delivery_attempts(state, created_at DESC, delivery_attempt_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_worker_leases_expires
+        ON channel_worker_leases(expires_at);
         "#,
     )
     .execute(pool)
