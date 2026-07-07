@@ -8,9 +8,12 @@ use std::sync::{Arc, Mutex};
 use zen_agent_domain::EgressEvent;
 use zen_agent_domain::{FeishuChannelReadinessState, FeishuChannelReasonCode};
 use zen_agent_ports::{
-    ChannelAdapterPort, ChannelAdapterTestResult, FeishuOutboundTransportPort,
-    FeishuSendTextRequest, FeishuSendTextResult, FeishuTransportCheckRequest,
-    FeishuTransportCheckResult, NormalizedChannelInbound, OutboundChannelMessage,
+    ChannelAdapterPort, ChannelAdapterTestResult, ChannelStreamAbandonRequest,
+    ChannelStreamDeliveryPort, ChannelStreamDraftRequest, ChannelStreamDraftResult,
+    ChannelStreamFinalizeRequest, ChannelStreamUpdateRequest, DraftHandle,
+    FeishuOutboundTransportPort, FeishuSendTextRequest, FeishuSendTextResult,
+    FeishuTransportCheckRequest, FeishuTransportCheckResult, NormalizedChannelInbound,
+    OutboundChannelMessage, CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
 };
 
 #[derive(Debug, Clone)]
@@ -155,10 +158,18 @@ pub enum FeishuHttpFailure {
 
 #[async_trait]
 pub trait FeishuHttpClientPort: Clone + Send + Sync + 'static {
-    async fn post_json(
+    async fn request_json(
         &self,
         request: FeishuHttpRequest,
     ) -> Result<FeishuHttpResponse, FeishuHttpFailure>;
+
+    async fn post_json(
+        &self,
+        request: FeishuHttpRequest,
+    ) -> Result<FeishuHttpResponse, FeishuHttpFailure> {
+        self.request_json(request).await
+    }
+
     fn calls(&self) -> Vec<FeishuHttpRequest>;
 }
 
@@ -179,14 +190,20 @@ impl BoundedFeishuHttpClient {
 
 #[async_trait]
 impl FeishuHttpClientPort for BoundedFeishuHttpClient {
-    async fn post_json(
+    async fn request_json(
         &self,
         request: FeishuHttpRequest,
     ) -> Result<FeishuHttpResponse, FeishuHttpFailure> {
         let url = format!("https://open.feishu.cn{}", request.path);
+        let method = match request.method.as_str() {
+            "POST" => reqwest::Method::POST,
+            "PATCH" => reqwest::Method::PATCH,
+            "DELETE" => reqwest::Method::DELETE,
+            _ => reqwest::Method::POST,
+        };
         let mut builder = self
             .client
-            .post(url)
+            .request(method, url)
             .timeout(std::time::Duration::from_millis(request.timeout_ms))
             .json(&request.json_body);
         if let Some(authorization) = request.authorization {
@@ -240,7 +257,7 @@ impl ScriptedFeishuHttpClient {
 
 #[async_trait]
 impl FeishuHttpClientPort for ScriptedFeishuHttpClient {
-    async fn post_json(
+    async fn request_json(
         &self,
         request: FeishuHttpRequest,
     ) -> Result<FeishuHttpResponse, FeishuHttpFailure> {
@@ -261,6 +278,7 @@ impl FeishuHttpClientPort for ScriptedFeishuHttpClient {
 pub struct FeishuOutboundTransport<R, H> {
     resolver: R,
     http: H,
+    tenant_token_cache: Arc<Mutex<Option<String>>>,
 }
 
 impl<R, H> FeishuOutboundTransport<R, H>
@@ -269,13 +287,18 @@ where
     H: FeishuHttpClientPort,
 {
     pub fn new(resolver: R, http: H) -> Self {
-        Self { resolver, http }
+        Self {
+            resolver,
+            http,
+            tenant_token_cache: Arc::new(Mutex::new(None)),
+        }
     }
 
     pub fn with_http(self, http: H) -> Self {
         Self {
             resolver: self.resolver,
             http,
+            tenant_token_cache: self.tenant_token_cache,
         }
     }
 
@@ -391,6 +414,114 @@ where
     }
 }
 
+#[async_trait]
+impl<R, H> ChannelStreamDeliveryPort for FeishuOutboundTransport<R, H>
+where
+    R: FeishuOutboundSecretResolverPort,
+    H: FeishuHttpClientPort,
+{
+    async fn send_draft(
+        &self,
+        request: ChannelStreamDraftRequest,
+    ) -> Result<ChannelStreamDraftResult> {
+        let config = feishu_stream_config(&request.adapter_id);
+        let token = self
+            .resolve_tenant_token(&config, request.timeout_ms)
+            .await
+            .map_err(|reason| anyhow!("channel.stream.feishu.token_unavailable:{reason:?}"))?;
+        let content = json!({ "text": request.text }).to_string();
+        let payload = json!({
+            "receive_id": request.external_thread_id,
+            "msg_type": "text",
+            "content": content,
+        });
+        let payload_hash = sha256_summary(payload.to_string().as_bytes());
+        let response = self
+            .http
+            .request_json(FeishuHttpRequest {
+                method: "POST".to_owned(),
+                path: format!(
+                    "/open-apis/im/v1/messages?receive_id_type={}",
+                    request.receive_id_type
+                ),
+                authorization: Some(format!("Bearer {token}")),
+                json_body: payload,
+                timeout_ms: request.timeout_ms,
+            })
+            .await
+            .map_err(|failure| anyhow!("channel.stream.feishu.draft_http_failed:{failure:?}"))?;
+        let provider_id = normalize_stream_response(response)
+            .map_err(|reason| anyhow!("channel.stream.feishu.draft_rejected:{reason:?}"))?;
+        if provider_id.is_empty() {
+            return Err(anyhow!(
+                "channel.stream.feishu.draft_rejected:{:?}",
+                FeishuChannelReasonCode::DeliverySchemaMismatch
+            ));
+        }
+
+        Ok(ChannelStreamDraftResult {
+            adapter_id: request.adapter_id.clone(),
+            handle: DraftHandle::new(
+                request.adapter_id,
+                request.thread_binding_id,
+                request.external_thread_id,
+                provider_id.clone(),
+            ),
+            provider_message_id_summary: Some(summarize_message_id(&provider_id)),
+            adapter_payload_hash: payload_hash,
+            redaction_marker: CHANNEL_STREAM_DELIVERY_REDACTION_MARKER.to_owned(),
+            message: Some("redacted Feishu stream draft result".to_owned()),
+        })
+    }
+
+    async fn update_draft(&self, request: ChannelStreamUpdateRequest) -> Result<()> {
+        patch_feishu_draft(
+            self,
+            request.handle.adapter_id(),
+            request.handle.provider_draft_id(),
+            request.text,
+            request.timeout_ms,
+        )
+        .await
+    }
+
+    async fn finalize_draft(&self, request: ChannelStreamFinalizeRequest) -> Result<()> {
+        patch_feishu_draft(
+            self,
+            request.handle.adapter_id(),
+            request.handle.provider_draft_id(),
+            request.text,
+            request.timeout_ms,
+        )
+        .await
+    }
+
+    async fn abandon_draft(&self, request: ChannelStreamAbandonRequest) -> Result<()> {
+        let config = feishu_stream_config(request.handle.adapter_id());
+        let token = self
+            .resolve_tenant_token(&config, request.timeout_ms)
+            .await
+            .map_err(|reason| anyhow!("channel.stream.feishu.token_unavailable:{reason:?}"))?;
+        let response = self
+            .http
+            .request_json(FeishuHttpRequest {
+                method: "DELETE".to_owned(),
+                path: format!(
+                    "/open-apis/im/v1/messages/{}",
+                    request.handle.provider_draft_id()
+                ),
+                authorization: Some(format!("Bearer {token}")),
+                json_body: json!({}),
+                timeout_ms: request.timeout_ms,
+            })
+            .await
+            .map_err(|failure| anyhow!("channel.stream.feishu.abandon_http_failed:{failure:?}"))?;
+        normalize_stream_response(response)
+            .map(|_| ())
+            .map_err(|reason| anyhow!("channel.stream.feishu.abandon_rejected:{reason:?}"))
+    }
+}
+
 impl<R, H> FeishuOutboundTransport<R, H>
 where
     R: FeishuOutboundSecretResolverPort,
@@ -401,6 +532,9 @@ where
         config: &zen_agent_domain::FeishuChannelConfig,
         timeout_ms: u64,
     ) -> std::result::Result<String, FeishuChannelReasonCode> {
+        if let Some(token) = self.tenant_token_cache.lock().unwrap().clone() {
+            return Ok(token);
+        }
         let app_secret = self
             .resolver
             .resolve_app_secret(&config.app_secret_ref)
@@ -432,11 +566,110 @@ where
         if body.get("code").and_then(Value::as_i64).unwrap_or(-1) != 0 {
             return Err(FeishuChannelReasonCode::DeliveryAuthRejected);
         }
-        body.get("tenant_access_token")
+        let token = body
+            .get("tenant_access_token")
             .and_then(Value::as_str)
             .map(ToOwned::to_owned)
-            .ok_or(FeishuChannelReasonCode::DeliverySchemaMismatch)
+            .ok_or(FeishuChannelReasonCode::DeliverySchemaMismatch)?;
+        *self.tenant_token_cache.lock().unwrap() = Some(token.clone());
+        Ok(token)
     }
+}
+
+async fn patch_feishu_draft<R, H>(
+    transport: &FeishuOutboundTransport<R, H>,
+    adapter_id: &str,
+    provider_draft_id: &str,
+    text: String,
+    timeout_ms: u64,
+) -> Result<()>
+where
+    R: FeishuOutboundSecretResolverPort,
+    H: FeishuHttpClientPort,
+{
+    let config = feishu_stream_config(adapter_id);
+    let token = transport
+        .resolve_tenant_token(&config, timeout_ms)
+        .await
+        .map_err(|reason| anyhow!("channel.stream.feishu.token_unavailable:{reason:?}"))?;
+    let payload = json!({
+        "content": json!({ "text": text }).to_string(),
+    });
+    let response = transport
+        .http
+        .request_json(FeishuHttpRequest {
+            method: "PATCH".to_owned(),
+            path: format!("/open-apis/im/v1/messages/{provider_draft_id}"),
+            authorization: Some(format!("Bearer {token}")),
+            json_body: payload,
+            timeout_ms,
+        })
+        .await
+        .map_err(|failure| anyhow!("channel.stream.feishu.update_http_failed:{failure:?}"))?;
+    normalize_stream_response(response)
+        .map(|_| ())
+        .map_err(|reason| anyhow!("channel.stream.feishu.update_rejected:{reason:?}"))
+}
+
+fn feishu_stream_config(adapter_id: &str) -> zen_agent_domain::FeishuChannelConfig {
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        FeishuCallbackEventMode, FeishuChannelConfigId, FeishuChannelReadinessState,
+    };
+
+    let now = OffsetDateTime::now_utc();
+    zen_agent_domain::FeishuChannelConfig {
+        config_id: FeishuChannelConfigId(Uuid::new_v4()),
+        adapter_id: adapter_id.to_owned(),
+        tenant_key_summary: "tenant:***prod".to_owned(),
+        app_id_summary: "cli_a***prod".to_owned(),
+        app_secret_ref: "credential://channel/feishu/app-secret".to_owned(),
+        verification_token_ref: "credential://channel/feishu/verification-token".to_owned(),
+        encrypt_key_ref: None,
+        encrypted_callback_enabled: false,
+        bot_user_id_summary: "ou_***bot".to_owned(),
+        base_url_host_summary: "open.feishu.cn".to_owned(),
+        callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
+        event_mode: FeishuCallbackEventMode::CallbackHttp,
+        enabled_event_types: vec!["im.message.receive_v1".to_owned()],
+        allowed_chat_types: vec!["group".to_owned()],
+        outbound_text_enabled: true,
+        network_egress_policy_ref: Some("trust.channel.feishu.egress".to_owned()),
+        trust_policy_ref: Some("trust.channel.feishu.source".to_owned()),
+        readiness_state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+fn normalize_stream_response(response: FeishuHttpResponse) -> Result<String, FeishuChannelReasonCode> {
+    if response.status == 401 {
+        return Err(FeishuChannelReasonCode::DeliveryAuthRejected);
+    }
+    if response.status == 403 {
+        return Err(FeishuChannelReasonCode::DeliveryPermissionMissing);
+    }
+    if response.status == 429 {
+        return Err(FeishuChannelReasonCode::DeliveryRateLimited);
+    }
+    if response.status >= 500 {
+        return Err(FeishuChannelReasonCode::DeliveryHttpFailed);
+    }
+
+    let body: Value = serde_json::from_str(&response.body)
+        .map_err(|_| FeishuChannelReasonCode::DeliverySchemaMismatch)?;
+    if body.get("code").and_then(Value::as_i64).unwrap_or(-1) != 0 {
+        return Err(FeishuChannelReasonCode::DeliveryHttpFailed);
+    }
+
+    Ok(body
+        .get("data")
+        .and_then(|data| data.get("message_id"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned())
 }
 
 fn normalize_send_response(

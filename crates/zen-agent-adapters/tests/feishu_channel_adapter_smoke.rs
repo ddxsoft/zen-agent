@@ -10,6 +10,9 @@ use zen_agent_domain::{
     FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode,
 };
 use zen_agent_ports::{
+    ChannelStreamAbandonRequest, ChannelStreamDeliveryPort, ChannelStreamDraftRequest,
+    ChannelStreamFinalizeRequest, ChannelStreamUpdateRequest,
+    CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
     FeishuCallbackHeaders, FeishuCallbackVerificationRequest, FeishuCallbackVerifierPort,
     FeishuOutboundTransportPort, FeishuSendTextRequest, FeishuTransportCheckRequest,
 };
@@ -450,6 +453,160 @@ async fn outbound_feishu_does_not_return_raw_token_or_secret() -> anyhow::Result
     assert!(!serialized.contains("t-fixture-token"));
     assert!(!serialized.contains("fixture-app-secret"));
     assert!(!serialized.contains("tenant_access_token"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_text_draft_lifecycle_uses_feishu_message_boundary(
+) -> anyhow::Result<()> {
+    let adapter = outbound_adapter().with_http(
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"success","data":{"message_id":"om_fixture_draft"}}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"success"}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"success"}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"success"}"#,
+            )),
+    );
+
+    let draft = adapter
+        .send_draft(ChannelStreamDraftRequest {
+            adapter_id: "feishu.production".to_owned(),
+            thread_binding_id: "thread-binding-1".to_owned(),
+            external_thread_id: "oc_fixture_chat".to_owned(),
+            receive_id_type: "chat_id".to_owned(),
+            text: "draft text".to_owned(),
+            timeout_ms: 1_000,
+        })
+        .await?;
+    adapter
+        .update_draft(ChannelStreamUpdateRequest {
+            handle: draft.handle.clone(),
+            text: "updated text".to_owned(),
+            timeout_ms: 1_000,
+        })
+        .await?;
+    adapter
+        .finalize_draft(ChannelStreamFinalizeRequest {
+            handle: draft.handle.clone(),
+            text: "final text".to_owned(),
+            timeout_ms: 1_000,
+        })
+        .await?;
+    adapter
+        .abandon_draft(ChannelStreamAbandonRequest {
+            handle: draft.handle,
+            timeout_ms: 1_000,
+        })
+        .await?;
+
+    let calls = adapter.http_calls();
+    assert_eq!(calls[1].method, "POST");
+    assert_eq!(calls[1].path, "/open-apis/im/v1/messages?receive_id_type=chat_id");
+    assert_eq!(calls[1].json_body["receive_id"], "oc_fixture_chat");
+    assert_eq!(calls[1].json_body["msg_type"], "text");
+    assert_eq!(
+        calls[1].json_body["content"],
+        serde_json::json!("{\"text\":\"draft text\"}")
+    );
+    assert_eq!(calls[2].method, "PATCH");
+    assert_eq!(calls[2].path, "/open-apis/im/v1/messages/om_fixture_draft");
+    assert_eq!(
+        calls[2].json_body["content"],
+        serde_json::json!("{\"text\":\"updated text\"}")
+    );
+    assert_eq!(calls[3].method, "PATCH");
+    assert_eq!(calls[3].path, "/open-apis/im/v1/messages/om_fixture_draft");
+    assert_eq!(
+        calls[3].json_body["content"],
+        serde_json::json!("{\"text\":\"final text\"}")
+    );
+    assert_eq!(calls[4].method, "DELETE");
+    assert_eq!(calls[4].path, "/open-apis/im/v1/messages/om_fixture_draft");
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_text_draft_result_is_redaction_safe() -> anyhow::Result<()> {
+    let adapter = outbound_adapter().with_http(
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"success","data":{"message_id":"om_fixture_draft"}}"#,
+            )),
+    );
+
+    let draft = adapter
+        .send_draft(ChannelStreamDraftRequest {
+            adapter_id: "feishu.production".to_owned(),
+            thread_binding_id: "thread-binding-1".to_owned(),
+            external_thread_id: "oc_fixture_chat".to_owned(),
+            receive_id_type: "chat_id".to_owned(),
+            text: "draft text".to_owned(),
+            timeout_ms: 1_000,
+        })
+        .await?;
+    let serialized = serde_json::to_string(&draft)?;
+
+    assert!(serialized.contains(CHANNEL_STREAM_DELIVERY_REDACTION_MARKER));
+    assert!(!serialized.contains("t-fixture-token"));
+    assert!(!serialized.contains("fixture-app-secret"));
+    assert!(!serialized.contains("tenant_access_token"));
+    assert!(!serialized.contains("om_fixture_draft"));
+    assert_eq!(draft.provider_message_id_summary.as_deref(), Some("om:***raft"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_text_draft_error_path_does_not_leak_raw_response() -> anyhow::Result<()>
+{
+    let adapter = outbound_adapter().with_http(
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                500,
+                r#"{"code":500123,"msg":"provider failed bearer t-fixture-token fixture-app-secret raw-response-body"}"#,
+            )),
+    );
+
+    let error = adapter
+        .send_draft(ChannelStreamDraftRequest {
+            adapter_id: "feishu.production".to_owned(),
+            thread_binding_id: "thread-binding-1".to_owned(),
+            external_thread_id: "oc_fixture_chat".to_owned(),
+            receive_id_type: "chat_id".to_owned(),
+            text: "draft text".to_owned(),
+            timeout_ms: 1_000,
+        })
+        .await
+        .expect_err("draft send should fail on provider error");
+    let serialized = format!("{error:?}");
+
+    assert!(serialized.contains("channel.stream.feishu"));
+    assert!(!serialized.contains("raw-response-body"));
+    assert!(!serialized.contains("t-fixture-token"));
+    assert!(!serialized.contains("fixture-app-secret"));
     Ok(())
 }
 
