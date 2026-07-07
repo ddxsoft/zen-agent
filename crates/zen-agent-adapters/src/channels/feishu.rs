@@ -418,9 +418,8 @@ where
         &self,
         request: ChannelStreamDraftRequest,
     ) -> Result<ChannelStreamDraftResult> {
-        let config = feishu_stream_config(&request.adapter_id);
         let token = self
-            .resolve_tenant_token(&config, request.timeout_ms)
+            .resolve_tenant_token(&request.config, request.timeout_ms)
             .await
             .map_err(|reason| anyhow!("channel.stream.feishu.token_unavailable:{reason:?}"))?;
         let content = json!({ "text": request.text }).to_string();
@@ -471,10 +470,12 @@ where
     async fn update_draft(&self, request: ChannelStreamUpdateRequest) -> Result<()> {
         patch_feishu_draft(
             self,
-            request.handle.adapter_id(),
+            &request.config,
             request.handle.provider_draft_id(),
             request.text,
             request.timeout_ms,
+            "channel.stream.feishu.update_http_failed",
+            "channel.stream.feishu.update_rejected",
         )
         .await
     }
@@ -482,18 +483,19 @@ where
     async fn finalize_draft(&self, request: ChannelStreamFinalizeRequest) -> Result<()> {
         patch_feishu_draft(
             self,
-            request.handle.adapter_id(),
+            &request.config,
             request.handle.provider_draft_id(),
             request.text,
             request.timeout_ms,
+            "channel.stream.feishu.finalize_http_failed",
+            "channel.stream.feishu.finalize_rejected",
         )
         .await
     }
 
     async fn abandon_draft(&self, request: ChannelStreamAbandonRequest) -> Result<()> {
-        let config = feishu_stream_config(request.handle.adapter_id());
         let token = self
-            .resolve_tenant_token(&config, request.timeout_ms)
+            .resolve_tenant_token(&request.config, request.timeout_ms)
             .await
             .map_err(|reason| anyhow!("channel.stream.feishu.token_unavailable:{reason:?}"))?;
         let response = self
@@ -566,18 +568,19 @@ where
 
 async fn patch_feishu_draft<R, H>(
     transport: &FeishuOutboundTransport<R, H>,
-    adapter_id: &str,
+    config: &zen_agent_domain::FeishuChannelConfig,
     provider_draft_id: &str,
     text: String,
     timeout_ms: u64,
+    http_failure_label: &str,
+    rejected_label: &str,
 ) -> Result<()>
 where
     R: FeishuOutboundSecretResolverPort,
     H: FeishuHttpClientPort,
 {
-    let config = feishu_stream_config(adapter_id);
     let token = transport
-        .resolve_tenant_token(&config, timeout_ms)
+        .resolve_tenant_token(config, timeout_ms)
         .await
         .map_err(|reason| anyhow!("channel.stream.feishu.token_unavailable:{reason:?}"))?;
     let payload = json!({
@@ -593,43 +596,10 @@ where
             timeout_ms,
         })
         .await
-        .map_err(|failure| anyhow!("channel.stream.feishu.update_http_failed:{failure:?}"))?;
+        .map_err(|failure| anyhow!("{http_failure_label}:{failure:?}"))?;
     normalize_stream_response(response)
         .map(|_| ())
-        .map_err(|reason| anyhow!("channel.stream.feishu.update_rejected:{reason:?}"))
-}
-
-fn feishu_stream_config(adapter_id: &str) -> zen_agent_domain::FeishuChannelConfig {
-    use time::OffsetDateTime;
-    use uuid::Uuid;
-    use zen_agent_domain::{
-        FeishuCallbackEventMode, FeishuChannelConfigId, FeishuChannelReadinessState,
-    };
-
-    let now = OffsetDateTime::now_utc();
-    zen_agent_domain::FeishuChannelConfig {
-        config_id: FeishuChannelConfigId(Uuid::new_v4()),
-        adapter_id: adapter_id.to_owned(),
-        tenant_key_summary: "tenant:***prod".to_owned(),
-        app_id_summary: "cli_a***prod".to_owned(),
-        app_secret_ref: "credential://channel/feishu/app-secret".to_owned(),
-        verification_token_ref: "credential://channel/feishu/verification-token".to_owned(),
-        encrypt_key_ref: None,
-        encrypted_callback_enabled: false,
-        bot_user_id_summary: "ou_***bot".to_owned(),
-        base_url_host_summary: "open.feishu.cn".to_owned(),
-        callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
-        event_mode: FeishuCallbackEventMode::CallbackHttp,
-        enabled_event_types: vec!["im.message.receive_v1".to_owned()],
-        allowed_chat_types: vec!["group".to_owned()],
-        outbound_text_enabled: true,
-        network_egress_policy_ref: Some("trust.channel.feishu.egress".to_owned()),
-        trust_policy_ref: Some("trust.channel.feishu.source".to_owned()),
-        readiness_state: FeishuChannelReadinessState::Ready,
-        reason_code: FeishuChannelReasonCode::ConfigReady,
-        created_at: now,
-        updated_at: now,
-    }
+        .map_err(|reason| anyhow!("{rejected_label}:{reason:?}"))
 }
 
 fn normalize_stream_response(response: FeishuHttpResponse) -> Result<String, FeishuChannelReasonCode> {

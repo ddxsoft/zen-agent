@@ -459,7 +459,16 @@ async fn outbound_feishu_does_not_return_raw_token_or_secret() -> anyhow::Result
 #[tokio::test]
 async fn outbound_feishu_text_draft_lifecycle_uses_feishu_message_boundary(
 ) -> anyhow::Result<()> {
-    let adapter = outbound_adapter().with_http(
+    let stream_config = stream_config(
+        "feishu.production",
+        "cli_a***stream",
+        "credential://channel/feishu/app-secret-stream",
+    );
+    let adapter = outbound_adapter_with_secret(
+        &stream_config.app_secret_ref,
+        "fixture-app-secret-stream",
+    )
+    .with_http(
         ScriptedFeishuHttpClient::new()
             .push_response(FeishuHttpResponse::json(
                 200,
@@ -498,6 +507,7 @@ async fn outbound_feishu_text_draft_lifecycle_uses_feishu_message_boundary(
     let draft = adapter
         .send_draft(ChannelStreamDraftRequest {
             adapter_id: "feishu.production".to_owned(),
+            config: stream_config.clone(),
             thread_binding_id: "thread-binding-1".to_owned(),
             external_thread_id: "oc_fixture_chat".to_owned(),
             receive_id_type: "chat_id".to_owned(),
@@ -507,6 +517,7 @@ async fn outbound_feishu_text_draft_lifecycle_uses_feishu_message_boundary(
         .await?;
     adapter
         .update_draft(ChannelStreamUpdateRequest {
+            config: stream_config.clone(),
             handle: draft.handle.clone(),
             text: "updated text".to_owned(),
             timeout_ms: 1_000,
@@ -514,6 +525,7 @@ async fn outbound_feishu_text_draft_lifecycle_uses_feishu_message_boundary(
         .await?;
     adapter
         .finalize_draft(ChannelStreamFinalizeRequest {
+            config: stream_config.clone(),
             handle: draft.handle.clone(),
             text: "final text".to_owned(),
             timeout_ms: 1_000,
@@ -521,17 +533,22 @@ async fn outbound_feishu_text_draft_lifecycle_uses_feishu_message_boundary(
         .await?;
     adapter
         .abandon_draft(ChannelStreamAbandonRequest {
+            config: stream_config.clone(),
             handle: draft.handle,
             timeout_ms: 1_000,
         })
         .await?;
 
     let calls = adapter.http_calls();
-    let token_calls = calls
+    let token_calls: Vec<_> = calls
         .iter()
         .filter(|call| call.path == "/open-apis/auth/v3/tenant_access_token/internal")
-        .count();
-    assert_eq!(token_calls, 4);
+        .collect();
+    assert_eq!(token_calls.len(), 4);
+    for call in &token_calls {
+        assert_eq!(call.json_body["app_id"], stream_config.app_id_summary);
+        assert_eq!(call.json_body["app_secret"], "fixture-app-secret-stream");
+    }
 
     let message_calls: Vec<_> = calls
         .iter()
@@ -578,7 +595,11 @@ async fn outbound_feishu_text_draft_lifecycle_uses_feishu_message_boundary(
 
 #[tokio::test]
 async fn outbound_feishu_text_draft_result_is_redaction_safe() -> anyhow::Result<()> {
-    let adapter = outbound_adapter().with_http(
+    let adapter = outbound_adapter_with_secret(
+        "credential://channel/feishu/app-secret-stream",
+        "fixture-app-secret-stream",
+    )
+    .with_http(
         ScriptedFeishuHttpClient::new()
             .push_response(FeishuHttpResponse::json(
                 200,
@@ -593,6 +614,11 @@ async fn outbound_feishu_text_draft_result_is_redaction_safe() -> anyhow::Result
     let draft = adapter
         .send_draft(ChannelStreamDraftRequest {
             adapter_id: "feishu.production".to_owned(),
+            config: stream_config(
+                "feishu.production",
+                "cli_a***stream",
+                "credential://channel/feishu/app-secret-stream",
+            ),
             thread_binding_id: "thread-binding-1".to_owned(),
             external_thread_id: "oc_fixture_chat".to_owned(),
             receive_id_type: "chat_id".to_owned(),
@@ -604,7 +630,7 @@ async fn outbound_feishu_text_draft_result_is_redaction_safe() -> anyhow::Result
 
     assert!(serialized.contains(CHANNEL_STREAM_DELIVERY_REDACTION_MARKER));
     assert!(!serialized.contains("t-fixture-token"));
-    assert!(!serialized.contains("fixture-app-secret"));
+    assert!(!serialized.contains("fixture-app-secret-stream"));
     assert!(!serialized.contains("tenant_access_token"));
     assert!(!serialized.contains("om_fixture_draft"));
     assert_eq!(draft.provider_message_id_summary.as_deref(), Some("om:***raft"));
@@ -614,7 +640,11 @@ async fn outbound_feishu_text_draft_result_is_redaction_safe() -> anyhow::Result
 #[tokio::test]
 async fn outbound_feishu_text_draft_error_path_does_not_leak_raw_response() -> anyhow::Result<()>
 {
-    let adapter = outbound_adapter().with_http(
+    let adapter = outbound_adapter_with_secret(
+        "credential://channel/feishu/app-secret-stream",
+        "fixture-app-secret-stream",
+    )
+    .with_http(
         ScriptedFeishuHttpClient::new()
             .push_response(FeishuHttpResponse::json(
                 200,
@@ -622,13 +652,18 @@ async fn outbound_feishu_text_draft_error_path_does_not_leak_raw_response() -> a
             ))
             .push_response(FeishuHttpResponse::json(
                 500,
-                r#"{"code":500123,"msg":"provider failed bearer t-fixture-token fixture-app-secret raw-response-body"}"#,
+                r#"{"code":500123,"msg":"provider failed bearer t-fixture-token fixture-app-secret-stream raw-response-body"}"#,
             )),
     );
 
     let error = adapter
         .send_draft(ChannelStreamDraftRequest {
             adapter_id: "feishu.production".to_owned(),
+            config: stream_config(
+                "feishu.production",
+                "cli_a***stream",
+                "credential://channel/feishu/app-secret-stream",
+            ),
             thread_binding_id: "thread-binding-1".to_owned(),
             external_thread_id: "oc_fixture_chat".to_owned(),
             receive_id_type: "chat_id".to_owned(),
@@ -642,17 +677,142 @@ async fn outbound_feishu_text_draft_error_path_does_not_leak_raw_response() -> a
     assert!(serialized.contains("channel.stream.feishu"));
     assert!(!serialized.contains("raw-response-body"));
     assert!(!serialized.contains("t-fixture-token"));
-    assert!(!serialized.contains("fixture-app-secret"));
+    assert!(!serialized.contains("fixture-app-secret-stream"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_text_draft_finalize_rejection_uses_finalize_reason_labels(
+) -> anyhow::Result<()> {
+    let stream_config = stream_config(
+        "feishu.production",
+        "cli_a***stream",
+        "credential://channel/feishu/app-secret-stream",
+    );
+    let adapter = outbound_adapter_with_secret(
+        &stream_config.app_secret_ref,
+        "fixture-app-secret-stream",
+    )
+    .with_http(
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"success","data":{"message_id":"om_fixture_draft"}}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                500,
+                r#"{"code":500123,"msg":"provider failed raw-response-body"}"#,
+            )),
+    );
+
+    let draft = adapter
+        .send_draft(ChannelStreamDraftRequest {
+            adapter_id: "feishu.production".to_owned(),
+            config: stream_config.clone(),
+            thread_binding_id: "thread-binding-1".to_owned(),
+            external_thread_id: "oc_fixture_chat".to_owned(),
+            receive_id_type: "chat_id".to_owned(),
+            text: "draft text".to_owned(),
+            timeout_ms: 1_000,
+        })
+        .await?;
+
+    let error = adapter
+        .finalize_draft(ChannelStreamFinalizeRequest {
+            config: stream_config,
+            handle: draft.handle,
+            text: "final text".to_owned(),
+            timeout_ms: 1_000,
+        })
+        .await
+        .expect_err("finalize should fail on provider error");
+    let rendered = format!("{error:?}");
+
+    assert!(rendered.contains("channel.stream.feishu.finalize_rejected"));
+    assert!(!rendered.contains("update_rejected"));
+    assert!(!rendered.contains("raw-response-body"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_text_draft_finalize_http_failure_uses_finalize_http_failed(
+) -> anyhow::Result<()> {
+    let stream_config = stream_config(
+        "feishu.production",
+        "cli_a***stream",
+        "credential://channel/feishu/app-secret-stream",
+    );
+    let adapter = outbound_adapter_with_secret(
+        &stream_config.app_secret_ref,
+        "fixture-app-secret-stream",
+    )
+    .with_http(
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"success","data":{"message_id":"om_fixture_draft"}}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_failure(FeishuHttpFailure::Network),
+    );
+
+    let draft = adapter
+        .send_draft(ChannelStreamDraftRequest {
+            adapter_id: "feishu.production".to_owned(),
+            config: stream_config.clone(),
+            thread_binding_id: "thread-binding-1".to_owned(),
+            external_thread_id: "oc_fixture_chat".to_owned(),
+            receive_id_type: "chat_id".to_owned(),
+            text: "draft text".to_owned(),
+            timeout_ms: 1_000,
+        })
+        .await?;
+
+    let error = adapter
+        .finalize_draft(ChannelStreamFinalizeRequest {
+            config: stream_config,
+            handle: draft.handle,
+            text: "final text".to_owned(),
+            timeout_ms: 1_000,
+        })
+        .await
+        .expect_err("finalize should fail on http failure");
+    let rendered = format!("{error:?}");
+
+    assert!(rendered.contains("channel.stream.feishu.finalize_http_failed"));
+    assert!(!rendered.contains("update_http_failed"));
     Ok(())
 }
 
 fn outbound_adapter(
 ) -> FeishuOutboundTransport<StaticFeishuOutboundSecretResolver, ScriptedFeishuHttpClient> {
+    outbound_adapter_with_secret(
+        "credential://channel/feishu/app-secret",
+        "fixture-app-secret",
+    )
+}
+
+fn outbound_adapter_with_secret(
+    secret_ref: &str,
+    secret: &str,
+) -> FeishuOutboundTransport<StaticFeishuOutboundSecretResolver, ScriptedFeishuHttpClient> {
     FeishuOutboundTransport::new(
-        StaticFeishuOutboundSecretResolver::new().with_app_secret(
-            "credential://channel/feishu/app-secret",
-            "fixture-app-secret",
-        ),
+        StaticFeishuOutboundSecretResolver::new().with_app_secret(secret_ref, secret),
         ScriptedFeishuHttpClient::new(),
     )
 }
@@ -675,4 +835,16 @@ fn send_request() -> FeishuSendTextRequest {
         text: "hello from zen".to_owned(),
         timeout_ms: 1_000,
     }
+}
+
+fn stream_config(
+    adapter_id: &str,
+    app_id_summary: &str,
+    app_secret_ref: &str,
+) -> FeishuChannelConfig {
+    let mut config = config(false, OffsetDateTime::now_utc());
+    config.adapter_id = adapter_id.to_owned();
+    config.app_id_summary = app_id_summary.to_owned();
+    config.app_secret_ref = app_secret_ref.to_owned();
+    config
 }

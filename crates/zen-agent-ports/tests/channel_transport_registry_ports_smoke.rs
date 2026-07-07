@@ -326,6 +326,7 @@ async fn registry_contract_exposes_adapter_transport_and_check_slots() -> anyhow
             let draft = transport
                 .send_draft(ChannelStreamDraftRequest {
                     adapter_id: "feishu.default".to_owned(),
+                    config: feishu_config("feishu.default"),
                     thread_binding_id: "thread-binding-1".to_owned(),
                     external_thread_id: "oc_fixture_chat".to_owned(),
                     receive_id_type: "chat_id".to_owned(),

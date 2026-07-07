@@ -2,6 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use zen_agent_domain::FeishuChannelConfig;
 
 pub const CHANNEL_STREAM_DELIVERY_REDACTION_MARKER: &str =
     "redacted:channel-stream-delivery:v1";
@@ -108,6 +109,7 @@ impl fmt::Debug for DraftHandle {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelStreamDraftRequest {
     pub adapter_id: String,
+    pub config: FeishuChannelConfig,
     pub thread_binding_id: String,
     pub external_thread_id: String,
     pub receive_id_type: String,
@@ -127,6 +129,7 @@ pub struct ChannelStreamDraftResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChannelStreamUpdateRequest {
+    pub config: FeishuChannelConfig,
     pub handle: DraftHandle,
     pub text: String,
     pub timeout_ms: u64,
@@ -134,6 +137,7 @@ pub struct ChannelStreamUpdateRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChannelStreamFinalizeRequest {
+    pub config: FeishuChannelConfig,
     pub handle: DraftHandle,
     pub text: String,
     pub timeout_ms: u64,
@@ -141,6 +145,7 @@ pub struct ChannelStreamFinalizeRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChannelStreamAbandonRequest {
+    pub config: FeishuChannelConfig,
     pub handle: DraftHandle,
     pub timeout_ms: u64,
 }
