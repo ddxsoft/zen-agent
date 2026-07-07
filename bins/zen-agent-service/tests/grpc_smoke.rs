@@ -1180,6 +1180,116 @@ async fn grpc_channel_control_lists_binds_and_tests_channels() -> Result<()> {
 }
 
 #[tokio::test]
+async fn channeld_feishu_callback_bridge_matches_http_challenge_semantics() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    seed_grpc_feishu_callback_config(&config).await?;
+    let mut client = ChannelControlClient::connect(endpoint).await?;
+
+    client
+        .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
+            adapter_id: "feishu.default".to_owned(),
+            enabled: true,
+        })
+        .await?;
+
+    let reply = client
+        .forward_feishu_callback(zen_agent_proto::control::ForwardFeishuCallbackRequest {
+            adapter_id: "feishu.default".to_owned(),
+            body: br#"{"type":"url_verification","token":"fixture-token","challenge":"challenge-grpc"}"#.to_vec(),
+            received_at_rfc3339: time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)?,
+            remote_addr_summary: "127.0.0.1".to_owned(),
+            ..Default::default()
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(reply.http_status, 200);
+    assert_eq!(
+        std::str::from_utf8(&reply.response_body)?,
+        r#"{"challenge":"challenge-grpc"}"#
+    );
+    assert_eq!(reply.reason_code, "channel.feishu.callback.accepted");
+    assert_eq!(
+        reply.redaction_marker,
+        "redacted:channeld-feishu-callback:v1"
+    );
+
+    let rendered = format!("{reply:?}");
+    assert!(!rendered.contains("fixture-token"));
+    assert!(!rendered.contains("tenant_access_token"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn channeld_feishu_callback_bridge_uses_service_owned_verification() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    seed_grpc_feishu_callback_config(&config).await?;
+    let mut client = ChannelControlClient::connect(endpoint).await?;
+
+    client
+        .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
+            adapter_id: "feishu.default".to_owned(),
+            enabled: true,
+        })
+        .await?;
+
+    let reply = client
+        .forward_feishu_callback(zen_agent_proto::control::ForwardFeishuCallbackRequest {
+            adapter_id: "feishu.default".to_owned(),
+            body: br#"{"type":"url_verification","token":"wrong-token","challenge":"secret-challenge"}"#.to_vec(),
+            received_at_rfc3339: time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)?,
+            remote_addr_summary: "127.0.0.1".to_owned(),
+            ..Default::default()
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(reply.http_status, 400);
+    assert_eq!(reply.reason_code, "channel.feishu.callback.invalid");
+    let rendered = format!("{reply:?}");
+    assert!(!rendered.contains("wrong-token"));
+    assert!(!rendered.contains("secret-challenge"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn channeld_feishu_callback_bridge_rejects_oversized_body_without_logging_payload(
+) -> Result<()> {
+    let (endpoint, _config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let mut client = ChannelControlClient::connect(endpoint).await?;
+    let body = vec![b'x'; 256 * 1024 + 1];
+
+    let reply = client
+        .forward_feishu_callback(zen_agent_proto::control::ForwardFeishuCallbackRequest {
+            adapter_id: "feishu.default".to_owned(),
+            body,
+            received_at_rfc3339: time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)?,
+            remote_addr_summary: "127.0.0.1".to_owned(),
+            ..Default::default()
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(reply.http_status, 413);
+    assert_eq!(reply.reason_code, "channel.feishu.body.too_large");
+    assert!(std::str::from_utf8(&reply.response_body)?.contains("channel.feishu.body.too_large"));
+    assert!(!format!("{reply:?}").contains(&"x".repeat(128)));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_channel_feishu_transport_check_records_latest_evidence() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) =
         spawn_test_server_without_background_scheduler().await?;
@@ -6452,6 +6562,34 @@ fn feishu_delivery_config(adapter_id: &str) -> zen_agent_domain::FeishuChannelCo
         created_at: now,
         updated_at: now,
     }
+}
+
+async fn seed_grpc_feishu_callback_config(
+    config: &zen_agent_service::config::ResolvedServiceConfig,
+) -> Result<()> {
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    service
+        .channel()
+        .upsert_feishu_channel_config(grpc_feishu_callback_config("feishu.default"))
+        .await?;
+    Ok(())
+}
+
+fn grpc_feishu_callback_config(adapter_id: &str) -> zen_agent_domain::FeishuChannelConfig {
+    let mut config = feishu_delivery_config(adapter_id);
+    config.app_secret_ref = "credential://channel/feishu/app-secret".to_owned();
+    config.verification_token_ref = "credential://channel/feishu/verification-token".to_owned();
+    config.outbound_text_enabled = false;
+    config
 }
 
 async fn spawn_profile_service(

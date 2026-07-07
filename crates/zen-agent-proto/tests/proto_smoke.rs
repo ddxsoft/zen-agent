@@ -2942,7 +2942,11 @@ fn proto_forward_feishu_callback_reply_is_redaction_safe() {
     let reply = proto
         .split("message ForwardFeishuCallbackReply")
         .nth(1)
-        .and_then(|remaining| remaining.split("message ChannelBindingDecisionSnapshot").next())
+        .and_then(|remaining| {
+            remaining
+                .split("message ChannelBindingDecisionSnapshot")
+                .next()
+        })
         .expect("ForwardFeishuCallbackReply block");
     for forbidden in [
         "app_secret",

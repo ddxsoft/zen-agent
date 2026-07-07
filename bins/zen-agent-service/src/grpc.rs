@@ -19,13 +19,15 @@ use tokio_stream::{
 use tonic::transport::Server;
 use zen_agent_adapters::{
     load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, BoundedFeishuHttpClient,
-    CredentialDefinition, EnvFeishuOutboundSecretResolver, FeishuOutboundTransport,
-    FileRemoteRegistryCatalog, FilesystemSkillCatalog, InMemoryProtectedSecretBackend,
-    LocalCredentialPool, LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle,
-    LocalRuntimeResolver, McpClientRouter, McpHttpClient, McpHttpServerConfig, McpOAuthHttpClient,
-    McpOAuthProtectedTokenStore, McpPkceLoopbackCallbackListenerFactory, McpRoute, McpServerConfig,
-    McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
-    OpenAiCompatibleChatModel, SqliteRuntimeStateStore, StaticCompatibilityCatalog, StubChatModel,
+    CredentialDefinition, EnvFeishuOutboundSecretResolver, FeishuCallbackVerifier,
+    FeishuOutboundTransport, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
+    InMemoryProtectedSecretBackend, LocalCredentialPool, LocalRuntimeBootstrapper,
+    LocalRuntimeCacheLifecycle, LocalRuntimeResolver, McpClientRouter, McpHttpClient,
+    McpHttpServerConfig, McpOAuthHttpClient, McpOAuthProtectedTokenStore,
+    McpPkceLoopbackCallbackListenerFactory, McpRoute, McpServerConfig, McpSseClient,
+    McpSseServerConfig, McpStdioClient, McpStdioServerConfig, OpenAiCompatibleChatModel,
+    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticFeishuCallbackSecretResolver,
+    StubChatModel,
 };
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
@@ -117,19 +119,20 @@ use zen_agent_proto::control::{
     ExplainProfileFactReply, ExplainProfileFactRequest, ExplainSkillPackageReply,
     ExplainSkillPackageRequest, ExportSkillPackageReply, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
-    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsReply,
-    GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
-    GetCanaryPromotionAssessmentReply, GetCanaryPromotionAssessmentRequest, GetFollowUpReply,
-    GetFollowUpRequest, GetMcpAuthorizationStatusReply, GetMcpAuthorizationStatusRequest,
-    GetMemoryQualityReply, GetMemoryQualityRequest, GetProfileFactReply, GetProfileFactRequest,
-    GetProviderStatusReply, GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest,
-    GetScheduleIntentReply, GetScheduleIntentRequest, GetSessionDiagnosticsReply,
-    GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
-    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
-    GetSkillCandidateReply, GetSkillCandidateRequest, GetStewardshipGoalReply,
-    GetStewardshipGoalRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest,
-    GetTaskGraphReply, GetTaskGraphRequest, GetTaskReply, GetTaskRequest, GetVersionReply,
-    GetVersionRequest, GetWorkspaceReductionMetricsReply, GetWorkspaceReductionMetricsRequest,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, ForwardFeishuCallbackReply,
+    ForwardFeishuCallbackRequest, GetAggregatedDiagnosticsReply, GetAggregatedDiagnosticsRequest,
+    GetAutonomyLevelReply, GetAutonomyLevelRequest, GetCanaryPromotionAssessmentReply,
+    GetCanaryPromotionAssessmentRequest, GetFollowUpReply, GetFollowUpRequest,
+    GetMcpAuthorizationStatusReply, GetMcpAuthorizationStatusRequest, GetMemoryQualityReply,
+    GetMemoryQualityRequest, GetProfileFactReply, GetProfileFactRequest, GetProviderStatusReply,
+    GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest, GetScheduleIntentReply,
+    GetScheduleIntentRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest,
+    GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
+    GetSessionTranscriptReply, GetSessionTranscriptRequest, GetSkillCandidateReply,
+    GetSkillCandidateRequest, GetStewardshipGoalReply, GetStewardshipGoalRequest,
+    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskGraphReply, GetTaskGraphRequest,
+    GetTaskReply, GetTaskRequest, GetVersionReply, GetVersionRequest,
+    GetWorkspaceReductionMetricsReply, GetWorkspaceReductionMetricsRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
     GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
     ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
@@ -1975,6 +1978,25 @@ impl ChannelControl for ControlPlaneGrpc {
             ingress_diagnostic_id: result.ingress_diagnostic_id.unwrap_or_default(),
             duplicate_reason: result.duplicate_reason.unwrap_or_default(),
         }))
+    }
+
+    async fn forward_feishu_callback(
+        &self,
+        request: tonic::Request<ForwardFeishuCallbackRequest>,
+    ) -> Result<tonic::Response<ForwardFeishuCallbackReply>, tonic::Status> {
+        let verifier =
+            FeishuCallbackVerifier::new(StaticFeishuCallbackSecretResolver::new().with_secret(
+                "credential://channel/feishu/verification-token",
+                "fixture-token",
+            ));
+        let reply = crate::feishu_callback_bridge::forward_feishu_callback_with_verifier(
+            &self.app,
+            request.into_inner(),
+            &verifier,
+        )
+        .await
+        .map_err(map_app_service_error)?;
+        Ok(tonic::Response::new(reply))
     }
 
     async fn list_channel_bindings(
