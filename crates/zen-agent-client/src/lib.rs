@@ -7,6 +7,7 @@ pub use config::{
     service_endpoint_with_profile, DEFAULT_SERVICE_ENDPOINT,
 };
 pub use error::{format_client_error, redact_sensitive, validate_endpoint, ClientError};
+pub use probe::probe_service;
 
 use std::time::Duration;
 

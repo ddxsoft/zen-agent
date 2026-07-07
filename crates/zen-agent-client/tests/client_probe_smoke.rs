@@ -72,3 +72,22 @@ async fn connect_rejects_invalid_endpoint_before_network() {
         zen_agent_client::ClientError::InvalidEndpoint { .. }
     ));
 }
+
+#[tokio::test]
+async fn probe_times_out_on_unreachable_endpoint() {
+    let err = zen_agent_client::probe_service(
+        "http://127.0.0.1:1",
+        std::time::Duration::from_millis(200),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            err,
+            zen_agent_client::ClientError::Timeout { .. }
+                | zen_agent_client::ClientError::Unreachable { .. }
+        ),
+        "unexpected error: {err:?}"
+    );
+}
