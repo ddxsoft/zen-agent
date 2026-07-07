@@ -4,6 +4,7 @@ mod background_job_store;
 mod budget;
 mod canary_promotion_store;
 mod channel_adapter;
+mod channel_stream_delivery;
 mod channel_store;
 mod channel_transport_registry;
 mod chat_model;
@@ -62,6 +63,11 @@ pub use canary_promotion_store::CanaryPromotionStorePort;
 pub use channel_adapter::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelTransportPort, NormalizedChannelInbound,
     OutboundChannelMessage, TransportPollBatch, TransportSendOutcome, TransportTestResult,
+};
+pub use channel_stream_delivery::{
+    ChannelStreamAbandonRequest, ChannelStreamCapability, ChannelStreamDeliveryPort,
+    ChannelStreamDraftRequest, ChannelStreamDraftResult, ChannelStreamFinalizeRequest,
+    ChannelStreamUpdateRequest, DraftHandle, CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
 };
 pub use channel_store::ChannelStorePort;
 pub use channel_transport_registry::{
