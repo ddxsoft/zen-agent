@@ -7138,3 +7138,20 @@ Fixture for lifecycle transport tests.
     )?;
     Ok(())
 }
+#[test]
+fn feishu_transport_check_uses_registry_transport() -> anyhow::Result<()> {
+    let source = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/grpc.rs"),
+    )?;
+    let method = source
+        .split("async fn run_feishu_transport_check")
+        .nth(1)
+        .expect("run_feishu_transport_check method")
+        .split("#[tonic::async_trait]")
+        .next()
+        .expect("method body");
+    assert!(method.contains(".run_feishu_transport_check("));
+    assert!(!method.contains("feishu_transport_factory.transport_for"));
+    assert!(!method.contains("ScriptedFeishuHttpClient::new()"));
+    Ok(())
+}

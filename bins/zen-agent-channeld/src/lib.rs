@@ -1,6 +1,7 @@
 pub mod client;
 pub mod config;
 pub mod health;
+pub mod registry;
 
 use anyhow::Result;
 use config::ChanneldConfig;

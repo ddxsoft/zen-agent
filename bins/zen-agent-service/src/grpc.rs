@@ -18,9 +18,8 @@ use tokio_stream::{
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
-    load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, BoundedFeishuHttpClient,
-    CredentialDefinition, EnvFeishuOutboundSecretResolver, FeishuCallbackVerifier,
-    FeishuOutboundTransport, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
+    load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, CredentialDefinition,
+    FeishuCallbackVerifier, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
     InMemoryProtectedSecretBackend, LocalCredentialPool, LocalRuntimeBootstrapper,
     LocalRuntimeCacheLifecycle, LocalRuntimeResolver, McpClientRouter, McpHttpClient,
     McpHttpServerConfig, McpOAuthHttpClient, McpOAuthProtectedTokenStore,
@@ -365,54 +364,11 @@ pub struct ControlPlaneGrpc {
     shell: ServiceShellAppService,
     app: ZenAgentApp,
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
-    feishu_transport_factory: ServiceFeishuTransportFactory,
     provider_state: SwitchableChatModel,
     provider_profiles: SqliteRuntimeStateStore,
     latest_runtime_bootstrap: Arc<RwLock<BTreeMap<String, RuntimeBootstrapEvidence>>>,
     workspace_root: PathBuf,
     dependency_preparation_proposals: Arc<RwLock<BTreeMap<String, DependencyPreparationProposal>>>,
-}
-
-#[derive(Clone)]
-struct ServiceFeishuTransportFactory {
-    transport: Arc<dyn FeishuOutboundTransportPort + Send + Sync>,
-}
-
-impl std::fmt::Debug for ServiceFeishuTransportFactory {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ServiceFeishuTransportFactory")
-            .finish_non_exhaustive()
-    }
-}
-
-impl ServiceFeishuTransportFactory {
-    fn new(transport: Arc<dyn FeishuOutboundTransportPort + Send + Sync>) -> Self {
-        Self { transport }
-    }
-
-    fn transport_for(
-        &self,
-        _adapter_id: &str,
-    ) -> Arc<dyn FeishuOutboundTransportPort + Send + Sync> {
-        self.transport.clone()
-    }
-}
-
-fn build_feishu_transport_factory(
-    config: &ResolvedServiceConfig,
-) -> Result<ServiceFeishuTransportFactory> {
-    let transport = build_service_feishu_outbound_transport(config)?;
-    Ok(ServiceFeishuTransportFactory::new(Arc::new(transport)))
-}
-
-fn build_service_feishu_outbound_transport(
-    _config: &ResolvedServiceConfig,
-) -> Result<FeishuOutboundTransport<EnvFeishuOutboundSecretResolver, BoundedFeishuHttpClient>> {
-    Ok(FeishuOutboundTransport::new(
-        EnvFeishuOutboundSecretResolver,
-        BoundedFeishuHttpClient::new()?,
-    ))
 }
 
 #[derive(Debug, Clone)]
@@ -479,6 +435,13 @@ impl ProviderCheckRunner for AnthropicProviderCheckRunner {
 
 impl ControlPlaneGrpc {
     pub async fn new(config: &ResolvedServiceConfig) -> Result<Self> {
+        Self::new_with_feishu_transport_override(config, None).await
+    }
+
+    async fn new_with_feishu_transport_override(
+        config: &ResolvedServiceConfig,
+        feishu_transport_override: Option<Arc<dyn FeishuOutboundTransportPort + Send + Sync>>,
+    ) -> Result<Self> {
         let initial_status = config.chat_model.provider_status();
         let provider_profiles = SqliteRuntimeStateStore::connect(&config.database_url).await?;
         seed_default_provider_profile(&provider_profiles, &initial_status).await?;
@@ -632,7 +595,7 @@ impl ControlPlaneGrpc {
             }
         }
         let mcp_client = Arc::new(McpClientRouter::new(routes)?);
-        let app = RuntimeBuilder::sqlite_defaults()
+        let mut app_builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(&config.database_url)
             .with_workspace_root(config.workspace_root.clone())
             .with_memory_deposition_policy(config.memory_deposition_policy.clone())
@@ -651,7 +614,13 @@ impl ControlPlaneGrpc {
             .with_executable_source_lifecycle_store(Arc::new(provider_profiles.clone()))
             .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog))
             .with_remote_registry_evidence_store(Arc::new(provider_profiles.clone()))
-            .with_remote_registry_review_store(Arc::new(provider_profiles.clone()))
+            .with_remote_registry_review_store(Arc::new(provider_profiles.clone()));
+        if let Some(transport) = feishu_transport_override {
+            let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
+                .with_feishu_outbound_for_test(transport);
+            app_builder = app_builder.with_channel_transport_registry(Arc::new(registry));
+        }
+        let app = app_builder
             .build_with_chat_model_and_extension_catalog(
                 provider_state.clone(),
                 FilesystemSkillCatalog::new(
@@ -660,13 +629,11 @@ impl ControlPlaneGrpc {
                 ),
             )
             .await?;
-        let feishu_transport_factory = build_feishu_transport_factory(config)?;
 
         Ok(Self {
             shell: ServiceShellAppService::for_phase4_ready(),
             app,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
-            feishu_transport_factory,
             provider_state,
             provider_profiles,
             latest_runtime_bootstrap: Arc::new(RwLock::new(BTreeMap::new())),
@@ -2361,19 +2328,13 @@ impl ChannelControl for ControlPlaneGrpc {
         tonic::Status,
     > {
         let request = request.into_inner();
-        let transport = self
-            .feishu_transport_factory
-            .transport_for(&request.adapter_id);
         let snapshot = self
             .app
             .channel()
-            .run_feishu_transport_check(
-                zen_agent_app::FeishuTransportCheckRequest {
-                    adapter_id: request.adapter_id,
-                    operator_id: request.operator_id,
-                },
-                transport.as_ref(),
-            )
+            .run_feishu_transport_check(zen_agent_app::FeishuTransportCheckRequest {
+                adapter_id: request.adapter_id,
+                operator_id: request.operator_id,
+            })
             .await
             .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(
@@ -5181,14 +5142,8 @@ pub async fn serve_with_listener_shutdown_and_config<F>(
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    let feishu_transport_factory = build_feishu_transport_factory(&config)?;
-    serve_with_listener_shutdown_config_and_factory(
-        listener,
-        config,
-        feishu_transport_factory,
-        shutdown,
-    )
-    .await
+    serve_with_listener_shutdown_config_and_feishu_transport_override(listener, config, None, shutdown)
+        .await
 }
 
 #[doc(hidden)]
@@ -5201,29 +5156,27 @@ pub async fn serve_with_listener_shutdown_config_and_feishu_transport_for_test<F
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    serve_with_listener_shutdown_config_and_factory(
+    serve_with_listener_shutdown_config_and_feishu_transport_override(
         listener,
         config,
-        ServiceFeishuTransportFactory::new(transport),
+        Some(transport),
         shutdown,
     )
     .await
 }
 
-async fn serve_with_listener_shutdown_config_and_factory<F>(
+async fn serve_with_listener_shutdown_config_and_feishu_transport_override<F>(
     listener: TcpListener,
     config: ResolvedServiceConfig,
-    feishu_transport_factory: ServiceFeishuTransportFactory,
+    feishu_transport_override: Option<Arc<dyn FeishuOutboundTransportPort + Send + Sync>>,
     shutdown: F,
 ) -> Result<()>
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    let grpc = ControlPlaneGrpc::new(&config).await?;
-    let grpc = ControlPlaneGrpc {
-        feishu_transport_factory,
-        ..grpc
-    };
+    let grpc =
+        ControlPlaneGrpc::new_with_feishu_transport_override(&config, feishu_transport_override)
+            .await?;
     let (scheduler_stop_tx, mut scheduler_stop_rx) = watch::channel(false);
     let scheduler_task = if config.background_scheduler_enabled {
         let scheduler_runtime = grpc.app.background_scheduler_runner();
@@ -5258,7 +5211,6 @@ where
         let adapter_ids = config.channel_delivery_ticker_adapter_ids.clone();
         let batch_limit = config.channel_delivery_tick_batch_limit;
         let interval = Duration::from_millis(config.channel_delivery_tick_interval_ms);
-        let feishu_transport_factory = grpc.feishu_transport_factory.clone();
         Some(tokio::spawn(async move {
             loop {
                 tokio::select! {
@@ -5272,7 +5224,6 @@ where
                             app.clone(),
                             adapter_ids.clone(),
                             batch_limit,
-                            feishu_transport_factory.clone(),
                         )
                         .await;
                     }
@@ -5326,17 +5277,15 @@ async fn run_channel_delivery_tick_once(
     app: ZenAgentApp,
     adapter_ids: Vec<String>,
     batch_limit: usize,
-    feishu_transport_factory: ServiceFeishuTransportFactory,
 ) {
     if let Err(error) = app.channel().tick_channel_delivery(batch_limit).await {
         tracing::warn!(%error, "channel delivery generic tick failed");
     }
     for adapter_id in adapter_ids {
         if adapter_id == "feishu.default" || adapter_id.starts_with("feishu.") {
-            let transport = feishu_transport_factory.transport_for(&adapter_id);
             if let Err(error) = app
                 .channel()
-                .tick_feishu_delivery(&adapter_id, batch_limit, transport.as_ref())
+                .tick_feishu_delivery(&adapter_id, batch_limit)
                 .await
             {
                 tracing::warn!(%error, %adapter_id, "feishu delivery tick failed");

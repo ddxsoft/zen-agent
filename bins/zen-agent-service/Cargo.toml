@@ -18,6 +18,7 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 zen-agent-adapters = { path = "../../crates/zen-agent-adapters" }
 zen-agent-app = { path = "../../crates/zen-agent-app" }
+zen-agent-channel-composition = { path = "../../crates/zen-agent-channel-composition" }
 zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-domain = { path = "../../crates/zen-agent-domain" }
 zen-agent-llm-bridge = { path = "../../crates/zen-agent-llm-bridge" }

@@ -4292,6 +4292,8 @@ dependencies = [
  "tonic",
  "tracing",
  "tracing-subscriber",
+ "zen-agent-channel-composition",
+ "zen-agent-ports",
  "zen-agent-proto",
 ]
 
@@ -4401,6 +4403,7 @@ dependencies = [
  "uuid",
  "zen-agent-adapters",
  "zen-agent-app",
+ "zen-agent-channel-composition",
  "zen-agent-cli",
  "zen-agent-core",
  "zen-agent-domain",
