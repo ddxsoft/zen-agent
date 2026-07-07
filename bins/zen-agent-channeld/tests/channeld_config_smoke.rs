@@ -188,9 +188,28 @@ fn serve_skeleton_rejects_enabled_runtime_features_until_m4() {
 
     let error = zen_agent_channeld::run_m1_serve_skeleton(config)
         .expect_err("M1 serve must reject enabled runtime features");
-    assert!(
-        error
-            .to_string()
-            .contains("runtime loops are not implemented until v0.11.1-M4")
-    );
+    assert!(error
+        .to_string()
+        .contains("runtime loops are not implemented until v0.11.1-M4"));
+}
+
+#[test]
+fn channeld_manifest_excludes_runtime_truth_dependencies() -> anyhow::Result<()> {
+    let manifest_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let manifest = std::fs::read_to_string(manifest_path)?;
+    for forbidden in [
+        "zen-agent-domain",
+        "zen-agent-ports",
+        "zen-agent-proto",
+        "zen-agent-app",
+        "zen-agent-service",
+        "zen-agent-llm-bridge",
+        "sqlx",
+    ] {
+        assert!(
+            !manifest.contains(forbidden),
+            "channeld manifest must not include forbidden dependency: {forbidden}"
+        );
+    }
+    Ok(())
 }
