@@ -1,10 +1,10 @@
 use zen_agent_domain::{
-    ApprovalRequiredPayload, AssistantDeltaPayload, AssistantThinkingDeltaPayload,
-    AssistantTurnCompletedPayload, ChannelPromptEvidenceRecordedPayload,
-    ContextSignalEmittedPayload, DraftFollowUpResumeApprovalEscalatedPayload,
-    DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload,
-    GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
-    NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
+    build_delivery_target, build_external_thread_key, ApprovalRequiredPayload,
+    AssistantDeltaPayload, AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload,
+    ChannelPromptEvidenceRecordedPayload, ContextSignalEmittedPayload,
+    DraftFollowUpResumeApprovalEscalatedPayload, DraftFollowUpResumeBlockedPayload,
+    DraftFollowUpResumeCreatedPayload, GatewayIngressReceivedPayload, ModelCallCompletedPayload,
+    ModelCallStartedPayload, NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, SkillContextAttachedPayload,
     SkillContextSkippedPayload, TaskStateChangedPayload, UserPromptSubmittedPayload,
@@ -43,8 +43,12 @@ impl PromptExecutionWorkflow {
     pub(crate) fn channel_prompt_evidence_snapshot(
         task_id: String,
         input: &ChannelPromptEvidenceInput,
-    ) -> ChannelPromptEvidenceSnapshot {
-        ChannelPromptEvidenceSnapshot {
+    ) -> anyhow::Result<ChannelPromptEvidenceSnapshot> {
+        let external_thread_key =
+            build_external_thread_key(&input.channel_kind, &input.external_thread_id)?;
+        let delivery_target = build_delivery_target(&input.adapter_id, external_thread_key)?;
+
+        Ok(ChannelPromptEvidenceSnapshot {
             task_id,
             adapter_id: input.adapter_id.clone(),
             channel_kind: input.channel_kind.clone(),
@@ -58,7 +62,8 @@ impl PromptExecutionWorkflow {
             attachment_skipped_reason: input.attachment_skipped_reason.clone(),
             ingress_diagnostic_id: input.ingress_diagnostic_id.clone(),
             source_ingress_event_id: input.source_ingress_event_id.clone(),
-        }
+            delivery_target: Some(delivery_target),
+        })
     }
 
     pub(crate) fn channel_prompt_evidence_recorded_payload(
@@ -78,6 +83,7 @@ impl PromptExecutionWorkflow {
             attachment_skipped_reason: snapshot.attachment_skipped_reason.clone(),
             ingress_diagnostic_id: snapshot.ingress_diagnostic_id.clone(),
             source_ingress_event_id: snapshot.source_ingress_event_id.clone(),
+            delivery_target: snapshot.delivery_target.clone(),
         }
     }
 

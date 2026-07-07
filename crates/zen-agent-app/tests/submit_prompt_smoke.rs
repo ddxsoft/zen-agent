@@ -951,7 +951,7 @@ async fn production_reduction_context_uses_prompt_checkpoint_and_guard_state() -
 
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_app()
+        .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
     let reply = service
@@ -1655,15 +1655,73 @@ fn channel_prompt_evidence_block_renders_source_without_changing_plain_prompts()
         attachment_skipped_reason: Some("unsupported attachment content_type".to_owned()),
         ingress_diagnostic_id: Some("diag-1".to_owned()),
         source_ingress_event_id: Some("ingress-1".to_owned()),
+        delivery_target: Some("email.default:email:subject:v0.5.2-pilot".to_owned()),
     };
 
     let block = zen_agent_app::render_channel_prompt_evidence(Some(&evidence));
     assert!(block.contains("CHANNEL SOURCE EVIDENCE"));
+    assert_eq!(block.matches("CHANNEL SOURCE EVIDENCE").count(), 1);
     assert!(block.contains("adapter=email.default"));
     assert!(block.contains("thread=subject:v0.5.2-pilot"));
+    assert!(block.contains("delivery_target=email.default:email:subject:v0.5.2-pilot"));
     assert!(block.contains("attachment_skipped=unsupported attachment content_type"));
+    assert!(!block.contains("channel_trace_id"));
+    assert!(!block.contains("tenant_access_token"));
+    assert!(!block.contains("app_secret"));
+    assert!(!block.contains("Bearer "));
 
     assert_eq!(zen_agent_app::render_channel_prompt_evidence(None), "");
+}
+
+#[tokio::test]
+async fn channel_prompt_evidence_capture_builds_delivery_target() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(zen_agent_app::ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:v0.11.2-m2-target".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve m2 target thread".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let accepted = service
+        .channel()
+        .submit_channel_ingress(zen_agent_app::ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "m2-target-msg".to_owned(),
+            external_thread_id: "subject:v0.11.2-m2-target".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            text: "capture prompt evidence target".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    let captured = service.captured_messages_for_test();
+    let system = captured
+        .first()
+        .expect("captured system message")
+        .content
+        .as_str();
+    assert_eq!(system.matches("CHANNEL SOURCE EVIDENCE").count(), 1);
+    assert!(system.contains("delivery_target=email.default:email:subject:v0.11.2-m2-target"));
+    assert!(!system.contains("channel_trace_id"));
+    assert_eq!(accepted.task_lifecycle_state, "COMPLETED");
+    Ok(())
 }
 
 #[tokio::test]

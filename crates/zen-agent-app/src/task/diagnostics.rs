@@ -79,6 +79,7 @@ pub(crate) fn latest_channel_prompt_evidence(
             attachment_skipped_reason: payload.attachment_skipped_reason,
             ingress_diagnostic_id: payload.ingress_diagnostic_id,
             source_ingress_event_id: payload.source_ingress_event_id,
+            delivery_target: payload.delivery_target,
         })
     })
 }

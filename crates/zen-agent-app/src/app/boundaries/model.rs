@@ -351,6 +351,7 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
             attachment_skipped_reason: evidence.attachment_skipped_reason,
             ingress_diagnostic_id: evidence.ingress_diagnostic_id,
             source_ingress_event_id: evidence.source_ingress_event_id,
+            delivery_target: evidence.delivery_target,
         };
         let _queue_result = self
             .services

@@ -417,6 +417,9 @@ pub fn render_channel_prompt_evidence(evidence: Option<&ChannelPromptEvidenceSna
             evidence.source_ingress_event_id.as_deref().unwrap_or("")
         ),
     ];
+    if let Some(delivery_target) = evidence.delivery_target.as_deref() {
+        lines.push(format!("- delivery_target={delivery_target}"));
+    }
     if let Some(reason) = evidence.attachment_skipped_reason.as_deref() {
         lines.push(format!("- attachment_skipped={reason}"));
     }

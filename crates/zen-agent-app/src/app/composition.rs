@@ -4076,12 +4076,14 @@ impl RuntimeArchitecture {
             *next_sequence_no += 1;
         }
 
-        let channel_evidence_snapshot = channel_evidence.map(|input| {
-            PromptExecutionWorkflow::channel_prompt_evidence_snapshot(
-                planned_task.task_id.0.to_string(),
-                input,
-            )
-        });
+        let channel_evidence_snapshot = channel_evidence
+            .map(|input| {
+                PromptExecutionWorkflow::channel_prompt_evidence_snapshot(
+                    planned_task.task_id.0.to_string(),
+                    input,
+                )
+            })
+            .transpose()?;
         if let Some(channel_evidence) = channel_evidence_snapshot.as_ref() {
             self.handles
                 .runtime_events

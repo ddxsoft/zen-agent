@@ -13,6 +13,7 @@ pub struct ChannelPromptEvidenceSnapshot {
     pub attachment_skipped_reason: Option<String>,
     pub ingress_diagnostic_id: Option<String>,
     pub source_ingress_event_id: Option<String>,
+    pub delivery_target: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
