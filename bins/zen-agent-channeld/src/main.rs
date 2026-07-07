@@ -1,6 +1,7 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
+use zen_agent_channeld::config::load_channeld_config;
 
 #[derive(Debug, Parser)]
 struct Cli {
@@ -28,10 +29,19 @@ enum Command {
 async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter("info").init();
     match Cli::parse().command {
-        Command::CheckConfig { config }
-        | Command::HealthSnapshot { config }
-        | Command::Serve { config } => {
-            let _ = config;
+        Command::CheckConfig { config } => {
+            let config = load_channeld_config(config.as_deref())?;
+            println!("{}", serde_json::to_string_pretty(&config.redacted_summary())?);
+            Ok(())
+        }
+        Command::HealthSnapshot { config } | Command::Serve { config } => {
+            let config = load_channeld_config(config.as_deref())?;
+            tracing::info!(
+                feishu_webhook_enabled = config.feishu_webhook.enabled,
+                email_poll_enabled = config.email_poll.enabled,
+                health_enabled = config.health.enabled,
+                "channeld M1 command loaded config without starting runtime loops"
+            );
             Ok(())
         }
     }
