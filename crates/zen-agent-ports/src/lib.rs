@@ -4,6 +4,7 @@ mod background_job_store;
 mod budget;
 mod canary_promotion_store;
 mod channel_adapter;
+mod channel_transport_registry;
 mod channel_store;
 mod chat_model;
 mod coder_tools;
@@ -61,6 +62,11 @@ pub use canary_promotion_store::CanaryPromotionStorePort;
 pub use channel_adapter::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelTransportPort, NormalizedChannelInbound,
     OutboundChannelMessage, TransportPollBatch, TransportSendOutcome, TransportTestResult,
+};
+pub use channel_transport_registry::{
+    ChannelCheckHandle, ChannelInboundHandle, ChannelOutboundHandle,
+    ChannelTransportRegistryDiagnostic, ChannelTransportRegistryPort,
+    CHANNEL_TRANSPORT_REGISTRY_REDACTION_MARKER,
 };
 pub use channel_store::ChannelStorePort;
 pub use chat_model::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
