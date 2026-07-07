@@ -12,11 +12,12 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    CanaryPromotionStorePort, ChannelStorePort, ChatModelPort, ContextGuardStorePort,
-    ContextProjectionStorePort, CredentialPoolPort, ExecutableSourceLifecycleStorePort,
-    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
-    GatewayBindingStorePort, HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort,
-    McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
+    CanaryPromotionStorePort, ChannelStorePort, ChannelTransportRegistryPort, ChatModelPort,
+    ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
+    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
+    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
+    HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
+    McpConfigStorePort,
     McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort,
@@ -68,6 +69,7 @@ pub struct RuntimeDependencyConfig {
     context_budget_policy: Option<ContextBudgetPolicy>,
     context_budget_policy_override: Option<ContextBudgetPolicyOverride>,
     context_reduction_policy: Option<ContextReductionPolicy>,
+    channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
 }
 
 #[derive(Clone, Default)]
@@ -270,6 +272,14 @@ impl RuntimeBuilder {
         self
     }
 
+    pub fn with_channel_transport_registry(
+        mut self,
+        registry: Arc<dyn ChannelTransportRegistryPort>,
+    ) -> Self {
+        self.config.channel_transport_registry = Some(registry);
+        self
+    }
+
     pub async fn build(self) -> anyhow::Result<ZenAgentApp> {
         let config = self.config.clone();
         let runtime_options = self.runtime_options();
@@ -431,6 +441,7 @@ impl RuntimeBuilder {
             context_budget_policy: self.config.context_budget_policy.unwrap_or_default(),
             context_budget_policy_override: self.config.context_budget_policy_override,
             context_reduction_policy: self.config.context_reduction_policy.unwrap_or_default(),
+            channel_transport_registry: self.config.channel_transport_registry,
             ..RuntimeOptions::default()
         }
     }
@@ -693,6 +704,12 @@ where
     let memory_handle = Arc::new(memory_store.clone());
     let learning_handle = Arc::new(experience_record_store.clone());
     let channel_handle = Arc::new(gateway_binding_store.clone());
+    let channel_transport_registry = runtime_options
+        .channel_transport_registry
+        .clone()
+        .unwrap_or_else(|| {
+            Arc::new(zen_agent_channel_composition::ChannelTransportRegistry::default())
+        });
     let stewardship_handle = Arc::new(stewardship_store.clone());
 
     RuntimeArchitecture::new(
@@ -731,6 +748,7 @@ where
             skill_package_state: skill_package_state_store,
             gateway_bindings: channel_handle.clone(),
             channels: channel_handle,
+            channel_transport_registry,
             stewardship: stewardship_handle,
             autonomy: Arc::new(autonomy_store.clone()),
         },

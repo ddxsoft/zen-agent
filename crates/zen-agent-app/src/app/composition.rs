@@ -123,11 +123,12 @@ use zen_agent_domain::{
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    CanaryPromotionStorePort, ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort,
-    ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
+    CanaryPromotionStorePort, ChannelStorePort, ChannelTransportRegistryPort,
+    ChatModelCapabilityMetadata, ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort,
+    CredentialPoolPort,
     ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
-    ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort, FeishuOutboundTransportPort,
-    GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
+    ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort, GatewayBindingStorePort,
+    HookLifecycleObservationRequest, HookLifecycleObserverPort,
     HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
     McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
@@ -189,6 +190,7 @@ pub(crate) struct RuntimeOptions {
     pub context_reduction_policy: ContextReductionPolicy,
     pub hybrid_recall_triage_evidence:
         Option<crate::app::services::memory::HybridRecallTriageEvidenceInput>,
+    pub channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
 }
 impl std::fmt::Debug for RuntimeOptions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -271,6 +273,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub skill_package_state: Arc<dyn SkillPackageStateStorePort>,
     pub gateway_bindings: Arc<dyn GatewayBindingStorePort>,
     pub channels: Arc<dyn ChannelStorePort>,
+    pub channel_transport_registry: Arc<dyn ChannelTransportRegistryPort>,
     pub stewardship: Arc<dyn StewardshipStorePort>,
     pub autonomy: Arc<dyn AutonomyStorePort>,
 }
@@ -449,6 +452,7 @@ impl RuntimeServices {
             sessions: session.clone(),
             tasks: task.clone(),
             extension_catalog: handles.extensions.clone(),
+            transport_registry: handles.channel_transport_registry.clone(),
         }));
         let autonomy = Arc::new(AutonomyService::new(AutonomyServiceDeps {
             autonomy: handles.autonomy.clone(),
@@ -998,17 +1002,14 @@ impl RuntimeArchitecture {
             .await
     }
 
-    pub(crate) async fn run_feishu_transport_check<F>(
+    pub(crate) async fn run_feishu_transport_check(
         &self,
         request: crate::channel::api::FeishuTransportCheckRequest,
-        transport: &F,
     ) -> anyhow::Result<FeishuTransportCheckSnapshot>
-    where
-        F: FeishuOutboundTransportPort + ?Sized,
     {
         self.services
             .channel
-            .run_feishu_transport_check(request, transport)
+            .run_feishu_transport_check(request)
             .await
     }
 
@@ -1406,18 +1407,15 @@ impl RuntimeArchitecture {
             .await
     }
 
-    pub(crate) async fn tick_feishu_delivery<F>(
+    pub(crate) async fn tick_feishu_delivery(
         &self,
         adapter_id: &str,
         limit: usize,
-        transport: &F,
     ) -> anyhow::Result<ChannelDeliveryTickResult>
-    where
-        F: FeishuOutboundTransportPort + ?Sized,
     {
         self.services
             .channel
-            .tick_feishu_delivery(adapter_id, limit, transport)
+            .tick_feishu_delivery(adapter_id, limit)
             .await
     }
 

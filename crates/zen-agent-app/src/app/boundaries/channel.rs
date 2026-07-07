@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use zen_agent_domain::FeishuChannelConfig;
-use zen_agent_ports::{FeishuCallbackVerifierPort, FeishuOutboundTransportPort};
+use zen_agent_ports::FeishuCallbackVerifierPort;
 
 use crate::{
     app::{
@@ -109,9 +109,8 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
     async fn run_feishu_transport_check(
         &self,
         request: crate::channel::api::FeishuTransportCheckRequest,
-        transport: &(dyn FeishuOutboundTransportPort + Send + Sync),
     ) -> anyhow::Result<FeishuTransportCheckSnapshot> {
-        RuntimeArchitecture::run_feishu_transport_check(self, request, transport).await
+        RuntimeArchitecture::run_feishu_transport_check(self, request).await
     }
 
     async fn list_channel_identity_bindings(
@@ -244,9 +243,8 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
         &self,
         adapter_id: &str,
         limit: usize,
-        transport: &(dyn FeishuOutboundTransportPort + Send + Sync),
     ) -> anyhow::Result<ChannelDeliveryTickResult> {
-        RuntimeArchitecture::tick_feishu_delivery(self, adapter_id, limit, transport).await
+        RuntimeArchitecture::tick_feishu_delivery(self, adapter_id, limit).await
     }
 }
 

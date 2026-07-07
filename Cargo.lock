@@ -4257,6 +4257,7 @@ dependencies = [
  "tokio-stream",
  "uuid",
  "zen-agent-adapters",
+ "zen-agent-channel-composition",
  "zen-agent-core",
  "zen-agent-domain",
  "zen-agent-ports",

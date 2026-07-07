@@ -9455,3 +9455,13 @@ fn runtime_stewardship_handoff_boundary_source() -> String {
 fn runtime_tool_boundary_source() -> String {
     app_source("app/boundaries/tool.rs")
 }
+#[test]
+fn channel_service_dependency_count_includes_transport_registry() {
+    let source = include_str!("../src/app/services/channel.rs");
+    let count_method = source
+        .split("pub(crate) fn dependency_count(&self) -> usize")
+        .nth(1)
+        .expect("channel dependency_count");
+    assert!(count_method.contains("&self.deps.transport_registry"));
+    assert!(count_method.contains("6"));
+}

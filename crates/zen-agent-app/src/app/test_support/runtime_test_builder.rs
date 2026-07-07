@@ -8,7 +8,7 @@ use zen_agent_domain::{
     MemoryDepositionPolicy, ModelMessage, RuntimeResolutionEvidence, RuntimeResolutionSource,
     RuntimeResolutionState, RuntimeSideEffectMode,
 };
-use zen_agent_ports::ChatModelPort;
+use zen_agent_ports::{ChannelTransportRegistryPort, ChatModelPort};
 
 use crate::{
     app::{
@@ -35,6 +35,7 @@ pub struct RuntimeTestBuilder {
     pub(crate) memory_deposition_policy: Option<MemoryDepositionPolicy>,
     pub(crate) context_budget_policy: Option<ContextBudgetPolicy>,
     pub(crate) context_reduction_policy: Option<ContextReductionPolicy>,
+    pub(crate) channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     pub(crate) faulty_memory_quality_rollup: bool,
     pub(crate) explicit_production_reduction_orchestrator_for_test: bool,
 }
@@ -135,6 +136,14 @@ impl RuntimeTestBuilder {
         self
     }
 
+    pub fn with_channel_transport_registry(
+        mut self,
+        registry: Arc<dyn ChannelTransportRegistryPort>,
+    ) -> Self {
+        self.channel_transport_registry = Some(registry);
+        self
+    }
+
     pub fn with_explicit_production_reduction_orchestrator_for_test(mut self) -> Self {
         self.explicit_production_reduction_orchestrator_for_test = true;
         self
@@ -150,6 +159,7 @@ impl RuntimeTestBuilder {
         let memory_deposition_policy = self.memory_deposition_policy.clone();
         let context_budget_policy = self.context_budget_policy.clone();
         let context_reduction_policy = self.context_reduction_policy.clone();
+        let channel_transport_registry = self.channel_transport_registry.clone();
         if self.explicit_production_reduction_orchestrator_for_test {
             crate::session::reduction::assert_production_orchestrator_constructible_for_test();
         }
@@ -168,6 +178,9 @@ impl RuntimeTestBuilder {
         }
         if let Some(policy) = context_reduction_policy {
             builder = builder.with_context_reduction_policy(policy);
+        }
+        if let Some(registry) = channel_transport_registry {
+            builder = builder.with_channel_transport_registry(registry);
         }
         let app = builder.build().await?;
         Ok(RuntimeTestContext {
@@ -207,6 +220,7 @@ impl RuntimeTestBuilder {
         let memory_deposition_policy = self.memory_deposition_policy.clone();
         let context_budget_policy = self.context_budget_policy.clone();
         let context_reduction_policy = self.context_reduction_policy.clone();
+        let channel_transport_registry = self.channel_transport_registry.clone();
         if self.explicit_production_reduction_orchestrator_for_test {
             crate::session::reduction::assert_production_orchestrator_constructible_for_test();
         }
@@ -225,6 +239,9 @@ impl RuntimeTestBuilder {
         }
         if let Some(policy) = context_reduction_policy {
             builder = builder.with_context_reduction_policy(policy);
+        }
+        if let Some(registry) = channel_transport_registry {
+            builder = builder.with_channel_transport_registry(registry);
         }
         let app = builder.build_with_chat_model(chat_model).await?;
         Ok(RuntimeTestContext {

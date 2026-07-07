@@ -7,13 +7,12 @@ use zen_agent_domain::{
     ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, EgressEvent, EgressEventId,
     FeishuChannelReasonCode, TaskId, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
 };
-use zen_agent_ports::{ChannelStorePort, FeishuOutboundTransportPort, FeishuSendTextRequest};
+use zen_agent_ports::{
+    ChannelOutboundHandle, ChannelStorePort, ChannelTransportRegistryPort, FeishuSendTextRequest,
+};
 
 use crate::{
-    channel::{
-        snapshot::{ChannelDeliveryTickResult, QueuedChannelDeliverySnapshot},
-        workflow::transport_support::{build_channel_adapter, build_channel_transport},
-    },
+    channel::snapshot::{ChannelDeliveryTickResult, QueuedChannelDeliverySnapshot},
     shared::hashes::compute_payload_hash,
 };
 
@@ -124,6 +123,7 @@ async fn queue_channel_assistant_response_for_binding(
 
 pub async fn tick_channel_delivery(
     channels: &dyn ChannelStorePort,
+    registry: &dyn ChannelTransportRegistryPort,
     limit: usize,
 ) -> Result<ChannelDeliveryTickResult> {
     let now = OffsetDateTime::now_utc();
@@ -159,7 +159,7 @@ pub async fn tick_channel_delivery(
             continue;
         };
 
-        let adapter = build_channel_adapter(&channel.adapter_id, &channel.kind);
+        let adapter = registry.resolve_adapter(&channel.adapter_id).await?;
         match adapter.render_outbound(&egress).await {
             Ok(outbound) => {
                 let payload_hash = compute_payload_hash(&outbound.payload_json);
@@ -180,6 +180,7 @@ pub async fn tick_channel_delivery(
 
 pub async fn tick_channel_transport_delivery(
     channels: &dyn ChannelStorePort,
+    registry: &dyn ChannelTransportRegistryPort,
     adapter_id: &str,
     limit: usize,
 ) -> Result<ChannelDeliveryTickResult> {
@@ -218,7 +219,7 @@ pub async fn tick_channel_transport_delivery(
         let in_progress = channels
             .update_delivery_attempt(attempt.clone().in_progress(now))
             .await?;
-        let adapter = build_channel_adapter(&channel.adapter_id, &channel.kind);
+        let adapter = registry.resolve_adapter(&channel.adapter_id).await?;
         let outbound = match adapter.render_outbound(&egress).await {
             Ok(outbound) => outbound,
             Err(error) => {
@@ -227,22 +228,55 @@ pub async fn tick_channel_transport_delivery(
                 continue;
             }
         };
-        let transport = build_channel_transport(&channel.adapter_id, &channel.kind)?;
-        match transport.send_outbound(outbound.clone()).await {
-            Ok(outcome) => {
-                let payload_hash = compute_payload_hash(&format!(
-                    "{}:{}",
-                    outbound.payload_json,
-                    outcome.provider_message_id.unwrap_or_default()
-                ));
-                let _ = channels
-                    .update_delivery_attempt(in_progress.sent(payload_hash, now))
-                    .await?;
-                result.sent += 1;
+        let Some(handle) = registry
+            .resolve_outbound_transport(&channel.adapter_id)
+            .await?
+        else {
+            apply_delivery_failure(
+                channels,
+                in_progress,
+                format!("channel.registry.outbound_unsupported: {}", channel.adapter_id),
+                now,
+                &mut result,
+            )
+            .await?;
+            continue;
+        };
+        match handle {
+            ChannelOutboundHandle::ChannelTransport(transport) => {
+                match transport.send_outbound(outbound.clone()).await {
+                    Ok(outcome) => {
+                        let payload_hash = compute_payload_hash(&format!(
+                            "{}:{}",
+                            outbound.payload_json,
+                            outcome.provider_message_id.unwrap_or_default()
+                        ));
+                        let _ = channels
+                            .update_delivery_attempt(in_progress.sent(payload_hash, now))
+                            .await?;
+                        result.sent += 1;
+                    }
+                    Err(error) => {
+                        apply_delivery_failure(
+                            channels,
+                            in_progress,
+                            error.to_string(),
+                            now,
+                            &mut result,
+                        )
+                        .await?;
+                    }
+                }
             }
-            Err(error) => {
-                apply_delivery_failure(channels, in_progress, error.to_string(), now, &mut result)
-                    .await?;
+            ChannelOutboundHandle::Feishu(_) => {
+                apply_delivery_failure(
+                    channels,
+                    in_progress,
+                    "channel.registry.outbound_requires_feishu_tick".to_owned(),
+                    now,
+                    &mut result,
+                )
+                .await?;
             }
         }
     }
@@ -250,14 +284,12 @@ pub async fn tick_channel_transport_delivery(
     Ok(result)
 }
 
-pub async fn tick_feishu_delivery<F>(
+pub async fn tick_feishu_delivery(
     channels: &dyn ChannelStorePort,
+    registry: &dyn ChannelTransportRegistryPort,
     adapter_id: &str,
     limit: usize,
-    transport: &F,
 ) -> Result<ChannelDeliveryTickResult>
-where
-    F: FeishuOutboundTransportPort + ?Sized,
 {
     let now = OffsetDateTime::now_utc();
     let attempts = channels.list_due_delivery_attempts(now, limit).await?;
@@ -356,6 +388,19 @@ where
             continue;
         }
 
+        let Some(ChannelOutboundHandle::Feishu(transport)) =
+            registry.resolve_outbound_transport(adapter_id).await?
+        else {
+            mark_feishu_degraded(
+                channels,
+                in_progress,
+                FeishuChannelReasonCode::DeliveryConfigMissing,
+                now,
+                &mut result,
+            )
+            .await?;
+            continue;
+        };
         let send = transport
             .send_text(FeishuSendTextRequest {
                 adapter_id: adapter_id.to_owned(),

@@ -4,19 +4,18 @@ use uuid::Uuid;
 use zen_agent_domain::{
     FeishuChannelCheckEvidence, FeishuChannelReadinessState, FeishuChannelReasonCode,
 };
-use zen_agent_ports::{ChannelStorePort, FeishuOutboundTransportPort};
+use zen_agent_ports::{ChannelCheckHandle, ChannelStorePort, ChannelTransportRegistryPort};
 
 use crate::channel::api::FeishuTransportCheckRequest;
 use crate::channel::snapshot::FeishuTransportCheckSnapshot;
 
-pub async fn run_feishu_transport_check<G, F>(
+pub async fn run_feishu_transport_check<G>(
     store: &G,
     request: FeishuTransportCheckRequest,
-    transport: &F,
+    registry: &dyn ChannelTransportRegistryPort,
 ) -> anyhow::Result<FeishuTransportCheckSnapshot>
 where
     G: ChannelStorePort + ?Sized,
-    F: FeishuOutboundTransportPort + ?Sized,
 {
     let now = OffsetDateTime::now_utc();
     let evidence = match store
@@ -59,6 +58,14 @@ where
             }
         }
         Some(config) => {
+            let Some(ChannelCheckHandle::Feishu(transport)) =
+                registry.resolve_check_transport(&request.adapter_id).await?
+            else {
+                return Err(anyhow::anyhow!(
+                    "channel.registry.check_unsupported: {}",
+                    request.adapter_id
+                ));
+            };
             let result = transport
                 .check_transport(zen_agent_ports::FeishuTransportCheckRequest {
                     adapter_id: request.adapter_id,

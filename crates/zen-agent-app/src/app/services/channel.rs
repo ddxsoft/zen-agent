@@ -12,8 +12,8 @@ use zen_agent_domain::{
     SessionLifecycleState, TaskId,
 };
 use zen_agent_ports::{
-    ChannelStorePort, ExtensionCatalogPort, FeishuCallbackVerifierPort,
-    FeishuOutboundTransportPort, GatewayBindingStorePort,
+    ChannelCheckHandle, ChannelInboundHandle, ChannelStorePort, ChannelTransportRegistryPort,
+    ExtensionCatalogPort, FeishuCallbackVerifierPort, GatewayBindingStorePort,
 };
 
 use crate::{
@@ -41,7 +41,6 @@ use crate::{
             binding as binding_workflow, delivery as delivery_workflow,
             feishu_callback as feishu_callback_workflow,
             feishu_transport_check as feishu_transport_check_workflow, ingress as ingress_workflow,
-            transport_support,
         },
     },
     session::{api::SubmitPromptResult, workflow::skill_attachment::SkillAttachmentResolution},
@@ -60,6 +59,7 @@ pub(crate) struct ChannelServiceDeps {
     pub sessions: Arc<dyn ChannelSessionResolver>,
     pub tasks: Arc<dyn ChannelTaskReader>,
     pub extension_catalog: Arc<dyn ExtensionCatalogPort>,
+    pub transport_registry: Arc<dyn ChannelTransportRegistryPort>,
 }
 
 #[async_trait]
@@ -144,8 +144,9 @@ impl ChannelService {
             &self.deps.sessions,
             &self.deps.tasks,
             &self.deps.extension_catalog,
+            &self.deps.transport_registry,
         );
-        5
+        6
     }
 
     pub(crate) async fn submit_gateway_prompt<E>(
@@ -392,9 +393,22 @@ impl ChannelService {
         else {
             return Err(anyhow!("channel not found: {adapter_id}"));
         };
-        let transport =
-            transport_support::build_channel_transport(&channel.adapter_id, &channel.kind)?;
-        let result = transport.test_transport().await?;
+        let Some(handle) = self
+            .deps
+            .transport_registry
+            .resolve_check_transport(&channel.adapter_id)
+            .await?
+        else {
+            return Err(anyhow!("channel.registry.check_unsupported: {adapter_id}"));
+        };
+        let result = match handle {
+            ChannelCheckHandle::ChannelTransport(transport) => transport.test_transport().await?,
+            ChannelCheckHandle::Feishu(_) => {
+                return Err(anyhow!(
+                    "channel.registry.generic_check_unsupported_for_feishu: {adapter_id}"
+                ));
+            }
+        };
         Ok(ChannelTransportTestSnapshot {
             adapter_id: result.adapter_id,
             status: result.status,
@@ -435,8 +449,17 @@ impl ChannelService {
             return Err(anyhow!("channel disabled: {adapter_id}"));
         }
 
-        let transport =
-            transport_support::build_channel_transport(&channel.adapter_id, &channel.kind)?;
+        let Some(ChannelInboundHandle::ChannelTransport(transport)) = self
+            .deps
+            .transport_registry
+            .resolve_inbound_transport(&channel.adapter_id)
+            .await?
+        else {
+            return Err(anyhow!(
+                "channel.registry.inbound_unsupported: {}",
+                channel.adapter_id
+            ));
+        };
         let batch = transport.poll_inbound(cursor.clone()).await?;
         let mut accepted_messages = 0;
         let mut review_needed = 0;
@@ -534,18 +557,15 @@ impl ChannelService {
             .await
     }
 
-    pub(crate) async fn run_feishu_transport_check<F>(
+    pub(crate) async fn run_feishu_transport_check(
         &self,
         request: FeishuTransportCheckRequest,
-        transport: &F,
     ) -> Result<FeishuTransportCheckSnapshot>
-    where
-        F: FeishuOutboundTransportPort + ?Sized,
     {
         feishu_transport_check_workflow::run_feishu_transport_check(
             self.deps.channels.as_ref(),
             request,
-            transport,
+            self.deps.transport_registry.as_ref(),
         )
         .await
     }
@@ -850,7 +870,12 @@ impl ChannelService {
         &self,
         limit: usize,
     ) -> Result<ChannelDeliveryTickResult> {
-        delivery_workflow::tick_channel_delivery(self.deps.channels.as_ref(), limit).await
+        delivery_workflow::tick_channel_delivery(
+            self.deps.channels.as_ref(),
+            self.deps.transport_registry.as_ref(),
+            limit,
+        )
+        .await
     }
 
     pub(crate) async fn tick_channel_transport_delivery(
@@ -861,26 +886,24 @@ impl ChannelService {
         self.ensure_builtin_channel_seeds().await?;
         delivery_workflow::tick_channel_transport_delivery(
             self.deps.channels.as_ref(),
+            self.deps.transport_registry.as_ref(),
             adapter_id,
             limit,
         )
         .await
     }
 
-    pub(crate) async fn tick_feishu_delivery<F>(
+    pub(crate) async fn tick_feishu_delivery(
         &self,
         adapter_id: &str,
         limit: usize,
-        transport: &F,
     ) -> Result<ChannelDeliveryTickResult>
-    where
-        F: FeishuOutboundTransportPort + ?Sized,
     {
         delivery_workflow::tick_feishu_delivery(
             self.deps.channels.as_ref(),
+            self.deps.transport_registry.as_ref(),
             adapter_id,
             limit,
-            transport,
         )
         .await
     }

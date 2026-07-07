@@ -16,6 +16,7 @@ tokio.workspace = true
 tokio-stream.workspace = true
 uuid.workspace = true
 zen-agent-adapters = { path = "../zen-agent-adapters" }
+zen-agent-channel-composition = { path = "../zen-agent-channel-composition" }
 zen-agent-core = { path = "../zen-agent-core" }
 zen-agent-domain = { path = "../zen-agent-domain" }
 zen-agent-ports = { path = "../zen-agent-ports" }

@@ -7263,28 +7263,22 @@ async fn feishu_transport_check_readiness_does_not_run_transport_check() -> Resu
 #[tokio::test]
 async fn feishu_transport_check_records_redacted_ready_evidence() -> Result<()> {
     let db_url = temp_db_url("feishu-transport-check-ready");
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .with_database_url(db_url.clone())
-        .build_app()
-        .await?;
+    let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new().push_response(
+        FeishuHttpResponse::json(200, r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#),
+    ));
+    let service = build_app_with_feishu_transport(Some(db_url.clone()), adapter.clone()).await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
         .channel()
         .upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
         .await?;
-    let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new().push_response(
-        FeishuHttpResponse::json(200, r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#),
-    ));
 
     let snapshot = service
         .channel()
-        .run_feishu_transport_check(
-            zen_agent_app::FeishuTransportCheckRequest {
-                adapter_id: "feishu.production".to_owned(),
-                operator_id: "operator:test".to_owned(),
-            },
-            &adapter,
-        )
+        .run_feishu_transport_check(zen_agent_app::FeishuTransportCheckRequest {
+            adapter_id: "feishu.production".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
         .await?;
 
     assert_eq!(snapshot.reason_code, "channel.feishu.delivery.ready");
@@ -7298,21 +7292,16 @@ async fn feishu_transport_check_records_redacted_ready_evidence() -> Result<()> 
 
 #[tokio::test]
 async fn feishu_transport_check_missing_config_records_config_missing() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_app()
-        .await?;
-    service.channel().ensure_builtin_channel_seeds().await?;
     let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new());
+    let service = build_app_with_feishu_transport(None, adapter.clone()).await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
 
     let snapshot = service
         .channel()
-        .run_feishu_transport_check(
-            zen_agent_app::FeishuTransportCheckRequest {
-                adapter_id: "feishu.production".to_owned(),
-                operator_id: "operator:test".to_owned(),
-            },
-            &adapter,
-        )
+        .run_feishu_transport_check(zen_agent_app::FeishuTransportCheckRequest {
+            adapter_id: "feishu.production".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
         .await?;
 
     assert_eq!(
@@ -7325,28 +7314,23 @@ async fn feishu_transport_check_missing_config_records_config_missing() -> Resul
 
 #[tokio::test]
 async fn feishu_transport_check_missing_credentials_records_credential_missing() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_app()
-        .await?;
+    let adapter = FeishuOutboundTransport::new(
+        StaticFeishuOutboundSecretResolver::new(),
+        ScriptedFeishuHttpClient::new(),
+    );
+    let service = build_app_with_feishu_transport(None, adapter.clone()).await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
         .channel()
         .upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
         .await?;
-    let adapter = FeishuOutboundTransport::new(
-        StaticFeishuOutboundSecretResolver::new(),
-        ScriptedFeishuHttpClient::new(),
-    );
 
     let snapshot = service
         .channel()
-        .run_feishu_transport_check(
-            zen_agent_app::FeishuTransportCheckRequest {
-                adapter_id: "feishu.production".to_owned(),
-                operator_id: "operator:test".to_owned(),
-            },
-            &adapter,
-        )
+        .run_feishu_transport_check(zen_agent_app::FeishuTransportCheckRequest {
+            adapter_id: "feishu.production".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
         .await?;
 
     assert_eq!(snapshot.reason_code, "channel.feishu.credential.missing");
@@ -7356,9 +7340,8 @@ async fn feishu_transport_check_missing_credentials_records_credential_missing()
 
 #[tokio::test]
 async fn feishu_transport_check_network_blocked_does_not_call_adapter() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_app()
-        .await?;
+    let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new());
+    let service = build_app_with_feishu_transport(None, adapter.clone()).await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     let mut config = feishu_readiness_config("feishu.production");
     config.network_egress_policy_ref = None;
@@ -7366,17 +7349,13 @@ async fn feishu_transport_check_network_blocked_does_not_call_adapter() -> Resul
         .channel()
         .upsert_feishu_channel_config(config)
         .await?;
-    let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new());
 
     let snapshot = service
         .channel()
-        .run_feishu_transport_check(
-            zen_agent_app::FeishuTransportCheckRequest {
-                adapter_id: "feishu.production".to_owned(),
-                operator_id: "operator:test".to_owned(),
-            },
-            &adapter,
-        )
+        .run_feishu_transport_check(zen_agent_app::FeishuTransportCheckRequest {
+            adapter_id: "feishu.production".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
         .await?;
 
     assert_eq!(
@@ -7389,27 +7368,21 @@ async fn feishu_transport_check_network_blocked_does_not_call_adapter() -> Resul
 
 #[tokio::test]
 async fn feishu_transport_check_does_not_create_ingress_or_delivery_attempt() -> Result<()> {
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_app()
-        .await?;
+    let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new().push_response(
+        FeishuHttpResponse::json(200, r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#),
+    ));
+    let service = build_app_with_feishu_transport(None, adapter).await?;
     service.channel().ensure_builtin_channel_seeds().await?;
     service
         .channel()
         .upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
         .await?;
-    let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new().push_response(
-        FeishuHttpResponse::json(200, r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#),
-    ));
-
     service
         .channel()
-        .run_feishu_transport_check(
-            zen_agent_app::FeishuTransportCheckRequest {
-                adapter_id: "feishu.production".to_owned(),
-                operator_id: "operator:test".to_owned(),
-            },
-            &adapter,
-        )
+        .run_feishu_transport_check(zen_agent_app::FeishuTransportCheckRequest {
+            adapter_id: "feishu.production".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
         .await?;
 
     assert!(service
@@ -7433,6 +7406,20 @@ fn feishu_transport_adapter(
             .with_app_secret("credential.channel.feishu.app_secret", "fixture-app-secret"),
         http,
     )
+}
+
+async fn build_app_with_feishu_transport(
+    database_url: Option<String>,
+    transport: FeishuOutboundTransport<StaticFeishuOutboundSecretResolver, ScriptedFeishuHttpClient>,
+) -> Result<zen_agent_app::ZenAgentApp> {
+    let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
+        .with_feishu_outbound_for_test(std::sync::Arc::new(transport));
+    let mut builder = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_channel_transport_registry(std::sync::Arc::new(registry));
+    if let Some(database_url) = database_url {
+        builder = builder.with_database_url(database_url);
+    }
+    builder.build_app().await
 }
 
 #[derive(Clone)]
