@@ -1,8 +1,6 @@
 use zen_agent_channeld::config::{ChanneldConfig, SupervisionConfig};
 use zen_agent_channeld::health::ChanneldHealthSnapshot;
-use zen_agent_channeld::supervision::{
-    snapshot_from_runtime, BackoffPolicy, ChanneldRuntimeState,
-};
+use zen_agent_channeld::supervision::{snapshot_from_runtime, BackoffPolicy, ChanneldRuntimeState};
 
 #[test]
 fn reconnect_backoff_is_bounded() {

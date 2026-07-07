@@ -6,8 +6,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use zen_agent_proto::control::{ForwardFeishuCallbackReply, ForwardFeishuCallbackRequest};
 
-pub const CHANNELD_FEISHU_WEBHOOK_REDACTION_MARKER: &str =
-    "redacted:channeld-feishu-webhook:v1";
+pub const CHANNELD_FEISHU_WEBHOOK_REDACTION_MARKER: &str = "redacted:channeld-feishu-webhook:v1";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FeishuWebhookHeaders {
@@ -52,10 +51,7 @@ pub fn build_forward_feishu_callback_request(
 ) -> ForwardFeishuCallbackRequest {
     ForwardFeishuCallbackRequest {
         adapter_id: config.adapter_id.clone(),
-        x_lark_request_timestamp: headers
-            .x_lark_request_timestamp
-            .clone()
-            .unwrap_or_default(),
+        x_lark_request_timestamp: headers.x_lark_request_timestamp.clone().unwrap_or_default(),
         x_lark_request_nonce: headers.x_lark_request_nonce.clone().unwrap_or_default(),
         x_lark_signature: headers.x_lark_signature.clone().unwrap_or_default(),
         query_summary: Default::default(),

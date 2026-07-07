@@ -108,9 +108,7 @@ async fn returns_unavailable_when_service_bridge_fails() {
         path: "/webhook/ops".to_owned(),
     };
     let mut forwarder = ScriptedForwarder {
-        reply: Some(Err(anyhow::anyhow!(
-            "transport error: connection refused"
-        ))),
+        reply: Some(Err(anyhow::anyhow!("transport error: connection refused"))),
         ..Default::default()
     };
 

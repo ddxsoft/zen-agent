@@ -20,12 +20,19 @@ async fn channeld_resolves_email_inbound_via_shared_registry() -> anyhow::Result
 fn channeld_does_not_construct_adapters_directly() -> anyhow::Result<()> {
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut combined = String::new();
-    for relative in ["src/lib.rs", "src/registry.rs"] {
+    for relative in [
+        "src/lib.rs",
+        "src/registry.rs",
+        "src/email_poll.rs",
+        "src/feishu_webhook.rs",
+        "src/supervision.rs",
+    ] {
         combined.push_str(&std::fs::read_to_string(manifest_dir.join(relative))?);
     }
     assert!(!combined.contains("EmailChannelAdapter::new"));
     assert!(!combined.contains("FeishuChannelAdapter::new"));
     assert!(!combined.contains("FeishuOutboundTransport::new"));
+    assert!(!combined.contains("ScriptedFeishuHttpClient::new"));
     assert!(combined.contains("ChannelTransportRegistry::default"));
     Ok(())
 }
