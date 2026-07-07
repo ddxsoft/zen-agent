@@ -200,6 +200,7 @@ fn channel_prompt_evidence_payload_round_trips_source_metadata() {
         attachment_skipped_reason: Some("unsupported attachment content_type".to_owned()),
         ingress_diagnostic_id: Some("diag-1".to_owned()),
         source_ingress_event_id: Some("ingress-1".to_owned()),
+        delivery_target: Some("email.default:email:subject:v0.5.2-pilot".to_owned()),
     };
 
     let json = serde_json::to_string(&payload).unwrap();
@@ -210,6 +211,35 @@ fn channel_prompt_evidence_payload_round_trips_source_metadata() {
         decoded.attachment_skipped_reason.as_deref(),
         Some("unsupported attachment content_type")
     );
+    assert_eq!(
+        decoded.delivery_target.as_deref(),
+        Some("email.default:email:subject:v0.5.2-pilot")
+    );
+}
+
+#[test]
+fn channel_prompt_evidence_payload_decodes_without_delivery_target() {
+    use zen_agent_domain::ChannelPromptEvidenceRecordedPayload;
+
+    let json = serde_json::json!({
+        "task_id": "task-1",
+        "adapter_id": "email.default",
+        "channel_kind": "EMAIL",
+        "risk_class": "USER_EXTERNAL",
+        "external_message_id": "fixture-mail-1",
+        "external_thread_id": "subject:v0.5.2-pilot",
+        "external_user_id": "pilot@example.com",
+        "identity_binding_id": "identity-1",
+        "thread_binding_id": "thread-1",
+        "binding_state": "ACTIVE",
+        "attachment_skipped_reason": "unsupported attachment content_type",
+        "ingress_diagnostic_id": "diag-1",
+        "source_ingress_event_id": "ingress-1"
+    });
+
+    let decoded: ChannelPromptEvidenceRecordedPayload =
+        serde_json::from_value(json).expect("old channel evidence payload");
+    assert!(decoded.delivery_target.is_none());
 }
 
 fn production_safe_feishu_config(now: OffsetDateTime) -> FeishuChannelConfig {

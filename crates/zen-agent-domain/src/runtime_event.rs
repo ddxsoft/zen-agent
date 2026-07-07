@@ -115,6 +115,8 @@ pub struct ChannelPromptEvidenceRecordedPayload {
     pub ingress_diagnostic_id: Option<String>,
     #[serde(default)]
     pub source_ingress_event_id: Option<String>,
+    #[serde(default)]
+    pub delivery_target: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
