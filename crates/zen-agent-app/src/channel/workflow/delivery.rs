@@ -213,10 +213,22 @@ pub async fn tick_channel_delivery_under_worker_lease(
     }
 
     let started_at = OffsetDateTime::now_utc();
-    let mut aggregate = tick_channel_delivery(channels, registry, limit).await?;
-    for adapter_id in adapter_ids {
-        if adapter_id == "feishu.default" || adapter_id.starts_with("feishu.") {
-            let result = tick_feishu_delivery(channels, registry, &adapter_id, limit).await?;
+    let mut aggregate = ChannelDeliveryTickResult {
+        processed_attempts: 0,
+        sent: 0,
+        retry_scheduled: 0,
+        degraded: 0,
+        failed: 0,
+    };
+    if adapter_ids.is_empty() {
+        aggregate = tick_channel_delivery(channels, registry, limit).await?;
+    } else {
+        for adapter_id in adapter_ids {
+            let result = if adapter_id == "feishu.default" || adapter_id.starts_with("feishu.") {
+                tick_feishu_delivery(channels, registry, &adapter_id, limit).await?
+            } else {
+                tick_channel_transport_delivery(channels, registry, &adapter_id, limit).await?
+            };
             aggregate.processed_attempts += result.processed_attempts;
             aggregate.sent += result.sent;
             aggregate.retry_scheduled += result.retry_scheduled;

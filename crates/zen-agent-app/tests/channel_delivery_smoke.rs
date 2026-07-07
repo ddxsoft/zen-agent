@@ -481,6 +481,44 @@ async fn stale_delivery_worker_lease_can_be_reacquired() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn delivery_worker_lease_uses_feishu_transport_for_feishu_adapter() -> anyhow::Result<()> {
+    let adapter = feishu_send_adapter(
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"data":{"message_id":"om_worker_lease_sent"}}"#,
+            )),
+    );
+    let service = build_app_with_feishu_transport(adapter.clone()).await?;
+    setup_feishu_queued_delivery_with_config(
+        &service,
+        feishu_delivery_config("feishu.default"),
+        "oc_worker_lease_chat",
+    )
+    .await?;
+
+    let tick = service
+        .channel()
+        .tick_channel_delivery_under_worker_lease(
+            "worker-a".to_owned(),
+            30,
+            10,
+            vec!["feishu.default".to_owned()],
+        )
+        .await?;
+
+    assert!(tick.lease_acquired);
+    assert_eq!(adapter.http_calls().len(), 2);
+    let attempts = service.channel().list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts[0].state, "SENT");
+    Ok(())
+}
+
+#[tokio::test]
 async fn channel_message_trigger_ready_only_queues_completion_delivery() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
