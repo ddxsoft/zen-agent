@@ -1357,7 +1357,8 @@ fn ensure_redaction_safe_holder_id(label: &str, value: &str) -> Result<()> {
     ensure!(
         !contains_query_secret(value)
             && !looks_like_raw_callback_json(value)
-            && !contains_protocol_secret_marker(value),
+            && !contains_protocol_secret_marker(value)
+            && !contains_bearer_token_marker(value),
         "{label} must be redaction safe"
     );
     Ok(())
@@ -1368,7 +1369,8 @@ fn ensure_redaction_safe_tick_summary(label: &str, value: &str) -> Result<()> {
     ensure!(
         !contains_query_secret(value)
             && !looks_like_raw_callback_json(value)
-            && !contains_protocol_secret_marker(value),
+            && !contains_protocol_secret_marker(value)
+            && !contains_bearer_token_marker(value),
         "{label} must be redaction safe"
     );
     ensure!(value.len() <= 160, "{label} must be short");
@@ -1394,6 +1396,11 @@ fn contains_protocol_secret_marker(value: &str) -> bool {
         || lower.contains("raw_payload")
         || lower.contains("raw_response")
         || lower.contains("\"token\"")
+}
+
+fn contains_bearer_token_marker(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.contains("bearer ")
 }
 
 fn looks_like_raw_callback_json(value: &str) -> bool {

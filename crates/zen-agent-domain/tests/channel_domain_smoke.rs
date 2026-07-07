@@ -611,6 +611,20 @@ fn channel_delivery_worker_lease_rejects_secret_like_holder_and_result() {
         ..secret_holder
     };
     assert!(secret_result.validate().is_err());
+
+    let bearer_holder = ChannelDeliveryWorkerLeaseRecord {
+        holder_id: "authorization: Bearer abc123".to_owned(),
+        last_tick_result_summary: None,
+        ..secret_result
+    };
+    assert!(bearer_holder.validate().is_err());
+
+    let bearer_result = ChannelDeliveryWorkerLeaseRecord {
+        holder_id: "service-instance-safe".to_owned(),
+        last_tick_result_summary: Some("authorization: Bearer abc123".to_owned()),
+        ..bearer_holder
+    };
+    assert!(bearer_result.validate().is_err());
 }
 
 #[test]
