@@ -130,3 +130,38 @@ fn health_endpoint_must_be_loopback_when_enabled() {
     config.health.listen_addr = "127.0.0.1:8089".to_owned();
     config.validate().expect("loopback health bind is valid");
 }
+
+#[test]
+fn health_snapshot_is_local_and_redaction_safe() -> anyhow::Result<()> {
+    let mut config = zen_agent_channeld::config::ChanneldConfig::default();
+    config.health.enabled = true;
+    config.health.listen_addr = "127.0.0.1:18089".to_owned();
+    config.email_poll.checkpoint_path = Some("state/email.cursor".to_owned());
+
+    let snapshot = zen_agent_channeld::health::ChanneldHealthSnapshot::from_config(&config);
+    assert_eq!(snapshot.process, "zen-agent-channeld");
+    assert_eq!(snapshot.health_endpoint_kind, "loopback_http");
+    assert!(!snapshot.feishu_webhook_enabled);
+    assert!(!snapshot.email_poll_enabled);
+    assert!(snapshot.health_enabled);
+    assert_eq!(snapshot.health_listen_addr, "127.0.0.1:18089");
+    assert!(snapshot.email_poll_checkpoint_path_configured);
+
+    let json = snapshot.redacted_json()?;
+    for forbidden in [
+        "app_secret",
+        "verification_token",
+        "encrypt_key",
+        "tenant_access_token",
+        "Bearer ",
+        "raw_payload",
+        "raw_response",
+        "state/email.cursor",
+    ] {
+        assert!(
+            !json.contains(forbidden),
+            "health leaked forbidden marker: {forbidden}"
+        );
+    }
+    Ok(())
+}

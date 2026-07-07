@@ -34,7 +34,13 @@ async fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&config.redacted_summary())?);
             Ok(())
         }
-        Command::HealthSnapshot { config } | Command::Serve { config } => {
+        Command::HealthSnapshot { config } => {
+            let config = load_channeld_config(config.as_deref())?;
+            let snapshot = zen_agent_channeld::health::ChanneldHealthSnapshot::from_config(&config);
+            println!("{}", snapshot.redacted_json()?);
+            Ok(())
+        }
+        Command::Serve { config } => {
             let config = load_channeld_config(config.as_deref())?;
             tracing::info!(
                 feishu_webhook_enabled = config.feishu_webhook.enabled,
