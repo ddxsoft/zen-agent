@@ -12,6 +12,7 @@ members = [
   "crates/zen-agent-channel-composition",
   "crates/zen-agent-llm-bridge",
   "crates/zen-agent-app",
+  "crates/zen-agent-client",
   "crates/zen-agent-proto",
 ]
 
@@ -21,6 +22,7 @@ license = "MIT"
 version = "0.1.0"
 
 [workspace.dependencies]
+zen-agent-client = { path = "crates/zen-agent-client" }
 anyhow = "1"
 async-trait = "0.1"
 axum = "0.7"

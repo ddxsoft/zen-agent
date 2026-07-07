@@ -4339,6 +4339,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zen-agent-client"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "tokio",
+ "tonic",
+ "tracing",
+ "zen-agent-core",
+ "zen-agent-proto",
+]
+
+[[package]]
 name = "zen-agent-core"
 version = "0.1.0"
 dependencies = [

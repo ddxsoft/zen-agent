@@ -1,0 +1,16 @@
+[package]
+name = "zen-agent-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+zen-agent-core = { path = "../zen-agent-core" }
+zen-agent-proto = { path = "../zen-agent-proto" }
+tokio.workspace = true
+tonic.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
