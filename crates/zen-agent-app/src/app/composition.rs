@@ -45,7 +45,8 @@ use crate::{
     },
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
-        ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
+        ChannelDeliveryWorkerStatusSnapshot, ChannelIdentityBindingSnapshot,
+        ChannelIngressDiagnosticSnapshot,
         ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
         ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
     },
@@ -1392,6 +1393,30 @@ impl RuntimeArchitecture {
         limit: usize,
     ) -> anyhow::Result<ChannelDeliveryTickResult> {
         self.services.channel.tick_channel_delivery(limit).await
+    }
+
+    pub(crate) async fn tick_channel_delivery_under_worker_lease(
+        &self,
+        holder_id: String,
+        ttl_secs: i64,
+        limit: usize,
+        adapter_ids: Vec<String>,
+    ) -> anyhow::Result<ChannelDeliveryWorkerStatusSnapshot> {
+        self.services
+            .channel
+            .tick_channel_delivery_under_worker_lease(holder_id, ttl_secs, limit, adapter_ids)
+            .await
+    }
+
+    pub(crate) async fn inspect_channel_delivery_worker_status(
+        &self,
+        enabled: bool,
+        holder_id: &str,
+    ) -> anyhow::Result<ChannelDeliveryWorkerStatusSnapshot> {
+        self.services
+            .channel
+            .inspect_channel_delivery_worker_status(enabled, holder_id)
+            .await
     }
 
     pub(crate) async fn tick_channel_transport_delivery(

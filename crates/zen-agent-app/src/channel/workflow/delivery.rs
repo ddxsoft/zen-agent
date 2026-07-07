@@ -2,17 +2,23 @@ use anyhow::{anyhow, Result};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ChannelDeliverySource, ChannelKind, ChannelState, ChannelTaskDeliveryLink,
+    summarize_channel_delivery_tick_result, ChannelDeliverySource,
+    ChannelDeliveryWorkerLeaseRecord, ChannelKind, ChannelState, ChannelTaskDeliveryLink,
     ChannelTaskDeliveryLinkId, ChannelThreadBinding, ChannelThreadBindingId,
     ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, EgressEvent, EgressEventId,
     FeishuChannelReasonCode, TaskId, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
+    CHANNEL_DELIVERY_WORKER_LEASE_NAME,
 };
 use zen_agent_ports::{
-    ChannelOutboundHandle, ChannelStorePort, ChannelTransportRegistryPort, FeishuSendTextRequest,
+    ChannelOutboundHandle, ChannelStorePort, ChannelTransportRegistryPort,
+    ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseTickRecordRequest, FeishuSendTextRequest,
 };
 
 use crate::{
-    channel::snapshot::{ChannelDeliveryTickResult, QueuedChannelDeliverySnapshot},
+    channel::snapshot::{
+        ChannelDeliveryTickResult, ChannelDeliveryWorkerStatusSnapshot,
+        QueuedChannelDeliverySnapshot,
+    },
     shared::hashes::compute_payload_hash,
 };
 
@@ -176,6 +182,79 @@ pub async fn tick_channel_delivery(
     }
 
     Ok(result)
+}
+
+pub async fn tick_channel_delivery_under_worker_lease(
+    channels: &dyn ChannelStorePort,
+    registry: &dyn ChannelTransportRegistryPort,
+    holder_id: String,
+    ttl_secs: i64,
+    limit: usize,
+    adapter_ids: Vec<String>,
+) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
+    let now = OffsetDateTime::now_utc();
+    let lease = channels
+        .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: holder_id.clone(),
+            now,
+            ttl: time::Duration::seconds(ttl_secs),
+        })
+        .await?;
+    if !lease.acquired {
+        return channel_delivery_worker_status_from_record(
+            true,
+            false,
+            &holder_id,
+            lease.record,
+            lease.contention_state,
+            lease.backoff_reason,
+        );
+    }
+
+    let started_at = OffsetDateTime::now_utc();
+    let mut aggregate = tick_channel_delivery(channels, registry, limit).await?;
+    for adapter_id in adapter_ids {
+        if adapter_id == "feishu.default" || adapter_id.starts_with("feishu.") {
+            let result = tick_feishu_delivery(channels, registry, &adapter_id, limit).await?;
+            aggregate.processed_attempts += result.processed_attempts;
+            aggregate.sent += result.sent;
+            aggregate.retry_scheduled += result.retry_scheduled;
+            aggregate.degraded += result.degraded;
+            aggregate.failed += result.failed;
+        }
+    }
+    let finished_at = OffsetDateTime::now_utc();
+    let summary = summarize_channel_delivery_tick_result(
+        aggregate.processed_attempts,
+        aggregate.sent,
+        aggregate.retry_scheduled,
+        aggregate.degraded,
+        aggregate.failed,
+    )?;
+    let record = channels
+        .record_channel_delivery_worker_tick(ChannelWorkerLeaseTickRecordRequest {
+            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+            holder_id: holder_id.clone(),
+            started_at,
+            finished_at,
+            result_summary: summary,
+        })
+        .await?;
+    let Some(record) = record else {
+        return Err(anyhow!(
+            "channel delivery worker lease tick record missing after lease acquisition"
+        ));
+    };
+
+    channel_delivery_worker_status_from_record(
+        true,
+        true,
+        &holder_id,
+        Some(record),
+        normalize_worker_contention_state(lease.contention_state, lease.record.as_ref()),
+        None,
+    )
 }
 
 pub async fn tick_channel_transport_delivery(
@@ -433,6 +512,65 @@ pub async fn tick_feishu_delivery(
     }
 
     Ok(result)
+}
+
+pub(crate) fn channel_delivery_worker_status_from_record(
+    enabled: bool,
+    lease_acquired: bool,
+    holder_id: &str,
+    record: Option<ChannelDeliveryWorkerLeaseRecord>,
+    contention_state: String,
+    backoff_reason: Option<String>,
+) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
+    let held_by_current_process = record
+        .as_ref()
+        .is_some_and(|record| record.holder_id == holder_id);
+    let holder_summary = record
+        .as_ref()
+        .map(ChannelDeliveryWorkerLeaseRecord::holder_summary)
+        .transpose()?;
+    let heartbeat_at = record.as_ref().map(|record| record.heartbeat_at.to_string());
+    let expires_at = record.as_ref().map(|record| record.expires_at.to_string());
+    let last_tick_started_at = record
+        .as_ref()
+        .and_then(|record| record.last_tick_started_at.map(|value| value.to_string()));
+    let last_tick_finished_at = record
+        .as_ref()
+        .and_then(|record| record.last_tick_finished_at.map(|value| value.to_string()));
+    let last_tick_result_summary = record
+        .as_ref()
+        .and_then(|record| record.last_tick_result_summary.clone());
+
+    Ok(ChannelDeliveryWorkerStatusSnapshot {
+        enabled,
+        lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+        lease_acquired,
+        holder_summary,
+        held_by_current_process,
+        heartbeat_at,
+        expires_at,
+        last_tick_started_at,
+        last_tick_finished_at,
+        last_tick_result_summary,
+        contention_state,
+        backoff_reason,
+    })
+}
+
+fn normalize_worker_contention_state(
+    contention_state: String,
+    record: Option<&ChannelDeliveryWorkerLeaseRecord>,
+) -> String {
+    if contention_state == "held_by_current_process"
+        && record.is_some_and(|record| {
+            record.last_tick_started_at.is_none()
+                && record.last_tick_finished_at.is_none()
+                && record.acquired_at == record.heartbeat_at
+        })
+    {
+        return "created".to_owned();
+    }
+    contention_state
 }
 
 async fn apply_delivery_failure<G: ChannelStorePort + ?Sized>(

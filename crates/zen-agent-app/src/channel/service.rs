@@ -15,9 +15,10 @@ use crate::{
     },
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
-        ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelSnapshot,
-        ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
-        FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
+        ChannelDeliveryWorkerStatusSnapshot, ChannelIdentityBindingSnapshot,
+        ChannelIngressDiagnosticSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
+        ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
+        QueuedChannelDeliverySnapshot,
     },
     channel::workflow::feishu_callback as feishu_callback_workflow,
 };
@@ -123,6 +124,18 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         limit: usize,
     ) -> Result<Vec<ChannelDeliveryAttemptSnapshot>>;
     async fn tick_channel_delivery(&self, limit: usize) -> Result<ChannelDeliveryTickResult>;
+    async fn tick_channel_delivery_under_worker_lease(
+        &self,
+        holder_id: String,
+        ttl_secs: i64,
+        limit: usize,
+        adapter_ids: Vec<String>,
+    ) -> Result<ChannelDeliveryWorkerStatusSnapshot>;
+    async fn inspect_channel_delivery_worker_status(
+        &self,
+        enabled: bool,
+        holder_id: &str,
+    ) -> Result<ChannelDeliveryWorkerStatusSnapshot>;
     async fn tick_channel_transport_delivery(
         &self,
         adapter_id: &str,
@@ -380,6 +393,28 @@ impl<'a> ChannelAppService<'a> {
 
     pub async fn tick_channel_delivery(&self, limit: usize) -> Result<ChannelDeliveryTickResult> {
         self.runtime.tick_channel_delivery(limit).await
+    }
+
+    pub async fn tick_channel_delivery_under_worker_lease(
+        &self,
+        holder_id: String,
+        ttl_secs: i64,
+        limit: usize,
+        adapter_ids: Vec<String>,
+    ) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
+        self.runtime
+            .tick_channel_delivery_under_worker_lease(holder_id, ttl_secs, limit, adapter_ids)
+            .await
+    }
+
+    pub async fn inspect_channel_delivery_worker_status(
+        &self,
+        enabled: bool,
+        holder_id: &str,
+    ) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
+        self.runtime
+            .inspect_channel_delivery_worker_status(enabled, holder_id)
+            .await
     }
 
     pub async fn tick_channel_transport_delivery(

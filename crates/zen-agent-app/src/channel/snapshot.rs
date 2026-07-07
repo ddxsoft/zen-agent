@@ -158,3 +158,19 @@ pub struct ChannelDeliveryTickResult {
     pub degraded: usize,
     pub failed: usize,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelDeliveryWorkerStatusSnapshot {
+    pub enabled: bool,
+    pub lease_name: String,
+    pub lease_acquired: bool,
+    pub holder_summary: Option<String>,
+    pub held_by_current_process: bool,
+    pub heartbeat_at: Option<String>,
+    pub expires_at: Option<String>,
+    pub last_tick_started_at: Option<String>,
+    pub last_tick_finished_at: Option<String>,
+    pub last_tick_result_summary: Option<String>,
+    pub contention_state: String,
+    pub backoff_reason: Option<String>,
+}

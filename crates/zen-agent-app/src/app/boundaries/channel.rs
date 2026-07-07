@@ -16,7 +16,8 @@ use crate::{
         service::{ChannelIngressPromptSubmitRunner, ChannelRuntimeBoundary},
         snapshot::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
-            ChannelDeliveryTickResult, ChannelIdentityBindingSnapshot,
+            ChannelDeliveryTickResult, ChannelDeliveryWorkerStatusSnapshot,
+            ChannelIdentityBindingSnapshot,
             ChannelIngressDiagnosticSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
             ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
             QueuedChannelDeliverySnapshot,
@@ -229,6 +230,31 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
         limit: usize,
     ) -> anyhow::Result<ChannelDeliveryTickResult> {
         RuntimeArchitecture::tick_channel_delivery(self, limit).await
+    }
+
+    async fn tick_channel_delivery_under_worker_lease(
+        &self,
+        holder_id: String,
+        ttl_secs: i64,
+        limit: usize,
+        adapter_ids: Vec<String>,
+    ) -> anyhow::Result<ChannelDeliveryWorkerStatusSnapshot> {
+        RuntimeArchitecture::tick_channel_delivery_under_worker_lease(
+            self,
+            holder_id,
+            ttl_secs,
+            limit,
+            adapter_ids,
+        )
+        .await
+    }
+
+    async fn inspect_channel_delivery_worker_status(
+        &self,
+        enabled: bool,
+        holder_id: &str,
+    ) -> anyhow::Result<ChannelDeliveryWorkerStatusSnapshot> {
+        RuntimeArchitecture::inspect_channel_delivery_worker_status(self, enabled, holder_id).await
     }
 
     async fn tick_channel_transport_delivery(

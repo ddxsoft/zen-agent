@@ -419,6 +419,68 @@ async fn delivery_degraded_does_not_rewrite_task_terminal_state() -> anyhow::Res
 }
 
 #[tokio::test]
+async fn delivery_worker_lease_allows_only_one_ticker_holder() -> anyhow::Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+
+    let first = service
+        .channel()
+        .tick_channel_delivery_under_worker_lease(
+            "worker-a".to_owned(),
+            30,
+            10,
+            vec!["feishu.default".to_owned()],
+        )
+        .await?;
+    assert!(first.lease_acquired);
+    assert_eq!(first.contention_state, "created");
+
+    let second = service
+        .channel()
+        .tick_channel_delivery_under_worker_lease(
+            "worker-b".to_owned(),
+            30,
+            10,
+            vec!["feishu.default".to_owned()],
+        )
+        .await?;
+    assert!(!second.lease_acquired);
+    assert_eq!(second.contention_state, "held_by_other_process");
+    assert_eq!(
+        second.backoff_reason.as_deref(),
+        Some("lease_held_by_other_process")
+    );
+    assert_eq!(second.last_tick_result_summary, first.last_tick_result_summary);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_delivery_worker_lease_can_be_reacquired() -> anyhow::Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+
+    let first = service
+        .channel()
+        .tick_channel_delivery_under_worker_lease("worker-a".to_owned(), 1, 10, vec![])
+        .await?;
+    assert!(first.lease_acquired);
+
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+
+    let second = service
+        .channel()
+        .tick_channel_delivery_under_worker_lease("worker-b".to_owned(), 30, 10, vec![])
+        .await?;
+    assert!(second.lease_acquired);
+    assert_eq!(second.contention_state, "stale_reacquired");
+    assert_eq!(second.holder_summary.as_deref(), Some("holder:***er-b"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn channel_message_trigger_ready_only_queues_completion_delivery() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()

@@ -32,7 +32,8 @@ use crate::{
         },
         snapshot::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
-            ChannelDeliveryTickResult, ChannelIdentityBindingSnapshot,
+            ChannelDeliveryTickResult, ChannelDeliveryWorkerStatusSnapshot,
+            ChannelIdentityBindingSnapshot,
             ChannelIngressDiagnosticSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
             ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
             FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
@@ -890,6 +891,44 @@ impl ChannelService {
             limit,
         )
         .await
+    }
+
+    pub(crate) async fn tick_channel_delivery_under_worker_lease(
+        &self,
+        holder_id: String,
+        ttl_secs: i64,
+        limit: usize,
+        adapter_ids: Vec<String>,
+    ) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
+        delivery_workflow::tick_channel_delivery_under_worker_lease(
+            self.deps.channels.as_ref(),
+            self.deps.transport_registry.as_ref(),
+            holder_id,
+            ttl_secs,
+            limit,
+            adapter_ids,
+        )
+        .await
+    }
+
+    pub(crate) async fn inspect_channel_delivery_worker_status(
+        &self,
+        enabled: bool,
+        holder_id: &str,
+    ) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
+        let record = self
+            .deps
+            .channels
+            .get_channel_delivery_worker_lease(zen_agent_domain::CHANNEL_DELIVERY_WORKER_LEASE_NAME)
+            .await?;
+        delivery_workflow::channel_delivery_worker_status_from_record(
+            enabled,
+            false,
+            holder_id,
+            record,
+            "observed".to_owned(),
+            None,
+        )
     }
 
     pub(crate) async fn tick_feishu_delivery(
