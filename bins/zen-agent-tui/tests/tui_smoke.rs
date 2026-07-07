@@ -3259,6 +3259,7 @@ fn tui_renders_channel_source_evidence_in_task_diagnostics() {
             attachment_skipped_reason: String::new(),
             ingress_diagnostic_id: "diag-1".to_owned(),
             source_ingress_event_id: "ingress-1".to_owned(),
+            delivery_target: "email.default:email:subject:v0.5.2-pilot".to_owned(),
         },
         100,
         20,
@@ -3267,6 +3268,7 @@ fn tui_renders_channel_source_evidence_in_task_diagnostics() {
     assert!(rendered.contains("email.default"));
     assert!(rendered.contains("tui-m2-msg"));
     assert!(rendered.contains("subject:v0.5.2-pilot"));
+    assert!(rendered.contains("email.default:email:subject:v0.5.2-pilot"));
 }
 
 #[test]

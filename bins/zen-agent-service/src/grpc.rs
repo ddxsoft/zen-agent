@@ -6656,6 +6656,7 @@ fn map_channel_prompt_evidence_snapshot(
         attachment_skipped_reason: snapshot.attachment_skipped_reason.unwrap_or_default(),
         ingress_diagnostic_id: snapshot.ingress_diagnostic_id.unwrap_or_default(),
         source_ingress_event_id: snapshot.source_ingress_event_id.unwrap_or_default(),
+        delivery_target: snapshot.delivery_target.unwrap_or_default(),
     }
 }
 

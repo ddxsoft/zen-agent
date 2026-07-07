@@ -5636,7 +5636,8 @@ pub async fn run_inspect_task_command(
                     "channel_source.thread_binding_id: {}\n",
                     "channel_source.attachment_skipped_reason: {}\n",
                     "channel_source.ingress_diagnostic_id: {}\n",
-                    "channel_source.source_ingress_event_id: {}\n"
+                    "channel_source.source_ingress_event_id: {}\n",
+                    "channel_source.delivery_target: {}\n"
                 ),
                 evidence.adapter_id,
                 evidence.channel_kind,
@@ -5650,6 +5651,7 @@ pub async fn run_inspect_task_command(
                 evidence.attachment_skipped_reason,
                 evidence.ingress_diagnostic_id,
                 evidence.source_ingress_event_id,
+                evidence.delivery_target,
             )
         })
         .unwrap_or_default();

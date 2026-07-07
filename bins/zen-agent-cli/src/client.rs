@@ -1350,6 +1350,7 @@ pub struct ChannelPromptEvidenceSnapshot {
     pub attachment_skipped_reason: String,
     pub ingress_diagnostic_id: String,
     pub source_ingress_event_id: String,
+    pub delivery_target: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5574,6 +5575,7 @@ fn map_channel_prompt_evidence_snapshot(
         attachment_skipped_reason: snapshot.attachment_skipped_reason,
         ingress_diagnostic_id: snapshot.ingress_diagnostic_id,
         source_ingress_event_id: snapshot.source_ingress_event_id,
+        delivery_target: snapshot.delivery_target,
     }
 }
 

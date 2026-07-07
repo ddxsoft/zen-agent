@@ -76,6 +76,27 @@ fn proto_contains_memory_importance_review_surface() {
 }
 
 #[test]
+fn channel_prompt_evidence_snapshot_carries_delivery_target() {
+    let evidence = zen_agent_proto::control::ChannelPromptEvidenceSnapshot {
+        task_id: "task-1".to_owned(),
+        adapter_id: "email.default".to_owned(),
+        channel_kind: "EMAIL".to_owned(),
+        risk_class: "USER_EXTERNAL".to_owned(),
+        external_message_id: "msg-1".to_owned(),
+        external_thread_id: "thread-1".to_owned(),
+        external_user_id: "user-1".to_owned(),
+        identity_binding_id: "identity-1".to_owned(),
+        thread_binding_id: "thread-binding-1".to_owned(),
+        binding_state: "ACTIVE".to_owned(),
+        attachment_skipped_reason: String::new(),
+        ingress_diagnostic_id: "diag-1".to_owned(),
+        source_ingress_event_id: "ingress-1".to_owned(),
+        delivery_target: "email.default:email:thread-1".to_owned(),
+    };
+    assert_eq!(evidence.delivery_target, "email.default:email:thread-1");
+}
+
+#[test]
 fn proto_contains_memory_quality_surface() {
     let proto = include_str!("../proto/zen_agent/control_plane.proto");
     assert!(proto.contains("message GetMemoryQualityRequest"));

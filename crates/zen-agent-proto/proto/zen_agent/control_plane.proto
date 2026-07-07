@@ -689,6 +689,7 @@ message ChannelPromptEvidenceSnapshot {
   string attachment_skipped_reason = 11;
   string ingress_diagnostic_id = 12;
   string source_ingress_event_id = 13;
+  string delivery_target = 14;
 }
 
 message DraftFollowUpResumeSnapshot {

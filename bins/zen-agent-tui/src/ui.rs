@@ -3580,12 +3580,13 @@ fn format_learning_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String 
 
 fn format_channel_prompt_evidence_summary(snapshot: &ChannelPromptEvidenceSnapshot) -> String {
     format!(
-        "{} {} {} {} {}",
+        "{} {} {} {} {} {}",
         snapshot.adapter_id,
         snapshot.external_message_id,
         snapshot.external_thread_id,
         snapshot.binding_state,
-        snapshot.attachment_skipped_reason
+        snapshot.attachment_skipped_reason,
+        snapshot.delivery_target
     )
 }
 
