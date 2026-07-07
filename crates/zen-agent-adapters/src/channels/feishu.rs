@@ -278,7 +278,6 @@ impl FeishuHttpClientPort for ScriptedFeishuHttpClient {
 pub struct FeishuOutboundTransport<R, H> {
     resolver: R,
     http: H,
-    tenant_token_cache: Arc<Mutex<Option<String>>>,
 }
 
 impl<R, H> FeishuOutboundTransport<R, H>
@@ -287,18 +286,13 @@ where
     H: FeishuHttpClientPort,
 {
     pub fn new(resolver: R, http: H) -> Self {
-        Self {
-            resolver,
-            http,
-            tenant_token_cache: Arc::new(Mutex::new(None)),
-        }
+        Self { resolver, http }
     }
 
     pub fn with_http(self, http: H) -> Self {
         Self {
             resolver: self.resolver,
             http,
-            tenant_token_cache: self.tenant_token_cache,
         }
     }
 
@@ -532,9 +526,6 @@ where
         config: &zen_agent_domain::FeishuChannelConfig,
         timeout_ms: u64,
     ) -> std::result::Result<String, FeishuChannelReasonCode> {
-        if let Some(token) = self.tenant_token_cache.lock().unwrap().clone() {
-            return Ok(token);
-        }
         let app_secret = self
             .resolver
             .resolve_app_secret(&config.app_secret_ref)
@@ -566,13 +557,10 @@ where
         if body.get("code").and_then(Value::as_i64).unwrap_or(-1) != 0 {
             return Err(FeishuChannelReasonCode::DeliveryAuthRejected);
         }
-        let token = body
-            .get("tenant_access_token")
+        body.get("tenant_access_token")
             .and_then(Value::as_str)
             .map(ToOwned::to_owned)
-            .ok_or(FeishuChannelReasonCode::DeliverySchemaMismatch)?;
-        *self.tenant_token_cache.lock().unwrap() = Some(token.clone());
-        Ok(token)
+            .ok_or(FeishuChannelReasonCode::DeliverySchemaMismatch)
     }
 }
 

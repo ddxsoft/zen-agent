@@ -471,11 +471,23 @@ async fn outbound_feishu_text_draft_lifecycle_uses_feishu_message_boundary(
             ))
             .push_response(FeishuHttpResponse::json(
                 200,
-                r#"{"code":0,"msg":"success"}"#,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
             ))
             .push_response(FeishuHttpResponse::json(
                 200,
                 r#"{"code":0,"msg":"success"}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"success"}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
             ))
             .push_response(FeishuHttpResponse::json(
                 200,
@@ -515,28 +527,52 @@ async fn outbound_feishu_text_draft_lifecycle_uses_feishu_message_boundary(
         .await?;
 
     let calls = adapter.http_calls();
-    assert_eq!(calls[1].method, "POST");
-    assert_eq!(calls[1].path, "/open-apis/im/v1/messages?receive_id_type=chat_id");
-    assert_eq!(calls[1].json_body["receive_id"], "oc_fixture_chat");
-    assert_eq!(calls[1].json_body["msg_type"], "text");
+    let token_calls = calls
+        .iter()
+        .filter(|call| call.path == "/open-apis/auth/v3/tenant_access_token/internal")
+        .count();
+    assert_eq!(token_calls, 4);
+
+    let message_calls: Vec<_> = calls
+        .iter()
+        .filter(|call| call.path != "/open-apis/auth/v3/tenant_access_token/internal")
+        .collect();
+
+    assert_eq!(message_calls.len(), 4);
+    assert_eq!(message_calls[0].method, "POST");
     assert_eq!(
-        calls[1].json_body["content"],
+        message_calls[0].path,
+        "/open-apis/im/v1/messages?receive_id_type=chat_id"
+    );
+    assert_eq!(message_calls[0].json_body["receive_id"], "oc_fixture_chat");
+    assert_eq!(message_calls[0].json_body["msg_type"], "text");
+    assert_eq!(
+        message_calls[0].json_body["content"],
         serde_json::json!("{\"text\":\"draft text\"}")
     );
-    assert_eq!(calls[2].method, "PATCH");
-    assert_eq!(calls[2].path, "/open-apis/im/v1/messages/om_fixture_draft");
+    assert_eq!(message_calls[1].method, "PATCH");
     assert_eq!(
-        calls[2].json_body["content"],
+        message_calls[1].path,
+        "/open-apis/im/v1/messages/om_fixture_draft"
+    );
+    assert_eq!(
+        message_calls[1].json_body["content"],
         serde_json::json!("{\"text\":\"updated text\"}")
     );
-    assert_eq!(calls[3].method, "PATCH");
-    assert_eq!(calls[3].path, "/open-apis/im/v1/messages/om_fixture_draft");
+    assert_eq!(message_calls[2].method, "PATCH");
     assert_eq!(
-        calls[3].json_body["content"],
+        message_calls[2].path,
+        "/open-apis/im/v1/messages/om_fixture_draft"
+    );
+    assert_eq!(
+        message_calls[2].json_body["content"],
         serde_json::json!("{\"text\":\"final text\"}")
     );
-    assert_eq!(calls[4].method, "DELETE");
-    assert_eq!(calls[4].path, "/open-apis/im/v1/messages/om_fixture_draft");
+    assert_eq!(message_calls[3].method, "DELETE");
+    assert_eq!(
+        message_calls[3].path,
+        "/open-apis/im/v1/messages/om_fixture_draft"
+    );
     Ok(())
 }
 
