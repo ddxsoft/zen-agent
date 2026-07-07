@@ -42,11 +42,14 @@ async fn main() -> Result<()> {
         }
         Command::Serve { config } => {
             let config = load_channeld_config(config.as_deref())?;
+            let snapshot = zen_agent_channeld::run_m1_serve_skeleton(config)?;
             tracing::info!(
-                feishu_webhook_enabled = config.feishu_webhook.enabled,
-                email_poll_enabled = config.email_poll.enabled,
-                health_enabled = config.health.enabled,
-                "channeld M1 command loaded config without starting runtime loops"
+                feishu_webhook_enabled = snapshot.feishu_webhook_enabled,
+                email_poll_enabled = snapshot.email_poll_enabled,
+                health_enabled = snapshot.health_enabled,
+                listener_state = snapshot.listener_state,
+                poll_state = snapshot.poll_state,
+                "channeld M1 serve skeleton completed without starting runtime loops"
             );
             Ok(())
         }

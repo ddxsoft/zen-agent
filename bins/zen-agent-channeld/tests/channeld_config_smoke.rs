@@ -165,3 +165,32 @@ fn health_snapshot_is_local_and_redaction_safe() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn serve_skeleton_returns_snapshot_when_all_runtime_features_are_disabled() -> anyhow::Result<()> {
+    let config = zen_agent_channeld::config::ChanneldConfig::default();
+    let snapshot = zen_agent_channeld::run_m1_serve_skeleton(config)?;
+    assert_eq!(snapshot.service_connection_state, "not_started");
+    assert_eq!(snapshot.listener_state, "not_started");
+    assert_eq!(snapshot.poll_state, "not_started");
+    assert!(!snapshot.feishu_webhook_enabled);
+    assert!(!snapshot.email_poll_enabled);
+    assert!(!snapshot.health_enabled);
+    Ok(())
+}
+
+#[test]
+fn serve_skeleton_rejects_enabled_runtime_features_until_m4() {
+    let mut config = zen_agent_channeld::config::ChanneldConfig::default();
+    config.feishu_webhook.enabled = true;
+    config.email_poll.enabled = true;
+    config.health.enabled = true;
+
+    let error = zen_agent_channeld::run_m1_serve_skeleton(config)
+        .expect_err("M1 serve must reject enabled runtime features");
+    assert!(
+        error
+            .to_string()
+            .contains("runtime loops are not implemented until v0.11.1-M4")
+    );
+}
