@@ -353,6 +353,33 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
             source_ingress_event_id: evidence.source_ingress_event_id,
             delivery_target: evidence.delivery_target,
         };
+        if let Some(config) = self.channel_stream_supervisor_config() {
+            if config.enabled {
+                if let Ok(outcome) = self
+                    .services
+                    .channel
+                    .run_channel_stream_supervisor_for_task(
+                        completed_task.task_id.clone(),
+                        completed_task.session_id.clone(),
+                        payload.clone(),
+                        events.clone(),
+                        assistant_text.to_owned(),
+                        config,
+                    )
+                    .await
+                {
+                    if matches!(
+                        outcome.terminal_state.as_str(),
+                        "stream_finalized"
+                            | "atomic_fallback"
+                            | "skipped_empty_final_text"
+                            | "skipped_missing_thread_binding"
+                    ) {
+                        return;
+                    }
+                }
+            }
+        }
         let _queue_result = self
             .services
             .channel
@@ -362,6 +389,12 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
                 assistant_text.to_owned(),
             )
             .await;
+    }
+
+    fn channel_stream_supervisor_config(
+        &self,
+    ) -> Option<crate::channel::workflow::stream::ChannelStreamSupervisorConfig> {
+        Some(self.options.channel_streaming.clone())
     }
 
     async fn append_task_state_changed(

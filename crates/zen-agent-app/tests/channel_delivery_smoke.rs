@@ -406,6 +406,44 @@ async fn stream_fallback_queues_atomic_attempt_under_same_task_link() -> anyhow:
     Ok(())
 }
 
+#[tokio::test]
+async fn task_completion_delivery_idempotency_covers_stream_sent() -> anyhow::Result<()> {
+    let fixture = build_stream_delivery_fixture("m4-stream-sent").await?;
+    let task_id = TaskId(Uuid::new_v4());
+    let evidence = fixture.channel_prompt_evidence(&task_id, "m4-stream-sent-msg");
+
+    let sent = fixture
+        .service
+        .channel()
+        .record_channel_stream_finalized_delivery(
+            task_id.clone(),
+            evidence.clone(),
+            "stream final".to_owned(),
+            "sha256:m4-stream-sent".to_owned(),
+        )
+        .await?
+        .expect("stream sent");
+    let atomic = fixture
+        .service
+        .channel()
+        .queue_channel_task_completion_delivery(task_id, evidence, "stream final".to_owned())
+        .await?
+        .expect("linked");
+
+    assert_eq!(sent.delivery_attempt_id, atomic.delivery_attempt_id);
+    assert_eq!(sent.delivery_state, "SENT");
+    assert_eq!(
+        fixture
+            .service
+            .channel()
+            .list_channel_delivery_attempts(10)
+            .await?
+            .len(),
+        1
+    );
+    Ok(())
+}
+
 
 #[tokio::test]
 async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() -> anyhow::Result<()>

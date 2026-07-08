@@ -68,6 +68,7 @@ pub struct RuntimeDependencyConfig {
     context_budget_policy: Option<ContextBudgetPolicy>,
     context_budget_policy_override: Option<ContextBudgetPolicyOverride>,
     context_reduction_policy: Option<ContextReductionPolicy>,
+    channel_streaming: Option<crate::channel::workflow::stream::ChannelStreamSupervisorConfig>,
     channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
 }
 
@@ -279,6 +280,14 @@ impl RuntimeBuilder {
         self
     }
 
+    pub fn with_channel_streaming_config_for_test(
+        mut self,
+        config: crate::channel::workflow::stream::ChannelStreamSupervisorConfig,
+    ) -> Self {
+        self.config.channel_streaming = Some(config);
+        self
+    }
+
     pub async fn build(self) -> anyhow::Result<ZenAgentApp> {
         let config = self.config.clone();
         let runtime_options = self.runtime_options();
@@ -440,6 +449,7 @@ impl RuntimeBuilder {
             context_budget_policy: self.config.context_budget_policy.unwrap_or_default(),
             context_budget_policy_override: self.config.context_budget_policy_override,
             context_reduction_policy: self.config.context_reduction_policy.unwrap_or_default(),
+            channel_streaming: self.config.channel_streaming.unwrap_or_default(),
             channel_transport_registry: self.config.channel_transport_registry,
             ..RuntimeOptions::default()
         }

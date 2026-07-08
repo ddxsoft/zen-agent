@@ -882,6 +882,26 @@ impl ChannelService {
         .await
     }
 
+    pub(crate) async fn run_channel_stream_supervisor_for_task(
+        &self,
+        task_id: TaskId,
+        session_id: SessionId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        events: Vec<RuntimeEventRecord>,
+        assistant_text: String,
+        config: stream_workflow::ChannelStreamSupervisorConfig,
+    ) -> Result<stream_workflow::ChannelStreamSupervisorOutcome> {
+        self.run_channel_stream_supervisor(stream_workflow::ChannelStreamSupervisorInput {
+            task_id,
+            session_id,
+            evidence,
+            events,
+            final_assistant_text: assistant_text,
+            config,
+        })
+        .await
+    }
+
     pub(crate) async fn list_channel_delivery_attempts(
         &self,
         limit: usize,

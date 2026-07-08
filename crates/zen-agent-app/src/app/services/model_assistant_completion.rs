@@ -75,6 +75,10 @@ pub(crate) trait ModelAssistantCompletionRuntimePort: Sync {
         assistant_text: &str,
     );
 
+    fn channel_stream_supervisor_config(
+        &self,
+    ) -> Option<crate::channel::workflow::stream::ChannelStreamSupervisorConfig>;
+
     async fn append_task_state_changed(
         &self,
         session_id: &SessionId,

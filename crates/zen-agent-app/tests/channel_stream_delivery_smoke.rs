@@ -4,19 +4,21 @@ use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_app::{
-    ChannelBindingReviewRequest, ChannelStreamSupervisorConfig, ChannelStreamSupervisorInput,
-    RuntimeTestBuilder,
+    ChannelBindingReviewRequest, ChannelIngressRequest, ChannelStreamSupervisorConfig,
+    ChannelStreamSupervisorInput, RuntimeBuilder, RuntimeTestBuilder,
 };
 use zen_agent_domain::{
     AssistantDeltaPayload, AssistantTurnCompletedPayload, ChannelPromptEvidenceRecordedPayload,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
     FeishuCallbackEventMode, FeishuChannelConfig, FeishuChannelConfigId,
-    FeishuChannelReadinessState, FeishuChannelReasonCode, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, SessionId, TaskId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, ModelMessage, RuntimeEventId,
+    RuntimeEventKind, RuntimeEventRecord, SessionId, TaskId,
 };
 use zen_agent_ports::{
     ChannelStreamAbandonRequest, ChannelStreamDeliveryPort, ChannelStreamDraftRequest,
     ChannelStreamDraftResult, ChannelStreamFinalizeRequest, ChannelStreamUpdateRequest,
-    DraftHandle, CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
+    ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream, DraftHandle,
+    CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
 };
 
 #[derive(Default)]
@@ -99,6 +101,93 @@ impl ChannelStreamDeliveryPort for ScriptedStreamDelivery {
             .push("abandon".to_owned());
         Ok(())
     }
+}
+
+#[derive(Clone)]
+struct PlannedStreamingChatModel;
+
+#[async_trait]
+impl ChatModelPort for PlannedStreamingChatModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("complete fallback should not run"),
+            },
+        })
+    }
+
+    async fn stream(&self, _request: ChatCompletionRequest) -> Result<ChatModelStream> {
+        Ok(Box::pin(tokio_stream::iter(vec![
+            Ok(ChatModelStreamEvent::MessageStarted),
+            Ok(ChatModelStreamEvent::AssistantTextDelta {
+                delta: "hook ".to_owned(),
+            }),
+            Ok(ChatModelStreamEvent::AssistantTextDelta {
+                delta: "streamed".to_owned(),
+            }),
+            Ok(ChatModelStreamEvent::MessageEnded {
+                finish_reason: Some("stop".to_owned()),
+            }),
+        ])))
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "stream-hook-test".to_owned(),
+            model: "stream-hook-model".to_owned(),
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: None,
+        }
+    }
+}
+
+#[tokio::test]
+async fn task_completion_hook_uses_stream_when_enabled_and_capable() -> Result<()> {
+    let fixture = build_feishu_stream_fixture_with_streaming_hook(
+        "hook1",
+        None,
+        supervisor_config(true, 1),
+    )
+    .await?;
+
+    let accepted = fixture
+        .service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: "hook1_msg".to_owned(),
+            external_thread_id: fixture.external_thread_id.clone(),
+            external_user_id: "ou_stream_user".to_owned(),
+            text: "please answer through the streaming task completion hook".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    assert_eq!(accepted.task_lifecycle_state, "COMPLETED");
+    assert_eq!(
+        fixture.stream.recorded_calls(),
+        vec![
+            "send:hook ".to_owned(),
+            "update:hook ".to_owned(),
+            "update:hook streamed".to_owned(),
+            "finalize:hook streamed".to_owned(),
+        ]
+    );
+    let attempts = fixture.service.channel().list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].state, "SENT");
+    assert_eq!(attempts[0].thread_binding_id, fixture.thread_binding_id);
+    Ok(())
 }
 
 #[tokio::test]
@@ -483,6 +572,36 @@ async fn build_feishu_stream_fixture_with_config(
         .with_channel_transport_registry(Arc::new(registry))
         .build_app()
         .await?;
+    finish_feishu_stream_fixture_setup(name, include_config, stream, service).await
+}
+
+async fn build_feishu_stream_fixture_with_streaming_hook(
+    name: &str,
+    fail_update_after: Option<usize>,
+    stream_config: ChannelStreamSupervisorConfig,
+) -> Result<FeishuStreamFixture> {
+    let stream = Arc::new(ScriptedStreamDelivery::default());
+    stream.set_fail_update_after(fail_update_after);
+    let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
+        .with_feishu_stream_for_test(stream.clone());
+    let database_url = temp_sqlite_database_url(name);
+    let workspace_root = std::env::temp_dir().join(format!("zen-agent-{name}-workspace"));
+    let service = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .with_workspace_root(workspace_root)
+        .with_channel_transport_registry(Arc::new(registry))
+        .with_channel_streaming_config_for_test(stream_config)
+        .build_with_chat_model(PlannedStreamingChatModel)
+        .await?;
+    finish_feishu_stream_fixture_setup(name, true, stream, service).await
+}
+
+async fn finish_feishu_stream_fixture_setup(
+    name: &str,
+    include_config: bool,
+    stream: Arc<ScriptedStreamDelivery>,
+    service: zen_agent_app::ZenAgentApp,
+) -> Result<FeishuStreamFixture> {
     service.channel().ensure_builtin_channel_seeds().await?;
     service
         .channel()
@@ -522,6 +641,11 @@ async fn build_feishu_stream_fixture_with_config(
         external_thread_id,
         thread_binding_id,
     })
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let path = std::env::temp_dir().join(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }
 
 async fn build_email_stream_fixture(name: &str) -> Result<EmailStreamFixture> {

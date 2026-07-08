@@ -190,6 +190,7 @@ pub(crate) struct RuntimeOptions {
     pub context_reduction_policy: ContextReductionPolicy,
     pub hybrid_recall_triage_evidence:
         Option<crate::app::services::memory::HybridRecallTriageEvidenceInput>,
+    pub channel_streaming: crate::channel::workflow::stream::ChannelStreamSupervisorConfig,
     pub channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
 }
 impl std::fmt::Debug for RuntimeOptions {

@@ -23,6 +23,18 @@ pub struct ChannelStreamSupervisorConfig {
     pub timeout_ms: u64,
 }
 
+impl Default for ChannelStreamSupervisorConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            stream_update_interval_ms: 1_500,
+            stream_min_chars_delta: 64,
+            edit_failure_threshold: 1,
+            timeout_ms: 1_000,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ChannelStreamSupervisorInput {
     pub task_id: TaskId,
