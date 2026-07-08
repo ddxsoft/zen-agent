@@ -105,11 +105,13 @@ fn tui_renders_scheduled_automation_run_diagnostics() {
         blocked_reason: String::new(),
         degraded_reason: String::new(),
         graph_evidence_pointer: "SCHEDULED_GRAPH_HANDOFF:WATCH_TRIGGER:trigger-1:RUN:1".to_owned(),
+        ..Default::default()
     }];
     let tick = zen_agent_tui::client::ScheduledAutomationTickResult {
         deduped_count: 1,
         missed_count: 2,
         retry_scheduled_count: 3,
+        ..Default::default()
     };
 
     let rendered = zen_agent_tui::ui::render_scheduled_automation_run_diagnostics_for_test(
@@ -200,12 +202,18 @@ fn status_screen_renders_control_plane_snapshot() {
         skill_packages: vec![
             zen_agent_tui::client::SkillPackageSummarySnapshot {
                 name: "skill.safe-execution".to_owned(),
+                description: String::new(),
+                version: String::new(),
+                category: String::new(),
+                tags: vec![],
                 source: "Static".to_owned(),
+                format: String::new(),
                 runtime_state: "enabled".to_owned(),
                 disabled_reason: String::new(),
                 scan_verdict: "allow".to_owned(),
                 is_attachable: true,
                 readiness_state: "ready".to_owned(),
+                linked_file_count: 0,
                 latest_evidence_kind: "attached".to_owned(),
                 latest_evidence_reason_code: String::new(),
                 latest_evidence_reason: String::new(),
@@ -222,12 +230,18 @@ fn status_screen_renders_control_plane_snapshot() {
             },
             zen_agent_tui::client::SkillPackageSummarySnapshot {
                 name: "skill.disabled".to_owned(),
+                description: String::new(),
+                version: String::new(),
+                category: String::new(),
+                tags: vec![],
                 source: "Profile".to_owned(),
+                format: String::new(),
                 runtime_state: "disabled".to_owned(),
                 disabled_reason: "operator disabled".to_owned(),
                 scan_verdict: "allow".to_owned(),
                 is_attachable: false,
                 readiness_state: "disabled".to_owned(),
+                linked_file_count: 0,
                 latest_evidence_kind: "skipped".to_owned(),
                 latest_evidence_reason_code: "operator_disabled".to_owned(),
                 latest_evidence_reason: "operator disabled".to_owned(),
@@ -244,12 +258,18 @@ fn status_screen_renders_control_plane_snapshot() {
             },
             zen_agent_tui::client::SkillPackageSummarySnapshot {
                 name: "skill.setup-needed".to_owned(),
+                description: String::new(),
+                version: String::new(),
+                category: String::new(),
+                tags: vec![],
                 source: "Workspace".to_owned(),
+                format: String::new(),
                 runtime_state: "enabled".to_owned(),
                 disabled_reason: String::new(),
                 scan_verdict: "warn".to_owned(),
                 is_attachable: false,
                 readiness_state: "setup_needed".to_owned(),
+                linked_file_count: 0,
                 latest_evidence_kind: "skipped".to_owned(),
                 latest_evidence_reason_code: "missing_env".to_owned(),
                 latest_evidence_reason: "requires API_TOKEN".to_owned(),
@@ -331,6 +351,7 @@ fn tui_status_renders_remote_registry_review_summary() {
                 latest_refresh_blocked_entry_count: 0,
                 redaction_marker: "names_only".to_owned(),
                 next_action: Some("Review catalog entries.".to_owned()),
+                ..Default::default()
             },
         ],
         remote_staged_proposals: vec![
@@ -341,6 +362,7 @@ fn tui_status_renders_remote_registry_review_summary() {
                 target_kind: "skill_package.import_candidate".to_owned(),
                 state: "staged".to_owned(),
                 redaction_marker: "names_only".to_owned(),
+                ..Default::default()
             },
         ],
     };
@@ -939,6 +961,14 @@ fn memory_deposition_and_recall_diagnostics_render_without_memory_previews() {
             summary: Some("2 bounded citations".to_owned()),
             rendered_chars: 180,
             diagnostics_degraded_reason: None,
+            adapter_path: String::new(),
+            candidate_count: 0,
+            scored_count: 0,
+            post_min_score_count: 0,
+            selected_count: 0,
+            zero_match_bucket: None,
+            degraded_reason: None,
+            top_result_breakdown: None,
         }),
         ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
     };
@@ -1785,22 +1815,20 @@ fn tui_renders_channel_status_panel() {
 }
 
 #[test]
-fn tui_maps_feishu_check_snapshot_from_proto() {
-    let snapshot = zen_agent_tui::client::map_feishu_check_snapshot_for_test(
-        zen_agent_proto::control::FeishuChannelCheckEvidenceSnapshot {
-            adapter_id: "feishu.default".to_owned(),
-            state: "blocked".to_owned(),
-            reason_code: "channel.feishu.delivery.network_egress_denied".to_owned(),
-            transport: "http".to_owned(),
-            endpoint_host_summary: "open.feishu.cn".to_owned(),
-            credential_ref_summary: vec!["app_id ref:present".to_owned()],
-            trust_posture: "trusted".to_owned(),
-            network_egress_posture: "blocked".to_owned(),
-            redaction_marker: "redacted:feishu-transport-check:v1".to_owned(),
-            message: Some("network policy blocked".to_owned()),
-            checked_at: "2026-05-28T00:00:00Z".to_owned(),
-        },
-    );
+fn tui_renders_feishu_check_snapshot_fixture_without_proto_mapping() {
+    let snapshot = zen_agent_tui::client::FeishuCheckSnapshot {
+        adapter_id: "feishu.default".to_owned(),
+        state: "blocked".to_owned(),
+        reason_code: "channel.feishu.delivery.network_egress_denied".to_owned(),
+        transport: "http".to_owned(),
+        endpoint_host_summary: "open.feishu.cn".to_owned(),
+        credential_ref_summary: vec!["app_id ref:present".to_owned()],
+        trust_posture: "trusted".to_owned(),
+        network_egress_posture: "blocked".to_owned(),
+        redaction_marker: "redacted:feishu-transport-check:v1".to_owned(),
+        message: Some("network policy blocked".to_owned()),
+        checked_at: "2026-05-28T00:00:00Z".to_owned(),
+    };
 
     assert_eq!(snapshot.adapter_id, "feishu.default");
     assert_eq!(
@@ -2131,16 +2159,22 @@ fn tui_renders_skill_lifecycle_registry() {
         &[zen_agent_tui::client::SkillRegistryEntrySnapshot {
             skill_registry_entry_id: "entry-1".to_owned(),
             stable_name: "skill.lifecycle.concise-planning".to_owned(),
+            display_name: String::new(),
+            description: String::new(),
             state: "ACTIVE".to_owned(),
             active_version_id: Some("version-1".to_owned()),
+            source_candidate_id: None,
             versions: vec![zen_agent_tui::client::SkillVersionSnapshot {
                 skill_version_id: "version-1".to_owned(),
                 version: 1,
                 rollout_state: "ACTIVE".to_owned(),
+                context_titles: vec![],
                 usage_count: 3,
                 successful_usage_count: 2,
                 failed_usage_count: 1,
+                operator_correction_count: 0,
                 latest_outcome: Some("COMPLETED".to_owned()),
+                source_candidate_id: None,
                 filesystem_provenance_kind: None,
                 filesystem_package_name: None,
                 filesystem_package_version: None,
@@ -2165,16 +2199,22 @@ fn tui_renders_skill_lifecycle_filesystem_provenance() {
         &[zen_agent_tui::client::SkillRegistryEntrySnapshot {
             skill_registry_entry_id: "entry-1".to_owned(),
             stable_name: "skill.lifecycle.planner".to_owned(),
+            display_name: String::new(),
+            description: String::new(),
             state: "ACTIVE".to_owned(),
             active_version_id: Some("version-1".to_owned()),
+            source_candidate_id: None,
             versions: vec![zen_agent_tui::client::SkillVersionSnapshot {
                 skill_version_id: "version-1".to_owned(),
                 version: 1,
                 rollout_state: "ACTIVE".to_owned(),
+                context_titles: vec![],
                 usage_count: 0,
                 successful_usage_count: 0,
                 failed_usage_count: 0,
+                operator_correction_count: 0,
                 latest_outcome: None,
+                source_candidate_id: None,
                 filesystem_provenance_kind: Some("IMPORTED_PACKAGE".to_owned()),
                 filesystem_package_name: Some("skill.planner".to_owned()),
                 filesystem_package_version: Some("0.5.4".to_owned()),
@@ -3131,7 +3171,7 @@ async fn tui_client_can_submit_watch_and_approve_without_runtime_ownership() -> 
         vec![],
     )
     .await?;
-    let events = zen_agent_tui::client::watch_session_events_until(
+    let events = zen_agent_tui::client::watch_chat_runtime_events(
         endpoint.clone(),
         session_id,
         before.runtime_event_count,
@@ -3585,11 +3625,17 @@ async fn spawn_test_server_with_database(
     let endpoint = format!("http://{}", addr);
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let database_url = database_url.to_owned();
+    let mut config = zen_agent_service::config::resolve_service_config(
+        Some(addr),
+        Some(database_url),
+        None,
+    )?;
+    config.workspace_root = temp_workspace_root("tui-smoke-workspace")?;
 
     let server_task = tokio::spawn(async move {
-        zen_agent_service::run_with_listener_shutdown_and_database_url(
+        zen_agent_service::run_with_listener_config_shutdown(
             listener,
-            database_url,
+            config,
             async move {
                 let _ = shutdown_rx.await;
             },
@@ -3718,9 +3764,13 @@ fn task_snapshot(task_id: &str, lifecycle_state: &str) -> zen_agent_tui::client:
         task_id: task_id.to_owned(),
         session_id: "session-1".to_owned(),
         lifecycle_state: lifecycle_state.to_owned(),
+        workspace_id: "workspace-1".to_owned(),
         input_text: "tool:native.fs.write".to_owned(),
+        task_event_count: 0,
         last_event_type: "TaskTransitioned".to_owned(),
+        latest_approval_request_id: String::new(),
         latest_approval_request_state: "PENDING".to_owned(),
+        latest_background_job_id: String::new(),
         latest_background_job_state: String::new(),
     }
 }
@@ -3786,6 +3836,13 @@ fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
     sqlite_url_from_path(path)
+}
+
+fn temp_workspace_root(name: &str) -> Result<PathBuf> {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&path)?;
+    Ok(path)
 }
 
 fn sqlite_url_from_path(path: PathBuf) -> String {

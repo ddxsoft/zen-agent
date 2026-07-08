@@ -2,7 +2,7 @@ pub mod client;
 pub mod config;
 pub mod ui;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::path::PathBuf;
 use tokio::sync::mpsc;
@@ -215,7 +215,8 @@ pub async fn run_interactive_chat_script_for_test(
                     state.composer_text.clone(),
                     vec![],
                 )
-                .await?;
+                .await
+                .context("interactive chat submit prompt failed")?;
                 state.composer_text.clear();
             }
             InteractiveChatTestAction::Approve(note) => {
@@ -226,7 +227,8 @@ pub async fn run_interactive_chat_script_for_test(
                         "approve".to_owned(),
                         note,
                     )
-                    .await?;
+                    .await
+                    .context("interactive chat approve failed")?;
                 } else {
                     state.status_line = "no pending approval".to_owned();
                 }
@@ -246,7 +248,8 @@ pub async fn run_interactive_chat_script_for_test(
                         "deny".to_owned(),
                         note,
                     )
-                    .await?;
+                    .await
+                    .context("interactive chat deny failed")?;
                 } else {
                     state.status_line = "no pending approval".to_owned();
                 }
@@ -259,7 +262,9 @@ pub async fn run_interactive_chat_script_for_test(
                     .max(snapshot.session.runtime_event_count);
             }
             InteractiveChatTestAction::Interrupt => {
-                client::interrupt_session(endpoint.clone(), session_id.clone()).await?;
+                client::interrupt_session(endpoint.clone(), session_id.clone())
+                    .await
+                    .context("interactive chat interrupt failed")?;
                 let snapshot =
                     client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone())
                         .await?;
@@ -270,7 +275,9 @@ pub async fn run_interactive_chat_script_for_test(
                     .max(snapshot.session.runtime_event_count);
             }
             InteractiveChatTestAction::Resume => {
-                client::resume_session(endpoint.clone(), session_id.clone()).await?;
+                client::resume_session(endpoint.clone(), session_id.clone())
+                    .await
+                    .context("interactive chat resume failed")?;
                 let snapshot =
                     client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone())
                         .await?;
@@ -293,7 +300,7 @@ pub async fn run_interactive_chat_script_for_test(
                     .max(snapshot.session.runtime_event_count);
             }
             InteractiveChatTestAction::WaitForEvent(kind) => loop {
-                let batch = client::watch_session_events_until(
+                let batch = client::watch_chat_runtime_events(
                     endpoint.clone(),
                     session_id.clone(),
                     after_sequence_no,
@@ -371,7 +378,7 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
     tokio::spawn(async move {
         let mut cursor = after_sequence_no;
         loop {
-            match client::watch_session_events_until(
+            match client::watch_chat_runtime_events(
                 watch_endpoint.clone(),
                 watch_session_id.clone(),
                 cursor,
@@ -405,7 +412,7 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    let result = async {
+    let result: Result<()> = async {
         loop {
             while let Ok(batch) = event_rx.try_recv() {
                 for event in &batch {
@@ -454,7 +461,7 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
                                     if is_already_resolved_approval_error(&error) {
                                         state.status_line = "approval already resolved".to_owned();
                                     } else {
-                                        return Err(error);
+                                        return Err(error.into());
                                     }
                                 }
                             }
@@ -474,7 +481,7 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
                                     if is_already_resolved_approval_error(&error) {
                                         state.status_line = "approval already resolved".to_owned();
                                     } else {
-                                        return Err(error);
+                                        return Err(error.into());
                                     }
                                 }
                             }
@@ -608,7 +615,7 @@ pub fn handle_interactive_key_event_for_test(state: &mut ui::InteractiveChatStat
     let _ = handle_interactive_key_event(state, key);
 }
 
-fn is_already_resolved_approval_error(error: &anyhow::Error) -> bool {
+fn is_already_resolved_approval_error(error: &impl std::fmt::Display) -> bool {
     error
         .to_string()
         .contains("approval request already resolved")

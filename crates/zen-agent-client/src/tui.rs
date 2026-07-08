@@ -1,6 +1,17 @@
 use crate::error::ClientError;
 use crate::snapshots::*;
 
+pub async fn fetch_status_snapshot(
+    endpoint: String,
+) -> Result<ControlPlaneStatusSnapshot, ClientError> {
+    let mut snapshot = crate::health::fetch_status_snapshot(endpoint.clone()).await?;
+    snapshot.skill_packages = crate::skill::list_skill_packages(endpoint.clone()).await?;
+    snapshot.remote_registries = crate::mcp::list_remote_registries(endpoint.clone()).await?;
+    snapshot.remote_staged_proposals =
+        crate::mcp::list_remote_registry_staged_proposals(endpoint).await?;
+    Ok(snapshot)
+}
+
 pub async fn fetch_tasks_snapshot(endpoint: String) -> Result<Vec<TaskSnapshot>, ClientError> {
     crate::task::list_tasks(endpoint).await
 }

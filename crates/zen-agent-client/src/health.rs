@@ -57,6 +57,9 @@ pub async fn fetch_status_snapshot(
         phase: version.phase,
         session_store_ready: session.session_store_ready,
         supported_rpcs: session.supported_rpcs,
+        skill_packages: Vec::new(),
+        remote_registries: Vec::new(),
+        remote_staged_proposals: Vec::new(),
     })
 }
 

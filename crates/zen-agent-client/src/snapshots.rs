@@ -7,6 +7,9 @@ pub struct ControlPlaneStatusSnapshot {
     pub phase: String,
     pub session_store_ready: bool,
     pub supported_rpcs: Vec<String>,
+    pub skill_packages: Vec<SkillPackageSummarySnapshot>,
+    pub remote_registries: Vec<RemoteRegistrySourceOperatorSnapshot>,
+    pub remote_staged_proposals: Vec<RemoteRegistryStagedProposalSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1246,6 +1249,9 @@ pub struct SkillPackageSummarySnapshot {
     pub is_attachable: bool,
     pub readiness_state: String,
     pub linked_file_count: u32,
+    pub latest_evidence_kind: String,
+    pub latest_evidence_reason_code: String,
+    pub latest_evidence_reason: String,
     pub reason_code: String,
     pub attach_decision: String,
     pub script_warning_count: u32,
@@ -1589,6 +1595,19 @@ pub struct ChannelTransportTestResultSnapshot {
 pub struct ChannelTransportPollSnapshot {
     pub adapter_id: String,
     pub cursor: String,
+    pub next_cursor: String,
+    pub polled_messages: u32,
+    pub accepted_messages: u32,
+    pub review_needed: u32,
+    pub duplicate_messages: u32,
+    pub degraded_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelTransportPilotSnapshot {
+    pub adapter_id: String,
+    pub status: String,
+    pub details: String,
     pub next_cursor: String,
     pub polled_messages: u32,
     pub accepted_messages: u32,
