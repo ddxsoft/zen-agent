@@ -22,4 +22,4 @@ Task 1: complete (commits 1a8f366..328d7ea, review clean)
 Task 2: complete (commits 295d00c..4bf8e89, worker implementation + local post-review fix clean)
 Task 3: complete (commit 1e48582, local batch review clean)
 Task 4: complete (commit e681756, local batch review clean)
-Task 5: pending
+Task 5: complete (commit 97e6b9c, M4 evidence and carry-forward gates clean)
