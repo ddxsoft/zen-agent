@@ -88,3 +88,33 @@ fn approval_module_reexports_approval_rpc_functions() {
     let _: fn(String) -> _ = zen_agent_client::list_remembered_approvals;
     let _: fn(String, String) -> _ = zen_agent_client::revoke_remembered_approval;
 }
+
+#[test]
+fn channel_module_reexports_channel_rpc_functions() {
+    let _: fn(String) -> _ = zen_agent_client::list_channels;
+    let _: fn(String, String, bool) -> _ = zen_agent_client::set_channel_enabled;
+    let _: fn(String, String) -> _ = zen_agent_client::test_channel;
+    let _: fn(String, String) -> _ = zen_agent_client::test_channel_transport;
+    let _: fn(String, String, Option<String>, usize) -> _ = zen_agent_client::poll_channel_transport;
+    let _: fn(String, String, String, String, String, String) -> _ =
+        zen_agent_client::submit_channel_ingress;
+    let _: fn(String, Option<String>) -> _ = zen_agent_client::list_channel_bindings;
+    let _: fn(String, String, String, String, String, Option<String>, String, String) -> _ =
+        zen_agent_client::approve_channel_binding;
+    let _: fn(String, String, String, String, String, String, String) -> _ =
+        zen_agent_client::reject_channel_binding;
+    let _: fn(String, String, String, String, String) -> _ =
+        zen_agent_client::reset_channel_binding;
+    let _: fn(String, String, String, String, String, String) -> _ =
+        zen_agent_client::rebind_channel_thread;
+    let _: fn(String, Option<String>, usize) -> _ =
+        zen_agent_client::list_channel_binding_decisions;
+    let _: fn(String, Option<String>, usize) -> _ =
+        zen_agent_client::list_channel_ingress_diagnostics;
+    let _: fn(String, Option<String>) -> _ = zen_agent_client::list_channel_thread_bindings;
+    let _: fn(String, usize) -> _ = zen_agent_client::list_channel_delivery_attempts;
+    let _: fn(String) -> _ = zen_agent_client::fetch_channel_delivery_worker_status;
+    let _: fn(String, usize) -> _ = zen_agent_client::tick_channel_delivery;
+    let _: fn(String, String, usize) -> _ = zen_agent_client::tick_channel_transport_delivery;
+    let _: fn(String, String) -> _ = zen_agent_client::run_feishu_transport_check;
+}

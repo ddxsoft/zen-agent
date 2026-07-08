@@ -1,4 +1,5 @@
 pub mod approval;
+pub mod channel;
 pub mod connect;
 pub mod config;
 pub mod error;
@@ -18,6 +19,7 @@ pub use config::{
 };
 pub use error::{format_client_error, redact_sensitive, validate_endpoint, ClientError};
 pub use approval::*;
+pub use channel::*;
 pub use events::*;
 pub use health::*;
 pub use session::*;

@@ -3847,7 +3847,7 @@ pub async fn run_channel_delivery_tick_command(endpoint: String, limit: usize) -
 pub async fn fetch_channel_delivery_worker_status(
     endpoint: String,
 ) -> Result<client::ChannelDeliveryWorkerStatusSnapshot> {
-    client::fetch_channel_delivery_worker_status(endpoint).await
+    Ok(client::fetch_channel_delivery_worker_status(endpoint).await?)
 }
 
 pub async fn run_channel_transport_poll_command(
