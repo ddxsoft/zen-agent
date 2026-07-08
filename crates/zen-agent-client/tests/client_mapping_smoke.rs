@@ -192,3 +192,11 @@ fn profile_module_reexports_profile_rpc_functions() {
     let _: fn(String, String) -> _ = zen_agent_client::get_profile_fact;
     let _: fn(String) -> _ = zen_agent_client::reset_profile_facts;
 }
+
+#[test]
+fn autonomy_stewardship_memory_compatibility_reexports() {
+    let _: fn(String, String, String) -> _ = zen_agent_client::set_autonomy_level;
+    let _: fn(String, String, String, String) -> _ = zen_agent_client::create_stewardship_goal;
+    let _: fn(String, String, usize) -> _ = zen_agent_client::list_goal_memory_links;
+    let _: fn(String) -> _ = zen_agent_client::list_compatibility;
+}
