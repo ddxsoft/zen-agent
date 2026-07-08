@@ -3625,17 +3625,13 @@ async fn spawn_test_server_with_database(
     let endpoint = format!("http://{}", addr);
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let database_url = database_url.to_owned();
-    let mut config = zen_agent_service::config::resolve_service_config(
-        Some(addr),
-        Some(database_url),
-        None,
-    )?;
-    config.workspace_root = temp_workspace_root("tui-smoke-workspace")?;
+    let workspace_root = temp_workspace_root("tui-smoke-workspace")?;
 
     let server_task = tokio::spawn(async move {
-        zen_agent_service::run_with_listener_config_shutdown(
+        zen_agent_service::run_with_listener_shutdown_database_url_workspace_root(
             listener,
-            config,
+            database_url,
+            workspace_root,
             async move {
                 let _ = shutdown_rx.await;
             },

@@ -8,7 +8,7 @@ use anyhow::Result;
 use std::future::pending;
 use std::future::Future;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tokio::net::TcpListener;
 use zen_agent_core::initialize_workspace_local_profile;
 
@@ -118,13 +118,31 @@ pub async fn run_with_listener_shutdown_and_database_url<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
+    run_with_listener_shutdown_database_url_workspace_root(
+        listener,
+        database_url,
+        std::env::current_dir()?,
+        shutdown,
+    )
+    .await
+}
+
+pub async fn run_with_listener_shutdown_database_url_workspace_root<F>(
+    listener: TcpListener,
+    database_url: String,
+    workspace_root: PathBuf,
+    shutdown: F,
+) -> Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
     grpc::serve_with_listener_shutdown_and_config(
         listener,
         ResolvedServiceConfig {
             bind_address: "127.0.0.1:0".parse().expect("valid addr"),
             database_url,
             profile_dir: config::default_profile_dir(),
-            workspace_root: std::env::current_dir()?,
+            workspace_root,
             background_scheduler_enabled: config::default_background_scheduler_enabled(),
             background_scheduler_tick_interval_ms:
                 config::default_background_scheduler_tick_interval_ms(),

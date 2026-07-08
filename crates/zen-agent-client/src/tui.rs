@@ -291,7 +291,7 @@ pub async fn fetch_chat_workflow_snapshot(
         crate::session::fetch_session_snapshot(endpoint.clone(), session_id.clone()).await?;
     let transcript =
         crate::session::fetch_session_transcript(endpoint.clone(), session_id.clone()).await?;
-    let diagnostics = crate::session::get_session_diagnostics(endpoint, session_id, 0, 12).await?;
+    let diagnostics = crate::session::get_session_diagnostics(endpoint, session_id, 0, 64).await?;
 
     Ok(ChatWorkflowSnapshot {
         session,

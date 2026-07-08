@@ -83,3 +83,13 @@ fn tui_compat_function_names_are_exported() {
     let _ = zen_agent_client::tui::fetch_chat_workflow_snapshot;
     let _ = zen_agent_client::tui::watch_chat_runtime_events;
 }
+
+#[test]
+fn tui_chat_workflow_keeps_legacy_diagnostics_window() {
+    let source = include_str!("../src/tui.rs");
+
+    assert!(
+        source.contains("get_session_diagnostics(endpoint, session_id, 0, 64)"),
+        "TUI chat workflow should keep the legacy diagnostics event window of 64"
+    );
+}
