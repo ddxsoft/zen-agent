@@ -1,13 +1,17 @@
+pub mod connect;
 pub mod config;
 pub mod error;
 pub mod probe;
+pub mod util;
 
+pub use connect::{connect_channel, map_status};
 pub use config::{
     default_profile_dir, resolve_service_endpoint, service_endpoint,
     service_endpoint_with_profile, DEFAULT_SERVICE_ENDPOINT,
 };
 pub use error::{format_client_error, redact_sensitive, validate_endpoint, ClientError};
 pub use probe::probe_service;
+pub use util::{non_empty, non_zero, non_zero_i64};
 
 use std::time::Duration;
 
@@ -27,17 +31,7 @@ pub struct ZenAgentClient {
 impl ZenAgentClient {
     pub async fn connect(endpoint: impl Into<String>) -> Result<Self, ClientError> {
         let endpoint = endpoint.into();
-        validate_endpoint(&endpoint)?;
-        let channel = tonic::transport::Endpoint::from_shared(endpoint.clone())
-            .map_err(|err| ClientError::InvalidEndpoint {
-                endpoint: endpoint.clone(),
-                reason: err.to_string(),
-            })?
-            .connect()
-            .await
-            .map_err(|_| ClientError::Unreachable {
-                endpoint: endpoint.clone(),
-            })?;
+        let channel = connect_channel(&endpoint).await?;
         Ok(Self { endpoint, channel })
     }
 
