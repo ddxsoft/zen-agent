@@ -322,6 +322,77 @@ async fn stream_disabled_or_unsupported_uses_atomic_outbox() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn stream_missing_thread_binding_skips_without_delivery_attempt() -> Result<()> {
+    let fixture = build_feishu_stream_fixture("stream-missing-thread-binding", None).await?;
+    let task_id = TaskId(Uuid::new_v4());
+    let mut evidence =
+        fixture.channel_prompt_evidence(&task_id, "stream-missing-thread-binding-msg");
+    evidence.thread_binding_id = None;
+
+    let outcome = fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id,
+            session_id: SessionId(Uuid::new_v4()),
+            evidence,
+            events: vec![assistant_completed_event(
+                SessionId(Uuid::new_v4()),
+                1,
+                "stream missing thread binding",
+            )],
+            final_assistant_text: "stream missing thread binding".to_owned(),
+            config: supervisor_config(true, 1),
+        })
+        .await?;
+
+    assert_eq!(outcome.terminal_state, "skipped_missing_thread_binding");
+    assert!(outcome.delivery.is_none());
+    assert!(fixture.stream.recorded_calls().is_empty());
+    assert!(fixture
+        .service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_missing_config_uses_atomic_outbox() -> Result<()> {
+    let fixture = build_feishu_stream_fixture_without_config("stream-missing-config", None).await?;
+    let task_id = TaskId(Uuid::new_v4());
+
+    let outcome = fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id: task_id.clone(),
+            session_id: SessionId(Uuid::new_v4()),
+            evidence: fixture.channel_prompt_evidence(&task_id, "stream-missing-config-msg"),
+            events: vec![assistant_completed_event(
+                SessionId(Uuid::new_v4()),
+                1,
+                "stream missing config fallback",
+            )],
+            final_assistant_text: "stream missing config fallback".to_owned(),
+            config: supervisor_config(true, 1),
+        })
+        .await?;
+
+    assert_eq!(outcome.terminal_state, "atomic_fallback");
+    assert_eq!(
+        outcome.fallback_reason.as_deref(),
+        Some("stream_config_missing")
+    );
+    assert!(fixture.stream.recorded_calls().is_empty());
+    let attempts = fixture.service.channel().list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].state, "QUEUED");
+    Ok(())
+}
+
 struct FeishuStreamFixture {
     service: zen_agent_app::ZenAgentApp,
     stream: Arc<ScriptedStreamDelivery>,
@@ -389,6 +460,21 @@ async fn build_feishu_stream_fixture(
     name: &str,
     fail_update_after: Option<usize>,
 ) -> Result<FeishuStreamFixture> {
+    build_feishu_stream_fixture_with_config(name, fail_update_after, true).await
+}
+
+async fn build_feishu_stream_fixture_without_config(
+    name: &str,
+    fail_update_after: Option<usize>,
+) -> Result<FeishuStreamFixture> {
+    build_feishu_stream_fixture_with_config(name, fail_update_after, false).await
+}
+
+async fn build_feishu_stream_fixture_with_config(
+    name: &str,
+    fail_update_after: Option<usize>,
+    include_config: bool,
+) -> Result<FeishuStreamFixture> {
     let stream = Arc::new(ScriptedStreamDelivery::default());
     stream.set_fail_update_after(fail_update_after);
     let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
@@ -402,10 +488,12 @@ async fn build_feishu_stream_fixture(
         .channel()
         .enable_channel_by_adapter_id("feishu.default")
         .await?;
-    service
-        .channel()
-        .upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))
-        .await?;
+    if include_config {
+        service
+            .channel()
+            .upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))
+            .await?;
+    }
     let external_thread_id = format!("oc_{name}");
     service
         .channel()

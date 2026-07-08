@@ -61,3 +61,35 @@ Self-review notes
 
 Concerns, if any
 - Existing workspace warnings remain in `zen-agent-app` outside Task 2 scope (unused imports / dead code warnings already present on these test runs).
+
+Controller post-review fix
+- Review fallback found two routing-input gaps against the M4 plan:
+  - Missing `thread_binding_id` should skip stream delivery without creating a delivery attempt.
+  - Missing Feishu stream config should use the same atomic fallback path instead of returning an error.
+- Added regression coverage:
+  - `stream_missing_thread_binding_skips_without_delivery_attempt`
+  - `stream_missing_config_uses_atomic_outbox`
+- Confirmed RED before the fix:
+  - missing thread binding failed with `channel.stream.thread_binding_missing`
+  - missing config failed with `channel.stream.config_missing`
+- Fixed `run_channel_stream_supervisor`:
+  - returns `skipped_missing_thread_binding` with no delivery attempt when evidence has no thread binding
+  - queues atomic fallback with `stream_config_missing` when Feishu stream config is absent
+
+Controller post-review GREEN verification
+- `cargo test -p zen-agent-app --test channel_stream_delivery_smoke -- --list`
+  - Passed; listed 6 tests.
+- `cargo test -p zen-agent-app --test channel_stream_delivery_smoke stream_missing_thread_binding_skips_without_delivery_attempt -q`
+  - Passed.
+- `cargo test -p zen-agent-app --test channel_stream_delivery_smoke stream_missing_config_uses_atomic_outbox -q`
+  - Passed.
+- `cargo test -p zen-agent-app --test channel_stream_delivery_smoke stream_draft_update_finalize_records_sent_attempt -q`
+  - Passed.
+- `cargo test -p zen-agent-app --test channel_stream_delivery_smoke stream_finalize_success_does_not_queue_atomic_duplicate -q`
+  - Passed.
+- `cargo test -p zen-agent-app --test channel_stream_delivery_smoke stream_edit_failure_latches_and_falls_back_to_outbox -q`
+  - Passed.
+- `cargo test -p zen-agent-app --test channel_stream_delivery_smoke stream_disabled_or_unsupported_uses_atomic_outbox -q`
+  - Passed.
+- `git diff --check`
+  - Passed with exit code 0; only LF->CRLF working-copy warnings were emitted.

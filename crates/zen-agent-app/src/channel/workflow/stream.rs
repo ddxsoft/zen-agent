@@ -91,19 +91,34 @@ pub async fn run_channel_stream_supervisor(
         .await;
     };
 
-    let thread_binding_id = input
-        .evidence
-        .thread_binding_id
-        .clone()
-        .ok_or_else(|| anyhow!("channel.stream.thread_binding_missing"))?;
+    let Some(thread_binding_id) = input.evidence.thread_binding_id.clone() else {
+        return Ok(ChannelStreamSupervisorOutcome {
+            terminal_state: "skipped_missing_thread_binding".to_owned(),
+            fallback_reason: None,
+            delivery: None,
+            draft_created: false,
+            update_count: 0,
+        });
+    };
     let channel = channels
         .get_channel_by_adapter_id(&input.evidence.adapter_id)
         .await?
         .ok_or_else(|| anyhow!("channel not found: {}", input.evidence.adapter_id))?;
-    let config = channels
+    let Some(config) = channels
         .get_feishu_channel_config_by_adapter_id(&input.evidence.adapter_id)
         .await?
-        .ok_or_else(|| anyhow!("channel.stream.config_missing"))?;
+    else {
+        return atomic_fallback(
+            channels,
+            input.task_id,
+            input.evidence,
+            final_text,
+            "stream_config_missing".to_owned(),
+            false,
+            0,
+        )
+        .await;
+    };
 
     let deltas = assistant_deltas_for_task(&input.events, &input.task_id)?;
     let first_text = deltas
