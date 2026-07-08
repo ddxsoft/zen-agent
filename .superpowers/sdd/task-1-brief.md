@@ -1,177 +1,114 @@
-### Task 1: Freeze v0.11.1 Release Closure Smoke
+### Task 1: RPC Connect Helper And Shared Utils
 
 **Files:**
-- Modify: `bins/zen-agent-service/tests/release_closure_smoke.rs`
+- Create: `crates/zen-agent-client/src/connect.rs`
+- Create: `crates/zen-agent-client/src/util.rs`
+- Modify: `crates/zen-agent-client/src/error.rs`
+- Modify: `crates/zen-agent-client/src/lib.rs`
+- Test: `crates/zen-agent-client/tests/client_connect_smoke.rs`
 
 **Interfaces:**
-- Consumes: `read_workspace_file(relative: &str) -> String`.
+- Consumes: M1 `validate_endpoint`, `ClientError`, `ZenAgentClient::connect`.
 - Produces:
-  - `fn v0_11_1_release_closure_links_channeld_operator_limits_and_rollback()`
-  - `fn v0_11_1_boundary_audit_keeps_channeld_thin_and_redacted()`
+  - `pub async fn connect_channel(endpoint: &str) -> Result<tonic::transport::Channel, ClientError>`
+  - `pub fn map_status(status: tonic::Status) -> ClientError`
+  - `pub fn non_empty(value: String) -> Option<String>`（及 `non_zero`, `non_zero_i64`，从 CLI `client.rs:7592-7614` 迁入）
 
-- [ ] **Step 1: Add docs-linking release smoke**
+- [ ] **Step 1: 写失败 connect helper 测试**
 
-Append near the existing v0.11.0 release closure tests:
+Create `crates/zen-agent-client/tests/client_connect_smoke.rs`:
 
 ```rust
 #[test]
-fn v0_11_1_release_closure_links_channeld_operator_limits_and_rollback() {
-    let design = read_workspace_file(
-        "docs/architecture/v0.11/v0.11.1/2026-07-07-zen-agent-v0.11.1-channel-daemon-transport-registry-design.md",
-    );
-    let milestones = read_workspace_file(
-        "docs/architecture/v0.11/v0.11.1/2026-07-07-zen-agent-v0.11.1-development-milestones.md",
-    );
-    let closure = read_workspace_file(
-        "docs/architecture/v0.11/v0.11.1/2026-07-07-zen-agent-v0.11.1-release-closure.md",
-    );
-    let operator = read_workspace_file(
-        "docs/operations/2026-07-07-zen-agent-v0.11.1-channeld-operator-guide.md",
-    );
-    let limitations =
-        read_workspace_file("docs/operations/2026-07-07-zen-agent-v0.11.1-known-limitations.md");
-    let rollback =
-        read_workspace_file("docs/operations/2026-07-07-zen-agent-v0.11.1-rollback-boundary.md");
-    let validation = read_workspace_file(
-        "docs/operations/2026-07-07-zen-agent-v0.11.1-release-validation-notes.md",
-    );
-    let evidence = read_workspace_file(
-        "docs/plans/v0.11.1/2026-07-07-zen-agent-v0.11.1-m5-implementation-evidence.md",
-    );
-    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
-    let source = format!(
-        "{design}\n{milestones}\n{closure}\n{operator}\n{limitations}\n{rollback}\n{validation}\n{evidence}\n{matrix}"
-    );
+fn map_status_produces_rpc_failed() {
+    let status = tonic::Status::invalid_argument("bad input");
+    let err = zen_agent_client::connect::map_status(status);
+    assert!(matches!(
+        err,
+        zen_agent_client::ClientError::RpcFailed { .. }
+    ));
+}
 
-    for milestone in [
-        "V0.11.1-M1",
-        "V0.11.1-M2",
-        "V0.11.1-M3",
-        "V0.11.1-M4",
-        "V0.11.1-M5",
-    ] {
-        assert!(source.contains(milestone), "missing milestone {milestone}");
-    }
-    for contract in [
-        "Channel Daemon And Transport Registry",
-        "zen-agent-channeld",
-        "ForwardFeishuCallback",
-        "fixture Email poll",
-        "ChannelTransportRegistry",
-        "service-owned delivery ticker",
-        "single public callback URL",
-        "DUAL_INGRESS_WARNING",
-        "channeld closed-loop E2E",
-        "legacy service HTTP",
-        "rollback boundary",
-        "cargo test -q -j 1",
-    ] {
-        assert!(
-            source.contains(contract),
-            "missing v0.11.1 contract {contract}"
-        );
-    }
-    assert!(
-        closure.contains("2026-07-07-zen-agent-v0.11.1-m5-release-closure-implementation-plan.md")
-    );
-    assert!(closure.contains("2026-07-07-zen-agent-v0.11.1-m5-implementation-evidence.md"));
+#[tokio::test]
+async fn connect_channel_rejects_empty_endpoint() {
+    let err = zen_agent_client::connect::connect_channel("").await.unwrap_err();
+    assert!(matches!(
+        err,
+        zen_agent_client::ClientError::InvalidEndpoint { .. }
+    ));
 }
 ```
 
-- [ ] **Step 2: Add boundary audit smoke**
+- [ ] **Step 2: 运行测试确认失败**
 
-Append:
+Run:
+
+```powershell
+cargo test -p zen-agent-client --test client_connect_smoke -- --list
+cargo test -p zen-agent-client --test client_connect_smoke -q
+```
+
+Expected: FAIL（模块不存在）。
+
+- [ ] **Step 3: 实现 connect.rs 与 util.rs**
+
+Create `crates/zen-agent-client/src/connect.rs`:
 
 ```rust
-#[test]
-fn v0_11_1_boundary_audit_keeps_channeld_thin_and_redacted() {
-    let closure = read_workspace_file(
-        "docs/architecture/v0.11/v0.11.1/2026-07-07-zen-agent-v0.11.1-release-closure.md",
-    );
-    let operator = read_workspace_file(
-        "docs/operations/2026-07-07-zen-agent-v0.11.1-channeld-operator-guide.md",
-    );
-    let limitations =
-        read_workspace_file("docs/operations/2026-07-07-zen-agent-v0.11.1-known-limitations.md");
-    let rollback =
-        read_workspace_file("docs/operations/2026-07-07-zen-agent-v0.11.1-rollback-boundary.md");
-    let source = format!("{closure}\n{operator}\n{limitations}\n{rollback}");
-    let lower = source.to_ascii_lowercase();
+use crate::error::{validate_endpoint, ClientError};
+use tonic::transport::Channel;
 
-    for required in [
-        "no channeld runtime truth",
-        "no channeld sqlite",
-        "no channeld llm",
-        "no channeld delivery ticker",
-        "no production email",
-        "no production imap",
-        "no production smtp",
-        "no streaming egress",
-        "no worker lease",
-        "no pairing ux",
-        "no submitingress facade",
-        "no new channel family production-ready",
-        "no cross-host tls productization",
-        "single public callback url",
-        "explicit shared-config validation",
-        "no automatic live peer discovery",
-    ] {
-        assert!(lower.contains(required), "missing boundary {required}");
-    }
-    for redaction in [
-        "raw callback payload",
-        "raw email body",
-        "raw response",
-        "tenant access token",
-        "app secret",
-        "verification token",
-        "encrypt key",
-        "bearer token",
-        "secret",
-        "credential",
-    ] {
-        assert!(
-            lower.contains(redaction),
-            "missing redaction class {redaction}"
-        );
-    }
-    for forbidden_claim in [
-        "channeld owns runtime truth",
-        "channeld writes sqlite",
-        "channeld calls llm",
-        "channeld ticks delivery",
-        "production imap is available",
-        "production smtp is available",
-        "streaming egress is available",
-        "worker lease is available",
-        "pairing ux is available",
-        "submitingress is available",
-        "new channel family is production-ready",
-        "cross-host tls is production-ready",
-        "automatic live peer discovery is available",
-    ] {
-        assert!(
-            !lower.contains(forbidden_claim),
-            "forbidden claim {forbidden_claim}"
-        );
+pub async fn connect_channel(endpoint: &str) -> Result<Channel, ClientError> {
+    validate_endpoint(endpoint)?;
+    let endpoint_owned = endpoint.to_owned();
+    tonic::transport::Endpoint::from_shared(endpoint_owned.clone())
+        .map_err(|err| ClientError::InvalidEndpoint {
+            endpoint: endpoint_owned.clone(),
+            reason: err.to_string(),
+        })?
+        .connect()
+        .await
+        .map_err(|_| ClientError::Unreachable {
+            endpoint: endpoint_owned,
+        })
+}
+
+pub fn map_status(status: tonic::Status) -> ClientError {
+    ClientError::RpcFailed {
+        code: status.code().to_string(),
+        message: status.message().to_owned(),
     }
 }
 ```
 
-- [ ] **Step 3: Run RED**
+Create `crates/zen-agent-client/src/util.rs`（从 CLI `client.rs:7592-7614` 复制三个 fn，签名不变）。
 
-```powershell
-cargo test -p zen-agent-service --test release_closure_smoke -- --list
-cargo test -p zen-agent-service --test release_closure_smoke v0_11_1 -q
+Modify `crates/zen-agent-client/src/lib.rs`:
+
+```rust
+pub mod connect;
+pub mod util;
+
+pub use connect::{connect_channel, map_status};
+pub use util::{non_empty, non_zero, non_zero_i64};
 ```
 
-Expected: the list includes both new `v0_11_1_*` tests. The filtered run fails because M5 release docs/evidence do not exist yet.
+- [ ] **Step 4: 运行测试 + check**
 
-- [ ] **Step 4: Commit**
+Run:
 
 ```powershell
-git add bins/zen-agent-service/tests/release_closure_smoke.rs
-git commit -m "test: add v0.11.1 release closure smoke"
+cargo test -p zen-agent-client --test client_connect_smoke -q
+cargo check -p zen-agent-client --all-targets
+```
+
+Expected: PASS。
+
+- [ ] **Step 5: Commit**
+
+```powershell
+git add crates/zen-agent-client
+git commit -m "feat(client): add connect_channel helper and shared util"
 ```
 
 ---

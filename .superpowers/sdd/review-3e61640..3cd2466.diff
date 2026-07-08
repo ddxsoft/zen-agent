@@ -1,0 +1,158 @@
+# Review package: 3e6164003ab68e2451363396048ff22ec038bac6..3cd2466ffbb330007bc5c8be70dd9dae1c3c59be
+
+## Commits
+3cd2466 feat(client): add connect_channel helper and shared util
+
+## Files changed
+ crates/zen-agent-client/src/connect.rs             | 24 ++++++++++++++++++++++
+ crates/zen-agent-client/src/lib.rs                 | 16 +++++----------
+ crates/zen-agent-client/src/util.rs                | 23 +++++++++++++++++++++
+ .../zen-agent-client/tests/client_connect_smoke.rs | 20 ++++++++++++++++++
+ 4 files changed, 72 insertions(+), 11 deletions(-)
+
+## Diff
+diff --git a/crates/zen-agent-client/src/connect.rs b/crates/zen-agent-client/src/connect.rs
+new file mode 100644
+index 0000000..087c402
+--- /dev/null
++++ b/crates/zen-agent-client/src/connect.rs
+@@ -0,0 +1,24 @@
++use crate::error::{validate_endpoint, ClientError};
++use tonic::transport::Channel;
++
++pub async fn connect_channel(endpoint: &str) -> Result<Channel, ClientError> {
++    validate_endpoint(endpoint)?;
++    let endpoint_owned = endpoint.to_owned();
++    tonic::transport::Endpoint::from_shared(endpoint_owned.clone())
++        .map_err(|err| ClientError::InvalidEndpoint {
++            endpoint: endpoint_owned.clone(),
++            reason: err.to_string(),
++        })?
++        .connect()
++        .await
++        .map_err(|_| ClientError::Unreachable {
++            endpoint: endpoint_owned,
++        })
++}
++
++pub fn map_status(status: tonic::Status) -> ClientError {
++    ClientError::RpcFailed {
++        code: status.code().to_string(),
++        message: status.message().to_owned(),
++    }
++}
+diff --git a/crates/zen-agent-client/src/lib.rs b/crates/zen-agent-client/src/lib.rs
+index 7fe13a2..ac9faac 100644
+--- a/crates/zen-agent-client/src/lib.rs
++++ b/crates/zen-agent-client/src/lib.rs
+@@ -1,50 +1,44 @@
++pub mod connect;
+ pub mod config;
+ pub mod error;
+ pub mod probe;
++pub mod util;
+ 
++pub use connect::{connect_channel, map_status};
+ pub use config::{
+     default_profile_dir, resolve_service_endpoint, service_endpoint,
+     service_endpoint_with_profile, DEFAULT_SERVICE_ENDPOINT,
+ };
+ pub use error::{format_client_error, redact_sensitive, validate_endpoint, ClientError};
+ pub use probe::probe_service;
++pub use util::{non_empty, non_zero, non_zero_i64};
+ 
+ use std::time::Duration;
+ 
+ pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration::from_millis(200);
+ 
+ pub fn crate_name() -> &'static str {
+     "zen-agent-client"
+ }
+ 
+ /// Shared tonic connection handle. RPC mapping lands in M2/M3.
+ #[derive(Debug)]
+ pub struct ZenAgentClient {
+     endpoint: String,
+     channel: tonic::transport::Channel,
+ }
+ 
+ impl ZenAgentClient {
+     pub async fn connect(endpoint: impl Into<String>) -> Result<Self, ClientError> {
+         let endpoint = endpoint.into();
+-        validate_endpoint(&endpoint)?;
+-        let channel = tonic::transport::Endpoint::from_shared(endpoint.clone())
+-            .map_err(|err| ClientError::InvalidEndpoint {
+-                endpoint: endpoint.clone(),
+-                reason: err.to_string(),
+-            })?
+-            .connect()
+-            .await
+-            .map_err(|_| ClientError::Unreachable {
+-                endpoint: endpoint.clone(),
+-            })?;
++        let channel = connect_channel(&endpoint).await?;
+         Ok(Self { endpoint, channel })
+     }
+ 
+     pub fn endpoint(&self) -> &str {
+         &self.endpoint
+     }
+ 
+     pub fn channel(&self) -> tonic::transport::Channel {
+         self.channel.clone()
+     }
+diff --git a/crates/zen-agent-client/src/util.rs b/crates/zen-agent-client/src/util.rs
+new file mode 100644
+index 0000000..1d9cc42
+--- /dev/null
++++ b/crates/zen-agent-client/src/util.rs
+@@ -0,0 +1,23 @@
++pub fn non_empty(value: String) -> Option<String> {
++    if value.is_empty() {
++        None
++    } else {
++        Some(value)
++    }
++}
++
++pub fn non_zero(value: u32) -> Option<u32> {
++    if value == 0 {
++        None
++    } else {
++        Some(value)
++    }
++}
++
++pub fn non_zero_i64(value: i64) -> Option<i64> {
++    if value == 0 {
++        None
++    } else {
++        Some(value)
++    }
++}
+diff --git a/crates/zen-agent-client/tests/client_connect_smoke.rs b/crates/zen-agent-client/tests/client_connect_smoke.rs
+new file mode 100644
+index 0000000..7b4665b
+--- /dev/null
++++ b/crates/zen-agent-client/tests/client_connect_smoke.rs
+@@ -0,0 +1,20 @@
++#[test]
++fn map_status_produces_rpc_failed() {
++    let status = tonic::Status::invalid_argument("bad input");
++    let err = zen_agent_client::connect::map_status(status);
++    assert!(matches!(
++        err,
++        zen_agent_client::ClientError::RpcFailed { .. }
++    ));
++}
++
++#[tokio::test]
++async fn connect_channel_rejects_empty_endpoint() {
++    let err = zen_agent_client::connect::connect_channel("")
++        .await
++        .unwrap_err();
++    assert!(matches!(
++        err,
++        zen_agent_client::ClientError::InvalidEndpoint { .. }
++    ));
++}
