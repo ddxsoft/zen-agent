@@ -20,6 +20,7 @@ pub mod stewardship;
 pub mod task;
 pub mod probe;
 pub mod snapshots;
+pub mod tui;
 pub mod util;
 
 pub use connect::{connect_channel, map_status};
