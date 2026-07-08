@@ -2,14 +2,9 @@ use anyhow::Result;
 use zen_agent_proto::control::{
     autonomy_control_client::AutonomyControlClient,
     compatibility_control_client::CompatibilityControlClient,
-    extension_control_client::ExtensionControlClient,
-    learning_intent_control_client::LearningIntentControlClient,
     memory_evidence_control_client::MemoryEvidenceControlClient,
-    profile_control_client::ProfileControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient,
     stewardship_control_client::StewardshipControlClient,
-    ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
+    ActivateScheduleIntentRequest,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
     ApproveScheduleIntentRequest,
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
@@ -23,33 +18,24 @@ use zen_agent_proto::control::{
     CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
     CreateWatchTriggerRequest, DecideAutonomyRequest,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
-    DisableProfileFactRequest,
-    DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot, DraftResumeFollowUpRequest,
     EcosystemSourceSnapshot as ProtoEcosystemSourceSnapshot,
     EcosystemToolSnapshot as ProtoEcosystemToolSnapshot, EvaluateFollowUpTriggersRequest,
-    ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest, ExplainProfileFactRequest,
-    ExplainSkillPackageRequest, ExportSkillPackageRequest,
+    ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
     GetAutonomyLevelRequest,
     GetFollowUpRequest,
-    GetMemoryQualityRequest, GetProfileFactRequest,
-    GetScheduleIntentRequest,
-    GetSkillCandidateRequest, GetStewardshipGoalRequest,
+    GetMemoryQualityRequest,
+    GetScheduleIntentRequest, GetStewardshipGoalRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
-    GrantDelegationScopeRequest, ImportSkillCandidateRequest,
-    ImportSkillPackageRequest, InspectSkillPackageRequest,
-    LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
-    LearningIntentSnapshot as ProtoLearningIntentSnapshot,
-    LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
+    GrantDelegationScopeRequest,
     ListAutonomyAuditEventsRequest,
     ListCompatibilityRequest,
     ListDelegationScopesRequest,
-    ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
+    ListFollowUpsRequest, ListGoalMemoryLinksRequest,
     ListMemoryEvidenceRequest,
-    ListMemoryImportanceRequest, ListProfileFactsRequest,
-    ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest,
-    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
+    ListMemoryImportanceRequest,
+    ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListStewardshipGoalsRequest,
     ListUpcomingSchedulesRequest, ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
     ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpRequest,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
@@ -65,29 +51,21 @@ use zen_agent_proto::control::{
     MemoryRecallToolDiagnosticsSnapshot as ProtoMemoryRecallToolDiagnosticsSnapshot,
     OverrideMemoryImportanceRequest,
     PauseRecurringTriggerRequest,
-    PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    PreviewScheduleRequest,
     RecallMemoryOnDemandRequest,
     RejectScheduleIntentRequest,
-    ResetProfileFactsRequest,
     ResumeRecurringTriggerRequest,
-    RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest,
-    ReviewSkillCandidateRequest, RevokeDelegationScopeRequest,
-    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    RevokeDelegationScopeRequest,
     RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelRequest,
-    SetSkillPackageStateRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
-    SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot,
-    SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
-    SkillVersionSnapshot as ProtoSkillVersionSnapshot,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot,
     TaskEventSnapshot as ProtoTaskEventSnapshot,
     ToolCallSnapshot as ProtoToolCallSnapshot,
     ToolDiagnosticsEntrySnapshot as ProtoToolDiagnosticsEntrySnapshot,
     ToolDiagnosticsSnapshot as ProtoToolDiagnosticsSnapshot,
     ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot,
-    ViewSkillPackageFileRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 use zen_agent_proto::control::{
@@ -109,176 +87,9 @@ pub use zen_agent_client::extension::*;
 pub use zen_agent_client::mcp::*;
 pub use zen_agent_client::provider::*;
 pub use zen_agent_client::diagnostics::*;
+pub use zen_agent_client::skill::*;
+pub use zen_agent_client::profile::*;
 pub use zen_agent_client::snapshots::*;
-
-pub async fn list_skill_packages(endpoint: String) -> Result<Vec<SkillPackageSummarySnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .list_skill_packages(ListSkillPackagesRequest {})
-        .await?
-        .into_inner();
-    Ok(reply
-        .packages
-        .into_iter()
-        .map(|package| SkillPackageSummarySnapshot {
-            name: package.name,
-            description: package.description,
-            version: package.version,
-            category: package.category,
-            tags: package.tags,
-            source: package.source,
-            format: package.format,
-            runtime_state: package.runtime_state,
-            disabled_reason: package.disabled_reason,
-            scan_verdict: package.scan_verdict,
-            is_attachable: package.is_attachable,
-            readiness_state: package.readiness_state,
-            linked_file_count: package.linked_file_count,
-            reason_code: package.reason_code,
-            attach_decision: package.attach_decision,
-            script_warning_count: package.script_warning_count,
-            unsafe_linked_file_count: package.unsafe_linked_file_count,
-            oversized_linked_file_count: package.oversized_linked_file_count,
-            redaction_marker: package.redaction_marker,
-            authoring_status: package.authoring_status,
-            authoring_issue_count: package.authoring_issue_count,
-            authoring_error_count: package.authoring_error_count,
-            authoring_warning_count: package.authoring_warning_count,
-        })
-        .collect())
-}
-
-pub async fn inspect_skill_package(
-    endpoint: String,
-    skill_name: String,
-) -> Result<SkillPackageInspectSnapshot> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let package = extensions
-        .inspect_skill_package(InspectSkillPackageRequest { skill_name })
-        .await?
-        .into_inner()
-        .package
-        .ok_or_else(|| anyhow::anyhow!("skill package not found"))?;
-    Ok(SkillPackageInspectSnapshot {
-        name: package.name,
-        description: package.description,
-        version: package.version,
-        category: package.category,
-        tags: package.tags,
-        source: package.source,
-        format: package.format,
-        runtime_state: package.runtime_state,
-        disabled_reason: package.disabled_reason,
-        platforms: package.platforms,
-        requires_toolsets: package.requires_toolsets,
-        required_environment_variables: package.required_environment_variables,
-        required_config_keys: package.required_config_keys,
-        scan_verdict: package.scan_verdict,
-        scan_reasons: package.scan_reasons,
-        is_attachable: package.is_attachable,
-        linked_files: package
-            .linked_files
-            .into_iter()
-            .map(|file| SkillPackageLinkedFileSnapshot {
-                relative_path: file.relative_path,
-                kind: file.kind,
-                size_bytes: file.size_bytes,
-                scan_state: file.scan_state,
-                reasons: file.reasons,
-            })
-            .collect(),
-        reason_code: package.reason_code,
-        attach_decision: package.attach_decision,
-        script_warning_count: package.script_warning_count,
-        unsafe_linked_file_count: package.unsafe_linked_file_count,
-        oversized_linked_file_count: package.oversized_linked_file_count,
-        redaction_marker: package.redaction_marker,
-        authoring_diagnostics: package.authoring_diagnostics.map(|diagnostics| {
-            SkillAuthoringDiagnosticsSnapshot {
-                skill_name: diagnostics.skill_name,
-                package_path: diagnostics.package_path,
-                status: diagnostics.status,
-                issue_count: diagnostics.issue_count,
-                issues: diagnostics
-                    .issues
-                    .into_iter()
-                    .map(|issue| SkillAuthoringDiagnosticIssueSnapshot {
-                        severity: issue.severity,
-                        reason_code: issue.reason_code,
-                        source: issue.source,
-                        message: issue.message,
-                        next_action: issue.next_action,
-                    })
-                    .collect(),
-            }
-        }),
-    })
-}
-
-pub async fn view_skill_package_file(
-    endpoint: String,
-    skill_name: String,
-    relative_path: String,
-) -> Result<SkillPackageFileViewSnapshot> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let view = extensions
-        .view_skill_package_file(ViewSkillPackageFileRequest {
-            skill_name,
-            relative_path,
-        })
-        .await?
-        .into_inner();
-    Ok(SkillPackageFileViewSnapshot {
-        skill_name: view.skill_name,
-        relative_path: view.relative_path,
-        content: view.content,
-        size_bytes: view.size_bytes,
-        truncated: view.truncated,
-    })
-}
-
-pub async fn set_skill_package_state(
-    endpoint: String,
-    skill_name: String,
-    runtime_state: String,
-    disabled_reason: String,
-) -> Result<SkillPackageStateSnapshot> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let state = extensions
-        .set_skill_package_state(SetSkillPackageStateRequest {
-            skill_name,
-            runtime_state,
-            disabled_reason,
-        })
-        .await?
-        .into_inner();
-    Ok(SkillPackageStateSnapshot {
-        skill_name: state.skill_name,
-        runtime_state: state.runtime_state,
-        disabled_reason: state.disabled_reason,
-        updated_at: state.updated_at,
-    })
-}
-
-pub async fn explain_skill_package(
-    endpoint: String,
-    skill_name: String,
-) -> Result<SkillPackageExplanationSnapshot> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let explanation = extensions
-        .explain_skill_package(ExplainSkillPackageRequest { skill_name })
-        .await?
-        .into_inner();
-    Ok(SkillPackageExplanationSnapshot {
-        skill_name: explanation.skill_name,
-        runtime_state: explanation.runtime_state,
-        attach_decision: explanation.attach_decision,
-        reason_code: explanation.reason_code,
-        reason: explanation.reason,
-        scan_verdict: explanation.scan_verdict,
-        disabled_reason: explanation.disabled_reason,
-    })
-}
 
 pub async fn create_stewardship_goal(
     endpoint: String,
@@ -1104,320 +915,6 @@ pub async fn list_compatibility(endpoint: String) -> Result<Vec<CompatibilityEnt
         .into_iter()
         .map(map_compatibility_entry_snapshot)
         .collect())
-}
-
-pub async fn list_profile_facts(
-    endpoint: String,
-    state: Option<String>,
-    limit: usize,
-) -> Result<Vec<ProfileFactSnapshot>> {
-    let mut profile = ProfileControlClient::connect(endpoint).await?;
-    let reply = profile
-        .list_profile_facts(ListProfileFactsRequest {
-            state: state.unwrap_or_default(),
-            limit: limit as u32,
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .facts
-        .into_iter()
-        .map(map_profile_fact_snapshot)
-        .collect())
-}
-
-pub async fn get_profile_fact(
-    endpoint: String,
-    profile_fact_id: String,
-) -> Result<Option<ProfileFactSnapshot>> {
-    let mut profile = ProfileControlClient::connect(endpoint).await?;
-    let reply = profile
-        .get_profile_fact(GetProfileFactRequest { profile_fact_id })
-        .await?
-        .into_inner();
-    Ok(reply.fact.map(map_profile_fact_snapshot))
-}
-
-pub async fn explain_profile_fact(
-    endpoint: String,
-    profile_fact_id: String,
-) -> Result<ProfileExplanationSnapshot> {
-    let mut profile = ProfileControlClient::connect(endpoint).await?;
-    let reply = profile
-        .explain_profile_fact(ExplainProfileFactRequest { profile_fact_id })
-        .await?
-        .into_inner();
-    Ok(ProfileExplanationSnapshot {
-        profile_fact_id: reply.profile_fact_id,
-        explanation: reply.explanation,
-        source_experience_ids: reply.source_experience_ids,
-    })
-}
-
-pub async fn disable_profile_fact(
-    endpoint: String,
-    profile_fact_id: String,
-    reason: String,
-) -> Result<Option<ProfileFactSnapshot>> {
-    let mut profile = ProfileControlClient::connect(endpoint).await?;
-    let reply = profile
-        .disable_profile_fact(DisableProfileFactRequest {
-            profile_fact_id,
-            reason,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.fact.map(map_profile_fact_snapshot))
-}
-
-pub async fn reset_profile_facts(endpoint: String) -> Result<u64> {
-    let mut profile = ProfileControlClient::connect(endpoint).await?;
-    let reply = profile
-        .reset_profile_facts(ResetProfileFactsRequest {})
-        .await?
-        .into_inner();
-    Ok(reply.reset_count)
-}
-
-pub async fn list_skill_candidates(
-    endpoint: String,
-    state: Option<String>,
-    limit: usize,
-) -> Result<Vec<SkillCandidateSnapshot>> {
-    let mut skill_candidates = SkillCandidateControlClient::connect(endpoint).await?;
-    let reply = skill_candidates
-        .list_skill_candidates(ListSkillCandidatesRequest {
-            state: state.unwrap_or_default(),
-            limit: limit as u32,
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .candidates
-        .into_iter()
-        .map(map_skill_candidate_snapshot)
-        .collect())
-}
-
-pub async fn get_skill_candidate(
-    endpoint: String,
-    skill_candidate_id: String,
-) -> Result<Option<SkillCandidateSnapshot>> {
-    let mut skill_candidates = SkillCandidateControlClient::connect(endpoint).await?;
-    let reply = skill_candidates
-        .get_skill_candidate(GetSkillCandidateRequest { skill_candidate_id })
-        .await?
-        .into_inner();
-    Ok(reply.candidate.map(map_skill_candidate_snapshot))
-}
-
-pub async fn review_skill_candidate(
-    endpoint: String,
-    skill_candidate_id: String,
-    decision: String,
-    operator_note: String,
-) -> Result<Option<SkillCandidateSnapshot>> {
-    let mut skill_candidates = SkillCandidateControlClient::connect(endpoint).await?;
-    let reply = skill_candidates
-        .review_skill_candidate(ReviewSkillCandidateRequest {
-            skill_candidate_id,
-            decision,
-            operator_note,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.candidate.map(map_skill_candidate_snapshot))
-}
-
-pub async fn list_learning_intents(
-    endpoint: String,
-    state_filter: Option<String>,
-    limit: usize,
-) -> Result<Vec<LearningIntentSnapshot>> {
-    let mut learning = LearningIntentControlClient::connect(endpoint).await?;
-    let reply = learning
-        .list_learning_intents(ListLearningIntentsRequest {
-            workspace_id: String::new(),
-            state_filter: state_filter.unwrap_or_default(),
-            limit: limit as u32,
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .intents
-        .into_iter()
-        .map(map_learning_intent_snapshot)
-        .collect())
-}
-
-pub async fn review_learning_intent(
-    endpoint: String,
-    learning_intent_id: String,
-    decision: String,
-    reviewed_by: String,
-    review_note: String,
-) -> Result<Option<LearningIntentSnapshot>> {
-    let mut learning = LearningIntentControlClient::connect(endpoint).await?;
-    let reply = learning
-        .review_learning_intent(ReviewLearningIntentRequest {
-            learning_intent_id,
-            decision,
-            reviewed_by,
-            review_note,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.intent.map(map_learning_intent_snapshot))
-}
-
-pub async fn route_learning_intent(
-    endpoint: String,
-    learning_intent_id: String,
-    operator_id: String,
-    route_note: String,
-) -> Result<Option<LearningIntentSnapshot>> {
-    let mut learning = LearningIntentControlClient::connect(endpoint).await?;
-    let reply = learning
-        .route_learning_intent(RouteLearningIntentRequest {
-            learning_intent_id,
-            operator_id,
-            route_note,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.intent.map(map_learning_intent_snapshot))
-}
-
-pub async fn import_skill_candidate(
-    endpoint: String,
-    skill_candidate_id: String,
-    operator_note: String,
-) -> Result<Option<SkillRegistryEntrySnapshot>> {
-    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
-    let reply = lifecycle
-        .import_skill_candidate(ImportSkillCandidateRequest {
-            skill_candidate_id,
-            operator_note,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
-}
-
-pub async fn import_skill_package(
-    endpoint: String,
-    skill_name: String,
-    operator_note: String,
-) -> Result<Option<SkillRegistryEntrySnapshot>> {
-    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
-    let reply = lifecycle
-        .import_skill_package(ImportSkillPackageRequest {
-            skill_name,
-            operator_note,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
-}
-
-pub async fn export_skill_package(
-    endpoint: String,
-    skill_registry_entry_id: String,
-    target_package_dir: Option<String>,
-    overwrite: bool,
-    operator_note: String,
-) -> Result<Option<SkillPackageExportSnapshot>> {
-    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
-    let reply = lifecycle
-        .export_skill_package(ExportSkillPackageRequest {
-            skill_registry_entry_id,
-            target_package_dir: target_package_dir.unwrap_or_default(),
-            overwrite,
-            operator_note,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.export.map(map_skill_package_export_snapshot))
-}
-
-pub async fn list_skill_registry_entries(
-    endpoint: String,
-    state: Option<String>,
-    limit: usize,
-) -> Result<Vec<SkillRegistryEntrySnapshot>> {
-    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
-    let reply = lifecycle
-        .list_skill_registry_entries(ListSkillRegistryEntriesRequest {
-            state: state.unwrap_or_default(),
-            limit: limit as u32,
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .entries
-        .into_iter()
-        .map(map_skill_registry_entry_snapshot)
-        .collect())
-}
-
-pub async fn activate_skill_version(
-    endpoint: String,
-    skill_registry_entry_id: String,
-    skill_version_id: String,
-) -> Result<Option<SkillRegistryEntrySnapshot>> {
-    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
-    let reply = lifecycle
-        .activate_skill_version(ActivateSkillVersionRequest {
-            skill_registry_entry_id,
-            skill_version_id,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
-}
-
-pub async fn disable_skill_registry_entry(
-    endpoint: String,
-    skill_registry_entry_id: String,
-) -> Result<Option<SkillRegistryEntrySnapshot>> {
-    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
-    let reply = lifecycle
-        .disable_skill_registry_entry(DisableSkillRegistryEntryRequest {
-            skill_registry_entry_id,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
-}
-
-pub async fn retire_skill_registry_entry(
-    endpoint: String,
-    skill_registry_entry_id: String,
-) -> Result<Option<SkillRegistryEntrySnapshot>> {
-    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
-    let reply = lifecycle
-        .retire_skill_registry_entry(RetireSkillRegistryEntryRequest {
-            skill_registry_entry_id,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
-}
-
-pub async fn rollback_skill_registry_entry(
-    endpoint: String,
-    skill_registry_entry_id: String,
-    target_skill_version_id: String,
-) -> Result<Option<SkillRegistryEntrySnapshot>> {
-    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
-    let reply = lifecycle
-        .rollback_skill_registry_entry(RollbackSkillRegistryEntryRequest {
-            skill_registry_entry_id,
-            target_skill_version_id,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
 }
 
 #[allow(dead_code)]
@@ -2333,151 +1830,6 @@ fn map_autonomy_audit_event_snapshot(
         action_kind: event.action_kind,
         reason: event.reason,
         evidence: event.evidence,
-    }
-}
-
-fn map_profile_fact_snapshot(fact: ProtoProfileFactSnapshot) -> ProfileFactSnapshot {
-    ProfileFactSnapshot {
-        profile_fact_id: fact.profile_fact_id,
-        profile_key: fact.profile_key,
-        workspace_id: non_empty(fact.workspace_id),
-        kind: fact.kind,
-        scope: fact.scope,
-        state: fact.state,
-        value: fact.value,
-        explanation: fact.explanation,
-        confidence: fact.confidence,
-        stable_evidence_count: fact.stable_evidence_count,
-        source_experience_ids: fact.source_experience_ids,
-        disabled_reason: non_empty(fact.disabled_reason),
-    }
-}
-
-fn map_skill_candidate_snapshot(candidate: ProtoSkillCandidateSnapshot) -> SkillCandidateSnapshot {
-    SkillCandidateSnapshot {
-        skill_candidate_id: candidate.skill_candidate_id,
-        dedupe_key: candidate.dedupe_key,
-        title: candidate.title,
-        rationale: candidate.rationale,
-        proposed_blocks: candidate
-            .proposed_blocks
-            .into_iter()
-            .map(|block| SkillCandidateContentBlockSnapshot {
-                title: block.title,
-                content: block.content,
-            })
-            .collect(),
-        source_links: candidate
-            .source_links
-            .into_iter()
-            .map(|source| SkillCandidateSourceSnapshot {
-                source_kind: source.source_kind,
-                source_id: source.source_id,
-            })
-            .collect(),
-        risk_label: candidate.risk_label,
-        state: candidate.state,
-        confidence: candidate.confidence,
-        review_decision: non_empty(candidate.review_decision),
-    }
-}
-
-fn map_learning_intent_snapshot(intent: ProtoLearningIntentSnapshot) -> LearningIntentSnapshot {
-    LearningIntentSnapshot {
-        learning_intent_id: intent.learning_intent_id,
-        workspace_id: intent.workspace_id,
-        kind: intent.kind,
-        proposed_content: intent.proposed_content,
-        confidence: intent.confidence,
-        risk_label: intent.risk_label,
-        dedupe_key: intent.dedupe_key,
-        review_state: intent.review_state,
-        source_session_id: intent.source_session_id,
-        source_task_id: intent.source_task_id,
-        source_goal_id: intent.source_goal_id,
-        source_links: intent
-            .source_links
-            .into_iter()
-            .map(map_learning_intent_source_snapshot)
-            .collect(),
-        route_result: intent
-            .route_result
-            .map(map_learning_intent_route_result_snapshot),
-    }
-}
-
-fn map_learning_intent_source_snapshot(
-    source: ProtoLearningIntentSourceSnapshot,
-) -> LearningIntentSourceSnapshot {
-    LearningIntentSourceSnapshot {
-        source_kind: source.source_kind,
-        source_id: source.source_id,
-    }
-}
-
-fn map_learning_intent_route_result_snapshot(
-    route: ProtoLearningIntentRouteResultSnapshot,
-) -> LearningIntentRouteResultSnapshot {
-    LearningIntentRouteResultSnapshot {
-        target: route.target,
-        target_id: route.target_id,
-        status: route.status,
-        degraded_reason: non_empty(route.degraded_reason),
-    }
-}
-
-fn map_skill_registry_entry_snapshot(
-    entry: ProtoSkillRegistryEntrySnapshot,
-) -> SkillRegistryEntrySnapshot {
-    SkillRegistryEntrySnapshot {
-        skill_registry_entry_id: entry.skill_registry_entry_id,
-        stable_name: entry.stable_name,
-        display_name: entry.display_name,
-        description: entry.description,
-        state: entry.state,
-        active_version_id: non_empty(entry.active_version_id),
-        source_candidate_id: non_empty(entry.source_candidate_id),
-        versions: entry
-            .versions
-            .into_iter()
-            .map(map_skill_version_snapshot)
-            .collect(),
-    }
-}
-
-fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersionSnapshot {
-    SkillVersionSnapshot {
-        skill_version_id: version.skill_version_id,
-        version: version.version,
-        rollout_state: version.rollout_state,
-        content_hash: version.content_hash,
-        context_titles: version.context_titles,
-        usage_count: version.usage_count,
-        successful_usage_count: version.successful_usage_count,
-        failed_usage_count: version.failed_usage_count,
-        operator_correction_count: version.operator_correction_count,
-        latest_outcome: non_empty(version.latest_outcome),
-        source_candidate_id: non_empty(version.source_candidate_id),
-        filesystem_provenance_kind: non_empty(version.filesystem_provenance_kind),
-        filesystem_package_name: non_empty(version.filesystem_package_name),
-        filesystem_package_version: non_empty(version.filesystem_package_version),
-        filesystem_package_path: non_empty(version.filesystem_package_path),
-        filesystem_operator_note: non_empty(version.filesystem_operator_note),
-    }
-}
-
-fn map_skill_package_export_snapshot(
-    export: ProtoSkillPackageExportSnapshot,
-) -> SkillPackageExportSnapshot {
-    SkillPackageExportSnapshot {
-        skill_registry_entry_id: export.skill_registry_entry_id,
-        skill_version_id: export.skill_version_id,
-        stable_name: export.stable_name,
-        package_dir: export.package_dir,
-        skill_md_relative_path: export.skill_md_relative_path,
-        content_hash: export.content_hash,
-        operator_note: export.operator_note,
-        overwritten: export.overwritten,
     }
 }
 

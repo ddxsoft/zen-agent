@@ -176,3 +176,19 @@ fn mcp_module_reexports_mcp_rpc_functions() {
     let _: fn(String, String, String, String, String, String) -> _ =
         zen_agent_client::set_executable_source_lifecycle;
 }
+
+#[test]
+fn skill_module_reexports_skill_rpc_functions() {
+    let _: fn(String) -> _ = zen_agent_client::list_skill_packages;
+    let _: fn(String, String) -> _ = zen_agent_client::inspect_skill_package;
+    let _: fn(String, Option<String>, usize) -> _ = zen_agent_client::list_skill_candidates;
+    let _: fn(String, Option<String>, usize) -> _ = zen_agent_client::list_learning_intents;
+    let _: fn(String, Option<String>, usize) -> _ = zen_agent_client::list_skill_registry_entries;
+}
+
+#[test]
+fn profile_module_reexports_profile_rpc_functions() {
+    let _: fn(String, Option<String>, usize) -> _ = zen_agent_client::list_profile_facts;
+    let _: fn(String, String) -> _ = zen_agent_client::get_profile_fact;
+    let _: fn(String) -> _ = zen_agent_client::reset_profile_facts;
+}

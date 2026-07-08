@@ -125,8 +125,17 @@ use zen_agent_proto::control::{
     ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelRequest,
     SetChannelEnabledRequest, SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest,
-    SetSkillPackageStateRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SetSkillPackageStateReply as ProtoSetSkillPackageStateReply, SetSkillPackageStateRequest,
+    SkillAuthoringDiagnosticIssue as ProtoSkillAuthoringDiagnosticIssue,
+    SkillAuthoringDiagnostics as ProtoSkillAuthoringDiagnostics,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot,
+    SkillPackageInspectSnapshot as ProtoSkillPackageInspectSnapshot,
+    SkillPackageLinkedFile as ProtoSkillPackageLinkedFile,
+    SkillPackageSummary as ProtoSkillPackageSummary,
+    ExplainProfileFactReply as ProtoExplainProfileFactReply,
+    ExplainSkillPackageReply as ProtoExplainSkillPackageReply,
+    ViewSkillPackageFileReply as ProtoViewSkillPackageFileReply,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartMcpAuthorizationRequest,
     StartSessionRequest, StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot,
@@ -1967,6 +1976,160 @@ pub(crate) fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> 
         filesystem_package_version: non_empty(version.filesystem_package_version),
         filesystem_package_path: non_empty(version.filesystem_package_path),
         filesystem_operator_note: non_empty(version.filesystem_operator_note),
+    }
+}
+
+pub(crate) fn map_skill_package_summary_snapshot(
+    package: ProtoSkillPackageSummary,
+) -> SkillPackageSummarySnapshot {
+    SkillPackageSummarySnapshot {
+        name: package.name,
+        description: package.description,
+        version: package.version,
+        category: package.category,
+        tags: package.tags,
+        source: package.source,
+        format: package.format,
+        runtime_state: package.runtime_state,
+        disabled_reason: package.disabled_reason,
+        scan_verdict: package.scan_verdict,
+        is_attachable: package.is_attachable,
+        readiness_state: package.readiness_state,
+        linked_file_count: package.linked_file_count,
+        reason_code: package.reason_code,
+        attach_decision: package.attach_decision,
+        script_warning_count: package.script_warning_count,
+        unsafe_linked_file_count: package.unsafe_linked_file_count,
+        oversized_linked_file_count: package.oversized_linked_file_count,
+        redaction_marker: package.redaction_marker,
+        authoring_status: package.authoring_status,
+        authoring_issue_count: package.authoring_issue_count,
+        authoring_error_count: package.authoring_error_count,
+        authoring_warning_count: package.authoring_warning_count,
+    }
+}
+
+pub(crate) fn map_skill_package_linked_file_snapshot(
+    file: ProtoSkillPackageLinkedFile,
+) -> SkillPackageLinkedFileSnapshot {
+    SkillPackageLinkedFileSnapshot {
+        relative_path: file.relative_path,
+        kind: file.kind,
+        size_bytes: file.size_bytes,
+        scan_state: file.scan_state,
+        reasons: file.reasons,
+    }
+}
+
+pub(crate) fn map_skill_authoring_diagnostic_issue_snapshot(
+    issue: ProtoSkillAuthoringDiagnosticIssue,
+) -> SkillAuthoringDiagnosticIssueSnapshot {
+    SkillAuthoringDiagnosticIssueSnapshot {
+        severity: issue.severity,
+        reason_code: issue.reason_code,
+        source: issue.source,
+        message: issue.message,
+        next_action: issue.next_action,
+    }
+}
+
+pub(crate) fn map_skill_authoring_diagnostics_snapshot(
+    diagnostics: ProtoSkillAuthoringDiagnostics,
+) -> SkillAuthoringDiagnosticsSnapshot {
+    SkillAuthoringDiagnosticsSnapshot {
+        skill_name: diagnostics.skill_name,
+        package_path: diagnostics.package_path,
+        status: diagnostics.status,
+        issue_count: diagnostics.issue_count,
+        issues: diagnostics
+            .issues
+            .into_iter()
+            .map(map_skill_authoring_diagnostic_issue_snapshot)
+            .collect(),
+    }
+}
+
+pub(crate) fn map_skill_package_inspect_snapshot(
+    package: ProtoSkillPackageInspectSnapshot,
+) -> SkillPackageInspectSnapshot {
+    SkillPackageInspectSnapshot {
+        name: package.name,
+        description: package.description,
+        version: package.version,
+        category: package.category,
+        tags: package.tags,
+        source: package.source,
+        format: package.format,
+        runtime_state: package.runtime_state,
+        disabled_reason: package.disabled_reason,
+        platforms: package.platforms,
+        requires_toolsets: package.requires_toolsets,
+        required_environment_variables: package.required_environment_variables,
+        required_config_keys: package.required_config_keys,
+        scan_verdict: package.scan_verdict,
+        scan_reasons: package.scan_reasons,
+        is_attachable: package.is_attachable,
+        linked_files: package
+            .linked_files
+            .into_iter()
+            .map(map_skill_package_linked_file_snapshot)
+            .collect(),
+        reason_code: package.reason_code,
+        attach_decision: package.attach_decision,
+        script_warning_count: package.script_warning_count,
+        unsafe_linked_file_count: package.unsafe_linked_file_count,
+        oversized_linked_file_count: package.oversized_linked_file_count,
+        redaction_marker: package.redaction_marker,
+        authoring_diagnostics: package
+            .authoring_diagnostics
+            .map(map_skill_authoring_diagnostics_snapshot),
+    }
+}
+
+pub(crate) fn map_skill_package_file_view_snapshot(
+    view: ProtoViewSkillPackageFileReply,
+) -> SkillPackageFileViewSnapshot {
+    SkillPackageFileViewSnapshot {
+        skill_name: view.skill_name,
+        relative_path: view.relative_path,
+        content: view.content,
+        size_bytes: view.size_bytes,
+        truncated: view.truncated,
+    }
+}
+
+pub(crate) fn map_skill_package_state_snapshot(
+    state: ProtoSetSkillPackageStateReply,
+) -> SkillPackageStateSnapshot {
+    SkillPackageStateSnapshot {
+        skill_name: state.skill_name,
+        runtime_state: state.runtime_state,
+        disabled_reason: state.disabled_reason,
+        updated_at: state.updated_at,
+    }
+}
+
+pub(crate) fn map_skill_package_explanation_snapshot(
+    explanation: ProtoExplainSkillPackageReply,
+) -> SkillPackageExplanationSnapshot {
+    SkillPackageExplanationSnapshot {
+        skill_name: explanation.skill_name,
+        runtime_state: explanation.runtime_state,
+        attach_decision: explanation.attach_decision,
+        reason_code: explanation.reason_code,
+        reason: explanation.reason,
+        scan_verdict: explanation.scan_verdict,
+        disabled_reason: explanation.disabled_reason,
+    }
+}
+
+pub(crate) fn map_profile_explanation_snapshot(
+    reply: ProtoExplainProfileFactReply,
+) -> ProfileExplanationSnapshot {
+    ProfileExplanationSnapshot {
+        profile_fact_id: reply.profile_fact_id,
+        explanation: reply.explanation,
+        source_experience_ids: reply.source_experience_ids,
     }
 }
 
