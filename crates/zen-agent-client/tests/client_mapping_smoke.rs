@@ -45,6 +45,11 @@ fn crate_root_reexports_shared_snapshot_types() {
 }
 
 #[test]
+fn events_module_reexports_watch_session_events_until() {
+    let _: fn(String, String, u64, u32, usize) -> _ = zen_agent_client::watch_session_events_until;
+}
+
+#[test]
 fn session_module_reexports_session_rpc_functions() {
     let _: fn(String) -> _ = zen_agent_client::start_session;
     let _: fn(String, String, String) -> _ = zen_agent_client::submit_prompt;

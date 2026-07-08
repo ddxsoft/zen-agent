@@ -1,5 +1,4 @@
 use anyhow::Result;
-use tokio::time::{timeout, Duration};
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
     channel_control_client::ChannelControlClient,
@@ -9,7 +8,6 @@ use zen_agent_proto::control::{
     learning_intent_control_client::LearningIntentControlClient,
     memory_evidence_control_client::MemoryEvidenceControlClient,
     profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
-    session_control_client::SessionControlClient,
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
@@ -136,7 +134,7 @@ use zen_agent_proto::control::{
     ToolDiagnosticsEntrySnapshot as ProtoToolDiagnosticsEntrySnapshot,
     ToolDiagnosticsSnapshot as ProtoToolDiagnosticsSnapshot,
     ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot,
-    UpsertExternalSourceTrustPolicyRequest, ViewSkillPackageFileRequest, WatchSessionEventsRequest,
+    UpsertExternalSourceTrustPolicyRequest, ViewSkillPackageFileRequest,
     WatchTaskEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 use zen_agent_proto::control::{
@@ -149,6 +147,7 @@ use zen_agent_proto::control::{
 };
 
 pub use zen_agent_client::health::*;
+pub use zen_agent_client::events::*;
 pub use zen_agent_client::session::*;
 pub use zen_agent_client::snapshots::*;
 
@@ -2044,48 +2043,6 @@ pub async fn list_compatibility(endpoint: String) -> Result<Vec<CompatibilityEnt
         .into_iter()
         .map(map_compatibility_entry_snapshot)
         .collect())
-}
-
-pub async fn watch_session_events_until(
-    endpoint: String,
-    session_id: String,
-    after_sequence_no: u64,
-    replay_limit: u32,
-    limit: usize,
-) -> Result<Vec<RuntimeEventSnapshot>> {
-    let mut session = SessionControlClient::connect(endpoint).await?;
-    let mut stream = session
-        .watch_session_events(WatchSessionEventsRequest {
-            session_id,
-            after_sequence_no,
-            replay_limit,
-        })
-        .await?
-        .into_inner();
-    let mut events = Vec::new();
-
-    while events.len() < limit {
-        let next = timeout(Duration::from_millis(250), stream.message()).await;
-        let Some(event) = (match next {
-            Ok(reply) => reply?,
-            Err(_) => break,
-        }) else {
-            break;
-        };
-        events.push(RuntimeEventSnapshot {
-            session_id: event.session_id,
-            sequence_no: event.sequence_no,
-            event_type: event.event_type,
-            payload_json: event.payload_json,
-            recorded_at: event.recorded_at,
-            requested_after_sequence_no: event.requested_after_sequence_no,
-            latest_sequence_no: event.latest_sequence_no,
-            replay_kind: event.replay_kind,
-            stream_terminal: event.stream_terminal,
-        });
-    }
-
-    Ok(events)
 }
 
 pub async fn list_remembered_approvals(
