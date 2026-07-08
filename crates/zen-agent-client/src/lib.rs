@@ -1,6 +1,7 @@
 pub mod connect;
 pub mod config;
 pub mod error;
+pub mod health;
 pub mod mapping;
 pub mod probe;
 pub mod snapshots;
@@ -12,6 +13,7 @@ pub use config::{
     service_endpoint_with_profile, DEFAULT_SERVICE_ENDPOINT,
 };
 pub use error::{format_client_error, redact_sensitive, validate_endpoint, ClientError};
+pub use health::*;
 pub use probe::probe_service;
 pub use snapshots::*;
 pub use util::{non_empty, non_zero, non_zero_i64};

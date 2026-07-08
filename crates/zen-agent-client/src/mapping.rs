@@ -906,7 +906,7 @@ pub(crate) fn map_runtime_cache_cleanup_evidence(
     }
 }
 
-fn proto_runtime_cache_prune_proposal(
+pub(crate) fn proto_runtime_cache_prune_proposal(
     proposal: RuntimeCachePruneProposalSnapshot,
 ) -> ProtoRuntimeCachePruneProposalSnapshot {
     ProtoRuntimeCachePruneProposalSnapshot {

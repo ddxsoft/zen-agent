@@ -5,11 +5,11 @@ use zen_agent_proto::control::{
     channel_control_client::ChannelControlClient,
     compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    extension_control_client::ExtensionControlClient,
     learning_intent_control_client::LearningIntentControlClient,
     memory_evidence_control_client::MemoryEvidenceControlClient,
     profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
-    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
+    session_control_client::SessionControlClient,
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
@@ -20,7 +20,7 @@ use zen_agent_proto::control::{
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
-    BackgroundJobSnapshot as ProtoBackgroundJobSnapshot, BootstrapManagedRuntimeRequest,
+    BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
     BudgetUsageSnapshot as ProtoBudgetUsageSnapshot,
     CanaryPromotionRecordSnapshot as ProtoCanaryPromotionRecordSnapshot, CancelChildTaskRequest,
     CancelFollowUpRequest, CancelRecurringTriggerRequest, CancelScheduleIntentRequest,
@@ -51,11 +51,11 @@ use zen_agent_proto::control::{
     GetChannelDeliveryWorkerStatusRequest, GetFollowUpRequest,
     GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
     GetProviderStatusRequest, GetReadinessRequest, GetScheduleIntentRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest,
     GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
-    GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest, GetVersionRequest,
+    GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
     GetWorkspaceReductionMetricsRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
-    GrantDelegationScopeRequest, HealthCheckRequest, ImportSkillCandidateRequest,
+    GrantDelegationScopeRequest, ImportSkillCandidateRequest,
     ImportSkillPackageRequest, InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest,
@@ -68,7 +68,7 @@ use zen_agent_proto::control::{
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
     ListDelegationScopesRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
     ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
-    ListManagedRuntimesRequest, ListMcpServersRequest, ListMemoryEvidenceRequest,
+    ListMcpServersRequest, ListMemoryEvidenceRequest,
     ListMemoryImportanceRequest, ListModelsRequest, ListProfileFactsRequest,
     ListProviderProfilesRequest, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest,
     ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
@@ -142,277 +142,16 @@ use zen_agent_proto::control::{
     WatchTaskEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 use zen_agent_proto::control::{
-    ApplyRuntimeCacheCleanupRequest, CreateDependencyPreparationProposalRequest,
-    CreateRuntimeCachePruneProposalRequest,
     DependencyPreparationProposalSnapshot as ProtoDependencyPreparationProposalSnapshot,
     DependencyPreparationSnapshot as ProtoDependencyPreparationSnapshot,
-    InspectDependencyPreparationRequest, InspectRuntimeCacheEntryRequest,
-    ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesRequest,
-    ReviewDependencyPreparationProposalRequest, RunDependencyPreparationProposalRequest,
     RuntimeCacheCleanupEvidenceSnapshot as ProtoRuntimeCacheCleanupEvidenceSnapshot,
     RuntimeCacheEntrySnapshot as ProtoRuntimeCacheEntrySnapshot,
     RuntimeCachePruneProposalSnapshot as ProtoRuntimeCachePruneProposalSnapshot,
     RuntimeSourcePolicySnapshot as ProtoRuntimeSourcePolicySnapshot,
-    VerifyRuntimeCacheEntryRequest,
 };
 
+pub use zen_agent_client::health::*;
 pub use zen_agent_client::snapshots::*;
-
-pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatusSnapshot> {
-    let mut health = HealthControlClient::connect(endpoint.clone()).await?;
-    let mut version = RuntimeControlClient::connect(endpoint.clone()).await?;
-    let mut session = SessionControlClient::connect(endpoint).await?;
-
-    let health = health.check(HealthCheckRequest {}).await?.into_inner();
-    let version = version
-        .get_version(GetVersionRequest {})
-        .await?
-        .into_inner();
-    let session = session
-        .get_session_shell(GetSessionShellRequest {})
-        .await?
-        .into_inner();
-
-    Ok(ControlPlaneStatusSnapshot {
-        service_name: health.service_name,
-        status: health.status,
-        crate_version: version.crate_version,
-        protocol_version: version.protocol_version,
-        phase: version.phase,
-        session_store_ready: session.session_store_ready,
-        supported_rpcs: session.supported_rpcs,
-    })
-}
-
-pub async fn fetch_managed_runtime_statuses(
-    endpoint: String,
-) -> Result<Vec<ManagedRuntimeStatusSnapshot>> {
-    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
-    let reply = runtime
-        .list_managed_runtimes(ListManagedRuntimesRequest {
-            cache_dir: String::new(),
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .runtimes
-        .into_iter()
-        .map(map_managed_runtime_status_snapshot)
-        .collect())
-}
-
-pub async fn bootstrap_managed_runtime(
-    endpoint: String,
-    runtime_kind: String,
-    download_source: String,
-    checksum: String,
-    cache_dir: Option<String>,
-) -> Result<(String, String)> {
-    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
-    let reply = runtime
-        .bootstrap_managed_runtime(BootstrapManagedRuntimeRequest {
-            runtime_kind,
-            download_source,
-            checksum,
-            cache_dir: cache_dir.unwrap_or_default(),
-        })
-        .await?
-        .into_inner();
-    Ok((reply.evidence_json, reply.resolved_evidence_json))
-}
-
-pub async fn fetch_runtime_source_policies(
-    endpoint: String,
-) -> Result<Vec<RuntimeSourcePolicySnapshot>> {
-    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
-    let reply = runtime
-        .list_runtime_source_policies(ListRuntimeSourcePoliciesRequest {})
-        .await?
-        .into_inner();
-    Ok(reply
-        .policies
-        .into_iter()
-        .map(map_runtime_source_policy_snapshot)
-        .collect())
-}
-
-pub async fn inspect_dependency_preparation(
-    endpoint: String,
-    manager: String,
-    manifest_path_label: String,
-    lockfile_path_label: Option<String>,
-    dependency_root_label: Option<String>,
-) -> Result<DependencyPreparationSnapshot> {
-    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
-    let reply = runtime
-        .inspect_dependency_preparation(InspectDependencyPreparationRequest {
-            manager,
-            manifest_path_label,
-            lockfile_path_label,
-            dependency_root_label,
-        })
-        .await?
-        .into_inner();
-    reply
-        .snapshot
-        .map(map_dependency_preparation_snapshot)
-        .ok_or_else(|| anyhow::anyhow!("dependency preparation snapshot missing"))
-}
-
-pub async fn create_dependency_preparation_proposal(
-    endpoint: String,
-    manager: String,
-    manifest_path_label: String,
-    lockfile_path_label: Option<String>,
-    dependency_root_label: Option<String>,
-) -> Result<DependencyPreparationProposalSnapshot> {
-    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
-    let reply = runtime
-        .create_dependency_preparation_proposal(CreateDependencyPreparationProposalRequest {
-            manager,
-            manifest_path_label,
-            lockfile_path_label,
-            dependency_root_label,
-        })
-        .await?
-        .into_inner();
-    reply
-        .proposal
-        .map(map_dependency_preparation_proposal)
-        .ok_or_else(|| anyhow::anyhow!("dependency preparation proposal missing"))
-}
-
-pub async fn review_dependency_preparation_proposal(
-    endpoint: String,
-    proposal_id: String,
-    decision: String,
-) -> Result<DependencyPreparationProposalSnapshot> {
-    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
-    let reply = runtime
-        .review_dependency_preparation_proposal(ReviewDependencyPreparationProposalRequest {
-            proposal_id,
-            decision,
-        })
-        .await?
-        .into_inner();
-    reply
-        .proposal
-        .map(map_dependency_preparation_proposal)
-        .ok_or_else(|| anyhow::anyhow!("reviewed dependency proposal missing"))
-}
-
-pub async fn run_dependency_preparation_proposal(
-    endpoint: String,
-    proposal_id: String,
-) -> Result<DependencyPreparationRunResult> {
-    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
-    let reply = runtime
-        .run_dependency_preparation_proposal(RunDependencyPreparationProposalRequest {
-            proposal_id,
-        })
-        .await?
-        .into_inner();
-    Ok(DependencyPreparationRunResult {
-        proposal_id: reply.proposal_id,
-        state: reply.state,
-        reason_code: reply.reason_code,
-        message: reply.message,
-    })
-}
-
-pub async fn list_runtime_cache_entries(
-    endpoint: String,
-    cache_dir: Option<String>,
-) -> Result<Vec<RuntimeCacheEntrySnapshot>> {
-    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
-    let reply = runtime
-        .list_runtime_cache_entries(ListRuntimeCacheEntriesRequest {
-            cache_dir: cache_dir.unwrap_or_default(),
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .entries
-        .into_iter()
-        .map(map_runtime_cache_entry)
-        .collect())
-}
-
-pub async fn inspect_runtime_cache_entry(
-    endpoint: String,
-    cache_dir: Option<String>,
-    cache_key: String,
-) -> Result<RuntimeCacheEntrySnapshot> {
-    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
-    let reply = runtime
-        .inspect_runtime_cache_entry(InspectRuntimeCacheEntryRequest {
-            cache_dir: cache_dir.unwrap_or_default(),
-            cache_key,
-        })
-        .await?
-        .into_inner();
-    reply
-        .entry
-        .map(map_runtime_cache_entry)
-        .ok_or_else(|| anyhow::anyhow!("runtime cache entry missing"))
-}
-
-pub async fn verify_runtime_cache_entry(
-    endpoint: String,
-    cache_dir: Option<String>,
-    cache_key: String,
-) -> Result<RuntimeCacheEntrySnapshot> {
-    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
-    let reply = runtime
-        .verify_runtime_cache_entry(VerifyRuntimeCacheEntryRequest {
-            cache_dir: cache_dir.unwrap_or_default(),
-            cache_key,
-        })
-        .await?
-        .into_inner();
-    reply
-        .entry
-        .map(map_runtime_cache_entry)
-        .ok_or_else(|| anyhow::anyhow!("runtime cache entry missing"))
-}
-
-pub async fn create_runtime_cache_prune_proposal(
-    endpoint: String,
-    cache_dir: Option<String>,
-) -> Result<RuntimeCachePruneProposalSnapshot> {
-    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
-    let reply = runtime
-        .create_runtime_cache_prune_proposal(CreateRuntimeCachePruneProposalRequest {
-            cache_dir: cache_dir.unwrap_or_default(),
-        })
-        .await?
-        .into_inner();
-    reply
-        .proposal
-        .map(map_runtime_cache_prune_proposal)
-        .ok_or_else(|| anyhow::anyhow!("runtime cache prune proposal missing"))
-}
-
-pub async fn apply_runtime_cache_cleanup(
-    endpoint: String,
-    cache_dir: Option<String>,
-    apply: bool,
-    proposal: RuntimeCachePruneProposalSnapshot,
-) -> Result<RuntimeCacheCleanupEvidenceSnapshot> {
-    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
-    let reply = runtime
-        .apply_runtime_cache_cleanup(ApplyRuntimeCacheCleanupRequest {
-            cache_dir: cache_dir.unwrap_or_default(),
-            apply,
-            proposal: Some(proto_runtime_cache_prune_proposal(proposal)),
-        })
-        .await?
-        .into_inner();
-    reply
-        .evidence
-        .map(map_runtime_cache_cleanup_evidence)
-        .ok_or_else(|| anyhow::anyhow!("runtime cache cleanup evidence missing"))
-}
 
 pub async fn start_session(endpoint: String) -> Result<SessionSnapshot> {
     let mut session = SessionControlClient::connect(endpoint).await?;
@@ -4096,6 +3835,7 @@ fn map_ecosystem_tool_snapshot(tool: ProtoEcosystemToolSnapshot) -> EcosystemToo
     }
 }
 
+#[allow(dead_code)]
 fn map_managed_runtime_status_snapshot(
     snapshot: ProtoManagedRuntimeStatusSnapshot,
 ) -> ManagedRuntimeStatusSnapshot {
@@ -4123,6 +3863,7 @@ fn map_managed_runtime_status_snapshot(
     }
 }
 
+#[allow(dead_code)]
 fn map_runtime_source_policy_snapshot(
     snapshot: ProtoRuntimeSourcePolicySnapshot,
 ) -> RuntimeSourcePolicySnapshot {
@@ -4143,6 +3884,7 @@ fn map_runtime_source_policy_snapshot(
     }
 }
 
+#[allow(dead_code)]
 fn map_dependency_preparation_snapshot(
     snapshot: ProtoDependencyPreparationSnapshot,
 ) -> DependencyPreparationSnapshot {
@@ -4157,6 +3899,7 @@ fn map_dependency_preparation_snapshot(
     }
 }
 
+#[allow(dead_code)]
 fn map_dependency_preparation_proposal(
     proposal: ProtoDependencyPreparationProposalSnapshot,
 ) -> DependencyPreparationProposalSnapshot {
@@ -4180,6 +3923,7 @@ fn map_dependency_preparation_proposal(
     }
 }
 
+#[allow(dead_code)]
 fn map_runtime_cache_entry(entry: ProtoRuntimeCacheEntrySnapshot) -> RuntimeCacheEntrySnapshot {
     RuntimeCacheEntrySnapshot {
         runtime_kind: entry.runtime_kind,
@@ -4196,6 +3940,7 @@ fn map_runtime_cache_entry(entry: ProtoRuntimeCacheEntrySnapshot) -> RuntimeCach
     }
 }
 
+#[allow(dead_code)]
 fn map_runtime_cache_prune_proposal(
     proposal: ProtoRuntimeCachePruneProposalSnapshot,
 ) -> RuntimeCachePruneProposalSnapshot {
@@ -4212,6 +3957,7 @@ fn map_runtime_cache_prune_proposal(
     }
 }
 
+#[allow(dead_code)]
 fn map_runtime_cache_cleanup_evidence(
     evidence: ProtoRuntimeCacheCleanupEvidenceSnapshot,
 ) -> RuntimeCacheCleanupEvidenceSnapshot {
@@ -4225,6 +3971,7 @@ fn map_runtime_cache_cleanup_evidence(
     }
 }
 
+#[allow(dead_code)]
 fn proto_runtime_cache_prune_proposal(
     proposal: RuntimeCachePruneProposalSnapshot,
 ) -> ProtoRuntimeCachePruneProposalSnapshot {
@@ -4241,6 +3988,7 @@ fn proto_runtime_cache_prune_proposal(
     }
 }
 
+#[allow(dead_code)]
 fn proto_runtime_cache_entry(entry: RuntimeCacheEntrySnapshot) -> ProtoRuntimeCacheEntrySnapshot {
     ProtoRuntimeCacheEntrySnapshot {
         runtime_kind: entry.runtime_kind,
