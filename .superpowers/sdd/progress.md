@@ -19,7 +19,7 @@ Plan: docs/plans/v0.11.2/2026-07-07-zen-agent-v0.11.2-m4-stream-supervisor-atomi
 Branch: v0.11.2-m4-stream-supervisor (from master @ 2438a98)
 
 Task 1: complete (commits 1a8f366..328d7ea, review clean)
-Task 2: pending
+Task 2: complete (commits 295d00c..4bf8e89, worker implementation + local post-review fix clean)
 Task 3: pending
 Task 4: pending
 Task 5: pending
