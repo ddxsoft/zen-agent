@@ -2208,5 +2208,178 @@ mod tests {
         assert_eq!(snapshot.note, "ok");
         assert_eq!(snapshot.created_at, "2026-07-08T00:00:00Z");
     }
+
+    #[test]
+    fn map_health_runtime_snapshot_maps_proto_runtime() {
+        let runtime = ProtoManagedRuntimeStatusSnapshot {
+            runtime_kind: "node".to_owned(),
+            enabled: true,
+            required_version: "20.0.0".to_owned(),
+            resolution_source: "cache".to_owned(),
+            ..Default::default()
+        };
+        let snapshot = map_managed_runtime_status_snapshot(runtime);
+        assert_eq!(snapshot.runtime_kind, "node");
+        assert!(snapshot.enabled);
+        assert_eq!(snapshot.required_version, "20.0.0");
+        assert_eq!(snapshot.resolution_source, "cache");
+    }
+
+    #[test]
+    fn map_channel_snapshot_maps_proto_channel() {
+        let channel = ProtoChannelSnapshot {
+            adapter_id: "feishu".to_owned(),
+            kind: "feishu".to_owned(),
+            state: "enabled".to_owned(),
+            risk_class: "trusted".to_owned(),
+            ..Default::default()
+        };
+        let snapshot = map_channel_snapshot(channel);
+        assert_eq!(snapshot.adapter_id, "feishu");
+        assert_eq!(snapshot.kind, "feishu");
+        assert_eq!(snapshot.state, "enabled");
+        assert_eq!(snapshot.risk_class, "trusted");
+    }
+
+    #[test]
+    fn map_mcp_snapshot_maps_proto_server() {
+        let server = ProtoMcpServerOperatorSnapshot {
+            server_id: "server-1".to_owned(),
+            display_name: "filesystem".to_owned(),
+            enabled: true,
+            transport: "stdio".to_owned(),
+            ..Default::default()
+        };
+        let snapshot = map_mcp_server_operator_snapshot(server);
+        assert_eq!(snapshot.server_id, "server-1");
+        assert_eq!(snapshot.display_name, "filesystem");
+        assert!(snapshot.enabled);
+        assert_eq!(snapshot.transport, "stdio");
+    }
+
+    #[test]
+    fn map_provider_snapshot_maps_proto_status() {
+        let status = ProtoProviderStatusSnapshot {
+            provider: "openai".to_owned(),
+            active_model: "gpt-test".to_owned(),
+            streaming: true,
+            tool_calls: true,
+            ..Default::default()
+        };
+        let snapshot = map_provider_status_snapshot(status);
+        assert_eq!(snapshot.provider, "openai");
+        assert_eq!(snapshot.active_model, "gpt-test");
+        assert!(snapshot.streaming);
+        assert!(snapshot.tool_calls);
+    }
+
+    #[test]
+    fn map_diagnostics_snapshot_maps_proto_readiness() {
+        let readiness = ProtoReadinessSnapshot {
+            snapshot_id: "ready-1".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+            overall_state: "READY".to_owned(),
+            checks: vec![ProtoReadinessCheckSnapshot {
+                check_id: "check-1".to_owned(),
+                category: "runtime".to_owned(),
+                state: "READY".to_owned(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let snapshot = map_readiness_snapshot(readiness);
+        assert_eq!(snapshot.snapshot_id, "ready-1");
+        assert_eq!(snapshot.workspace_id, "workspace-1");
+        assert_eq!(snapshot.overall_state, "READY");
+        assert_eq!(snapshot.checks.len(), 1);
+        assert_eq!(snapshot.checks[0].check_id, "check-1");
+    }
+
+    #[test]
+    fn map_skill_snapshot_maps_proto_candidate() {
+        let candidate = ProtoSkillCandidateSnapshot {
+            skill_candidate_id: "candidate-1".to_owned(),
+            title: "Summarizer".to_owned(),
+            state: "PROPOSED".to_owned(),
+            confidence: 80,
+            ..Default::default()
+        };
+        let snapshot = map_skill_candidate_snapshot(candidate);
+        assert_eq!(snapshot.skill_candidate_id, "candidate-1");
+        assert_eq!(snapshot.title, "Summarizer");
+        assert_eq!(snapshot.state, "PROPOSED");
+        assert_eq!(snapshot.confidence, 80);
+    }
+
+    #[test]
+    fn map_profile_snapshot_maps_proto_fact() {
+        let fact = ProtoProfileFactSnapshot {
+            profile_fact_id: "fact-1".to_owned(),
+            profile_key: "tone".to_owned(),
+            value: "direct".to_owned(),
+            confidence: 90,
+            ..Default::default()
+        };
+        let snapshot = map_profile_fact_snapshot(fact);
+        assert_eq!(snapshot.profile_fact_id, "fact-1");
+        assert_eq!(snapshot.profile_key, "tone");
+        assert_eq!(snapshot.value, "direct");
+        assert_eq!(snapshot.confidence, 90);
+    }
+
+    #[test]
+    fn map_autonomy_snapshot_maps_proto_level() {
+        let level = ProtoAutonomyLevelSnapshot {
+            workspace_id: "workspace-1".to_owned(),
+            level: "supervised".to_owned(),
+        };
+        let snapshot = map_autonomy_level_snapshot(level);
+        assert_eq!(snapshot.workspace_id, "workspace-1");
+        assert_eq!(snapshot.level, "supervised");
+    }
+
+    #[test]
+    fn map_stewardship_snapshot_maps_proto_goal() {
+        let goal = ProtoStewardshipGoalSnapshot {
+            goal_id: "goal-1".to_owned(),
+            title: "Ship M2".to_owned(),
+            state: "OPEN".to_owned(),
+            ..Default::default()
+        };
+        let snapshot = map_stewardship_goal_snapshot(goal);
+        assert_eq!(snapshot.goal_id, "goal-1");
+        assert_eq!(snapshot.title, "Ship M2");
+        assert_eq!(snapshot.state, "OPEN");
+    }
+
+    #[test]
+    fn map_memory_snapshot_maps_proto_evidence() {
+        let evidence = ProtoMemoryEvidenceChunkSnapshot {
+            chunk_id: "chunk-1".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+            normalized_content: "remember this".to_owned(),
+            ..Default::default()
+        };
+        let snapshot = map_memory_evidence_snapshot(evidence);
+        assert_eq!(snapshot.chunk_id, "chunk-1");
+        assert_eq!(snapshot.workspace_id, "workspace-1");
+        assert_eq!(snapshot.normalized_content, "remember this");
+    }
+
+    #[test]
+    fn map_compatibility_snapshot_maps_proto_entry() {
+        let entry = ProtoCompatibilityEntry {
+            entry_id: "compat-1".to_owned(),
+            legacy_surface: "cli".to_owned(),
+            replacement_surface: "client".to_owned(),
+            status: "supported".to_owned(),
+            operator_action: "none".to_owned(),
+            evidence_ref: "evidence-1".to_owned(),
+        };
+        let snapshot = map_compatibility_entry_snapshot(entry);
+        assert_eq!(snapshot.entry_id, "compat-1");
+        assert_eq!(snapshot.legacy_surface, "cli");
+        assert_eq!(snapshot.status, "supported");
+    }
 }
 

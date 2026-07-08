@@ -4331,7 +4331,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "tonic",
  "uuid",
  "zen-agent-client",
  "zen-agent-core",

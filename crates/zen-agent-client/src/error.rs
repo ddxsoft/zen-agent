@@ -67,13 +67,21 @@ pub fn format_client_error(err: &ClientError) -> String {
     }
 }
 
-/// Strips sensitive values from free-form text (Bearer tokens, key=value secrets).
+/// Strips sensitive values from free-form text (Bearer tokens, key/value secrets).
 pub fn redact_sensitive(text: &str) -> String {
     let mut result = text.to_owned();
-    // `Bearer ` is matched case-insensitively (Bearer/bearer/BEARER all leak otherwise).
-    result = redact_after_prefix(&result, "Bearer ", true);
-    for key in ["tenant_access_token=", "app_secret="] {
-        result = redact_after_prefix(&result, key, false);
+    for prefix in [
+        "Bearer ",
+        "tenant_access_token=",
+        "app_secret=",
+        "approval_token=",
+        "access_token=",
+        "refresh_token=",
+        "secret=",
+        "token=",
+        "token:",
+    ] {
+        result = redact_after_prefix(&result, prefix, true);
     }
     result
 }
