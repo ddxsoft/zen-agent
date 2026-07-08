@@ -368,12 +368,8 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
                     )
                     .await
                 {
-                    if matches!(
+                    if channel_stream_supervisor_outcome_handles_task_completion_delivery(
                         outcome.terminal_state.as_str(),
-                        "stream_finalized"
-                            | "atomic_fallback"
-                            | "skipped_empty_final_text"
-                            | "skipped_missing_thread_binding"
                     ) {
                         return;
                     }
@@ -1106,6 +1102,19 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
     }
 }
 
+fn channel_stream_supervisor_outcome_handles_task_completion_delivery(
+    terminal_state: &str,
+) -> bool {
+    matches!(
+        terminal_state,
+        "stream_finalized"
+            | "atomic_fallback"
+            | "stream_abandoned"
+            | "skipped_empty_final_text"
+            | "skipped_missing_thread_binding"
+    )
+}
+
 #[async_trait]
 impl ModelLoopControlRuntimePort for RuntimeArchitecture {
     async fn transition_task_failed_with_runtime_effects(
@@ -1121,5 +1130,17 @@ impl ModelLoopControlRuntimePort for RuntimeArchitecture {
             task_events,
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::channel_stream_supervisor_outcome_handles_task_completion_delivery;
+
+    #[test]
+    fn task_completion_hook_treats_stream_abandoned_as_handled() {
+        assert!(
+            channel_stream_supervisor_outcome_handles_task_completion_delivery("stream_abandoned")
+        );
     }
 }

@@ -2,6 +2,7 @@ use anyhow::{anyhow, Result};
 use zen_agent_domain::{
     AssistantDeltaPayload, AssistantTurnCompletedPayload, ChannelKind,
     ChannelPromptEvidenceRecordedPayload, RuntimeEventKind, RuntimeEventRecord, SessionId, TaskId,
+    TaskStateChangedPayload,
 };
 use zen_agent_ports::{
     ChannelStorePort, ChannelStreamAbandonRequest, ChannelStreamDraftRequest,
@@ -53,6 +54,12 @@ pub struct ChannelStreamSupervisorOutcome {
     pub delivery: Option<QueuedChannelDeliverySnapshot>,
     pub draft_created: bool,
     pub update_count: usize,
+}
+
+#[derive(Debug, Clone)]
+struct AssistantDeltaForStream {
+    text: String,
+    recorded_at: time::OffsetDateTime,
 }
 
 pub async fn run_channel_stream_supervisor(
@@ -145,7 +152,7 @@ pub async fn run_channel_stream_supervisor(
     let deltas = assistant_deltas_for_task(&input.events, &input.task_id)?;
     let first_text = deltas
         .first()
-        .cloned()
+        .map(|delta| delta.text.clone())
         .unwrap_or_else(|| final_text.clone());
 
     let draft = match stream
@@ -193,11 +200,20 @@ pub async fn run_channel_stream_supervisor(
     }
 
     let mut accumulated = String::new();
+    let mut last_updated_chars = 0;
+    let mut last_update_at = deltas.first().map(|delta| delta.recorded_at);
     let mut update_count = 0;
     let mut update_failures = 0;
     for delta in deltas {
-        accumulated.push_str(&delta);
-        if accumulated.chars().count() < input.config.stream_min_chars_delta {
+        accumulated.push_str(&delta.text);
+        let accumulated_chars = accumulated.chars().count();
+        let enough_new_chars = accumulated_chars.saturating_sub(last_updated_chars)
+            >= input.config.stream_min_chars_delta;
+        let interval_elapsed = last_update_at.is_some_and(|last_update_at| {
+            (delta.recorded_at - last_update_at).whole_milliseconds()
+                >= input.config.stream_update_interval_ms as i128
+        });
+        if !(enough_new_chars || interval_elapsed) {
             continue;
         }
         match stream
@@ -209,7 +225,11 @@ pub async fn run_channel_stream_supervisor(
             })
             .await
         {
-            Ok(()) => update_count += 1,
+            Ok(()) => {
+                update_count += 1;
+                last_updated_chars = accumulated_chars;
+                last_update_at = Some(delta.recorded_at);
+            }
             Err(_) => {
                 update_failures += 1;
                 if update_failures >= input.config.edit_failure_threshold {
@@ -267,7 +287,10 @@ pub async fn run_channel_stream_supervisor(
     })
 }
 
-fn assistant_deltas_for_task(events: &[RuntimeEventRecord], task_id: &TaskId) -> Result<Vec<String>> {
+fn assistant_deltas_for_task(
+    events: &[RuntimeEventRecord],
+    task_id: &TaskId,
+) -> Result<Vec<AssistantDeltaForStream>> {
     let mut deltas = Vec::new();
     let task_id = task_id.0.to_string();
     for event in events {
@@ -276,7 +299,10 @@ fn assistant_deltas_for_task(events: &[RuntimeEventRecord], task_id: &TaskId) ->
         }
         let payload: AssistantDeltaPayload = serde_json::from_str(&event.payload_json)?;
         if payload.task_id == task_id && !payload.delta_text.trim().is_empty() {
-            deltas.push(payload.delta_text);
+            deltas.push(AssistantDeltaForStream {
+                text: payload.delta_text,
+                recorded_at: event.recorded_at,
+            });
         }
     }
     Ok(deltas)
@@ -295,21 +321,39 @@ fn final_text_from_events(events: &[RuntimeEventRecord], fallback: &str) -> Resu
 
 fn has_interrupt_or_cancel(events: &[RuntimeEventRecord], task_id: &TaskId) -> bool {
     let task_id = task_id.0.to_string();
+    let first_task_sequence_no = events
+        .iter()
+        .filter_map(|event| task_scoped_sequence_no(event, &task_id))
+        .min();
     events.iter().any(|event| match event.event_kind {
-        RuntimeEventKind::SessionInterrupted => true,
-        RuntimeEventKind::TaskStateChanged => serde_json::from_str::<serde_json::Value>(
-            &event.payload_json,
-        )
-        .ok()
-        .is_some_and(|payload| {
-            payload.get("task_id").and_then(|value| value.as_str()) == Some(task_id.as_str())
-                && payload
-                    .get("new_state")
-                    .and_then(|value| value.as_str())
-                    .is_some_and(|state| matches!(state, "CANCELED" | "FAILED"))
-        }),
+        RuntimeEventKind::SessionInterrupted => {
+            first_task_sequence_no.is_some_and(|sequence_no| event.sequence_no >= sequence_no)
+        }
+        RuntimeEventKind::TaskStateChanged => {
+            serde_json::from_str::<TaskStateChangedPayload>(&event.payload_json)
+                .ok()
+                .is_some_and(|payload| {
+                    payload.task_id == task_id
+                        && matches!(payload.to_state.as_str(), "CANCELED" | "FAILED")
+                })
+        }
         _ => false,
     })
+}
+
+fn task_scoped_sequence_no(event: &RuntimeEventRecord, task_id: &str) -> Option<i64> {
+    match event.event_kind {
+        RuntimeEventKind::AssistantDelta => {
+            let payload: AssistantDeltaPayload = serde_json::from_str(&event.payload_json).ok()?;
+            (payload.task_id == task_id).then_some(event.sequence_no)
+        }
+        RuntimeEventKind::TaskStateChanged => {
+            let payload: TaskStateChangedPayload =
+                serde_json::from_str(&event.payload_json).ok()?;
+            (payload.task_id == task_id).then_some(event.sequence_no)
+        }
+        _ => None,
+    }
 }
 
 fn receive_id_type_for_channel_kind(kind: ChannelKind) -> String {
