@@ -120,6 +120,99 @@ async fn feishu_channeld_path_closes_loop_under_explicit_config() -> Result<()> 
     Ok(())
 }
 
+#[tokio::test]
+async fn feishu_channeld_closed_loop_keeps_delivery_atomic_when_streaming_disabled() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) =
+        spawn_service_with_feishu_channel_delivery_ticker().await?;
+    assert!(
+        !config.channel_streaming.enabled,
+        "service channel streaming must default off"
+    );
+
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    service
+        .channel()
+        .upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "ou_channeld_user".to_owned(),
+            external_thread_id: "oc_channeld_chat".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "channeld atomic carry-forward smoke".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let webhook = feishu_webhook_router(
+        FeishuWebhookConfig {
+            enabled: true,
+            listen_addr: "127.0.0.1:0".to_owned(),
+            adapter_id: "feishu.default".to_owned(),
+            path: "/webhook/feishu".to_owned(),
+        },
+        GrpcForwarder {
+            endpoint: endpoint.clone(),
+        },
+    );
+
+    let response = webhook
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/webhook/feishu")
+                .header("x-lark-request-timestamp", "1770000000")
+                .header("x-lark-request-nonce", "nonce-m4")
+                .header("x-lark-signature", "signature-m4")
+                .body(Body::from(text_event_body("om_channeld_m4_atomic")))?,
+        )
+        .await?;
+    assert!(
+        response.status() == StatusCode::OK || response.status() == StatusCode::ACCEPTED,
+        "unexpected channeld webhook response: {}",
+        response.status()
+    );
+
+    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
+    let mut terminal_state = None;
+    for _ in 0..20 {
+        let attempts = client
+            .list_channel_delivery_attempts(ListChannelDeliveryAttemptsRequest { limit: 20 })
+            .await?
+            .into_inner();
+        terminal_state = attempts
+            .attempts
+            .iter()
+            .find(|attempt| attempt.state == "SENT" || attempt.state == "QUEUED")
+            .map(|attempt| attempt.state.clone());
+        if terminal_state.as_deref() == Some("SENT") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    assert!(
+        matches!(terminal_state.as_deref(), Some("SENT") | Some("QUEUED")),
+        "default-disabled streaming should keep atomic delivery path observable"
+    );
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 async fn spawn_service_with_feishu_channel_delivery_ticker() -> Result<(
     String,
     zen_agent_service::config::ResolvedServiceConfig,
