@@ -4267,3 +4267,146 @@ fn extract_field(output: &str, field: &str) -> String {
         .trim()
         .to_owned()
 }
+
+#[test]
+fn v0_11_2_release_closure_links_stream_operator_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.11/v0.11.2/2026-07-07-zen-agent-v0.11.2-streaming-egress-channel-context-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.11/v0.11.2/2026-07-07-zen-agent-v0.11.2-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.11/v0.11.2/2026-07-07-zen-agent-v0.11.2-release-closure.md",
+    );
+    let operator = read_workspace_file(
+        "docs/operations/2026-07-07-zen-agent-v0.11.2-streaming-egress-operator-guide.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-07-zen-agent-v0.11.2-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-07-zen-agent-v0.11.2-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-07-07-zen-agent-v0.11.2-release-validation-notes.md",
+    );
+    let evidence = read_workspace_file(
+        "docs/plans/v0.11.2/2026-07-07-zen-agent-v0.11.2-m5-implementation-evidence.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let source = format!(
+        "{design}\n{milestones}\n{closure}\n{operator}\n{limitations}\n{rollback}\n{validation}\n{evidence}\n{matrix}"
+    );
+
+    for milestone in [
+        "V0.11.2-M1",
+        "V0.11.2-M2",
+        "V0.11.2-M3",
+        "V0.11.2-M4",
+        "V0.11.2-M5",
+    ] {
+        assert!(source.contains(milestone), "missing milestone {milestone}");
+    }
+    for contract in [
+        "Streaming Egress And Channel Context",
+        "ChannelStreamDeliveryPort",
+        "delivery_target",
+        "CHANNEL SOURCE EVIDENCE",
+        "delivery worker lease",
+        "task-scoped stream supervisor",
+        "stream finalize success records service-owned outbox audit",
+        "atomic fallback",
+        "stream E2E",
+        "worker lease evidence",
+        "v0.11.0 carry-forward",
+        "v0.11.1 carry-forward",
+        "rollback boundary",
+        "cargo test -q -j 1",
+    ] {
+        assert!(
+            source.contains(contract),
+            "missing v0.11.2 contract {contract}"
+        );
+    }
+    assert!(
+        closure.contains("2026-07-07-zen-agent-v0.11.2-m5-release-closure-implementation-plan.md")
+    );
+    assert!(closure.contains("2026-07-07-zen-agent-v0.11.2-m5-implementation-evidence.md"));
+}
+
+#[test]
+fn v0_11_2_boundary_audit_keeps_streaming_optional_and_redacted() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.11/v0.11.2/2026-07-07-zen-agent-v0.11.2-release-closure.md",
+    );
+    let operator = read_workspace_file(
+        "docs/operations/2026-07-07-zen-agent-v0.11.2-streaming-egress-operator-guide.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-07-zen-agent-v0.11.2-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-07-zen-agent-v0.11.2-rollback-boundary.md");
+    let source = format!("{closure}\n{operator}\n{limitations}\n{rollback}");
+    let lower = source.to_ascii_lowercase();
+
+    for required in [
+        "streaming default-off",
+        "explicit stream configuration",
+        "adapter capability required",
+        "atomic fallback",
+        "service-owned outbox audit",
+        "delivery worker lease",
+        "service-owned ticker",
+        "no channeld delivery",
+        "no channeld delivery ticker",
+        "no channeld worker lease",
+        "no pairing ux",
+        "no im commands",
+        "no channel trace inspect",
+        "no submitingress facade",
+        "no production email",
+        "no production imap",
+        "no production smtp",
+        "no rich media production-ready",
+        "no new channel family production-ready",
+    ] {
+        assert!(lower.contains(required), "missing boundary {required}");
+    }
+    for redaction in [
+        "raw callback payload",
+        "raw email body",
+        "raw feishu payload",
+        "raw provider payload",
+        "raw response",
+        "tenant access token",
+        "app secret",
+        "verification token",
+        "encrypt key",
+        "bearer token",
+        "secret",
+        "credential",
+    ] {
+        assert!(
+            lower.contains(redaction),
+            "missing redaction class {redaction}"
+        );
+    }
+    for forbidden_claim in [
+        "streaming is enabled by default",
+        "streaming replaces outbox",
+        "channeld owns delivery",
+        "channeld ticks delivery",
+        "pairing ux is available",
+        "im commands are available",
+        "channel trace inspect is available",
+        "submitingress is available",
+        "production imap is available",
+        "production smtp is available",
+        "rich media is production-ready",
+        "new channel family is production-ready",
+    ] {
+        assert!(
+            !lower.contains(forbidden_claim),
+            "forbidden claim {forbidden_claim}"
+        );
+    }
+}
