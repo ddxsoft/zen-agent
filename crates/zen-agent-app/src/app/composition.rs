@@ -1396,6 +1396,18 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn queue_channel_task_completion_delivery(
+        &self,
+        task_id: TaskId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+    ) -> anyhow::Result<Option<QueuedChannelDeliverySnapshot>> {
+        self.services
+            .channel
+            .queue_channel_task_completion_delivery(task_id, evidence, assistant_text)
+            .await
+    }
+
     pub(crate) async fn queue_channel_stream_fallback_delivery(
         &self,
         task_id: TaskId,
@@ -1406,6 +1418,16 @@ impl RuntimeArchitecture {
         self.services
             .channel
             .queue_channel_stream_fallback_delivery(task_id, evidence, assistant_text, reason_code)
+            .await
+    }
+
+    pub(crate) async fn run_channel_stream_supervisor(
+        &self,
+        input: crate::channel::workflow::stream::ChannelStreamSupervisorInput,
+    ) -> anyhow::Result<crate::channel::workflow::stream::ChannelStreamSupervisorOutcome> {
+        self.services
+            .channel
+            .run_channel_stream_supervisor(input)
             .await
     }
 

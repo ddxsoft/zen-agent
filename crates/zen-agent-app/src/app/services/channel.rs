@@ -42,6 +42,7 @@ use crate::{
             binding as binding_workflow, delivery as delivery_workflow,
             feishu_callback as feishu_callback_workflow,
             feishu_transport_check as feishu_transport_check_workflow, ingress as ingress_workflow,
+            stream as stream_workflow,
         },
     },
     session::{api::SubmitPromptResult, workflow::skill_attachment::SkillAttachmentResolution},
@@ -865,6 +866,18 @@ impl ChannelService {
             evidence,
             assistant_text,
             reason_code,
+        )
+        .await
+    }
+
+    pub(crate) async fn run_channel_stream_supervisor(
+        &self,
+        input: stream_workflow::ChannelStreamSupervisorInput,
+    ) -> Result<stream_workflow::ChannelStreamSupervisorOutcome> {
+        stream_workflow::run_channel_stream_supervisor(
+            self.deps.channels.as_ref(),
+            self.deps.transport_registry.as_ref(),
+            input,
         )
         .await
     }

@@ -21,7 +21,9 @@ use crate::{
         ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
         QueuedChannelDeliverySnapshot,
     },
-    channel::workflow::feishu_callback as feishu_callback_workflow,
+    channel::workflow::{
+        feishu_callback as feishu_callback_workflow, stream as stream_workflow,
+    },
 };
 
 #[async_trait]
@@ -127,6 +129,12 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         assistant_text: String,
         adapter_payload_hash: String,
     ) -> Result<Option<QueuedChannelDeliverySnapshot>>;
+    async fn queue_channel_task_completion_delivery(
+        &self,
+        task_id: TaskId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+    ) -> Result<Option<QueuedChannelDeliverySnapshot>>;
     async fn queue_channel_stream_fallback_delivery(
         &self,
         task_id: TaskId,
@@ -134,6 +142,10 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         assistant_text: String,
         reason_code: String,
     ) -> Result<Option<QueuedChannelDeliverySnapshot>>;
+    async fn run_channel_stream_supervisor(
+        &self,
+        input: stream_workflow::ChannelStreamSupervisorInput,
+    ) -> Result<stream_workflow::ChannelStreamSupervisorOutcome>;
     async fn list_channel_delivery_attempts(
         &self,
         limit: usize,
@@ -417,6 +429,17 @@ impl<'a> ChannelAppService<'a> {
             .await
     }
 
+    pub async fn queue_channel_task_completion_delivery(
+        &self,
+        task_id: TaskId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+    ) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+        self.runtime
+            .queue_channel_task_completion_delivery(task_id, evidence, assistant_text)
+            .await
+    }
+
     pub async fn queue_channel_stream_fallback_delivery(
         &self,
         task_id: TaskId,
@@ -427,6 +450,13 @@ impl<'a> ChannelAppService<'a> {
         self.runtime
             .queue_channel_stream_fallback_delivery(task_id, evidence, assistant_text, reason_code)
             .await
+    }
+
+    pub async fn run_channel_stream_supervisor(
+        &self,
+        input: stream_workflow::ChannelStreamSupervisorInput,
+    ) -> Result<stream_workflow::ChannelStreamSupervisorOutcome> {
+        self.runtime.run_channel_stream_supervisor(input).await
     }
 
     pub async fn list_channel_delivery_attempts(

@@ -15,6 +15,7 @@ use crate::{
     channel::{
         api::ChannelIngressResult,
         service::{ChannelIngressPromptSubmitRunner, ChannelRuntimeBoundary},
+        workflow::stream::{ChannelStreamSupervisorInput, ChannelStreamSupervisorOutcome},
         snapshot::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
             ChannelDeliveryTickResult, ChannelDeliveryWorkerStatusSnapshot,
@@ -236,6 +237,21 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
         .await
     }
 
+    async fn queue_channel_task_completion_delivery(
+        &self,
+        task_id: zen_agent_domain::TaskId,
+        evidence: zen_agent_domain::ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+    ) -> anyhow::Result<Option<QueuedChannelDeliverySnapshot>> {
+        RuntimeArchitecture::queue_channel_task_completion_delivery(
+            self,
+            task_id,
+            evidence,
+            assistant_text,
+        )
+        .await
+    }
+
     async fn queue_channel_stream_fallback_delivery(
         &self,
         task_id: zen_agent_domain::TaskId,
@@ -251,6 +267,13 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
             reason_code,
         )
         .await
+    }
+
+    async fn run_channel_stream_supervisor(
+        &self,
+        input: ChannelStreamSupervisorInput,
+    ) -> anyhow::Result<ChannelStreamSupervisorOutcome> {
+        RuntimeArchitecture::run_channel_stream_supervisor(self, input).await
     }
 
     async fn list_channel_delivery_attempts(

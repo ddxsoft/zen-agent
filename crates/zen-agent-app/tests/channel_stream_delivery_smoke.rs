@@ -1,0 +1,547 @@
+use anyhow::Result;
+use async_trait::async_trait;
+use std::sync::{Arc, Mutex};
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_app::{
+    ChannelBindingReviewRequest, ChannelStreamSupervisorConfig, ChannelStreamSupervisorInput,
+    RuntimeTestBuilder,
+};
+use zen_agent_domain::{
+    AssistantDeltaPayload, AssistantTurnCompletedPayload, ChannelPromptEvidenceRecordedPayload,
+    FeishuCallbackEventMode, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SessionId, TaskId,
+};
+use zen_agent_ports::{
+    ChannelStreamAbandonRequest, ChannelStreamDeliveryPort, ChannelStreamDraftRequest,
+    ChannelStreamDraftResult, ChannelStreamFinalizeRequest, ChannelStreamUpdateRequest,
+    DraftHandle, CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
+};
+
+#[derive(Default)]
+struct ScriptedStreamDelivery {
+    calls: Mutex<Vec<String>>,
+    fail_update_after: Mutex<Option<usize>>,
+    fail_finalize: Mutex<bool>,
+}
+
+impl ScriptedStreamDelivery {
+    fn recorded_calls(&self) -> Vec<String> {
+        self.calls.lock().expect("calls mutex").clone()
+    }
+
+    fn set_fail_update_after(&self, threshold: Option<usize>) {
+        *self
+            .fail_update_after
+            .lock()
+            .expect("fail_update_after mutex") = threshold;
+    }
+}
+
+#[async_trait]
+impl ChannelStreamDeliveryPort for ScriptedStreamDelivery {
+    async fn send_draft(&self, request: ChannelStreamDraftRequest) -> Result<ChannelStreamDraftResult> {
+        self.calls
+            .lock()
+            .expect("calls mutex")
+            .push(format!("send:{}", request.text));
+        Ok(ChannelStreamDraftResult {
+            adapter_id: request.adapter_id.clone(),
+            handle: DraftHandle::new(
+                request.adapter_id,
+                request.thread_binding_id,
+                request.external_thread_id,
+                "om-provider-draft-secret-value".to_owned(),
+            ),
+            provider_message_id_summary: Some("om:***raft".to_owned()),
+            adapter_payload_hash: "sha256:draft".to_owned(),
+            redaction_marker: CHANNEL_STREAM_DELIVERY_REDACTION_MARKER.to_owned(),
+            message: None,
+        })
+    }
+
+    async fn update_draft(&self, request: ChannelStreamUpdateRequest) -> Result<()> {
+        let mut calls = self.calls.lock().expect("calls mutex");
+        calls.push(format!("update:{}", request.text));
+        if self
+            .fail_update_after
+            .lock()
+            .expect("fail_update_after mutex")
+            .is_some_and(|threshold| {
+                calls
+                    .iter()
+                    .filter(|call| call.starts_with("update:"))
+                    .count()
+                    >= threshold
+            })
+        {
+            anyhow::bail!("channel.stream.update_failed");
+        }
+        Ok(())
+    }
+
+    async fn finalize_draft(&self, request: ChannelStreamFinalizeRequest) -> Result<()> {
+        self.calls
+            .lock()
+            .expect("calls mutex")
+            .push(format!("finalize:{}", request.text));
+        if *self.fail_finalize.lock().expect("fail_finalize mutex") {
+            anyhow::bail!("channel.stream.finalize_failed");
+        }
+        Ok(())
+    }
+
+    async fn abandon_draft(&self, _request: ChannelStreamAbandonRequest) -> Result<()> {
+        self.calls
+            .lock()
+            .expect("calls mutex")
+            .push("abandon".to_owned());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn stream_draft_update_finalize_records_sent_attempt() -> Result<()> {
+    let fixture = build_feishu_stream_fixture("stream-finalized", None).await?;
+    let task_id = TaskId(Uuid::new_v4());
+    let final_text = "hello streaming world".to_owned();
+
+    let outcome = fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id: task_id.clone(),
+            session_id: SessionId(Uuid::new_v4()),
+            evidence: fixture.channel_prompt_evidence(&task_id, "stream-finalized-msg"),
+            events: vec![
+                assistant_delta_event(
+                    SessionId(Uuid::new_v4()),
+                    1,
+                    task_id.clone(),
+                    "hello ",
+                    false,
+                ),
+                assistant_delta_event(
+                    SessionId(Uuid::new_v4()),
+                    2,
+                    task_id.clone(),
+                    "streaming world",
+                    true,
+                ),
+                assistant_completed_event(SessionId(Uuid::new_v4()), 3, &final_text),
+            ],
+            final_assistant_text: final_text.clone(),
+            config: supervisor_config(true, 1),
+        })
+        .await?;
+
+    assert_eq!(outcome.terminal_state, "stream_finalized");
+    assert!(outcome.fallback_reason.is_none());
+    assert_eq!(
+        fixture.stream.recorded_calls(),
+        vec![
+            "send:hello ".to_owned(),
+            "update:hello ".to_owned(),
+            "update:hello streaming world".to_owned(),
+            format!("finalize:{final_text}"),
+        ]
+    );
+
+    let attempts = fixture.service.channel().list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].state, "SENT");
+    assert_eq!(attempts[0].thread_binding_id, fixture.thread_binding_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_finalize_success_does_not_queue_atomic_duplicate() -> Result<()> {
+    let fixture = build_feishu_stream_fixture("stream-no-duplicate", None).await?;
+    let task_id = TaskId(Uuid::new_v4());
+    let evidence = fixture.channel_prompt_evidence(&task_id, "stream-no-duplicate-msg");
+
+    fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id: task_id.clone(),
+            session_id: SessionId(Uuid::new_v4()),
+            evidence: evidence.clone(),
+            events: vec![
+                assistant_delta_event(
+                    SessionId(Uuid::new_v4()),
+                    1,
+                    task_id.clone(),
+                    "hello ",
+                    false,
+                ),
+                assistant_completed_event(
+                    SessionId(Uuid::new_v4()),
+                    2,
+                    "hello streaming duplicate",
+                ),
+            ],
+            final_assistant_text: "hello streaming duplicate".to_owned(),
+            config: supervisor_config(true, 1),
+        })
+        .await?;
+
+    let linked = fixture
+        .service
+        .channel()
+        .queue_channel_task_completion_delivery(
+            task_id,
+            evidence,
+            "hello streaming duplicate".to_owned(),
+        )
+        .await?
+        .expect("existing task delivery link");
+
+    let attempts = fixture.service.channel().list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].state, "SENT");
+    assert_eq!(linked.delivery_state, "LINKED");
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_edit_failure_latches_and_falls_back_to_outbox() -> Result<()> {
+    let fixture = build_feishu_stream_fixture("stream-edit-fallback", Some(1)).await?;
+    let task_id = TaskId(Uuid::new_v4());
+
+    let outcome = fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id: task_id.clone(),
+            session_id: SessionId(Uuid::new_v4()),
+            evidence: fixture.channel_prompt_evidence(&task_id, "stream-edit-fallback-msg"),
+            events: vec![
+                assistant_delta_event(
+                    SessionId(Uuid::new_v4()),
+                    1,
+                    task_id.clone(),
+                    "hello ",
+                    false,
+                ),
+                assistant_delta_event(
+                    SessionId(Uuid::new_v4()),
+                    2,
+                    task_id.clone(),
+                    "fallback",
+                    true,
+                ),
+                assistant_completed_event(SessionId(Uuid::new_v4()), 3, "hello fallback"),
+            ],
+            final_assistant_text: "hello fallback".to_owned(),
+            config: supervisor_config(true, 1),
+        })
+        .await?;
+
+    assert_eq!(outcome.terminal_state, "atomic_fallback");
+    assert_eq!(outcome.fallback_reason.as_deref(), Some("edit_disabled"));
+    let calls = fixture.stream.recorded_calls();
+    assert_eq!(calls, vec!["send:hello ".to_owned(), "update:hello ".to_owned()]);
+    assert!(!calls.iter().any(|call| call.starts_with("finalize:")));
+
+    let attempts = fixture.service.channel().list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].state, "QUEUED");
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_disabled_or_unsupported_uses_atomic_outbox() -> Result<()> {
+    let disabled_fixture = build_feishu_stream_fixture("stream-disabled", None).await?;
+    let disabled_task_id = TaskId(Uuid::new_v4());
+    let disabled_outcome = disabled_fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id: disabled_task_id.clone(),
+            session_id: SessionId(Uuid::new_v4()),
+            evidence: disabled_fixture
+                .channel_prompt_evidence(&disabled_task_id, "stream-disabled-msg"),
+            events: vec![assistant_completed_event(
+                SessionId(Uuid::new_v4()),
+                1,
+                "stream disabled fallback",
+            )],
+            final_assistant_text: "stream disabled fallback".to_owned(),
+            config: supervisor_config(false, 1),
+        })
+        .await?;
+    assert_eq!(disabled_outcome.terminal_state, "atomic_fallback");
+    assert_eq!(
+        disabled_outcome.fallback_reason.as_deref(),
+        Some("stream_disabled")
+    );
+    assert!(disabled_fixture.stream.recorded_calls().is_empty());
+    assert_eq!(
+        disabled_fixture
+            .service
+            .channel()
+            .list_channel_delivery_attempts(10)
+            .await?
+            .len(),
+        1
+    );
+
+    let unsupported_fixture = build_email_stream_fixture("stream-unsupported").await?;
+    let unsupported_task_id = TaskId(Uuid::new_v4());
+    let unsupported_outcome = unsupported_fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id: unsupported_task_id.clone(),
+            session_id: SessionId(Uuid::new_v4()),
+            evidence: unsupported_fixture
+                .channel_prompt_evidence(&unsupported_task_id, "stream-unsupported-msg"),
+            events: vec![assistant_completed_event(
+                SessionId(Uuid::new_v4()),
+                1,
+                "stream unsupported fallback",
+            )],
+            final_assistant_text: "stream unsupported fallback".to_owned(),
+            config: supervisor_config(true, 1),
+        })
+        .await?;
+    assert_eq!(unsupported_outcome.terminal_state, "atomic_fallback");
+    assert_eq!(
+        unsupported_outcome.fallback_reason.as_deref(),
+        Some("channel.stream.unsupported_adapter")
+    );
+    let attempts = unsupported_fixture
+        .service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].state, "QUEUED");
+    Ok(())
+}
+
+struct FeishuStreamFixture {
+    service: zen_agent_app::ZenAgentApp,
+    stream: Arc<ScriptedStreamDelivery>,
+    external_thread_id: String,
+    thread_binding_id: String,
+}
+
+impl FeishuStreamFixture {
+    fn channel_prompt_evidence(
+        &self,
+        task_id: &TaskId,
+        external_message_id: &str,
+    ) -> ChannelPromptEvidenceRecordedPayload {
+        ChannelPromptEvidenceRecordedPayload {
+            task_id: task_id.0.to_string(),
+            adapter_id: "feishu.default".to_owned(),
+            channel_kind: "FEISHU".to_owned(),
+            risk_class: "TEAM_COLLABORATION".to_owned(),
+            external_message_id: external_message_id.to_owned(),
+            external_thread_id: self.external_thread_id.clone(),
+            external_user_id: "ou_stream_user".to_owned(),
+            identity_binding_id: None,
+            thread_binding_id: Some(self.thread_binding_id.clone()),
+            binding_state: "ACTIVE".to_owned(),
+            attachment_skipped_reason: None,
+            ingress_diagnostic_id: None,
+            source_ingress_event_id: None,
+            delivery_target: Some("feishu.default:chat:wrong-thread".to_owned()),
+        }
+    }
+}
+
+struct EmailStreamFixture {
+    service: zen_agent_app::ZenAgentApp,
+    external_thread_id: String,
+    thread_binding_id: String,
+}
+
+impl EmailStreamFixture {
+    fn channel_prompt_evidence(
+        &self,
+        task_id: &TaskId,
+        external_message_id: &str,
+    ) -> ChannelPromptEvidenceRecordedPayload {
+        ChannelPromptEvidenceRecordedPayload {
+            task_id: task_id.0.to_string(),
+            adapter_id: "email.default".to_owned(),
+            channel_kind: "EMAIL".to_owned(),
+            risk_class: "ASYNC_PERSONAL".to_owned(),
+            external_message_id: external_message_id.to_owned(),
+            external_thread_id: self.external_thread_id.clone(),
+            external_user_id: "pilot@example.com".to_owned(),
+            identity_binding_id: None,
+            thread_binding_id: Some(self.thread_binding_id.clone()),
+            binding_state: "ACTIVE".to_owned(),
+            attachment_skipped_reason: None,
+            ingress_diagnostic_id: None,
+            source_ingress_event_id: None,
+            delivery_target: Some("email.default:email:wrong-thread".to_owned()),
+        }
+    }
+}
+
+async fn build_feishu_stream_fixture(
+    name: &str,
+    fail_update_after: Option<usize>,
+) -> Result<FeishuStreamFixture> {
+    let stream = Arc::new(ScriptedStreamDelivery::default());
+    stream.set_fail_update_after(fail_update_after);
+    let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
+        .with_feishu_stream_for_test(stream.clone());
+    let service = RuntimeTestBuilder::sqlite()
+        .with_channel_transport_registry(Arc::new(registry))
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    service
+        .channel()
+        .upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))
+        .await?;
+    let external_thread_id = format!("oc_{name}");
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "ou_stream_user".to_owned(),
+            external_thread_id: external_thread_id.clone(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve stream supervisor fixture".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    let thread_binding_id = service
+        .channel()
+        .list_channel_thread_bindings(Some("feishu.default"))
+        .await?
+        .into_iter()
+        .find(|binding| binding.external_thread_id == external_thread_id)
+        .expect("fixture thread binding")
+        .thread_binding_id;
+
+    Ok(FeishuStreamFixture {
+        service,
+        stream,
+        external_thread_id,
+        thread_binding_id,
+    })
+}
+
+async fn build_email_stream_fixture(name: &str) -> Result<EmailStreamFixture> {
+    let service = RuntimeTestBuilder::sqlite().build_app().await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+    let external_thread_id = format!("subject:{name}");
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: external_thread_id.clone(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve unsupported stream fixture".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    let thread_binding_id = service
+        .channel()
+        .list_channel_thread_bindings(Some("email.default"))
+        .await?
+        .into_iter()
+        .find(|binding| binding.external_thread_id == external_thread_id)
+        .expect("fixture thread binding")
+        .thread_binding_id;
+
+    Ok(EmailStreamFixture {
+        service,
+        external_thread_id,
+        thread_binding_id,
+    })
+}
+
+fn assistant_delta_event(
+    session_id: SessionId,
+    seq: i64,
+    task_id: TaskId,
+    text: &str,
+    is_final: bool,
+) -> RuntimeEventRecord {
+    RuntimeEventRecord {
+        event_id: RuntimeEventId(Uuid::new_v4()),
+        session_id,
+        sequence_no: seq,
+        event_kind: RuntimeEventKind::AssistantDelta,
+        payload_json: serde_json::to_string(&AssistantDeltaPayload {
+            task_id: task_id.0.to_string(),
+            delta_text: text.to_owned(),
+            delta_index: seq as u32,
+            is_final_delta: is_final,
+        })
+        .expect("assistant delta payload"),
+        recorded_at: OffsetDateTime::now_utc(),
+    }
+}
+
+fn assistant_completed_event(session_id: SessionId, seq: i64, text: &str) -> RuntimeEventRecord {
+    RuntimeEventRecord {
+        event_id: RuntimeEventId(Uuid::new_v4()),
+        session_id,
+        sequence_no: seq,
+        event_kind: RuntimeEventKind::AssistantTurnCompleted,
+        payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
+            assistant_text: text.to_owned(),
+        })
+        .expect("assistant completed payload"),
+        recorded_at: OffsetDateTime::now_utc(),
+    }
+}
+
+fn supervisor_config(enabled: bool, edit_failure_threshold: u32) -> ChannelStreamSupervisorConfig {
+    ChannelStreamSupervisorConfig {
+        enabled,
+        stream_update_interval_ms: 1_500,
+        stream_min_chars_delta: 1,
+        edit_failure_threshold,
+        timeout_ms: 1_000,
+    }
+}
+
+fn feishu_delivery_config(adapter_id: &str) -> FeishuChannelConfig {
+    let now = OffsetDateTime::now_utc();
+    FeishuChannelConfig {
+        config_id: FeishuChannelConfigId(Uuid::new_v4()),
+        adapter_id: adapter_id.to_owned(),
+        tenant_key_summary: "tenant:default".to_owned(),
+        app_id_summary: "cli_a***prod".to_owned(),
+        app_secret_ref: "credential.channel.feishu.app_secret".to_owned(),
+        verification_token_ref: "credential.channel.feishu.verification_token".to_owned(),
+        encrypt_key_ref: Some("credential.channel.feishu.encrypt_key".to_owned()),
+        encrypted_callback_enabled: true,
+        bot_user_id_summary: "ou_***bot".to_owned(),
+        base_url_host_summary: "open.feishu.cn".to_owned(),
+        callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
+        event_mode: FeishuCallbackEventMode::CallbackHttp,
+        enabled_event_types: vec!["im.message.receive_v1".to_owned()],
+        allowed_chat_types: vec!["group".to_owned()],
+        outbound_text_enabled: true,
+        network_egress_policy_ref: Some("trust.channel.feishu.egress".to_owned()),
+        trust_policy_ref: Some("trust.channel.feishu.source".to_owned()),
+        readiness_state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        created_at: now,
+        updated_at: now,
+    }
+}
