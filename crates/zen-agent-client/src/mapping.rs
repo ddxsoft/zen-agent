@@ -1985,3 +1985,26 @@ pub(crate) fn map_skill_package_export_snapshot(
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_session_snapshot_maps_get_session_reply() {
+        let reply = zen_agent_proto::control::GetSessionReply {
+            session_id: "session-42".to_owned(),
+            lifecycle_state: "ACTIVE".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+            runtime_event_count: 7,
+            last_event_type: "session.started".to_owned(),
+            ..Default::default()
+        };
+        let snapshot = map_session_snapshot(reply);
+        assert_eq!(snapshot.session_id, "session-42");
+        assert_eq!(snapshot.lifecycle_state, "ACTIVE");
+        assert_eq!(snapshot.workspace_id, "workspace-1");
+        assert_eq!(snapshot.runtime_event_count, 7);
+        assert_eq!(snapshot.last_event_type, "session.started");
+    }
+}
+

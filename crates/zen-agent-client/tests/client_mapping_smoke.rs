@@ -43,3 +43,15 @@ fn crate_root_reexports_shared_snapshot_types() {
     };
     assert_eq!(snapshot.lifecycle_state, "COMPLETED");
 }
+
+#[test]
+fn session_module_reexports_session_rpc_functions() {
+    let _: fn(String) -> _ = zen_agent_client::start_session;
+    let _: fn(String, String, String) -> _ = zen_agent_client::submit_prompt;
+    let _: fn(String, String, String, Vec<String>) -> _ = zen_agent_client::submit_prompt_with_skills;
+    let _: fn(String, String) -> _ = zen_agent_client::fetch_session_transcript;
+    let _: fn(String, String) -> _ = zen_agent_client::fetch_session_snapshot;
+    let _: fn(String, String, u64, u32) -> _ = zen_agent_client::get_session_diagnostics;
+    let _: fn(String, String) -> _ = zen_agent_client::interrupt_session;
+    let _: fn(String, String) -> _ = zen_agent_client::resume_session;
+}
