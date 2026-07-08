@@ -98,6 +98,92 @@ pub async fn queue_channel_task_completion_delivery(
     Ok(Some(queued))
 }
 
+pub async fn record_channel_stream_finalized_delivery(
+    channels: &dyn ChannelStorePort,
+    task_id: TaskId,
+    evidence: zen_agent_domain::ChannelPromptEvidenceRecordedPayload,
+    assistant_text: String,
+    adapter_payload_hash: String,
+) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+    if assistant_text.trim().is_empty() {
+        return Ok(None);
+    }
+    let Some(thread_binding_id) = evidence.thread_binding_id.as_deref() else {
+        return Ok(None);
+    };
+    let purpose = CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY;
+    if let Some(existing) = channels.get_task_delivery_link(&task_id, purpose).await? {
+        return Ok(Some(QueuedChannelDeliverySnapshot {
+            egress_event_id: existing.egress_event_id.0.to_string(),
+            delivery_attempt_id: existing.delivery_attempt_id.0.to_string(),
+            delivery_state: "LINKED".to_owned(),
+        }));
+    }
+
+    let thread_binding_id = ChannelThreadBindingId(Uuid::parse_str(thread_binding_id)?);
+    let Some(thread) = channels
+        .list_thread_bindings(None)
+        .await?
+        .into_iter()
+        .find(|binding| binding.thread_binding_id == thread_binding_id)
+    else {
+        return Err(anyhow!("channel thread binding not found"));
+    };
+
+    let task_id_summary = format!("task:***{}", &task_id.0.to_string()[28..]);
+    ChannelDeliverySource::stream_finalized_reply(task_id_summary).validate()?;
+
+    let now = OffsetDateTime::now_utc();
+    let egress = channels
+        .record_egress_event(EgressEvent::assistant_response(
+            Uuid::new_v4(),
+            thread.channel_id,
+            thread.thread_binding_id,
+            assistant_text,
+            now,
+        ))
+        .await?;
+    let attempt = channels
+        .enqueue_delivery_attempt(
+            DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now)
+                .sent(adapter_payload_hash, now),
+        )
+        .await?;
+    channels
+        .record_task_delivery_link(ChannelTaskDeliveryLink {
+            task_delivery_link_id: ChannelTaskDeliveryLinkId(Uuid::new_v4()),
+            task_id,
+            delivery_purpose: purpose.to_owned(),
+            egress_event_id: egress.egress_event_id.clone(),
+            delivery_attempt_id: attempt.delivery_attempt_id.clone(),
+            created_at: now,
+        })
+        .await?;
+    Ok(Some(QueuedChannelDeliverySnapshot {
+        egress_event_id: egress.egress_event_id.0.to_string(),
+        delivery_attempt_id: attempt.delivery_attempt_id.0.to_string(),
+        delivery_state: attempt.state.as_str().to_owned(),
+    }))
+}
+
+pub async fn queue_channel_stream_fallback_delivery(
+    channels: &dyn ChannelStorePort,
+    task_id: TaskId,
+    evidence: zen_agent_domain::ChannelPromptEvidenceRecordedPayload,
+    assistant_text: String,
+    reason_code: String,
+) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+    if assistant_text.trim().is_empty() {
+        return Ok(None);
+    }
+    let source = ChannelDeliverySource::stream_fallback_reply(
+        format!("task:***{}", &task_id.0.to_string()[28..]),
+        reason_code,
+    );
+    source.validate()?;
+    queue_channel_task_completion_delivery(channels, task_id, evidence, assistant_text).await
+}
+
 async fn queue_channel_assistant_response_for_binding(
     channels: &dyn ChannelStorePort,
     thread: ChannelThreadBinding,

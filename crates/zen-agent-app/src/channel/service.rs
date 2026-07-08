@@ -1,7 +1,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use time::Duration;
-use zen_agent_domain::FeishuChannelConfig;
+use zen_agent_domain::{ChannelPromptEvidenceRecordedPayload, FeishuChannelConfig, TaskId};
 use zen_agent_ports::FeishuCallbackVerifierPort;
 
 use crate::{
@@ -120,6 +120,20 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         thread_binding_id: &str,
         payload_json: String,
     ) -> Result<QueuedChannelDeliverySnapshot>;
+    async fn record_channel_stream_finalized_delivery(
+        &self,
+        task_id: TaskId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+        adapter_payload_hash: String,
+    ) -> Result<Option<QueuedChannelDeliverySnapshot>>;
+    async fn queue_channel_stream_fallback_delivery(
+        &self,
+        task_id: TaskId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+        reason_code: String,
+    ) -> Result<Option<QueuedChannelDeliverySnapshot>>;
     async fn list_channel_delivery_attempts(
         &self,
         limit: usize,
@@ -383,6 +397,35 @@ impl<'a> ChannelAppService<'a> {
     ) -> Result<QueuedChannelDeliverySnapshot> {
         self.runtime
             .queue_channel_assistant_response_for_thread(thread_binding_id, payload_json)
+            .await
+    }
+
+    pub async fn record_channel_stream_finalized_delivery(
+        &self,
+        task_id: TaskId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+        adapter_payload_hash: String,
+    ) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+        self.runtime
+            .record_channel_stream_finalized_delivery(
+                task_id,
+                evidence,
+                assistant_text,
+                adapter_payload_hash,
+            )
+            .await
+    }
+
+    pub async fn queue_channel_stream_fallback_delivery(
+        &self,
+        task_id: TaskId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+        reason_code: String,
+    ) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+        self.runtime
+            .queue_channel_stream_fallback_delivery(task_id, evidence, assistant_text, reason_code)
             .await
     }
 

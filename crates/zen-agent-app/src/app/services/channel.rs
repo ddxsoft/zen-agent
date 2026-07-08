@@ -835,6 +835,40 @@ impl ChannelService {
         .await
     }
 
+    pub(crate) async fn record_channel_stream_finalized_delivery(
+        &self,
+        task_id: TaskId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+        adapter_payload_hash: String,
+    ) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+        delivery_workflow::record_channel_stream_finalized_delivery(
+            self.deps.channels.as_ref(),
+            task_id,
+            evidence,
+            assistant_text,
+            adapter_payload_hash,
+        )
+        .await
+    }
+
+    pub(crate) async fn queue_channel_stream_fallback_delivery(
+        &self,
+        task_id: TaskId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+        reason_code: String,
+    ) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+        delivery_workflow::queue_channel_stream_fallback_delivery(
+            self.deps.channels.as_ref(),
+            task_id,
+            evidence,
+            assistant_text,
+            reason_code,
+        )
+        .await
+    }
+
     pub(crate) async fn list_channel_delivery_attempts(
         &self,
         limit: usize,

@@ -529,6 +529,31 @@ fn channel_delivery_source_and_purpose_strings_are_stable() {
 }
 
 #[test]
+fn channel_delivery_source_supports_stream_terminal_reasons() {
+    use zen_agent_domain::{ChannelDeliveryPurpose, ChannelDeliverySource};
+
+    let finalized = ChannelDeliverySource::stream_finalized_reply("task:***1234");
+    assert_eq!(
+        finalized.delivery_purpose(),
+        ChannelDeliveryPurpose::TaskCompletionReply.as_str()
+    );
+    assert_eq!(finalized.reason_code.as_deref(), Some("stream_finalized"));
+    finalized
+        .validate()
+        .expect("finalized source is redaction safe");
+
+    let fallback = ChannelDeliverySource::stream_fallback_reply(
+        "task:***5678",
+        "stream_finalize_failed",
+    );
+    assert_eq!(
+        fallback.reason_code.as_deref(),
+        Some("stream_finalize_failed")
+    );
+    fallback.validate().expect("fallback source is redaction safe");
+}
+
+#[test]
 fn channel_task_delivery_link_validates_task_delivery_idempotency_contract() {
     use zen_agent_domain::{
         ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, DeliveryAttemptId, EgressEventId,

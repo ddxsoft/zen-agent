@@ -106,7 +106,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    AssistantTurnCompletedPayload, CompressionLayer, ContextBudgetPolicy,
+    AssistantTurnCompletedPayload, ChannelPromptEvidenceRecordedPayload, CompressionLayer, ContextBudgetPolicy,
     ContextBudgetPolicyOverride, ContextGuardState, ContextPolicySource, ContextReductionPolicy,
     ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, ExperienceRecord,
     ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind,
@@ -1375,6 +1375,37 @@ impl RuntimeArchitecture {
         self.services
             .channel
             .queue_channel_assistant_response_for_thread(thread_binding_id, body_text)
+            .await
+    }
+
+    pub(crate) async fn record_channel_stream_finalized_delivery(
+        &self,
+        task_id: TaskId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+        adapter_payload_hash: String,
+    ) -> anyhow::Result<Option<QueuedChannelDeliverySnapshot>> {
+        self.services
+            .channel
+            .record_channel_stream_finalized_delivery(
+                task_id,
+                evidence,
+                assistant_text,
+                adapter_payload_hash,
+            )
+            .await
+    }
+
+    pub(crate) async fn queue_channel_stream_fallback_delivery(
+        &self,
+        task_id: TaskId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+        reason_code: String,
+    ) -> anyhow::Result<Option<QueuedChannelDeliverySnapshot>> {
+        self.services
+            .channel
+            .queue_channel_stream_fallback_delivery(task_id, evidence, assistant_text, reason_code)
             .await
     }
 

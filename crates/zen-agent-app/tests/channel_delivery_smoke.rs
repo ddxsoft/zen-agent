@@ -11,8 +11,8 @@ use zen_agent_app::{
     GrantDelegationScopeRequest,
 };
 use zen_agent_domain::{
-    FeishuCallbackEventMode, FeishuChannelConfig, FeishuChannelConfigId,
-    FeishuChannelReadinessState, FeishuChannelReasonCode,
+    ChannelPromptEvidenceRecordedPayload, FeishuCallbackEventMode, FeishuChannelConfig,
+    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, TaskId,
 };
 use zen_agent_ports::{ChannelTransportRegistryPort, StewardshipStorePort};
 
@@ -56,6 +56,8 @@ fn channel_delivery_workflow_bodies_are_extracted_from_service() -> anyhow::Resu
     assert!(delivery.contains("pub async fn queue_channel_assistant_response"));
     assert!(delivery.contains("pub async fn queue_channel_assistant_response_for_thread"));
     assert!(delivery.contains("pub async fn queue_channel_task_completion_delivery"));
+    assert!(delivery.contains("pub async fn record_channel_stream_finalized_delivery"));
+    assert!(delivery.contains("pub async fn queue_channel_stream_fallback_delivery"));
     assert!(delivery.contains("pub async fn tick_channel_delivery"));
     assert!(delivery.contains("pub async fn tick_channel_transport_delivery"));
     assert!(delivery.contains("pub async fn tick_feishu_delivery"));
@@ -73,6 +75,8 @@ fn channel_delivery_workflow_bodies_are_extracted_from_service() -> anyhow::Resu
     assert!(tick_method.contains("delivery_workflow::tick_channel_delivery"));
     assert!(!tick_method.contains("list_due_delivery_attempts"));
     assert!(!tick_method.contains("render_outbound"));
+    assert!(service.contains("pub(crate) async fn record_channel_stream_finalized_delivery"));
+    assert!(service.contains("pub(crate) async fn queue_channel_stream_fallback_delivery"));
 
     Ok(())
 }
@@ -315,6 +319,93 @@ async fn task_completion_uses_thread_binding_id_not_prompt_delivery_target() -> 
     assert_eq!(tick.sent, 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn stream_finalized_records_sent_attempt_and_task_link() -> anyhow::Result<()> {
+    let fixture = build_stream_delivery_fixture("m4-stream-finalized").await?;
+    let task_id = TaskId(Uuid::new_v4());
+    let evidence = fixture.channel_prompt_evidence(&task_id, "m4-stream-finalized-msg");
+
+    let first = fixture
+        .service
+        .channel()
+        .record_channel_stream_finalized_delivery(
+            task_id.clone(),
+            evidence.clone(),
+            "final assistant reply".to_owned(),
+            "sha256:stream-finalized-payload".to_owned(),
+        )
+        .await?
+        .expect("stream sent snapshot");
+    let second = fixture
+        .service
+        .channel()
+        .queue_channel_stream_fallback_delivery(
+            task_id,
+            evidence,
+            "final assistant reply".to_owned(),
+            "stream_finalize_failed".to_owned(),
+        )
+        .await?
+        .expect("existing link");
+
+    assert_eq!(first.delivery_attempt_id, second.delivery_attempt_id);
+    assert_eq!(first.delivery_state, "SENT");
+    assert_eq!(
+        fixture
+            .service
+            .channel()
+            .list_channel_delivery_attempts(10)
+            .await?
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_fallback_queues_atomic_attempt_under_same_task_link() -> anyhow::Result<()> {
+    let fixture = build_stream_delivery_fixture("m4-stream-fallback").await?;
+    let task_id = TaskId(Uuid::new_v4());
+    let evidence = fixture.channel_prompt_evidence(&task_id, "m4-stream-fallback-msg");
+
+    let fallback = fixture
+        .service
+        .channel()
+        .queue_channel_stream_fallback_delivery(
+            task_id.clone(),
+            evidence.clone(),
+            "final assistant reply".to_owned(),
+            "stream_finalize_failed".to_owned(),
+        )
+        .await?
+        .expect("fallback queued");
+    let duplicate = fixture
+        .service
+        .channel()
+        .record_channel_stream_finalized_delivery(
+            task_id,
+            evidence,
+            "final assistant reply".to_owned(),
+            "sha256:stream-finalized-payload".to_owned(),
+        )
+        .await?
+        .expect("existing fallback link");
+
+    assert_eq!(fallback.delivery_attempt_id, duplicate.delivery_attempt_id);
+    assert_eq!(fallback.delivery_state, "QUEUED");
+    assert_eq!(
+        fixture
+            .service
+            .channel()
+            .list_channel_delivery_attempts(10)
+            .await?
+            .len(),
+        1
+    );
+    Ok(())
+}
+
 
 #[tokio::test]
 async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() -> anyhow::Result<()>
@@ -1327,6 +1418,75 @@ fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+struct StreamDeliveryFixture {
+    service: zen_agent_app::ZenAgentApp,
+    external_thread_id: String,
+    thread_binding_id: String,
+}
+
+impl StreamDeliveryFixture {
+    fn channel_prompt_evidence(
+        &self,
+        task_id: &TaskId,
+        external_message_id: &str,
+    ) -> ChannelPromptEvidenceRecordedPayload {
+        ChannelPromptEvidenceRecordedPayload {
+            task_id: task_id.0.to_string(),
+            adapter_id: "email.default".to_owned(),
+            channel_kind: "EMAIL".to_owned(),
+            risk_class: "ASYNC_PERSONAL".to_owned(),
+            external_message_id: external_message_id.to_owned(),
+            external_thread_id: self.external_thread_id.clone(),
+            external_user_id: "pilot@example.com".to_owned(),
+            identity_binding_id: None,
+            thread_binding_id: Some(self.thread_binding_id.clone()),
+            binding_state: "ACTIVE".to_owned(),
+            attachment_skipped_reason: None,
+            ingress_diagnostic_id: None,
+            source_ingress_event_id: None,
+            delivery_target: Some("email.default:email:wrong-thread".to_owned()),
+        }
+    }
+}
+
+async fn build_stream_delivery_fixture(name: &str) -> anyhow::Result<StreamDeliveryFixture> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+    let external_thread_id = format!("subject:{name}");
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: external_thread_id.clone(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve stream delivery fixture".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    let thread_binding_id = service
+        .channel()
+        .list_channel_thread_bindings(Some("email.default"))
+        .await?
+        .into_iter()
+        .find(|binding| binding.external_thread_id == external_thread_id)
+        .expect("fixture thread binding")
+        .thread_binding_id;
+
+    Ok(StreamDeliveryFixture {
+        service,
+        external_thread_id,
+        thread_binding_id,
+    })
 }
 
 #[tokio::test]

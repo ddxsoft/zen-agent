@@ -219,6 +219,40 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
         .await
     }
 
+    async fn record_channel_stream_finalized_delivery(
+        &self,
+        task_id: zen_agent_domain::TaskId,
+        evidence: zen_agent_domain::ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+        adapter_payload_hash: String,
+    ) -> anyhow::Result<Option<QueuedChannelDeliverySnapshot>> {
+        RuntimeArchitecture::record_channel_stream_finalized_delivery(
+            self,
+            task_id,
+            evidence,
+            assistant_text,
+            adapter_payload_hash,
+        )
+        .await
+    }
+
+    async fn queue_channel_stream_fallback_delivery(
+        &self,
+        task_id: zen_agent_domain::TaskId,
+        evidence: zen_agent_domain::ChannelPromptEvidenceRecordedPayload,
+        assistant_text: String,
+        reason_code: String,
+    ) -> anyhow::Result<Option<QueuedChannelDeliverySnapshot>> {
+        RuntimeArchitecture::queue_channel_stream_fallback_delivery(
+            self,
+            task_id,
+            evidence,
+            assistant_text,
+            reason_code,
+        )
+        .await
+    }
+
     async fn list_channel_delivery_attempts(
         &self,
         limit: usize,

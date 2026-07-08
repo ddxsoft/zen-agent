@@ -619,6 +619,7 @@ impl ChannelDeliveryPurpose {
 pub struct ChannelDeliverySource {
     pub delivery_purpose: ChannelDeliveryPurpose,
     pub task_id: Option<String>,
+    pub reason_code: Option<String>,
 }
 
 impl ChannelDeliverySource {
@@ -626,6 +627,26 @@ impl ChannelDeliverySource {
         Self {
             delivery_purpose: ChannelDeliveryPurpose::TaskCompletionReply,
             task_id: Some(task_id.into()),
+            reason_code: Some("task_completion_reply".to_owned()),
+        }
+    }
+
+    pub fn stream_finalized_reply(task_id: impl Into<String>) -> Self {
+        Self {
+            delivery_purpose: ChannelDeliveryPurpose::TaskCompletionReply,
+            task_id: Some(task_id.into()),
+            reason_code: Some("stream_finalized".to_owned()),
+        }
+    }
+
+    pub fn stream_fallback_reply(
+        task_id: impl Into<String>,
+        reason_code: impl Into<String>,
+    ) -> Self {
+        Self {
+            delivery_purpose: ChannelDeliveryPurpose::TaskCompletionReply,
+            task_id: Some(task_id.into()),
+            reason_code: Some(reason_code.into()),
         }
     }
 
@@ -636,6 +657,9 @@ impl ChannelDeliverySource {
     pub fn validate(&self) -> Result<()> {
         if let Some(task_id) = self.task_id.as_deref() {
             ensure_redaction_safe_summary("channel delivery source task id", task_id)?;
+        }
+        if let Some(reason_code) = self.reason_code.as_deref() {
+            ensure_redaction_safe_summary("channel delivery source reason code", reason_code)?;
         }
         Ok(())
     }
