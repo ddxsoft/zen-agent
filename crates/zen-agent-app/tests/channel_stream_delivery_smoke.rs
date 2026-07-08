@@ -21,11 +21,11 @@ use zen_agent_ports::{
     CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
 };
 
-#[derive(Default)]
 struct ScriptedStreamDelivery {
     calls: Mutex<Vec<String>>,
     fail_update_after: Mutex<Option<usize>>,
     fail_finalize: Mutex<bool>,
+    provider_draft_id: Mutex<String>,
 }
 
 impl ScriptedStreamDelivery {
@@ -38,6 +38,24 @@ impl ScriptedStreamDelivery {
             .fail_update_after
             .lock()
             .expect("fail_update_after mutex") = threshold;
+    }
+
+    fn set_provider_draft_id(&self, provider_draft_id: &str) {
+        *self
+            .provider_draft_id
+            .lock()
+            .expect("provider_draft_id mutex") = provider_draft_id.to_owned();
+    }
+}
+
+impl Default for ScriptedStreamDelivery {
+    fn default() -> Self {
+        Self {
+            calls: Mutex::new(Vec::new()),
+            fail_update_after: Mutex::new(None),
+            fail_finalize: Mutex::new(false),
+            provider_draft_id: Mutex::new("om-provider-draft-secret-value".to_owned()),
+        }
     }
 }
 
@@ -54,7 +72,10 @@ impl ChannelStreamDeliveryPort for ScriptedStreamDelivery {
                 request.adapter_id,
                 request.thread_binding_id,
                 request.external_thread_id,
-                "om-provider-draft-secret-value".to_owned(),
+                self.provider_draft_id
+                    .lock()
+                    .expect("provider_draft_id mutex")
+                    .clone(),
             ),
             provider_message_id_summary: Some("om:***raft".to_owned()),
             adapter_payload_hash: "sha256:draft".to_owned(),
@@ -482,6 +503,135 @@ async fn stream_missing_config_uses_atomic_outbox() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn interrupt_abandons_draft_without_partial_reply() -> Result<()> {
+    let fixture = build_feishu_stream_fixture("stream-interrupted", None).await?;
+    let task_id = TaskId(Uuid::new_v4());
+
+    let outcome = fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id: task_id.clone(),
+            session_id: SessionId(Uuid::new_v4()),
+            evidence: fixture.channel_prompt_evidence(&task_id, "stream-interrupted-msg"),
+            events: vec![
+                assistant_delta_event(
+                    SessionId(Uuid::new_v4()),
+                    1,
+                    task_id.clone(),
+                    "partial reply",
+                    false,
+                ),
+                task_state_changed_event(SessionId(Uuid::new_v4()), 2, &task_id, "CANCELED"),
+                session_interrupted_event(SessionId(Uuid::new_v4()), 3),
+                assistant_completed_event(SessionId(Uuid::new_v4()), 4, "partial reply"),
+            ],
+            final_assistant_text: "partial reply".to_owned(),
+            config: supervisor_config(true, 1),
+        })
+        .await?;
+
+    assert_eq!(outcome.terminal_state, "stream_abandoned");
+    assert_eq!(
+        outcome.fallback_reason.as_deref(),
+        Some("interrupted_or_canceled")
+    );
+    assert_eq!(
+        fixture.stream.recorded_calls(),
+        vec!["send:partial reply".to_owned(), "abandon".to_owned()]
+    );
+    assert!(fixture
+        .service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn empty_final_text_skips_channel_delivery_with_redaction_safe_reason() -> Result<()> {
+    let fixture = build_feishu_stream_fixture("stream-empty-final", None).await?;
+    let task_id = TaskId(Uuid::new_v4());
+
+    let outcome = fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id: task_id.clone(),
+            session_id: SessionId(Uuid::new_v4()),
+            evidence: fixture.channel_prompt_evidence(&task_id, "stream-empty-final-msg"),
+            events: vec![],
+            final_assistant_text: "   ".to_owned(),
+            config: supervisor_config(true, 1),
+        })
+        .await?;
+
+    assert_eq!(outcome.terminal_state, "skipped_empty_final_text");
+    assert_eq!(
+        outcome.fallback_reason.as_deref(),
+        Some("empty_final_text")
+    );
+    assert!(fixture.stream.recorded_calls().is_empty());
+    assert!(fixture
+        .service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_handle_and_outcome_do_not_render_provider_secrets() -> Result<()> {
+    let fixture = build_feishu_stream_fixture("stream-redaction", None).await?;
+    fixture
+        .stream
+        .set_provider_draft_id("om_raw_provider_secret_1234567890");
+    let task_id = TaskId(Uuid::new_v4());
+    let outcome = fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id: task_id.clone(),
+            session_id: SessionId(Uuid::new_v4()),
+            evidence: fixture.channel_prompt_evidence(&task_id, "stream-redaction-msg"),
+            events: vec![assistant_completed_event(
+                SessionId(Uuid::new_v4()),
+                1,
+                "redaction safe final",
+            )],
+            final_assistant_text: "redaction safe final".to_owned(),
+            config: supervisor_config(true, 1),
+        })
+        .await?;
+
+    let handle = DraftHandle::new(
+        "feishu.default".to_owned(),
+        fixture.thread_binding_id.clone(),
+        fixture.external_thread_id.clone(),
+        "om_raw_provider_secret_1234567890".to_owned(),
+    );
+    let rendered = format!(
+        "{:?}\n{}\n{:?}",
+        handle,
+        serde_json::to_string(&handle)?,
+        outcome
+    );
+    assert!(rendered.contains(CHANNEL_STREAM_DELIVERY_REDACTION_MARKER));
+    for forbidden in [
+        "om_raw_provider_secret_1234567890",
+        "tenant_access_token",
+        "app_secret",
+        "raw_response",
+        "Bearer ",
+    ] {
+        assert!(!rendered.contains(forbidden), "leaked {forbidden}");
+    }
+    Ok(())
+}
+
 struct FeishuStreamFixture {
     service: zen_agent_app::ZenAgentApp,
     stream: Arc<ScriptedStreamDelivery>,
@@ -717,6 +867,42 @@ fn assistant_completed_event(session_id: SessionId, seq: i64, text: &str) -> Run
             assistant_text: text.to_owned(),
         })
         .expect("assistant completed payload"),
+        recorded_at: OffsetDateTime::now_utc(),
+    }
+}
+
+fn session_interrupted_event(session_id: SessionId, seq: i64) -> RuntimeEventRecord {
+    RuntimeEventRecord {
+        event_id: RuntimeEventId(Uuid::new_v4()),
+        session_id,
+        sequence_no: seq,
+        event_kind: RuntimeEventKind::SessionInterrupted,
+        payload_json: serde_json::json!({
+            "reason": "test interrupt",
+        })
+        .to_string(),
+        recorded_at: OffsetDateTime::now_utc(),
+    }
+}
+
+fn task_state_changed_event(
+    session_id: SessionId,
+    seq: i64,
+    task_id: &TaskId,
+    new_state: &str,
+) -> RuntimeEventRecord {
+    RuntimeEventRecord {
+        event_id: RuntimeEventId(Uuid::new_v4()),
+        session_id,
+        sequence_no: seq,
+        event_kind: RuntimeEventKind::TaskStateChanged,
+        payload_json: serde_json::json!({
+            "task_id": task_id.0.to_string(),
+            "previous_state": "RUNNING",
+            "new_state": new_state,
+            "reason": "test transition",
+        })
+        .to_string(),
         recorded_at: OffsetDateTime::now_utc(),
     }
 }

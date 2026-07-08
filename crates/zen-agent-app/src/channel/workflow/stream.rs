@@ -4,8 +4,9 @@ use zen_agent_domain::{
     ChannelPromptEvidenceRecordedPayload, RuntimeEventKind, RuntimeEventRecord, SessionId, TaskId,
 };
 use zen_agent_ports::{
-    ChannelStorePort, ChannelStreamDraftRequest, ChannelStreamFinalizeRequest,
-    ChannelStreamHandle, ChannelStreamUpdateRequest, ChannelTransportRegistryPort,
+    ChannelStorePort, ChannelStreamAbandonRequest, ChannelStreamDraftRequest,
+    ChannelStreamFinalizeRequest, ChannelStreamHandle, ChannelStreamUpdateRequest,
+    ChannelTransportRegistryPort,
 };
 
 use crate::channel::snapshot::QueuedChannelDeliverySnapshot;
@@ -60,6 +61,15 @@ pub async fn run_channel_stream_supervisor(
     input: ChannelStreamSupervisorInput,
 ) -> Result<ChannelStreamSupervisorOutcome> {
     let final_text = final_text_from_events(&input.events, &input.final_assistant_text)?;
+    if final_text.trim().is_empty() {
+        return Ok(ChannelStreamSupervisorOutcome {
+            terminal_state: "skipped_empty_final_text".to_owned(),
+            fallback_reason: Some("empty_final_text".to_owned()),
+            delivery: None,
+            draft_created: false,
+            update_count: 0,
+        });
+    }
     if !input.config.enabled {
         return atomic_fallback(
             channels,
@@ -165,6 +175,23 @@ pub async fn run_channel_stream_supervisor(
         }
     };
 
+    if has_interrupt_or_cancel(&input.events, &input.task_id) {
+        let _ = stream
+            .abandon_draft(ChannelStreamAbandonRequest {
+                config,
+                handle: draft.handle,
+                timeout_ms: input.config.timeout_ms,
+            })
+            .await;
+        return Ok(ChannelStreamSupervisorOutcome {
+            terminal_state: "stream_abandoned".to_owned(),
+            fallback_reason: Some("interrupted_or_canceled".to_owned()),
+            delivery: None,
+            draft_created: true,
+            update_count: 0,
+        });
+    }
+
     let mut accumulated = String::new();
     let mut update_count = 0;
     let mut update_failures = 0;
@@ -264,6 +291,25 @@ fn final_text_from_events(events: &[RuntimeEventRecord], fallback: &str) -> Resu
         return Ok(payload.assistant_text);
     }
     Ok(fallback.to_owned())
+}
+
+fn has_interrupt_or_cancel(events: &[RuntimeEventRecord], task_id: &TaskId) -> bool {
+    let task_id = task_id.0.to_string();
+    events.iter().any(|event| match event.event_kind {
+        RuntimeEventKind::SessionInterrupted => true,
+        RuntimeEventKind::TaskStateChanged => serde_json::from_str::<serde_json::Value>(
+            &event.payload_json,
+        )
+        .ok()
+        .is_some_and(|payload| {
+            payload.get("task_id").and_then(|value| value.as_str()) == Some(task_id.as_str())
+                && payload
+                    .get("new_state")
+                    .and_then(|value| value.as_str())
+                    .is_some_and(|state| matches!(state, "CANCELED" | "FAILED"))
+        }),
+        _ => false,
+    })
 }
 
 fn receive_id_type_for_channel_kind(kind: ChannelKind) -> String {
