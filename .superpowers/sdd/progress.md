@@ -10,3 +10,16 @@ Task 4 (session RPC): complete (19df27b, rg gate: only watch_session_events_unti
 Task 5 (events watch): complete (4d5b0c5, rg gate: no SessionControlClient::connect in CLI)
 Task 6 (task RPC): complete (e9a4bf9)
 Task 7 (approval RPC): complete
+
+---
+
+# v0.11.2-M4 subagent-driven progress
+
+Plan: docs/plans/v0.11.2/2026-07-07-zen-agent-v0.11.2-m4-stream-supervisor-atomic-fallback-implementation-plan.md
+Branch: v0.11.2-m4-stream-supervisor (from master @ 2438a98)
+
+Task 1: pending
+Task 2: pending
+Task 3: pending
+Task 4: pending
+Task 5: pending
