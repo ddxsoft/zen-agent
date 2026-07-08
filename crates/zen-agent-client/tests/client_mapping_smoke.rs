@@ -81,3 +81,10 @@ fn task_module_reexports_task_rpc_functions() {
 fn events_module_reexports_watch_task_events_until() {
     let _: fn(String, String, u64, usize) -> _ = zen_agent_client::watch_task_events_until;
 }
+
+#[test]
+fn approval_module_reexports_approval_rpc_functions() {
+    let _: fn(String, String, String, String, bool) -> _ = zen_agent_client::respond_approval;
+    let _: fn(String) -> _ = zen_agent_client::list_remembered_approvals;
+    let _: fn(String, String) -> _ = zen_agent_client::revoke_remembered_approval;
+}

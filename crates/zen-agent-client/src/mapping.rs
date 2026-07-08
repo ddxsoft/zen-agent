@@ -2025,5 +2025,25 @@ mod tests {
         assert_eq!(snapshot.lifecycle_state, "RUNNING");
         assert_eq!(snapshot.task_event_count, 4);
     }
+
+    #[test]
+    fn map_remembered_approval_snapshot_maps_proto_decision() {
+        let decision = zen_agent_proto::control::RememberedApprovalDecisionSnapshot {
+            remembered_approval_id: "remembered-1".to_owned(),
+            profile_id: "profile-1".to_owned(),
+            pattern_key: "tool:deploy".to_owned(),
+            decision: "approve".to_owned(),
+            note: "ok".to_owned(),
+            created_at: "2026-07-08T00:00:00Z".to_owned(),
+            ..Default::default()
+        };
+        let snapshot = map_remembered_approval_snapshot(decision);
+        assert_eq!(snapshot.remembered_approval_id, "remembered-1");
+        assert_eq!(snapshot.profile_id, "profile-1");
+        assert_eq!(snapshot.pattern_key, "tool:deploy");
+        assert_eq!(snapshot.decision, "approve");
+        assert_eq!(snapshot.note, "ok");
+        assert_eq!(snapshot.created_at, "2026-07-08T00:00:00Z");
+    }
 }
 

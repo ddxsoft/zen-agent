@@ -1,3 +1,12 @@
 # v0.12.0-M2 subagent-driven progress
 
-Task 1: complete (commits 3e61640..e7613d5, review clean after fix)
+Plan: docs/plans/v0.12.0/2026-07-07-zen-agent-v0.12.0-m2-cli-client-migration-implementation-plan.md
+Branch: v0.12.0-m2-cli-client-migration (from master @ 07eddc0)
+
+Task 1 (connect helper): complete (3cd2466..e7613d5, review clean)
+Task 2 (shared snapshots): complete (07eddc0, snapshots + mapping.rs + client_mapping_smoke)
+Task 3 (health/runtime RPC): complete (73cf33b, rg gate clean)
+Task 4 (session RPC): complete (19df27b, rg gate: only watch_session_events_until connect remains)
+Task 5 (events watch): complete (4d5b0c5, rg gate: no SessionControlClient::connect in CLI)
+Task 6 (task RPC): complete (e9a4bf9)
+Task 7 (approval RPC): complete

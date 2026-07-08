@@ -1,6 +1,6 @@
 use anyhow::Result;
 use zen_agent_proto::control::{
-    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
+    autonomy_control_client::AutonomyControlClient,
     channel_control_client::ChannelControlClient,
     compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
@@ -64,7 +64,7 @@ use zen_agent_proto::control::{
     ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
     ListMcpServersRequest, ListMemoryEvidenceRequest,
     ListMemoryImportanceRequest, ListModelsRequest, ListProfileFactsRequest,
-    ListProviderProfilesRequest, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest,
+    ListProviderProfilesRequest, ListRemoteCatalogEntriesRequest,
     ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
     ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest,
     ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
@@ -98,17 +98,16 @@ use zen_agent_proto::control::{
     ReductionMetricsRollup as ProtoReductionMetricsRollup, ReductionMetricsRollupKey,
     RefreshRemoteRegistryRequest, RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest,
     RejectScheduleIntentRequest,
-    RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
     RemoteCatalogEntryOperatorSnapshot as ProtoRemoteCatalogEntryOperatorSnapshot,
     RemoteRegistryInstallReviewSnapshot as ProtoRemoteRegistryInstallReviewSnapshot,
     RemoteRegistryRefreshSnapshot as ProtoRemoteRegistryRefreshSnapshot,
     RemoteRegistrySourceOperatorSnapshot as ProtoRemoteRegistrySourceOperatorSnapshot,
     RemoteRegistryStagedProposalSnapshot as ProtoRemoteRegistryStagedProposalSnapshot,
-    ResetChannelBindingRequest, ResetProfileFactsRequest, RespondApprovalRequest,
+    ResetChannelBindingRequest, ResetProfileFactsRequest,
     ResumeRecurringTriggerRequest,
     RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest,
     ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest, RevokeDelegationScopeRequest,
-    RevokeMcpAuthorizationRequest, RevokeRememberedApprovalRequest,
+    RevokeMcpAuthorizationRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest, RunFeishuTransportCheckRequest,
     RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
@@ -144,33 +143,8 @@ pub use zen_agent_client::health::*;
 pub use zen_agent_client::events::*;
 pub use zen_agent_client::session::*;
 pub use zen_agent_client::task::*;
+pub use zen_agent_client::approval::*;
 pub use zen_agent_client::snapshots::*;
-
-pub async fn respond_approval(
-    endpoint: String,
-    approval_request_id: String,
-    decision: String,
-    note: String,
-    remember_for_profile: bool,
-) -> Result<ApprovalResponseSnapshot> {
-    let mut approval = ApprovalControlClient::connect(endpoint).await?;
-    let reply = approval
-        .respond_approval(RespondApprovalRequest {
-            approval_request_id,
-            decision,
-            note,
-            remember_for_profile,
-        })
-        .await?
-        .into_inner();
-
-    Ok(ApprovalResponseSnapshot {
-        approval_request_id: reply.approval_request_id,
-        approval_state: reply.approval_state,
-        task_id: reply.task_id,
-        task_lifecycle_state: reply.task_lifecycle_state,
-    })
-}
 
 pub async fn list_extensions(endpoint: String) -> Result<ExtensionsCatalogSnapshot> {
     let mut extensions = ExtensionControlClient::connect(endpoint).await?;
@@ -2057,35 +2031,6 @@ pub async fn list_compatibility(endpoint: String) -> Result<Vec<CompatibilityEnt
         .into_iter()
         .map(map_compatibility_entry_snapshot)
         .collect())
-}
-
-pub async fn list_remembered_approvals(
-    endpoint: String,
-) -> Result<Vec<RememberedApprovalDecisionSnapshot>> {
-    let mut approval = ApprovalControlClient::connect(endpoint).await?;
-    let reply = approval
-        .list_remembered_approvals(ListRememberedApprovalsRequest {})
-        .await?
-        .into_inner();
-    Ok(reply
-        .decisions
-        .into_iter()
-        .map(map_remembered_approval_snapshot)
-        .collect())
-}
-
-pub async fn revoke_remembered_approval(
-    endpoint: String,
-    remembered_approval_id: String,
-) -> Result<bool> {
-    let mut approval = ApprovalControlClient::connect(endpoint).await?;
-    let reply = approval
-        .revoke_remembered_approval(RevokeRememberedApprovalRequest {
-            remembered_approval_id,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.revoked)
 }
 
 pub async fn list_profile_facts(
@@ -4222,19 +4167,6 @@ fn map_autonomy_audit_event_snapshot(
         action_kind: event.action_kind,
         reason: event.reason,
         evidence: event.evidence,
-    }
-}
-
-fn map_remembered_approval_snapshot(
-    decision: ProtoRememberedApprovalDecisionSnapshot,
-) -> RememberedApprovalDecisionSnapshot {
-    RememberedApprovalDecisionSnapshot {
-        remembered_approval_id: decision.remembered_approval_id,
-        profile_id: decision.profile_id,
-        pattern_key: decision.pattern_key,
-        decision: decision.decision,
-        note: decision.note,
-        created_at: decision.created_at,
     }
 }
 
