@@ -1,0 +1,1987 @@
+#![allow(dead_code, unused_imports)]
+
+use crate::snapshots::*;
+use crate::util::{non_empty, non_zero, non_zero_i64};
+
+use zen_agent_proto::control::{
+    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
+    channel_control_client::ChannelControlClient,
+    compatibility_control_client::CompatibilityControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    learning_intent_control_client::LearningIntentControlClient,
+    memory_evidence_control_client::MemoryEvidenceControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
+    skill_candidate_control_client::SkillCandidateControlClient,
+    skill_lifecycle_control_client::SkillLifecycleControlClient,
+    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
+    ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
+    AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
+    ApplyMcpRegistryDraftRequest, ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
+    ApproveChannelBindingRequest, ApproveRemoteRegistryReviewRequest, ApproveScheduleIntentRequest,
+    AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
+    AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
+    AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
+    BackgroundJobSnapshot as ProtoBackgroundJobSnapshot, BootstrapManagedRuntimeRequest,
+    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot,
+    CanaryPromotionRecordSnapshot as ProtoCanaryPromotionRecordSnapshot, CancelChildTaskRequest,
+    CancelFollowUpRequest, CancelRecurringTriggerRequest, CancelScheduleIntentRequest,
+    CancelTaskGraphRequest, CancelTaskRequest,
+    ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
+    ChannelDeliveryWorkerStatusSnapshot as ProtoChannelDeliveryWorkerStatusSnapshot,
+    ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
+    ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
+    ChannelSnapshot as ProtoChannelSnapshot,
+    ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot, CheckProviderProfileRequest,
+    CloseStewardshipGoalRequest, CommitMemoryImportanceRequest,
+    CompatibilityEntry as ProtoCompatibilityEntry, CreateDelegatedTaskPlanRequest,
+    CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
+    CreateWatchTriggerRequest, DecideAutonomyRequest,
+    DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
+    DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableProfileFactRequest,
+    DisableSkillRegistryEntryRequest,
+    DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot, DraftResumeFollowUpRequest,
+    EcosystemSourceSnapshot as ProtoEcosystemSourceSnapshot,
+    EcosystemToolSnapshot as ProtoEcosystemToolSnapshot, EvaluateFollowUpTriggersRequest,
+    ExecutableSourceLifecycleEvidence as ProtoExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleSnapshot as ProtoExecutableSourceLifecycleSnapshot,
+    ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest, ExplainProfileFactRequest,
+    ExplainSkillPackageRequest, ExportSkillPackageRequest,
+    ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
+    GetAutonomyLevelRequest, GetCanaryPromotionAssessmentRequest,
+    GetChannelDeliveryWorkerStatusRequest, GetFollowUpRequest,
+    GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
+    GetProviderStatusRequest, GetReadinessRequest, GetScheduleIntentRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
+    GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest, GetVersionRequest,
+    GetWorkspaceReductionMetricsRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
+    GrantDelegationScopeRequest, HealthCheckRequest, ImportSkillCandidateRequest,
+    ImportSkillPackageRequest, InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
+    InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
+    InterruptSessionRequest,
+    LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
+    LearningIntentSnapshot as ProtoLearningIntentSnapshot,
+    LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
+    ListAutonomyAuditEventsRequest, ListCanaryPromotionAssessmentsRequest,
+    ListChannelBindingDecisionsRequest, ListChannelBindingsRequest,
+    ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsRequest,
+    ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
+    ListDelegationScopesRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
+    ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
+    ListManagedRuntimesRequest, ListMcpServersRequest, ListMemoryEvidenceRequest,
+    ListMemoryImportanceRequest, ListModelsRequest, ListProfileFactsRequest,
+    ListProviderProfilesRequest, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest,
+    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
+    ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest,
+    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
+    ListTaskGraphsRequest, ListTasksRequest, ListUpcomingSchedulesRequest,
+    ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
+    ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpRequest,
+    McpAuthorizationSnapshot as ProtoMcpAuthorizationSnapshot,
+    McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
+    McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
+    McpServerAuthorizationStartSnapshot as ProtoMcpServerAuthorizationStartSnapshot,
+    McpServerCheckEvidence as ProtoMcpServerCheckEvidence,
+    McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
+    McpServerOperatorSnapshot as ProtoMcpServerOperatorSnapshot,
+    McpToolInvokeOutcomeSnapshot as ProtoMcpToolInvokeOutcomeSnapshot,
+    MemoryDepositionDiagnosticsSnapshot as ProtoMemoryDepositionDiagnosticsSnapshot,
+    MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
+    MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
+    MemoryImportanceSnapshot as ProtoMemoryImportanceSnapshot,
+    MemoryQualitySnapshot as ProtoMemoryQualitySnapshot,
+    MemoryRecallCitationSnapshot as ProtoMemoryRecallCitationSnapshot,
+    MemoryRecallToolDiagnosticsSnapshot as ProtoMemoryRecallToolDiagnosticsSnapshot,
+    ModelDescriptor as ProtoModelDescriptor, OverrideMemoryImportanceRequest,
+    PauseRecurringTriggerRequest, PollChannelTransportReply, PollChannelTransportRequest,
+    PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ProviderCheckEvidenceSnapshot as ProtoProviderCheckEvidenceSnapshot,
+    ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
+    ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
+    ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
+    ReadinessSnapshot as ProtoReadinessSnapshot,
+    ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadRequest,
+    RecallMemoryOnDemandRequest, RecordCanaryPromotionAssessmentRequest,
+    ReductionMetricsRollup as ProtoReductionMetricsRollup, ReductionMetricsRollupKey,
+    RefreshRemoteRegistryRequest, RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest,
+    RejectScheduleIntentRequest,
+    RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
+    RemoteCatalogEntryOperatorSnapshot as ProtoRemoteCatalogEntryOperatorSnapshot,
+    RemoteRegistryInstallReviewSnapshot as ProtoRemoteRegistryInstallReviewSnapshot,
+    RemoteRegistryRefreshSnapshot as ProtoRemoteRegistryRefreshSnapshot,
+    RemoteRegistrySourceOperatorSnapshot as ProtoRemoteRegistrySourceOperatorSnapshot,
+    RemoteRegistryStagedProposalSnapshot as ProtoRemoteRegistryStagedProposalSnapshot,
+    ResetChannelBindingRequest, ResetProfileFactsRequest, RespondApprovalRequest,
+    ResumeParentFromTaskGraphRequest, ResumeRecurringTriggerRequest, ResumeSessionRequest,
+    RetireSkillRegistryEntryRequest, ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest,
+    ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest, RevokeDelegationScopeRequest,
+    RevokeMcpAuthorizationRequest, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest, RunFeishuTransportCheckRequest,
+    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
+    ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
+    ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelRequest,
+    SetChannelEnabledRequest, SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest,
+    SetSkillPackageStateRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot,
+    SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
+    SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartMcpAuthorizationRequest,
+    StartSessionRequest, StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot,
+    SubmitChannelIngressRequest, SubmitGatewayPromptRequest, SubmitPromptRequest,
+    SwitchModelRequest, SwitchProviderProfileRequest, TaskEventSnapshot as ProtoTaskEventSnapshot,
+    TaskGraphChildDiagnosticsSnapshot as ProtoTaskGraphChildDiagnosticsSnapshot,
+    TaskGraphDiagnosticsSnapshot as ProtoTaskGraphDiagnosticsSnapshot,
+    TaskGraphResumeProjectionSnapshot as ProtoTaskGraphResumeProjectionSnapshot,
+    TestChannelRequest, TestChannelTransportReply, TestChannelTransportRequest,
+    TickChannelDeliveryReply, TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
+    TickChannelTransportDeliveryRequest, ToolCallSnapshot as ProtoToolCallSnapshot,
+    ToolDiagnosticsEntrySnapshot as ProtoToolDiagnosticsEntrySnapshot,
+    ToolDiagnosticsSnapshot as ProtoToolDiagnosticsSnapshot,
+    ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot,
+    UpsertExternalSourceTrustPolicyRequest, ViewSkillPackageFileRequest, WatchSessionEventsRequest,
+    WatchTaskEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
+};
+
+use zen_agent_proto::control::{
+    ApplyRuntimeCacheCleanupRequest, CreateDependencyPreparationProposalRequest,
+    CreateRuntimeCachePruneProposalRequest,
+    DependencyPreparationProposalSnapshot as ProtoDependencyPreparationProposalSnapshot,
+    DependencyPreparationSnapshot as ProtoDependencyPreparationSnapshot,
+    InspectDependencyPreparationRequest, InspectRuntimeCacheEntryRequest,
+    ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesRequest,
+    ReviewDependencyPreparationProposalRequest, RunDependencyPreparationProposalRequest,
+    RuntimeCacheCleanupEvidenceSnapshot as ProtoRuntimeCacheCleanupEvidenceSnapshot,
+    RuntimeCacheEntrySnapshot as ProtoRuntimeCacheEntrySnapshot,
+    RuntimeCachePruneProposalSnapshot as ProtoRuntimeCachePruneProposalSnapshot,
+    RuntimeSourcePolicySnapshot as ProtoRuntimeSourcePolicySnapshot,
+    VerifyRuntimeCacheEntryRequest,
+};
+
+pub(crate) fn map_task_snapshot(task: zen_agent_proto::control::TaskSnapshot) -> TaskSnapshot {
+    TaskSnapshot {
+        task_id: task.task_id,
+        session_id: task.session_id,
+        lifecycle_state: task.lifecycle_state,
+        workspace_id: task.workspace_id,
+        input_text: task.input_text,
+        task_event_count: task.task_event_count,
+        last_event_type: task.last_event_type,
+        latest_approval_request_id: task.latest_approval_request_id,
+        latest_approval_request_state: task.latest_approval_request_state,
+        latest_background_job_id: task.latest_background_job_id,
+        latest_background_job_state: task.latest_background_job_state,
+    }
+}
+
+pub(crate) fn map_session_snapshot(session: zen_agent_proto::control::GetSessionReply) -> SessionSnapshot {
+    SessionSnapshot {
+        session_id: session.session_id,
+        lifecycle_state: session.lifecycle_state,
+        workspace_id: session.workspace_id,
+        runtime_event_count: session.runtime_event_count,
+        last_event_type: session.last_event_type,
+    }
+}
+
+pub(crate) fn map_budget_usage_snapshot(budget: ProtoBudgetUsageSnapshot) -> BudgetUsageSnapshot {
+    BudgetUsageSnapshot {
+        session_id: budget.session_id,
+        consumed_tool_units: budget.consumed_tool_units,
+        max_tool_units: budget.max_tool_units,
+    }
+}
+
+pub(crate) fn map_approval_snapshot(approval: ProtoApprovalRequestSnapshot) -> ApprovalRequestSnapshot {
+    ApprovalRequestSnapshot {
+        approval_request_id: approval.approval_request_id,
+        task_id: approval.task_id,
+        approval_state: approval.approval_state,
+        requested_action: approval.requested_action,
+        reason: approval.reason,
+        resolution_note: approval.resolution_note,
+        command: approval.command,
+        path: approval.path,
+        workspace_root: approval.workspace_root,
+        sandbox_profile_name: approval.sandbox_profile_name,
+        estimated_tool_units: approval.estimated_tool_units,
+        risk_reason: approval.risk_reason,
+        pattern_key: approval.pattern_key,
+        operator_explanation: approval.operator_explanation,
+        remembered_decision_state: approval.remembered_decision_state,
+    }
+}
+
+pub(crate) fn map_background_job_snapshot(job: ProtoBackgroundJobSnapshot) -> BackgroundJobSnapshot {
+    BackgroundJobSnapshot {
+        background_job_id: job.background_job_id,
+        task_id: job.task_id,
+        lifecycle_state: job.lifecycle_state,
+        job_type: job.job_type,
+        due_at: job.due_at,
+        output_json: job.output_json,
+    }
+}
+
+pub(crate) fn map_runtime_event_delta_snapshot(event: ProtoRuntimeEventSnapshot) -> RuntimeEventSnapshot {
+    RuntimeEventSnapshot {
+        session_id: String::new(),
+        sequence_no: event.sequence_no,
+        event_type: event.event_type,
+        payload_json: event.payload_json,
+        recorded_at: event.recorded_at,
+        requested_after_sequence_no: 0,
+        latest_sequence_no: event.sequence_no,
+        replay_kind: String::new(),
+        stream_terminal: false,
+    }
+}
+
+pub(crate) fn map_provider_status_snapshot(status: ProtoProviderStatusSnapshot) -> ProviderStatusSnapshot {
+    ProviderStatusSnapshot {
+        provider: status.provider,
+        api_format: status.api_format,
+        provider_family: status.provider_family,
+        api_version: status.api_version,
+        active_model: status.active_model,
+        base_url: status.base_url,
+        api_key_env: status.api_key_env,
+        timeout_secs: status.timeout_secs,
+        streaming: status.streaming,
+        tool_calls: status.tool_calls,
+        max_context_units: status.max_context_units,
+        unsupported_feature_reason: status.unsupported_feature_reason,
+        streaming_state: status.streaming_state,
+        streaming_unsupported_reason: status.streaming_unsupported_reason,
+        tool_calls_state: status.tool_calls_state,
+        tool_calls_unsupported_reason: status.tool_calls_unsupported_reason,
+        runtime_implementation: status.runtime_implementation,
+        active_route_summary: status.active_route_summary,
+        fallback_routes: status
+            .fallback_routes
+            .into_iter()
+            .map(|route| ProviderRouteSummarySnapshot {
+                provider: route.provider,
+                model: route.model,
+                route_id: route.route_id,
+                api_format: route.api_format,
+                streaming_state: route.streaming_state,
+            })
+            .collect(),
+        streaming_mode: status.streaming_mode,
+        catalog_validation_state: status.catalog_validation_state,
+        rollback_hint: status.rollback_hint,
+        latest_provider_check_status: status.latest_provider_check_status,
+        latest_provider_check_reason: status.latest_provider_check_reason,
+        latest_provider_fallback_summary: status.latest_provider_fallback_summary,
+        latest_provider_error_category: status.latest_provider_error_category,
+        latest_provider_error_message: status.latest_provider_error_message,
+    }
+}
+
+pub(crate) fn map_provider_profile_snapshot(profile: ProtoProviderProfileSnapshot) -> ProviderProfileSnapshot {
+    ProviderProfileSnapshot {
+        profile_id: profile.profile_id,
+        profile_name: profile.profile_name,
+        provider: profile.provider,
+        provider_family: profile.provider_family,
+        api_format: profile.api_format,
+        api_version: profile.api_version,
+        endpoint_posture: profile.endpoint_posture,
+        auth_source: profile.auth_source,
+        credential_ref: profile.credential_ref,
+        base_url_host_summary: profile.base_url_host_summary,
+        default_model: profile.default_model,
+        active_model: profile.active_model,
+        allowed_model_count: profile.allowed_model_count,
+        tool_calls_state: profile.tool_calls_state,
+        tool_calls_unsupported_reason: profile.tool_calls_unsupported_reason,
+        streaming_state: profile.streaming_state,
+        streaming_unsupported_reason: profile.streaming_unsupported_reason,
+        max_context_units: profile.max_context_units,
+        auto_compact_threshold: profile.auto_compact_threshold,
+        readiness_state: profile.readiness_state,
+        trust_policy_ref: profile.trust_policy_ref,
+        latest_check: profile
+            .latest_check
+            .map(map_provider_check_evidence_snapshot),
+    }
+}
+
+pub(crate) fn map_provider_check_evidence_snapshot(
+    evidence: ProtoProviderCheckEvidenceSnapshot,
+) -> ProviderCheckEvidenceSnapshot {
+    ProviderCheckEvidenceSnapshot {
+        provider: evidence.provider,
+        provider_family: evidence.provider_family,
+        profile_name: evidence.profile_name,
+        profile_id: evidence.profile_id,
+        active_model: evidence.active_model,
+        api_format: evidence.api_format,
+        api_version: evidence.api_version,
+        base_url_host_summary: evidence.base_url_host_summary,
+        transport: evidence.transport,
+        credential_ref: evidence.credential_ref,
+        trust_state: evidence.trust_state,
+        endpoint_posture: evidence.endpoint_posture,
+        redaction_marker: evidence.redaction_marker,
+        checked_at: evidence.checked_at,
+        status: evidence.status,
+        reason_code: evidence.reason_code,
+        message: evidence.message,
+    }
+}
+
+pub(crate) fn map_external_source_trust_policy_snapshot(
+    policy: ProtoExternalSourceTrustPolicySnapshot,
+) -> ExternalSourceTrustPolicySnapshot {
+    ExternalSourceTrustPolicySnapshot {
+        source_kind: policy.source_kind,
+        source_id: policy.source_id,
+        allowed_credential_scopes: policy.allowed_credential_scopes,
+        allowed_tool_permission_levels: policy.allowed_tool_permission_levels,
+        allowed_transports: policy.allowed_transports,
+        allow_network_egress: policy.allow_network_egress,
+        allow_local_process: policy.allow_local_process,
+        secret_injection_mode: policy.secret_injection_mode,
+        diagnostics_visibility: policy.diagnostics_visibility,
+        approval_requirement_override: policy.approval_requirement_override,
+        redaction_policy_ref: policy.redaction_policy_ref,
+        readiness_state: policy.readiness_state,
+    }
+}
+
+pub(crate) fn map_model_descriptor_snapshot(model: ProtoModelDescriptor) -> ModelDescriptorSnapshot {
+    ModelDescriptorSnapshot {
+        model: model.model,
+        display_name: model.display_name,
+        max_context_units: model.max_context_units,
+        supports_tools: model.supports_tools,
+        supports_streaming: model.supports_streaming,
+        streaming_state: model.streaming_state,
+        streaming_unsupported_reason: model.streaming_unsupported_reason,
+        tool_calls_state: model.tool_calls_state,
+        tool_calls_unsupported_reason: model.tool_calls_unsupported_reason,
+    }
+}
+
+pub(crate) fn map_task_event_delta_snapshot(event: ProtoTaskEventSnapshot) -> TaskEventSnapshot {
+    TaskEventSnapshot {
+        task_id: String::new(),
+        sequence_no: event.sequence_no,
+        event_type: event.event_type,
+        payload_json: event.payload_json,
+        recorded_at: event.recorded_at,
+    }
+}
+
+pub(crate) fn map_tool_call_snapshot(call: ProtoToolCallSnapshot) -> ToolCallSnapshot {
+    ToolCallSnapshot {
+        tool_call_id: call.tool_call_id,
+        task_id: call.task_id,
+        tool_name: call.tool_name,
+        lifecycle_state: call.lifecycle_state,
+        output_json: call.output_json,
+    }
+}
+
+pub(crate) fn map_compatibility_entry_snapshot(entry: ProtoCompatibilityEntry) -> CompatibilityEntrySnapshot {
+    CompatibilityEntrySnapshot {
+        entry_id: entry.entry_id,
+        legacy_surface: entry.legacy_surface,
+        replacement_surface: entry.replacement_surface,
+        status: entry.status,
+        operator_action: entry.operator_action,
+        evidence_ref: entry.evidence_ref,
+    }
+}
+
+pub(crate) fn map_channel_snapshot(channel: ProtoChannelSnapshot) -> ChannelSnapshot {
+    ChannelSnapshot {
+        adapter_id: channel.adapter_id,
+        kind: channel.kind,
+        state: channel.state,
+        risk_class: channel.risk_class,
+        capabilities: channel.capabilities,
+    }
+}
+
+pub(crate) fn map_channel_identity_binding_snapshot(
+    binding: ProtoChannelIdentityBindingSnapshot,
+) -> ChannelIdentityBindingSnapshot {
+    ChannelIdentityBindingSnapshot {
+        identity_binding_id: binding.identity_binding_id,
+        adapter_id: binding.adapter_id,
+        external_user_id: binding.external_user_id,
+        state: binding.state,
+    }
+}
+
+pub(crate) fn map_channel_thread_binding_snapshot(
+    binding: ProtoChannelThreadBindingSnapshot,
+) -> ChannelThreadBindingSnapshot {
+    ChannelThreadBindingSnapshot {
+        thread_binding_id: binding.thread_binding_id,
+        adapter_id: binding.adapter_id,
+        external_thread_id: binding.external_thread_id,
+        session_id: binding.session_id,
+        state: binding.state,
+    }
+}
+
+pub(crate) fn map_channel_binding_decision_snapshot(
+    decision: ProtoChannelBindingDecisionSnapshot,
+) -> ChannelBindingDecisionSnapshot {
+    ChannelBindingDecisionSnapshot {
+        binding_decision_id: decision.binding_decision_id,
+        adapter_id: decision.adapter_id,
+        external_user_id: decision.external_user_id,
+        external_thread_id: decision.external_thread_id,
+        decision_kind: decision.decision_kind,
+        reason: decision.reason,
+        operator_id: decision.operator_id,
+        created_at: decision.created_at,
+    }
+}
+
+pub(crate) fn map_channel_ingress_diagnostic_snapshot(
+    diagnostic: ProtoChannelIngressDiagnosticSnapshot,
+) -> ChannelIngressDiagnosticSnapshot {
+    ChannelIngressDiagnosticSnapshot {
+        ingress_diagnostic_id: diagnostic.ingress_diagnostic_id,
+        adapter_id: diagnostic.adapter_id,
+        external_message_id: diagnostic.external_message_id,
+        external_thread_id: diagnostic.external_thread_id,
+        external_user_id: diagnostic.external_user_id,
+        binding_state: diagnostic.binding_state,
+        duplicate_reason: diagnostic.duplicate_reason,
+        out_of_order_reason: diagnostic.out_of_order_reason,
+        attachment_skipped_reason: diagnostic.attachment_skipped_reason,
+        payload_hash: diagnostic.payload_hash,
+        cursor: diagnostic.cursor,
+        received_at: diagnostic.received_at,
+        normalized_at: diagnostic.normalized_at,
+        binding_decision_id: diagnostic.binding_decision_id,
+    }
+}
+
+pub(crate) fn map_channel_delivery_attempt_snapshot(
+    attempt: ProtoDeliveryAttemptSnapshot,
+) -> ChannelDeliveryAttemptSnapshot {
+    ChannelDeliveryAttemptSnapshot {
+        delivery_attempt_id: attempt.delivery_attempt_id,
+        egress_event_id: attempt.egress_event_id,
+        state: attempt.state,
+        details: attempt.details,
+        retry_count: attempt.retry_count,
+        max_attempts: attempt.max_attempts,
+        next_attempt_at: attempt.next_attempt_at,
+        last_error: attempt.last_error,
+        terminal_reason: attempt.terminal_reason,
+        adapter_payload_hash: attempt.adapter_payload_hash,
+    }
+}
+
+pub(crate) fn map_channel_delivery_tick_snapshot(
+    reply: TickChannelDeliveryReply,
+) -> ChannelDeliveryTickSnapshot {
+    ChannelDeliveryTickSnapshot {
+        processed_attempts: reply.processed_attempts,
+        sent: reply.sent,
+        retry_scheduled: reply.retry_scheduled,
+        degraded: reply.degraded,
+        failed: reply.failed,
+    }
+}
+
+pub(crate) fn map_channel_delivery_worker_status_snapshot(
+    status: ProtoChannelDeliveryWorkerStatusSnapshot,
+) -> ChannelDeliveryWorkerStatusSnapshot {
+    ChannelDeliveryWorkerStatusSnapshot {
+        enabled: status.enabled,
+        lease_name: status.lease_name,
+        lease_acquired: status.lease_acquired,
+        holder_summary: status.holder_summary,
+        held_by_current_process: status.held_by_current_process,
+        heartbeat_at: status.heartbeat_at,
+        expires_at: status.expires_at,
+        last_tick_started_at: status.last_tick_started_at,
+        last_tick_finished_at: status.last_tick_finished_at,
+        last_tick_result_summary: status.last_tick_result_summary,
+        contention_state: status.contention_state,
+        backoff_reason: status.backoff_reason,
+    }
+}
+
+pub(crate) fn map_channel_transport_test_snapshot(
+    reply: TestChannelTransportReply,
+) -> ChannelTransportTestResultSnapshot {
+    ChannelTransportTestResultSnapshot {
+        adapter_id: reply.adapter_id,
+        status: reply.status,
+        details: reply.details,
+        checked_at: reply.checked_at,
+    }
+}
+
+pub(crate) fn map_channel_transport_poll_snapshot(
+    reply: PollChannelTransportReply,
+) -> ChannelTransportPollSnapshot {
+    ChannelTransportPollSnapshot {
+        adapter_id: reply.adapter_id,
+        cursor: reply.cursor,
+        next_cursor: reply.next_cursor,
+        polled_messages: reply.polled_messages,
+        accepted_messages: reply.accepted_messages,
+        review_needed: reply.review_needed,
+        duplicate_messages: reply.duplicate_messages,
+        degraded_reason: reply.degraded_reason,
+    }
+}
+
+pub(crate) fn map_channel_transport_delivery_tick_snapshot(
+    reply: TickChannelTransportDeliveryReply,
+) -> ChannelDeliveryTickSnapshot {
+    ChannelDeliveryTickSnapshot {
+        processed_attempts: reply.processed_attempts,
+        sent: reply.sent,
+        retry_scheduled: reply.retry_scheduled,
+        degraded: reply.degraded,
+        failed: reply.failed,
+    }
+}
+
+pub(crate) fn map_stewardship_goal_snapshot(goal: ProtoStewardshipGoalSnapshot) -> StewardshipGoalSnapshot {
+    StewardshipGoalSnapshot {
+        goal_id: goal.goal_id,
+        title: goal.title,
+        state: goal.state,
+        success_criteria: goal.success_criteria,
+        stewardship_scope: goal.stewardship_scope,
+    }
+}
+
+pub(crate) fn map_follow_up_snapshot(follow_up: ProtoFollowUpTaskSnapshot) -> FollowUpTaskSnapshot {
+    FollowUpTaskSnapshot {
+        follow_up_task_id: follow_up.follow_up_task_id,
+        goal_id: follow_up.goal_id,
+        session_id: follow_up.session_id,
+        action_summary: follow_up.action_summary,
+        state: follow_up.state,
+        ready_reason: follow_up.ready_reason,
+        cancel_reason: follow_up.cancel_reason,
+    }
+}
+
+pub(crate) fn map_watch_trigger_snapshot(trigger: ProtoWatchTriggerSnapshot) -> WatchTriggerSnapshot {
+    WatchTriggerSnapshot {
+        watch_trigger_id: trigger.watch_trigger_id,
+        goal_id: trigger.goal_id,
+        follow_up_task_id: trigger.follow_up_task_id,
+        kind: trigger.kind,
+        state: trigger.state,
+        due_at: trigger.due_at,
+        channel_adapter_id: trigger.channel_adapter_id,
+        external_thread_id: trigger.external_thread_id,
+        task_id: trigger.task_id,
+        fire_reason: trigger.fire_reason,
+        cancel_reason: trigger.cancel_reason,
+        origin_schedule_intent_id: trigger.origin_schedule_intent_id,
+        recurrence_summary: trigger.recurrence_summary,
+        timezone: trigger.timezone,
+        next_due_at: trigger.next_due_at,
+        last_fired_at: trigger.last_fired_at,
+        run_count: trigger.run_count,
+        failure_count: trigger.failure_count,
+        scheduler_gate_policy: trigger.scheduler_gate_policy,
+        scheduler_gate_reason: trigger.scheduler_gate_reason,
+        pause_reason: trigger.pause_reason,
+        degraded_reason: trigger.degraded_reason,
+    }
+}
+
+pub(crate) fn map_schedule_intent_snapshot(intent: ProtoScheduleIntentSnapshot) -> ScheduleIntentSnapshot {
+    ScheduleIntentSnapshot {
+        schedule_intent_id: intent.schedule_intent_id,
+        workspace_id: intent.workspace_id,
+        goal_id: intent.goal_id,
+        goal_proposal: intent.goal_proposal,
+        action_summary: intent.action_summary,
+        recurrence_kind: intent.recurrence_kind,
+        recurrence_summary: intent.recurrence_summary,
+        timezone: intent.timezone,
+        next_due_at: intent.next_due_at,
+        target_action: intent.target_action,
+        target_channel_id: intent.target_channel_id,
+        allowed_tools: intent.allowed_tools,
+        required_autonomy_level: intent.required_autonomy_level,
+        source_text: intent.source_text,
+        prompt_guard_verdict: intent.prompt_guard_verdict,
+        state: intent.state,
+        review_state: intent.review_state,
+        review_note: intent.review_note,
+        blocked_reason: intent.blocked_reason,
+        cancel_reason: intent.cancel_reason,
+        watch_trigger_created: intent.watch_trigger_created,
+        created_at: intent.created_at,
+        updated_at: intent.updated_at,
+    }
+}
+
+pub(crate) fn map_schedule_run_preview_snapshot(
+    preview: ProtoScheduleRunPreviewSnapshot,
+) -> ScheduleRunPreviewSnapshot {
+    ScheduleRunPreviewSnapshot {
+        schedule_intent_id: preview.schedule_intent_id,
+        watch_trigger_id: preview.watch_trigger_id,
+        workspace_id: preview.workspace_id,
+        goal_id: preview.goal_id,
+        action_summary: preview.action_summary,
+        recurrence_summary: preview.recurrence_summary,
+        timezone: preview.timezone,
+        next_due_at: preview.next_due_at,
+        upcoming_due_at: preview.upcoming_due_at,
+        scheduler_gate_policy: preview.scheduler_gate_policy,
+        scheduler_gate_reason: preview.scheduler_gate_reason,
+        missed_run_policy: preview.missed_run_policy,
+        missed_run_outcome: preview.missed_run_outcome,
+        retry_policy: preview.retry_policy,
+        retry_posture: preview.retry_posture,
+        reason_code: preview.reason_code,
+        blocked_reason: preview.blocked_reason,
+        degraded_reason: preview.degraded_reason,
+        side_effects: preview.side_effects,
+        redaction_marker: preview.redaction_marker,
+    }
+}
+
+pub(crate) fn map_goal_memory_link_snapshot(link: ProtoGoalMemoryLinkSnapshot) -> GoalMemoryLinkSnapshot {
+    GoalMemoryLinkSnapshot {
+        goal_memory_link_id: link.goal_memory_link_id,
+        goal_id: link.goal_id,
+        kind: link.kind,
+        source_id: link.source_id,
+        source_description: link.source_description,
+    }
+}
+
+pub(crate) fn map_memory_evidence_snapshot(chunk: ProtoMemoryEvidenceChunkSnapshot) -> MemoryEvidenceSnapshot {
+    MemoryEvidenceSnapshot {
+        chunk_id: chunk.chunk_id,
+        workspace_id: chunk.workspace_id,
+        normalized_content: chunk.normalized_content,
+        chunk_index: chunk.chunk_index,
+        score: chunk.score,
+        lifecycle_state: chunk.lifecycle_state,
+        review_state: chunk.review_state,
+        provenance: map_memory_evidence_provenance_snapshot(chunk.provenance.unwrap_or(
+            ProtoMemoryEvidenceProvenanceSnapshot {
+                source_kind: String::new(),
+                source_identity: String::new(),
+                source_session_id: String::new(),
+                source_task_id: String::new(),
+                source_goal_id: String::new(),
+            },
+        )),
+    }
+}
+
+pub(crate) fn map_tool_diagnostics_snapshot(
+    snapshot: ProtoToolDiagnosticsSnapshot,
+) -> ToolDiagnosticsSnapshot {
+    ToolDiagnosticsSnapshot {
+        registered_tool_count: snapshot.registered_tool_count,
+        visible_tool_count: snapshot.visible_tool_count,
+        conflict_count: snapshot.conflict_count,
+        toolsets: snapshot.toolsets,
+        tools: snapshot
+            .tools
+            .into_iter()
+            .map(map_tool_diagnostics_entry_snapshot)
+            .collect(),
+        conflicts: snapshot
+            .conflicts
+            .into_iter()
+            .map(map_tool_registry_conflict_snapshot)
+            .collect(),
+        executable_sources: snapshot
+            .executable_sources
+            .into_iter()
+            .map(map_executable_source_diagnostics_snapshot)
+            .collect(),
+        mcp_runtime: snapshot
+            .mcp_runtime
+            .map(map_mcp_runtime_diagnostics_snapshot),
+    }
+}
+
+pub(crate) fn map_local_ecosystem_snapshot(snapshot: ProtoLocalEcosystemSnapshot) -> LocalEcosystemSnapshot {
+    LocalEcosystemSnapshot {
+        ecosystem_ready: snapshot.ecosystem_ready,
+        source_count: snapshot.source_count,
+        visible_tool_count: snapshot.visible_tool_count,
+        hidden_tool_count: snapshot.hidden_tool_count,
+        mcp_server_count: snapshot.mcp_server_count,
+        skill_package_count: snapshot.skill_package_count,
+        plugin_source_count: snapshot.plugin_source_count,
+        invalid_count: snapshot.invalid_count,
+        trust_blocked_count: snapshot.trust_blocked_count,
+        credential_missing_count: snapshot.credential_missing_count,
+        degraded_count: snapshot.degraded_count,
+        conflicted_count: snapshot.conflicted_count,
+        side_effects: snapshot.side_effects,
+        next_actions: snapshot.next_actions,
+        sources: snapshot
+            .sources
+            .into_iter()
+            .map(map_ecosystem_source_snapshot)
+            .collect(),
+        tools: snapshot
+            .tools
+            .into_iter()
+            .map(map_ecosystem_tool_snapshot)
+            .collect(),
+    }
+}
+
+pub(crate) fn map_ecosystem_source_snapshot(source: ProtoEcosystemSourceSnapshot) -> EcosystemSourceSnapshot {
+    EcosystemSourceSnapshot {
+        source_id: source.source_id,
+        display_name: source.display_name,
+        source_kind: source.source_kind,
+        state: source.state,
+        reason_code: source.reason_code,
+        original_reason_code: source.original_reason_code,
+        trust_state: source.trust_state,
+        credential_refs: source.credential_refs,
+        lifecycle_state: source.lifecycle_state,
+        rollback_posture: source.rollback_posture,
+        latest_evidence: source.latest_evidence,
+        next_actions: source.next_actions,
+        recoverable: source.recoverable,
+    }
+}
+
+pub(crate) fn map_ecosystem_tool_snapshot(tool: ProtoEcosystemToolSnapshot) -> EcosystemToolSnapshot {
+    EcosystemToolSnapshot {
+        tool_name: tool.tool_name,
+        source_id: tool.source_id,
+        visibility: tool.visibility,
+        reason_code: tool.reason_code,
+        original_reason_code: tool.original_reason_code,
+        requires_approval: tool.requires_approval,
+        required_sandbox_capabilities: tool.required_sandbox_capabilities,
+        next_actions: tool.next_actions,
+    }
+}
+
+pub(crate) fn map_managed_runtime_status_snapshot(
+    snapshot: ProtoManagedRuntimeStatusSnapshot,
+) -> ManagedRuntimeStatusSnapshot {
+    ManagedRuntimeStatusSnapshot {
+        runtime_kind: snapshot.runtime_kind,
+        enabled: snapshot.enabled,
+        required_version: snapshot.required_version,
+        resolution_state: snapshot.resolution_state,
+        resolution_source: snapshot.resolution_source,
+        reason_code: snapshot.reason_code,
+        resolved_version: snapshot.resolved_version,
+        path_label: snapshot.path_label,
+        cache_key: snapshot.cache_key,
+        checksum_state: snapshot.checksum_state,
+        download_source_label: snapshot.download_source_label,
+        operator_hint: snapshot.operator_hint,
+        side_effects: snapshot.side_effects,
+        latest_bootstrap_state: snapshot.latest_bootstrap_state,
+        latest_bootstrap_reason_code: snapshot.latest_bootstrap_reason_code,
+        latest_bootstrap_source: snapshot.latest_bootstrap_source,
+        latest_bootstrap_cache_key: snapshot.latest_bootstrap_cache_key,
+        latest_bootstrap_checksum_state: snapshot.latest_bootstrap_checksum_state,
+        latest_bootstrap_download_source_label: snapshot.latest_bootstrap_download_source_label,
+        latest_bootstrap_path_label: snapshot.latest_bootstrap_path_label,
+    }
+}
+
+pub(crate) fn map_runtime_source_policy_snapshot(
+    snapshot: ProtoRuntimeSourcePolicySnapshot,
+) -> RuntimeSourcePolicySnapshot {
+    RuntimeSourcePolicySnapshot {
+        policy_id: snapshot.policy_id,
+        enabled: snapshot.enabled,
+        offline_mode: snapshot.offline_mode,
+        rules: snapshot
+            .rules
+            .into_iter()
+            .map(|rule| RuntimeSourcePolicyRuleSnapshot {
+                source_label: rule.source_label,
+                url_prefix: rule.url_prefix,
+                required_checksum: rule.required_checksum,
+                supported_platforms: rule.supported_platforms,
+            })
+            .collect(),
+    }
+}
+
+pub(crate) fn map_dependency_preparation_snapshot(
+    snapshot: ProtoDependencyPreparationSnapshot,
+) -> DependencyPreparationSnapshot {
+    DependencyPreparationSnapshot {
+        manager: snapshot.manager,
+        state: snapshot.state,
+        reason_code: snapshot.reason_code,
+        manifest_path_label: snapshot.manifest_path_label,
+        lockfile_path_label: snapshot.lockfile_path_label,
+        dependency_root_label: snapshot.dependency_root_label,
+        operator_hint: snapshot.operator_hint,
+    }
+}
+
+pub(crate) fn map_dependency_preparation_proposal(
+    proposal: ProtoDependencyPreparationProposalSnapshot,
+) -> DependencyPreparationProposalSnapshot {
+    DependencyPreparationProposalSnapshot {
+        proposal_id: proposal.proposal_id,
+        manager: proposal.manager,
+        state: proposal.state,
+        reason_code: proposal.reason_code,
+        command: proposal
+            .command
+            .map(|command| DependencyPreparationCommandPreviewSnapshot {
+                executable: command.executable,
+                args: command.args,
+                working_dir_label: command.working_dir_label,
+            }),
+        workspace_impact_summary: proposal.workspace_impact_summary,
+        required_sandbox_capabilities: proposal.required_sandbox_capabilities,
+        requires_approval: proposal.requires_approval,
+        run_policy: proposal.run_policy,
+        review_decision: proposal.review_decision,
+    }
+}
+
+pub(crate) fn map_runtime_cache_entry(entry: ProtoRuntimeCacheEntrySnapshot) -> RuntimeCacheEntrySnapshot {
+    RuntimeCacheEntrySnapshot {
+        runtime_kind: entry.runtime_kind,
+        cache_key: entry.cache_key,
+        required_version: entry.required_version,
+        resolved_version: entry.resolved_version,
+        manifest_status: entry.manifest_status,
+        verification_state: entry.verification_state,
+        checksum_state: entry.checksum_state,
+        source_label: entry.source_label,
+        path_label: entry.path_label,
+        reason_code: entry.reason_code,
+        operator_hint: entry.operator_hint,
+    }
+}
+
+pub(crate) fn map_runtime_cache_prune_proposal(
+    proposal: ProtoRuntimeCachePruneProposalSnapshot,
+) -> RuntimeCachePruneProposalSnapshot {
+    RuntimeCachePruneProposalSnapshot {
+        proposal_id: proposal.proposal_id,
+        dry_run: proposal.dry_run,
+        entries: proposal
+            .entries
+            .into_iter()
+            .map(map_runtime_cache_entry)
+            .collect(),
+        reason_code: proposal.reason_code,
+        requires_operator_intent: proposal.requires_operator_intent,
+    }
+}
+
+pub(crate) fn map_runtime_cache_cleanup_evidence(
+    evidence: ProtoRuntimeCacheCleanupEvidenceSnapshot,
+) -> RuntimeCacheCleanupEvidenceSnapshot {
+    RuntimeCacheCleanupEvidenceSnapshot {
+        proposal_id: evidence.proposal_id,
+        applied: evidence.applied,
+        deleted_cache_keys: evidence.deleted_cache_keys,
+        skipped_cache_keys: evidence.skipped_cache_keys,
+        reason_code: evidence.reason_code,
+        operator_hint: evidence.operator_hint,
+    }
+}
+
+fn proto_runtime_cache_prune_proposal(
+    proposal: RuntimeCachePruneProposalSnapshot,
+) -> ProtoRuntimeCachePruneProposalSnapshot {
+    ProtoRuntimeCachePruneProposalSnapshot {
+        proposal_id: proposal.proposal_id,
+        dry_run: proposal.dry_run,
+        entries: proposal
+            .entries
+            .into_iter()
+            .map(proto_runtime_cache_entry)
+            .collect(),
+        reason_code: proposal.reason_code,
+        requires_operator_intent: proposal.requires_operator_intent,
+    }
+}
+
+fn proto_runtime_cache_entry(entry: RuntimeCacheEntrySnapshot) -> ProtoRuntimeCacheEntrySnapshot {
+    ProtoRuntimeCacheEntrySnapshot {
+        runtime_kind: entry.runtime_kind,
+        cache_key: entry.cache_key,
+        required_version: entry.required_version,
+        resolved_version: entry.resolved_version,
+        manifest_status: entry.manifest_status,
+        verification_state: entry.verification_state,
+        checksum_state: entry.checksum_state,
+        source_label: entry.source_label,
+        path_label: entry.path_label,
+        reason_code: entry.reason_code,
+        operator_hint: entry.operator_hint,
+    }
+}
+
+pub(crate) fn map_executable_source_diagnostics_snapshot(
+    source: zen_agent_proto::control::ExecutableSourceDiagnosticsSnapshot,
+) -> ExecutableSourceDiagnosticsSnapshot {
+    ExecutableSourceDiagnosticsSnapshot {
+        source_kind: source.source_kind,
+        source_id: source.source_id,
+        source_version: source.source_version,
+        display_name: source.display_name,
+        enabled: source.enabled,
+        state: source.state,
+        reason_code: source.reason_code,
+        trust_policy_ref: source.trust_policy_ref,
+        required_sandbox_capabilities: source.required_sandbox_capabilities,
+        requires_approval_count: source.requires_approval_count,
+        tool_count: source.tool_count,
+        normalized_tool_names: source.normalized_tool_names,
+        required_env_names: source.required_env_names,
+        required_config_keys: source.required_config_keys,
+        conflict_tool_names: source.conflict_tool_names,
+        conflict_source_names: source.conflict_source_names,
+        next_action: source.next_action,
+        lifecycle_state: source.lifecycle_state,
+        latest_lifecycle_reason_code: source.latest_lifecycle_reason_code,
+        latest_lifecycle_reason: source.latest_lifecycle_reason,
+        recoverable: source.recoverable,
+        rollback_posture: source.rollback_posture,
+        latest_runtime_kind: source.latest_runtime_kind,
+        latest_runtime_source: source.latest_runtime_source,
+        latest_runtime_state: source.latest_runtime_state,
+        latest_runtime_version: source.latest_runtime_version,
+        latest_runtime_path_label: source.latest_runtime_path_label,
+        latest_runtime_reason_code: source.latest_runtime_reason_code,
+    }
+}
+
+pub(crate) fn map_mcp_runtime_diagnostics_snapshot(
+    snapshot: ProtoMcpRuntimeDiagnosticsSnapshot,
+) -> McpRuntimeDiagnosticsSnapshot {
+    McpRuntimeDiagnosticsSnapshot {
+        configured_server_count: snapshot.configured_server_count,
+        active_connection_count: snapshot.active_connection_count,
+        degraded_connection_count: snapshot.degraded_connection_count,
+        conflict_count: snapshot.conflict_count,
+        servers: snapshot
+            .servers
+            .into_iter()
+            .map(map_mcp_server_diagnostics_snapshot)
+            .collect(),
+        latest_resource_read: snapshot
+            .latest_resource_read
+            .map(map_mcp_resource_read_outcome_snapshot),
+        latest_tool_invoke: snapshot
+            .latest_tool_invoke
+            .map(map_mcp_tool_invoke_outcome_snapshot),
+    }
+}
+
+pub(crate) fn map_mcp_server_diagnostics_snapshot(
+    snapshot: ProtoMcpServerDiagnosticsSnapshot,
+) -> McpServerDiagnosticsSnapshot {
+    McpServerDiagnosticsSnapshot {
+        server_id: snapshot.server_id,
+        transport: snapshot.transport,
+        endpoint_summary: snapshot.endpoint_summary,
+        network_egress_posture: snapshot.network_egress_posture,
+        tls_policy: snapshot.tls_policy,
+        connection_state: snapshot.connection_state,
+        catalog_state: snapshot.catalog_state,
+        trust_state: snapshot.trust_state,
+        read_only: snapshot.read_only,
+        tool_count: snapshot.tool_count,
+        resource_count: snapshot.resource_count,
+        conflict_owners: snapshot.conflict_owners,
+        reason_code: snapshot.reason_code,
+        degraded_reason: snapshot.degraded_reason,
+        latest_check_reason_code: snapshot.latest_check_reason_code,
+        latest_check_message: snapshot.latest_check_message,
+        latest_check_checked_at: snapshot.latest_check_checked_at,
+        latest_check_transport: snapshot.latest_check_transport,
+        latest_check_network_egress_posture: snapshot.latest_check_network_egress_posture,
+        latest_check_tls_policy: snapshot.latest_check_tls_policy,
+        latest_runtime_kind: snapshot.latest_runtime_kind,
+        latest_runtime_source: snapshot.latest_runtime_source,
+        latest_runtime_state: snapshot.latest_runtime_state,
+        latest_runtime_version: snapshot.latest_runtime_version,
+        latest_runtime_path_label: snapshot.latest_runtime_path_label,
+        latest_runtime_reason_code: snapshot.latest_runtime_reason_code,
+    }
+}
+
+pub(crate) fn map_mcp_server_check_evidence(
+    evidence: ProtoMcpServerCheckEvidence,
+) -> McpServerCheckEvidenceSnapshot {
+    McpServerCheckEvidenceSnapshot {
+        evidence_id: evidence.evidence_id,
+        workspace_id: evidence.workspace_id,
+        server_id: evidence.server_id,
+        config_digest: evidence.config_digest,
+        runtime_state: evidence.runtime_state,
+        reason_code: evidence.reason_code,
+        message: evidence.message,
+        credential_refs: evidence.credential_refs,
+        trust_state: evidence.trust_state,
+        startup_result: evidence.startup_result,
+        timeout_ms: evidence.timeout_ms,
+        tool_count: evidence.tool_count,
+        resource_count: evidence.resource_count,
+        degraded_resource_count: evidence.degraded_resource_count,
+        degraded_tool_count: evidence.degraded_tool_count,
+        transport: evidence.transport,
+        endpoint_summary: evidence.endpoint_summary,
+        network_egress_posture: evidence.network_egress_posture,
+        tls_policy: evidence.tls_policy,
+        response_byte_bound: evidence.response_byte_bound,
+        transport_error_category: evidence.transport_error_category,
+        redaction_marker: evidence.redaction_marker,
+        checked_at: evidence.checked_at,
+        runtime_kind: evidence.runtime_kind,
+        runtime_source: evidence.runtime_source,
+        runtime_resolution_state: evidence.runtime_resolution_state,
+        runtime_version: evidence.runtime_version,
+        runtime_path_label: evidence.runtime_path_label,
+        runtime_reason_code: evidence.runtime_reason_code,
+    }
+}
+
+pub(crate) fn map_mcp_server_operator_snapshot(
+    snapshot: ProtoMcpServerOperatorSnapshot,
+) -> McpServerOperatorSnapshot {
+    McpServerOperatorSnapshot {
+        server_id: snapshot.server_id,
+        display_name: snapshot.display_name,
+        enabled: snapshot.enabled,
+        transport: snapshot.transport,
+        endpoint_summary: snapshot.endpoint_summary,
+        network_egress_posture: snapshot.network_egress_posture,
+        tls_policy: snapshot.tls_policy,
+        runtime_state: snapshot.runtime_state,
+        reason_code: snapshot.reason_code,
+        config_digest: snapshot.config_digest,
+        startup_policy: snapshot.startup_policy,
+        read_only: snapshot.read_only,
+        credential_refs: snapshot.credential_refs,
+        trust_state: snapshot.trust_state,
+        allowed_tool_name_prefixes: snapshot.allowed_tool_name_prefixes,
+        allowed_resource_uri_prefixes: snapshot.allowed_resource_uri_prefixes,
+        latest_check: snapshot.latest_check.map(map_mcp_server_check_evidence),
+        next_action: snapshot.next_action,
+        runtime_kind: snapshot.runtime_kind,
+        runtime_source: snapshot.runtime_source,
+        runtime_resolution_state: snapshot.runtime_resolution_state,
+        runtime_version: snapshot.runtime_version,
+        runtime_path_label: snapshot.runtime_path_label,
+        runtime_reason_code: snapshot.runtime_reason_code,
+        authorization_state: snapshot.authorization_state,
+        authorization_reason_code: snapshot.authorization_reason_code,
+        authorization_expiry: snapshot.authorization_expiry,
+        authorization_redaction_marker: snapshot.authorization_redaction_marker,
+    }
+}
+
+pub(crate) fn map_mcp_authorization_start(
+    snapshot: ProtoMcpServerAuthorizationStartSnapshot,
+) -> McpServerAuthorizationStartSnapshot {
+    McpServerAuthorizationStartSnapshot {
+        server_id: snapshot.server_id,
+        job_id: snapshot.job_id,
+        verification_uri: snapshot.verification_uri,
+        user_code: snapshot.user_code,
+        expires_at: snapshot.expires_at,
+        poll_interval_secs: snapshot.poll_interval_secs,
+        state: snapshot.state,
+        reason_code: snapshot.reason_code,
+        redaction_marker: snapshot.redaction_marker,
+        grant_type: snapshot.grant_type,
+        authorization_url: snapshot.authorization_url,
+        redirect_uri: snapshot.redirect_uri,
+        callback_address: snapshot.callback_address,
+        binding_digest: snapshot.binding_digest,
+    }
+}
+
+pub(crate) fn map_mcp_authorization_status(
+    snapshot: ProtoMcpAuthorizationSnapshot,
+) -> McpAuthorizationSnapshot {
+    McpAuthorizationSnapshot {
+        server_id: snapshot.server_id,
+        state: snapshot.state,
+        reason_code: snapshot.reason_code,
+        job_id: snapshot.job_id,
+        job_state: snapshot.job_state,
+        next_action: snapshot.next_action,
+        redaction_marker: snapshot.redaction_marker,
+        grant_type: snapshot.grant_type,
+        binding_digest: snapshot.binding_digest,
+    }
+}
+
+pub(crate) fn map_remote_registry_refresh_snapshot(
+    snapshot: ProtoRemoteRegistryRefreshSnapshot,
+) -> RemoteRegistryRefreshSnapshot {
+    RemoteRegistryRefreshSnapshot {
+        evidence_id: snapshot.evidence_id,
+        registry_id: snapshot.registry_id,
+        transport: snapshot.transport,
+        reason_code: snapshot.reason_code,
+        index_url_summary: snapshot.index_url_summary,
+        entry_count: snapshot.entry_count,
+        blocked_entry_count: snapshot.blocked_entry_count,
+        degraded_entry_count: snapshot.degraded_entry_count,
+        redaction_marker: snapshot.redaction_marker,
+        refreshed_at: snapshot.refreshed_at,
+    }
+}
+
+pub(crate) fn map_remote_registry_source_operator_snapshot(
+    snapshot: ProtoRemoteRegistrySourceOperatorSnapshot,
+) -> RemoteRegistrySourceOperatorSnapshot {
+    RemoteRegistrySourceOperatorSnapshot {
+        registry_id: snapshot.registry_id,
+        display_name: snapshot.display_name,
+        enabled: snapshot.enabled,
+        transport: snapshot.transport,
+        index_url_summary: snapshot.index_url_summary,
+        trust_policy_ref: snapshot.trust_policy_ref,
+        credential_ref: snapshot.credential_ref,
+        latest_refresh_reason_code: snapshot.latest_refresh_reason_code,
+        latest_refresh_entry_count: snapshot.latest_refresh_entry_count,
+        latest_refresh_blocked_entry_count: snapshot.latest_refresh_blocked_entry_count,
+        redaction_marker: snapshot.redaction_marker,
+        next_action: snapshot.next_action,
+    }
+}
+
+pub(crate) fn map_remote_catalog_entry_operator_snapshot(
+    snapshot: ProtoRemoteCatalogEntryOperatorSnapshot,
+) -> RemoteCatalogEntryOperatorSnapshot {
+    RemoteCatalogEntryOperatorSnapshot {
+        registry_id: snapshot.registry_id,
+        entry_id: snapshot.entry_id,
+        kind: snapshot.kind,
+        state: snapshot.state,
+        name: snapshot.name,
+        summary: snapshot.summary,
+        publisher: snapshot.publisher,
+        version: snapshot.version,
+        digest_algorithm: snapshot.digest_algorithm,
+        digest: snapshot.digest,
+        license: snapshot.license,
+        capability_declarations: snapshot.capability_declarations,
+        required_credentials: snapshot.required_credentials,
+        required_transports: snapshot.required_transports,
+        declared_tools: snapshot.declared_tools,
+        declared_resources: snapshot.declared_resources,
+        sandbox_projection: snapshot.sandbox_projection,
+        approval_projection: snapshot.approval_projection,
+        budget_projection: snapshot.budget_projection,
+        compatibility_warnings: snapshot.compatibility_warnings,
+        reason_code: snapshot.reason_code,
+        redaction_marker: snapshot.redaction_marker,
+    }
+}
+
+pub(crate) fn map_remote_registry_install_review_snapshot(
+    snapshot: ProtoRemoteRegistryInstallReviewSnapshot,
+) -> RemoteRegistryInstallReviewSnapshot {
+    RemoteRegistryInstallReviewSnapshot {
+        review_id: snapshot.review_id,
+        registry_id: snapshot.registry_id,
+        entry_id: snapshot.entry_id,
+        entry_kind: snapshot.entry_kind,
+        entry_name: snapshot.entry_name,
+        entry_version: snapshot.entry_version,
+        publisher: snapshot.publisher,
+        digest_algorithm: snapshot.digest_algorithm,
+        digest: snapshot.digest,
+        license: snapshot.license,
+        capability_declarations: snapshot.capability_declarations,
+        required_credentials: snapshot.required_credentials,
+        required_transports: snapshot.required_transports,
+        sandbox_projection: snapshot.sandbox_projection,
+        approval_projection: snapshot.approval_projection,
+        budget_projection: snapshot.budget_projection,
+        compatibility_warnings: snapshot.compatibility_warnings,
+        target_kind: snapshot.target_kind,
+        target_summary: snapshot.target_summary,
+        stageable: snapshot.stageable,
+        decision: snapshot.decision,
+        reason_code: snapshot.reason_code,
+        reviewed_by: snapshot.reviewed_by,
+        review_note: snapshot.review_note,
+        created_at: snapshot.created_at,
+        decided_at: snapshot.decided_at,
+        redaction_marker: snapshot.redaction_marker,
+    }
+}
+
+pub(crate) fn map_remote_registry_staged_proposal_snapshot(
+    snapshot: ProtoRemoteRegistryStagedProposalSnapshot,
+) -> RemoteRegistryStagedProposalSnapshot {
+    RemoteRegistryStagedProposalSnapshot {
+        proposal_id: snapshot.proposal_id,
+        review_id: snapshot.review_id,
+        registry_id: snapshot.registry_id,
+        entry_id: snapshot.entry_id,
+        source_digest_algorithm: snapshot.source_digest_algorithm,
+        source_digest: snapshot.source_digest,
+        target_kind: snapshot.target_kind,
+        target_summary: snapshot.target_summary,
+        state: snapshot.state,
+        next_action: snapshot.next_action,
+        created_at: snapshot.created_at,
+        redaction_marker: snapshot.redaction_marker,
+    }
+}
+
+pub(crate) fn map_executable_source_lifecycle_evidence(
+    evidence: ProtoExecutableSourceLifecycleEvidence,
+) -> ExecutableSourceLifecycleEvidenceSnapshot {
+    ExecutableSourceLifecycleEvidenceSnapshot {
+        evidence_id: evidence.evidence_id,
+        workspace_id: evidence.workspace_id,
+        source_kind: evidence.source_kind,
+        source_id: evidence.source_id,
+        tool_names: evidence.tool_names,
+        action: evidence.action,
+        previous_state: evidence.previous_state,
+        next_state: evidence.next_state,
+        reason_code: evidence.reason_code,
+        reason: evidence.reason,
+        operator_intent_id: evidence.operator_intent_id,
+        trust_state: evidence.trust_state,
+        credential_refs: evidence.credential_refs,
+        manifest_digest: evidence.manifest_digest,
+        tool_metadata_digest: evidence.tool_metadata_digest,
+        rollback_posture: evidence.rollback_posture,
+        next_action: evidence.next_action,
+        recorded_at: evidence.recorded_at,
+    }
+}
+
+pub(crate) fn map_executable_source_lifecycle_snapshot(
+    snapshot: ProtoExecutableSourceLifecycleSnapshot,
+) -> ExecutableSourceLifecycleSnapshot {
+    ExecutableSourceLifecycleSnapshot {
+        source_kind: snapshot.source_kind,
+        source_id: snapshot.source_id,
+        state: snapshot.state,
+        recoverable: snapshot.recoverable,
+        rollback_posture: snapshot.rollback_posture,
+        latest_transition: snapshot
+            .latest_transition
+            .map(map_executable_source_lifecycle_evidence),
+        next_action: snapshot.next_action,
+    }
+}
+
+pub(crate) fn map_mcp_resource_read_outcome_snapshot(
+    snapshot: ProtoMcpResourceReadOutcomeSnapshot,
+) -> McpResourceReadOutcomeSnapshot {
+    McpResourceReadOutcomeSnapshot {
+        server_id: snapshot.server_id,
+        transport: snapshot.transport,
+        normalized_resource_uri: snapshot.normalized_resource_uri,
+        outcome: snapshot.outcome,
+        original_bytes: snapshot.original_bytes,
+        returned_bytes: snapshot.returned_bytes,
+        truncated: snapshot.truncated,
+        reason_code: snapshot.reason_code,
+        truncation_reason_code: snapshot.truncation_reason_code,
+    }
+}
+
+pub(crate) fn map_mcp_tool_invoke_outcome_snapshot(
+    snapshot: ProtoMcpToolInvokeOutcomeSnapshot,
+) -> McpToolInvokeOutcomeSnapshot {
+    McpToolInvokeOutcomeSnapshot {
+        server_id: snapshot.server_id,
+        transport: snapshot.transport,
+        normalized_tool_name: snapshot.normalized_tool_name,
+        raw_tool_name: snapshot.raw_tool_name,
+        outcome: snapshot.outcome,
+        original_bytes: snapshot.original_bytes,
+        returned_bytes: snapshot.returned_bytes,
+        truncated: snapshot.truncated,
+        reason_code: snapshot.reason_code,
+        truncation_reason_code: snapshot.truncation_reason_code,
+    }
+}
+
+pub(crate) fn map_tool_diagnostics_entry_snapshot(
+    tool: ProtoToolDiagnosticsEntrySnapshot,
+) -> ToolDiagnosticsEntrySnapshot {
+    ToolDiagnosticsEntrySnapshot {
+        name: tool.name,
+        description: tool.description,
+        source: tool.source,
+        category: tool.category,
+        scope: tool.scope,
+        permission_level: tool.permission_level,
+        toolset: tool.toolset,
+        required_sandbox_capabilities: tool.required_sandbox_capabilities,
+        requires_approval_hint: tool.requires_approval_hint,
+        availability: tool.availability,
+        is_high_frequency: tool.is_high_frequency,
+        max_result_bytes: non_zero(tool.max_result_bytes),
+        default_compaction_rule: tool.default_compaction_rule,
+        concurrency_safe: tool.concurrency_safe,
+        model_visible: tool.model_visible,
+        visibility_reason_code: tool.visibility_reason_code,
+        visibility_reason: tool.visibility_reason,
+    }
+}
+
+pub(crate) fn map_tool_registry_conflict_snapshot(
+    conflict: ProtoToolRegistryConflictSnapshot,
+) -> ToolRegistryConflictSnapshot {
+    ToolRegistryConflictSnapshot {
+        tool_name: conflict.tool_name,
+        source_names: conflict.source_names,
+        reason: conflict.reason,
+    }
+}
+
+pub(crate) fn map_memory_evidence_provenance_snapshot(
+    provenance: ProtoMemoryEvidenceProvenanceSnapshot,
+) -> MemoryEvidenceProvenanceSnapshot {
+    MemoryEvidenceProvenanceSnapshot {
+        source_kind: provenance.source_kind,
+        source_identity: provenance.source_identity,
+        source_session_id: provenance.source_session_id,
+        source_task_id: provenance.source_task_id,
+        source_goal_id: provenance.source_goal_id,
+    }
+}
+
+pub(crate) fn map_memory_recall_citation_snapshot(
+    citation: ProtoMemoryRecallCitationSnapshot,
+) -> MemoryRecallCitationSnapshot {
+    MemoryRecallCitationSnapshot {
+        memory_id: citation.memory_id,
+        scope: citation.scope,
+        score: citation.score,
+        reason: citation.reason,
+        matched_terms: citation.matched_terms,
+        title: citation.title,
+        updated_at: citation.updated_at,
+        degraded_reason: citation.degraded_reason,
+    }
+}
+
+pub(crate) fn map_memory_importance_snapshot(
+    record: ProtoMemoryImportanceSnapshot,
+) -> MemoryImportanceSnapshot {
+    MemoryImportanceSnapshot {
+        workspace_id: record.workspace_id,
+        memory_id: record.memory_id,
+        tag: record.tag,
+        signal: record.signal,
+        source: record.source,
+        review_state: record.review_state,
+        operator_note: non_empty(record.operator_note),
+        updated_at: record.updated_at,
+    }
+}
+
+pub(crate) fn map_memory_quality_snapshot(snapshot: ProtoMemoryQualitySnapshot) -> MemoryQualitySnapshot {
+    MemoryQualitySnapshot {
+        workspace_id: snapshot.workspace_id,
+        active_memory_count: snapshot.active_memory_count,
+        archived_memory_count: snapshot.archived_memory_count,
+        deposition_pending_count: snapshot.deposition_pending_count,
+        deposition_accepted_count: snapshot.deposition_accepted_count,
+        deposition_skipped_count: snapshot.deposition_skipped_count,
+        deposition_rejected_count: snapshot.deposition_rejected_count,
+        committed_importance_count: snapshot.committed_importance_count,
+        skipped_deposition_rate_basis_points: memory_quality_basis_points(
+            snapshot.skipped_deposition_rate,
+        ),
+        recall_zero_match_rate_basis_points: memory_quality_basis_points(
+            snapshot.recall_zero_match_rate,
+        ),
+        recall_degraded_rate_basis_points: memory_quality_basis_points(
+            snapshot.recall_degraded_rate,
+        ),
+        recall_keyword_fallback_rate_basis_points: memory_quality_basis_points(
+            snapshot.recall_keyword_fallback_rate,
+        ),
+        recall_high_confidence_rate_basis_points: memory_quality_basis_points(
+            snapshot.recall_high_confidence_rate,
+        ),
+        vector_candidate_readiness: snapshot.vector_candidate_readiness,
+        advisory_notes: snapshot.advisory_notes,
+        degraded_reason: snapshot.degraded_reason,
+    }
+}
+
+fn memory_quality_basis_points(
+    rate: Option<zen_agent_proto::control::MemoryQualityRateSnapshot>,
+) -> u32 {
+    rate.map(|rate| rate.basis_points).unwrap_or_default()
+}
+
+pub(crate) fn map_memory_deposition_diagnostics_snapshot(
+    snapshot: ProtoMemoryDepositionDiagnosticsSnapshot,
+) -> MemoryDepositionDiagnosticsSnapshot {
+    MemoryDepositionDiagnosticsSnapshot {
+        policy_enabled: snapshot.policy_enabled,
+        archivist_mode: snapshot.archivist_mode,
+        archivist_trigger: snapshot.archivist_trigger,
+        archivist_preset: snapshot.archivist_preset,
+        threshold_opt_in_effective: snapshot.threshold_opt_in_effective,
+        threshold_turn_count: snapshot.threshold_turn_count,
+        threshold_tool_call_count: snapshot.threshold_tool_call_count,
+        threshold_context_pressure_basis_points: snapshot.threshold_context_pressure_basis_points,
+        latest_threshold_outcome: snapshot.latest_threshold_outcome,
+        latest_run_trigger: snapshot.latest_run_trigger,
+        latest_run_source_sequence_start: snapshot.latest_run_source_sequence_start,
+        latest_run_source_sequence_end: snapshot.latest_run_source_sequence_end,
+        proposed_count: snapshot.proposed_count,
+        skipped_count: snapshot.skipped_count,
+        accepted_count: snapshot.accepted_count,
+        degraded_count: snapshot.degraded_count,
+        duplicate_count: snapshot.duplicate_count,
+        latest_candidate_kind: snapshot.latest_candidate_kind,
+        latest_candidate_state: snapshot.latest_candidate_state,
+        latest_skip_reason: snapshot.latest_skip_reason,
+        latest_degraded_reason: snapshot.latest_degraded_reason,
+        latest_confidence_label: snapshot.latest_confidence_label,
+        accepted_write_count: snapshot.accepted_write_count,
+        accepted_write_sanitization_posture: snapshot.accepted_write_sanitization_posture,
+        confidence_vs_recall_score_note: snapshot.confidence_vs_recall_score_note,
+        diagnostics_degraded_reason: snapshot.diagnostics_degraded_reason,
+        hygiene: snapshot.hygiene.map(map_memory_deposition_hygiene_snapshot),
+    }
+}
+
+pub(crate) fn map_memory_deposition_hygiene_snapshot(
+    snapshot: zen_agent_proto::control::MemoryDepositionHygieneSnapshot,
+) -> MemoryDepositionHygieneSnapshot {
+    MemoryDepositionHygieneSnapshot {
+        run_retention_limit: snapshot.run_retention_limit,
+        candidate_retention_limit: snapshot.candidate_retention_limit,
+        duplicate_window: snapshot.duplicate_window,
+        observed_run_count: snapshot.observed_run_count,
+        observed_candidate_count: snapshot.observed_candidate_count,
+        duplicate_count: snapshot.duplicate_count,
+        latest_duplicate_reason: snapshot.latest_duplicate_reason,
+        accepted_count: snapshot.accepted_count,
+        accepted_sanitized_count: snapshot.accepted_sanitized_count,
+        zero_accepted_run_streak: snapshot.zero_accepted_run_streak,
+        misconfiguration_hints: snapshot.misconfiguration_hints,
+        degraded_reason: snapshot.degraded_reason,
+    }
+}
+
+pub(crate) fn map_memory_recall_tool_diagnostics_snapshot(
+    snapshot: ProtoMemoryRecallToolDiagnosticsSnapshot,
+) -> MemoryRecallToolDiagnosticsSnapshot {
+    MemoryRecallToolDiagnosticsSnapshot {
+        state: snapshot.state,
+        reason: snapshot.reason,
+        citation_count: snapshot.citation_count,
+        summary: snapshot.summary,
+        rendered_chars: snapshot.rendered_chars,
+        diagnostics_degraded_reason: snapshot.diagnostics_degraded_reason,
+        adapter_path: snapshot.adapter_path,
+        candidate_count: snapshot.candidate_count,
+        scored_count: snapshot.scored_count,
+        post_min_score_count: snapshot.post_min_score_count,
+        selected_count: snapshot.selected_count,
+        zero_match_bucket: snapshot.zero_match_bucket,
+        degraded_reason: snapshot.degraded_reason,
+        top_result_breakdown: snapshot.top_result_breakdown,
+    }
+}
+
+pub(crate) fn map_aggregated_diagnostics_snapshot(
+    snapshot: ProtoAggregatedDiagnosticsSnapshot,
+) -> AggregatedDiagnosticsSnapshot {
+    AggregatedDiagnosticsSnapshot {
+        scope_kind: snapshot.scope_kind,
+        session_id: non_empty(snapshot.session_id),
+        goal_id: non_empty(snapshot.goal_id),
+        channel_adapter_id: non_empty(snapshot.channel_adapter_id),
+        active_goal_id: non_empty(snapshot.active_goal_id),
+        latest_task_id: non_empty(snapshot.latest_task_id),
+        latest_channel_adapter_id: non_empty(snapshot.latest_channel_adapter_id),
+        latest_channel_thread_id: non_empty(snapshot.latest_channel_thread_id),
+        latest_channel_message_id: non_empty(snapshot.latest_channel_message_id),
+        latest_channel_delivery_state: non_empty(snapshot.latest_channel_delivery_state),
+        latest_autonomy_decision_kind: non_empty(snapshot.latest_autonomy_decision_kind),
+        latest_draft_status: non_empty(snapshot.latest_draft_status),
+        latest_draft_task_id: non_empty(snapshot.latest_draft_task_id),
+        follow_up_count: snapshot.follow_up_count,
+        ready_follow_up_count: snapshot.ready_follow_up_count,
+        watch_trigger_count: snapshot.watch_trigger_count,
+        goal_memory_link_count: snapshot.goal_memory_link_count,
+        memory_evidence_chunk_count: snapshot.memory_evidence_chunk_count,
+        memory_evidence_pending_review_count: snapshot.memory_evidence_pending_review_count,
+        latest_memory_evidence_chunk_id: non_empty(snapshot.latest_memory_evidence_chunk_id),
+        latest_memory_evidence_source_kind: non_empty(snapshot.latest_memory_evidence_source_kind),
+        latest_memory_evidence_lifecycle_state: non_empty(
+            snapshot.latest_memory_evidence_lifecycle_state,
+        ),
+        memory_evidence_degraded_reason: non_empty(snapshot.memory_evidence_degraded_reason),
+        learning_intent_count: snapshot.learning_intent_count,
+        pending_learning_intent_count: snapshot.pending_learning_intent_count,
+        latest_learning_intent_kind: non_empty(snapshot.latest_learning_intent_kind),
+        latest_learning_intent_state: non_empty(snapshot.latest_learning_intent_state),
+        latest_learning_route_target: non_empty(snapshot.latest_learning_route_target),
+        learning_degraded_reason: non_empty(snapshot.learning_degraded_reason),
+        latest_prompt_guard_verdict: non_empty(snapshot.latest_prompt_guard_verdict),
+        latest_prompt_guard_reason_code: non_empty(snapshot.latest_prompt_guard_reason_code),
+        latest_tool_compaction_rule_id: non_empty(snapshot.latest_tool_compaction_rule_id),
+        latest_tool_compaction_original_bytes: non_zero(
+            snapshot.latest_tool_compaction_original_bytes,
+        ),
+        latest_tool_compaction_compacted_bytes: non_zero(
+            snapshot.latest_tool_compaction_compacted_bytes,
+        ),
+        latest_tool_compaction_reason: non_empty(snapshot.latest_tool_compaction_reason),
+        tool_compaction_degraded_reason: non_empty(snapshot.tool_compaction_degraded_reason),
+        tool_registered_count: snapshot.tool_registered_count,
+        tool_visible_count: snapshot.tool_visible_count,
+        tool_conflict_count: snapshot.tool_conflict_count,
+        toolsets: snapshot.toolsets,
+        schedule_intent_count: snapshot.schedule_intent_count,
+        pending_schedule_intent_count: snapshot.pending_schedule_intent_count,
+        latest_schedule_intent_id: non_empty(snapshot.latest_schedule_intent_id),
+        latest_schedule_intent_state: non_empty(snapshot.latest_schedule_intent_state),
+        latest_schedule_next_due_at: non_empty(snapshot.latest_schedule_next_due_at),
+        schedule_intent_degraded_reason: non_empty(snapshot.schedule_intent_degraded_reason),
+        recurring_trigger_count: snapshot.recurring_trigger_count,
+        due_recurring_trigger_count: snapshot.due_recurring_trigger_count,
+        latest_recurring_trigger_id: non_empty(snapshot.latest_recurring_trigger_id),
+        latest_recurring_next_due_at: non_empty(snapshot.latest_recurring_next_due_at),
+        latest_recurring_last_fired_at: non_empty(snapshot.latest_recurring_last_fired_at),
+        latest_scheduler_gate_policy: non_empty(snapshot.latest_scheduler_gate_policy),
+        latest_scheduler_gate_reason: non_empty(snapshot.latest_scheduler_gate_reason),
+        recurring_trigger_degraded_reason: non_empty(snapshot.recurring_trigger_degraded_reason),
+        scheduled_automation_run_count: snapshot.scheduled_automation_run_count,
+        latest_scheduled_automation_run_id: non_empty(snapshot.latest_scheduled_automation_run_id),
+        latest_scheduled_automation_state: non_empty(snapshot.latest_scheduled_automation_state),
+        latest_scheduled_automation_kind: non_empty(snapshot.latest_scheduled_automation_kind),
+        latest_scheduled_automation_autonomy_decision_kind: non_empty(
+            snapshot.latest_scheduled_automation_autonomy_decision_kind,
+        ),
+        latest_scheduled_automation_delivery_attempt_id: non_empty(
+            snapshot.latest_scheduled_automation_delivery_attempt_id,
+        ),
+        latest_scheduled_automation_tool_call_id: non_empty(
+            snapshot.latest_scheduled_automation_tool_call_id,
+        ),
+        latest_scheduled_automation_approval_request_id: non_empty(
+            snapshot.latest_scheduled_automation_approval_request_id,
+        ),
+        scheduled_automation_degraded_reason: non_empty(
+            snapshot.scheduled_automation_degraded_reason,
+        ),
+        degraded_sections: snapshot.degraded_sections,
+        goal_memory_links: snapshot
+            .goal_memory_links
+            .into_iter()
+            .map(map_goal_memory_link_snapshot)
+            .collect(),
+    }
+}
+
+pub(crate) fn map_reduction_metrics_rollup_snapshot(
+    snapshot: ProtoReductionMetricsRollup,
+) -> ReductionMetricsRollupSnapshot {
+    ReductionMetricsRollupSnapshot {
+        workspace_id: snapshot.workspace_id,
+        policy_digest: snapshot.policy_digest,
+        policy_source: snapshot.policy_source,
+        provider: snapshot.provider,
+        model: snapshot.model,
+        effective_max_context_units: snapshot.effective_max_context_units,
+        invocation_kind: snapshot.invocation_kind,
+        sample_schema_revision: snapshot.sample_schema_revision,
+        window_start_unix_secs: snapshot.window_start_unix_secs,
+        window_end_unix_secs: snapshot.window_end_unix_secs,
+        eligible_invocation_count: snapshot.eligible_invocation_count,
+        apply_success_count: snapshot.apply_success_count,
+        noop_count: snapshot.noop_count,
+        context_exhausted_count: snapshot.context_exhausted_count,
+        compaction_disabled_count: snapshot.compaction_disabled_count,
+        replay_baseline_skip_count: snapshot.replay_baseline_skip_count,
+        degraded_reason_nonzero_count: snapshot.degraded_reason_nonzero_count,
+        llm_attempt_count: snapshot.llm_attempt_count,
+        llm_breaker_open_count: snapshot.llm_breaker_open_count,
+        llm_validation_failure_count: snapshot.llm_validation_failure_count,
+        llm_provider_timeout_count: snapshot.llm_provider_timeout_count,
+        effective_units_ratio_p95_x100: snapshot.effective_units_ratio_p95_x100,
+        insufficient_data: snapshot.insufficient_data,
+        insufficient_data_reason: snapshot
+            .insufficient_data_reason
+            .filter(|reason| !reason.is_empty()),
+    }
+}
+
+pub(crate) fn map_reduction_metrics_rollup_key(
+    key: ReductionMetricsRollupKeySnapshot,
+) -> ReductionMetricsRollupKey {
+    ReductionMetricsRollupKey {
+        workspace_id: key.workspace_id,
+        policy_digest: key.policy_digest,
+        policy_source: key.policy_source,
+        provider: key.provider,
+        model: key.model,
+        effective_max_context_units: key.effective_max_context_units,
+        invocation_kind: key.invocation_kind,
+        sample_schema_revision: key.sample_schema_revision,
+    }
+}
+
+pub(crate) fn map_canary_promotion_record_snapshot(
+    snapshot: ProtoCanaryPromotionRecordSnapshot,
+) -> CanaryPromotionRecordSnapshot {
+    CanaryPromotionRecordSnapshot {
+        record_id: snapshot.record_id,
+        workspace_id: snapshot.workspace_id,
+        baseline_policy_digest: snapshot.baseline_policy_digest,
+        canary_policy_digest: snapshot.canary_policy_digest,
+        baseline_policy_source: snapshot.baseline_policy_source,
+        canary_policy_source: snapshot.canary_policy_source,
+        provider: snapshot.provider,
+        model: snapshot.model,
+        effective_max_context_units: snapshot.effective_max_context_units,
+        invocation_kind: snapshot.invocation_kind,
+        sample_schema_revision: snapshot.sample_schema_revision,
+        baseline_window_start_unix_secs: snapshot.baseline_window_start_unix_secs,
+        baseline_window_end_unix_secs: snapshot.baseline_window_end_unix_secs,
+        canary_window_start_unix_secs: snapshot.canary_window_start_unix_secs,
+        canary_window_end_unix_secs: snapshot.canary_window_end_unix_secs,
+        baseline_eligible_invocation_count: snapshot.baseline_eligible_invocation_count,
+        canary_eligible_invocation_count: snapshot.canary_eligible_invocation_count,
+        baseline_context_exhausted_rate_bps: snapshot.baseline_context_exhausted_rate_bps,
+        canary_context_exhausted_rate_bps: snapshot.canary_context_exhausted_rate_bps,
+        baseline_compaction_disabled_rate_bps: snapshot.baseline_compaction_disabled_rate_bps,
+        canary_compaction_disabled_rate_bps: snapshot.canary_compaction_disabled_rate_bps,
+        baseline_replay_baseline_skip_rate_bps: snapshot.baseline_replay_baseline_skip_rate_bps,
+        canary_replay_baseline_skip_rate_bps: snapshot.canary_replay_baseline_skip_rate_bps,
+        baseline_llm_attempt_count: snapshot.baseline_llm_attempt_count,
+        canary_llm_attempt_count: snapshot.canary_llm_attempt_count,
+        baseline_llm_breaker_open_count: snapshot.baseline_llm_breaker_open_count,
+        canary_llm_breaker_open_count: snapshot.canary_llm_breaker_open_count,
+        baseline_llm_validation_failure_count: snapshot.baseline_llm_validation_failure_count,
+        canary_llm_validation_failure_count: snapshot.canary_llm_validation_failure_count,
+        baseline_llm_provider_timeout_count: snapshot.baseline_llm_provider_timeout_count,
+        canary_llm_provider_timeout_count: snapshot.canary_llm_provider_timeout_count,
+        baseline_pressure_p95_x100: snapshot.baseline_pressure_p95_x100,
+        canary_pressure_p95_x100: snapshot.canary_pressure_p95_x100,
+        pressure_improvement_x100: snapshot.pressure_improvement_x100,
+        degraded_reason_nonzero: snapshot.degraded_reason_nonzero,
+        slo_verdict: snapshot.slo_verdict,
+        insufficient_data_reason: snapshot
+            .insufficient_data_reason
+            .filter(|reason| !reason.is_empty()),
+        rollback_owner: snapshot.rollback_owner,
+        operator_note: snapshot.operator_note.filter(|note| !note.is_empty()),
+        recorded_at_unix_secs: snapshot.recorded_at_unix_secs,
+    }
+}
+
+pub(crate) fn map_readiness_snapshot(snapshot: ProtoReadinessSnapshot) -> ReadinessSnapshot {
+    ReadinessSnapshot {
+        snapshot_id: snapshot.snapshot_id,
+        generated_at: snapshot.generated_at,
+        workspace_id: snapshot.workspace_id,
+        session_id: non_empty(snapshot.session_id.unwrap_or_default()),
+        overall_state: snapshot.overall_state,
+        checks: snapshot
+            .checks
+            .into_iter()
+            .map(map_readiness_check_snapshot)
+            .collect(),
+        summary: snapshot
+            .summary
+            .map(map_readiness_summary_snapshot)
+            .unwrap_or_default(),
+        next_actions: snapshot.next_actions,
+        side_effects: snapshot.side_effects,
+    }
+}
+
+pub(crate) fn map_readiness_check_snapshot(check: ProtoReadinessCheckSnapshot) -> ReadinessCheckSnapshot {
+    ReadinessCheckSnapshot {
+        check_id: check.check_id,
+        category: check.category,
+        state: check.state,
+        reason_code: check.reason_code,
+        message: check.message,
+        evidence_json: check.evidence_json,
+        next_action: check.next_action,
+    }
+}
+
+pub(crate) fn map_readiness_summary_snapshot(
+    summary: ProtoReadinessSummarySnapshot,
+) -> ReadinessSummarySnapshot {
+    ReadinessSummarySnapshot {
+        ready_count: summary.ready_count,
+        warning_count: summary.warning_count,
+        blocked_count: summary.blocked_count,
+    }
+}
+
+pub(crate) fn map_scheduled_automation_run_snapshot(
+    run: ProtoScheduledAutomationRunSnapshot,
+) -> ScheduledAutomationRunSnapshot {
+    ScheduledAutomationRunSnapshot {
+        scheduled_automation_run_id: run.scheduled_automation_run_id,
+        workspace_id: run.workspace_id,
+        goal_id: run.goal_id,
+        follow_up_task_id: run.follow_up_task_id,
+        watch_trigger_id: run.watch_trigger_id,
+        origin_schedule_intent_id: run.origin_schedule_intent_id,
+        trigger_run_count: run.trigger_run_count,
+        kind: run.kind,
+        state: run.state,
+        dedupe_key: run.dedupe_key,
+        action_summary: run.action_summary,
+        autonomy_level: run.autonomy_level,
+        autonomy_decision_kind: run.autonomy_decision_kind,
+        scheduler_gate_policy: run.scheduler_gate_policy,
+        scheduler_gate_reason: run.scheduler_gate_reason,
+        prompt_guard_verdict: run.prompt_guard_verdict,
+        approval_request_id: run.approval_request_id,
+        delivery_attempt_id: run.delivery_attempt_id,
+        tool_call_id: run.tool_call_id,
+        draft_task_id: run.draft_task_id,
+        audit_event_id: run.audit_event_id,
+        blocked_reason: run.blocked_reason,
+        degraded_reason: run.degraded_reason,
+        graph_evidence_pointer: run.graph_evidence_pointer,
+        created_at: run.created_at,
+        updated_at: run.updated_at,
+    }
+}
+
+pub(crate) fn map_autonomy_level_snapshot(level: ProtoAutonomyLevelSnapshot) -> AutonomyLevelSnapshot {
+    AutonomyLevelSnapshot {
+        workspace_id: level.workspace_id,
+        level: level.level,
+    }
+}
+
+pub(crate) fn map_delegation_scope_snapshot(scope: ProtoDelegationScopeSnapshot) -> DelegationScopeSnapshot {
+    DelegationScopeSnapshot {
+        delegation_scope_id: scope.delegation_scope_id,
+        workspace_id: scope.workspace_id,
+        goal_id: scope.goal_id,
+        autonomy_level: scope.autonomy_level,
+        allowed_actions: scope.allowed_actions,
+        allowed_tools: scope.allowed_tools,
+        allowed_channels: scope.allowed_channels,
+        state: scope.state,
+        grant_reason: scope.grant_reason,
+        revoke_reason: scope.revoke_reason,
+    }
+}
+
+pub(crate) fn map_autonomy_decision_snapshot(
+    decision: ProtoAutonomyDecisionSnapshot,
+) -> AutonomyDecisionSnapshot {
+    AutonomyDecisionSnapshot {
+        decision_kind: decision.decision_kind,
+        action_kind: decision.action_kind,
+        reason: decision.reason,
+    }
+}
+
+pub(crate) fn map_autonomy_audit_event_snapshot(
+    event: ProtoAutonomyAuditEventSnapshot,
+) -> AutonomyAuditEventSnapshot {
+    AutonomyAuditEventSnapshot {
+        autonomy_audit_event_id: event.autonomy_audit_event_id,
+        workspace_id: event.workspace_id,
+        event_kind: event.event_kind,
+        delegation_scope_id: event.delegation_scope_id,
+        decision_kind: event.decision_kind,
+        action_kind: event.action_kind,
+        reason: event.reason,
+        evidence: event.evidence,
+    }
+}
+
+pub(crate) fn map_remembered_approval_snapshot(
+    decision: ProtoRememberedApprovalDecisionSnapshot,
+) -> RememberedApprovalDecisionSnapshot {
+    RememberedApprovalDecisionSnapshot {
+        remembered_approval_id: decision.remembered_approval_id,
+        profile_id: decision.profile_id,
+        pattern_key: decision.pattern_key,
+        decision: decision.decision,
+        note: decision.note,
+        created_at: decision.created_at,
+    }
+}
+
+pub(crate) fn map_profile_fact_snapshot(fact: ProtoProfileFactSnapshot) -> ProfileFactSnapshot {
+    ProfileFactSnapshot {
+        profile_fact_id: fact.profile_fact_id,
+        profile_key: fact.profile_key,
+        workspace_id: non_empty(fact.workspace_id),
+        kind: fact.kind,
+        scope: fact.scope,
+        state: fact.state,
+        value: fact.value,
+        explanation: fact.explanation,
+        confidence: fact.confidence,
+        stable_evidence_count: fact.stable_evidence_count,
+        source_experience_ids: fact.source_experience_ids,
+        disabled_reason: non_empty(fact.disabled_reason),
+    }
+}
+
+pub(crate) fn map_skill_candidate_snapshot(candidate: ProtoSkillCandidateSnapshot) -> SkillCandidateSnapshot {
+    SkillCandidateSnapshot {
+        skill_candidate_id: candidate.skill_candidate_id,
+        dedupe_key: candidate.dedupe_key,
+        title: candidate.title,
+        rationale: candidate.rationale,
+        proposed_blocks: candidate
+            .proposed_blocks
+            .into_iter()
+            .map(|block| SkillCandidateContentBlockSnapshot {
+                title: block.title,
+                content: block.content,
+            })
+            .collect(),
+        source_links: candidate
+            .source_links
+            .into_iter()
+            .map(|source| SkillCandidateSourceSnapshot {
+                source_kind: source.source_kind,
+                source_id: source.source_id,
+            })
+            .collect(),
+        risk_label: candidate.risk_label,
+        state: candidate.state,
+        confidence: candidate.confidence,
+        review_decision: non_empty(candidate.review_decision),
+    }
+}
+
+pub(crate) fn map_learning_intent_snapshot(intent: ProtoLearningIntentSnapshot) -> LearningIntentSnapshot {
+    LearningIntentSnapshot {
+        learning_intent_id: intent.learning_intent_id,
+        workspace_id: intent.workspace_id,
+        kind: intent.kind,
+        proposed_content: intent.proposed_content,
+        confidence: intent.confidence,
+        risk_label: intent.risk_label,
+        dedupe_key: intent.dedupe_key,
+        review_state: intent.review_state,
+        source_session_id: intent.source_session_id,
+        source_task_id: intent.source_task_id,
+        source_goal_id: intent.source_goal_id,
+        source_links: intent
+            .source_links
+            .into_iter()
+            .map(map_learning_intent_source_snapshot)
+            .collect(),
+        route_result: intent
+            .route_result
+            .map(map_learning_intent_route_result_snapshot),
+    }
+}
+
+pub(crate) fn map_learning_intent_source_snapshot(
+    source: ProtoLearningIntentSourceSnapshot,
+) -> LearningIntentSourceSnapshot {
+    LearningIntentSourceSnapshot {
+        source_kind: source.source_kind,
+        source_id: source.source_id,
+    }
+}
+
+pub(crate) fn map_learning_intent_route_result_snapshot(
+    route: ProtoLearningIntentRouteResultSnapshot,
+) -> LearningIntentRouteResultSnapshot {
+    LearningIntentRouteResultSnapshot {
+        target: route.target,
+        target_id: route.target_id,
+        status: route.status,
+        degraded_reason: non_empty(route.degraded_reason),
+    }
+}
+
+pub(crate) fn map_skill_registry_entry_snapshot(
+    entry: ProtoSkillRegistryEntrySnapshot,
+) -> SkillRegistryEntrySnapshot {
+    SkillRegistryEntrySnapshot {
+        skill_registry_entry_id: entry.skill_registry_entry_id,
+        stable_name: entry.stable_name,
+        display_name: entry.display_name,
+        description: entry.description,
+        state: entry.state,
+        active_version_id: non_empty(entry.active_version_id),
+        source_candidate_id: non_empty(entry.source_candidate_id),
+        versions: entry
+            .versions
+            .into_iter()
+            .map(map_skill_version_snapshot)
+            .collect(),
+    }
+}
+
+pub(crate) fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersionSnapshot {
+    SkillVersionSnapshot {
+        skill_version_id: version.skill_version_id,
+        version: version.version,
+        rollout_state: version.rollout_state,
+        content_hash: version.content_hash,
+        context_titles: version.context_titles,
+        usage_count: version.usage_count,
+        successful_usage_count: version.successful_usage_count,
+        failed_usage_count: version.failed_usage_count,
+        operator_correction_count: version.operator_correction_count,
+        latest_outcome: non_empty(version.latest_outcome),
+        source_candidate_id: non_empty(version.source_candidate_id),
+        filesystem_provenance_kind: non_empty(version.filesystem_provenance_kind),
+        filesystem_package_name: non_empty(version.filesystem_package_name),
+        filesystem_package_version: non_empty(version.filesystem_package_version),
+        filesystem_package_path: non_empty(version.filesystem_package_path),
+        filesystem_operator_note: non_empty(version.filesystem_operator_note),
+    }
+}
+
+pub(crate) fn map_skill_package_export_snapshot(
+    export: ProtoSkillPackageExportSnapshot,
+) -> SkillPackageExportSnapshot {
+    SkillPackageExportSnapshot {
+        skill_registry_entry_id: export.skill_registry_entry_id,
+        skill_version_id: export.skill_version_id,
+        stable_name: export.stable_name,
+        package_dir: export.package_dir,
+        skill_md_relative_path: export.skill_md_relative_path,
+        content_hash: export.content_hash,
+        operator_note: export.operator_note,
+        overwritten: export.overwritten,
+    }
+}
+

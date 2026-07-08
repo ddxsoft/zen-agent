@@ -1,7 +1,9 @@
 pub mod connect;
 pub mod config;
 pub mod error;
+pub mod mapping;
 pub mod probe;
+pub mod snapshots;
 pub mod util;
 
 pub use connect::{connect_channel, map_status};
@@ -11,6 +13,7 @@ pub use config::{
 };
 pub use error::{format_client_error, redact_sensitive, validate_endpoint, ClientError};
 pub use probe::probe_service;
+pub use snapshots::*;
 pub use util::{non_empty, non_zero, non_zero_i64};
 
 use std::time::Duration;
