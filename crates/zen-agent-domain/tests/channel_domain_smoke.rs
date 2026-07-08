@@ -625,6 +625,19 @@ fn channel_delivery_worker_lease_rejects_secret_like_holder_and_result() {
         ..bearer_holder
     };
     assert!(bearer_result.validate().is_err());
+
+    let api_key_holder = ChannelDeliveryWorkerLeaseRecord {
+        holder_id: "sk-live-abcdefghijklmnopqrstuvwxyz123456".to_owned(),
+        last_tick_result_summary: None,
+        ..bearer_result
+    };
+    assert!(api_key_holder.validate().is_err());
+
+    let token_like_holder = ChannelDeliveryWorkerLeaseRecord {
+        holder_id: "abcdefghijklmnopqrstuvwxyz1234567890".to_owned(),
+        ..api_key_holder
+    };
+    assert!(token_like_holder.validate().is_err());
 }
 
 #[test]

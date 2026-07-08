@@ -5,6 +5,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration as StdDuration;
 use zen_agent_domain::EgressEvent;
 use zen_agent_domain::{FeishuChannelReadinessState, FeishuChannelReasonCode};
 use zen_agent_ports::{
@@ -236,7 +237,16 @@ pub struct ScriptedFeishuHttpClient {
 #[derive(Debug, Default)]
 struct ScriptedFeishuHttpState {
     calls: Vec<FeishuHttpRequest>,
-    outcomes: VecDeque<Result<FeishuHttpResponse, FeishuHttpFailure>>,
+    outcomes: VecDeque<ScriptedFeishuHttpOutcome>,
+}
+
+#[derive(Debug)]
+enum ScriptedFeishuHttpOutcome {
+    Immediate(Result<FeishuHttpResponse, FeishuHttpFailure>),
+    Delayed {
+        delay: StdDuration,
+        outcome: Result<FeishuHttpResponse, FeishuHttpFailure>,
+    },
 }
 
 impl ScriptedFeishuHttpClient {
@@ -245,12 +255,32 @@ impl ScriptedFeishuHttpClient {
     }
 
     pub fn push_response(self, response: FeishuHttpResponse) -> Self {
-        self.state.lock().unwrap().outcomes.push_back(Ok(response));
+        self.state
+            .lock()
+            .unwrap()
+            .outcomes
+            .push_back(ScriptedFeishuHttpOutcome::Immediate(Ok(response)));
+        self
+    }
+
+    pub fn push_delayed_response(self, delay: StdDuration, response: FeishuHttpResponse) -> Self {
+        self.state
+            .lock()
+            .unwrap()
+            .outcomes
+            .push_back(ScriptedFeishuHttpOutcome::Delayed {
+                delay,
+                outcome: Ok(response),
+            });
         self
     }
 
     pub fn push_failure(self, failure: FeishuHttpFailure) -> Self {
-        self.state.lock().unwrap().outcomes.push_back(Err(failure));
+        self.state
+            .lock()
+            .unwrap()
+            .outcomes
+            .push_back(ScriptedFeishuHttpOutcome::Immediate(Err(failure)));
         self
     }
 }
@@ -261,12 +291,20 @@ impl FeishuHttpClientPort for ScriptedFeishuHttpClient {
         &self,
         request: FeishuHttpRequest,
     ) -> Result<FeishuHttpResponse, FeishuHttpFailure> {
-        let mut state = self.state.lock().unwrap();
-        state.calls.push(request);
-        state
-            .outcomes
-            .pop_front()
-            .unwrap_or_else(|| Err(FeishuHttpFailure::Network))
+        let outcome = {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push(request);
+            state.outcomes.pop_front().unwrap_or_else(|| {
+                ScriptedFeishuHttpOutcome::Immediate(Err(FeishuHttpFailure::Network))
+            })
+        };
+        match outcome {
+            ScriptedFeishuHttpOutcome::Immediate(outcome) => outcome,
+            ScriptedFeishuHttpOutcome::Delayed { delay, outcome } => {
+                tokio::time::sleep(delay).await;
+                outcome
+            }
+        }
     }
 
     fn calls(&self) -> Vec<FeishuHttpRequest> {

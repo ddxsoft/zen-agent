@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use time::Duration;
 use zen_agent_domain::FeishuChannelConfig;
 use zen_agent_ports::FeishuCallbackVerifierPort;
 
@@ -235,14 +236,14 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
     async fn tick_channel_delivery_under_worker_lease(
         &self,
         holder_id: String,
-        ttl_secs: i64,
+        ttl: Duration,
         limit: usize,
         adapter_ids: Vec<String>,
     ) -> anyhow::Result<ChannelDeliveryWorkerStatusSnapshot> {
         RuntimeArchitecture::tick_channel_delivery_under_worker_lease(
             self,
             holder_id,
-            ttl_secs,
+            ttl,
             limit,
             adapter_ids,
         )

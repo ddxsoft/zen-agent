@@ -1,5 +1,5 @@
 use anyhow::{anyhow, Result};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
     summarize_channel_delivery_tick_result, ChannelDeliverySource,
@@ -188,7 +188,7 @@ pub async fn tick_channel_delivery_under_worker_lease(
     channels: &dyn ChannelStorePort,
     registry: &dyn ChannelTransportRegistryPort,
     holder_id: String,
-    ttl_secs: i64,
+    ttl: Duration,
     limit: usize,
     adapter_ids: Vec<String>,
 ) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
@@ -198,7 +198,7 @@ pub async fn tick_channel_delivery_under_worker_lease(
             lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
             holder_id: holder_id.clone(),
             now,
-            ttl: time::Duration::seconds(ttl_secs),
+            ttl,
         })
         .await?;
     if !lease.acquired {
@@ -213,29 +213,57 @@ pub async fn tick_channel_delivery_under_worker_lease(
     }
 
     let started_at = OffsetDateTime::now_utc();
-    let mut aggregate = ChannelDeliveryTickResult {
-        processed_attempts: 0,
-        sent: 0,
-        retry_scheduled: 0,
-        degraded: 0,
-        failed: 0,
-    };
-    if adapter_ids.is_empty() {
-        aggregate = tick_channel_delivery(channels, registry, limit).await?;
-    } else {
-        for adapter_id in adapter_ids {
-            let result = if adapter_id == "feishu.default" || adapter_id.starts_with("feishu.") {
-                tick_feishu_delivery(channels, registry, &adapter_id, limit).await?
-            } else {
-                tick_channel_transport_delivery(channels, registry, &adapter_id, limit).await?
-            };
-            aggregate.processed_attempts += result.processed_attempts;
-            aggregate.sent += result.sent;
-            aggregate.retry_scheduled += result.retry_scheduled;
-            aggregate.degraded += result.degraded;
-            aggregate.failed += result.failed;
+    let tick_future = async {
+        let mut aggregate = ChannelDeliveryTickResult {
+            processed_attempts: 0,
+            sent: 0,
+            retry_scheduled: 0,
+            degraded: 0,
+            failed: 0,
+        };
+        if adapter_ids.is_empty() {
+            aggregate = tick_channel_delivery(channels, registry, limit).await?;
+        } else {
+            for adapter_id in adapter_ids {
+                let is_feishu_adapter =
+                    adapter_id == "feishu.default" || adapter_id.starts_with("feishu.");
+                let result = if is_feishu_adapter {
+                    tick_feishu_delivery(channels, registry, &adapter_id, limit).await?
+                } else {
+                    tick_channel_transport_delivery(channels, registry, &adapter_id, limit).await?
+                };
+                aggregate.processed_attempts += result.processed_attempts;
+                aggregate.sent += result.sent;
+                aggregate.retry_scheduled += result.retry_scheduled;
+                aggregate.degraded += result.degraded;
+                aggregate.failed += result.failed;
+            }
         }
-    }
+        Ok::<ChannelDeliveryTickResult, anyhow::Error>(aggregate)
+    };
+    tokio::pin!(tick_future);
+    let heartbeat_interval = worker_lease_heartbeat_interval(ttl)?;
+    let aggregate = loop {
+        tokio::select! {
+            result = &mut tick_future => break result?,
+            _ = tokio::time::sleep(heartbeat_interval) => {
+                let renewed = channels
+                    .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
+                        lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+                        holder_id: holder_id.clone(),
+                        now: OffsetDateTime::now_utc(),
+                        ttl,
+                    })
+                    .await?;
+                if !renewed.acquired {
+                    return Err(anyhow!(
+                        "channel delivery worker lease lost during tick: {}",
+                        renewed.contention_state
+                    ));
+                }
+            }
+        }
+    };
     let finished_at = OffsetDateTime::now_utc();
     let summary = summarize_channel_delivery_tick_result(
         aggregate.processed_attempts,
@@ -267,6 +295,16 @@ pub async fn tick_channel_delivery_under_worker_lease(
         normalize_worker_contention_state(lease.contention_state, lease.record.as_ref()),
         None,
     )
+}
+
+fn worker_lease_heartbeat_interval(ttl: Duration) -> Result<std::time::Duration> {
+    let ttl_ms = ttl.whole_milliseconds();
+    anyhow::ensure!(
+        ttl_ms >= 1000,
+        "channel delivery worker lease ttl must be at least 1000ms"
+    );
+    let heartbeat_ms = (ttl_ms / 3).clamp(250, 5_000) as u64;
+    Ok(std::time::Duration::from_millis(heartbeat_ms))
 }
 
 pub async fn tick_channel_transport_delivery(

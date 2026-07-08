@@ -429,7 +429,7 @@ async fn delivery_worker_lease_allows_only_one_ticker_holder() -> anyhow::Result
         .channel()
         .tick_channel_delivery_under_worker_lease(
             "worker-a".to_owned(),
-            30,
+            time::Duration::seconds(30),
             10,
             vec!["feishu.default".to_owned()],
         )
@@ -441,7 +441,7 @@ async fn delivery_worker_lease_allows_only_one_ticker_holder() -> anyhow::Result
         .channel()
         .tick_channel_delivery_under_worker_lease(
             "worker-b".to_owned(),
-            30,
+            time::Duration::seconds(30),
             10,
             vec!["feishu.default".to_owned()],
         )
@@ -464,7 +464,12 @@ async fn stale_delivery_worker_lease_can_be_reacquired() -> anyhow::Result<()> {
 
     let first = service
         .channel()
-        .tick_channel_delivery_under_worker_lease("worker-a".to_owned(), 1, 10, vec![])
+        .tick_channel_delivery_under_worker_lease(
+            "worker-a".to_owned(),
+            time::Duration::seconds(1),
+            10,
+            vec![],
+        )
         .await?;
     assert!(first.lease_acquired);
 
@@ -472,7 +477,12 @@ async fn stale_delivery_worker_lease_can_be_reacquired() -> anyhow::Result<()> {
 
     let second = service
         .channel()
-        .tick_channel_delivery_under_worker_lease("worker-b".to_owned(), 30, 10, vec![])
+        .tick_channel_delivery_under_worker_lease(
+            "worker-b".to_owned(),
+            time::Duration::seconds(30),
+            10,
+            vec![],
+        )
         .await?;
     assert!(second.lease_acquired);
     assert_eq!(second.contention_state, "stale_reacquired");
@@ -505,7 +515,7 @@ async fn delivery_worker_lease_uses_feishu_transport_for_feishu_adapter() -> any
         .channel()
         .tick_channel_delivery_under_worker_lease(
             "worker-a".to_owned(),
-            30,
+            time::Duration::seconds(30),
             10,
             vec!["feishu.default".to_owned()],
         )
@@ -515,6 +525,65 @@ async fn delivery_worker_lease_uses_feishu_transport_for_feishu_adapter() -> any
     assert_eq!(adapter.http_calls().len(), 2);
     let attempts = service.channel().list_channel_delivery_attempts(10).await?;
     assert_eq!(attempts[0].state, "SENT");
+    Ok(())
+}
+
+#[tokio::test]
+async fn delivery_worker_lease_renews_while_slow_tick_is_in_flight() -> anyhow::Result<()> {
+    let adapter = feishu_send_adapter(
+        ScriptedFeishuHttpClient::new()
+            .push_delayed_response(
+                std::time::Duration::from_millis(1_200),
+                FeishuHttpResponse::json(
+                    200,
+                    r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#,
+                ),
+            )
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"data":{"message_id":"om_worker_lease_slow_sent"}}"#,
+            )),
+    );
+    let service = build_app_with_feishu_transport(adapter).await?;
+    setup_feishu_queued_delivery_with_config(
+        &service,
+        feishu_delivery_config("feishu.default"),
+        "oc_worker_lease_slow_chat",
+    )
+    .await?;
+
+    let first_service = service.clone();
+    let first = tokio::spawn(async move {
+        first_service
+            .channel()
+            .tick_channel_delivery_under_worker_lease(
+                "worker-a".to_owned(),
+                time::Duration::seconds(1),
+                10,
+                vec!["feishu.default".to_owned()],
+            )
+            .await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(1_050)).await;
+    let second = service
+        .channel()
+        .tick_channel_delivery_under_worker_lease(
+            "worker-b".to_owned(),
+            time::Duration::seconds(5),
+            10,
+            vec!["feishu.default".to_owned()],
+        )
+        .await?;
+
+    let first = first.await??;
+    assert!(first.lease_acquired);
+    assert!(!second.lease_acquired);
+    assert_eq!(second.contention_state, "held_by_other_process");
+    assert_eq!(
+        second.backoff_reason.as_deref(),
+        Some("lease_held_by_other_process")
+    );
     Ok(())
 }
 

@@ -1398,13 +1398,13 @@ impl RuntimeArchitecture {
     pub(crate) async fn tick_channel_delivery_under_worker_lease(
         &self,
         holder_id: String,
-        ttl_secs: i64,
+        ttl: time::Duration,
         limit: usize,
         adapter_ids: Vec<String>,
     ) -> anyhow::Result<ChannelDeliveryWorkerStatusSnapshot> {
         self.services
             .channel
-            .tick_channel_delivery_under_worker_lease(holder_id, ttl_secs, limit, adapter_ids)
+            .tick_channel_delivery_under_worker_lease(holder_id, ttl, limit, adapter_ids)
             .await
     }
 

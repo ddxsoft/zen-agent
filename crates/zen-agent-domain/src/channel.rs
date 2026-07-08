@@ -1355,13 +1355,30 @@ fn ensure_redaction_safe_message(label: &str, value: &str) -> Result<()> {
 fn ensure_redaction_safe_holder_id(label: &str, value: &str) -> Result<()> {
     ensure_non_empty(label, value)?;
     ensure!(
-        !contains_query_secret(value)
+        is_redaction_safe_holder_shape(value)
+            && !looks_like_raw_holder_secret(value)
+            && !contains_query_secret(value)
             && !looks_like_raw_callback_json(value)
             && !contains_protocol_secret_marker(value)
             && !contains_bearer_token_marker(value),
         "{label} must be redaction safe"
     );
     Ok(())
+}
+
+fn is_redaction_safe_holder_shape(value: &str) -> bool {
+    value.len() <= 96
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'))
+        && value.chars().any(|ch| matches!(ch, '-' | '_' | ':' | '.'))
+}
+
+fn looks_like_raw_holder_secret(value: &str) -> bool {
+    let trimmed = value.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    lower.contains("sk-live")
+        || (trimmed.len() >= 32 && trimmed.chars().all(|ch| ch.is_ascii_alphanumeric()))
 }
 
 fn ensure_redaction_safe_tick_summary(label: &str, value: &str) -> Result<()> {

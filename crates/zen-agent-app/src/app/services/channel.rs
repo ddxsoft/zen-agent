@@ -896,7 +896,7 @@ impl ChannelService {
     pub(crate) async fn tick_channel_delivery_under_worker_lease(
         &self,
         holder_id: String,
-        ttl_secs: i64,
+        ttl: time::Duration,
         limit: usize,
         adapter_ids: Vec<String>,
     ) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
@@ -904,7 +904,7 @@ impl ChannelService {
             self.deps.channels.as_ref(),
             self.deps.transport_registry.as_ref(),
             holder_id,
-            ttl_secs,
+            ttl,
             limit,
             adapter_ids,
         )

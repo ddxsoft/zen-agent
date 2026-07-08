@@ -5349,7 +5349,7 @@ async fn run_channel_delivery_tick_once(
             .channel()
             .tick_channel_delivery_under_worker_lease(
                 holder_id,
-                (lease_ttl_ms / 1000) as i64,
+                time::Duration::milliseconds(lease_ttl_ms as i64),
                 batch_limit,
                 adapter_ids,
             )

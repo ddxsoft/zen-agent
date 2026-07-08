@@ -1,5 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use time::Duration;
 use zen_agent_domain::FeishuChannelConfig;
 use zen_agent_ports::FeishuCallbackVerifierPort;
 
@@ -127,7 +128,7 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
     async fn tick_channel_delivery_under_worker_lease(
         &self,
         holder_id: String,
-        ttl_secs: i64,
+        ttl: Duration,
         limit: usize,
         adapter_ids: Vec<String>,
     ) -> Result<ChannelDeliveryWorkerStatusSnapshot>;
@@ -399,12 +400,12 @@ impl<'a> ChannelAppService<'a> {
     pub async fn tick_channel_delivery_under_worker_lease(
         &self,
         holder_id: String,
-        ttl_secs: i64,
+        ttl: Duration,
         limit: usize,
         adapter_ids: Vec<String>,
     ) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
         self.runtime
-            .tick_channel_delivery_under_worker_lease(holder_id, ttl_secs, limit, adapter_ids)
+            .tick_channel_delivery_under_worker_lease(holder_id, ttl, limit, adapter_ids)
             .await
     }
 
