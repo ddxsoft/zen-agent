@@ -127,6 +127,29 @@ fn extension_module_reexports_extension_rpc_functions() {
 }
 
 #[test]
+fn provider_module_reexports_provider_rpc_functions() {
+    let _: fn(String) -> _ = zen_agent_client::get_provider_status;
+    let _: fn(String) -> _ = zen_agent_client::list_models;
+    let _: fn(String, String) -> _ = zen_agent_client::switch_model;
+    let _: fn(String) -> _ = zen_agent_client::list_provider_profiles;
+    let _: fn(String) -> _ = zen_agent_client::list_external_source_trust_policies;
+    let _: fn(String, zen_agent_client::ExternalSourceTrustUpsertRequest) -> _ =
+        zen_agent_client::upsert_external_source_trust_policy;
+    let _: fn(String, String) -> _ = zen_agent_client::switch_provider_profile;
+    let _: fn(String, Option<String>) -> _ = zen_agent_client::check_provider_profile;
+}
+
+#[test]
+fn diagnostics_module_reexports_diagnostics_rpc_functions() {
+    let _: fn(String, zen_agent_client::ReadinessCommand) -> _ = zen_agent_client::get_readiness;
+    let _: fn(String, Option<String>, Option<String>, Option<String>, usize) -> _ =
+        zen_agent_client::fetch_aggregated_diagnostics;
+    let _: fn(String, String, i64, i64) -> _ = zen_agent_client::fetch_workspace_reduction_metrics;
+    let _: fn(String, zen_agent_client::RecordCanaryPromotionAssessmentInput) -> _ =
+        zen_agent_client::record_canary_promotion_assessment;
+}
+
+#[test]
 fn mcp_module_reexports_mcp_rpc_functions() {
     let _: fn(String) -> _ = zen_agent_client::list_mcp_servers;
     let _: fn(String, String) -> _ = zen_agent_client::inspect_mcp_server;

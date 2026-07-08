@@ -2,16 +2,14 @@ use anyhow::Result;
 use zen_agent_proto::control::{
     autonomy_control_client::AutonomyControlClient,
     compatibility_control_client::CompatibilityControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
     learning_intent_control_client::LearningIntentControlClient,
     memory_evidence_control_client::MemoryEvidenceControlClient,
-    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    profile_control_client::ProfileControlClient,
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     stewardship_control_client::StewardshipControlClient,
     ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
-    AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
     ApproveScheduleIntentRequest,
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
@@ -19,9 +17,7 @@ use zen_agent_proto::control::{
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
     BudgetUsageSnapshot as ProtoBudgetUsageSnapshot,
-    CanaryPromotionRecordSnapshot as ProtoCanaryPromotionRecordSnapshot,
     CancelFollowUpRequest, CancelRecurringTriggerRequest, CancelScheduleIntentRequest,
-    CheckProviderProfileRequest,
     CloseStewardshipGoalRequest, CommitMemoryImportanceRequest,
     CompatibilityEntry as ProtoCompatibilityEntry,
     CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
@@ -34,26 +30,24 @@ use zen_agent_proto::control::{
     EcosystemToolSnapshot as ProtoEcosystemToolSnapshot, EvaluateFollowUpTriggersRequest,
     ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest, ExplainProfileFactRequest,
     ExplainSkillPackageRequest, ExportSkillPackageRequest,
-    ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
-    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
-    GetAutonomyLevelRequest, GetCanaryPromotionAssessmentRequest,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
+    GetAutonomyLevelRequest,
     GetFollowUpRequest,
     GetMemoryQualityRequest, GetProfileFactRequest,
-    GetProviderStatusRequest, GetReadinessRequest, GetScheduleIntentRequest,
+    GetScheduleIntentRequest,
     GetSkillCandidateRequest, GetStewardshipGoalRequest,
-    GetWorkspaceReductionMetricsRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
     GrantDelegationScopeRequest, ImportSkillCandidateRequest,
     ImportSkillPackageRequest, InspectSkillPackageRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
-    ListAutonomyAuditEventsRequest, ListCanaryPromotionAssessmentsRequest,
+    ListAutonomyAuditEventsRequest,
     ListCompatibilityRequest,
-    ListDelegationScopesRequest, ListExternalSourceTrustPoliciesRequest,
+    ListDelegationScopesRequest,
     ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
     ListMemoryEvidenceRequest,
-    ListMemoryImportanceRequest, ListModelsRequest, ListProfileFactsRequest,
-    ListProviderProfilesRequest,
+    ListMemoryImportanceRequest, ListProfileFactsRequest,
     ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest,
     ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
     ListUpcomingSchedulesRequest, ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
@@ -69,17 +63,10 @@ use zen_agent_proto::control::{
     MemoryQualitySnapshot as ProtoMemoryQualitySnapshot,
     MemoryRecallCitationSnapshot as ProtoMemoryRecallCitationSnapshot,
     MemoryRecallToolDiagnosticsSnapshot as ProtoMemoryRecallToolDiagnosticsSnapshot,
-    ModelDescriptor as ProtoModelDescriptor, OverrideMemoryImportanceRequest,
+    OverrideMemoryImportanceRequest,
     PauseRecurringTriggerRequest,
     PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
-    ProviderCheckEvidenceSnapshot as ProtoProviderCheckEvidenceSnapshot,
-    ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
-    ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
-    ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
-    ReadinessSnapshot as ProtoReadinessSnapshot,
-    ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot,
-    RecallMemoryOnDemandRequest, RecordCanaryPromotionAssessmentRequest,
-    ReductionMetricsRollup as ProtoReductionMetricsRollup, ReductionMetricsRollupKey,
+    RecallMemoryOnDemandRequest,
     RejectScheduleIntentRequest,
     ResetProfileFactsRequest,
     ResumeRecurringTriggerRequest,
@@ -95,12 +82,12 @@ use zen_agent_proto::control::{
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot,
-    SwitchModelRequest, SwitchProviderProfileRequest, TaskEventSnapshot as ProtoTaskEventSnapshot,
+    TaskEventSnapshot as ProtoTaskEventSnapshot,
     ToolCallSnapshot as ProtoToolCallSnapshot,
     ToolDiagnosticsEntrySnapshot as ProtoToolDiagnosticsEntrySnapshot,
     ToolDiagnosticsSnapshot as ProtoToolDiagnosticsSnapshot,
     ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot,
-    UpsertExternalSourceTrustPolicyRequest, ViewSkillPackageFileRequest,
+    ViewSkillPackageFileRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 use zen_agent_proto::control::{
@@ -120,6 +107,8 @@ pub use zen_agent_client::approval::*;
 pub use zen_agent_client::channel::*;
 pub use zen_agent_client::extension::*;
 pub use zen_agent_client::mcp::*;
+pub use zen_agent_client::provider::*;
+pub use zen_agent_client::diagnostics::*;
 pub use zen_agent_client::snapshots::*;
 
 pub async fn list_skill_packages(endpoint: String) -> Result<Vec<SkillPackageSummarySnapshot>> {
@@ -967,130 +956,6 @@ pub async fn override_memory_importance(
     Ok(map_memory_importance_snapshot(record))
 }
 
-pub async fn fetch_aggregated_diagnostics(
-    endpoint: String,
-    session_id: Option<String>,
-    goal_id: Option<String>,
-    channel_adapter_id: Option<String>,
-    limit: usize,
-) -> Result<AggregatedDiagnosticsSnapshot> {
-    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
-    let reply = diagnostics
-        .get_aggregated_diagnostics(GetAggregatedDiagnosticsRequest {
-            session_id: session_id.unwrap_or_default(),
-            goal_id: goal_id.unwrap_or_default(),
-            channel_adapter_id: channel_adapter_id.unwrap_or_default(),
-            limit: limit as u32,
-        })
-        .await?
-        .into_inner();
-    reply
-        .snapshot
-        .map(map_aggregated_diagnostics_snapshot)
-        .ok_or_else(|| anyhow::anyhow!("aggregated diagnostics not returned"))
-}
-
-pub async fn fetch_workspace_reduction_metrics(
-    endpoint: String,
-    workspace_id: String,
-    window_start_unix_secs: i64,
-    window_end_unix_secs: i64,
-) -> Result<Vec<ReductionMetricsRollupSnapshot>> {
-    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
-    let reply = diagnostics
-        .get_workspace_reduction_metrics(GetWorkspaceReductionMetricsRequest {
-            workspace_id,
-            window_start_unix_secs,
-            window_end_unix_secs,
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .rollups
-        .into_iter()
-        .map(map_reduction_metrics_rollup_snapshot)
-        .collect())
-}
-
-pub async fn record_canary_promotion_assessment(
-    endpoint: String,
-    input: RecordCanaryPromotionAssessmentInput,
-) -> Result<CanaryPromotionRecordSnapshot> {
-    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
-    let reply = diagnostics
-        .record_canary_promotion_assessment(RecordCanaryPromotionAssessmentRequest {
-            workspace_id: input.workspace_id,
-            baseline_key: Some(map_reduction_metrics_rollup_key(input.baseline_key)),
-            canary_key: Some(map_reduction_metrics_rollup_key(input.canary_key)),
-            baseline_window_start_unix_secs: input.baseline_window_start_unix_secs,
-            baseline_window_end_unix_secs: input.baseline_window_end_unix_secs,
-            canary_window_start_unix_secs: input.canary_window_start_unix_secs,
-            canary_window_end_unix_secs: input.canary_window_end_unix_secs,
-            rollback_owner: input.rollback_owner,
-            operator_note: input.operator_note,
-            intent: input.intent,
-        })
-        .await?
-        .into_inner();
-    reply
-        .record
-        .map(map_canary_promotion_record_snapshot)
-        .ok_or_else(|| anyhow::anyhow!("canary promotion assessment record not returned"))
-}
-
-pub async fn get_canary_promotion_assessment(
-    endpoint: String,
-    record_id: String,
-) -> Result<Option<CanaryPromotionRecordSnapshot>> {
-    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
-    let reply = diagnostics
-        .get_canary_promotion_assessment(GetCanaryPromotionAssessmentRequest { record_id })
-        .await?
-        .into_inner();
-    Ok(reply.record.map(map_canary_promotion_record_snapshot))
-}
-
-pub async fn list_canary_promotion_assessments(
-    endpoint: String,
-    workspace_id: String,
-    limit: usize,
-) -> Result<Vec<CanaryPromotionRecordSnapshot>> {
-    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
-    let reply = diagnostics
-        .list_canary_promotion_assessments(ListCanaryPromotionAssessmentsRequest {
-            workspace_id,
-            limit: limit as u32,
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .records
-        .into_iter()
-        .map(map_canary_promotion_record_snapshot)
-        .collect())
-}
-
-pub async fn get_readiness(
-    endpoint: String,
-    command: ReadinessCommand,
-) -> Result<ReadinessSnapshot> {
-    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
-    let reply = diagnostics
-        .get_readiness(GetReadinessRequest {
-            session_id: command.session_id,
-            prompt_text: command.prompt_text.unwrap_or_default(),
-            skill_names: command.skill_names,
-            shell_command: command.shell_command.unwrap_or_default(),
-            path: command.path.unwrap_or_default(),
-        })
-        .await?
-        .into_inner();
-    reply
-        .snapshot
-        .map(map_readiness_snapshot)
-        .ok_or_else(|| anyhow::anyhow!("readiness snapshot not returned"))
-}
-
 pub async fn set_autonomy_level(
     endpoint: String,
     workspace_id: String,
@@ -1555,131 +1420,6 @@ pub async fn rollback_skill_registry_entry(
     Ok(reply.entry.map(map_skill_registry_entry_snapshot))
 }
 
-pub async fn get_provider_status(endpoint: String) -> Result<ProviderStatusSnapshot> {
-    let mut provider = ProviderControlClient::connect(endpoint).await?;
-    let reply = provider
-        .get_provider_status(GetProviderStatusRequest {})
-        .await?
-        .into_inner();
-    Ok(map_provider_status_snapshot(
-        reply.status.expect("provider status should exist"),
-    ))
-}
-
-pub async fn list_models(endpoint: String) -> Result<Vec<ModelDescriptorSnapshot>> {
-    let mut provider = ProviderControlClient::connect(endpoint).await?;
-    let reply = provider
-        .list_models(ListModelsRequest {})
-        .await?
-        .into_inner();
-    Ok(reply
-        .models
-        .into_iter()
-        .map(map_model_descriptor_snapshot)
-        .collect())
-}
-
-pub async fn switch_model(endpoint: String, model: String) -> Result<ProviderStatusSnapshot> {
-    let mut provider = ProviderControlClient::connect(endpoint).await?;
-    let reply = provider
-        .switch_model(SwitchModelRequest { model })
-        .await?
-        .into_inner();
-    Ok(map_provider_status_snapshot(
-        reply.status.expect("provider status should exist"),
-    ))
-}
-
-pub async fn list_provider_profiles(
-    endpoint: String,
-) -> Result<(String, Vec<ProviderProfileSnapshot>)> {
-    let mut provider = ProviderControlClient::connect(endpoint).await?;
-    let reply = provider
-        .list_provider_profiles(ListProviderProfilesRequest {})
-        .await?
-        .into_inner();
-    Ok((
-        reply.active_profile_name,
-        reply
-            .profiles
-            .into_iter()
-            .map(map_provider_profile_snapshot)
-            .collect(),
-    ))
-}
-
-pub async fn list_external_source_trust_policies(
-    endpoint: String,
-) -> Result<Vec<ExternalSourceTrustPolicySnapshot>> {
-    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
-    let reply = diagnostics
-        .list_external_source_trust_policies(ListExternalSourceTrustPoliciesRequest {})
-        .await?
-        .into_inner();
-    Ok(reply
-        .policies
-        .into_iter()
-        .map(map_external_source_trust_policy_snapshot)
-        .collect())
-}
-
-pub async fn upsert_external_source_trust_policy(
-    endpoint: String,
-    request: ExternalSourceTrustUpsertRequest,
-) -> Result<ExternalSourceTrustPolicySnapshot> {
-    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
-    let reply = diagnostics
-        .upsert_external_source_trust_policy(UpsertExternalSourceTrustPolicyRequest {
-            source_kind: request.source_kind,
-            source_id: request.source_id,
-            allowed_credential_scopes: vec![request.credential_scope],
-            allowed_tool_permission_levels: vec![request.permission],
-            allowed_transports: vec![request.transport],
-            allow_network_egress: request.allow_network_egress,
-            allow_local_process: request.allow_local_process,
-            secret_injection_mode: "env_reference_only".to_owned(),
-            diagnostics_visibility: "redacted_summary".to_owned(),
-            readiness_state: "trusted".to_owned(),
-        })
-        .await?
-        .into_inner();
-    Ok(map_external_source_trust_policy_snapshot(
-        reply
-            .policy
-            .expect("upsert trust policy reply must include policy"),
-    ))
-}
-
-pub async fn switch_provider_profile(
-    endpoint: String,
-    profile_name: String,
-) -> Result<ProviderProfileSnapshot> {
-    let mut provider = ProviderControlClient::connect(endpoint).await?;
-    let reply = provider
-        .switch_provider_profile(SwitchProviderProfileRequest { profile_name })
-        .await?
-        .into_inner();
-    Ok(map_provider_profile_snapshot(
-        reply.profile.expect("provider profile should exist"),
-    ))
-}
-
-pub async fn check_provider_profile(
-    endpoint: String,
-    profile_name: Option<String>,
-) -> Result<ProviderCheckEvidenceSnapshot> {
-    let mut provider = ProviderControlClient::connect(endpoint).await?;
-    let reply = provider
-        .check_provider_profile(CheckProviderProfileRequest { profile_name })
-        .await?
-        .into_inner();
-    Ok(map_provider_check_evidence_snapshot(
-        reply
-            .evidence
-            .expect("provider check evidence should exist"),
-    ))
-}
-
 #[allow(dead_code)]
 fn map_task_snapshot(task: zen_agent_proto::control::TaskSnapshot) -> TaskSnapshot {
     TaskSnapshot {
@@ -1762,134 +1502,6 @@ fn map_runtime_event_delta_snapshot(event: ProtoRuntimeEventSnapshot) -> Runtime
         latest_sequence_no: event.sequence_no,
         replay_kind: String::new(),
         stream_terminal: false,
-    }
-}
-
-fn map_provider_status_snapshot(status: ProtoProviderStatusSnapshot) -> ProviderStatusSnapshot {
-    ProviderStatusSnapshot {
-        provider: status.provider,
-        api_format: status.api_format,
-        provider_family: status.provider_family,
-        api_version: status.api_version,
-        active_model: status.active_model,
-        base_url: status.base_url,
-        api_key_env: status.api_key_env,
-        timeout_secs: status.timeout_secs,
-        streaming: status.streaming,
-        tool_calls: status.tool_calls,
-        max_context_units: status.max_context_units,
-        unsupported_feature_reason: status.unsupported_feature_reason,
-        streaming_state: status.streaming_state,
-        streaming_unsupported_reason: status.streaming_unsupported_reason,
-        tool_calls_state: status.tool_calls_state,
-        tool_calls_unsupported_reason: status.tool_calls_unsupported_reason,
-        runtime_implementation: status.runtime_implementation,
-        active_route_summary: status.active_route_summary,
-        fallback_routes: status
-            .fallback_routes
-            .into_iter()
-            .map(|route| ProviderRouteSummarySnapshot {
-                provider: route.provider,
-                model: route.model,
-                route_id: route.route_id,
-                api_format: route.api_format,
-                streaming_state: route.streaming_state,
-            })
-            .collect(),
-        streaming_mode: status.streaming_mode,
-        catalog_validation_state: status.catalog_validation_state,
-        rollback_hint: status.rollback_hint,
-        latest_provider_check_status: status.latest_provider_check_status,
-        latest_provider_check_reason: status.latest_provider_check_reason,
-        latest_provider_fallback_summary: status.latest_provider_fallback_summary,
-        latest_provider_error_category: status.latest_provider_error_category,
-        latest_provider_error_message: status.latest_provider_error_message,
-    }
-}
-
-fn map_provider_profile_snapshot(profile: ProtoProviderProfileSnapshot) -> ProviderProfileSnapshot {
-    ProviderProfileSnapshot {
-        profile_id: profile.profile_id,
-        profile_name: profile.profile_name,
-        provider: profile.provider,
-        provider_family: profile.provider_family,
-        api_format: profile.api_format,
-        api_version: profile.api_version,
-        endpoint_posture: profile.endpoint_posture,
-        auth_source: profile.auth_source,
-        credential_ref: profile.credential_ref,
-        base_url_host_summary: profile.base_url_host_summary,
-        default_model: profile.default_model,
-        active_model: profile.active_model,
-        allowed_model_count: profile.allowed_model_count,
-        tool_calls_state: profile.tool_calls_state,
-        tool_calls_unsupported_reason: profile.tool_calls_unsupported_reason,
-        streaming_state: profile.streaming_state,
-        streaming_unsupported_reason: profile.streaming_unsupported_reason,
-        max_context_units: profile.max_context_units,
-        auto_compact_threshold: profile.auto_compact_threshold,
-        readiness_state: profile.readiness_state,
-        trust_policy_ref: profile.trust_policy_ref,
-        latest_check: profile
-            .latest_check
-            .map(map_provider_check_evidence_snapshot),
-    }
-}
-
-fn map_provider_check_evidence_snapshot(
-    evidence: ProtoProviderCheckEvidenceSnapshot,
-) -> ProviderCheckEvidenceSnapshot {
-    ProviderCheckEvidenceSnapshot {
-        provider: evidence.provider,
-        provider_family: evidence.provider_family,
-        profile_name: evidence.profile_name,
-        profile_id: evidence.profile_id,
-        active_model: evidence.active_model,
-        api_format: evidence.api_format,
-        api_version: evidence.api_version,
-        base_url_host_summary: evidence.base_url_host_summary,
-        transport: evidence.transport,
-        credential_ref: evidence.credential_ref,
-        trust_state: evidence.trust_state,
-        endpoint_posture: evidence.endpoint_posture,
-        redaction_marker: evidence.redaction_marker,
-        checked_at: evidence.checked_at,
-        status: evidence.status,
-        reason_code: evidence.reason_code,
-        message: evidence.message,
-    }
-}
-
-fn map_external_source_trust_policy_snapshot(
-    policy: ProtoExternalSourceTrustPolicySnapshot,
-) -> ExternalSourceTrustPolicySnapshot {
-    ExternalSourceTrustPolicySnapshot {
-        source_kind: policy.source_kind,
-        source_id: policy.source_id,
-        allowed_credential_scopes: policy.allowed_credential_scopes,
-        allowed_tool_permission_levels: policy.allowed_tool_permission_levels,
-        allowed_transports: policy.allowed_transports,
-        allow_network_egress: policy.allow_network_egress,
-        allow_local_process: policy.allow_local_process,
-        secret_injection_mode: policy.secret_injection_mode,
-        diagnostics_visibility: policy.diagnostics_visibility,
-        approval_requirement_override: policy.approval_requirement_override,
-        redaction_policy_ref: policy.redaction_policy_ref,
-        readiness_state: policy.readiness_state,
-    }
-}
-
-fn map_model_descriptor_snapshot(model: ProtoModelDescriptor) -> ModelDescriptorSnapshot {
-    ModelDescriptorSnapshot {
-        model: model.model,
-        display_name: model.display_name,
-        max_context_units: model.max_context_units,
-        supports_tools: model.supports_tools,
-        supports_streaming: model.supports_streaming,
-        streaming_state: model.streaming_state,
-        streaming_unsupported_reason: model.streaming_unsupported_reason,
-        tool_calls_state: model.tool_calls_state,
-        tool_calls_unsupported_reason: model.tool_calls_unsupported_reason,
     }
 }
 
@@ -2641,238 +2253,6 @@ fn map_memory_recall_tool_diagnostics_snapshot(
         zero_match_bucket: snapshot.zero_match_bucket,
         degraded_reason: snapshot.degraded_reason,
         top_result_breakdown: snapshot.top_result_breakdown,
-    }
-}
-
-fn map_aggregated_diagnostics_snapshot(
-    snapshot: ProtoAggregatedDiagnosticsSnapshot,
-) -> AggregatedDiagnosticsSnapshot {
-    AggregatedDiagnosticsSnapshot {
-        scope_kind: snapshot.scope_kind,
-        session_id: non_empty(snapshot.session_id),
-        goal_id: non_empty(snapshot.goal_id),
-        channel_adapter_id: non_empty(snapshot.channel_adapter_id),
-        active_goal_id: non_empty(snapshot.active_goal_id),
-        latest_task_id: non_empty(snapshot.latest_task_id),
-        latest_channel_adapter_id: non_empty(snapshot.latest_channel_adapter_id),
-        latest_channel_thread_id: non_empty(snapshot.latest_channel_thread_id),
-        latest_channel_message_id: non_empty(snapshot.latest_channel_message_id),
-        latest_channel_delivery_state: non_empty(snapshot.latest_channel_delivery_state),
-        latest_autonomy_decision_kind: non_empty(snapshot.latest_autonomy_decision_kind),
-        latest_draft_status: non_empty(snapshot.latest_draft_status),
-        latest_draft_task_id: non_empty(snapshot.latest_draft_task_id),
-        follow_up_count: snapshot.follow_up_count,
-        ready_follow_up_count: snapshot.ready_follow_up_count,
-        watch_trigger_count: snapshot.watch_trigger_count,
-        goal_memory_link_count: snapshot.goal_memory_link_count,
-        memory_evidence_chunk_count: snapshot.memory_evidence_chunk_count,
-        memory_evidence_pending_review_count: snapshot.memory_evidence_pending_review_count,
-        latest_memory_evidence_chunk_id: non_empty(snapshot.latest_memory_evidence_chunk_id),
-        latest_memory_evidence_source_kind: non_empty(snapshot.latest_memory_evidence_source_kind),
-        latest_memory_evidence_lifecycle_state: non_empty(
-            snapshot.latest_memory_evidence_lifecycle_state,
-        ),
-        memory_evidence_degraded_reason: non_empty(snapshot.memory_evidence_degraded_reason),
-        learning_intent_count: snapshot.learning_intent_count,
-        pending_learning_intent_count: snapshot.pending_learning_intent_count,
-        latest_learning_intent_kind: non_empty(snapshot.latest_learning_intent_kind),
-        latest_learning_intent_state: non_empty(snapshot.latest_learning_intent_state),
-        latest_learning_route_target: non_empty(snapshot.latest_learning_route_target),
-        learning_degraded_reason: non_empty(snapshot.learning_degraded_reason),
-        latest_prompt_guard_verdict: non_empty(snapshot.latest_prompt_guard_verdict),
-        latest_prompt_guard_reason_code: non_empty(snapshot.latest_prompt_guard_reason_code),
-        latest_tool_compaction_rule_id: non_empty(snapshot.latest_tool_compaction_rule_id),
-        latest_tool_compaction_original_bytes: non_zero(
-            snapshot.latest_tool_compaction_original_bytes,
-        ),
-        latest_tool_compaction_compacted_bytes: non_zero(
-            snapshot.latest_tool_compaction_compacted_bytes,
-        ),
-        latest_tool_compaction_reason: non_empty(snapshot.latest_tool_compaction_reason),
-        tool_compaction_degraded_reason: non_empty(snapshot.tool_compaction_degraded_reason),
-        tool_registered_count: snapshot.tool_registered_count,
-        tool_visible_count: snapshot.tool_visible_count,
-        tool_conflict_count: snapshot.tool_conflict_count,
-        toolsets: snapshot.toolsets,
-        schedule_intent_count: snapshot.schedule_intent_count,
-        pending_schedule_intent_count: snapshot.pending_schedule_intent_count,
-        latest_schedule_intent_id: non_empty(snapshot.latest_schedule_intent_id),
-        latest_schedule_intent_state: non_empty(snapshot.latest_schedule_intent_state),
-        latest_schedule_next_due_at: non_empty(snapshot.latest_schedule_next_due_at),
-        schedule_intent_degraded_reason: non_empty(snapshot.schedule_intent_degraded_reason),
-        recurring_trigger_count: snapshot.recurring_trigger_count,
-        due_recurring_trigger_count: snapshot.due_recurring_trigger_count,
-        latest_recurring_trigger_id: non_empty(snapshot.latest_recurring_trigger_id),
-        latest_recurring_next_due_at: non_empty(snapshot.latest_recurring_next_due_at),
-        latest_recurring_last_fired_at: non_empty(snapshot.latest_recurring_last_fired_at),
-        latest_scheduler_gate_policy: non_empty(snapshot.latest_scheduler_gate_policy),
-        latest_scheduler_gate_reason: non_empty(snapshot.latest_scheduler_gate_reason),
-        recurring_trigger_degraded_reason: non_empty(snapshot.recurring_trigger_degraded_reason),
-        scheduled_automation_run_count: snapshot.scheduled_automation_run_count,
-        latest_scheduled_automation_run_id: non_empty(snapshot.latest_scheduled_automation_run_id),
-        latest_scheduled_automation_state: non_empty(snapshot.latest_scheduled_automation_state),
-        latest_scheduled_automation_kind: non_empty(snapshot.latest_scheduled_automation_kind),
-        latest_scheduled_automation_autonomy_decision_kind: non_empty(
-            snapshot.latest_scheduled_automation_autonomy_decision_kind,
-        ),
-        latest_scheduled_automation_delivery_attempt_id: non_empty(
-            snapshot.latest_scheduled_automation_delivery_attempt_id,
-        ),
-        latest_scheduled_automation_tool_call_id: non_empty(
-            snapshot.latest_scheduled_automation_tool_call_id,
-        ),
-        latest_scheduled_automation_approval_request_id: non_empty(
-            snapshot.latest_scheduled_automation_approval_request_id,
-        ),
-        scheduled_automation_degraded_reason: non_empty(
-            snapshot.scheduled_automation_degraded_reason,
-        ),
-        degraded_sections: snapshot.degraded_sections,
-        goal_memory_links: snapshot
-            .goal_memory_links
-            .into_iter()
-            .map(map_goal_memory_link_snapshot)
-            .collect(),
-    }
-}
-
-fn map_reduction_metrics_rollup_snapshot(
-    snapshot: ProtoReductionMetricsRollup,
-) -> ReductionMetricsRollupSnapshot {
-    ReductionMetricsRollupSnapshot {
-        workspace_id: snapshot.workspace_id,
-        policy_digest: snapshot.policy_digest,
-        policy_source: snapshot.policy_source,
-        provider: snapshot.provider,
-        model: snapshot.model,
-        effective_max_context_units: snapshot.effective_max_context_units,
-        invocation_kind: snapshot.invocation_kind,
-        sample_schema_revision: snapshot.sample_schema_revision,
-        window_start_unix_secs: snapshot.window_start_unix_secs,
-        window_end_unix_secs: snapshot.window_end_unix_secs,
-        eligible_invocation_count: snapshot.eligible_invocation_count,
-        apply_success_count: snapshot.apply_success_count,
-        noop_count: snapshot.noop_count,
-        context_exhausted_count: snapshot.context_exhausted_count,
-        compaction_disabled_count: snapshot.compaction_disabled_count,
-        replay_baseline_skip_count: snapshot.replay_baseline_skip_count,
-        degraded_reason_nonzero_count: snapshot.degraded_reason_nonzero_count,
-        llm_attempt_count: snapshot.llm_attempt_count,
-        llm_breaker_open_count: snapshot.llm_breaker_open_count,
-        llm_validation_failure_count: snapshot.llm_validation_failure_count,
-        llm_provider_timeout_count: snapshot.llm_provider_timeout_count,
-        effective_units_ratio_p95_x100: snapshot.effective_units_ratio_p95_x100,
-        insufficient_data: snapshot.insufficient_data,
-        insufficient_data_reason: snapshot
-            .insufficient_data_reason
-            .filter(|reason| !reason.is_empty()),
-    }
-}
-
-fn map_reduction_metrics_rollup_key(
-    key: ReductionMetricsRollupKeySnapshot,
-) -> ReductionMetricsRollupKey {
-    ReductionMetricsRollupKey {
-        workspace_id: key.workspace_id,
-        policy_digest: key.policy_digest,
-        policy_source: key.policy_source,
-        provider: key.provider,
-        model: key.model,
-        effective_max_context_units: key.effective_max_context_units,
-        invocation_kind: key.invocation_kind,
-        sample_schema_revision: key.sample_schema_revision,
-    }
-}
-
-fn map_canary_promotion_record_snapshot(
-    snapshot: ProtoCanaryPromotionRecordSnapshot,
-) -> CanaryPromotionRecordSnapshot {
-    CanaryPromotionRecordSnapshot {
-        record_id: snapshot.record_id,
-        workspace_id: snapshot.workspace_id,
-        baseline_policy_digest: snapshot.baseline_policy_digest,
-        canary_policy_digest: snapshot.canary_policy_digest,
-        baseline_policy_source: snapshot.baseline_policy_source,
-        canary_policy_source: snapshot.canary_policy_source,
-        provider: snapshot.provider,
-        model: snapshot.model,
-        effective_max_context_units: snapshot.effective_max_context_units,
-        invocation_kind: snapshot.invocation_kind,
-        sample_schema_revision: snapshot.sample_schema_revision,
-        baseline_window_start_unix_secs: snapshot.baseline_window_start_unix_secs,
-        baseline_window_end_unix_secs: snapshot.baseline_window_end_unix_secs,
-        canary_window_start_unix_secs: snapshot.canary_window_start_unix_secs,
-        canary_window_end_unix_secs: snapshot.canary_window_end_unix_secs,
-        baseline_eligible_invocation_count: snapshot.baseline_eligible_invocation_count,
-        canary_eligible_invocation_count: snapshot.canary_eligible_invocation_count,
-        baseline_context_exhausted_rate_bps: snapshot.baseline_context_exhausted_rate_bps,
-        canary_context_exhausted_rate_bps: snapshot.canary_context_exhausted_rate_bps,
-        baseline_compaction_disabled_rate_bps: snapshot.baseline_compaction_disabled_rate_bps,
-        canary_compaction_disabled_rate_bps: snapshot.canary_compaction_disabled_rate_bps,
-        baseline_replay_baseline_skip_rate_bps: snapshot.baseline_replay_baseline_skip_rate_bps,
-        canary_replay_baseline_skip_rate_bps: snapshot.canary_replay_baseline_skip_rate_bps,
-        baseline_llm_attempt_count: snapshot.baseline_llm_attempt_count,
-        canary_llm_attempt_count: snapshot.canary_llm_attempt_count,
-        baseline_llm_breaker_open_count: snapshot.baseline_llm_breaker_open_count,
-        canary_llm_breaker_open_count: snapshot.canary_llm_breaker_open_count,
-        baseline_llm_validation_failure_count: snapshot.baseline_llm_validation_failure_count,
-        canary_llm_validation_failure_count: snapshot.canary_llm_validation_failure_count,
-        baseline_llm_provider_timeout_count: snapshot.baseline_llm_provider_timeout_count,
-        canary_llm_provider_timeout_count: snapshot.canary_llm_provider_timeout_count,
-        baseline_pressure_p95_x100: snapshot.baseline_pressure_p95_x100,
-        canary_pressure_p95_x100: snapshot.canary_pressure_p95_x100,
-        pressure_improvement_x100: snapshot.pressure_improvement_x100,
-        degraded_reason_nonzero: snapshot.degraded_reason_nonzero,
-        slo_verdict: snapshot.slo_verdict,
-        insufficient_data_reason: snapshot
-            .insufficient_data_reason
-            .filter(|reason| !reason.is_empty()),
-        rollback_owner: snapshot.rollback_owner,
-        operator_note: snapshot.operator_note.filter(|note| !note.is_empty()),
-        recorded_at_unix_secs: snapshot.recorded_at_unix_secs,
-    }
-}
-
-fn map_readiness_snapshot(snapshot: ProtoReadinessSnapshot) -> ReadinessSnapshot {
-    ReadinessSnapshot {
-        snapshot_id: snapshot.snapshot_id,
-        generated_at: snapshot.generated_at,
-        workspace_id: snapshot.workspace_id,
-        session_id: non_empty(snapshot.session_id.unwrap_or_default()),
-        overall_state: snapshot.overall_state,
-        checks: snapshot
-            .checks
-            .into_iter()
-            .map(map_readiness_check_snapshot)
-            .collect(),
-        summary: snapshot
-            .summary
-            .map(map_readiness_summary_snapshot)
-            .unwrap_or_default(),
-        next_actions: snapshot.next_actions,
-        side_effects: snapshot.side_effects,
-    }
-}
-
-fn map_readiness_check_snapshot(check: ProtoReadinessCheckSnapshot) -> ReadinessCheckSnapshot {
-    ReadinessCheckSnapshot {
-        check_id: check.check_id,
-        category: check.category,
-        state: check.state,
-        reason_code: check.reason_code,
-        message: check.message,
-        evidence_json: check.evidence_json,
-        next_action: check.next_action,
-    }
-}
-
-fn map_readiness_summary_snapshot(
-    summary: ProtoReadinessSummarySnapshot,
-) -> ReadinessSummarySnapshot {
-    ReadinessSummarySnapshot {
-        ready_count: summary.ready_count,
-        warning_count: summary.warning_count,
-        blocked_count: summary.blocked_count,
     }
 }
 
