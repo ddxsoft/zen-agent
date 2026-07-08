@@ -882,6 +882,41 @@ impl ChannelService {
         .await
     }
 
+    pub(crate) async fn begin_channel_stream_supervisor(
+        &self,
+        task_id: TaskId,
+        session_id: SessionId,
+        evidence: ChannelPromptEvidenceRecordedPayload,
+        config: stream_workflow::ChannelStreamSupervisorConfig,
+    ) -> Result<Option<stream_workflow::ChannelStreamSupervisorSession>> {
+        stream_workflow::begin_channel_stream_supervisor(
+            self.deps.channels.as_ref(),
+            self.deps.transport_registry.as_ref(),
+            task_id,
+            session_id,
+            evidence,
+            config,
+        )
+        .await
+    }
+
+    pub(crate) async fn finalize_channel_stream_supervisor(
+        &self,
+        supervisor: stream_workflow::ChannelStreamSupervisorSession,
+        final_text: String,
+    ) -> Result<stream_workflow::ChannelStreamSupervisorOutcome> {
+        supervisor
+            .finalize(self.deps.channels.as_ref(), final_text)
+            .await
+    }
+
+    pub(crate) async fn abandon_channel_stream_supervisor(
+        &self,
+        supervisor: stream_workflow::ChannelStreamSupervisorSession,
+    ) -> Result<stream_workflow::ChannelStreamSupervisorOutcome> {
+        supervisor.abandon().await
+    }
+
     pub(crate) async fn run_channel_stream_supervisor_for_task(
         &self,
         task_id: TaskId,

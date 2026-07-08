@@ -2,6 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use time::{Duration, OffsetDateTime};
+use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 use zen_agent_app::{
     ChannelBindingReviewRequest, ChannelIngressRequest, ChannelStreamSupervisorConfig,
@@ -169,6 +170,84 @@ impl ChatModelPort for PlannedStreamingChatModel {
     }
 }
 
+#[derive(Clone)]
+struct GatedStreamingChatModel {
+    stream: Arc<ScriptedStreamDelivery>,
+}
+
+#[async_trait]
+impl ChatModelPort for GatedStreamingChatModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("complete fallback should not run"),
+            },
+        })
+    }
+
+    async fn stream(&self, _request: ChatCompletionRequest) -> Result<ChatModelStream> {
+        let stream_delivery = self.stream.clone();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        tokio::spawn(async move {
+            let _ = tx.send(Ok(ChatModelStreamEvent::MessageStarted)).await;
+            let _ = tx
+                .send(Ok(ChatModelStreamEvent::AssistantTextDelta {
+                    delta: "live ".to_owned(),
+                }))
+                .await;
+            let draft_observed = tokio::time::timeout(
+                std::time::Duration::from_millis(500),
+                wait_for_recorded_call(stream_delivery, "send:live "),
+            )
+            .await;
+            if draft_observed.is_err() {
+                let _ = tx
+                    .send(Err(anyhow::anyhow!(
+                        "stream draft was not sent before model stream continued"
+                    )))
+                    .await;
+                return;
+            }
+            let _ = tx
+                .send(Ok(ChatModelStreamEvent::AssistantTextDelta {
+                    delta: "stream".to_owned(),
+                }))
+                .await;
+            let _ = tx
+                .send(Ok(ChatModelStreamEvent::MessageEnded {
+                    finish_reason: Some("stop".to_owned()),
+                }))
+                .await;
+        });
+        Ok(Box::pin(ReceiverStream::new(rx)))
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "stream-hook-test".to_owned(),
+            model: "stream-hook-model".to_owned(),
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: None,
+        }
+    }
+}
+
+async fn wait_for_recorded_call(stream: Arc<ScriptedStreamDelivery>, expected: &str) {
+    loop {
+        if stream.recorded_calls().iter().any(|call| call == expected) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 #[tokio::test]
 async fn task_completion_hook_uses_stream_when_enabled_and_capable() -> Result<()> {
     let fixture = build_feishu_stream_fixture_with_streaming_hook(
@@ -208,6 +287,44 @@ async fn task_completion_hook_uses_stream_when_enabled_and_capable() -> Result<(
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].state, "SENT");
     assert_eq!(attempts[0].thread_binding_id, fixture.thread_binding_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_completion_hook_sends_draft_before_model_stream_finishes() -> Result<()> {
+    let fixture = build_feishu_stream_fixture_with_gated_streaming_hook(
+        "hook-live",
+        None,
+        supervisor_config(true, 1),
+    )
+    .await?;
+
+    let accepted = fixture
+        .service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: "hook_live_msg".to_owned(),
+            external_thread_id: fixture.external_thread_id.clone(),
+            external_user_id: "ou_stream_user".to_owned(),
+            text: "please answer through a live streaming supervisor".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    assert_eq!(accepted.task_lifecycle_state, "COMPLETED");
+    assert_eq!(
+        fixture.stream.recorded_calls(),
+        vec![
+            "send:live ".to_owned(),
+            "update:live ".to_owned(),
+            "update:live stream".to_owned(),
+            "finalize:live stream".to_owned(),
+        ]
+    );
     Ok(())
 }
 
@@ -928,6 +1045,29 @@ async fn build_feishu_stream_fixture_with_streaming_hook(
         .with_channel_transport_registry(Arc::new(registry))
         .with_channel_streaming_config_for_test(stream_config)
         .build_with_chat_model(PlannedStreamingChatModel)
+        .await?;
+    finish_feishu_stream_fixture_setup(name, true, stream, service, None).await
+}
+
+async fn build_feishu_stream_fixture_with_gated_streaming_hook(
+    name: &str,
+    fail_update_after: Option<usize>,
+    stream_config: ChannelStreamSupervisorConfig,
+) -> Result<FeishuStreamFixture> {
+    let stream = Arc::new(ScriptedStreamDelivery::default());
+    stream.set_fail_update_after(fail_update_after);
+    let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
+        .with_feishu_stream_for_test(stream.clone());
+    let database_url = temp_sqlite_database_url(name);
+    let workspace_root = std::env::temp_dir().join(format!("zen-agent-{name}-workspace"));
+    let service = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .with_workspace_root(workspace_root)
+        .with_channel_transport_registry(Arc::new(registry))
+        .with_channel_streaming_config_for_test(stream_config)
+        .build_with_chat_model(GatedStreamingChatModel {
+            stream: stream.clone(),
+        })
         .await?;
     finish_feishu_stream_fixture_setup(name, true, stream, service, None).await
 }

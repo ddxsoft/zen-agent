@@ -1,14 +1,17 @@
 use anyhow::{anyhow, Result};
 use zen_agent_domain::{
-    AssistantDeltaPayload, AssistantTurnCompletedPayload, ChannelKind,
+    AssistantDeltaPayload, AssistantTurnCompletedPayload, ChannelKind, ChannelState,
     ChannelPromptEvidenceRecordedPayload, RuntimeEventKind, RuntimeEventRecord, SessionId, TaskId,
     TaskStateChangedPayload,
 };
 use zen_agent_ports::{
     ChannelStorePort, ChannelStreamAbandonRequest, ChannelStreamDraftRequest,
-    ChannelStreamFinalizeRequest, ChannelStreamHandle, ChannelStreamUpdateRequest,
-    ChannelTransportRegistryPort,
+    ChannelStreamDraftResult, ChannelStreamFinalizeRequest, ChannelStreamHandle,
+    ChannelStreamUpdateRequest, ChannelTransportRegistryPort,
 };
+use std::sync::Arc;
+use zen_agent_domain::FeishuChannelConfig;
+use zen_agent_ports::ChannelStreamDeliveryPort;
 
 use crate::channel::snapshot::QueuedChannelDeliverySnapshot;
 
@@ -60,6 +63,272 @@ pub struct ChannelStreamSupervisorOutcome {
 struct AssistantDeltaForStream {
     text: String,
     recorded_at: time::OffsetDateTime,
+}
+
+pub struct ChannelStreamSupervisorSession {
+    task_id: TaskId,
+    evidence: ChannelPromptEvidenceRecordedPayload,
+    config: ChannelStreamSupervisorConfig,
+    feishu_config: FeishuChannelConfig,
+    stream: Arc<dyn ChannelStreamDeliveryPort>,
+    adapter_id: String,
+    thread_binding_id: String,
+    external_thread_id: String,
+    receive_id_type: String,
+    draft: Option<ChannelStreamDraftResult>,
+    accumulated: String,
+    last_updated_chars: usize,
+    last_update_at: Option<time::OffsetDateTime>,
+    update_count: usize,
+    update_failures: u32,
+    fallback_reason: Option<String>,
+}
+
+pub async fn begin_channel_stream_supervisor(
+    channels: &dyn ChannelStorePort,
+    registry: &dyn ChannelTransportRegistryPort,
+    task_id: TaskId,
+    _session_id: SessionId,
+    evidence: ChannelPromptEvidenceRecordedPayload,
+    config: ChannelStreamSupervisorConfig,
+) -> Result<Option<ChannelStreamSupervisorSession>> {
+    if !config.enabled {
+        return Ok(None);
+    }
+    let capability = registry.stream_capability(&evidence.adapter_id).await?;
+    if !capability.supported {
+        return Ok(None);
+    }
+    let Some(ChannelStreamHandle::StreamDelivery(stream)) = registry
+        .resolve_stream_transport(&evidence.adapter_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let Some(thread_binding_id) = evidence.thread_binding_id.clone() else {
+        return Ok(None);
+    };
+    let Some(channel) = channels.get_channel_by_adapter_id(&evidence.adapter_id).await? else {
+        return Ok(None);
+    };
+    if channel.state != ChannelState::Enabled {
+        return Ok(None);
+    }
+    let Some(feishu_config) = channels
+        .get_feishu_channel_config_by_adapter_id(&evidence.adapter_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(ChannelStreamSupervisorSession {
+        task_id,
+        adapter_id: evidence.adapter_id.clone(),
+        thread_binding_id,
+        external_thread_id: evidence.external_thread_id.clone(),
+        receive_id_type: receive_id_type_for_channel_kind(channel.kind),
+        evidence,
+        config,
+        feishu_config,
+        stream,
+        draft: None,
+        accumulated: String::new(),
+        last_updated_chars: 0,
+        last_update_at: None,
+        update_count: 0,
+        update_failures: 0,
+        fallback_reason: None,
+    }))
+}
+
+impl ChannelStreamSupervisorSession {
+    pub async fn push_delta(
+        &mut self,
+        delta: String,
+        recorded_at: time::OffsetDateTime,
+    ) -> Result<()> {
+        if delta.trim().is_empty() || self.fallback_reason.is_some() {
+            return Ok(());
+        }
+        self.accumulated.push_str(&delta);
+        self.send_draft_if_needed(delta, recorded_at).await?;
+        if self.fallback_reason.is_some() {
+            return Ok(());
+        }
+        self.maybe_update(recorded_at).await
+    }
+
+    pub async fn finalize(
+        mut self,
+        channels: &dyn ChannelStorePort,
+        final_text: String,
+    ) -> Result<ChannelStreamSupervisorOutcome> {
+        if final_text.trim().is_empty() {
+            return Ok(ChannelStreamSupervisorOutcome {
+                terminal_state: "skipped_empty_final_text".to_owned(),
+                fallback_reason: Some("empty_final_text".to_owned()),
+                delivery: None,
+                draft_created: self.draft.is_some(),
+                update_count: self.update_count,
+            });
+        }
+        if let Some(reason) = self.fallback_reason.clone() {
+            return atomic_fallback(
+                channels,
+                self.task_id,
+                self.evidence,
+                final_text,
+                reason,
+                self.draft.is_some(),
+                self.update_count,
+            )
+            .await;
+        }
+        if self.draft.is_none() {
+            self.push_delta(final_text.clone(), time::OffsetDateTime::now_utc())
+                .await?;
+        }
+        let Some(draft) = self.draft.take() else {
+            return atomic_fallback(
+                channels,
+                self.task_id,
+                self.evidence,
+                final_text,
+                "stream_draft_failed".to_owned(),
+                false,
+                self.update_count,
+            )
+            .await;
+        };
+        if self
+            .stream
+            .finalize_draft(ChannelStreamFinalizeRequest {
+                config: self.feishu_config,
+                handle: draft.handle,
+                text: final_text.clone(),
+                timeout_ms: self.config.timeout_ms,
+            })
+            .await
+            .is_err()
+        {
+            return atomic_fallback(
+                channels,
+                self.task_id,
+                self.evidence,
+                final_text,
+                "stream_finalize_failed".to_owned(),
+                true,
+                self.update_count,
+            )
+            .await;
+        }
+        let delivery = record_channel_stream_finalized_delivery(
+            channels,
+            self.task_id,
+            self.evidence,
+            final_text,
+            draft.adapter_payload_hash,
+        )
+        .await?;
+        Ok(ChannelStreamSupervisorOutcome {
+            terminal_state: "stream_finalized".to_owned(),
+            fallback_reason: None,
+            delivery,
+            draft_created: true,
+            update_count: self.update_count,
+        })
+    }
+
+    pub async fn abandon(mut self) -> Result<ChannelStreamSupervisorOutcome> {
+        let draft_created = self.draft.is_some();
+        if let Some(draft) = self.draft.take() {
+            let _ = self
+                .stream
+                .abandon_draft(ChannelStreamAbandonRequest {
+                    config: self.feishu_config,
+                    handle: draft.handle,
+                    timeout_ms: self.config.timeout_ms,
+                })
+                .await;
+        }
+        Ok(ChannelStreamSupervisorOutcome {
+            terminal_state: "stream_abandoned".to_owned(),
+            fallback_reason: Some("interrupted_or_canceled".to_owned()),
+            delivery: None,
+            draft_created,
+            update_count: self.update_count,
+        })
+    }
+
+    async fn maybe_update(&mut self, recorded_at: time::OffsetDateTime) -> Result<()> {
+        let Some(draft) = self.draft.as_ref() else {
+            return Ok(());
+        };
+        let accumulated_chars = self.accumulated.chars().count();
+        let enough_new_chars = accumulated_chars.saturating_sub(self.last_updated_chars)
+            >= self.config.stream_min_chars_delta;
+        let interval_elapsed = self.last_update_at.is_some_and(|last_update_at| {
+            (recorded_at - last_update_at).whole_milliseconds()
+                >= self.config.stream_update_interval_ms as i128
+        });
+        if !(enough_new_chars || interval_elapsed) {
+            return Ok(());
+        }
+        match self
+            .stream
+            .update_draft(ChannelStreamUpdateRequest {
+                config: self.feishu_config.clone(),
+                handle: draft.handle.clone(),
+                text: self.accumulated.clone(),
+                timeout_ms: self.config.timeout_ms,
+            })
+            .await
+        {
+            Ok(()) => {
+                self.update_count += 1;
+                self.last_updated_chars = accumulated_chars;
+                self.last_update_at = Some(recorded_at);
+            }
+            Err(_) => {
+                self.update_failures += 1;
+                if self.update_failures >= self.config.edit_failure_threshold {
+                    self.fallback_reason = Some("edit_disabled".to_owned());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn send_draft_if_needed(
+        &mut self,
+        text: String,
+        recorded_at: time::OffsetDateTime,
+    ) -> Result<()> {
+        if self.draft.is_some() {
+            return Ok(());
+        }
+        match self
+            .stream
+            .send_draft(ChannelStreamDraftRequest {
+                adapter_id: self.adapter_id.clone(),
+                config: self.feishu_config.clone(),
+                thread_binding_id: self.thread_binding_id.clone(),
+                external_thread_id: self.external_thread_id.clone(),
+                receive_id_type: self.receive_id_type.clone(),
+                text,
+                timeout_ms: self.config.timeout_ms,
+            })
+            .await
+        {
+            Ok(draft) => {
+                self.draft = Some(draft);
+                self.last_update_at = Some(recorded_at);
+            }
+            Err(_) => {
+                self.fallback_reason = Some("stream_draft_failed".to_owned());
+            }
+        }
+        Ok(())
+    }
 }
 
 pub async fn run_channel_stream_supervisor(
@@ -149,142 +418,39 @@ pub async fn run_channel_stream_supervisor(
         .await;
     };
 
-    let deltas = assistant_deltas_for_task(&input.events, &input.task_id)?;
-    let first_text = deltas
-        .first()
-        .map(|delta| delta.text.clone())
-        .unwrap_or_else(|| final_text.clone());
-
-    let draft = match stream
-        .send_draft(ChannelStreamDraftRequest {
-            adapter_id: input.evidence.adapter_id.clone(),
-            config: config.clone(),
-            thread_binding_id,
-            external_thread_id: input.evidence.external_thread_id.clone(),
-            receive_id_type: receive_id_type_for_channel_kind(channel.kind),
-            text: first_text,
-            timeout_ms: input.config.timeout_ms,
-        })
-        .await
-    {
-        Ok(draft) => draft,
-        Err(_) => {
-            return atomic_fallback(
-                channels,
-                input.task_id,
-                input.evidence,
-                final_text,
-                "stream_draft_failed".to_owned(),
-                false,
-                0,
-            )
-            .await;
-        }
-    };
-
-    if has_interrupt_or_cancel(&input.events, &input.task_id) {
-        let _ = stream
-            .abandon_draft(ChannelStreamAbandonRequest {
-                config,
-                handle: draft.handle,
-                timeout_ms: input.config.timeout_ms,
-            })
-            .await;
-        return Ok(ChannelStreamSupervisorOutcome {
-            terminal_state: "stream_abandoned".to_owned(),
-            fallback_reason: Some("interrupted_or_canceled".to_owned()),
-            delivery: None,
-            draft_created: true,
-            update_count: 0,
-        });
-    }
-
-    let mut accumulated = String::new();
-    let mut last_updated_chars = 0;
-    let mut last_update_at = deltas.first().map(|delta| delta.recorded_at);
-    let mut update_count = 0;
-    let mut update_failures = 0;
-    for delta in deltas {
-        accumulated.push_str(&delta.text);
-        let accumulated_chars = accumulated.chars().count();
-        let enough_new_chars = accumulated_chars.saturating_sub(last_updated_chars)
-            >= input.config.stream_min_chars_delta;
-        let interval_elapsed = last_update_at.is_some_and(|last_update_at| {
-            (delta.recorded_at - last_update_at).whole_milliseconds()
-                >= input.config.stream_update_interval_ms as i128
-        });
-        if !(enough_new_chars || interval_elapsed) {
-            continue;
-        }
-        match stream
-            .update_draft(ChannelStreamUpdateRequest {
-                config: config.clone(),
-                handle: draft.handle.clone(),
-                text: accumulated.clone(),
-                timeout_ms: input.config.timeout_ms,
-            })
-            .await
-        {
-            Ok(()) => {
-                update_count += 1;
-                last_updated_chars = accumulated_chars;
-                last_update_at = Some(delta.recorded_at);
-            }
-            Err(_) => {
-                update_failures += 1;
-                if update_failures >= input.config.edit_failure_threshold {
-                    return atomic_fallback(
-                        channels,
-                        input.task_id,
-                        input.evidence,
-                        final_text,
-                        "edit_disabled".to_owned(),
-                        true,
-                        update_count,
-                    )
-                    .await;
-                }
-            }
-        }
-    }
-
-    if stream
-        .finalize_draft(ChannelStreamFinalizeRequest {
-            config,
-            handle: draft.handle,
-            text: final_text.clone(),
-            timeout_ms: input.config.timeout_ms,
-        })
-        .await
-        .is_err()
-    {
-        return atomic_fallback(
-            channels,
-            input.task_id,
-            input.evidence,
-            final_text,
-            "stream_finalize_failed".to_owned(),
-            true,
-            update_count,
-        )
-        .await;
-    }
-
-    let delivery = record_channel_stream_finalized_delivery(
-        channels,
-        input.task_id,
-        input.evidence,
-        final_text,
-        draft.adapter_payload_hash,
-    )
-    .await?;
-    Ok(ChannelStreamSupervisorOutcome {
-        terminal_state: "stream_finalized".to_owned(),
+    let mut session = ChannelStreamSupervisorSession {
+        task_id: input.task_id.clone(),
+        adapter_id: input.evidence.adapter_id.clone(),
+        thread_binding_id,
+        external_thread_id: input.evidence.external_thread_id.clone(),
+        receive_id_type: receive_id_type_for_channel_kind(channel.kind),
+        evidence: input.evidence,
+        config: input.config,
+        feishu_config: config,
+        stream,
+        draft: None,
+        accumulated: String::new(),
+        last_updated_chars: 0,
+        last_update_at: None,
+        update_count: 0,
+        update_failures: 0,
         fallback_reason: None,
-        delivery,
-        draft_created: true,
-        update_count,
-    })
+    };
+    let deltas = assistant_deltas_for_task(&input.events, &input.task_id)?;
+    if has_interrupt_or_cancel(&input.events, &input.task_id) {
+        let (text, recorded_at) = if let Some(delta) = deltas.first() {
+            (delta.text.clone(), delta.recorded_at)
+        } else {
+            (final_text.clone(), time::OffsetDateTime::now_utc())
+        };
+        session.accumulated.push_str(&text);
+        session.send_draft_if_needed(text, recorded_at).await?;
+        return session.abandon().await;
+    }
+    for delta in deltas {
+        session.push_delta(delta.text, delta.recorded_at).await?;
+    }
+    session.finalize(channels, final_text).await
 }
 
 fn assistant_deltas_for_task(

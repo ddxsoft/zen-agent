@@ -7,7 +7,12 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream};
 
-use crate::session::workflow::prompt_execution::PromptExecutionWorkflow;
+use crate::{
+    channel::workflow::stream::{
+        ChannelStreamSupervisorOutcome, ChannelStreamSupervisorSession,
+    },
+    session::workflow::prompt_execution::PromptExecutionWorkflow,
+};
 
 pub(crate) struct ModelChatRequestInput {
     pub session_id: SessionId,
@@ -56,6 +61,23 @@ pub(crate) trait ModelChatRequestRuntimePort: Sync {
         output_tokens: Option<u32>,
         total_tokens: Option<u32>,
     ) -> Result<()>;
+
+    async fn begin_channel_stream_supervisor(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+    ) -> Result<Option<ChannelStreamSupervisorSession>>;
+
+    async fn finalize_channel_stream_supervisor(
+        &self,
+        supervisor: ChannelStreamSupervisorSession,
+        final_text: String,
+    ) -> Result<ChannelStreamSupervisorOutcome>;
+
+    async fn abandon_channel_stream_supervisor(
+        &self,
+        supervisor: ChannelStreamSupervisorSession,
+    ) -> Result<ChannelStreamSupervisorOutcome>;
 }
 
 #[async_trait]
@@ -91,6 +113,9 @@ impl ModelChatRequestService {
             request,
         } = input;
         let mut stream = runtime.stream_model_request(request).await?;
+        let mut channel_stream_supervisor = runtime
+            .begin_channel_stream_supervisor(&session_id, &task_id)
+            .await?;
         let mut assistant_text = String::new();
         let mut text_delta_index = 0_u32;
         let mut thinking_delta_index = 0_u32;
@@ -99,82 +124,102 @@ impl ModelChatRequestService {
         let mut active_tool_call_name: Option<String> = None;
         let mut active_tool_call_arguments = String::new();
 
-        while let Some(event) = stream.next().await {
-            match event? {
-                ChatModelStreamEvent::MessageStarted => {}
-                ChatModelStreamEvent::AssistantTextDelta { delta } => {
-                    runtime
-                        .record_stream_assistant_delta(
-                            &session_id,
-                            &task_id,
-                            next_sequence_no,
-                            delta.clone(),
-                            text_delta_index,
-                        )
-                        .await?;
-                    text_delta_index += 1;
-                    assistant_text.push_str(&delta);
-                }
-                ChatModelStreamEvent::ThinkingDelta { delta } => {
-                    runtime
-                        .record_stream_assistant_thinking_delta(
-                            &session_id,
-                            &task_id,
-                            next_sequence_no,
-                            delta,
-                            thinking_delta_index,
-                        )
-                        .await?;
-                    thinking_delta_index += 1;
-                }
-                ChatModelStreamEvent::ToolCallStarted { id, name } => {
-                    active_tool_call_id = Some(id);
-                    active_tool_call_name = Some(name);
-                    active_tool_call_arguments.clear();
-                }
-                ChatModelStreamEvent::ToolCallArgumentsDelta { id, delta } => {
-                    if active_tool_call_id.as_deref() == Some(id.as_str()) {
-                        active_tool_call_arguments.push_str(&delta);
+        let stream_result: Result<()> = async {
+            while let Some(event) = stream.next().await {
+                match event? {
+                    ChatModelStreamEvent::MessageStarted => {}
+                    ChatModelStreamEvent::AssistantTextDelta { delta } => {
+                        let recorded_at = time::OffsetDateTime::now_utc();
+                        runtime
+                            .record_stream_assistant_delta(
+                                &session_id,
+                                &task_id,
+                                next_sequence_no,
+                                delta.clone(),
+                                text_delta_index,
+                            )
+                            .await?;
+                        if let Some(supervisor) = channel_stream_supervisor.as_mut() {
+                            supervisor.push_delta(delta.clone(), recorded_at).await?;
+                        }
+                        text_delta_index += 1;
+                        assistant_text.push_str(&delta);
                     }
-                }
-                ChatModelStreamEvent::ToolCallEnded { id } => {
-                    if active_tool_call_id.as_deref() == Some(id.as_str()) {
-                        let tool_name = active_tool_call_name
-                            .take()
-                            .ok_or_else(|| anyhow!("streamed tool call ended without tool name"))?;
-                        tool_calls.push(ModelToolCall {
-                            tool_call_id: id,
-                            tool_name,
-                            arguments_json: active_tool_call_arguments.clone(),
-                        });
-                        active_tool_call_id = None;
+                    ChatModelStreamEvent::ThinkingDelta { delta } => {
+                        runtime
+                            .record_stream_assistant_thinking_delta(
+                                &session_id,
+                                &task_id,
+                                next_sequence_no,
+                                delta,
+                                thinking_delta_index,
+                            )
+                            .await?;
+                        thinking_delta_index += 1;
+                    }
+                    ChatModelStreamEvent::ToolCallStarted { id, name } => {
+                        active_tool_call_id = Some(id);
+                        active_tool_call_name = Some(name);
                         active_tool_call_arguments.clear();
                     }
+                    ChatModelStreamEvent::ToolCallArgumentsDelta { id, delta } => {
+                        if active_tool_call_id.as_deref() == Some(id.as_str()) {
+                            active_tool_call_arguments.push_str(&delta);
+                        }
+                    }
+                    ChatModelStreamEvent::ToolCallEnded { id } => {
+                        if active_tool_call_id.as_deref() == Some(id.as_str()) {
+                            let tool_name = active_tool_call_name.take().ok_or_else(|| {
+                                anyhow!("streamed tool call ended without tool name")
+                            })?;
+                            tool_calls.push(ModelToolCall {
+                                tool_call_id: id,
+                                tool_name,
+                                arguments_json: active_tool_call_arguments.clone(),
+                            });
+                            active_tool_call_id = None;
+                            active_tool_call_arguments.clear();
+                        }
+                    }
+                    ChatModelStreamEvent::ToolCallsReady {
+                        tool_calls: ready_tool_calls,
+                    } => {
+                        tool_calls.extend(ready_tool_calls);
+                    }
+                    ChatModelStreamEvent::Usage {
+                        input_tokens,
+                        output_tokens,
+                        total_tokens,
+                    } => {
+                        runtime
+                            .record_stream_provider_usage(
+                                &session_id,
+                                &task_id,
+                                next_sequence_no,
+                                &metadata,
+                                input_tokens,
+                                output_tokens,
+                                total_tokens,
+                            )
+                            .await?;
+                    }
+                    ChatModelStreamEvent::MessageEnded { .. } => {}
                 }
-                ChatModelStreamEvent::ToolCallsReady {
-                    tool_calls: ready_tool_calls,
-                } => {
-                    tool_calls.extend(ready_tool_calls);
-                }
-                ChatModelStreamEvent::Usage {
-                    input_tokens,
-                    output_tokens,
-                    total_tokens,
-                } => {
-                    runtime
-                        .record_stream_provider_usage(
-                            &session_id,
-                            &task_id,
-                            next_sequence_no,
-                            &metadata,
-                            input_tokens,
-                            output_tokens,
-                            total_tokens,
-                        )
-                        .await?;
-                }
-                ChatModelStreamEvent::MessageEnded { .. } => {}
             }
+            Ok(())
+        }
+        .await;
+        if let Err(error) = stream_result {
+            if let Some(supervisor) = channel_stream_supervisor.take() {
+                let _ = runtime.abandon_channel_stream_supervisor(supervisor).await;
+            }
+            return Err(error);
+        }
+
+        if let Some(supervisor) = channel_stream_supervisor.take() {
+            runtime
+                .finalize_channel_stream_supervisor(supervisor, assistant_text.clone())
+                .await?;
         }
 
         Ok(ModelChatRequestOrchestrator::complete_streamed_response(

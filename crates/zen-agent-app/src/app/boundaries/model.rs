@@ -8,6 +8,7 @@ use zen_agent_domain::{
     CompactionCheckpointRecord, CompressionLayer, HookLifecycleEvent, ReductionInvocation,
     ReductionOutcome, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
     SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream, ContextProjectionStorePort};
 
@@ -46,6 +47,7 @@ use crate::{
             },
         },
     },
+    channel::workflow::stream::{ChannelStreamSupervisorOutcome, ChannelStreamSupervisorSession},
     session::{
         api::SubmitPromptResult,
         reduction::guard::{apply_context_exhausted_trace, evaluate_context_guard},
@@ -158,6 +160,55 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
             total_tokens,
         )
         .await
+    }
+
+    async fn begin_channel_stream_supervisor(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+    ) -> anyhow::Result<Option<ChannelStreamSupervisorSession>> {
+        let config = self.options.channel_streaming.clone();
+        if !config.enabled {
+            return Ok(None);
+        }
+        let events = self.handles.runtime_events.list_session_events(session_id).await?;
+        let Some(evidence) = crate::task::diagnostics::latest_channel_prompt_evidence(
+            &events,
+            Some(task_id),
+        ) else {
+            return Ok(None);
+        };
+        let payload = channel_prompt_evidence_payload_from_diagnostic(evidence);
+        self.services
+            .channel
+            .begin_channel_stream_supervisor(
+                TaskId(Uuid::parse_str(task_id)?),
+                session_id.clone(),
+                payload,
+                config,
+            )
+            .await
+    }
+
+    async fn finalize_channel_stream_supervisor(
+        &self,
+        supervisor: ChannelStreamSupervisorSession,
+        final_text: String,
+    ) -> anyhow::Result<ChannelStreamSupervisorOutcome> {
+        self.services
+            .channel
+            .finalize_channel_stream_supervisor(supervisor, final_text)
+            .await
+    }
+
+    async fn abandon_channel_stream_supervisor(
+        &self,
+        supervisor: ChannelStreamSupervisorSession,
+    ) -> anyhow::Result<ChannelStreamSupervisorOutcome> {
+        self.services
+            .channel
+            .abandon_channel_stream_supervisor(supervisor)
+            .await
     }
 }
 
@@ -337,22 +388,21 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
         ) else {
             return;
         };
-        let payload = ChannelPromptEvidenceRecordedPayload {
-            task_id: evidence.task_id,
-            adapter_id: evidence.adapter_id,
-            channel_kind: evidence.channel_kind,
-            risk_class: evidence.risk_class,
-            external_message_id: evidence.external_message_id,
-            external_thread_id: evidence.external_thread_id,
-            external_user_id: evidence.external_user_id,
-            identity_binding_id: evidence.identity_binding_id,
-            thread_binding_id: evidence.thread_binding_id,
-            binding_state: evidence.binding_state,
-            attachment_skipped_reason: evidence.attachment_skipped_reason,
-            ingress_diagnostic_id: evidence.ingress_diagnostic_id,
-            source_ingress_event_id: evidence.source_ingress_event_id,
-            delivery_target: evidence.delivery_target,
-        };
+        let payload = channel_prompt_evidence_payload_from_diagnostic(evidence);
+        if self
+            .handles
+            .channels
+            .get_task_delivery_link(
+                &completed_task.task_id,
+                CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
+            )
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            return;
+        }
         if let Some(config) = self.channel_stream_supervisor_config() {
             if config.enabled {
                 if let Ok(outcome) = self
@@ -1113,6 +1163,27 @@ fn channel_stream_supervisor_outcome_handles_task_completion_delivery(
             | "skipped_empty_final_text"
             | "skipped_missing_thread_binding"
     )
+}
+
+fn channel_prompt_evidence_payload_from_diagnostic(
+    evidence: crate::ChannelPromptEvidenceSnapshot,
+) -> ChannelPromptEvidenceRecordedPayload {
+    ChannelPromptEvidenceRecordedPayload {
+        task_id: evidence.task_id,
+        adapter_id: evidence.adapter_id,
+        channel_kind: evidence.channel_kind,
+        risk_class: evidence.risk_class,
+        external_message_id: evidence.external_message_id,
+        external_thread_id: evidence.external_thread_id,
+        external_user_id: evidence.external_user_id,
+        identity_binding_id: evidence.identity_binding_id,
+        thread_binding_id: evidence.thread_binding_id,
+        binding_state: evidence.binding_state,
+        attachment_skipped_reason: evidence.attachment_skipped_reason,
+        ingress_diagnostic_id: evidence.ingress_diagnostic_id,
+        source_ingress_event_id: evidence.source_ingress_event_id,
+        delivery_target: evidence.delivery_target,
+    }
 }
 
 #[async_trait]
