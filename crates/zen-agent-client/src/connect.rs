@@ -1,4 +1,4 @@
-use crate::error::{validate_endpoint, ClientError};
+use crate::error::{redact_sensitive, validate_endpoint, ClientError};
 use tonic::transport::Channel;
 
 pub async fn connect_channel(endpoint: &str) -> Result<Channel, ClientError> {
@@ -19,6 +19,6 @@ pub async fn connect_channel(endpoint: &str) -> Result<Channel, ClientError> {
 pub fn map_status(status: tonic::Status) -> ClientError {
     ClientError::RpcFailed {
         code: status.code().to_string(),
-        message: status.message().to_owned(),
+        message: redact_sensitive(status.message()),
     }
 }

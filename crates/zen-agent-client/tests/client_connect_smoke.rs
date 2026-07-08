@@ -8,6 +8,22 @@ fn map_status_produces_rpc_failed() {
     ));
 }
 
+#[test]
+fn map_status_redacts_bearer_token_in_stored_message() {
+    let status = tonic::Status::unauthenticated("Bearer secret.token.value denied");
+    let err = zen_agent_client::connect::map_status(status);
+    match err {
+        zen_agent_client::ClientError::RpcFailed { message, .. } => {
+            assert!(
+                !message.contains("secret.token.value"),
+                "raw token leaked into stored rpc message: {message}"
+            );
+            assert_eq!(message, "Bearer [REDACTED] denied");
+        }
+        other => panic!("expected RpcFailed, got {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn connect_channel_rejects_empty_endpoint() {
     let err = zen_agent_client::connect::connect_channel("")
