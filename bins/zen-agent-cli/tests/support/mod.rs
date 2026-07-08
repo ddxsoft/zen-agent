@@ -1,0 +1,129 @@
+use anyhow::Result;
+use std::net::SocketAddr;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use uuid::Uuid;
+
+pub async fn spawn_test_server() -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root = std::env::temp_dir().join(format!("zen-agent-cli-m4-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    write_profile_endpoints(&layout, addr)?;
+    let config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move {
+        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+    });
+    let endpoint = profile_endpoint(&layout)?;
+    wait_for_service(endpoint.clone()).await?;
+    Ok((endpoint, shutdown_tx, server_task))
+}
+
+pub async fn shutdown_test_server(
+    shutdown_tx: oneshot::Sender<()>,
+    server_task: tokio::task::JoinHandle<Result<()>>,
+) -> Result<()> {
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+pub async fn start_session(endpoint: String) -> Result<String> {
+    let started = zen_agent_cli::run_start_session_command(endpoint).await?;
+    Ok(parse_field(&started, "session_id").to_owned())
+}
+
+pub async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
+    zen_agent_cli::run_prompt_command(endpoint, session_id, prompt_text.to_owned()).await?;
+    Ok(())
+}
+
+pub async fn submit_prompt_and_return_task(
+    endpoint: String,
+    session_id: String,
+    prompt_text: &str,
+) -> Result<String> {
+    let output =
+        zen_agent_cli::run_prompt_command(endpoint, session_id, prompt_text.to_owned()).await?;
+    Ok(parse_field(&output, "task_id").to_owned())
+}
+
+pub fn assert_ok_json(rendered: &str) -> serde_json::Value {
+    let value: serde_json::Value = serde_json::from_str(rendered).expect("valid JSON");
+    assert_eq!(value["ok"], true);
+    assert!(
+        value.get("data").is_some(),
+        "missing data envelope: {value}"
+    );
+    value
+}
+
+pub fn parse_field<'a>(rendered: &'a str, field: &str) -> &'a str {
+    rendered
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("{field}: ")))
+        .expect("field should be present")
+}
+
+fn write_profile_endpoints(
+    layout: &zen_agent_core::LocalProfileLayout,
+    addr: SocketAddr,
+) -> Result<()> {
+    std::fs::create_dir_all(&layout.profile_dir)?;
+    std::fs::write(
+        &layout.service_config_path,
+        format!(
+            r#"{{
+  "bind_address":"{addr}",
+  "database_url":"{}",
+  "chat_model": {{
+    "provider":"stub",
+    "base_url":null,
+    "model":null,
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30
+  }}
+}}"#,
+            layout.database_url()
+        ),
+    )?;
+    std::fs::write(
+        &layout.client_config_path,
+        format!(r#"{{"service_endpoint":"http://{addr}"}}"#),
+    )?;
+    Ok(())
+}
+
+fn profile_endpoint(layout: &zen_agent_core::LocalProfileLayout) -> Result<String> {
+    Ok(zen_agent_client::config::service_endpoint_with_profile(
+        None,
+        Some(layout.profile_dir.clone()),
+    )?)
+}
+
+async fn wait_for_service(endpoint: String) -> Result<()> {
+    let mut last_error = None;
+    for _ in 0..50 {
+        match zen_agent_cli::run_status_command(endpoint.clone()).await {
+            Ok(_) => return Ok(()),
+            Err(err) => {
+                last_error = Some(err);
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| anyhow::anyhow!("service did not become ready")))
+}

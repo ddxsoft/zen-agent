@@ -4410,3 +4410,64 @@ fn v0_11_2_boundary_audit_keeps_streaming_optional_and_redacted() {
         );
     }
 }
+
+#[test]
+fn v0_12_0_m4_docs_freeze_json_output_and_zen_call_contract() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.0/2026-07-07-zen-agent-v0.12.0-shared-client-foundation-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.0/2026-07-07-zen-agent-v0.12.0-development-milestones.md",
+    );
+    let notes = read_workspace_file(
+        "docs/operations/2026-07-07-zen-agent-v0.12.0-client-foundation-notes.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let source = format!("{design}\n{milestones}\n{notes}\n{matrix}");
+
+    for required in [
+        "V0.12.0-M4",
+        "JSON Output And Zen Call",
+        "status --json",
+        "tasks --json",
+        "transcript --json",
+        "inspect-session --json",
+        "inspect-task --json",
+        "\"ok\"",
+        "\"data\"",
+        "\"error\"",
+        "\"code\"",
+        "\"message\"",
+        "stdout",
+        "stderr",
+        "HealthControl.Check",
+        "RuntimeControl.GetVersion",
+        "SessionControl.GetSessionShell",
+        "SessionControl.GetSession",
+        "--params",
+        "per-method",
+        "pbjson",
+        "prost-serde",
+        "bins/zen-agent-cli/tests/cli_json_smoke.rs",
+        "bins/zen-agent-cli/tests/cli_call_smoke.rs",
+        "crates/zen-agent-client/tests/client_call_smoke.rs",
+    ] {
+        assert!(
+            source.contains(required),
+            "missing M4 docs contract {required}"
+        );
+    }
+
+    for boundary in [
+        "no arbitrary rpc reflection",
+        "no write rpc",
+        "no raw provider payload",
+        "no raw mcp credential",
+        "no secret",
+    ] {
+        assert!(
+            notes.to_ascii_lowercase().contains(boundary),
+            "missing M4 boundary {boundary}"
+        );
+    }
+}
