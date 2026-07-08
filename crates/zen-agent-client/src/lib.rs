@@ -1,5 +1,6 @@
 pub mod approval;
 pub mod autonomy;
+pub mod call;
 pub mod channel;
 pub mod compatibility;
 pub mod config;
@@ -25,6 +26,7 @@ pub mod util;
 
 pub use approval::*;
 pub use autonomy::*;
+pub use call::*;
 pub use channel::*;
 pub use compatibility::*;
 pub use config::{

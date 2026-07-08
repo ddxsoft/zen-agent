@@ -1,5 +1,9 @@
+pub mod call;
 pub mod client;
 pub mod config;
+pub mod json_output;
+
+pub use call::run_call_command;
 
 use anyhow::Result;
 use std::path::PathBuf;
@@ -60,6 +64,37 @@ fn runtime_event_summary(event: &client::RuntimeEventSnapshot) -> String {
             })
             .unwrap_or_else(|| event.payload_json.clone()),
         _ => event.payload_json.clone(),
+    }
+}
+
+fn runtime_event_json_summary(event: &client::RuntimeEventSnapshot) -> String {
+    match event.event_type.as_str() {
+        "WatchCursorOutOfRange" | "AssistantDelta" | "TaskStateChanged" => {
+            runtime_event_summary(event)
+        }
+        _ => String::new(),
+    }
+}
+
+fn task_event_json_summary(event: &client::TaskEventSnapshot) -> String {
+    match event.event_type.as_str() {
+        "TaskStateChanged" => serde_json::from_str::<serde_json::Value>(&event.payload_json)
+            .ok()
+            .map(|value| {
+                format!(
+                    "{} -> {}",
+                    value
+                        .get("from_state")
+                        .and_then(|state| state.as_str())
+                        .unwrap_or(""),
+                    value
+                        .get("to_state")
+                        .and_then(|state| state.as_str())
+                        .unwrap_or("")
+                )
+            })
+            .unwrap_or_default(),
+        _ => String::new(),
     }
 }
 
@@ -5357,6 +5392,190 @@ pub async fn run_tasks_command(endpoint: String) -> Result<String> {
         })
         .collect::<Vec<_>>()
         .join("\n\n"))
+}
+
+fn status_json_value(snapshot: client::ControlPlaneStatusSnapshot) -> serde_json::Value {
+    serde_json::json!({
+        "service": {
+            "name": snapshot.service_name,
+            "status": snapshot.status
+        },
+        "runtime": {
+            "crate_version": snapshot.crate_version,
+            "protocol_version": snapshot.protocol_version,
+            "phase": snapshot.phase
+        },
+        "providers": {
+            "session_store_ready": snapshot.session_store_ready,
+            "supported_rpcs": snapshot.supported_rpcs
+        }
+    })
+}
+
+fn tasks_json_value(tasks: Vec<client::TaskSnapshot>) -> serde_json::Value {
+    serde_json::json!({
+        "tasks": tasks.into_iter().map(|task| {
+            serde_json::json!({
+                "task_id": task.task_id,
+                "session_id": task.session_id,
+                "workspace_id": task.workspace_id,
+                "lifecycle_state": task.lifecycle_state,
+                "input_text": task.input_text,
+                "task_event_count": task.task_event_count,
+                "last_event_type": task.last_event_type,
+                "latest_approval_request_id": task.latest_approval_request_id,
+                "latest_approval_request_state": task.latest_approval_request_state,
+                "latest_background_job_id": task.latest_background_job_id,
+                "latest_background_job_state": task.latest_background_job_state
+            })
+        }).collect::<Vec<_>>()
+    })
+}
+
+fn transcript_json_value(snapshot: client::SessionTranscriptSnapshot) -> serde_json::Value {
+    serde_json::json!({
+        "session_id": snapshot.session_id,
+        "runtime_event_count": snapshot.runtime_event_count,
+        "last_event_type": snapshot.last_event_type,
+        "messages": snapshot.items.into_iter().map(|item| {
+            serde_json::json!({
+                "sequence_no": item.sequence_no,
+                "role": item.role,
+                "text": item.text,
+                "source_event_type": item.source_event_type,
+                "recorded_at": item.recorded_at
+            })
+        }).collect::<Vec<_>>()
+    })
+}
+
+fn runtime_events_json(events: Vec<client::RuntimeEventSnapshot>) -> Vec<serde_json::Value> {
+    events
+        .into_iter()
+        .map(|event| {
+            let summary = runtime_event_json_summary(&event);
+            serde_json::json!({
+                "session_id": event.session_id,
+                "sequence_no": event.sequence_no,
+                "event_type": event.event_type,
+                "summary": summary,
+                "recorded_at": event.recorded_at,
+                "requested_after_sequence_no": event.requested_after_sequence_no,
+                "latest_sequence_no": event.latest_sequence_no,
+                "replay_kind": event.replay_kind,
+                "stream_terminal": event.stream_terminal
+            })
+        })
+        .collect()
+}
+
+fn session_diagnostics_json_value(
+    snapshot: client::SessionDiagnosticsSnapshot,
+) -> serde_json::Value {
+    serde_json::json!({
+        "session_id": snapshot.session.session_id,
+        "diagnostics": {
+            "session": {
+                "lifecycle_state": snapshot.session.lifecycle_state,
+                "workspace_id": snapshot.session.workspace_id,
+                "runtime_event_count": snapshot.session.runtime_event_count,
+                "last_event_type": snapshot.session.last_event_type
+            },
+            "latest_task_id": snapshot.latest_task.as_ref().map(|task| task.task_id.clone()),
+            "latest_approval_request_id": snapshot.latest_approval.as_ref().map(|approval| approval.approval_request_id.clone()),
+            "latest_background_job_id": snapshot.latest_background_job.as_ref().map(|job| job.background_job_id.clone()),
+            "budget_usage": {
+                "consumed_tool_units": snapshot.budget_usage.consumed_tool_units,
+                "max_tool_units": snapshot.budget_usage.max_tool_units
+            },
+            "context": {
+                "latest_context_pressure_state": snapshot.latest_context_pressure_state,
+                "latest_context_used_units": snapshot.latest_context_used_units,
+                "latest_context_max_units": snapshot.latest_context_max_units
+            },
+            "provider": {
+                "active_provider": snapshot.active_provider,
+                "active_model": snapshot.active_model,
+                "latest_provider_error_category": snapshot.latest_provider_error_category,
+                "latest_provider_error_message": snapshot.latest_provider_error_message
+            }
+        },
+        "events": runtime_events_json(snapshot.runtime_events)
+    })
+}
+
+fn task_diagnostics_json_value(snapshot: client::TaskDiagnosticsSnapshot) -> serde_json::Value {
+    serde_json::json!({
+        "task_id": snapshot.task.task_id,
+        "lifecycle": {
+            "session_id": snapshot.task.session_id,
+            "workspace_id": snapshot.task.workspace_id,
+            "lifecycle_state": snapshot.task.lifecycle_state,
+            "input_text": snapshot.task.input_text,
+            "task_event_count": snapshot.task.task_event_count,
+            "last_event_type": snapshot.task.last_event_type,
+            "latest_approval_request_id": snapshot.task.latest_approval_request_id,
+            "latest_approval_request_state": snapshot.task.latest_approval_request_state,
+            "latest_background_job_id": snapshot.task.latest_background_job_id,
+            "latest_background_job_state": snapshot.task.latest_background_job_state
+        },
+        "events": snapshot.task_events.into_iter().map(|event| {
+            let summary = task_event_json_summary(&event);
+            serde_json::json!({
+                "task_id": event.task_id,
+                "sequence_no": event.sequence_no,
+                "event_type": event.event_type,
+                "summary": summary,
+                "recorded_at": event.recorded_at
+            })
+        }).collect::<Vec<_>>(),
+        "diagnostics": {
+            "latest_approval_request_id": snapshot.latest_approval.as_ref().map(|approval| approval.approval_request_id.clone()),
+            "latest_background_job_count": snapshot.background_jobs.len(),
+            "tool_call_count": snapshot.tool_calls.len(),
+            "latest_failure_chain": snapshot.latest_failure_chain,
+            "latest_stuck_reason": snapshot.latest_stuck_reason,
+            "latest_recovery_path": snapshot.latest_recovery_path,
+            "latest_replay_rebuild_source": snapshot.latest_replay_rebuild_source
+        }
+    })
+}
+
+pub async fn run_status_json_command(endpoint: String) -> Result<String> {
+    let snapshot = client::fetch_status_snapshot(endpoint).await?;
+    json_output::success_envelope(status_json_value(snapshot))
+}
+
+pub async fn run_tasks_json_command(endpoint: String) -> Result<String> {
+    let tasks = client::list_tasks(endpoint).await?;
+    json_output::success_envelope(tasks_json_value(tasks))
+}
+
+pub async fn run_transcript_json_command(endpoint: String, session_id: String) -> Result<String> {
+    let snapshot = client::fetch_session_transcript(endpoint, session_id).await?;
+    json_output::success_envelope(transcript_json_value(snapshot))
+}
+
+pub async fn run_inspect_session_json_command(
+    endpoint: String,
+    session_id: String,
+    after_sequence_no: u64,
+    limit: u32,
+) -> Result<String> {
+    let snapshot =
+        client::get_session_diagnostics(endpoint, session_id, after_sequence_no, limit).await?;
+    json_output::success_envelope(session_diagnostics_json_value(snapshot))
+}
+
+pub async fn run_inspect_task_json_command(
+    endpoint: String,
+    task_id: String,
+    after_sequence_no: u64,
+    limit: u32,
+) -> Result<String> {
+    let snapshot =
+        client::get_task_diagnostics(endpoint, task_id, after_sequence_no, limit).await?;
+    json_output::success_envelope(task_diagnostics_json_value(snapshot))
 }
 
 pub fn format_task_graph(graph: &client::TaskGraphDiagnosticsSnapshot) -> String {

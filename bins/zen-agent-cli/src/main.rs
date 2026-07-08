@@ -13,7 +13,16 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    Status,
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    Call {
+        #[arg(long)]
+        method: String,
+        #[arg(long, default_value = "{}")]
+        params: String,
+    },
     StartSession,
     Prompt {
         session_id: String,
@@ -131,7 +140,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: DiagnosticsCommand,
     },
-    Tasks,
+    Tasks {
+        #[arg(long)]
+        json: bool,
+    },
     TaskGraph {
         #[command(subcommand)]
         command: TaskGraphCommand,
@@ -142,6 +154,8 @@ pub(crate) enum Command {
         after_sequence_no: u64,
         #[arg(long, default_value_t = 12)]
         limit: u32,
+        #[arg(long)]
+        json: bool,
     },
     Task {
         task_id: String,
@@ -152,6 +166,8 @@ pub(crate) enum Command {
         after_sequence_no: u64,
         #[arg(long, default_value_t = 12)]
         limit: u32,
+        #[arg(long)]
+        json: bool,
     },
     CancelTask {
         task_id: String,
@@ -160,6 +176,8 @@ pub(crate) enum Command {
     },
     Transcript {
         session_id: String,
+        #[arg(long)]
+        json: bool,
     },
     InterruptSession {
         session_id: String,
@@ -2061,27 +2079,123 @@ mod tests {
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     let cli = Cli::parse();
-    if let Err(error) = run_cli(cli).await {
-        eprint!(
-            "{}",
-            zen_agent_cli::format_operator_error(&error.to_string())
-        );
-        std::process::exit(1);
+    let handle = std::thread::Builder::new()
+        .name("zen-cli-runtime".to_owned())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || -> Result<()> {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .thread_stack_size(16 * 1024 * 1024)
+                .build()?;
+            let result = runtime.block_on(run_cli(cli));
+            runtime.shutdown_timeout(std::time::Duration::from_millis(100));
+            result
+        })?;
+
+    match handle.join() {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            eprint!("{}", format_cli_error(&error));
+            std::process::exit(1);
+        }
+        Err(_) => {
+            eprint!("category: runtime\nerror: zen cli runtime thread panicked\n");
+            std::process::exit(1);
+        }
     }
-    Ok(())
+}
+
+fn format_cli_error(error: &anyhow::Error) -> String {
+    let message = error
+        .downcast_ref::<zen_agent_client::ClientError>()
+        .map(zen_agent_client::format_client_error)
+        .unwrap_or_else(|| format!("{error:?}"));
+    zen_agent_cli::format_operator_error(&message)
+}
+
+async fn print_json_command_result<F>(future: F) -> Result<()>
+where
+    F: std::future::Future<Output = Result<String>>,
+{
+    match future.await {
+        Ok(output) => {
+            print!("{output}");
+            Ok(())
+        }
+        Err(error) => {
+            let (code, message) = json_cli_error(&error);
+            print!(
+                "{}",
+                zen_agent_cli::json_output::error_envelope(&code, &message)?
+            );
+            std::process::exit(1);
+        }
+    }
+}
+
+fn json_cli_error(error: &anyhow::Error) -> (String, String) {
+    if let Some(client_error) = error.downcast_ref::<zen_agent_client::ClientError>() {
+        let code = match client_error {
+            zen_agent_client::ClientError::Unreachable { .. } => "UNREACHABLE".to_owned(),
+            zen_agent_client::ClientError::InvalidEndpoint { .. } => "INVALID_ENDPOINT".to_owned(),
+            zen_agent_client::ClientError::Timeout { .. } => "TIMEOUT".to_owned(),
+            zen_agent_client::ClientError::RpcFailed { code, .. } => code.clone(),
+        };
+        return (code, zen_agent_client::format_client_error(client_error));
+    }
+
+    (
+        "CLI_ERROR".to_owned(),
+        zen_agent_client::redact_sensitive(&format!("{error:?}")),
+    )
 }
 
 async fn run_cli(cli: Cli) -> Result<()> {
-    let endpoint =
-        zen_agent_cli::config::service_endpoint_with_profile(cli.endpoint, cli.profile_dir)?;
+    let Cli {
+        endpoint,
+        profile_dir,
+        command,
+    } = cli;
 
-    match cli.command {
-        Command::Status => {
-            print!("{}", zen_agent_cli::run_status_command(endpoint).await?);
+    match command {
+        Command::Call { method, params } => {
+            let endpoint =
+                match zen_agent_cli::config::service_endpoint_with_profile(endpoint, profile_dir) {
+                    Ok(endpoint) => endpoint,
+                    Err(error) => {
+                        let error = anyhow::Error::new(error);
+                        let (code, message) = json_cli_error(&error);
+                        print!(
+                            "{}",
+                            zen_agent_cli::json_output::error_envelope(&code, &message)?
+                        );
+                        std::process::exit(1);
+                    }
+                };
+            print_json_command_result(zen_agent_cli::run_call_command(endpoint, method, params))
+                .await?;
+            Ok(())
         }
+        command => {
+            let endpoint =
+                zen_agent_cli::config::service_endpoint_with_profile(endpoint, profile_dir)?;
+            run_cli_command(endpoint, command).await
+        }
+    }
+}
+
+async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
+    match command {
+        Command::Status { json } => {
+            if json {
+                print_json_command_result(zen_agent_cli::run_status_json_command(endpoint)).await?;
+            } else {
+                print!("{}", zen_agent_cli::run_status_command(endpoint).await?);
+            }
+        }
+        Command::Call { .. } => unreachable!("call command is handled before endpoint resolution"),
         Command::StartSession => {
             print!(
                 "{}",
@@ -3585,8 +3699,12 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 }
             },
         },
-        Command::Tasks => {
-            print!("{}", zen_agent_cli::run_tasks_command(endpoint).await?);
+        Command::Tasks { json } => {
+            if json {
+                print_json_command_result(zen_agent_cli::run_tasks_json_command(endpoint)).await?;
+            } else {
+                print!("{}", zen_agent_cli::run_tasks_command(endpoint).await?);
+            }
         }
         Command::TaskGraph { command } => match command {
             TaskGraphCommand::List { limit } => {
@@ -3693,17 +3811,28 @@ async fn run_cli(cli: Cli) -> Result<()> {
             session_id,
             after_sequence_no,
             limit,
+            json,
         } => {
-            print!(
-                "{}",
-                zen_agent_cli::run_inspect_session_command(
+            if json {
+                print_json_command_result(zen_agent_cli::run_inspect_session_json_command(
                     endpoint,
                     session_id,
                     after_sequence_no,
                     limit,
-                )
-                .await?
-            );
+                ))
+                .await?;
+            } else {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_inspect_session_command(
+                        endpoint,
+                        session_id,
+                        after_sequence_no,
+                        limit,
+                    )
+                    .await?
+                );
+            }
         }
         Command::Task { task_id } => {
             print!(
@@ -3715,17 +3844,28 @@ async fn run_cli(cli: Cli) -> Result<()> {
             task_id,
             after_sequence_no,
             limit,
+            json,
         } => {
-            print!(
-                "{}",
-                zen_agent_cli::run_inspect_task_command(
+            if json {
+                print_json_command_result(zen_agent_cli::run_inspect_task_json_command(
                     endpoint,
                     task_id,
                     after_sequence_no,
-                    limit
-                )
-                .await?
-            );
+                    limit,
+                ))
+                .await?;
+            } else {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_inspect_task_command(
+                        endpoint,
+                        task_id,
+                        after_sequence_no,
+                        limit
+                    )
+                    .await?
+                );
+            }
         }
         Command::CancelTask { task_id, note } => {
             print!(
@@ -3733,11 +3873,18 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 zen_agent_cli::run_cancel_task_command(endpoint, task_id, note).await?
             );
         }
-        Command::Transcript { session_id } => {
-            print!(
-                "{}",
-                zen_agent_cli::run_transcript_command(endpoint, session_id).await?
-            );
+        Command::Transcript { session_id, json } => {
+            if json {
+                print_json_command_result(zen_agent_cli::run_transcript_json_command(
+                    endpoint, session_id,
+                ))
+                .await?;
+            } else {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_transcript_command(endpoint, session_id).await?
+                );
+            }
         }
         Command::InterruptSession { session_id } => {
             print!(
