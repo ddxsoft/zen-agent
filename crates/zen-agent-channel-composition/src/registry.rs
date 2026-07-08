@@ -7,9 +7,9 @@ use zen_agent_adapters::{
 };
 use zen_agent_ports::{
     ChannelAdapterPort, ChannelCheckHandle, ChannelInboundHandle, ChannelOutboundHandle,
-    ChannelStreamCapability, ChannelStreamDeliveryPort, ChannelStreamHandle,
-    ChannelTransportPort, ChannelTransportRegistryDiagnostic, ChannelTransportRegistryPort,
-    FeishuOutboundTransportPort, CHANNEL_TRANSPORT_REGISTRY_REDACTION_MARKER,
+    ChannelStreamCapability, ChannelStreamDeliveryPort, ChannelStreamHandle, ChannelTransportPort,
+    ChannelTransportRegistryDiagnostic, ChannelTransportRegistryPort, FeishuOutboundTransportPort,
+    CHANNEL_TRANSPORT_REGISTRY_REDACTION_MARKER,
 };
 
 #[derive(Clone, Default)]
@@ -142,9 +142,9 @@ impl ChannelTransportRegistryPort for ChannelTransportRegistry {
     ) -> Result<Option<ChannelStreamHandle>> {
         match Self::adapter_kind(adapter_id)? {
             RegistryAdapterKind::Email => Ok(None),
-            RegistryAdapterKind::Feishu => {
-                Ok(Some(ChannelStreamHandle::StreamDelivery(self.feishu_stream()?)))
-            }
+            RegistryAdapterKind::Feishu => Ok(Some(ChannelStreamHandle::StreamDelivery(
+                self.feishu_stream()?,
+            ))),
         }
     }
 

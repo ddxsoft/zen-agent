@@ -4,8 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use zen_agent_domain::FeishuChannelConfig;
 
-pub const CHANNEL_STREAM_DELIVERY_REDACTION_MARKER: &str =
-    "redacted:channel-stream-delivery:v1";
+pub const CHANNEL_STREAM_DELIVERY_REDACTION_MARKER: &str = "redacted:channel-stream-delivery:v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelStreamCapability {

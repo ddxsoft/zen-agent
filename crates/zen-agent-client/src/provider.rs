@@ -5,9 +5,8 @@ use crate::mapping::{
     map_provider_status_snapshot,
 };
 use crate::snapshots::{
-    ExternalSourceTrustPolicySnapshot, ExternalSourceTrustUpsertRequest,
-    ModelDescriptorSnapshot, ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot,
-    ProviderStatusSnapshot,
+    ExternalSourceTrustPolicySnapshot, ExternalSourceTrustUpsertRequest, ModelDescriptorSnapshot,
+    ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot,
 };
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
@@ -17,9 +16,7 @@ use zen_agent_proto::control::{
     UpsertExternalSourceTrustPolicyRequest,
 };
 
-pub async fn get_provider_status(
-    endpoint: String,
-) -> Result<ProviderStatusSnapshot, ClientError> {
+pub async fn get_provider_status(endpoint: String) -> Result<ProviderStatusSnapshot, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut provider = ProviderControlClient::new(channel);
     let reply = provider

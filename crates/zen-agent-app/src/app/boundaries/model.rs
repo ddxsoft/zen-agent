@@ -171,11 +171,14 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
         if !config.enabled {
             return Ok(None);
         }
-        let events = self.handles.runtime_events.list_session_events(session_id).await?;
-        let Some(evidence) = crate::task::diagnostics::latest_channel_prompt_evidence(
-            &events,
-            Some(task_id),
-        ) else {
+        let events = self
+            .handles
+            .runtime_events
+            .list_session_events(session_id)
+            .await?;
+        let Some(evidence) =
+            crate::task::diagnostics::latest_channel_prompt_evidence(&events, Some(task_id))
+        else {
             return Ok(None);
         };
         let payload = channel_prompt_evidence_payload_from_diagnostic(evidence);

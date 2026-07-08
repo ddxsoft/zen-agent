@@ -23,12 +23,12 @@ pub fn resolve_service_endpoint(
 
     let profile_dir = explicit_profile_dir.unwrap_or_else(default_profile_dir);
     let layout = LocalProfileLayout::from_profile_dir(profile_dir);
-    if let Some(config) = load_client_profile_config(&layout.client_config_path)
-        .map_err(|err| ClientError::InvalidEndpoint {
+    if let Some(config) = load_client_profile_config(&layout.client_config_path).map_err(|err| {
+        ClientError::InvalidEndpoint {
             endpoint: layout.client_config_path.display().to_string(),
             reason: err.to_string(),
-        })?
-    {
+        }
+    })? {
         return Ok(config.service_endpoint);
     }
 

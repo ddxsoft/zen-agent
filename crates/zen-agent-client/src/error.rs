@@ -4,20 +4,10 @@ const REDACTED: &str = "[REDACTED]";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientError {
-    Unreachable {
-        endpoint: String,
-    },
-    InvalidEndpoint {
-        endpoint: String,
-        reason: String,
-    },
-    Timeout {
-        endpoint: String,
-    },
-    RpcFailed {
-        code: String,
-        message: String,
-    },
+    Unreachable { endpoint: String },
+    InvalidEndpoint { endpoint: String, reason: String },
+    Timeout { endpoint: String },
+    RpcFailed { code: String, message: String },
 }
 
 impl fmt::Display for ClientError {
@@ -36,10 +26,12 @@ pub fn validate_endpoint(endpoint: &str) -> Result<(), ClientError> {
             reason: "endpoint must not be empty".to_owned(),
         });
     }
-    trimmed.parse::<http::Uri>().map_err(|err| ClientError::InvalidEndpoint {
-        endpoint: endpoint.to_owned(),
-        reason: err.to_string(),
-    })?;
+    trimmed
+        .parse::<http::Uri>()
+        .map_err(|err| ClientError::InvalidEndpoint {
+            endpoint: endpoint.to_owned(),
+            reason: err.to_string(),
+        })?;
     Ok(())
 }
 
@@ -153,8 +145,7 @@ mod tests {
 
     #[test]
     fn redact_sensitive_handles_multiple_patterns() {
-        let input =
-            "Bearer tok1 and tenant_access_token=sec2 app_secret=sec3 trailing";
+        let input = "Bearer tok1 and tenant_access_token=sec2 app_secret=sec3 trailing";
         let out = redact_sensitive(input);
         assert!(!out.contains("tok1"));
         assert!(!out.contains("sec2"));
@@ -170,7 +161,10 @@ mod tests {
         for input in ["bearer tok", "BEARER tok", "BeArEr tok"] {
             let out = redact_sensitive(input);
             assert!(!out.contains("tok"), "token leaked for {input:?}: {out}");
-            assert!(out.contains("[REDACTED]"), "no redaction for {input:?}: {out}");
+            assert!(
+                out.contains("[REDACTED]"),
+                "no redaction for {input:?}: {out}"
+            );
         }
     }
 
@@ -191,7 +185,10 @@ mod tests {
             endpoint: "http://host/?Bearer abc.def.ghi".to_owned(),
         };
         let formatted = format_client_error(&err);
-        assert!(!formatted.contains("abc.def.ghi"), "endpoint token leaked: {formatted}");
+        assert!(
+            !formatted.contains("abc.def.ghi"),
+            "endpoint token leaked: {formatted}"
+        );
         assert!(formatted.contains("[REDACTED]"));
     }
 }

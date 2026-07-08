@@ -671,12 +671,10 @@ async fn channel_worker_lease_acquire_renew_release() -> Result<()> {
         .await?;
     assert!(!blocked.acquired);
     assert_eq!(blocked.contention_state, "held_by_other_process");
-    assert!(
-        blocked
-            .backoff_reason
-            .as_deref()
-            .is_some_and(|reason| reason.contains("lease_held"))
-    );
+    assert!(blocked
+        .backoff_reason
+        .as_deref()
+        .is_some_and(|reason| reason.contains("lease_held")));
 
     let renewed = store
         .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
@@ -688,7 +686,10 @@ async fn channel_worker_lease_acquire_renew_release() -> Result<()> {
         .await?;
     assert!(renewed.acquired);
     assert_eq!(
-        renewed.record.as_ref().map(|record| record.holder_id.as_str()),
+        renewed
+            .record
+            .as_ref()
+            .map(|record| record.holder_id.as_str()),
         Some("worker-a")
     );
     assert_eq!(
@@ -738,12 +739,10 @@ async fn channel_worker_lease_acquire_renew_release() -> Result<()> {
             now + Duration::seconds(16),
         )
         .await?;
-    assert!(
-        store
-            .get_channel_delivery_worker_lease(CHANNEL_DELIVERY_WORKER_LEASE_NAME)
-            .await?
-            .is_none()
-    );
+    assert!(store
+        .get_channel_delivery_worker_lease(CHANNEL_DELIVERY_WORKER_LEASE_NAME)
+        .await?
+        .is_none());
     Ok(())
 }
 
@@ -776,7 +775,10 @@ async fn stale_channel_worker_lease_can_be_reacquired() -> Result<()> {
     assert!(reacquired.acquired);
     assert_eq!(reacquired.contention_state, "stale_reacquired");
     assert_eq!(
-        reacquired.record.as_ref().map(|record| record.holder_id.as_str()),
+        reacquired
+            .record
+            .as_ref()
+            .map(|record| record.holder_id.as_str()),
         Some("worker-b")
     );
     assert_eq!(
@@ -842,18 +844,20 @@ async fn channel_worker_lease_concurrent_acquire_has_single_winner() -> Result<(
     let race_now = now + Duration::seconds(2);
 
     for attempt in 0..20 {
-        setup.release_channel_delivery_worker_lease(
-            CHANNEL_DELIVERY_WORKER_LEASE_NAME,
-            "worker-a",
-            race_now,
-        )
-        .await?;
-        setup.release_channel_delivery_worker_lease(
-            CHANNEL_DELIVERY_WORKER_LEASE_NAME,
-            "worker-b",
-            race_now,
-        )
-        .await?;
+        setup
+            .release_channel_delivery_worker_lease(
+                CHANNEL_DELIVERY_WORKER_LEASE_NAME,
+                "worker-a",
+                race_now,
+            )
+            .await?;
+        setup
+            .release_channel_delivery_worker_lease(
+                CHANNEL_DELIVERY_WORKER_LEASE_NAME,
+                "worker-b",
+                race_now,
+            )
+            .await?;
 
         let barrier = Arc::new(Barrier::new(3));
         let mut tasks = Vec::new();
@@ -865,12 +869,14 @@ async fn channel_worker_lease_concurrent_acquire_has_single_winner() -> Result<(
                 let store = SqliteRuntimeStateStore::connect(&db_url).await?;
                 barrier.wait().await;
                 store
-                    .acquire_or_renew_channel_delivery_worker_lease(ChannelWorkerLeaseAcquireRequest {
-                        lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
-                        holder_id,
-                        now: race_now,
-                        ttl: Duration::seconds(30),
-                    })
+                    .acquire_or_renew_channel_delivery_worker_lease(
+                        ChannelWorkerLeaseAcquireRequest {
+                            lease_name: CHANNEL_DELIVERY_WORKER_LEASE_NAME.to_owned(),
+                            holder_id,
+                            now: race_now,
+                            ttl: Duration::seconds(30),
+                        },
+                    )
                     .await
             }));
         }
@@ -882,7 +888,10 @@ async fn channel_worker_lease_concurrent_acquire_has_single_winner() -> Result<(
         }
 
         let winners = results.iter().filter(|result| result.acquired).count();
-        assert_eq!(winners, 1, "attempt {attempt} should have exactly one winner");
+        assert_eq!(
+            winners, 1,
+            "attempt {attempt} should have exactly one winner"
+        );
         assert!(results.iter().all(|result| {
             result.acquired || result.contention_state == "held_by_other_process"
         }));

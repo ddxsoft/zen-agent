@@ -951,7 +951,7 @@ async fn production_reduction_context_uses_prompt_checkpoint_and_guard_state() -
 
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_memory_aware()
+        .build_app()
         .await?;
     let started = service.session().start_session().await?;
     let reply = service

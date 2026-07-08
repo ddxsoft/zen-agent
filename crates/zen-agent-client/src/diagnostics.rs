@@ -1,12 +1,12 @@
 use crate::error::ClientError;
 use crate::mapping::{
     map_aggregated_diagnostics_snapshot, map_canary_promotion_record_snapshot,
-    map_readiness_snapshot, map_reduction_metrics_rollup_key, map_reduction_metrics_rollup_snapshot,
+    map_readiness_snapshot, map_reduction_metrics_rollup_key,
+    map_reduction_metrics_rollup_snapshot,
 };
 use crate::snapshots::{
-    AggregatedDiagnosticsSnapshot, CanaryPromotionRecordSnapshot,
-    ReadinessCommand, ReadinessSnapshot, RecordCanaryPromotionAssessmentInput,
-    ReductionMetricsRollupSnapshot,
+    AggregatedDiagnosticsSnapshot, CanaryPromotionRecordSnapshot, ReadinessCommand,
+    ReadinessSnapshot, RecordCanaryPromotionAssessmentInput, ReductionMetricsRollupSnapshot,
 };
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient, GetAggregatedDiagnosticsRequest,

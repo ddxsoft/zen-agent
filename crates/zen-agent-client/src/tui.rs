@@ -82,7 +82,8 @@ pub async fn fetch_mcp_authorization_status(
 pub async fn fetch_provider_profiles(
     endpoint: String,
 ) -> Result<Vec<ProviderProfileSnapshot>, ClientError> {
-    let (_active_profile_name, profiles) = crate::provider::list_provider_profiles(endpoint).await?;
+    let (_active_profile_name, profiles) =
+        crate::provider::list_provider_profiles(endpoint).await?;
     Ok(profiles)
 }
 

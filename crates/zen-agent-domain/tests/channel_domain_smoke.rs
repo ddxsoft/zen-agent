@@ -542,15 +542,15 @@ fn channel_delivery_source_supports_stream_terminal_reasons() {
         .validate()
         .expect("finalized source is redaction safe");
 
-    let fallback = ChannelDeliverySource::stream_fallback_reply(
-        "task:***5678",
-        "stream_finalize_failed",
-    );
+    let fallback =
+        ChannelDeliverySource::stream_fallback_reply("task:***5678", "stream_finalize_failed");
     assert_eq!(
         fallback.reason_code.as_deref(),
         Some("stream_finalize_failed")
     );
-    fallback.validate().expect("fallback source is redaction safe");
+    fallback
+        .validate()
+        .expect("fallback source is redaction safe");
 }
 
 #[test]
@@ -613,9 +613,7 @@ fn channel_delivery_worker_lease_record_validates_redaction_safe_state() -> anyh
 
 #[test]
 fn channel_delivery_worker_lease_rejects_secret_like_holder_and_result() {
-    use zen_agent_domain::{
-        ChannelDeliveryWorkerLeaseRecord, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
-    };
+    use zen_agent_domain::{ChannelDeliveryWorkerLeaseRecord, CHANNEL_DELIVERY_WORKER_LEASE_NAME};
 
     let now = OffsetDateTime::now_utc();
     let secret_holder = ChannelDeliveryWorkerLeaseRecord {

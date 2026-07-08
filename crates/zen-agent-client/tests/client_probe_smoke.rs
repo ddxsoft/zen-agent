@@ -56,17 +56,17 @@ fn endpoint_falls_back_to_profile_file_before_default() -> Result<(), Box<dyn st
         r#"{"service_endpoint":"http://127.0.0.1:61111"}"#,
     )?;
 
-    let endpoint = zen_agent_client::config::resolve_service_endpoint(
-        None,
-        Some(layout.profile_dir),
-    )?;
+    let endpoint =
+        zen_agent_client::config::resolve_service_endpoint(None, Some(layout.profile_dir))?;
     assert_eq!(endpoint, "http://127.0.0.1:61111");
     Ok(())
 }
 
 #[tokio::test]
 async fn connect_rejects_invalid_endpoint_before_network() {
-    let err = zen_agent_client::ZenAgentClient::connect("").await.unwrap_err();
+    let err = zen_agent_client::ZenAgentClient::connect("")
+        .await
+        .unwrap_err();
     assert!(matches!(
         err,
         zen_agent_client::ClientError::InvalidEndpoint { .. }

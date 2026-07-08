@@ -13,12 +13,11 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelStorePort, ChannelTransportPort,
     ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult, ChannelWorkerLeasePort,
-    ChannelWorkerLeaseTickRecordRequest, FeishuCallbackHeaders,
-    FeishuCallbackVerificationRequest, FeishuCallbackVerificationResult,
-    FeishuCallbackVerifierPort, FeishuOutboundTransportPort, FeishuSendTextRequest,
-    FeishuSendTextResult, FeishuTransportCheckRequest, FeishuTransportCheckResult,
-    NormalizedChannelInbound, OutboundChannelMessage, TransportPollBatch, TransportSendOutcome,
-    TransportTestResult,
+    ChannelWorkerLeaseTickRecordRequest, FeishuCallbackHeaders, FeishuCallbackVerificationRequest,
+    FeishuCallbackVerificationResult, FeishuCallbackVerifierPort, FeishuOutboundTransportPort,
+    FeishuSendTextRequest, FeishuSendTextResult, FeishuTransportCheckRequest,
+    FeishuTransportCheckResult, NormalizedChannelInbound, OutboundChannelMessage,
+    TransportPollBatch, TransportSendOutcome, TransportTestResult,
 };
 
 #[tokio::test]
@@ -978,9 +977,7 @@ async fn feishu_delivery_port_exposes_transport_check_and_text_send_contracts() 
 #[tokio::test]
 async fn channel_worker_lease_port_contract_acquires_and_records_tick() -> anyhow::Result<()> {
     use std::sync::{Arc, Mutex};
-    use zen_agent_domain::{
-        ChannelDeliveryWorkerLeaseRecord, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
-    };
+    use zen_agent_domain::{ChannelDeliveryWorkerLeaseRecord, CHANNEL_DELIVERY_WORKER_LEASE_NAME};
 
     #[derive(Default)]
     struct MemoryLease {

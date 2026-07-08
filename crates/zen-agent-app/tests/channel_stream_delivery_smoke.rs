@@ -62,7 +62,10 @@ impl Default for ScriptedStreamDelivery {
 
 #[async_trait]
 impl ChannelStreamDeliveryPort for ScriptedStreamDelivery {
-    async fn send_draft(&self, request: ChannelStreamDraftRequest) -> Result<ChannelStreamDraftResult> {
+    async fn send_draft(
+        &self,
+        request: ChannelStreamDraftRequest,
+    ) -> Result<ChannelStreamDraftResult> {
         self.calls
             .lock()
             .expect("calls mutex")
@@ -250,12 +253,9 @@ async fn wait_for_recorded_call(stream: Arc<ScriptedStreamDelivery>, expected: &
 
 #[tokio::test]
 async fn task_completion_hook_uses_stream_when_enabled_and_capable() -> Result<()> {
-    let fixture = build_feishu_stream_fixture_with_streaming_hook(
-        "hook1",
-        None,
-        supervisor_config(true, 1),
-    )
-    .await?;
+    let fixture =
+        build_feishu_stream_fixture_with_streaming_hook("hook1", None, supervisor_config(true, 1))
+            .await?;
 
     let accepted = fixture
         .service
@@ -283,7 +283,11 @@ async fn task_completion_hook_uses_stream_when_enabled_and_capable() -> Result<(
             "finalize:hook streamed".to_owned(),
         ]
     );
-    let attempts = fixture.service.channel().list_channel_delivery_attempts(10).await?;
+    let attempts = fixture
+        .service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?;
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].state, "SENT");
     assert_eq!(attempts[0].thread_binding_id, fixture.thread_binding_id);
@@ -363,7 +367,11 @@ async fn task_completion_hook_ignores_historical_session_interrupt_after_resume(
             "finalize:hook streamed".to_owned(),
         ]
     );
-    let attempts = fixture.service.channel().list_channel_delivery_attempts(10).await?;
+    let attempts = fixture
+        .service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?;
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].state, "SENT");
     Ok(())
@@ -416,7 +424,11 @@ async fn stream_draft_update_finalize_records_sent_attempt() -> Result<()> {
         ]
     );
 
-    let attempts = fixture.service.channel().list_channel_delivery_attempts(10).await?;
+    let attempts = fixture
+        .service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?;
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].state, "SENT");
     assert_eq!(attempts[0].thread_binding_id, fixture.thread_binding_id);
@@ -565,7 +577,11 @@ async fn stream_finalize_success_does_not_queue_atomic_duplicate() -> Result<()>
         .await?
         .expect("existing task delivery link");
 
-    let attempts = fixture.service.channel().list_channel_delivery_attempts(10).await?;
+    let attempts = fixture
+        .service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?;
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].state, "SENT");
     assert_eq!(linked.delivery_state, "LINKED");
@@ -609,10 +625,17 @@ async fn stream_edit_failure_latches_and_falls_back_to_outbox() -> Result<()> {
     assert_eq!(outcome.terminal_state, "atomic_fallback");
     assert_eq!(outcome.fallback_reason.as_deref(), Some("edit_disabled"));
     let calls = fixture.stream.recorded_calls();
-    assert_eq!(calls, vec!["send:hello ".to_owned(), "update:hello ".to_owned()]);
+    assert_eq!(
+        calls,
+        vec!["send:hello ".to_owned(), "update:hello ".to_owned()]
+    );
     assert!(!calls.iter().any(|call| call.starts_with("finalize:")));
 
-    let attempts = fixture.service.channel().list_channel_delivery_attempts(10).await?;
+    let attempts = fixture
+        .service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?;
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].state, "QUEUED");
     Ok(())
@@ -754,7 +777,11 @@ async fn stream_missing_config_uses_atomic_outbox() -> Result<()> {
         Some("stream_config_missing")
     );
     assert!(fixture.stream.recorded_calls().is_empty());
-    let attempts = fixture.service.channel().list_channel_delivery_attempts(10).await?;
+    let attempts = fixture
+        .service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?;
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].state, "QUEUED");
     Ok(())
@@ -872,10 +899,7 @@ async fn empty_final_text_skips_channel_delivery_with_redaction_safe_reason() ->
         .await?;
 
     assert_eq!(outcome.terminal_state, "skipped_empty_final_text");
-    assert_eq!(
-        outcome.fallback_reason.as_deref(),
-        Some("empty_final_text")
-    );
+    assert_eq!(outcome.fallback_reason.as_deref(), Some("empty_final_text"));
     assert!(fixture.stream.recorded_calls().is_empty());
     assert!(fixture
         .service
@@ -1099,14 +1123,7 @@ async fn build_feishu_stream_fixture_with_streaming_hook_bound_to_resumed_sessio
         .session()
         .resume_session(started.session_id.clone())
         .await?;
-    finish_feishu_stream_fixture_setup(
-        name,
-        true,
-        stream,
-        service,
-        Some(started.session_id),
-    )
-    .await
+    finish_feishu_stream_fixture_setup(name, true, stream, service, Some(started.session_id)).await
 }
 
 async fn finish_feishu_stream_fixture_setup(

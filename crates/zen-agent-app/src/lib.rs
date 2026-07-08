@@ -61,16 +61,16 @@ pub use channel::api::{
     FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
     GatewaySubmitPromptResult,
 };
-pub use channel::workflow::stream::{
-    run_channel_stream_supervisor, ChannelStreamSupervisorConfig, ChannelStreamSupervisorInput,
-    ChannelStreamSupervisorOutcome,
-};
 pub use channel::snapshot::{
     ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
     ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
     ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
     ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, FeishuProductionConfigSnapshot,
     FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
+};
+pub use channel::workflow::stream::{
+    run_channel_stream_supervisor, ChannelStreamSupervisorConfig, ChannelStreamSupervisorInput,
+    ChannelStreamSupervisorOutcome,
 };
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,

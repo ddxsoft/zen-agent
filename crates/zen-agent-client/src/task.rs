@@ -4,16 +4,16 @@ use crate::mapping::{
     map_task_snapshot, map_tool_call_snapshot,
 };
 use crate::snapshots::{
-    ChannelPromptEvidenceSnapshot, CreateDelegatedTaskPlanCommand,
-    DelegatedTaskPlanSnapshot, DelegatedTaskScopeSnapshot, DraftFollowUpResumeSnapshot,
-    TaskDiagnosticsSnapshot, TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
+    ChannelPromptEvidenceSnapshot, CreateDelegatedTaskPlanCommand, DelegatedTaskPlanSnapshot,
+    DelegatedTaskScopeSnapshot, DraftFollowUpResumeSnapshot, TaskDiagnosticsSnapshot,
+    TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
     TaskGraphResumeProjectionSnapshot, TaskSnapshot,
 };
 use crate::util::non_empty;
 use zen_agent_proto::control::{
-    diagnostics_control_client::DiagnosticsControlClient,
-    task_control_client::TaskControlClient, CancelChildTaskRequest, CancelTaskGraphRequest,
-    CancelTaskRequest, CreateDelegatedTaskPlanRequest,
+    diagnostics_control_client::DiagnosticsControlClient, task_control_client::TaskControlClient,
+    CancelChildTaskRequest, CancelTaskGraphRequest, CancelTaskRequest,
+    CreateDelegatedTaskPlanRequest,
     DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot, GetTaskDiagnosticsRequest,
     GetTaskGraphRequest, GetTaskRequest, ListTaskGraphsRequest, ListTasksRequest,
     ResumeParentFromTaskGraphRequest, ReviewDelegatedTaskPlanRequest,
@@ -66,14 +66,10 @@ pub async fn get_task_diagnostics(
         .into_inner();
 
     Ok(TaskDiagnosticsSnapshot {
-        task: map_task_snapshot(
-            reply
-                .task
-                .ok_or_else(|| ClientError::RpcFailed {
-                    code: "MISSING_FIELD".to_owned(),
-                    message: "task should exist".to_owned(),
-                })?,
-        ),
+        task: map_task_snapshot(reply.task.ok_or_else(|| ClientError::RpcFailed {
+            code: "MISSING_FIELD".to_owned(),
+            message: "task should exist".to_owned(),
+        })?),
         latest_approval: reply.latest_approval.map(map_approval_snapshot),
         background_jobs: reply
             .background_jobs
@@ -244,14 +240,12 @@ pub async fn cancel_task(
         .await
         .map_err(crate::connect::map_status)?
         .into_inner();
-    Ok(map_task_snapshot(
-        reply
-            .task
-            .ok_or_else(|| ClientError::RpcFailed {
-                code: "MISSING_FIELD".to_owned(),
-                message: "task should exist".to_owned(),
-            })?,
-    ))
+    Ok(map_task_snapshot(reply.task.ok_or_else(|| {
+        ClientError::RpcFailed {
+            code: "MISSING_FIELD".to_owned(),
+            message: "task should exist".to_owned(),
+        }
+    })?))
 }
 
 fn map_channel_prompt_evidence_snapshot(
@@ -425,7 +419,10 @@ mod tests {
         assert_eq!(snapshot.root_task_id, "root-1");
         assert_eq!(snapshot.inspected_task_id, "task-1");
         assert_eq!(snapshot.parent_task_id, None);
-        assert_eq!(snapshot.latest_child_approval, Some("approval-1".to_owned()));
+        assert_eq!(
+            snapshot.latest_child_approval,
+            Some("approval-1".to_owned())
+        );
         assert_eq!(snapshot.children.len(), 1);
         assert_eq!(snapshot.children[0].task_id, "child-1");
     }

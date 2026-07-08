@@ -11,8 +11,8 @@ use zen_agent_core::{
     ProviderCapabilityProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
-    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
-    MemoryDepositionPolicy, summarize_channel_delivery_worker_holder,
+    summarize_channel_delivery_worker_holder, MemoryArchivistMode, MemoryArchivistPreset,
+    MemoryArchivistThresholds, MemoryArchivistTrigger, MemoryDepositionPolicy,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

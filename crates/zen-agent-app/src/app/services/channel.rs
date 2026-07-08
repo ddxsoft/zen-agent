@@ -33,10 +33,10 @@ use crate::{
         snapshot::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
             ChannelDeliveryTickResult, ChannelDeliveryWorkerStatusSnapshot,
-            ChannelIdentityBindingSnapshot,
-            ChannelIngressDiagnosticSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
-            ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
-            FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
+            ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelSnapshot,
+            ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot,
+            ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
+            QueuedChannelDeliverySnapshot,
         },
         workflow::{
             binding as binding_workflow, delivery as delivery_workflow,

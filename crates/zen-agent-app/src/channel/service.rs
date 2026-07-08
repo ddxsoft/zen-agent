@@ -21,9 +21,7 @@ use crate::{
         ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
         QueuedChannelDeliverySnapshot,
     },
-    channel::workflow::{
-        feishu_callback as feishu_callback_workflow, stream as stream_workflow,
-    },
+    channel::workflow::{feishu_callback as feishu_callback_workflow, stream as stream_workflow},
 };
 
 #[async_trait]

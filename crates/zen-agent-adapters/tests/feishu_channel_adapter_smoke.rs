@@ -11,10 +11,9 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ChannelStreamAbandonRequest, ChannelStreamDeliveryPort, ChannelStreamDraftRequest,
-    ChannelStreamFinalizeRequest, ChannelStreamUpdateRequest,
-    CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
-    FeishuCallbackHeaders, FeishuCallbackVerificationRequest, FeishuCallbackVerifierPort,
-    FeishuOutboundTransportPort, FeishuSendTextRequest, FeishuTransportCheckRequest,
+    ChannelStreamFinalizeRequest, ChannelStreamUpdateRequest, FeishuCallbackHeaders,
+    FeishuCallbackVerificationRequest, FeishuCallbackVerifierPort, FeishuOutboundTransportPort,
+    FeishuSendTextRequest, FeishuTransportCheckRequest, CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
 };
 
 const VERIFICATION_TOKEN: &str = "fixture-token";
@@ -457,8 +456,7 @@ async fn outbound_feishu_does_not_return_raw_token_or_secret() -> anyhow::Result
 }
 
 #[tokio::test]
-async fn outbound_feishu_text_draft_lifecycle_uses_feishu_message_boundary(
-) -> anyhow::Result<()> {
+async fn outbound_feishu_text_draft_lifecycle_uses_feishu_message_boundary() -> anyhow::Result<()> {
     let stream_config = stream_config(
         "feishu.production",
         "cli_a***stream",
@@ -633,13 +631,15 @@ async fn outbound_feishu_text_draft_result_is_redaction_safe() -> anyhow::Result
     assert!(!serialized.contains("fixture-app-secret-stream"));
     assert!(!serialized.contains("tenant_access_token"));
     assert!(!serialized.contains("om_fixture_draft"));
-    assert_eq!(draft.provider_message_id_summary.as_deref(), Some("om:***raft"));
+    assert_eq!(
+        draft.provider_message_id_summary.as_deref(),
+        Some("om:***raft")
+    );
     Ok(())
 }
 
 #[tokio::test]
-async fn outbound_feishu_text_draft_error_path_does_not_leak_raw_response() -> anyhow::Result<()>
-{
+async fn outbound_feishu_text_draft_error_path_does_not_leak_raw_response() -> anyhow::Result<()> {
     let adapter = outbound_adapter_with_secret(
         "credential://channel/feishu/app-secret-stream",
         "fixture-app-secret-stream",

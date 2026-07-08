@@ -444,7 +444,6 @@ async fn task_completion_delivery_idempotency_covers_stream_sent() -> anyhow::Re
     Ok(())
 }
 
-
 #[tokio::test]
 async fn delivery_retry_schedules_next_attempt_then_degrades_when_exhausted() -> anyhow::Result<()>
 {
@@ -581,7 +580,10 @@ async fn delivery_worker_lease_allows_only_one_ticker_holder() -> anyhow::Result
         second.backoff_reason.as_deref(),
         Some("lease_held_by_other_process")
     );
-    assert_eq!(second.last_tick_result_summary, first.last_tick_result_summary);
+    assert_eq!(
+        second.last_tick_result_summary,
+        first.last_tick_result_summary
+    );
     Ok(())
 }
 
@@ -859,7 +861,7 @@ async fn feishu_transport_send_tick_remains_disabled_for_m1_foundation() -> anyh
             operator_id: "operator:test".to_owned(),
         })
         .await?;
-    let accepted = service
+    let _accepted = service
         .channel()
         .submit_channel_ingress(ChannelIngressRequest {
             adapter_id: "feishu.default".to_owned(),
@@ -873,10 +875,6 @@ async fn feishu_transport_send_tick_remains_disabled_for_m1_foundation() -> anyh
             skill_names: vec![],
         })
         .await?;
-    service
-        .channel()
-        .queue_channel_assistant_response(&accepted.session_id, "fixture reply".to_owned())
-        .await?;
 
     let tick = service
         .channel()
@@ -885,6 +883,7 @@ async fn feishu_transport_send_tick_remains_disabled_for_m1_foundation() -> anyh
 
     assert_eq!(tick.retry_scheduled, 1);
     let attempts = service.channel().list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts.len(), 1);
     assert_eq!(
         attempts[0].last_error,
         "channel.registry.outbound_requires_feishu_tick"

@@ -35,8 +35,7 @@ impl ChannelStreamDeliveryPort for NoopStreamDelivery {
             ),
             provider_message_id_summary: Some("om:***raft".to_owned()),
             adapter_payload_hash:
-                "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                    .to_owned(),
+                "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
             redaction_marker: CHANNEL_STREAM_DELIVERY_REDACTION_MARKER.to_owned(),
             message: Some("draft created".to_owned()),
         })
@@ -51,7 +50,10 @@ impl ChannelStreamDeliveryPort for NoopStreamDelivery {
 
     async fn finalize_draft(&self, request: ChannelStreamFinalizeRequest) -> anyhow::Result<()> {
         assert_eq!(request.handle.adapter_id(), "feishu.default");
-        assert_eq!(request.config.app_secret_ref, "credential://ports/feishu/app-secret");
+        assert_eq!(
+            request.config.app_secret_ref,
+            "credential://ports/feishu/app-secret"
+        );
         assert_eq!(request.text, "hello final");
         Ok(())
     }
@@ -152,8 +154,7 @@ fn feishu_config(adapter_id: &str) -> FeishuChannelConfig {
         encrypted_callback_enabled: true,
         bot_user_id_summary: "ou_***ports".to_owned(),
         base_url_host_summary: "open.feishu.cn".to_owned(),
-        callback_public_url_summary: "https://agent.example.com/ports/feishu/callback"
-            .to_owned(),
+        callback_public_url_summary: "https://agent.example.com/ports/feishu/callback".to_owned(),
         event_mode: FeishuCallbackEventMode::CallbackHttp,
         enabled_event_types: vec!["im.message.receive_v1".to_owned()],
         allowed_chat_types: vec!["group".to_owned()],

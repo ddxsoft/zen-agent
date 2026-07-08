@@ -46,9 +46,9 @@ use crate::{
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
         ChannelDeliveryWorkerStatusSnapshot, ChannelIdentityBindingSnapshot,
-        ChannelIngressDiagnosticSnapshot,
-        ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
-        ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
+        ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
+        ChannelThreadBindingSnapshot, ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
+        QueuedChannelDeliverySnapshot,
     },
     extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest,
     extensions::snapshot::{
@@ -106,20 +106,21 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    AssistantTurnCompletedPayload, ChannelPromptEvidenceRecordedPayload, CompressionLayer, ContextBudgetPolicy,
-    ContextBudgetPolicyOverride, ContextGuardState, ContextPolicySource, ContextReductionPolicy,
-    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, ExperienceRecord,
-    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind,
-    HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionMode,
-    LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot, McpServerCheckEvidence,
-    McpServerOperatorSnapshot, MemoryDepositionPolicy, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall, PersonalBudgetLimit,
-    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SessionId, SkillContextAttachedPayload, SkillContextBlock,
-    SkillVersionId, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId,
-    TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, WatchTrigger,
+    AssistantTurnCompletedPayload, ChannelPromptEvidenceRecordedPayload, CompressionLayer,
+    ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextGuardState, ContextPolicySource,
+    ContextReductionPolicy, ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
+    ExperienceRecord, ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask,
+    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
+    LlmCompactionMode, LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot,
+    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
+    PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
+    SkillContextAttachedPayload, SkillContextBlock, SkillVersionId, StewardshipGoal,
+    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
+    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputContextProjectionRecord, WatchTrigger,
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{

@@ -1,16 +1,16 @@
 use crate::error::ClientError;
 use crate::mapping::{
-    map_autonomy_audit_event_snapshot, map_autonomy_decision_snapshot,
-    map_autonomy_level_snapshot, map_delegation_scope_snapshot,
+    map_autonomy_audit_event_snapshot, map_autonomy_decision_snapshot, map_autonomy_level_snapshot,
+    map_delegation_scope_snapshot,
 };
 use crate::snapshots::{
     AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
     DecideAutonomyCommand, DelegationScopeSnapshot, GrantDelegationScopeCommand,
 };
 use zen_agent_proto::control::{
-    autonomy_control_client::AutonomyControlClient, DecideAutonomyRequest,
-    GetAutonomyLevelRequest, GrantDelegationScopeRequest, ListAutonomyAuditEventsRequest,
-    ListDelegationScopesRequest, RevokeDelegationScopeRequest, SetAutonomyLevelRequest,
+    autonomy_control_client::AutonomyControlClient, DecideAutonomyRequest, GetAutonomyLevelRequest,
+    GrantDelegationScopeRequest, ListAutonomyAuditEventsRequest, ListDelegationScopesRequest,
+    RevokeDelegationScopeRequest, SetAutonomyLevelRequest,
 };
 
 pub async fn set_autonomy_level(

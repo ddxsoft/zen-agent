@@ -121,8 +121,8 @@ use zen_agent_proto::control::{
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, ForwardFeishuCallbackReply,
     ForwardFeishuCallbackRequest, GetAggregatedDiagnosticsReply, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelReply, GetAutonomyLevelRequest, GetCanaryPromotionAssessmentReply,
-    GetCanaryPromotionAssessmentRequest, GetFollowUpReply, GetFollowUpRequest,
-    GetChannelDeliveryWorkerStatusReply, GetChannelDeliveryWorkerStatusRequest,
+    GetCanaryPromotionAssessmentRequest, GetChannelDeliveryWorkerStatusReply,
+    GetChannelDeliveryWorkerStatusRequest, GetFollowUpReply, GetFollowUpRequest,
     GetMcpAuthorizationStatusReply, GetMcpAuthorizationStatusRequest, GetMemoryQualityReply,
     GetMemoryQualityRequest, GetProfileFactReply, GetProfileFactRequest, GetProviderStatusReply,
     GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest, GetScheduleIntentReply,
@@ -2278,9 +2278,7 @@ impl ChannelControl for ControlPlaneGrpc {
                     expires_at: snapshot.expires_at.unwrap_or_default(),
                     last_tick_started_at: snapshot.last_tick_started_at.unwrap_or_default(),
                     last_tick_finished_at: snapshot.last_tick_finished_at.unwrap_or_default(),
-                    last_tick_result_summary: snapshot
-                        .last_tick_result_summary
-                        .unwrap_or_default(),
+                    last_tick_result_summary: snapshot.last_tick_result_summary.unwrap_or_default(),
                     contention_state: snapshot.contention_state,
                     backoff_reason: snapshot.backoff_reason.unwrap_or_default(),
                 },
@@ -5326,9 +5324,7 @@ where
     if config.channel_delivery_worker_lease_enabled {
         let _ = app_for_shutdown_release
             .channel()
-            .release_channel_delivery_worker_lease(
-                config.channel_delivery_worker_holder_id.clone(),
-            )
+            .release_channel_delivery_worker_lease(config.channel_delivery_worker_holder_id.clone())
             .await;
     }
     server_result?;

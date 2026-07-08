@@ -8,9 +8,7 @@ use zen_agent_domain::{
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream};
 
 use crate::{
-    channel::workflow::stream::{
-        ChannelStreamSupervisorOutcome, ChannelStreamSupervisorSession,
-    },
+    channel::workflow::stream::{ChannelStreamSupervisorOutcome, ChannelStreamSupervisorSession},
     session::workflow::prompt_execution::PromptExecutionWorkflow,
 };
 

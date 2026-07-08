@@ -16,6 +16,7 @@ channels = [
   "dep:serde_json",
   "dep:sha2",
   "dep:time",
+  "dep:tokio",
   "dep:uuid",
   "dep:zen-agent-domain",
   "dep:zen-agent-ports",

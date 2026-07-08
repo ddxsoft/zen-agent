@@ -14,8 +14,8 @@ use crate::util::{non_empty, non_zero, non_zero_i64};
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
     session_control_client::SessionControlClient, GetSessionDiagnosticsRequest, GetSessionRequest,
-    GetSessionTranscriptRequest, InterruptSessionRequest, ResumeSessionRequest, StartSessionRequest,
-    SubmitPromptRequest,
+    GetSessionTranscriptRequest, InterruptSessionRequest, ResumeSessionRequest,
+    StartSessionRequest, SubmitPromptRequest,
 };
 
 pub async fn start_session(endpoint: String) -> Result<SessionSnapshot, ClientError> {
@@ -149,27 +149,21 @@ pub async fn get_session_diagnostics(
         .into_inner();
 
     Ok(SessionDiagnosticsSnapshot {
-        session: map_session_snapshot(
-            reply
-                .session
-                .ok_or_else(|| ClientError::RpcFailed {
-                    code: "MISSING_FIELD".to_owned(),
-                    message: "session should exist".to_owned(),
-                })?,
-        ),
+        session: map_session_snapshot(reply.session.ok_or_else(|| ClientError::RpcFailed {
+            code: "MISSING_FIELD".to_owned(),
+            message: "session should exist".to_owned(),
+        })?),
         latest_task: reply.latest_task.map(map_task_snapshot),
         latest_approval: reply.latest_approval.map(map_approval_snapshot),
         latest_background_job: reply.latest_background_job.map(map_background_job_snapshot),
         tool_diagnostics: reply.tool_diagnostics.map(map_tool_diagnostics_snapshot),
         local_ecosystem: reply.local_ecosystem.map(map_local_ecosystem_snapshot),
-        budget_usage: map_budget_usage_snapshot(
-            reply
-                .budget_usage
-                .ok_or_else(|| ClientError::RpcFailed {
-                    code: "MISSING_FIELD".to_owned(),
-                    message: "budget should exist".to_owned(),
-                })?,
-        ),
+        budget_usage: map_budget_usage_snapshot(reply.budget_usage.ok_or_else(|| {
+            ClientError::RpcFailed {
+                code: "MISSING_FIELD".to_owned(),
+                message: "budget should exist".to_owned(),
+            }
+        })?),
         runtime_events: reply
             .runtime_events
             .into_iter()

@@ -53,7 +53,8 @@ fn events_module_reexports_watch_session_events_until() {
 fn session_module_reexports_session_rpc_functions() {
     let _: fn(String) -> _ = zen_agent_client::start_session;
     let _: fn(String, String, String) -> _ = zen_agent_client::submit_prompt;
-    let _: fn(String, String, String, Vec<String>) -> _ = zen_agent_client::submit_prompt_with_skills;
+    let _: fn(String, String, String, Vec<String>) -> _ =
+        zen_agent_client::submit_prompt_with_skills;
     let _: fn(String, String) -> _ = zen_agent_client::fetch_session_transcript;
     let _: fn(String, String) -> _ = zen_agent_client::fetch_session_snapshot;
     let _: fn(String, String, u64, u32) -> _ = zen_agent_client::get_session_diagnostics;
@@ -95,7 +96,8 @@ fn channel_module_reexports_channel_rpc_functions() {
     let _: fn(String, String, bool) -> _ = zen_agent_client::set_channel_enabled;
     let _: fn(String, String) -> _ = zen_agent_client::test_channel;
     let _: fn(String, String) -> _ = zen_agent_client::test_channel_transport;
-    let _: fn(String, String, Option<String>, usize) -> _ = zen_agent_client::poll_channel_transport;
+    let _: fn(String, String, Option<String>, usize) -> _ =
+        zen_agent_client::poll_channel_transport;
     let _: fn(String, String, String, String, String, String) -> _ =
         zen_agent_client::submit_channel_ingress;
     let _: fn(String, Option<String>) -> _ = zen_agent_client::list_channel_bindings;
@@ -171,8 +173,7 @@ fn mcp_module_reexports_mcp_rpc_functions() {
     let _: fn(String, String, String, String) -> _ =
         zen_agent_client::reject_remote_registry_review;
     let _: fn(String) -> _ = zen_agent_client::list_remote_registry_staged_proposals;
-    let _: fn(String, String, String) -> _ =
-        zen_agent_client::inspect_executable_source_lifecycle;
+    let _: fn(String, String, String) -> _ = zen_agent_client::inspect_executable_source_lifecycle;
     let _: fn(String, String, String, String, String, String) -> _ =
         zen_agent_client::set_executable_source_lifecycle;
 }

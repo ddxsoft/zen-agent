@@ -640,7 +640,9 @@ where
         .map_err(|reason| anyhow!("{rejected_label}:{reason:?}"))
 }
 
-fn normalize_stream_response(response: FeishuHttpResponse) -> Result<String, FeishuChannelReasonCode> {
+fn normalize_stream_response(
+    response: FeishuHttpResponse,
+) -> Result<String, FeishuChannelReasonCode> {
     if response.status == 401 {
         return Err(FeishuChannelReasonCode::DeliveryAuthRejected);
     }

@@ -2916,8 +2916,8 @@ fn tui_formats_channel_delivery_worker_status() {
             expires_at: "2026-07-07T00:00:10Z".to_owned(),
             last_tick_started_at: "2026-07-07T00:00:01Z".to_owned(),
             last_tick_finished_at: "2026-07-07T00:00:02Z".to_owned(),
-            last_tick_result_summary:
-                "processed=1 sent=1 retry_scheduled=0 degraded=0 failed=0".to_owned(),
+            last_tick_result_summary: "processed=1 sent=1 retry_scheduled=0 degraded=0 failed=0"
+                .to_owned(),
             contention_state: "held_by_current_process".to_owned(),
             backoff_reason: String::new(),
         },

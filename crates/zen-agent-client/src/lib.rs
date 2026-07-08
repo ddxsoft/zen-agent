@@ -2,51 +2,51 @@ pub mod approval;
 pub mod autonomy;
 pub mod channel;
 pub mod compatibility;
-pub mod connect;
-pub mod extension;
-pub mod mcp;
 pub mod config;
+pub mod connect;
+pub mod diagnostics;
 pub mod error;
 pub mod events;
-pub mod diagnostics;
+pub mod extension;
 pub mod health;
 pub mod mapping;
+pub mod mcp;
 pub mod memory;
+pub mod probe;
 pub mod profile;
 pub mod provider;
 pub mod session;
 pub mod skill;
+pub mod snapshots;
 pub mod stewardship;
 pub mod task;
-pub mod probe;
-pub mod snapshots;
 pub mod tui;
 pub mod util;
 
-pub use connect::{connect_channel, map_status};
-pub use config::{
-    default_profile_dir, resolve_service_endpoint, service_endpoint,
-    service_endpoint_with_profile, DEFAULT_SERVICE_ENDPOINT,
-};
-pub use error::{format_client_error, redact_sensitive, validate_endpoint, ClientError};
 pub use approval::*;
 pub use autonomy::*;
 pub use channel::*;
 pub use compatibility::*;
-pub use extension::*;
-pub use mcp::*;
-pub use events::*;
+pub use config::{
+    default_profile_dir, resolve_service_endpoint, service_endpoint, service_endpoint_with_profile,
+    DEFAULT_SERVICE_ENDPOINT,
+};
+pub use connect::{connect_channel, map_status};
 pub use diagnostics::*;
+pub use error::{format_client_error, redact_sensitive, validate_endpoint, ClientError};
+pub use events::*;
+pub use extension::*;
 pub use health::*;
+pub use mcp::*;
 pub use memory::*;
+pub use probe::probe_service;
 pub use profile::*;
 pub use provider::*;
 pub use session::*;
 pub use skill::*;
+pub use snapshots::*;
 pub use stewardship::*;
 pub use task::*;
-pub use probe::probe_service;
-pub use snapshots::*;
 pub use util::{non_empty, non_zero, non_zero_i64};
 
 use std::time::Duration;

@@ -10,11 +10,11 @@ use zen_agent_domain::{
     ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState,
     ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding,
     ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId,
-    DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind,
-    FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackReceipt,
-    FeishuCallbackReceiptId, FeishuChannelCheckEvidence, FeishuChannelConfig,
-    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent,
-    IngressEventId, IngressEventKind, SessionId, TaskId,
+    DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind, FeishuCallbackEventMode,
+    FeishuCallbackEvidence, FeishuCallbackReceipt, FeishuCallbackReceiptId,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, IngressEventId,
+    IngressEventKind, SessionId, TaskId,
 };
 use zen_agent_ports::{
     ChannelStorePort, ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult,
@@ -1068,9 +1068,10 @@ impl ChannelWorkerLeasePort for SqliteRuntimeStateStore {
         .execute(&mut *tx)
         .await?;
         if renewed.rows_affected() == 1 {
-            let record = load_worker_lease_for_holder(&mut tx, &request.lease_name, &request.holder_id)
-                .await?
-                .ok_or_else(|| anyhow!("renewed worker lease missing after update"))?;
+            let record =
+                load_worker_lease_for_holder(&mut tx, &request.lease_name, &request.holder_id)
+                    .await?
+                    .ok_or_else(|| anyhow!("renewed worker lease missing after update"))?;
             tx.commit().await?;
             return Ok(ChannelWorkerLeaseAcquireResult {
                 acquired: true,
@@ -1096,9 +1097,10 @@ impl ChannelWorkerLeasePort for SqliteRuntimeStateStore {
         .execute(&mut *tx)
         .await?;
         if inserted.rows_affected() == 1 {
-            let record = load_worker_lease_for_holder(&mut tx, &request.lease_name, &request.holder_id)
-                .await?
-                .ok_or_else(|| anyhow!("inserted worker lease missing after insert"))?;
+            let record =
+                load_worker_lease_for_holder(&mut tx, &request.lease_name, &request.holder_id)
+                    .await?
+                    .ok_or_else(|| anyhow!("inserted worker lease missing after insert"))?;
             tx.commit().await?;
             return Ok(ChannelWorkerLeaseAcquireResult {
                 acquired: true,
@@ -1125,9 +1127,10 @@ impl ChannelWorkerLeasePort for SqliteRuntimeStateStore {
         .execute(&mut *tx)
         .await?;
         if reacquired.rows_affected() == 1 {
-            let record = load_worker_lease_for_holder(&mut tx, &request.lease_name, &request.holder_id)
-                .await?
-                .ok_or_else(|| anyhow!("reacquired worker lease missing after update"))?;
+            let record =
+                load_worker_lease_for_holder(&mut tx, &request.lease_name, &request.holder_id)
+                    .await?
+                    .ok_or_else(|| anyhow!("reacquired worker lease missing after update"))?;
             tx.commit().await?;
             return Ok(ChannelWorkerLeaseAcquireResult {
                 acquired: true,
@@ -1186,8 +1189,8 @@ impl ChannelWorkerLeasePort for SqliteRuntimeStateStore {
             tx.commit().await?;
             return Ok(None);
         }
-        let record = load_worker_lease_for_holder(&mut tx, &request.lease_name, &request.holder_id)
-            .await?;
+        let record =
+            load_worker_lease_for_holder(&mut tx, &request.lease_name, &request.holder_id).await?;
         tx.commit().await?;
         Ok(record)
     }
@@ -1377,7 +1380,7 @@ async fn load_worker_lease_for_holder(
                last_tick_started_at, last_tick_finished_at, last_tick_result_summary
         FROM channel_worker_leases
         WHERE lease_name = ?1 AND holder_id = ?2
-        "#
+        "#,
     )
     .bind(lease_name)
     .bind(holder_id)
@@ -1394,10 +1397,12 @@ fn map_worker_lease_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelDeliveryW
         heartbeat_at: parse_timestamp(row.try_get::<String, _>("heartbeat_at")?.as_str())?,
         expires_at: parse_timestamp(row.try_get::<String, _>("expires_at")?.as_str())?,
         last_tick_started_at: parse_optional_timestamp(
-            row.try_get::<Option<String>, _>("last_tick_started_at")?.as_deref(),
+            row.try_get::<Option<String>, _>("last_tick_started_at")?
+                .as_deref(),
         )?,
         last_tick_finished_at: parse_optional_timestamp(
-            row.try_get::<Option<String>, _>("last_tick_finished_at")?.as_deref(),
+            row.try_get::<Option<String>, _>("last_tick_finished_at")?
+                .as_deref(),
         )?,
         last_tick_result_summary: row.try_get("last_tick_result_summary")?,
     };

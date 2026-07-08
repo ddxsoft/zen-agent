@@ -12,8 +12,8 @@ use crate::snapshots::{
     ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickSnapshot,
     ChannelDeliveryWorkerStatusSnapshot, ChannelIngressDiagnosticSnapshot,
     ChannelIngressSubmitSnapshot, ChannelSnapshot, ChannelTestResultSnapshot,
-    ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot,
-    ChannelTransportTestResultSnapshot, FeishuCheckSnapshot,
+    ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot, ChannelTransportTestResultSnapshot,
+    FeishuCheckSnapshot,
 };
 use zen_agent_proto::control::{
     channel_control_client::ChannelControlClient, ApproveChannelBindingRequest,

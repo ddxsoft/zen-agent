@@ -3,15 +3,15 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 use zen_agent_domain::{EgressEvent, FeishuChannelReadinessState, FeishuChannelReasonCode};
 use zen_agent_ports::{
-    ChannelStreamAbandonRequest, ChannelStreamCapability, ChannelStreamDeliveryPort,
-    ChannelStreamDraftRequest, ChannelStreamDraftResult, ChannelStreamFinalizeRequest,
-    ChannelStreamHandle, ChannelStreamUpdateRequest, DraftHandle,
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelCheckHandle, ChannelInboundHandle,
-    ChannelOutboundHandle, ChannelTransportPort, ChannelTransportRegistryDiagnostic,
-    ChannelTransportRegistryPort, FeishuOutboundTransportPort, FeishuSendTextRequest,
-    FeishuSendTextResult, FeishuTransportCheckRequest, FeishuTransportCheckResult,
-    NormalizedChannelInbound, OutboundChannelMessage, TransportPollBatch, TransportSendOutcome,
-    TransportTestResult, CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
+    ChannelOutboundHandle, ChannelStreamAbandonRequest, ChannelStreamCapability,
+    ChannelStreamDeliveryPort, ChannelStreamDraftRequest, ChannelStreamDraftResult,
+    ChannelStreamFinalizeRequest, ChannelStreamHandle, ChannelStreamUpdateRequest,
+    ChannelTransportPort, ChannelTransportRegistryDiagnostic, ChannelTransportRegistryPort,
+    DraftHandle, FeishuOutboundTransportPort, FeishuSendTextRequest, FeishuSendTextResult,
+    FeishuTransportCheckRequest, FeishuTransportCheckResult, NormalizedChannelInbound,
+    OutboundChannelMessage, TransportPollBatch, TransportSendOutcome, TransportTestResult,
+    CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
 };
 
 #[derive(Clone, Default)]
@@ -153,8 +153,7 @@ impl ChannelStreamDeliveryPort for NoopStreamTransport {
             ),
             provider_message_id_summary: Some("om:***ture".to_owned()),
             adapter_payload_hash:
-                "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-                    .to_owned(),
+                "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".to_owned(),
             redaction_marker: CHANNEL_STREAM_DELIVERY_REDACTION_MARKER.to_owned(),
             message: Some("stream ready".to_owned()),
         })
@@ -246,10 +245,7 @@ impl ChannelTransportRegistryPort for NoopRegistry {
         }
     }
 
-    async fn stream_capability(
-        &self,
-        adapter_id: &str,
-    ) -> anyhow::Result<ChannelStreamCapability> {
+    async fn stream_capability(&self, adapter_id: &str) -> anyhow::Result<ChannelStreamCapability> {
         if adapter_id.starts_with("feishu.") {
             Ok(ChannelStreamCapability::supported(adapter_id, 1_500, 48))
         } else {
@@ -337,7 +333,12 @@ async fn registry_contract_exposes_adapter_transport_and_check_slots() -> anyhow
             assert_eq!(draft.adapter_id, "feishu.default");
         }
     }
-    assert!(registry.stream_capability("feishu.default").await?.supported);
+    assert!(
+        registry
+            .stream_capability("feishu.default")
+            .await?
+            .supported
+    );
     assert!(!registry.stream_capability("email.default").await?.supported);
 
     let diagnostic = registry.diagnose_adapter("email.default").await?;

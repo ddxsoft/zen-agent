@@ -15,15 +15,14 @@ use crate::{
     channel::{
         api::ChannelIngressResult,
         service::{ChannelIngressPromptSubmitRunner, ChannelRuntimeBoundary},
-        workflow::stream::{ChannelStreamSupervisorInput, ChannelStreamSupervisorOutcome},
         snapshot::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
             ChannelDeliveryTickResult, ChannelDeliveryWorkerStatusSnapshot,
-            ChannelIdentityBindingSnapshot,
-            ChannelIngressDiagnosticSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
-            ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
-            QueuedChannelDeliverySnapshot,
+            ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelSnapshot,
+            ChannelThreadBindingSnapshot, ChannelTransportTestSnapshot,
+            FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
         },
+        workflow::stream::{ChannelStreamSupervisorInput, ChannelStreamSupervisorOutcome},
     },
     session::{api::SubmitPromptResult, workflow::skill_attachment::SkillAttachmentResolution},
 };

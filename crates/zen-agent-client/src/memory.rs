@@ -1,8 +1,7 @@
 use crate::error::ClientError;
 use crate::mapping::{
-    map_goal_memory_link_snapshot, map_memory_evidence_snapshot,
-    map_memory_importance_snapshot, map_memory_quality_snapshot,
-    map_memory_recall_citation_snapshot,
+    map_goal_memory_link_snapshot, map_memory_evidence_snapshot, map_memory_importance_snapshot,
+    map_memory_quality_snapshot, map_memory_recall_citation_snapshot,
 };
 use crate::snapshots::{
     GoalMemoryLinkSnapshot, MemoryEvidenceSnapshot, MemoryImportanceSnapshot,

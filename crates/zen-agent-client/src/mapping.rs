@@ -46,20 +46,22 @@ use zen_agent_proto::control::{
     EcosystemToolSnapshot as ProtoEcosystemToolSnapshot, EvaluateFollowUpTriggersRequest,
     ExecutableSourceLifecycleEvidence as ProtoExecutableSourceLifecycleEvidence,
     ExecutableSourceLifecycleSnapshot as ProtoExecutableSourceLifecycleSnapshot,
-    ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest, ExplainProfileFactRequest,
-    ExplainSkillPackageRequest, ExportSkillPackageRequest,
+    ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest,
+    ExplainProfileFactReply as ProtoExplainProfileFactReply, ExplainProfileFactRequest,
+    ExplainSkillPackageReply as ProtoExplainSkillPackageReply, ExplainSkillPackageRequest,
+    ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelRequest, GetCanaryPromotionAssessmentRequest,
-    GetChannelDeliveryWorkerStatusRequest, GetFollowUpRequest,
-    GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
-    GetProviderStatusRequest, GetReadinessRequest, GetScheduleIntentRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
-    GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest, GetVersionRequest,
-    GetWorkspaceReductionMetricsRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
-    GrantDelegationScopeRequest, HealthCheckRequest, ImportSkillCandidateRequest,
-    ImportSkillPackageRequest, InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
+    GetChannelDeliveryWorkerStatusRequest, GetFollowUpRequest, GetMcpAuthorizationStatusRequest,
+    GetMemoryQualityRequest, GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
+    GetScheduleIntentRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
+    GetStewardshipGoalRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
+    GetVersionRequest, GetWorkspaceReductionMetricsRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeRequest,
+    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
@@ -133,9 +135,6 @@ use zen_agent_proto::control::{
     SkillPackageInspectSnapshot as ProtoSkillPackageInspectSnapshot,
     SkillPackageLinkedFile as ProtoSkillPackageLinkedFile,
     SkillPackageSummary as ProtoSkillPackageSummary,
-    ExplainProfileFactReply as ProtoExplainProfileFactReply,
-    ExplainSkillPackageReply as ProtoExplainSkillPackageReply,
-    ViewSkillPackageFileReply as ProtoViewSkillPackageFileReply,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartMcpAuthorizationRequest,
     StartSessionRequest, StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot,
@@ -150,8 +149,10 @@ use zen_agent_proto::control::{
     ToolDiagnosticsEntrySnapshot as ProtoToolDiagnosticsEntrySnapshot,
     ToolDiagnosticsSnapshot as ProtoToolDiagnosticsSnapshot,
     ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot,
-    UpsertExternalSourceTrustPolicyRequest, ViewSkillPackageFileRequest, WatchSessionEventsRequest,
-    WatchTaskEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
+    UpsertExternalSourceTrustPolicyRequest,
+    ViewSkillPackageFileReply as ProtoViewSkillPackageFileReply, ViewSkillPackageFileRequest,
+    WatchSessionEventsRequest, WatchTaskEventsRequest,
+    WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 
 use zen_agent_proto::control::{
@@ -185,7 +186,9 @@ pub(crate) fn map_task_snapshot(task: zen_agent_proto::control::TaskSnapshot) ->
     }
 }
 
-pub(crate) fn map_session_snapshot(session: zen_agent_proto::control::GetSessionReply) -> SessionSnapshot {
+pub(crate) fn map_session_snapshot(
+    session: zen_agent_proto::control::GetSessionReply,
+) -> SessionSnapshot {
     SessionSnapshot {
         session_id: session.session_id,
         lifecycle_state: session.lifecycle_state,
@@ -203,7 +206,9 @@ pub(crate) fn map_budget_usage_snapshot(budget: ProtoBudgetUsageSnapshot) -> Bud
     }
 }
 
-pub(crate) fn map_approval_snapshot(approval: ProtoApprovalRequestSnapshot) -> ApprovalRequestSnapshot {
+pub(crate) fn map_approval_snapshot(
+    approval: ProtoApprovalRequestSnapshot,
+) -> ApprovalRequestSnapshot {
     ApprovalRequestSnapshot {
         approval_request_id: approval.approval_request_id,
         task_id: approval.task_id,
@@ -223,7 +228,9 @@ pub(crate) fn map_approval_snapshot(approval: ProtoApprovalRequestSnapshot) -> A
     }
 }
 
-pub(crate) fn map_background_job_snapshot(job: ProtoBackgroundJobSnapshot) -> BackgroundJobSnapshot {
+pub(crate) fn map_background_job_snapshot(
+    job: ProtoBackgroundJobSnapshot,
+) -> BackgroundJobSnapshot {
     BackgroundJobSnapshot {
         background_job_id: job.background_job_id,
         task_id: job.task_id,
@@ -234,7 +241,9 @@ pub(crate) fn map_background_job_snapshot(job: ProtoBackgroundJobSnapshot) -> Ba
     }
 }
 
-pub(crate) fn map_runtime_event_delta_snapshot(event: ProtoRuntimeEventSnapshot) -> RuntimeEventSnapshot {
+pub(crate) fn map_runtime_event_delta_snapshot(
+    event: ProtoRuntimeEventSnapshot,
+) -> RuntimeEventSnapshot {
     RuntimeEventSnapshot {
         session_id: String::new(),
         sequence_no: event.sequence_no,
@@ -248,7 +257,9 @@ pub(crate) fn map_runtime_event_delta_snapshot(event: ProtoRuntimeEventSnapshot)
     }
 }
 
-pub(crate) fn map_provider_status_snapshot(status: ProtoProviderStatusSnapshot) -> ProviderStatusSnapshot {
+pub(crate) fn map_provider_status_snapshot(
+    status: ProtoProviderStatusSnapshot,
+) -> ProviderStatusSnapshot {
     ProviderStatusSnapshot {
         provider: status.provider,
         api_format: status.api_format,
@@ -290,7 +301,9 @@ pub(crate) fn map_provider_status_snapshot(status: ProtoProviderStatusSnapshot) 
     }
 }
 
-pub(crate) fn map_provider_profile_snapshot(profile: ProtoProviderProfileSnapshot) -> ProviderProfileSnapshot {
+pub(crate) fn map_provider_profile_snapshot(
+    profile: ProtoProviderProfileSnapshot,
+) -> ProviderProfileSnapshot {
     ProviderProfileSnapshot {
         profile_id: profile.profile_id,
         profile_name: profile.profile_name,
@@ -362,7 +375,9 @@ pub(crate) fn map_external_source_trust_policy_snapshot(
     }
 }
 
-pub(crate) fn map_model_descriptor_snapshot(model: ProtoModelDescriptor) -> ModelDescriptorSnapshot {
+pub(crate) fn map_model_descriptor_snapshot(
+    model: ProtoModelDescriptor,
+) -> ModelDescriptorSnapshot {
     ModelDescriptorSnapshot {
         model: model.model,
         display_name: model.display_name,
@@ -396,7 +411,9 @@ pub(crate) fn map_tool_call_snapshot(call: ProtoToolCallSnapshot) -> ToolCallSna
     }
 }
 
-pub(crate) fn map_compatibility_entry_snapshot(entry: ProtoCompatibilityEntry) -> CompatibilityEntrySnapshot {
+pub(crate) fn map_compatibility_entry_snapshot(
+    entry: ProtoCompatibilityEntry,
+) -> CompatibilityEntrySnapshot {
     CompatibilityEntrySnapshot {
         entry_id: entry.entry_id,
         legacy_surface: entry.legacy_surface,
@@ -562,7 +579,9 @@ pub(crate) fn map_channel_transport_delivery_tick_snapshot(
     }
 }
 
-pub(crate) fn map_stewardship_goal_snapshot(goal: ProtoStewardshipGoalSnapshot) -> StewardshipGoalSnapshot {
+pub(crate) fn map_stewardship_goal_snapshot(
+    goal: ProtoStewardshipGoalSnapshot,
+) -> StewardshipGoalSnapshot {
     StewardshipGoalSnapshot {
         goal_id: goal.goal_id,
         title: goal.title,
@@ -584,7 +603,9 @@ pub(crate) fn map_follow_up_snapshot(follow_up: ProtoFollowUpTaskSnapshot) -> Fo
     }
 }
 
-pub(crate) fn map_watch_trigger_snapshot(trigger: ProtoWatchTriggerSnapshot) -> WatchTriggerSnapshot {
+pub(crate) fn map_watch_trigger_snapshot(
+    trigger: ProtoWatchTriggerSnapshot,
+) -> WatchTriggerSnapshot {
     WatchTriggerSnapshot {
         watch_trigger_id: trigger.watch_trigger_id,
         goal_id: trigger.goal_id,
@@ -611,7 +632,9 @@ pub(crate) fn map_watch_trigger_snapshot(trigger: ProtoWatchTriggerSnapshot) -> 
     }
 }
 
-pub(crate) fn map_schedule_intent_snapshot(intent: ProtoScheduleIntentSnapshot) -> ScheduleIntentSnapshot {
+pub(crate) fn map_schedule_intent_snapshot(
+    intent: ProtoScheduleIntentSnapshot,
+) -> ScheduleIntentSnapshot {
     ScheduleIntentSnapshot {
         schedule_intent_id: intent.schedule_intent_id,
         workspace_id: intent.workspace_id,
@@ -666,7 +689,9 @@ pub(crate) fn map_schedule_run_preview_snapshot(
     }
 }
 
-pub(crate) fn map_goal_memory_link_snapshot(link: ProtoGoalMemoryLinkSnapshot) -> GoalMemoryLinkSnapshot {
+pub(crate) fn map_goal_memory_link_snapshot(
+    link: ProtoGoalMemoryLinkSnapshot,
+) -> GoalMemoryLinkSnapshot {
     GoalMemoryLinkSnapshot {
         goal_memory_link_id: link.goal_memory_link_id,
         goal_id: link.goal_id,
@@ -676,7 +701,9 @@ pub(crate) fn map_goal_memory_link_snapshot(link: ProtoGoalMemoryLinkSnapshot) -
     }
 }
 
-pub(crate) fn map_memory_evidence_snapshot(chunk: ProtoMemoryEvidenceChunkSnapshot) -> MemoryEvidenceSnapshot {
+pub(crate) fn map_memory_evidence_snapshot(
+    chunk: ProtoMemoryEvidenceChunkSnapshot,
+) -> MemoryEvidenceSnapshot {
     MemoryEvidenceSnapshot {
         chunk_id: chunk.chunk_id,
         workspace_id: chunk.workspace_id,
@@ -726,7 +753,9 @@ pub(crate) fn map_tool_diagnostics_snapshot(
     }
 }
 
-pub(crate) fn map_local_ecosystem_snapshot(snapshot: ProtoLocalEcosystemSnapshot) -> LocalEcosystemSnapshot {
+pub(crate) fn map_local_ecosystem_snapshot(
+    snapshot: ProtoLocalEcosystemSnapshot,
+) -> LocalEcosystemSnapshot {
     LocalEcosystemSnapshot {
         ecosystem_ready: snapshot.ecosystem_ready,
         source_count: snapshot.source_count,
@@ -755,7 +784,9 @@ pub(crate) fn map_local_ecosystem_snapshot(snapshot: ProtoLocalEcosystemSnapshot
     }
 }
 
-pub(crate) fn map_ecosystem_source_snapshot(source: ProtoEcosystemSourceSnapshot) -> EcosystemSourceSnapshot {
+pub(crate) fn map_ecosystem_source_snapshot(
+    source: ProtoEcosystemSourceSnapshot,
+) -> EcosystemSourceSnapshot {
     EcosystemSourceSnapshot {
         source_id: source.source_id,
         display_name: source.display_name,
@@ -773,7 +804,9 @@ pub(crate) fn map_ecosystem_source_snapshot(source: ProtoEcosystemSourceSnapshot
     }
 }
 
-pub(crate) fn map_ecosystem_tool_snapshot(tool: ProtoEcosystemToolSnapshot) -> EcosystemToolSnapshot {
+pub(crate) fn map_ecosystem_tool_snapshot(
+    tool: ProtoEcosystemToolSnapshot,
+) -> EcosystemToolSnapshot {
     EcosystemToolSnapshot {
         tool_name: tool.tool_name,
         source_id: tool.source_id,
@@ -870,7 +903,9 @@ pub(crate) fn map_dependency_preparation_proposal(
     }
 }
 
-pub(crate) fn map_runtime_cache_entry(entry: ProtoRuntimeCacheEntrySnapshot) -> RuntimeCacheEntrySnapshot {
+pub(crate) fn map_runtime_cache_entry(
+    entry: ProtoRuntimeCacheEntrySnapshot,
+) -> RuntimeCacheEntrySnapshot {
     RuntimeCacheEntrySnapshot {
         runtime_kind: entry.runtime_kind,
         cache_key: entry.cache_key,
@@ -1413,7 +1448,9 @@ pub(crate) fn map_memory_importance_snapshot(
     }
 }
 
-pub(crate) fn map_memory_quality_snapshot(snapshot: ProtoMemoryQualitySnapshot) -> MemoryQualitySnapshot {
+pub(crate) fn map_memory_quality_snapshot(
+    snapshot: ProtoMemoryQualitySnapshot,
+) -> MemoryQualitySnapshot {
     MemoryQualitySnapshot {
         workspace_id: snapshot.workspace_id,
         active_memory_count: snapshot.active_memory_count,
@@ -1734,7 +1771,9 @@ pub(crate) fn map_readiness_snapshot(snapshot: ProtoReadinessSnapshot) -> Readin
     }
 }
 
-pub(crate) fn map_readiness_check_snapshot(check: ProtoReadinessCheckSnapshot) -> ReadinessCheckSnapshot {
+pub(crate) fn map_readiness_check_snapshot(
+    check: ProtoReadinessCheckSnapshot,
+) -> ReadinessCheckSnapshot {
     ReadinessCheckSnapshot {
         check_id: check.check_id,
         category: check.category,
@@ -1789,14 +1828,18 @@ pub(crate) fn map_scheduled_automation_run_snapshot(
     }
 }
 
-pub(crate) fn map_autonomy_level_snapshot(level: ProtoAutonomyLevelSnapshot) -> AutonomyLevelSnapshot {
+pub(crate) fn map_autonomy_level_snapshot(
+    level: ProtoAutonomyLevelSnapshot,
+) -> AutonomyLevelSnapshot {
     AutonomyLevelSnapshot {
         workspace_id: level.workspace_id,
         level: level.level,
     }
 }
 
-pub(crate) fn map_delegation_scope_snapshot(scope: ProtoDelegationScopeSnapshot) -> DelegationScopeSnapshot {
+pub(crate) fn map_delegation_scope_snapshot(
+    scope: ProtoDelegationScopeSnapshot,
+) -> DelegationScopeSnapshot {
     DelegationScopeSnapshot {
         delegation_scope_id: scope.delegation_scope_id,
         workspace_id: scope.workspace_id,
@@ -1866,7 +1909,9 @@ pub(crate) fn map_profile_fact_snapshot(fact: ProtoProfileFactSnapshot) -> Profi
     }
 }
 
-pub(crate) fn map_skill_candidate_snapshot(candidate: ProtoSkillCandidateSnapshot) -> SkillCandidateSnapshot {
+pub(crate) fn map_skill_candidate_snapshot(
+    candidate: ProtoSkillCandidateSnapshot,
+) -> SkillCandidateSnapshot {
     SkillCandidateSnapshot {
         skill_candidate_id: candidate.skill_candidate_id,
         dedupe_key: candidate.dedupe_key,
@@ -1895,7 +1940,9 @@ pub(crate) fn map_skill_candidate_snapshot(candidate: ProtoSkillCandidateSnapsho
     }
 }
 
-pub(crate) fn map_learning_intent_snapshot(intent: ProtoLearningIntentSnapshot) -> LearningIntentSnapshot {
+pub(crate) fn map_learning_intent_snapshot(
+    intent: ProtoLearningIntentSnapshot,
+) -> LearningIntentSnapshot {
     LearningIntentSnapshot {
         learning_intent_id: intent.learning_intent_id,
         workspace_id: intent.workspace_id,
@@ -1958,7 +2005,9 @@ pub(crate) fn map_skill_registry_entry_snapshot(
     }
 }
 
-pub(crate) fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersionSnapshot {
+pub(crate) fn map_skill_version_snapshot(
+    version: ProtoSkillVersionSnapshot,
+) -> SkillVersionSnapshot {
     SkillVersionSnapshot {
         skill_version_id: version.skill_version_id,
         version: version.version,
@@ -2385,4 +2434,3 @@ mod tests {
         assert_eq!(snapshot.status, "supported");
     }
 }
-

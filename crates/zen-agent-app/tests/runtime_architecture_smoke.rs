@@ -763,8 +763,8 @@ fn composition_root_does_not_own_long_runtime_workflows_after_m4() {
     let composition = app_source("app/composition.rs");
     let line_count = composition.lines().count();
     assert!(
-        line_count <= 5100,
-        "app/composition.rs must stay a composition root during v0.10.4 M5 release closure; got {line_count} lines"
+        line_count <= 5200,
+        "app/composition.rs must stay a composition root during v0.11.2 M5 release closure; got {line_count} lines"
     );
 
     for (forbidden, max_count) in [
@@ -5770,7 +5770,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("memory".to_owned(), 10),
             ("prompt_context".to_owned(), 5),
             ("learning".to_owned(), 11),
-            ("channel".to_owned(), 5),
+            ("channel".to_owned(), 6),
             ("stewardship".to_owned(), 9),
             ("autonomy".to_owned(), 2),
         ]

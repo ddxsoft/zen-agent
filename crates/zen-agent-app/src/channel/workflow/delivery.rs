@@ -665,7 +665,9 @@ pub(crate) fn channel_delivery_worker_status_from_record(
         .as_ref()
         .map(ChannelDeliveryWorkerLeaseRecord::holder_summary)
         .transpose()?;
-    let heartbeat_at = record.as_ref().map(|record| record.heartbeat_at.to_string());
+    let heartbeat_at = record
+        .as_ref()
+        .map(|record| record.heartbeat_at.to_string());
     let expires_at = record.as_ref().map(|record| record.expires_at.to_string());
     let last_tick_started_at = record
         .as_ref()

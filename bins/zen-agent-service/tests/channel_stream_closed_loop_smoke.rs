@@ -31,8 +31,14 @@ impl RecordingStreamDelivery {
 
 #[async_trait]
 impl ChannelStreamDeliveryPort for RecordingStreamDelivery {
-    async fn send_draft(&self, request: ChannelStreamDraftRequest) -> Result<ChannelStreamDraftResult> {
-        self.calls.lock().expect("calls mutex").push(format!("send:{}", request.text));
+    async fn send_draft(
+        &self,
+        request: ChannelStreamDraftRequest,
+    ) -> Result<ChannelStreamDraftResult> {
+        self.calls
+            .lock()
+            .expect("calls mutex")
+            .push(format!("send:{}", request.text));
         Ok(ChannelStreamDraftResult {
             adapter_id: request.adapter_id.clone(),
             handle: DraftHandle::new(
@@ -49,17 +55,26 @@ impl ChannelStreamDeliveryPort for RecordingStreamDelivery {
     }
 
     async fn update_draft(&self, request: ChannelStreamUpdateRequest) -> Result<()> {
-        self.calls.lock().expect("calls mutex").push(format!("update:{}", request.text));
+        self.calls
+            .lock()
+            .expect("calls mutex")
+            .push(format!("update:{}", request.text));
         Ok(())
     }
 
     async fn finalize_draft(&self, request: ChannelStreamFinalizeRequest) -> Result<()> {
-        self.calls.lock().expect("calls mutex").push(format!("finalize:{}", request.text));
+        self.calls
+            .lock()
+            .expect("calls mutex")
+            .push(format!("finalize:{}", request.text));
         Ok(())
     }
 
     async fn abandon_draft(&self, _request: ChannelStreamAbandonRequest) -> Result<()> {
-        self.calls.lock().expect("calls mutex").push("abandon".to_owned());
+        self.calls
+            .lock()
+            .expect("calls mutex")
+            .push("abandon".to_owned());
         Ok(())
     }
 }
@@ -80,9 +95,15 @@ impl ChatModelPort for ReleaseStreamingChatModel {
     async fn stream(&self, _request: ChatCompletionRequest) -> Result<ChatModelStream> {
         Ok(Box::pin(tokio_stream::iter(vec![
             Ok(ChatModelStreamEvent::MessageStarted),
-            Ok(ChatModelStreamEvent::AssistantTextDelta { delta: "release ".to_owned() }),
-            Ok(ChatModelStreamEvent::AssistantTextDelta { delta: "stream".to_owned() }),
-            Ok(ChatModelStreamEvent::MessageEnded { finish_reason: Some("stop".to_owned()) }),
+            Ok(ChatModelStreamEvent::AssistantTextDelta {
+                delta: "release ".to_owned(),
+            }),
+            Ok(ChatModelStreamEvent::AssistantTextDelta {
+                delta: "stream".to_owned(),
+            }),
+            Ok(ChatModelStreamEvent::MessageEnded {
+                finish_reason: Some("stop".to_owned()),
+            }),
         ])))
     }
 
@@ -127,7 +148,10 @@ async fn feishu_stream_path_finalizes_or_falls_back_under_explicit_config() -> R
         .build_with_chat_model(ReleaseStreamingChatModel)
         .await?;
     service.channel().ensure_builtin_channel_seeds().await?;
-    service.channel().enable_channel_by_adapter_id("feishu.default").await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
     service
         .channel()
         .upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))
@@ -168,8 +192,14 @@ async fn feishu_stream_path_finalizes_or_falls_back_under_explicit_config() -> R
     assert_eq!(task.lifecycle_state, "COMPLETED");
 
     let calls = stream_delivery.calls();
-    assert!(calls.iter().any(|call| call.starts_with("send:")), "missing stream draft call");
-    assert!(calls.iter().any(|call| call.starts_with("finalize:")), "missing stream finalize call");
+    assert!(
+        calls.iter().any(|call| call.starts_with("send:")),
+        "missing stream draft call"
+    );
+    assert!(
+        calls.iter().any(|call| call.starts_with("finalize:")),
+        "missing stream finalize call"
+    );
 
     let attempts = service.channel().list_channel_delivery_attempts(10).await?;
     assert_eq!(attempts.len(), 1);
@@ -183,10 +213,7 @@ async fn feishu_stream_path_finalizes_or_falls_back_under_explicit_config() -> R
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {
-    let path = std::env::temp_dir().join(format!(
-        "zen-agent-{name}-{}.sqlite",
-        Uuid::new_v4()
-    ));
+    let path = std::env::temp_dir().join(format!("zen-agent-{name}-{}.sqlite", Uuid::new_v4()));
     format!("sqlite://{}?mode=rwc", path.display())
 }
 

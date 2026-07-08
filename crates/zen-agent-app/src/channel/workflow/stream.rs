@@ -1,17 +1,17 @@
 use anyhow::{anyhow, Result};
+use std::sync::Arc;
+use zen_agent_domain::FeishuChannelConfig;
 use zen_agent_domain::{
-    AssistantDeltaPayload, AssistantTurnCompletedPayload, ChannelKind, ChannelState,
-    ChannelPromptEvidenceRecordedPayload, RuntimeEventKind, RuntimeEventRecord, SessionId, TaskId,
-    TaskStateChangedPayload,
+    AssistantDeltaPayload, AssistantTurnCompletedPayload, ChannelKind,
+    ChannelPromptEvidenceRecordedPayload, ChannelState, RuntimeEventKind, RuntimeEventRecord,
+    SessionId, TaskId, TaskStateChangedPayload,
 };
+use zen_agent_ports::ChannelStreamDeliveryPort;
 use zen_agent_ports::{
     ChannelStorePort, ChannelStreamAbandonRequest, ChannelStreamDraftRequest,
     ChannelStreamDraftResult, ChannelStreamFinalizeRequest, ChannelStreamHandle,
     ChannelStreamUpdateRequest, ChannelTransportRegistryPort,
 };
-use std::sync::Arc;
-use zen_agent_domain::FeishuChannelConfig;
-use zen_agent_ports::ChannelStreamDeliveryPort;
 
 use crate::channel::snapshot::QueuedChannelDeliverySnapshot;
 
@@ -108,7 +108,10 @@ pub async fn begin_channel_stream_supervisor(
     let Some(thread_binding_id) = evidence.thread_binding_id.clone() else {
         return Ok(None);
     };
-    let Some(channel) = channels.get_channel_by_adapter_id(&evidence.adapter_id).await? else {
+    let Some(channel) = channels
+        .get_channel_by_adapter_id(&evidence.adapter_id)
+        .await?
+    else {
         return Ok(None);
     };
     if channel.state != ChannelState::Enabled {
@@ -359,7 +362,9 @@ pub async fn run_channel_stream_supervisor(
         .await;
     }
 
-    let capability = registry.stream_capability(&input.evidence.adapter_id).await?;
+    let capability = registry
+        .stream_capability(&input.evidence.adapter_id)
+        .await?;
     if !capability.supported {
         return atomic_fallback(
             channels,

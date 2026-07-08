@@ -30,8 +30,8 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
         channel_delivery_ticker_adapter_ids: config::default_channel_delivery_ticker_adapter_ids(),
         channel_delivery_worker_lease_enabled:
             config::default_channel_delivery_worker_lease_enabled(),
-        channel_delivery_worker_lease_ttl_ms:
-            config::default_channel_delivery_worker_lease_ttl_ms(),
+        channel_delivery_worker_lease_ttl_ms: config::default_channel_delivery_worker_lease_ttl_ms(
+        ),
         channel_delivery_worker_holder_id: config::default_channel_delivery_worker_holder_id(),
         channel_streaming: config::ResolvedChannelStreamingConfig {
             enabled: config::default_channel_streaming_enabled(),

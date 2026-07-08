@@ -764,15 +764,21 @@ fn channel_delivery_worker_lease_profile_and_env_are_bounded() -> anyhow::Result
 }"#,
     )?;
 
-    let profile =
-        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir.clone()))?;
+    let profile = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
     assert_eq!(profile.channel_delivery_worker_lease_ttl_ms, 5_000);
     assert_eq!(profile.channel_delivery_worker_holder_id, "profile-worker");
 
     std::env::set_var("ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_TTL_MS", "7000");
     std::env::set_var("ZEN_AGENT_CHANNEL_DELIVERY_WORKER_HOLDER_ID", "env-worker");
-    let env =
-        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir.clone()))?;
+    let env = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
     assert_eq!(env.channel_delivery_worker_lease_ttl_ms, 7_000);
     assert_eq!(env.channel_delivery_worker_holder_id, "env-worker");
 

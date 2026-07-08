@@ -1,15 +1,14 @@
 use crate::error::ClientError;
 use crate::mapping::{
     map_executable_source_lifecycle_snapshot, map_mcp_authorization_start,
-    map_mcp_authorization_status, map_mcp_server_check_evidence,
-    map_mcp_server_operator_snapshot, map_remote_catalog_entry_operator_snapshot,
-    map_remote_registry_install_review_snapshot, map_remote_registry_refresh_snapshot,
-    map_remote_registry_source_operator_snapshot, map_remote_registry_staged_proposal_snapshot,
+    map_mcp_authorization_status, map_mcp_server_check_evidence, map_mcp_server_operator_snapshot,
+    map_remote_catalog_entry_operator_snapshot, map_remote_registry_install_review_snapshot,
+    map_remote_registry_refresh_snapshot, map_remote_registry_source_operator_snapshot,
+    map_remote_registry_staged_proposal_snapshot,
 };
 use crate::snapshots::{
-    ExecutableSourceLifecycleSnapshot, McpAuthorizationSnapshot,
-    McpRegistryApplySnapshot, McpServerAuthorizationStartSnapshot,
-    McpServerCheckEvidenceSnapshot, McpServerOperatorSnapshot,
+    ExecutableSourceLifecycleSnapshot, McpAuthorizationSnapshot, McpRegistryApplySnapshot,
+    McpServerAuthorizationStartSnapshot, McpServerCheckEvidenceSnapshot, McpServerOperatorSnapshot,
     RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
     RemoteRegistryRefreshSnapshot, RemoteRegistrySourceOperatorSnapshot,
     RemoteRegistryStagedProposalSnapshot,
@@ -22,8 +21,8 @@ use zen_agent_proto::control::{
     ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
     ListRemoteRegistryStagedProposalsRequest, RefreshRemoteRegistryRequest,
     RejectRemoteRegistryReviewRequest, ReviewRemoteCatalogEntryRequest,
-    RevokeMcpAuthorizationRequest, SetExecutableSourceLifecycleRequest,
-    SetMcpServerEnabledRequest, StartMcpAuthorizationRequest,
+    RevokeMcpAuthorizationRequest, SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest,
+    StartMcpAuthorizationRequest,
 };
 
 pub async fn list_mcp_servers(

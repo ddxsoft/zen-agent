@@ -2,7 +2,7 @@ use anyhow::Result;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, oneshot};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ModelMessage, ModelToolCall,
     NormalizedProviderError, ToolInputSchema, ToolSpec,
@@ -487,8 +487,10 @@ impl TestHttpServer {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let response_specs = Arc::new(Mutex::new(responses));
+        let (ready_tx, ready_rx) = oneshot::channel();
 
         tokio::spawn(async move {
+            let _ = ready_tx.send(());
             loop {
                 let accept = listener.accept().await;
                 let (mut socket, _) = match accept {
@@ -566,6 +568,8 @@ impl TestHttpServer {
                 let _ = socket.write_all(response.as_bytes()).await;
             }
         });
+
+        ready_rx.await?;
 
         Ok(Self {
             base_url: format!("http://{addr}/v1"),

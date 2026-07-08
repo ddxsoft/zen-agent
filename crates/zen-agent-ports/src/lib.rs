@@ -4,10 +4,10 @@ mod background_job_store;
 mod budget;
 mod canary_promotion_store;
 mod channel_adapter;
-mod channel_stream_delivery;
 mod channel_store;
-mod channel_worker_lease;
+mod channel_stream_delivery;
 mod channel_transport_registry;
+mod channel_worker_lease;
 mod chat_model;
 mod coder_tools;
 mod compatibility;
@@ -65,20 +65,20 @@ pub use channel_adapter::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelTransportPort, NormalizedChannelInbound,
     OutboundChannelMessage, TransportPollBatch, TransportSendOutcome, TransportTestResult,
 };
+pub use channel_store::ChannelStorePort;
 pub use channel_stream_delivery::{
     ChannelStreamAbandonRequest, ChannelStreamCapability, ChannelStreamDeliveryPort,
     ChannelStreamDraftRequest, ChannelStreamDraftResult, ChannelStreamFinalizeRequest,
     ChannelStreamUpdateRequest, DraftHandle, CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
 };
-pub use channel_store::ChannelStorePort;
-pub use channel_worker_lease::{
-    ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult, ChannelWorkerLeasePort,
-    ChannelWorkerLeaseTickRecordRequest,
-};
 pub use channel_transport_registry::{
     ChannelCheckHandle, ChannelInboundHandle, ChannelOutboundHandle, ChannelStreamHandle,
     ChannelTransportRegistryDiagnostic, ChannelTransportRegistryPort,
     CHANNEL_TRANSPORT_REGISTRY_REDACTION_MARKER,
+};
+pub use channel_worker_lease::{
+    ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult, ChannelWorkerLeasePort,
+    ChannelWorkerLeaseTickRecordRequest,
 };
 pub use chat_model::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
 pub use coder_tools::{
