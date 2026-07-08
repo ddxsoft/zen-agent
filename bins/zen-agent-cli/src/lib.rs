@@ -1546,6 +1546,39 @@ pub fn format_channel_delivery_tick_result(
     )
 }
 
+pub fn format_channel_delivery_worker_status(
+    status: &client::ChannelDeliveryWorkerStatusSnapshot,
+) -> String {
+    format!(
+        concat!(
+            "channel_delivery_worker.enabled: {}\n",
+            "channel_delivery_worker.lease_name: {}\n",
+            "channel_delivery_worker.lease_acquired: {}\n",
+            "channel_delivery_worker.holder: {}\n",
+            "channel_delivery_worker.held_by_current_process: {}\n",
+            "channel_delivery_worker.contention_state: {}\n",
+            "channel_delivery_worker.backoff_reason: {}\n",
+            "channel_delivery_worker.heartbeat_at: {}\n",
+            "channel_delivery_worker.expires_at: {}\n",
+            "channel_delivery_worker.last_tick_started_at: {}\n",
+            "channel_delivery_worker.last_tick_finished_at: {}\n",
+            "channel_delivery_worker.last_tick: {}\n"
+        ),
+        status.enabled,
+        status.lease_name,
+        status.lease_acquired,
+        status.holder_summary,
+        status.held_by_current_process,
+        status.contention_state,
+        status.backoff_reason,
+        status.heartbeat_at,
+        status.expires_at,
+        status.last_tick_started_at,
+        status.last_tick_finished_at,
+        status.last_tick_result_summary,
+    )
+}
+
 pub fn format_channel_test_result(result: &client::ChannelTestResultSnapshot) -> String {
     format!(
         concat!(
@@ -3809,6 +3842,12 @@ pub async fn run_channel_delivery_command(endpoint: String, limit: usize) -> Res
 pub async fn run_channel_delivery_tick_command(endpoint: String, limit: usize) -> Result<String> {
     let snapshot = client::tick_channel_delivery(endpoint, limit).await?;
     Ok(format_channel_delivery_tick_result(&snapshot))
+}
+
+pub async fn fetch_channel_delivery_worker_status(
+    endpoint: String,
+) -> Result<client::ChannelDeliveryWorkerStatusSnapshot> {
+    client::fetch_channel_delivery_worker_status(endpoint).await
 }
 
 pub async fn run_channel_transport_poll_command(

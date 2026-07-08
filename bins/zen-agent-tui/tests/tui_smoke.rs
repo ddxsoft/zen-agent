@@ -2863,6 +2863,32 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn tui_formats_channel_delivery_worker_status() {
+    let rendered = zen_agent_tui::ui::format_channel_delivery_worker_status_summary(
+        &zen_agent_tui::client::ChannelDeliveryWorkerStatusSnapshot {
+            enabled: true,
+            lease_name: "channel_delivery_worker".to_owned(),
+            lease_acquired: true,
+            holder_summary: "holder:***1234".to_owned(),
+            held_by_current_process: true,
+            heartbeat_at: "2026-07-07T00:00:00Z".to_owned(),
+            expires_at: "2026-07-07T00:00:10Z".to_owned(),
+            last_tick_started_at: "2026-07-07T00:00:01Z".to_owned(),
+            last_tick_finished_at: "2026-07-07T00:00:02Z".to_owned(),
+            last_tick_result_summary:
+                "processed=1 sent=1 retry_scheduled=0 degraded=0 failed=0".to_owned(),
+            contention_state: "held_by_current_process".to_owned(),
+            backoff_reason: String::new(),
+        },
+    );
+
+    assert!(rendered.contains("channel_delivery_worker"));
+    assert!(rendered.contains("holder:***1234"));
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("raw_response"));
+}
+
 #[tokio::test]
 async fn tui_channel_review_view_renders_service_owned_diagnostics() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

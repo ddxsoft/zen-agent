@@ -546,6 +546,21 @@ message DeliveryAttemptSnapshot {
   string adapter_payload_hash = 10;
 }
 
+message ChannelDeliveryWorkerStatusSnapshot {
+  bool enabled = 1;
+  string lease_name = 2;
+  bool lease_acquired = 3;
+  string holder_summary = 4;
+  bool held_by_current_process = 5;
+  string heartbeat_at = 6;
+  string expires_at = 7;
+  string last_tick_started_at = 8;
+  string last_tick_finished_at = 9;
+  string last_tick_result_summary = 10;
+  string contention_state = 11;
+  string backoff_reason = 12;
+}
+
 message ListChannelsRequest {}
 
 message ListChannelsReply {
@@ -799,6 +814,12 @@ message ListChannelDeliveryAttemptsRequest {
 
 message ListChannelDeliveryAttemptsReply {
   repeated DeliveryAttemptSnapshot attempts = 1;
+}
+
+message GetChannelDeliveryWorkerStatusRequest {}
+
+message GetChannelDeliveryWorkerStatusReply {
+  optional ChannelDeliveryWorkerStatusSnapshot status = 1;
 }
 
 message TickChannelDeliveryRequest {
@@ -3436,6 +3457,7 @@ service ChannelControl {
   rpc ListChannelIngressDiagnostics(ListChannelIngressDiagnosticsRequest) returns (ListChannelIngressDiagnosticsReply);
   rpc ListChannelThreadBindings(ListChannelThreadBindingsRequest) returns (ListChannelThreadBindingsReply);
   rpc ListChannelDeliveryAttempts(ListChannelDeliveryAttemptsRequest) returns (ListChannelDeliveryAttemptsReply);
+  rpc GetChannelDeliveryWorkerStatus(GetChannelDeliveryWorkerStatusRequest) returns (GetChannelDeliveryWorkerStatusReply);
   rpc TickChannelDelivery(TickChannelDeliveryRequest) returns (TickChannelDeliveryReply);
   rpc PollChannelTransport(PollChannelTransportRequest) returns (PollChannelTransportReply);
   rpc TickChannelTransportDelivery(TickChannelTransportDeliveryRequest) returns (TickChannelTransportDeliveryReply);

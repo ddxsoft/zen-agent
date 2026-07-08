@@ -21,6 +21,7 @@ use zen_agent_proto::control::{
     BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelChildTaskRequest,
     CancelTaskGraphRequest, CancelTaskRequest,
     ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
+    ChannelDeliveryWorkerStatusSnapshot as ProtoChannelDeliveryWorkerStatusSnapshot,
     ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
     ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot,
@@ -33,10 +34,11 @@ use zen_agent_proto::control::{
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FeishuChannelCheckEvidenceSnapshot as ProtoFeishuChannelCheckEvidenceSnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
-    GetAutonomyLevelRequest, GetMcpAuthorizationStatusRequest, GetProviderStatusRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetSkillCandidateRequest, GetTaskDiagnosticsRequest,
-    GetTaskGraphRequest, GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
+    GetAutonomyLevelRequest, GetChannelDeliveryWorkerStatusRequest,
+    GetMcpAuthorizationStatusRequest, GetProviderStatusRequest, GetSessionDiagnosticsRequest,
+    GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
+    GetSkillCandidateRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetVersionRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
     HealthCheckRequest, ImportSkillCandidateRequest, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
@@ -1371,6 +1373,22 @@ pub struct ChannelDeliveryAttemptSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelDeliveryWorkerStatusSnapshot {
+    pub enabled: bool,
+    pub lease_name: String,
+    pub lease_acquired: bool,
+    pub holder_summary: String,
+    pub held_by_current_process: bool,
+    pub heartbeat_at: String,
+    pub expires_at: String,
+    pub last_tick_started_at: String,
+    pub last_tick_finished_at: String,
+    pub last_tick_result_summary: String,
+    pub contention_state: String,
+    pub backoff_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelTransportPilotSnapshot {
     pub adapter_id: String,
     pub status: String,
@@ -2482,6 +2500,20 @@ pub async fn fetch_channel_delivery_attempts(
         .into_iter()
         .map(map_channel_delivery_attempt_snapshot)
         .collect())
+}
+
+pub async fn fetch_channel_delivery_worker_status(
+    endpoint: String,
+) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .get_channel_delivery_worker_status(GetChannelDeliveryWorkerStatusRequest {})
+        .await?
+        .into_inner();
+    let status = reply
+        .status
+        .ok_or_else(|| anyhow::anyhow!("channel delivery worker status missing"))?;
+    Ok(map_channel_delivery_worker_status_snapshot(status))
 }
 
 pub async fn fetch_feishu_transport_check(
@@ -3735,6 +3767,25 @@ fn map_channel_delivery_attempt_snapshot(
         last_error: attempt.last_error,
         terminal_reason: attempt.terminal_reason,
         adapter_payload_hash: attempt.adapter_payload_hash,
+    }
+}
+
+fn map_channel_delivery_worker_status_snapshot(
+    status: ProtoChannelDeliveryWorkerStatusSnapshot,
+) -> ChannelDeliveryWorkerStatusSnapshot {
+    ChannelDeliveryWorkerStatusSnapshot {
+        enabled: status.enabled,
+        lease_name: status.lease_name,
+        lease_acquired: status.lease_acquired,
+        holder_summary: status.holder_summary,
+        held_by_current_process: status.held_by_current_process,
+        heartbeat_at: status.heartbeat_at,
+        expires_at: status.expires_at,
+        last_tick_started_at: status.last_tick_started_at,
+        last_tick_finished_at: status.last_tick_finished_at,
+        last_tick_result_summary: status.last_tick_result_summary,
+        contention_state: status.contention_state,
+        backoff_reason: status.backoff_reason,
     }
 }
 

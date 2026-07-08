@@ -16,9 +16,10 @@ use unicode_width::UnicodeWidthStr;
 use crate::client::{
     AggregatedDiagnosticsSnapshot, ApprovalRequestSnapshot, AutonomyAuditEventSnapshot,
     ChannelBindingDecisionSnapshot, ChannelBindingsSnapshot, ChannelDeliveryAttemptSnapshot,
-    ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
-    ChannelTransportPilotSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot,
-    DelegationScopeSnapshot, DependencyPreparationProposalSnapshot, DependencyPreparationRunResult,
+    ChannelDeliveryWorkerStatusSnapshot, ChannelIngressDiagnosticSnapshot,
+    ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelTransportPilotSnapshot,
+    ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, DelegationScopeSnapshot,
+    DependencyPreparationProposalSnapshot, DependencyPreparationRunResult,
     DependencyPreparationSnapshot, DraftFollowUpResumeSnapshot, ExternalSourceTrustPolicySnapshot,
     FeishuCheckSnapshot, FollowUpTaskSnapshot, LearningIntentSnapshot,
     ManagedRuntimeStatusSnapshot, McpAuthorizationSnapshot, MemoryEvidenceSnapshot,
@@ -2872,6 +2873,32 @@ pub fn render_channel_delivery_attempts_for_test(
         .map(|cell| cell.symbol())
         .collect::<Vec<_>>()
         .join("")
+}
+
+pub fn format_channel_delivery_worker_status_summary(
+    status: &ChannelDeliveryWorkerStatusSnapshot,
+) -> String {
+    format!(
+        concat!(
+            "channel_delivery_worker enabled={} lease_name={} lease_acquired={}\n",
+            "holder={} held_by_current_process={} contention_state={} backoff_reason={}\n",
+            "heartbeat_at={} expires_at={}\n",
+            "last_tick_started_at={} last_tick_finished_at={}\n",
+            "last_tick={}"
+        ),
+        status.enabled,
+        status.lease_name,
+        status.lease_acquired,
+        status.holder_summary,
+        status.held_by_current_process,
+        status.contention_state,
+        status.backoff_reason,
+        status.heartbeat_at,
+        status.expires_at,
+        status.last_tick_started_at,
+        status.last_tick_finished_at,
+        status.last_tick_result_summary,
+    )
 }
 
 pub fn render_channel_transport_pilot_for_test(

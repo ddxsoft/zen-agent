@@ -143,6 +143,32 @@ fn cli_formats_provider_check_without_secret_values() {
 }
 
 #[test]
+fn cli_formats_channel_delivery_worker_status() {
+    let rendered = zen_agent_cli::format_channel_delivery_worker_status(
+        &zen_agent_cli::client::ChannelDeliveryWorkerStatusSnapshot {
+            enabled: true,
+            lease_name: "channel_delivery_worker".to_owned(),
+            lease_acquired: true,
+            holder_summary: "holder:***1234".to_owned(),
+            held_by_current_process: true,
+            heartbeat_at: "2026-07-07T00:00:00Z".to_owned(),
+            expires_at: "2026-07-07T00:00:10Z".to_owned(),
+            last_tick_started_at: "2026-07-07T00:00:01Z".to_owned(),
+            last_tick_finished_at: "2026-07-07T00:00:02Z".to_owned(),
+            last_tick_result_summary:
+                "processed=1 sent=1 retry_scheduled=0 degraded=0 failed=0".to_owned(),
+            contention_state: "held_by_current_process".to_owned(),
+            backoff_reason: String::new(),
+        },
+    );
+
+    assert!(rendered.contains("channel_delivery_worker.enabled: true"));
+    assert!(rendered.contains("holder:***1234"));
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("raw_response"));
+}
+
+#[test]
 fn cli_parser_accepts_memory_importance_commands() {
     assert_cli_help_ok([
         "memory",

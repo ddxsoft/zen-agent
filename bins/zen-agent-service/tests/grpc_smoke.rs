@@ -43,7 +43,8 @@ use zen_agent_proto::control::{
     CreateDelegatedTaskPlanRequest, DisableProfileFactRequest, ExplainProfileFactRequest,
     ExplainSkillPackageRequest, ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest,
     GetCanaryPromotionAssessmentRequest, GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest,
-    GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
+    GetChannelDeliveryWorkerStatusRequest, GetProfileFactRequest, GetProviderStatusRequest,
+    GetReadinessRequest,
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
     GetVersionRequest, GetWorkspaceReductionMetricsRequest, HealthCheckRequest,
@@ -1641,6 +1642,83 @@ async fn channel_delivery_ticker_sends_due_feishu_attempts_when_enabled() -> Res
         sent,
         "enabled ticker should send due feishu delivery attempt"
     );
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_delivery_ticker_uses_worker_lease_status() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) =
+        spawn_test_server_with_channel_delivery_ticker().await?;
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(&config.database_url)
+        .with_workspace_root(config.workspace_root.clone())
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "ticker-status@example.com".to_owned(),
+            external_thread_id: "ticker-status-thread".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "ticker worker status smoke".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "ticker-status-msg".to_owned(),
+            external_thread_id: "ticker-status-thread".to_owned(),
+            external_user_id: "ticker-status@example.com".to_owned(),
+            text: "produce an auto queued completion".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    let mut client = ChannelControlClient::connect(endpoint).await?;
+    let mut status = None;
+    for _ in 0..30 {
+        let reply = client
+            .get_channel_delivery_worker_status(GetChannelDeliveryWorkerStatusRequest {})
+            .await?
+            .into_inner();
+        if let Some(snapshot) = reply.status {
+            if snapshot.lease_acquired || !snapshot.holder_summary.is_empty() {
+                status = Some(snapshot);
+                break;
+            }
+            status = Some(snapshot);
+        }
+        if status
+            .as_ref()
+            .is_some_and(|snapshot| !snapshot.last_tick_result_summary.is_empty())
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    let status = status.expect("worker status snapshot should exist");
+    assert!(status.enabled);
+    assert_eq!(status.lease_name, "channel_delivery_worker");
+    assert!(status.holder_summary.is_empty() || status.holder_summary.starts_with("holder:***"));
+    assert!(!status.contention_state.is_empty());
+    assert!(!status.holder_summary.contains("ticker-status"));
+    assert!(!status.last_tick_result_summary.contains("raw_response"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

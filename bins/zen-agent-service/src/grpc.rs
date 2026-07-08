@@ -122,6 +122,7 @@ use zen_agent_proto::control::{
     ForwardFeishuCallbackRequest, GetAggregatedDiagnosticsReply, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelReply, GetAutonomyLevelRequest, GetCanaryPromotionAssessmentReply,
     GetCanaryPromotionAssessmentRequest, GetFollowUpReply, GetFollowUpRequest,
+    GetChannelDeliveryWorkerStatusReply, GetChannelDeliveryWorkerStatusRequest,
     GetMcpAuthorizationStatusReply, GetMcpAuthorizationStatusRequest, GetMemoryQualityReply,
     GetMemoryQualityRequest, GetProfileFactReply, GetProfileFactRequest, GetProviderStatusReply,
     GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest, GetScheduleIntentReply,
@@ -366,6 +367,8 @@ pub struct ControlPlaneGrpc {
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
     provider_state: SwitchableChatModel,
     provider_profiles: SqliteRuntimeStateStore,
+    channel_delivery_ticker_enabled: bool,
+    channel_delivery_worker_holder_id: String,
     latest_runtime_bootstrap: Arc<RwLock<BTreeMap<String, RuntimeBootstrapEvidence>>>,
     workspace_root: PathBuf,
     dependency_preparation_proposals: Arc<RwLock<BTreeMap<String, DependencyPreparationProposal>>>,
@@ -636,6 +639,8 @@ impl ControlPlaneGrpc {
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
             provider_state,
             provider_profiles,
+            channel_delivery_ticker_enabled: config.channel_delivery_ticker_enabled,
+            channel_delivery_worker_holder_id: config.channel_delivery_worker_holder_id.clone(),
             latest_runtime_bootstrap: Arc::new(RwLock::new(BTreeMap::new())),
             workspace_root: config.workspace_root.clone(),
             dependency_preparation_proposals: Arc::new(RwLock::new(BTreeMap::new())),
@@ -2245,6 +2250,41 @@ impl ChannelControl for ControlPlaneGrpc {
                     adapter_payload_hash: attempt.adapter_payload_hash,
                 })
                 .collect(),
+        }))
+    }
+
+    async fn get_channel_delivery_worker_status(
+        &self,
+        _request: tonic::Request<GetChannelDeliveryWorkerStatusRequest>,
+    ) -> Result<tonic::Response<GetChannelDeliveryWorkerStatusReply>, tonic::Status> {
+        let snapshot = self
+            .app
+            .channel()
+            .inspect_channel_delivery_worker_status(
+                self.channel_delivery_ticker_enabled,
+                &self.channel_delivery_worker_holder_id,
+            )
+            .await
+            .map_err(map_app_service_error)?;
+        Ok(tonic::Response::new(GetChannelDeliveryWorkerStatusReply {
+            status: Some(
+                zen_agent_proto::control::ChannelDeliveryWorkerStatusSnapshot {
+                    enabled: snapshot.enabled,
+                    lease_name: snapshot.lease_name,
+                    lease_acquired: snapshot.lease_acquired,
+                    holder_summary: snapshot.holder_summary.unwrap_or_default(),
+                    held_by_current_process: snapshot.held_by_current_process,
+                    heartbeat_at: snapshot.heartbeat_at.unwrap_or_default(),
+                    expires_at: snapshot.expires_at.unwrap_or_default(),
+                    last_tick_started_at: snapshot.last_tick_started_at.unwrap_or_default(),
+                    last_tick_finished_at: snapshot.last_tick_finished_at.unwrap_or_default(),
+                    last_tick_result_summary: snapshot
+                        .last_tick_result_summary
+                        .unwrap_or_default(),
+                    contention_state: snapshot.contention_state,
+                    backoff_reason: snapshot.backoff_reason.unwrap_or_default(),
+                },
+            ),
         }))
     }
 

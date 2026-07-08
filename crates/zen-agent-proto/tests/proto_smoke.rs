@@ -1166,6 +1166,28 @@ fn proto_exposes_v051_delivery_retry_and_tick_contract() {
 }
 
 #[test]
+fn channel_delivery_worker_status_snapshot_is_redaction_safe() {
+    let status = zen_agent_proto::control::ChannelDeliveryWorkerStatusSnapshot {
+        enabled: true,
+        lease_name: "channel_delivery_worker".to_owned(),
+        lease_acquired: true,
+        holder_summary: "holder:***1234".to_owned(),
+        held_by_current_process: true,
+        heartbeat_at: "2026-07-07T00:00:00Z".to_owned(),
+        expires_at: "2026-07-07T00:00:10Z".to_owned(),
+        last_tick_started_at: "2026-07-07T00:00:01Z".to_owned(),
+        last_tick_finished_at: "2026-07-07T00:00:02Z".to_owned(),
+        last_tick_result_summary:
+            "processed=1 sent=1 retry_scheduled=0 degraded=0 failed=0".to_owned(),
+        contention_state: "held_by_current_process".to_owned(),
+        backoff_reason: String::new(),
+    };
+    assert_eq!(status.lease_name, "channel_delivery_worker");
+    assert!(!format!("{status:?}").contains("tenant_access_token"));
+    assert!(!status.last_tick_result_summary.contains("raw_response"));
+}
+
+#[test]
 fn proto_exposes_direct_prompt_skill_injection_contract() {
     let submit = SubmitPromptRequest {
         session_id: "session-1".to_owned(),
