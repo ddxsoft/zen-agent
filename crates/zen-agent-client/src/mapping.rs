@@ -2006,5 +2006,24 @@ mod tests {
         assert_eq!(snapshot.runtime_event_count, 7);
         assert_eq!(snapshot.last_event_type, "session.started");
     }
+
+    #[test]
+    fn map_task_snapshot_maps_proto_task_snapshot() {
+        let task = zen_agent_proto::control::TaskSnapshot {
+            task_id: "task-99".to_owned(),
+            session_id: "session-99".to_owned(),
+            lifecycle_state: "RUNNING".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+            input_text: "do work".to_owned(),
+            task_event_count: 4,
+            last_event_type: "task.started".to_owned(),
+            ..Default::default()
+        };
+        let snapshot = map_task_snapshot(task);
+        assert_eq!(snapshot.task_id, "task-99");
+        assert_eq!(snapshot.session_id, "session-99");
+        assert_eq!(snapshot.lifecycle_state, "RUNNING");
+        assert_eq!(snapshot.task_event_count, 4);
+    }
 }
 

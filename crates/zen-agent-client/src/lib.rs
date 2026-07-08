@@ -5,6 +5,7 @@ pub mod events;
 pub mod health;
 pub mod mapping;
 pub mod session;
+pub mod task;
 pub mod probe;
 pub mod snapshots;
 pub mod util;
@@ -18,6 +19,7 @@ pub use error::{format_client_error, redact_sensitive, validate_endpoint, Client
 pub use events::*;
 pub use health::*;
 pub use session::*;
+pub use task::*;
 pub use probe::probe_service;
 pub use snapshots::*;
 pub use util::{non_empty, non_zero, non_zero_i64};

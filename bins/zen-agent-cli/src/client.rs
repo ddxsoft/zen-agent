@@ -10,7 +10,7 @@ use zen_agent_proto::control::{
     profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
-    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
+    stewardship_control_client::StewardshipControlClient,
     ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApplyMcpRegistryDraftRequest, ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
@@ -20,9 +20,8 @@ use zen_agent_proto::control::{
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
     BudgetUsageSnapshot as ProtoBudgetUsageSnapshot,
-    CanaryPromotionRecordSnapshot as ProtoCanaryPromotionRecordSnapshot, CancelChildTaskRequest,
+    CanaryPromotionRecordSnapshot as ProtoCanaryPromotionRecordSnapshot,
     CancelFollowUpRequest, CancelRecurringTriggerRequest, CancelScheduleIntentRequest,
-    CancelTaskGraphRequest, CancelTaskRequest,
     ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
     ChannelDeliveryWorkerStatusSnapshot as ProtoChannelDeliveryWorkerStatusSnapshot,
     ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
@@ -30,7 +29,7 @@ use zen_agent_proto::control::{
     ChannelSnapshot as ProtoChannelSnapshot,
     ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot, CheckProviderProfileRequest,
     CloseStewardshipGoalRequest, CommitMemoryImportanceRequest,
-    CompatibilityEntry as ProtoCompatibilityEntry, CreateDelegatedTaskPlanRequest,
+    CompatibilityEntry as ProtoCompatibilityEntry,
     CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
     CreateWatchTriggerRequest, DecideAutonomyRequest,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
@@ -50,7 +49,6 @@ use zen_agent_proto::control::{
     GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
     GetProviderStatusRequest, GetReadinessRequest, GetScheduleIntentRequest,
     GetSkillCandidateRequest, GetStewardshipGoalRequest,
-    GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
     GetWorkspaceReductionMetricsRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
     GrantDelegationScopeRequest, ImportSkillCandidateRequest,
     ImportSkillPackageRequest, InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
@@ -70,8 +68,7 @@ use zen_agent_proto::control::{
     ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
     ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest,
     ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
-    ListTaskGraphsRequest, ListTasksRequest, ListUpcomingSchedulesRequest,
-    ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
+    ListUpcomingSchedulesRequest, ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
     ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpRequest,
     McpAuthorizationSnapshot as ProtoMcpAuthorizationSnapshot,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
@@ -108,8 +105,8 @@ use zen_agent_proto::control::{
     RemoteRegistrySourceOperatorSnapshot as ProtoRemoteRegistrySourceOperatorSnapshot,
     RemoteRegistryStagedProposalSnapshot as ProtoRemoteRegistryStagedProposalSnapshot,
     ResetChannelBindingRequest, ResetProfileFactsRequest, RespondApprovalRequest,
-    ResumeParentFromTaskGraphRequest, ResumeRecurringTriggerRequest,
-    RetireSkillRegistryEntryRequest, ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest,
+    ResumeRecurringTriggerRequest,
+    RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest,
     ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest, RevokeDelegationScopeRequest,
     RevokeMcpAuthorizationRequest, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest, RunFeishuTransportCheckRequest,
@@ -125,9 +122,6 @@ use zen_agent_proto::control::{
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot,
     SubmitChannelIngressRequest, SubmitGatewayPromptRequest,
     SwitchModelRequest, SwitchProviderProfileRequest, TaskEventSnapshot as ProtoTaskEventSnapshot,
-    TaskGraphChildDiagnosticsSnapshot as ProtoTaskGraphChildDiagnosticsSnapshot,
-    TaskGraphDiagnosticsSnapshot as ProtoTaskGraphDiagnosticsSnapshot,
-    TaskGraphResumeProjectionSnapshot as ProtoTaskGraphResumeProjectionSnapshot,
     TestChannelRequest, TestChannelTransportReply, TestChannelTransportRequest,
     TickChannelDeliveryReply, TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
     TickChannelTransportDeliveryRequest, ToolCallSnapshot as ProtoToolCallSnapshot,
@@ -135,7 +129,7 @@ use zen_agent_proto::control::{
     ToolDiagnosticsSnapshot as ProtoToolDiagnosticsSnapshot,
     ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot,
     UpsertExternalSourceTrustPolicyRequest, ViewSkillPackageFileRequest,
-    WatchTaskEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
+    WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 use zen_agent_proto::control::{
     DependencyPreparationProposalSnapshot as ProtoDependencyPreparationProposalSnapshot,
@@ -149,6 +143,7 @@ use zen_agent_proto::control::{
 pub use zen_agent_client::health::*;
 pub use zen_agent_client::events::*;
 pub use zen_agent_client::session::*;
+pub use zen_agent_client::task::*;
 pub use zen_agent_client::snapshots::*;
 
 pub async fn respond_approval(
@@ -1623,6 +1618,25 @@ pub async fn list_goal_memory_links(
         .collect())
 }
 
+fn map_draft_follow_up_resume_snapshot(
+    snapshot: ProtoDraftFollowUpResumeSnapshot,
+) -> DraftFollowUpResumeSnapshot {
+    DraftFollowUpResumeSnapshot {
+        follow_up_task_id: snapshot.follow_up_task_id,
+        goal_id: snapshot.goal_id,
+        source_session_id: snapshot.source_session_id,
+        draft_task_id: snapshot.draft_task_id,
+        status: snapshot.status,
+        autonomy_decision_kind: snapshot.autonomy_decision_kind,
+        blocked_reason: snapshot.blocked_reason,
+        delegation_scope_id: snapshot.delegation_scope_id,
+        channel_adapter_id: snapshot.channel_adapter_id,
+        external_thread_id: snapshot.external_thread_id,
+        source_channel_message_id: snapshot.source_channel_message_id,
+        trigger_evidence: snapshot.trigger_evidence,
+    }
+}
+
 pub async fn list_memory_evidence(
     endpoint: String,
     workspace_id: String,
@@ -2513,357 +2527,7 @@ pub async fn check_provider_profile(
     ))
 }
 
-pub async fn list_tasks(endpoint: String) -> Result<Vec<TaskSnapshot>> {
-    let mut tasks = TaskControlClient::connect(endpoint).await?;
-    let reply = tasks.list_tasks(ListTasksRequest {}).await?.into_inner();
-    Ok(reply.tasks.into_iter().map(map_task_snapshot).collect())
-}
-
-pub async fn get_task(endpoint: String, task_id: String) -> Result<Option<TaskSnapshot>> {
-    let mut tasks = TaskControlClient::connect(endpoint).await?;
-    let reply = tasks
-        .get_task(GetTaskRequest { task_id })
-        .await?
-        .into_inner();
-    Ok(reply.task.map(map_task_snapshot))
-}
-
-pub async fn get_task_diagnostics(
-    endpoint: String,
-    task_id: String,
-    after_sequence_no: u64,
-    limit: u32,
-) -> Result<TaskDiagnosticsSnapshot> {
-    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
-    let reply = diagnostics
-        .get_task_diagnostics(GetTaskDiagnosticsRequest {
-            task_id,
-            after_sequence_no,
-            limit,
-        })
-        .await?
-        .into_inner();
-
-    Ok(TaskDiagnosticsSnapshot {
-        task: map_task_snapshot(reply.task.expect("task should exist")),
-        latest_approval: reply.latest_approval.map(map_approval_snapshot),
-        background_jobs: reply
-            .background_jobs
-            .into_iter()
-            .map(map_background_job_snapshot)
-            .collect(),
-        tool_calls: reply
-            .tool_calls
-            .into_iter()
-            .map(map_tool_call_snapshot)
-            .collect(),
-        task_events: reply
-            .task_events
-            .into_iter()
-            .map(map_task_event_delta_snapshot)
-            .collect(),
-        channel_prompt_evidence: reply
-            .channel_prompt_evidence
-            .map(map_channel_prompt_evidence_snapshot),
-        draft_follow_up_resume: reply
-            .draft_follow_up_resume
-            .map(map_draft_follow_up_resume_snapshot),
-        latest_failure_chain: reply.latest_failure_chain,
-        latest_stuck_reason: reply.latest_stuck_reason,
-        latest_recovery_path: reply.latest_recovery_path,
-        latest_replay_rebuild_source: reply.latest_replay_rebuild_source,
-    })
-}
-
-pub async fn list_task_graphs(
-    endpoint: String,
-    limit: usize,
-) -> Result<Vec<TaskGraphDiagnosticsSnapshot>> {
-    let mut tasks = TaskControlClient::connect(endpoint).await?;
-    let reply = tasks
-        .list_task_graphs(ListTaskGraphsRequest {
-            limit: limit as u32,
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .graphs
-        .into_iter()
-        .map(map_task_graph_diagnostics_snapshot)
-        .collect())
-}
-
-pub async fn get_task_graph(
-    endpoint: String,
-    task_id: String,
-) -> Result<Option<TaskGraphDiagnosticsSnapshot>> {
-    let mut tasks = TaskControlClient::connect(endpoint).await?;
-    let reply = tasks
-        .get_task_graph(GetTaskGraphRequest { task_id })
-        .await?
-        .into_inner();
-    Ok(reply.graph.map(map_task_graph_diagnostics_snapshot))
-}
-
-pub async fn create_delegated_task_plan(
-    endpoint: String,
-    command: CreateDelegatedTaskPlanCommand,
-) -> Result<Option<DelegatedTaskPlanSnapshot>> {
-    let mut tasks = TaskControlClient::connect(endpoint).await?;
-    let reply = tasks
-        .create_delegated_task_plan(CreateDelegatedTaskPlanRequest {
-            parent_task_id: command.parent_task_id,
-            goal: command.goal,
-            requested_toolsets: command.requested_toolsets,
-            requested_sandbox_capabilities: command.requested_sandbox_capabilities,
-            requested_budget_cap_units: command.requested_budget_cap_units,
-            requested_approval_posture: command.requested_approval_posture,
-            operator_reason: command.operator_reason,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.plan.map(map_delegated_task_plan_snapshot))
-}
-
-pub async fn review_delegated_task_plan(
-    endpoint: String,
-    plan_id: String,
-    decision: String,
-    operator_reason: String,
-) -> Result<Option<DelegatedTaskPlanSnapshot>> {
-    let mut tasks = TaskControlClient::connect(endpoint).await?;
-    let reply = tasks
-        .review_delegated_task_plan(ReviewDelegatedTaskPlanRequest {
-            plan_id,
-            decision,
-            operator_reason,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.plan.map(map_delegated_task_plan_snapshot))
-}
-
-pub async fn cancel_child_task_graph(
-    endpoint: String,
-    child_task_id: String,
-    note: String,
-) -> Result<Option<TaskGraphDiagnosticsSnapshot>> {
-    let mut tasks = TaskControlClient::connect(endpoint).await?;
-    let reply = tasks
-        .cancel_child_task(CancelChildTaskRequest {
-            child_task_id,
-            note,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.graph.map(map_task_graph_diagnostics_snapshot))
-}
-
-pub async fn cancel_task_graph(
-    endpoint: String,
-    root_task_id: String,
-    note: String,
-) -> Result<Option<TaskGraphDiagnosticsSnapshot>> {
-    let mut tasks = TaskControlClient::connect(endpoint).await?;
-    let reply = tasks
-        .cancel_task_graph(CancelTaskGraphRequest { root_task_id, note })
-        .await?
-        .into_inner();
-    Ok(reply.graph.map(map_task_graph_diagnostics_snapshot))
-}
-
-pub async fn resume_parent_from_task_graph(
-    endpoint: String,
-    parent_task_id: String,
-    operator_reason: String,
-) -> Result<Option<TaskGraphResumeProjectionSnapshot>> {
-    let mut tasks = TaskControlClient::connect(endpoint).await?;
-    let reply = tasks
-        .resume_parent_from_task_graph(ResumeParentFromTaskGraphRequest {
-            parent_task_id,
-            operator_reason,
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .projection
-        .map(map_task_graph_resume_projection_snapshot))
-}
-
-fn map_channel_prompt_evidence_snapshot(
-    snapshot: zen_agent_proto::control::ChannelPromptEvidenceSnapshot,
-) -> ChannelPromptEvidenceSnapshot {
-    ChannelPromptEvidenceSnapshot {
-        task_id: snapshot.task_id,
-        adapter_id: snapshot.adapter_id,
-        channel_kind: snapshot.channel_kind,
-        risk_class: snapshot.risk_class,
-        external_message_id: snapshot.external_message_id,
-        external_thread_id: snapshot.external_thread_id,
-        external_user_id: snapshot.external_user_id,
-        identity_binding_id: snapshot.identity_binding_id,
-        thread_binding_id: snapshot.thread_binding_id,
-        binding_state: snapshot.binding_state,
-        attachment_skipped_reason: snapshot.attachment_skipped_reason,
-        ingress_diagnostic_id: snapshot.ingress_diagnostic_id,
-        source_ingress_event_id: snapshot.source_ingress_event_id,
-        delivery_target: snapshot.delivery_target,
-    }
-}
-
-fn map_draft_follow_up_resume_snapshot(
-    snapshot: ProtoDraftFollowUpResumeSnapshot,
-) -> DraftFollowUpResumeSnapshot {
-    DraftFollowUpResumeSnapshot {
-        follow_up_task_id: snapshot.follow_up_task_id,
-        goal_id: snapshot.goal_id,
-        source_session_id: snapshot.source_session_id,
-        draft_task_id: snapshot.draft_task_id,
-        status: snapshot.status,
-        autonomy_decision_kind: snapshot.autonomy_decision_kind,
-        blocked_reason: snapshot.blocked_reason,
-        delegation_scope_id: snapshot.delegation_scope_id,
-        channel_adapter_id: snapshot.channel_adapter_id,
-        external_thread_id: snapshot.external_thread_id,
-        source_channel_message_id: snapshot.source_channel_message_id,
-        trigger_evidence: snapshot.trigger_evidence,
-    }
-}
-
-fn map_task_graph_child_diagnostics_snapshot(
-    child: ProtoTaskGraphChildDiagnosticsSnapshot,
-) -> TaskGraphChildDiagnosticsSnapshot {
-    TaskGraphChildDiagnosticsSnapshot {
-        task_id: child.task_id,
-        lifecycle_state: child.lifecycle_state,
-        relationship_kind: child.relationship_kind,
-        propagation_policy: child.propagation_policy,
-        operator_reason: child.operator_reason,
-        progress_state: child.progress_state,
-    }
-}
-
-fn map_task_graph_diagnostics_snapshot(
-    graph: ProtoTaskGraphDiagnosticsSnapshot,
-) -> TaskGraphDiagnosticsSnapshot {
-    TaskGraphDiagnosticsSnapshot {
-        root_task_id: graph.root_task_id,
-        inspected_task_id: graph.inspected_task_id,
-        parent_task_id: non_empty(graph.parent_task_id),
-        graph_depth: graph.graph_depth,
-        child_count: graph.child_count,
-        running_child_count: graph.running_child_count,
-        completed_child_count: graph.completed_child_count,
-        failed_child_count: graph.failed_child_count,
-        canceled_child_count: graph.canceled_child_count,
-        waiting_approval_child_count: graph.waiting_approval_child_count,
-        progress_state: graph.progress_state,
-        parent_propagation_state: graph.parent_propagation_state,
-        resume_readiness: graph.resume_readiness,
-        latest_child_failure: non_empty(graph.latest_child_failure),
-        latest_child_approval: non_empty(graph.latest_child_approval),
-        children: graph
-            .children
-            .into_iter()
-            .map(map_task_graph_child_diagnostics_snapshot)
-            .collect(),
-        redaction_marker: graph.redaction_marker,
-    }
-}
-
-fn map_delegated_task_scope_snapshot(
-    scope: zen_agent_proto::control::DelegatedTaskScopeSnapshot,
-) -> DelegatedTaskScopeSnapshot {
-    DelegatedTaskScopeSnapshot {
-        workspace_id: scope.workspace_id,
-        session_id: scope.session_id,
-        goal: scope.goal,
-        input_summary: scope.input_summary,
-        allowed_toolsets: scope.allowed_toolsets,
-        denied_toolsets: scope.denied_toolsets,
-        allowed_tools: scope.allowed_tools,
-        sandbox_capabilities: scope.sandbox_capabilities,
-        budget_cap_units: scope.budget_cap_units,
-        approval_posture: scope.approval_posture,
-        skill_attachment_policy: scope.skill_attachment_policy,
-        memory_context_policy: scope.memory_context_policy,
-        operator_reason: scope.operator_reason,
-        redaction_marker: scope.redaction_marker,
-    }
-}
-
-fn map_delegated_task_plan_snapshot(
-    plan: zen_agent_proto::control::DelegatedTaskPlanSnapshot,
-) -> DelegatedTaskPlanSnapshot {
-    DelegatedTaskPlanSnapshot {
-        plan_id: plan.plan_id,
-        parent_task_id: plan.parent_task_id,
-        state: plan.state,
-        scope: plan.scope.map(map_delegated_task_scope_snapshot),
-        propagation_policy: plan.propagation_policy,
-        review_reason: plan.review_reason,
-        child_task_id: non_empty(plan.child_task_id),
-        redaction_marker: plan.redaction_marker,
-    }
-}
-
-fn map_task_graph_resume_projection_snapshot(
-    projection: ProtoTaskGraphResumeProjectionSnapshot,
-) -> TaskGraphResumeProjectionSnapshot {
-    TaskGraphResumeProjectionSnapshot {
-        parent_task_id: projection.parent_task_id,
-        progress_state: projection.progress_state,
-        completed_child_count: projection.completed_child_count,
-        failed_child_count: projection.failed_child_count,
-        canceled_child_count: projection.canceled_child_count,
-        child_completion_summary: projection.child_completion_summary,
-        child_failure_summary: projection.child_failure_summary,
-        bounded_output_summary: projection.bounded_output_summary,
-        redaction_marker: projection.redaction_marker,
-    }
-}
-
-pub async fn cancel_task(endpoint: String, task_id: String, note: String) -> Result<TaskSnapshot> {
-    let mut tasks = TaskControlClient::connect(endpoint).await?;
-    let reply = tasks
-        .cancel_task(CancelTaskRequest { task_id, note })
-        .await?
-        .into_inner();
-    Ok(map_task_snapshot(reply.task.expect("task should exist")))
-}
-
-pub async fn watch_task_events_until(
-    endpoint: String,
-    task_id: String,
-    after_sequence_no: u64,
-    limit: usize,
-) -> Result<Vec<TaskEventSnapshot>> {
-    let mut tasks = TaskControlClient::connect(endpoint).await?;
-    let mut stream = tasks
-        .watch_task_events(WatchTaskEventsRequest {
-            task_id,
-            after_sequence_no,
-        })
-        .await?
-        .into_inner();
-    let mut events = Vec::new();
-
-    while events.len() < limit {
-        let Some(event) = stream.message().await? else {
-            break;
-        };
-        events.push(TaskEventSnapshot {
-            task_id: event.task_id,
-            sequence_no: event.sequence_no,
-            event_type: event.event_type,
-            payload_json: event.payload_json,
-            recorded_at: event.recorded_at,
-        });
-    }
-
-    Ok(events)
-}
-
+#[allow(dead_code)]
 fn map_task_snapshot(task: zen_agent_proto::control::TaskSnapshot) -> TaskSnapshot {
     TaskSnapshot {
         task_id: task.task_id,
@@ -2900,6 +2564,7 @@ fn map_budget_usage_snapshot(budget: ProtoBudgetUsageSnapshot) -> BudgetUsageSna
     }
 }
 
+#[allow(dead_code)]
 fn map_approval_snapshot(approval: ProtoApprovalRequestSnapshot) -> ApprovalRequestSnapshot {
     ApprovalRequestSnapshot {
         approval_request_id: approval.approval_request_id,
@@ -2920,6 +2585,7 @@ fn map_approval_snapshot(approval: ProtoApprovalRequestSnapshot) -> ApprovalRequ
     }
 }
 
+#[allow(dead_code)]
 fn map_background_job_snapshot(job: ProtoBackgroundJobSnapshot) -> BackgroundJobSnapshot {
     BackgroundJobSnapshot {
         background_job_id: job.background_job_id,
@@ -3074,6 +2740,7 @@ fn map_model_descriptor_snapshot(model: ProtoModelDescriptor) -> ModelDescriptor
     }
 }
 
+#[allow(dead_code)]
 fn map_task_event_delta_snapshot(event: ProtoTaskEventSnapshot) -> TaskEventSnapshot {
     TaskEventSnapshot {
         task_id: String::new(),
@@ -3084,6 +2751,7 @@ fn map_task_event_delta_snapshot(event: ProtoTaskEventSnapshot) -> TaskEventSnap
     }
 }
 
+#[allow(dead_code)]
 fn map_tool_call_snapshot(call: ProtoToolCallSnapshot) -> ToolCallSnapshot {
     ToolCallSnapshot {
         tool_call_id: call.tool_call_id,

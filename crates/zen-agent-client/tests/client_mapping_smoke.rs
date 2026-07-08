@@ -60,3 +60,24 @@ fn session_module_reexports_session_rpc_functions() {
     let _: fn(String, String) -> _ = zen_agent_client::interrupt_session;
     let _: fn(String, String) -> _ = zen_agent_client::resume_session;
 }
+
+#[test]
+fn task_module_reexports_task_rpc_functions() {
+    let _: fn(String) -> _ = zen_agent_client::list_tasks;
+    let _: fn(String, String) -> _ = zen_agent_client::get_task;
+    let _: fn(String, String, u64, u32) -> _ = zen_agent_client::get_task_diagnostics;
+    let _: fn(String, usize) -> _ = zen_agent_client::list_task_graphs;
+    let _: fn(String, String) -> _ = zen_agent_client::get_task_graph;
+    let _: fn(String, zen_agent_client::CreateDelegatedTaskPlanCommand) -> _ =
+        zen_agent_client::create_delegated_task_plan;
+    let _: fn(String, String, String, String) -> _ = zen_agent_client::review_delegated_task_plan;
+    let _: fn(String, String, String) -> _ = zen_agent_client::cancel_child_task_graph;
+    let _: fn(String, String, String) -> _ = zen_agent_client::cancel_task_graph;
+    let _: fn(String, String, String) -> _ = zen_agent_client::resume_parent_from_task_graph;
+    let _: fn(String, String, String) -> _ = zen_agent_client::cancel_task;
+}
+
+#[test]
+fn events_module_reexports_watch_task_events_until() {
+    let _: fn(String, String, u64, usize) -> _ = zen_agent_client::watch_task_events_until;
+}
