@@ -118,3 +118,38 @@ fn channel_module_reexports_channel_rpc_functions() {
     let _: fn(String, String, usize) -> _ = zen_agent_client::tick_channel_transport_delivery;
     let _: fn(String, String) -> _ = zen_agent_client::run_feishu_transport_check;
 }
+
+#[test]
+fn extension_module_reexports_extension_rpc_functions() {
+    let _: fn(String) -> _ = zen_agent_client::list_extensions;
+    let _: fn(String, String, String, String, Vec<String>) -> _ =
+        zen_agent_client::submit_gateway_prompt;
+}
+
+#[test]
+fn mcp_module_reexports_mcp_rpc_functions() {
+    let _: fn(String) -> _ = zen_agent_client::list_mcp_servers;
+    let _: fn(String, String) -> _ = zen_agent_client::inspect_mcp_server;
+    let _: fn(String, String, bool, String) -> _ = zen_agent_client::set_mcp_server_enabled;
+    let _: fn(String, String) -> _ = zen_agent_client::check_mcp_server;
+    let _: fn(String, String, bool) -> _ = zen_agent_client::start_mcp_authorization;
+    let _: fn(String, String) -> _ = zen_agent_client::get_mcp_authorization_status;
+    let _: fn(String, String) -> _ = zen_agent_client::revoke_mcp_authorization;
+    let _: fn(String, String, String, String, Option<String>) -> _ =
+        zen_agent_client::apply_mcp_registry_draft;
+    let _: fn(String) -> _ = zen_agent_client::list_remote_registries;
+    let _: fn(String, String) -> _ = zen_agent_client::inspect_remote_registry;
+    let _: fn(String, String) -> _ = zen_agent_client::refresh_remote_registry;
+    let _: fn(String, String) -> _ = zen_agent_client::list_remote_catalog_entries;
+    let _: fn(String, String, String) -> _ = zen_agent_client::inspect_remote_catalog_entry;
+    let _: fn(String, String, String) -> _ = zen_agent_client::review_remote_catalog_entry;
+    let _: fn(String, String, String, String) -> _ =
+        zen_agent_client::approve_remote_registry_review;
+    let _: fn(String, String, String, String) -> _ =
+        zen_agent_client::reject_remote_registry_review;
+    let _: fn(String) -> _ = zen_agent_client::list_remote_registry_staged_proposals;
+    let _: fn(String, String, String) -> _ =
+        zen_agent_client::inspect_executable_source_lifecycle;
+    let _: fn(String, String, String, String, String, String) -> _ =
+        zen_agent_client::set_executable_source_lifecycle;
+}

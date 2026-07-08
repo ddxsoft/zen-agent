@@ -12,8 +12,8 @@ use zen_agent_proto::control::{
     stewardship_control_client::StewardshipControlClient,
     ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
-    ApplyMcpRegistryDraftRequest, ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
-    ApproveRemoteRegistryReviewRequest, ApproveScheduleIntentRequest,
+    ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
+    ApproveScheduleIntentRequest,
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
@@ -32,43 +32,35 @@ use zen_agent_proto::control::{
     DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot, DraftResumeFollowUpRequest,
     EcosystemSourceSnapshot as ProtoEcosystemSourceSnapshot,
     EcosystemToolSnapshot as ProtoEcosystemToolSnapshot, EvaluateFollowUpTriggersRequest,
-    ExecutableSourceLifecycleEvidence as ProtoExecutableSourceLifecycleEvidence,
-    ExecutableSourceLifecycleSnapshot as ProtoExecutableSourceLifecycleSnapshot,
     ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest, ExplainProfileFactRequest,
     ExplainSkillPackageRequest, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelRequest, GetCanaryPromotionAssessmentRequest,
     GetFollowUpRequest,
-    GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
+    GetMemoryQualityRequest, GetProfileFactRequest,
     GetProviderStatusRequest, GetReadinessRequest, GetScheduleIntentRequest,
     GetSkillCandidateRequest, GetStewardshipGoalRequest,
     GetWorkspaceReductionMetricsRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
     GrantDelegationScopeRequest, ImportSkillCandidateRequest,
-    ImportSkillPackageRequest, InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
-    InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
+    ImportSkillPackageRequest, InspectSkillPackageRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
     ListAutonomyAuditEventsRequest, ListCanaryPromotionAssessmentsRequest,
     ListCompatibilityRequest,
-    ListDelegationScopesRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
+    ListDelegationScopesRequest, ListExternalSourceTrustPoliciesRequest,
     ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
-    ListMcpServersRequest, ListMemoryEvidenceRequest,
+    ListMemoryEvidenceRequest,
     ListMemoryImportanceRequest, ListModelsRequest, ListProfileFactsRequest,
-    ListProviderProfilesRequest, ListRemoteCatalogEntriesRequest,
-    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
+    ListProviderProfilesRequest,
     ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest,
     ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
     ListUpcomingSchedulesRequest, ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
     ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpRequest,
-    McpAuthorizationSnapshot as ProtoMcpAuthorizationSnapshot,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
-    McpServerAuthorizationStartSnapshot as ProtoMcpServerAuthorizationStartSnapshot,
-    McpServerCheckEvidence as ProtoMcpServerCheckEvidence,
     McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
-    McpServerOperatorSnapshot as ProtoMcpServerOperatorSnapshot,
     McpToolInvokeOutcomeSnapshot as ProtoMcpToolInvokeOutcomeSnapshot,
     MemoryDepositionDiagnosticsSnapshot as ProtoMemoryDepositionDiagnosticsSnapshot,
     MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
@@ -88,30 +80,21 @@ use zen_agent_proto::control::{
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot,
     RecallMemoryOnDemandRequest, RecordCanaryPromotionAssessmentRequest,
     ReductionMetricsRollup as ProtoReductionMetricsRollup, ReductionMetricsRollupKey,
-    RefreshRemoteRegistryRequest, RejectRemoteRegistryReviewRequest,
     RejectScheduleIntentRequest,
-    RemoteCatalogEntryOperatorSnapshot as ProtoRemoteCatalogEntryOperatorSnapshot,
-    RemoteRegistryInstallReviewSnapshot as ProtoRemoteRegistryInstallReviewSnapshot,
-    RemoteRegistryRefreshSnapshot as ProtoRemoteRegistryRefreshSnapshot,
-    RemoteRegistrySourceOperatorSnapshot as ProtoRemoteRegistrySourceOperatorSnapshot,
-    RemoteRegistryStagedProposalSnapshot as ProtoRemoteRegistryStagedProposalSnapshot,
     ResetProfileFactsRequest,
     ResumeRecurringTriggerRequest,
     RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest,
-    ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest, RevokeDelegationScopeRequest,
-    RevokeMcpAuthorizationRequest,
+    ReviewSkillCandidateRequest, RevokeDelegationScopeRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelRequest,
-    SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest,
     SetSkillPackageStateRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
-    SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartMcpAuthorizationRequest,
+    SkillVersionSnapshot as ProtoSkillVersionSnapshot,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot,
-    SubmitGatewayPromptRequest,
     SwitchModelRequest, SwitchProviderProfileRequest, TaskEventSnapshot as ProtoTaskEventSnapshot,
     ToolCallSnapshot as ProtoToolCallSnapshot,
     ToolDiagnosticsEntrySnapshot as ProtoToolDiagnosticsEntrySnapshot,
@@ -135,390 +118,9 @@ pub use zen_agent_client::session::*;
 pub use zen_agent_client::task::*;
 pub use zen_agent_client::approval::*;
 pub use zen_agent_client::channel::*;
+pub use zen_agent_client::extension::*;
+pub use zen_agent_client::mcp::*;
 pub use zen_agent_client::snapshots::*;
-
-pub async fn list_extensions(endpoint: String) -> Result<ExtensionsCatalogSnapshot> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .list_extensions(ListExtensionsRequest {})
-        .await?
-        .into_inner();
-
-    Ok(ExtensionsCatalogSnapshot {
-        gateways: reply
-            .gateways
-            .into_iter()
-            .map(|gateway| GatewaySnapshot {
-                name: gateway.name,
-                description: gateway.description,
-            })
-            .collect(),
-        plugins: reply
-            .plugins
-            .into_iter()
-            .map(|plugin| PluginSnapshot {
-                name: plugin.name,
-                description: plugin.description,
-                allowed_rpcs: plugin.allowed_rpcs,
-            })
-            .collect(),
-        skills: reply
-            .skills
-            .into_iter()
-            .map(|skill| SkillSnapshot {
-                name: skill.name,
-                description: skill.description,
-                context_titles: skill.context_titles,
-                source: skill.source,
-                format: skill.format,
-                scan_verdict: skill.scan_verdict,
-                is_attachable: skill.is_attachable,
-                linked_file_count: skill.linked_file_count,
-                required_environment_variables: skill.required_environment_variables,
-                required_config_keys: skill.required_config_keys,
-            })
-            .collect(),
-    })
-}
-
-pub async fn list_mcp_servers(endpoint: String) -> Result<Vec<McpServerOperatorSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .list_mcp_servers(ListMcpServersRequest {})
-        .await?
-        .into_inner();
-
-    Ok(reply
-        .servers
-        .into_iter()
-        .map(map_mcp_server_operator_snapshot)
-        .collect())
-}
-
-pub async fn inspect_mcp_server(
-    endpoint: String,
-    server_id: String,
-) -> Result<Option<McpServerOperatorSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .inspect_mcp_server(InspectMcpServerRequest { server_id })
-        .await?
-        .into_inner();
-
-    Ok(reply.server.map(map_mcp_server_operator_snapshot))
-}
-
-pub async fn set_mcp_server_enabled(
-    endpoint: String,
-    server_id: String,
-    enabled: bool,
-    reason: String,
-) -> Result<Option<McpServerOperatorSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .set_mcp_server_enabled(SetMcpServerEnabledRequest {
-            server_id,
-            enabled,
-            reason,
-        })
-        .await?
-        .into_inner();
-
-    Ok(reply.server.map(map_mcp_server_operator_snapshot))
-}
-
-pub async fn check_mcp_server(
-    endpoint: String,
-    server_id: String,
-) -> Result<Option<McpServerCheckEvidenceSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .check_mcp_server(zen_agent_proto::control::CheckMcpServerRequest { server_id })
-        .await?
-        .into_inner();
-
-    Ok(reply.evidence.map(map_mcp_server_check_evidence))
-}
-
-pub async fn start_mcp_authorization(
-    endpoint: String,
-    server_id: String,
-    pkce: bool,
-) -> Result<Option<McpServerAuthorizationStartSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .start_mcp_authorization(StartMcpAuthorizationRequest {
-            server_id,
-            grant_intent: if pkce { 2 } else { 0 },
-        })
-        .await?
-        .into_inner();
-    Ok(reply.authorization.map(map_mcp_authorization_start))
-}
-
-pub async fn get_mcp_authorization_status(
-    endpoint: String,
-    server_id: String,
-) -> Result<Option<McpAuthorizationSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .get_mcp_authorization_status(GetMcpAuthorizationStatusRequest { server_id })
-        .await?
-        .into_inner();
-    Ok(reply.authorization.map(map_mcp_authorization_status))
-}
-
-pub async fn revoke_mcp_authorization(
-    endpoint: String,
-    server_id: String,
-) -> Result<Option<McpAuthorizationSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .revoke_mcp_authorization(RevokeMcpAuthorizationRequest { server_id })
-        .await?
-        .into_inner();
-    Ok(reply.authorization.map(map_mcp_authorization_status))
-}
-
-pub async fn apply_mcp_registry_draft(
-    endpoint: String,
-    workspace_id: String,
-    candidate_id: String,
-    draft_digest: String,
-    expected_config_revision: Option<String>,
-) -> Result<Option<McpRegistryApplySnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .apply_mcp_registry_draft(ApplyMcpRegistryDraftRequest {
-            workspace_id,
-            candidate_id,
-            draft_digest,
-            expected_config_revision,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.apply.map(|apply| McpRegistryApplySnapshot {
-        state: apply.state,
-        reason_code: apply.reason_code,
-        config_revision: apply.config_revision,
-        next_action: apply.next_action,
-        redaction_marker: apply.redaction_marker,
-    }))
-}
-
-pub async fn list_remote_registries(
-    endpoint: String,
-) -> Result<Vec<RemoteRegistrySourceOperatorSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .list_remote_registries(ListRemoteRegistriesRequest {})
-        .await?
-        .into_inner();
-    Ok(reply
-        .registries
-        .into_iter()
-        .map(map_remote_registry_source_operator_snapshot)
-        .collect())
-}
-
-pub async fn inspect_remote_registry(
-    endpoint: String,
-    registry_id: String,
-) -> Result<Option<RemoteRegistrySourceOperatorSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .inspect_remote_registry(InspectRemoteRegistryRequest { registry_id })
-        .await?
-        .into_inner();
-    Ok(reply
-        .registry
-        .map(map_remote_registry_source_operator_snapshot))
-}
-
-pub async fn refresh_remote_registry(
-    endpoint: String,
-    registry_id: String,
-) -> Result<Option<RemoteRegistryRefreshSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .refresh_remote_registry(RefreshRemoteRegistryRequest { registry_id })
-        .await?
-        .into_inner();
-    Ok(reply.refresh.map(map_remote_registry_refresh_snapshot))
-}
-
-pub async fn list_remote_catalog_entries(
-    endpoint: String,
-    registry_id: String,
-) -> Result<Vec<RemoteCatalogEntryOperatorSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .list_remote_catalog_entries(ListRemoteCatalogEntriesRequest { registry_id })
-        .await?
-        .into_inner();
-    Ok(reply
-        .entries
-        .into_iter()
-        .map(map_remote_catalog_entry_operator_snapshot)
-        .collect())
-}
-
-pub async fn inspect_remote_catalog_entry(
-    endpoint: String,
-    registry_id: String,
-    entry_id: String,
-) -> Result<Option<RemoteCatalogEntryOperatorSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .inspect_remote_catalog_entry(InspectRemoteCatalogEntryRequest {
-            registry_id,
-            entry_id,
-        })
-        .await?
-        .into_inner();
-    Ok(reply.entry.map(map_remote_catalog_entry_operator_snapshot))
-}
-
-pub async fn review_remote_catalog_entry(
-    endpoint: String,
-    registry_id: String,
-    entry_id: String,
-) -> Result<Option<RemoteRegistryInstallReviewSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .review_remote_catalog_entry(ReviewRemoteCatalogEntryRequest {
-            registry_id,
-            entry_id,
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .review
-        .map(map_remote_registry_install_review_snapshot))
-}
-
-pub async fn approve_remote_registry_review(
-    endpoint: String,
-    review_id: String,
-    reviewed_by: String,
-    review_note: String,
-) -> Result<Option<RemoteRegistryInstallReviewSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .approve_remote_registry_review(ApproveRemoteRegistryReviewRequest {
-            review_id,
-            reviewed_by,
-            review_note,
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .review
-        .map(map_remote_registry_install_review_snapshot))
-}
-
-pub async fn reject_remote_registry_review(
-    endpoint: String,
-    review_id: String,
-    reviewed_by: String,
-    review_note: String,
-) -> Result<Option<RemoteRegistryInstallReviewSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .reject_remote_registry_review(RejectRemoteRegistryReviewRequest {
-            review_id,
-            reviewed_by,
-            review_note,
-        })
-        .await?
-        .into_inner();
-    Ok(reply
-        .review
-        .map(map_remote_registry_install_review_snapshot))
-}
-
-pub async fn list_remote_registry_staged_proposals(
-    endpoint: String,
-) -> Result<Vec<RemoteRegistryStagedProposalSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .list_remote_registry_staged_proposals(ListRemoteRegistryStagedProposalsRequest {})
-        .await?
-        .into_inner();
-    Ok(reply
-        .proposals
-        .into_iter()
-        .map(map_remote_registry_staged_proposal_snapshot)
-        .collect())
-}
-
-pub async fn inspect_executable_source_lifecycle(
-    endpoint: String,
-    source_kind: String,
-    source_id: String,
-) -> Result<Option<ExecutableSourceLifecycleSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .inspect_executable_source_lifecycle(InspectExecutableSourceLifecycleRequest {
-            source_kind,
-            source_id,
-        })
-        .await?
-        .into_inner();
-
-    Ok(reply.source.map(map_executable_source_lifecycle_snapshot))
-}
-
-pub async fn set_executable_source_lifecycle(
-    endpoint: String,
-    source_kind: String,
-    source_id: String,
-    action: String,
-    reason: String,
-    rollback_posture: String,
-) -> Result<Option<ExecutableSourceLifecycleSnapshot>> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .set_executable_source_lifecycle(SetExecutableSourceLifecycleRequest {
-            source_kind,
-            source_id,
-            action,
-            reason,
-            rollback_posture,
-            operator_intent_id: "operator:cli".to_owned(),
-        })
-        .await?
-        .into_inner();
-
-    Ok(reply.source.map(map_executable_source_lifecycle_snapshot))
-}
-
-pub async fn submit_gateway_prompt(
-    endpoint: String,
-    gateway_name: String,
-    external_thread_id: String,
-    prompt_text: String,
-    skill_names: Vec<String>,
-) -> Result<GatewayPromptSnapshot> {
-    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
-    let reply = extensions
-        .submit_gateway_prompt(SubmitGatewayPromptRequest {
-            gateway_name,
-            external_thread_id,
-            prompt_text,
-            skill_names,
-        })
-        .await?
-        .into_inner();
-
-    Ok(GatewayPromptSnapshot {
-        session_id: reply.session_id,
-        task_id: reply.task_id,
-        task_lifecycle_state: reply.task_lifecycle_state,
-        created_session: reply.created_session,
-        applied_skills: reply.applied_skills,
-    })
-}
 
 pub async fn list_skill_packages(endpoint: String) -> Result<Vec<SkillPackageSummarySnapshot>> {
     let mut extensions = ExtensionControlClient::connect(endpoint).await?;
@@ -2812,273 +2414,6 @@ fn map_mcp_server_diagnostics_snapshot(
         latest_runtime_version: snapshot.latest_runtime_version,
         latest_runtime_path_label: snapshot.latest_runtime_path_label,
         latest_runtime_reason_code: snapshot.latest_runtime_reason_code,
-    }
-}
-
-fn map_mcp_server_check_evidence(
-    evidence: ProtoMcpServerCheckEvidence,
-) -> McpServerCheckEvidenceSnapshot {
-    McpServerCheckEvidenceSnapshot {
-        evidence_id: evidence.evidence_id,
-        workspace_id: evidence.workspace_id,
-        server_id: evidence.server_id,
-        config_digest: evidence.config_digest,
-        runtime_state: evidence.runtime_state,
-        reason_code: evidence.reason_code,
-        message: evidence.message,
-        credential_refs: evidence.credential_refs,
-        trust_state: evidence.trust_state,
-        startup_result: evidence.startup_result,
-        timeout_ms: evidence.timeout_ms,
-        tool_count: evidence.tool_count,
-        resource_count: evidence.resource_count,
-        degraded_resource_count: evidence.degraded_resource_count,
-        degraded_tool_count: evidence.degraded_tool_count,
-        transport: evidence.transport,
-        endpoint_summary: evidence.endpoint_summary,
-        network_egress_posture: evidence.network_egress_posture,
-        tls_policy: evidence.tls_policy,
-        response_byte_bound: evidence.response_byte_bound,
-        transport_error_category: evidence.transport_error_category,
-        redaction_marker: evidence.redaction_marker,
-        checked_at: evidence.checked_at,
-        runtime_kind: evidence.runtime_kind,
-        runtime_source: evidence.runtime_source,
-        runtime_resolution_state: evidence.runtime_resolution_state,
-        runtime_version: evidence.runtime_version,
-        runtime_path_label: evidence.runtime_path_label,
-        runtime_reason_code: evidence.runtime_reason_code,
-    }
-}
-
-fn map_mcp_server_operator_snapshot(
-    snapshot: ProtoMcpServerOperatorSnapshot,
-) -> McpServerOperatorSnapshot {
-    McpServerOperatorSnapshot {
-        server_id: snapshot.server_id,
-        display_name: snapshot.display_name,
-        enabled: snapshot.enabled,
-        transport: snapshot.transport,
-        endpoint_summary: snapshot.endpoint_summary,
-        network_egress_posture: snapshot.network_egress_posture,
-        tls_policy: snapshot.tls_policy,
-        runtime_state: snapshot.runtime_state,
-        reason_code: snapshot.reason_code,
-        config_digest: snapshot.config_digest,
-        startup_policy: snapshot.startup_policy,
-        read_only: snapshot.read_only,
-        credential_refs: snapshot.credential_refs,
-        trust_state: snapshot.trust_state,
-        allowed_tool_name_prefixes: snapshot.allowed_tool_name_prefixes,
-        allowed_resource_uri_prefixes: snapshot.allowed_resource_uri_prefixes,
-        latest_check: snapshot.latest_check.map(map_mcp_server_check_evidence),
-        next_action: snapshot.next_action,
-        runtime_kind: snapshot.runtime_kind,
-        runtime_source: snapshot.runtime_source,
-        runtime_resolution_state: snapshot.runtime_resolution_state,
-        runtime_version: snapshot.runtime_version,
-        runtime_path_label: snapshot.runtime_path_label,
-        runtime_reason_code: snapshot.runtime_reason_code,
-        authorization_state: snapshot.authorization_state,
-        authorization_reason_code: snapshot.authorization_reason_code,
-        authorization_expiry: snapshot.authorization_expiry,
-        authorization_redaction_marker: snapshot.authorization_redaction_marker,
-    }
-}
-
-fn map_mcp_authorization_start(
-    snapshot: ProtoMcpServerAuthorizationStartSnapshot,
-) -> McpServerAuthorizationStartSnapshot {
-    McpServerAuthorizationStartSnapshot {
-        server_id: snapshot.server_id,
-        job_id: snapshot.job_id,
-        verification_uri: snapshot.verification_uri,
-        user_code: snapshot.user_code,
-        expires_at: snapshot.expires_at,
-        poll_interval_secs: snapshot.poll_interval_secs,
-        state: snapshot.state,
-        reason_code: snapshot.reason_code,
-        redaction_marker: snapshot.redaction_marker,
-        grant_type: snapshot.grant_type,
-        authorization_url: snapshot.authorization_url,
-        redirect_uri: snapshot.redirect_uri,
-        callback_address: snapshot.callback_address,
-        binding_digest: snapshot.binding_digest,
-    }
-}
-
-fn map_mcp_authorization_status(
-    snapshot: ProtoMcpAuthorizationSnapshot,
-) -> McpAuthorizationSnapshot {
-    McpAuthorizationSnapshot {
-        server_id: snapshot.server_id,
-        state: snapshot.state,
-        reason_code: snapshot.reason_code,
-        job_id: snapshot.job_id,
-        job_state: snapshot.job_state,
-        next_action: snapshot.next_action,
-        redaction_marker: snapshot.redaction_marker,
-        grant_type: snapshot.grant_type,
-        binding_digest: snapshot.binding_digest,
-    }
-}
-
-fn map_remote_registry_refresh_snapshot(
-    snapshot: ProtoRemoteRegistryRefreshSnapshot,
-) -> RemoteRegistryRefreshSnapshot {
-    RemoteRegistryRefreshSnapshot {
-        evidence_id: snapshot.evidence_id,
-        registry_id: snapshot.registry_id,
-        transport: snapshot.transport,
-        reason_code: snapshot.reason_code,
-        index_url_summary: snapshot.index_url_summary,
-        entry_count: snapshot.entry_count,
-        blocked_entry_count: snapshot.blocked_entry_count,
-        degraded_entry_count: snapshot.degraded_entry_count,
-        redaction_marker: snapshot.redaction_marker,
-        refreshed_at: snapshot.refreshed_at,
-    }
-}
-
-fn map_remote_registry_source_operator_snapshot(
-    snapshot: ProtoRemoteRegistrySourceOperatorSnapshot,
-) -> RemoteRegistrySourceOperatorSnapshot {
-    RemoteRegistrySourceOperatorSnapshot {
-        registry_id: snapshot.registry_id,
-        display_name: snapshot.display_name,
-        enabled: snapshot.enabled,
-        transport: snapshot.transport,
-        index_url_summary: snapshot.index_url_summary,
-        trust_policy_ref: snapshot.trust_policy_ref,
-        credential_ref: snapshot.credential_ref,
-        latest_refresh_reason_code: snapshot.latest_refresh_reason_code,
-        latest_refresh_entry_count: snapshot.latest_refresh_entry_count,
-        latest_refresh_blocked_entry_count: snapshot.latest_refresh_blocked_entry_count,
-        redaction_marker: snapshot.redaction_marker,
-        next_action: snapshot.next_action,
-    }
-}
-
-fn map_remote_catalog_entry_operator_snapshot(
-    snapshot: ProtoRemoteCatalogEntryOperatorSnapshot,
-) -> RemoteCatalogEntryOperatorSnapshot {
-    RemoteCatalogEntryOperatorSnapshot {
-        registry_id: snapshot.registry_id,
-        entry_id: snapshot.entry_id,
-        kind: snapshot.kind,
-        state: snapshot.state,
-        name: snapshot.name,
-        summary: snapshot.summary,
-        publisher: snapshot.publisher,
-        version: snapshot.version,
-        digest_algorithm: snapshot.digest_algorithm,
-        digest: snapshot.digest,
-        license: snapshot.license,
-        capability_declarations: snapshot.capability_declarations,
-        required_credentials: snapshot.required_credentials,
-        required_transports: snapshot.required_transports,
-        declared_tools: snapshot.declared_tools,
-        declared_resources: snapshot.declared_resources,
-        sandbox_projection: snapshot.sandbox_projection,
-        approval_projection: snapshot.approval_projection,
-        budget_projection: snapshot.budget_projection,
-        compatibility_warnings: snapshot.compatibility_warnings,
-        reason_code: snapshot.reason_code,
-        redaction_marker: snapshot.redaction_marker,
-    }
-}
-
-fn map_remote_registry_install_review_snapshot(
-    snapshot: ProtoRemoteRegistryInstallReviewSnapshot,
-) -> RemoteRegistryInstallReviewSnapshot {
-    RemoteRegistryInstallReviewSnapshot {
-        review_id: snapshot.review_id,
-        registry_id: snapshot.registry_id,
-        entry_id: snapshot.entry_id,
-        entry_kind: snapshot.entry_kind,
-        entry_name: snapshot.entry_name,
-        entry_version: snapshot.entry_version,
-        publisher: snapshot.publisher,
-        digest_algorithm: snapshot.digest_algorithm,
-        digest: snapshot.digest,
-        license: snapshot.license,
-        capability_declarations: snapshot.capability_declarations,
-        required_credentials: snapshot.required_credentials,
-        required_transports: snapshot.required_transports,
-        sandbox_projection: snapshot.sandbox_projection,
-        approval_projection: snapshot.approval_projection,
-        budget_projection: snapshot.budget_projection,
-        compatibility_warnings: snapshot.compatibility_warnings,
-        target_kind: snapshot.target_kind,
-        target_summary: snapshot.target_summary,
-        stageable: snapshot.stageable,
-        decision: snapshot.decision,
-        reason_code: snapshot.reason_code,
-        reviewed_by: snapshot.reviewed_by,
-        review_note: snapshot.review_note,
-        created_at: snapshot.created_at,
-        decided_at: snapshot.decided_at,
-        redaction_marker: snapshot.redaction_marker,
-    }
-}
-
-fn map_remote_registry_staged_proposal_snapshot(
-    snapshot: ProtoRemoteRegistryStagedProposalSnapshot,
-) -> RemoteRegistryStagedProposalSnapshot {
-    RemoteRegistryStagedProposalSnapshot {
-        proposal_id: snapshot.proposal_id,
-        review_id: snapshot.review_id,
-        registry_id: snapshot.registry_id,
-        entry_id: snapshot.entry_id,
-        source_digest_algorithm: snapshot.source_digest_algorithm,
-        source_digest: snapshot.source_digest,
-        target_kind: snapshot.target_kind,
-        target_summary: snapshot.target_summary,
-        state: snapshot.state,
-        next_action: snapshot.next_action,
-        created_at: snapshot.created_at,
-        redaction_marker: snapshot.redaction_marker,
-    }
-}
-
-fn map_executable_source_lifecycle_evidence(
-    evidence: ProtoExecutableSourceLifecycleEvidence,
-) -> ExecutableSourceLifecycleEvidenceSnapshot {
-    ExecutableSourceLifecycleEvidenceSnapshot {
-        evidence_id: evidence.evidence_id,
-        workspace_id: evidence.workspace_id,
-        source_kind: evidence.source_kind,
-        source_id: evidence.source_id,
-        tool_names: evidence.tool_names,
-        action: evidence.action,
-        previous_state: evidence.previous_state,
-        next_state: evidence.next_state,
-        reason_code: evidence.reason_code,
-        reason: evidence.reason,
-        operator_intent_id: evidence.operator_intent_id,
-        trust_state: evidence.trust_state,
-        credential_refs: evidence.credential_refs,
-        manifest_digest: evidence.manifest_digest,
-        tool_metadata_digest: evidence.tool_metadata_digest,
-        rollback_posture: evidence.rollback_posture,
-        next_action: evidence.next_action,
-        recorded_at: evidence.recorded_at,
-    }
-}
-
-fn map_executable_source_lifecycle_snapshot(
-    snapshot: ProtoExecutableSourceLifecycleSnapshot,
-) -> ExecutableSourceLifecycleSnapshot {
-    ExecutableSourceLifecycleSnapshot {
-        source_kind: snapshot.source_kind,
-        source_id: snapshot.source_id,
-        state: snapshot.state,
-        recoverable: snapshot.recoverable,
-        rollback_posture: snapshot.rollback_posture,
-        latest_transition: snapshot
-            .latest_transition
-            .map(map_executable_source_lifecycle_evidence),
-        next_action: snapshot.next_action,
     }
 }
 
