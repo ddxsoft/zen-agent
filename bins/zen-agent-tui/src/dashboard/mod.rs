@@ -850,7 +850,10 @@ pub enum DashboardDataEvent {
     Status(Result<crate::client::ControlPlaneStatusSnapshot, String>),
     Tasks(Result<Vec<crate::client::TaskSnapshot>, String>),
     ChatSnapshot(Result<crate::client::ChatWorkflowSnapshot, String>),
-    ChatRuntimeEvents(Result<Vec<crate::client::RuntimeEventSnapshot>, String>),
+    ChatRuntimeEvents {
+        session_id: String,
+        result: Result<Vec<crate::client::RuntimeEventSnapshot>, String>,
+    },
     ChatIntent(Result<ChatIntentOutcome, String>),
     ChatSessionList(Result<Vec<crate::client::SessionListItemSnapshot>, String>),
     ChatSkillCatalog(Result<Vec<String>, String>),
@@ -1368,6 +1371,7 @@ fn schedule_dashboard_data_refresh(
                 let after_sequence_no = panels.chat_latest_sequence_no().unwrap_or(0);
                 let tx = tx.clone();
                 tokio::spawn(async move {
+                    let watched_session_id = session_id.clone();
                     let result = crate::client::watch_chat_runtime_events(
                         endpoint,
                         session_id,
@@ -1377,7 +1381,10 @@ fn schedule_dashboard_data_refresh(
                     )
                     .await
                     .map_err(|err| redact_dashboard_metadata(&err.to_string()));
-                    let _ = tx.send(DashboardDataEvent::ChatRuntimeEvents(result));
+                    let _ = tx.send(DashboardDataEvent::ChatRuntimeEvents {
+                        session_id: watched_session_id,
+                        result,
+                    });
                 });
             }
         }
@@ -1513,18 +1520,30 @@ pub fn drain_dashboard_data_events(
                 refresh.chat_snapshot_in_flight = false;
                 state.status_line = format!("Chat snapshot failed: {message}");
             }
-            DashboardDataEvent::ChatRuntimeEvents(Ok(events)) => {
+            DashboardDataEvent::ChatRuntimeEvents {
+                session_id,
+                result: Ok(events),
+            } => {
                 refresh.chat_watch_in_flight = false;
                 let event_count = events.len();
+                if state.session_id.as_deref() != Some(session_id.as_str()) {
+                    let _ = panels.mark_chat_watch_in_flight(false);
+                    continue;
+                }
                 if panels.apply_chat_runtime_events(events) && event_count > 0 {
                     state.status_line = format!("Chat events applied: {event_count}");
                 }
                 let _ = panels.mark_chat_watch_succeeded();
             }
-            DashboardDataEvent::ChatRuntimeEvents(Err(message)) => {
+            DashboardDataEvent::ChatRuntimeEvents {
+                session_id,
+                result: Err(message),
+            } => {
                 refresh.chat_watch_in_flight = false;
                 let _ = panels.mark_chat_watch_in_flight(false);
-                state.status_line = format!("Chat watch failed: {message}");
+                if state.session_id.as_deref() == Some(session_id.as_str()) {
+                    state.status_line = format!("Chat watch failed: {message}");
+                }
             }
             DashboardDataEvent::ChatIntent(Ok(outcome)) => {
                 refresh.chat_intent_in_flight = false;

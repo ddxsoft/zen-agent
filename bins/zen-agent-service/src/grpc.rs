@@ -6120,8 +6120,12 @@ fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {
 }
 
 fn map_app_service_error(error: anyhow::Error) -> tonic::Status {
-    if error.to_string() == "session not found" {
+    let message = error.to_string();
+    if message == "session not found" {
         return tonic::Status::not_found("session not found");
+    }
+    if message.starts_with("unsupported session status_filter:") {
+        return tonic::Status::invalid_argument(message);
     }
 
     internal_error(error)

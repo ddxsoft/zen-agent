@@ -66,10 +66,18 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         let rows = if let Some(status) = query.status_filter {
             sqlx::query(
                 r#"
-                SELECT session_id, workspace_id, lifecycle_state, created_at, updated_at
-                FROM sessions
-                WHERE lifecycle_state = ?1
-                ORDER BY updated_at DESC, created_at DESC, session_id DESC
+                SELECT s.session_id, s.workspace_id, s.lifecycle_state, s.created_at, s.updated_at
+                FROM sessions s
+                LEFT JOIN (
+                    SELECT session_id, MAX(recorded_at) AS latest_event_at
+                    FROM runtime_events
+                    GROUP BY session_id
+                ) e ON e.session_id = s.session_id
+                WHERE s.lifecycle_state = ?1
+                ORDER BY COALESCE(e.latest_event_at, s.updated_at) DESC,
+                         s.updated_at DESC,
+                         s.created_at DESC,
+                         s.session_id DESC
                 LIMIT ?2
                 "#,
             )
@@ -80,9 +88,17 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         } else {
             sqlx::query(
                 r#"
-                SELECT session_id, workspace_id, lifecycle_state, created_at, updated_at
-                FROM sessions
-                ORDER BY updated_at DESC, created_at DESC, session_id DESC
+                SELECT s.session_id, s.workspace_id, s.lifecycle_state, s.created_at, s.updated_at
+                FROM sessions s
+                LEFT JOIN (
+                    SELECT session_id, MAX(recorded_at) AS latest_event_at
+                    FROM runtime_events
+                    GROUP BY session_id
+                ) e ON e.session_id = s.session_id
+                ORDER BY COALESCE(e.latest_event_at, s.updated_at) DESC,
+                         s.updated_at DESC,
+                         s.created_at DESC,
+                         s.session_id DESC
                 LIMIT ?1
                 "#,
             )

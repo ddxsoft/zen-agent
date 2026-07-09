@@ -149,8 +149,9 @@ use tokio::sync::oneshot;
 use tokio::time::{sleep, Duration};
 use uuid::Uuid;
 use zen_agent_tui::dashboard::{
-    dispatch_pending_chat_intent_for_test, render_dashboard_with_panels_to_string,
-    DashboardPanels, DashboardState, DashboardTab,
+    dispatch_pending_chat_intent_for_test, drain_dashboard_data_events,
+    render_dashboard_with_panels_to_string, DashboardDataEvent, DashboardPanels,
+    DashboardRefreshState, DashboardState, DashboardTab,
 };
 
 #[tokio::test]
@@ -200,6 +201,36 @@ async fn switch_session_reloads_transcript() -> anyhow::Result<()> {
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
+}
+
+#[test]
+fn stale_watch_events_after_session_switch_are_dropped() {
+    let mut state = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Chat,
+        Some("session-2".to_owned()),
+    );
+    let mut panels = DashboardPanels::operator_m5(Some("session-2".to_owned()), Vec::new());
+    panels.set_chat_snapshot(minimal_chat_workflow_snapshot("session-2"));
+    let mut refresh = DashboardRefreshState::default();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+    tx.send(DashboardDataEvent::ChatRuntimeEvents {
+        session_id: "session-1".to_owned(),
+        result: Ok(vec![runtime_event(
+            "session-1",
+            7,
+            "marker-from-old-session",
+        )]),
+    })
+    .expect("send stale event batch");
+
+    drain_dashboard_data_events(&mut state, &mut panels, &mut refresh, &mut rx);
+
+    let rendered = render_dashboard_with_panels_to_string(&state, &panels, 120, 40);
+    assert!(rendered.contains("session=session-2"));
+    assert!(!rendered.contains("marker-from-old-session"));
+    assert!(!state.status_line.contains("Chat events applied"));
 }
 
 #[tokio::test]
@@ -260,6 +291,29 @@ async fn tui_client_list_sessions_helper_reads_service_sessions() -> anyhow::Res
     assert_eq!(listed.items[0].session_id, second.session_id);
     assert_eq!(listed.items[1].session_id, first.session_id);
     assert_eq!(listed.items[0].title_summary, "SessionStarted");
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_sessions_orders_by_latest_runtime_activity() -> anyhow::Result<()> {
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_test_server_with_database(&temp_sqlite_database_url("tui-list-session-activity"))
+            .await?;
+    wait_for_serving(&endpoint).await?;
+    let first = zen_agent_tui::client::start_session(endpoint.clone()).await?;
+    let second = zen_agent_tui::client::start_session(endpoint.clone()).await?;
+
+    zen_agent_tui::client::ChatSessionDriver::new(endpoint.clone(), first.session_id.clone())
+        .submit_prompt("make-first-session-most-recent".to_owned())
+        .await?;
+    let listed = zen_agent_tui::client::list_sessions(endpoint, 10, None).await?;
+
+    assert!(listed.items.len() >= 2);
+    assert_eq!(listed.items[0].session_id, first.session_id);
+    assert_eq!(listed.items[1].session_id, second.session_id);
+    assert_ne!(listed.items[0].last_event_type.as_deref(), Some("SessionStarted"));
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
@@ -329,4 +383,81 @@ fn temp_workspace_root(name: &str) -> anyhow::Result<PathBuf> {
 fn sqlite_url_from_path(path: PathBuf) -> String {
     let normalized = path.to_string_lossy().replace('\\', "/");
     format!("sqlite://{normalized}")
+}
+
+fn minimal_chat_workflow_snapshot(session_id: &str) -> zen_agent_tui::client::ChatWorkflowSnapshot {
+    zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: zen_agent_tui::client::SessionSnapshot {
+            session_id: session_id.to_owned(),
+            lifecycle_state: "IDLE".to_owned(),
+            workspace_id: "bootstrap".to_owned(),
+            runtime_event_count: 1,
+            last_event_type: "SessionStarted".to_owned(),
+        },
+        transcript: zen_agent_tui::client::SessionTranscriptSnapshot {
+            session_id: session_id.to_owned(),
+            items: Vec::new(),
+            runtime_event_count: 1,
+            last_event_type: "SessionStarted".to_owned(),
+        },
+        latest_task: None,
+        latest_approval: None,
+        budget_usage: zen_agent_tui::client::BudgetUsageSnapshot {
+            session_id: session_id.to_owned(),
+            consumed_tool_units: 0,
+            max_tool_units: 100,
+        },
+        runtime_events: Vec::new(),
+        latest_context_pressure_state: None,
+        latest_context_used_units: None,
+        latest_context_max_units: None,
+        memory_recall_state: None,
+        memory_recall_count: None,
+        latest_memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
+        memory_write_state: None,
+        recovery_projection_state: None,
+        latest_compression_summary: None,
+        latest_provider_error_category: None,
+        latest_provider_error_message: None,
+        latest_provider_error_provider: None,
+        latest_provider_error_model: None,
+        latest_provider_error_note: None,
+        active_provider: None,
+        active_model: None,
+        active_streaming_state: None,
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: None,
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: None,
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
+        latest_failure_chain: None,
+        latest_stuck_reason: None,
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
+        profile_context_state: None,
+        profile_context_count: None,
+    }
+}
+
+fn runtime_event(
+    session_id: &str,
+    sequence_no: u64,
+    prompt_text: &str,
+) -> zen_agent_tui::client::RuntimeEventSnapshot {
+    zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: session_id.to_owned(),
+        sequence_no,
+        event_type: "UserPromptSubmitted".to_owned(),
+        payload_json: serde_json::json!({ "prompt_text": prompt_text }).to_string(),
+        recorded_at: "2026-07-09T00:00:00Z".to_owned(),
+        requested_after_sequence_no: sequence_no.saturating_sub(1),
+        latest_sequence_no: sequence_no,
+        replay_kind: "watch".to_owned(),
+        stream_terminal: false,
+    }
 }

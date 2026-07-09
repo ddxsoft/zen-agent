@@ -6230,6 +6230,25 @@ async fn grpc_list_sessions_returns_recent_sessions() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn grpc_list_sessions_rejects_unsupported_status_filter() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = SessionControlClient::connect(endpoint).await?;
+
+    let err = client
+        .list_sessions(ListSessionsRequest {
+            limit: 10,
+            status_filter: "RUNNING".to_owned(),
+        })
+        .await
+        .expect_err("unsupported status_filter should fail");
+
+    assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 async fn spawn_test_server() -> Result<(
     String,
     oneshot::Sender<()>,
