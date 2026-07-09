@@ -8,6 +8,9 @@ pub use zen_agent_client::health::{
     list_runtime_cache_entries, review_dependency_preparation_proposal,
     run_dependency_preparation_proposal, verify_runtime_cache_entry,
 };
+pub use zen_agent_client::mcp::{
+    get_mcp_authorization_status, list_mcp_servers, set_mcp_server_enabled,
+};
 pub use zen_agent_client::session::{
     fetch_session_snapshot, fetch_session_transcript, interrupt_session, resume_session,
 };

@@ -294,6 +294,52 @@ impl DashboardPanels {
             .and_then(channels_tab::ChannelsTab::take_pending_intent)
     }
 
+    pub fn set_mcp_servers(
+        &mut self,
+        servers: Vec<crate::client::McpServerOperatorSnapshot>,
+    ) -> bool {
+        self.panel_mut(DashboardTab::Mcp)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<mcp_tab::McpTab>())
+            .map(|panel| {
+                panel.set_servers(servers);
+            })
+            .is_some()
+    }
+
+    pub fn set_mcp_authorization_status(
+        &mut self,
+        authorization: Option<crate::client::McpAuthorizationSnapshot>,
+    ) -> bool {
+        self.panel_mut(DashboardTab::Mcp)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<mcp_tab::McpTab>())
+            .map(|panel| {
+                panel.set_authorization_status(authorization);
+            })
+            .is_some()
+    }
+
+    pub fn mcp_refresh_requested(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Mcp)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<mcp_tab::McpTab>())
+            .map(|panel| panel.refresh_requested())
+            .unwrap_or(false)
+    }
+
+    pub fn mark_mcp_refresh_attempted(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Mcp)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<mcp_tab::McpTab>())
+            .map(|panel| {
+                panel.mark_refresh_attempted();
+            })
+            .is_some()
+    }
+
+    pub fn take_mcp_intent(&mut self) -> Option<mcp_tab::McpIntent> {
+        self.panel_mut(DashboardTab::Mcp)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<mcp_tab::McpTab>())
+            .and_then(mcp_tab::McpTab::take_pending_intent)
+    }
+
     pub fn chat_snapshot_requested(&mut self) -> bool {
         self.panel_mut(DashboardTab::Chat)
             .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
@@ -462,6 +508,16 @@ impl DashboardPanels {
             })
             .ok_or_else(|| anyhow::anyhow!("Dashboard Channels panel is not mounted"))?;
         channels.set_pending_intent_for_test(intent);
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    pub fn set_mcp_intent_for_test(&mut self, intent: mcp_tab::McpIntent) -> anyhow::Result<()> {
+        let mcp = self
+            .panel_mut(DashboardTab::Mcp)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<mcp_tab::McpTab>())
+            .ok_or_else(|| anyhow::anyhow!("Dashboard MCP panel is not mounted"))?;
+        mcp.set_pending_intent_for_test(intent);
         Ok(())
     }
 
@@ -656,6 +712,9 @@ pub enum DashboardDataEvent {
     ChatIntent(Result<crate::client::ChatWorkflowSnapshot, String>),
     ChannelsSnapshot(Result<channels_tab::ChannelReviewSnapshot, String>),
     ChannelIntent(Result<channels_tab::ChannelReviewSnapshot, String>),
+    McpServers(Result<Vec<crate::client::McpServerOperatorSnapshot>, String>),
+    McpAuthorization(Result<Option<crate::client::McpAuthorizationSnapshot>, String>),
+    McpIntent(Result<Vec<crate::client::McpServerOperatorSnapshot>, String>),
 }
 
 #[doc(hidden)]
@@ -668,6 +727,9 @@ pub struct DashboardRefreshState {
     chat_intent_in_flight: bool,
     channels_in_flight: bool,
     channel_intent_in_flight: bool,
+    mcp_servers_in_flight: bool,
+    mcp_authorization_in_flight: bool,
+    mcp_intent_in_flight: bool,
 }
 
 async fn fetch_channel_review_snapshot(
@@ -755,6 +817,43 @@ async fn execute_channel_intent(
         channels_tab::ChannelIntent::Refresh => {}
     }
     fetch_channel_review_snapshot(endpoint).await
+}
+
+async fn fetch_mcp_servers(
+    endpoint: String,
+) -> Result<Vec<crate::client::McpServerOperatorSnapshot>, String> {
+    crate::client::list_mcp_servers(endpoint)
+        .await
+        .map_err(|err| redact_dashboard_metadata(&err.to_string()))
+}
+
+async fn fetch_mcp_authorization_status(
+    endpoint: String,
+    server_id: String,
+) -> Result<Option<crate::client::McpAuthorizationSnapshot>, String> {
+    crate::client::get_mcp_authorization_status(endpoint, server_id)
+        .await
+        .map_err(|err| redact_dashboard_metadata(&err.to_string()))
+}
+
+async fn execute_mcp_intent(
+    endpoint: String,
+    intent: mcp_tab::McpIntent,
+) -> Result<Vec<crate::client::McpServerOperatorSnapshot>, String> {
+    match intent {
+        mcp_tab::McpIntent::Refresh => {}
+        mcp_tab::McpIntent::InspectAuthorization { .. } => {}
+        mcp_tab::McpIntent::SetEnabled {
+            server_id,
+            enabled,
+            reason,
+        } => {
+            crate::client::set_mcp_server_enabled(endpoint.clone(), server_id, enabled, reason)
+                .await
+                .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
+        }
+    }
+    fetch_mcp_servers(endpoint).await
 }
 
 async fn execute_chat_intent(
@@ -857,6 +956,15 @@ pub async fn fetch_channel_review_snapshot_for_test(
 }
 
 #[doc(hidden)]
+pub async fn fetch_mcp_servers_for_test(
+    endpoint: String,
+) -> anyhow::Result<Vec<crate::client::McpServerOperatorSnapshot>> {
+    fetch_mcp_servers(endpoint)
+        .await
+        .map_err(|message| anyhow::anyhow!(message))
+}
+
+#[doc(hidden)]
 pub async fn dispatch_pending_channel_intent_for_test(
     endpoint: String,
     state: &mut DashboardState,
@@ -870,6 +978,31 @@ pub async fn dispatch_pending_channel_intent_for_test(
         .map_err(|message| anyhow::anyhow!(message))?;
     panels.set_channels_snapshot(snapshot);
     state.status_line = "Channel intent applied".to_owned();
+    Ok(())
+}
+
+#[doc(hidden)]
+pub async fn dispatch_pending_mcp_intent_for_test(
+    endpoint: String,
+    state: &mut DashboardState,
+    panels: &mut DashboardPanels,
+) -> anyhow::Result<()> {
+    let Some(intent) = panels.take_mcp_intent() else {
+        return Ok(());
+    };
+
+    if let mcp_tab::McpIntent::InspectAuthorization { server_id } = &intent {
+        let authorization = fetch_mcp_authorization_status(endpoint.clone(), server_id.clone())
+            .await
+            .map_err(|message| anyhow::anyhow!(message))?;
+        panels.set_mcp_authorization_status(authorization);
+    }
+
+    let servers = execute_mcp_intent(endpoint, intent)
+        .await
+        .map_err(|message| anyhow::anyhow!(message))?;
+    panels.set_mcp_servers(servers);
+    state.status_line = "MCP intent applied".to_owned();
     Ok(())
 }
 
@@ -1039,6 +1172,43 @@ fn schedule_dashboard_data_refresh(
             });
         }
     }
+
+    if state.active_tab == DashboardTab::Mcp {
+        if !refresh.mcp_intent_in_flight && !refresh.mcp_authorization_in_flight {
+            if let Some(intent) = panels.take_mcp_intent() {
+                let endpoint = state.endpoint.clone();
+                let tx = tx.clone();
+                match intent {
+                    mcp_tab::McpIntent::InspectAuthorization { server_id } => {
+                        refresh.mcp_authorization_in_flight = true;
+                        tokio::spawn(async move {
+                            let result = fetch_mcp_authorization_status(endpoint, server_id).await;
+                            let _ = tx.send(DashboardDataEvent::McpAuthorization(result));
+                        });
+                    }
+                    other => {
+                        refresh.mcp_intent_in_flight = true;
+                        tokio::spawn(async move {
+                            let result = execute_mcp_intent(endpoint, other).await;
+                            let _ = tx.send(DashboardDataEvent::McpIntent(result));
+                        });
+                    }
+                }
+                return;
+            }
+        }
+
+        if panels.mcp_refresh_requested() && !refresh.mcp_servers_in_flight {
+            refresh.mcp_servers_in_flight = true;
+            let _ = panels.mark_mcp_refresh_attempted();
+            let endpoint = state.endpoint.clone();
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let result = fetch_mcp_servers(endpoint).await;
+                let _ = tx.send(DashboardDataEvent::McpServers(result));
+            });
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -1123,6 +1293,37 @@ pub fn drain_dashboard_data_events(
             DashboardDataEvent::ChannelIntent(Err(message)) => {
                 refresh.channel_intent_in_flight = false;
                 state.status_line = format!("Channel intent failed: {message}");
+            }
+            DashboardDataEvent::McpServers(Ok(servers)) => {
+                refresh.mcp_servers_in_flight = false;
+                let server_count = servers.len();
+                if panels.set_mcp_servers(servers) {
+                    state.status_line = format!("MCP servers loaded: {server_count}");
+                }
+            }
+            DashboardDataEvent::McpServers(Err(message)) => {
+                refresh.mcp_servers_in_flight = false;
+                state.status_line = format!("MCP servers load failed: {message}");
+            }
+            DashboardDataEvent::McpAuthorization(Ok(authorization)) => {
+                refresh.mcp_authorization_in_flight = false;
+                if panels.set_mcp_authorization_status(authorization) {
+                    state.status_line = "MCP authorization loaded".to_owned();
+                }
+            }
+            DashboardDataEvent::McpAuthorization(Err(message)) => {
+                refresh.mcp_authorization_in_flight = false;
+                state.status_line = format!("MCP authorization failed: {message}");
+            }
+            DashboardDataEvent::McpIntent(Ok(servers)) => {
+                refresh.mcp_intent_in_flight = false;
+                if panels.set_mcp_servers(servers) {
+                    state.status_line = "MCP intent applied".to_owned();
+                }
+            }
+            DashboardDataEvent::McpIntent(Err(message)) => {
+                refresh.mcp_intent_in_flight = false;
+                state.status_line = format!("MCP intent failed: {message}");
             }
         }
     }

@@ -721,3 +721,143 @@ fn mcp_tab_empty_state_is_operator_readable() {
     assert!(rendered.contains("Active: MCP"));
     assert!(rendered.contains("no MCP servers reported by service"));
 }
+
+#[tokio::test]
+async fn mcp_enable_disable_calls_set_mcp_server_enabled() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_mcp_operator_test_server().await?;
+
+    let rendered = zen_agent_tui::run_dashboard_mcp_script_for_test(
+        endpoint.clone(),
+        vec![
+            zen_agent_tui::McpDashboardTestAction::DisableSelected,
+            zen_agent_tui::McpDashboardTestAction::EnableSelected,
+        ],
+        160,
+        32,
+    )
+    .await?;
+
+    assert!(rendered.contains("MCP intent applied"));
+    let servers = zen_agent_tui::client::list_mcp_servers(endpoint.clone()).await?;
+    let server = servers
+        .iter()
+        .find(|server| server.server_id == "docs")
+        .unwrap();
+    assert!(server.enabled);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_tab_loads_server_list_when_focused() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_mcp_operator_test_server().await?;
+
+    let rendered = zen_agent_tui::run_dashboard_mcp_script_for_test(
+        endpoint.clone(),
+        vec![zen_agent_tui::McpDashboardTestAction::Refresh],
+        160,
+        32,
+    )
+    .await?;
+
+    assert!(rendered.contains("Active: MCP"));
+    assert!(rendered.contains("docs"));
+    assert!(!rendered.contains("MCP panel will be implemented in V0.12.1-M4"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_enter_fetches_redacted_authorization_detail() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_mcp_operator_test_server().await?;
+
+    let rendered = zen_agent_tui::run_dashboard_mcp_script_for_test(
+        endpoint.clone(),
+        vec![zen_agent_tui::McpDashboardTestAction::OpenDetail],
+        160,
+        40,
+    )
+    .await?;
+
+    assert!(rendered.contains("MCP Detail"));
+    assert!(rendered.contains("redaction_marker"));
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("client_secret"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_intent_error_is_redacted() -> Result<()> {
+    let mut state = zen_agent_tui::dashboard::DashboardState::new(
+        "http://127.0.0.1:1?client_secret=hidden".to_owned(),
+        zen_agent_tui::dashboard::DashboardTab::Mcp,
+        None,
+    );
+    let mut panels = zen_agent_tui::dashboard::DashboardPanels::operator_m4(None);
+    panels.set_mcp_intent_for_test(zen_agent_tui::dashboard::mcp_tab::McpIntent::Refresh)?;
+
+    let result = zen_agent_tui::dashboard::dispatch_pending_mcp_intent_for_test(
+        state.endpoint.clone(),
+        &mut state,
+        &mut panels,
+    )
+    .await;
+
+    assert!(result.is_err());
+    let message = result.unwrap_err().to_string();
+    assert!(message.contains("REDACTED"));
+    assert!(!message.contains("client_secret"));
+    Ok(())
+}
+
+async fn spawn_mcp_operator_test_server() -> Result<(
+    String,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root = std::env::temp_dir().join(format!("zen-agent-tui-mcp-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    let mut config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    config.background_scheduler_enabled = false;
+    let mcp_dir = config.workspace_root.join(".zen-agent").join("mcp");
+    std::fs::create_dir_all(&mcp_dir)?;
+    std::fs::write(
+        mcp_dir.join("docs.toml"),
+        r#"
+server_id = "docs"
+display_name = "Docs"
+enabled = true
+transport = "stdio"
+command = "fake-docs"
+args = ["--stdio"]
+env_keys = ["DOCS_TOKEN"]
+timeout_secs = 10
+startup_policy = "manual"
+allowed_tool_name_prefixes = ["mcp.docs."]
+allowed_resource_uri_prefixes = ["mcp://docs/"]
+read_only = true
+"#,
+    )?;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move {
+        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+    });
+
+    wait_for_serving(&endpoint).await?;
+    Ok((endpoint, shutdown_tx, server_task))
+}

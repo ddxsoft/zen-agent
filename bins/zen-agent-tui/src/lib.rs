@@ -32,6 +32,15 @@ pub enum ChannelDashboardTestAction {
     OpenDetail,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpDashboardTestAction {
+    Refresh,
+    SelectNext,
+    OpenDetail,
+    EnableSelected,
+    DisableSelected,
+}
+
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
     KeyEvent {
         code,
@@ -653,6 +662,86 @@ pub async fn run_dashboard_channels_script_for_test(
                     &mut panels,
                     key(KeyCode::Enter, KeyModifiers::NONE),
                 );
+            }
+        }
+    }
+
+    Ok(dashboard::render_dashboard_with_panels_to_string(
+        &dashboard_state,
+        &panels,
+        width,
+        height,
+    ))
+}
+
+pub async fn run_dashboard_mcp_script_for_test(
+    endpoint: String,
+    actions: Vec<McpDashboardTestAction>,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let servers = dashboard::fetch_mcp_servers_for_test(endpoint.clone()).await?;
+    let mut dashboard_state =
+        dashboard::DashboardState::new(endpoint.clone(), dashboard::DashboardTab::Mcp, None);
+    let mut panels = dashboard::DashboardPanels::operator_m4(None);
+    panels.set_mcp_servers(servers);
+
+    for action in actions {
+        match action {
+            McpDashboardTestAction::Refresh => {
+                panels.set_mcp_intent_for_test(dashboard::mcp_tab::McpIntent::Refresh)?;
+                dashboard::dispatch_pending_mcp_intent_for_test(
+                    endpoint.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+            }
+            McpDashboardTestAction::SelectNext => {
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Down, KeyModifiers::NONE),
+                );
+            }
+            McpDashboardTestAction::OpenDetail => {
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Enter, KeyModifiers::NONE),
+                );
+                dashboard::dispatch_pending_mcp_intent_for_test(
+                    endpoint.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+            }
+            McpDashboardTestAction::EnableSelected => {
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Char('e'), KeyModifiers::NONE),
+                );
+                dashboard::dispatch_pending_mcp_intent_for_test(
+                    endpoint.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+            }
+            McpDashboardTestAction::DisableSelected => {
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Char('d'), KeyModifiers::NONE),
+                );
+                dashboard::dispatch_pending_mcp_intent_for_test(
+                    endpoint.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
             }
         }
     }
