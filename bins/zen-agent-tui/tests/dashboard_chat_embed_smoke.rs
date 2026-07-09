@@ -93,6 +93,33 @@ fn chat_tab_without_session_renders_non_blocking_placeholder() {
 }
 
 #[test]
+fn chat_tab_render_preserves_trailing_blank_composer_line_after_alt_enter() {
+    let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
+    chat.composer.insert_str("line1");
+    assert_eq!(
+        zen_agent_tui::handle_interactive_key_event(
+            &mut chat,
+            key(KeyCode::Enter, KeyModifiers::ALT),
+        ),
+        InteractiveKeyAction::Noop
+    );
+    assert_eq!(chat.composer.lines.len(), 2);
+    assert_eq!(chat.composer.display_text(), "line1\n");
+
+    let rendered = render_chat_tab_lines(Some(&chat), Some("session-1"), true);
+    let composer_lines: Vec<_> = rendered
+        .iter()
+        .skip_while(|line| line.as_str() != "Composer")
+        .skip(1)
+        .take_while(|line| !line.starts_with("keys:"))
+        .collect();
+
+    assert_eq!(composer_lines.len(), 2);
+    assert_eq!(composer_lines[0], "composer: line1");
+    assert_eq!(composer_lines[1], "          ");
+}
+
+#[test]
 fn chat_tab_with_state_renders_transcript_activity_and_composer() {
     let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
     chat.transcript_lines = vec!["user: hello".to_owned(), "assistant: hi".to_owned()];

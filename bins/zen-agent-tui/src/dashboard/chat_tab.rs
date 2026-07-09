@@ -341,12 +341,9 @@ pub fn render_chat_tab_lines(
             .rev(),
     );
     lines.push("Composer".to_owned());
-    for (idx, line) in state.composer.display_text().lines().enumerate() {
+    for (idx, line) in state.composer.lines.iter().enumerate() {
         let prefix = if idx == 0 { "composer: " } else { "          " };
         lines.push(format!("{prefix}{}", redact_chat_frame_value(line)));
-    }
-    if state.composer.display_text().is_empty() {
-        lines.push("composer: ".to_owned());
     }
     lines.push(
         "keys: Enter submit | Alt+Enter newline | Up/Down history | Ctrl+U clear".to_owned(),
