@@ -4471,3 +4471,158 @@ fn v0_12_0_m4_docs_freeze_json_output_and_zen_call_contract() {
         );
     }
 }
+
+#[test]
+fn v0_12_0_release_closure_links_client_foundation_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.0/2026-07-07-zen-agent-v0.12.0-shared-client-foundation-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.0/2026-07-07-zen-agent-v0.12.0-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.0/2026-07-09-zen-agent-v0.12.0-release-closure.md",
+    );
+    let notes = read_workspace_file(
+        "docs/operations/2026-07-07-zen-agent-v0.12.0-client-foundation-notes.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-09-zen-agent-v0.12.0-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-09-zen-agent-v0.12.0-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-07-09-zen-agent-v0.12.0-release-validation-notes.md",
+    );
+    let evidence = read_workspace_file(
+        "docs/plans/v0.12.0/2026-07-09-zen-agent-v0.12.0-m5-implementation-evidence.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let source = format!(
+        "{design}\n{milestones}\n{closure}\n{notes}\n{limitations}\n{rollback}\n{validation}\n{evidence}\n{matrix}"
+    );
+
+    for milestone in [
+        "V0.12.0-M1",
+        "V0.12.0-M2",
+        "V0.12.0-M3",
+        "V0.12.0-M4",
+        "V0.12.0-M5",
+    ] {
+        assert!(source.contains(milestone), "missing milestone {milestone}");
+    }
+
+    for contract in [
+        "Shared Client Foundation And Operator Output Contract",
+        "zen-agent-client",
+        "endpoint resolution",
+        "probe",
+        "ClientError",
+        "CLI Client Migration",
+        "TUI Client Migration And Dedup",
+        "JSON Output And Zen Call",
+        "status --json",
+        "tasks --json",
+        "transcript --json",
+        "inspect-session --json",
+        "inspect-task --json",
+        "readonly `zen call`",
+        "HealthControl.Check",
+        "RuntimeControl.GetVersion",
+        "SessionControl.GetSessionShell",
+        "SessionControl.GetSession",
+        "release smoke",
+        "focused carry-forward gates",
+        "boundary scans",
+        "rollback boundary",
+        "cargo test -q -j 1",
+    ] {
+        assert!(
+            source.contains(contract),
+            "missing v0.12.0 contract {contract}"
+        );
+    }
+
+    assert!(
+        closure.contains("2026-07-09-zen-agent-v0.12.0-m5-release-closure-implementation-plan.md")
+    );
+    assert!(closure.contains("2026-07-09-zen-agent-v0.12.0-m5-implementation-evidence.md"));
+}
+
+#[test]
+fn v0_12_0_boundary_audit_keeps_clients_thin_and_json_redacted() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.0/2026-07-09-zen-agent-v0.12.0-release-closure.md",
+    );
+    let notes = read_workspace_file(
+        "docs/operations/2026-07-07-zen-agent-v0.12.0-client-foundation-notes.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-09-zen-agent-v0.12.0-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-09-zen-agent-v0.12.0-rollback-boundary.md");
+    let source = format!("{closure}\n{notes}\n{limitations}\n{rollback}");
+    let lower = source.to_ascii_lowercase();
+
+    for required in [
+        "cli/tui thin clients",
+        "shared grpc mapping",
+        "json output is explicit",
+        "text output remains default",
+        "readonly zen call",
+        "whitelist-only",
+        "per-method handwritten mapping",
+        "no arbitrary rpc reflection",
+        "no write rpc",
+        "no tui dashboard",
+        "no zen doctor",
+        "no shell completion",
+        "no permission e2e",
+        "no zen chat repl",
+        "no streaming push default",
+        "no web ui",
+        "no direct local feishu",
+        "no direct local mcp",
+        "no direct local provider api",
+    ] {
+        assert!(lower.contains(required), "missing boundary {required}");
+    }
+
+    for redaction in [
+        "raw provider payload",
+        "raw mcp credential",
+        "raw response",
+        "tenant access token",
+        "app secret",
+        "verification token",
+        "encrypt key",
+        "bearer token",
+        "secret",
+        "credential",
+    ] {
+        assert!(
+            lower.contains(redaction),
+            "missing redaction class {redaction}"
+        );
+    }
+
+    for forbidden_claim in [
+        "tui dashboard is available",
+        "zen doctor is available",
+        "shell completion is available",
+        "permission e2e is complete",
+        "zen chat repl is available",
+        "streaming push is default",
+        "web ui is available",
+        "zen call accepts arbitrary methods",
+        "zen call supports write rpc",
+        "cli calls feishu directly",
+        "tui calls feishu directly",
+        "cli calls providers directly",
+        "tui calls providers directly",
+    ] {
+        assert!(
+            !lower.contains(forbidden_claim),
+            "forbidden claim {forbidden_claim}"
+        );
+    }
+}
