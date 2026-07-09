@@ -43,6 +43,14 @@ impl RuntimeArchitecture {
         self.coordinator.get_session_transcript(session_id).await
     }
 
+    pub(crate) async fn list_sessions(
+        &self,
+        limit: usize,
+        status_filter: Option<String>,
+    ) -> anyhow::Result<SessionListSnapshot> {
+        self.coordinator.list_sessions(limit, status_filter).await
+    }
+
     pub(crate) async fn list_runtime_events_after(
         &self,
         session_id: String,

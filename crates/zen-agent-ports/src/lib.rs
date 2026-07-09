@@ -169,7 +169,7 @@ pub use runtime_resolver::{
     RuntimeCachePruneProposalRequest, RuntimeResolveRequest, RuntimeResolverPort,
 };
 pub use sandbox_profile::SandboxProfileCatalogPort;
-pub use session_store::SessionStorePort;
+pub use session_store::{SessionListQuery, SessionStorePort, SESSION_LIST_LIMIT_MAX};
 pub use skill_candidate_store::SkillCandidateStorePort;
 pub use skill_package_state_store::SkillPackageStateStorePort;
 pub use skill_registry_store::SkillRegistryStorePort;

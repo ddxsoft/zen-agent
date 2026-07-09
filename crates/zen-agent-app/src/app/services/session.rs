@@ -11,7 +11,8 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, ContextGuardStorePort,
-    ContextProjectionStorePort, RuntimeEventStorePort, SessionStorePort, TaskStorePort,
+    ContextProjectionStorePort, RuntimeEventStorePort, SessionListQuery, SessionStorePort,
+    TaskStorePort,
 };
 
 use crate::{
@@ -25,8 +26,9 @@ use crate::{
     session::{
         api::{InterruptSessionResult, ResumeSessionResult},
         snapshot::{
-            build_session_snapshot, RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot,
-            SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
+            build_session_snapshot, RuntimeEventDeltaSnapshot, SessionListItemSnapshot,
+            SessionListSnapshot, SessionRuntimeSnapshot, SessionTranscriptItemSnapshot,
+            SessionTranscriptSnapshot,
         },
         workflow::{replay::project_transcript, resume_interrupt::build_interrupt_snapshot},
     },
@@ -292,6 +294,46 @@ impl SessionService {
         })
     }
 
+    pub(crate) async fn list_sessions(
+        &self,
+        limit: usize,
+        status_filter: Option<String>,
+    ) -> Result<SessionListSnapshot> {
+        let status_filter = status_filter
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| parse_session_lifecycle_filter(&value))
+            .transpose()?;
+        let sessions = self
+            .deps
+            .sessions
+            .list_sessions(SessionListQuery { limit, status_filter })
+            .await?;
+        let mut items = Vec::with_capacity(sessions.len());
+        for session in sessions {
+            let events = self
+                .deps
+                .runtime_events
+                .list_session_events(&session.session_id)
+                .await?;
+            let latest_event = events.last();
+            let last_activity_at = latest_event
+                .map(|event| event.recorded_at)
+                .unwrap_or(session.updated_at)
+                .format(&time::format_description::well_known::Rfc3339)?;
+            let last_event_type = latest_event.map(|event| event.event_kind.as_str().to_owned());
+            items.push(SessionListItemSnapshot {
+                session_id: session.session_id.0.to_string(),
+                lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+                workspace_id: session.workspace_id,
+                runtime_event_count: events.len(),
+                title_summary: last_event_type.clone().unwrap_or_else(|| "new session".to_owned()),
+                last_event_type,
+                last_activity_at,
+            });
+        }
+        Ok(SessionListSnapshot { items })
+    }
+
     pub(crate) async fn list_runtime_events_after(
         &self,
         session_id: String,
@@ -327,6 +369,14 @@ impl SessionService {
                 })
             })
             .collect()
+    }
+}
+
+fn parse_session_lifecycle_filter(value: &str) -> Result<SessionLifecycleState> {
+    match value.trim().to_ascii_uppercase().as_str() {
+        "IDLE" => Ok(SessionLifecycleState::Idle),
+        "INTERRUPTED" => Ok(SessionLifecycleState::Interrupted),
+        other => Err(anyhow!("unsupported session status_filter: {other}")),
     }
 }
 

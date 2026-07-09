@@ -11,7 +11,7 @@ use crate::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
         snapshot::{
             BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
-            SessionRuntimeSnapshot, SessionTranscriptSnapshot,
+            SessionListSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot,
         },
         workflow::skill_attachment::SkillAttachmentPolicySource,
     },
@@ -44,6 +44,12 @@ pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
 
     async fn get_session_transcript(&self, session_id: String)
         -> Result<SessionTranscriptSnapshot>;
+
+    async fn list_sessions(
+        &self,
+        limit: usize,
+        status_filter: Option<String>,
+    ) -> Result<SessionListSnapshot>;
 
     async fn list_runtime_events_after(
         &self,
@@ -197,6 +203,14 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
         session_id: String,
     ) -> Result<SessionTranscriptSnapshot> {
         self.runtime.get_session_transcript(session_id).await
+    }
+
+    pub async fn list_sessions(
+        &self,
+        limit: usize,
+        status_filter: Option<String>,
+    ) -> Result<SessionListSnapshot> {
+        self.runtime.list_sessions(limit, status_filter).await
     }
 
     pub async fn list_runtime_events_after(

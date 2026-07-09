@@ -4,7 +4,7 @@ use sqlx::Row;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{SessionId, SessionLifecycleState, SessionRecord};
-use zen_agent_ports::SessionStorePort;
+use zen_agent_ports::{SessionListQuery, SessionStorePort};
 
 use super::SqliteRuntimeStateStore;
 
@@ -59,6 +59,39 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         .await?;
 
         Ok(session)
+    }
+
+    async fn list_sessions(&self, query: SessionListQuery) -> Result<Vec<SessionRecord>> {
+        let limit = query.bounded_limit() as i64;
+        let rows = if let Some(status) = query.status_filter {
+            sqlx::query(
+                r#"
+                SELECT session_id, workspace_id, lifecycle_state, created_at, updated_at
+                FROM sessions
+                WHERE lifecycle_state = ?1
+                ORDER BY updated_at DESC, created_at DESC, session_id DESC
+                LIMIT ?2
+                "#,
+            )
+            .bind(status.as_str())
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            sqlx::query(
+                r#"
+                SELECT session_id, workspace_id, lifecycle_state, created_at, updated_at
+                FROM sessions
+                ORDER BY updated_at DESC, created_at DESC, session_id DESC
+                LIMIT ?1
+                "#,
+            )
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?
+        };
+
+        rows.into_iter().map(map_session_row).collect()
     }
 }
 

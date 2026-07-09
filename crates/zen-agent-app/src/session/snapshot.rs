@@ -26,6 +26,22 @@ pub struct SessionRuntimeSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionListItemSnapshot {
+    pub session_id: String,
+    pub lifecycle_state: String,
+    pub workspace_id: String,
+    pub runtime_event_count: usize,
+    pub last_event_type: Option<String>,
+    pub last_activity_at: String,
+    pub title_summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionListSnapshot {
+    pub items: Vec<SessionListItemSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionTranscriptItemSnapshot {
     pub sequence_no: i64,
     pub role: String,

@@ -66,7 +66,10 @@ use crate::{
     readiness::snapshot::{ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot},
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
-        snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
+        snapshot::{
+            RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
+            SessionTranscriptSnapshot,
+        },
         workflow::{
             llm_compaction_integration::{
                 apply_llm_compaction_summary, ApplyLlmCompactionInput,

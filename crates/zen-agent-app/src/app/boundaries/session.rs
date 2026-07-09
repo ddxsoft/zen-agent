@@ -5,7 +5,7 @@ use crate::{
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
         service::SessionAppRuntimeBoundary,
-        snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
+        snapshot::{RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
     },
 };
 
@@ -66,6 +66,14 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         session_id: String,
     ) -> anyhow::Result<SessionTranscriptSnapshot> {
         RuntimeArchitecture::get_session_transcript(self, session_id).await
+    }
+
+    async fn list_sessions(
+        &self,
+        limit: usize,
+        status_filter: Option<String>,
+    ) -> anyhow::Result<SessionListSnapshot> {
+        RuntimeArchitecture::list_sessions(self, limit, status_filter).await
     }
 
     async fn list_runtime_events_after(

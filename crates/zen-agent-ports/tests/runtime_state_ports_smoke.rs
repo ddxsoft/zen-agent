@@ -6,7 +6,7 @@ use zen_agent_domain::{
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
     SessionRecord,
 };
-use zen_agent_ports::{RuntimeEventStorePort, SessionStorePort};
+use zen_agent_ports::{RuntimeEventStorePort, SessionListQuery, SessionStorePort};
 
 struct NoopStore;
 
@@ -28,6 +28,14 @@ impl SessionStorePort for NoopStore {
 
     async fn update_session(&self, session: SessionRecord) -> Result<SessionRecord> {
         Ok(session)
+    }
+
+    async fn list_sessions(&self, query: SessionListQuery) -> Result<Vec<SessionRecord>> {
+        let session = self
+            .get_session(&SessionId(Uuid::nil()))
+            .await?
+            .expect("noop session exists");
+        Ok(vec![session].into_iter().take(query.bounded_limit()).collect())
     }
 }
 

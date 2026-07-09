@@ -7,7 +7,7 @@ use super::contracts::PromptSubmitExecutor;
 use crate::session::{
     api::SubmitPromptResult,
     api::{InterruptSessionResult, ResumeSessionResult},
-    snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
+    snapshot::{RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
 };
 
 #[derive(Clone)]
@@ -149,6 +149,17 @@ impl RuntimeCoordinator {
         self.services
             .session
             .get_session_transcript(session_id)
+            .await
+    }
+
+    pub(crate) async fn list_sessions(
+        &self,
+        limit: usize,
+        status_filter: Option<String>,
+    ) -> Result<SessionListSnapshot> {
+        self.services
+            .session
+            .list_sessions(limit, status_filter)
             .await
     }
 
