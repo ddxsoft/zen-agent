@@ -1,4 +1,10 @@
+use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+use std::path::PathBuf;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::time::{sleep, Duration};
+use uuid::Uuid;
 use zen_agent_tui::dashboard::DashboardTabPanel;
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
@@ -196,7 +202,9 @@ fn channels_tab_reject_key_queues_snapshot_intent_after_confirm() {
 #[test]
 fn channels_tab_reset_disabled_when_binding_id_is_absent() {
     let mut snapshot = channel_review_snapshot();
-    snapshot.bindings.identity_bindings[0].identity_binding_id.clear();
+    snapshot.bindings.identity_bindings[0]
+        .identity_binding_id
+        .clear();
     let mut tab = zen_agent_tui::dashboard::channels_tab::ChannelsTab::new();
     tab.set_snapshot(snapshot);
 
@@ -308,4 +316,255 @@ fn channel_review_rows_do_not_cross_pair_multiple_users_and_threads() {
     assert_eq!(alice.external_thread_id.as_deref(), Some("thread-alice"));
     assert_eq!(bob.external_thread_id.as_deref(), Some("thread-bob"));
     assert_ne!(alice.external_thread_id, bob.external_thread_id);
+}
+
+#[tokio::test]
+async fn channel_approve_submits_operator_intent() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    seed_channel_ingress(
+        endpoint.clone(),
+        "email.default",
+        "msg-approve",
+        "thread-approve",
+        "sender@example.com",
+    )
+    .await?;
+
+    let rendered = zen_agent_tui::run_dashboard_channels_script_for_test(
+        endpoint.clone(),
+        vec![zen_agent_tui::ChannelDashboardTestAction::ApproveSelected],
+        160,
+        32,
+    )
+    .await?;
+
+    assert!(rendered.contains("Channel intent applied"));
+    assert!(rendered.contains("ACTIVE") || rendered.contains("APPROVED"));
+    let decisions =
+        zen_agent_tui::client::fetch_channel_binding_decisions(endpoint.clone(), None, 10).await?;
+    assert!(decisions.iter().any(|decision| {
+        decision.external_user_id == "sender@example.com"
+            && decision.external_thread_id == "thread-approve"
+            && decision.operator_id == "tui-dashboard"
+            && decision.reason == "approved from tui dashboard"
+    }));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_reject_submits_operator_intent() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    seed_channel_ingress(
+        endpoint.clone(),
+        "email.default",
+        "msg-reject",
+        "thread-reject",
+        "reject@example.com",
+    )
+    .await?;
+
+    let rendered = zen_agent_tui::run_dashboard_channels_script_for_test(
+        endpoint.clone(),
+        vec![zen_agent_tui::ChannelDashboardTestAction::RejectSelected],
+        160,
+        32,
+    )
+    .await?;
+
+    assert!(rendered.contains("Channel intent applied"));
+    let decisions =
+        zen_agent_tui::client::fetch_channel_binding_decisions(endpoint.clone(), None, 10).await?;
+    assert!(decisions.iter().any(|decision| {
+        decision.external_user_id == "reject@example.com"
+            && decision.external_thread_id == "thread-reject"
+            && decision.operator_id == "tui-dashboard"
+            && decision.reason == "rejected from tui dashboard"
+    }));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_reset_uses_binding_id_from_selected_row() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    seed_channel_ingress(
+        endpoint.clone(),
+        "email.default",
+        "msg-reset",
+        "thread-reset",
+        "reset@example.com",
+    )
+    .await?;
+
+    let rendered = zen_agent_tui::run_dashboard_channels_script_for_test(
+        endpoint.clone(),
+        vec![zen_agent_tui::ChannelDashboardTestAction::ResetSelected],
+        160,
+        32,
+    )
+    .await?;
+
+    assert!(rendered.contains("Channel intent applied"));
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("Bearer "));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_approve_refreshes_list_state() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    seed_channel_ingress(
+        endpoint.clone(),
+        "email.default",
+        "msg-refresh",
+        "thread-refresh",
+        "refresh@example.com",
+    )
+    .await?;
+
+    let rendered = zen_agent_tui::run_dashboard_channels_script_for_test(
+        endpoint.clone(),
+        vec![zen_agent_tui::ChannelDashboardTestAction::ApproveSelected],
+        160,
+        32,
+    )
+    .await?;
+
+    assert!(rendered.contains("refresh@example.com"));
+    assert!(rendered.contains("APPROVED") || rendered.contains("ACTIVE"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_intent_error_is_redacted() -> Result<()> {
+    let mut state = zen_agent_tui::dashboard::DashboardState::new(
+        "http://127.0.0.1:1?tenant_access_token=hidden".to_owned(),
+        zen_agent_tui::dashboard::DashboardTab::Channels,
+        None,
+    );
+    let mut panels = zen_agent_tui::dashboard::DashboardPanels::operator_m4(None);
+    panels.set_channel_intent_for_test(
+        zen_agent_tui::dashboard::channels_tab::ChannelIntent::Refresh,
+    )?;
+
+    let result = zen_agent_tui::dashboard::dispatch_pending_channel_intent_for_test(
+        state.endpoint.clone(),
+        &mut state,
+        &mut panels,
+    )
+    .await;
+
+    assert!(result.is_err());
+    let message = result.unwrap_err().to_string();
+    assert!(message.contains("REDACTED"));
+    assert!(!message.contains("tenant_access_token"));
+    Ok(())
+}
+
+async fn seed_channel_ingress(
+    endpoint: String,
+    adapter_id: &str,
+    external_message_id: &str,
+    external_thread_id: &str,
+    external_user_id: &str,
+) -> Result<()> {
+    use zen_agent_proto::control::{
+        channel_control_client::ChannelControlClient, SetChannelEnabledRequest,
+        SubmitChannelIngressRequest,
+    };
+
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    channels
+        .set_channel_enabled(SetChannelEnabledRequest {
+            adapter_id: adapter_id.to_owned(),
+            enabled: true,
+        })
+        .await?;
+    channels
+        .submit_channel_ingress(SubmitChannelIngressRequest {
+            adapter_id: adapter_id.to_owned(),
+            external_message_id: external_message_id.to_owned(),
+            external_thread_id: external_thread_id.to_owned(),
+            external_user_id: external_user_id.to_owned(),
+            text: "review me".to_owned(),
+            attachments_json: "[]".to_owned(),
+            skill_names: vec![],
+        })
+        .await?;
+    Ok(())
+}
+
+async fn spawn_test_server() -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let database_url = temp_sqlite_database_url("dashboard-channels-mcp-smoke");
+    let workspace_root = temp_workspace_root("dashboard-channels-mcp-workspace")?;
+
+    let server_task = tokio::spawn(async move {
+        zen_agent_service::run_with_listener_shutdown_database_url_workspace_root(
+            listener,
+            database_url,
+            workspace_root,
+            async move {
+                let _ = shutdown_rx.await;
+            },
+        )
+        .await
+    });
+
+    wait_for_serving(&endpoint).await?;
+    Ok((endpoint, shutdown_tx, server_task))
+}
+
+async fn wait_for_serving(endpoint: &str) -> Result<()> {
+    use zen_agent_proto::control::{
+        health_control_client::HealthControlClient, HealthCheckRequest,
+    };
+
+    for _ in 0..40 {
+        if let Ok(mut client) = HealthControlClient::connect(endpoint.to_owned()).await {
+            if let Ok(reply) = client.check(HealthCheckRequest {}).await {
+                if reply.into_inner().status == "SERVING" {
+                    return Ok(());
+                }
+            }
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+
+    anyhow::bail!("service never reached SERVING")
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    sqlite_url_from_path(path)
+}
+
+fn temp_workspace_root(name: &str) -> Result<PathBuf> {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&path)?;
+    Ok(path)
+}
+
+fn sqlite_url_from_path(path: PathBuf) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    format!("sqlite://{normalized}")
 }

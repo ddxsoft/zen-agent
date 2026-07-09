@@ -1,10 +1,12 @@
 use super::{DashboardState, DashboardTab, DashboardTabPanel, TabAction};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use std::time::{Duration, Instant};
 
 const OPERATOR_ID: &str = "tui-dashboard";
 const APPROVE_REASON: &str = "approved from tui dashboard";
 const REJECT_REASON: &str = "rejected from tui dashboard";
 const RESET_REASON: &str = "reset from tui dashboard";
+const CHANNEL_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelReviewSnapshot {
@@ -89,9 +91,8 @@ pub enum ChannelIntent {
 impl ChannelIntent {
     pub fn adapter_id(&self) -> &str {
         match self {
-            ChannelIntent::Approve { adapter_id, .. } | ChannelIntent::Reject { adapter_id, .. } => {
-                adapter_id
-            }
+            ChannelIntent::Approve { adapter_id, .. }
+            | ChannelIntent::Reject { adapter_id, .. } => adapter_id,
             ChannelIntent::Reset { .. } | ChannelIntent::Refresh => "",
         }
     }
@@ -136,6 +137,8 @@ pub struct ChannelsTab {
     selected_index: usize,
     detail_open: bool,
     focused: bool,
+    snapshot_loaded: bool,
+    last_refresh_attempt: Option<Instant>,
     filter_mode: bool,
     filter: String,
     confirm: Option<ConfirmAction>,
@@ -156,6 +159,8 @@ impl ChannelsTab {
             selected_index: 0,
             detail_open: false,
             focused: false,
+            snapshot_loaded: false,
+            last_refresh_attempt: None,
             filter_mode: false,
             filter: String::new(),
             confirm: None,
@@ -170,6 +175,8 @@ impl ChannelsTab {
             &snapshot.diagnostics,
         );
         self.snapshot = Some(snapshot);
+        self.snapshot_loaded = true;
+        self.last_refresh_attempt = None;
         self.selected_index = self
             .selected_index
             .min(self.filtered_indexes().len().saturating_sub(1));
@@ -177,6 +184,24 @@ impl ChannelsTab {
 
     pub fn take_pending_intent(&mut self) -> Option<ChannelIntent> {
         self.pending_intent.take()
+    }
+
+    pub fn refresh_requested(&self) -> bool {
+        self.focused
+            && !self.snapshot_loaded
+            && self
+                .last_refresh_attempt
+                .map(|attempt| attempt.elapsed() >= CHANNEL_RETRY_INTERVAL)
+                .unwrap_or(true)
+    }
+
+    pub fn mark_refresh_attempted(&mut self) {
+        self.last_refresh_attempt = Some(Instant::now());
+    }
+
+    #[doc(hidden)]
+    pub fn set_pending_intent_for_test(&mut self, intent: ChannelIntent) {
+        self.pending_intent = Some(intent);
     }
 
     fn selected_row(&self) -> Option<&ChannelReviewRow> {
@@ -206,12 +231,16 @@ impl ChannelsTab {
             self.selected_index = 0;
             return TabAction::Status("no channel rows".to_owned());
         }
-        let next = (self.selected_index as isize + delta).clamp(0, count.saturating_sub(1) as isize);
+        let next =
+            (self.selected_index as isize + delta).clamp(0, count.saturating_sub(1) as isize);
         self.selected_index = next as usize;
         let label = self
             .selected_row()
             .and_then(|row| row.external_user_id.as_deref())
-            .or_else(|| self.selected_row().and_then(|row| row.external_thread_id.as_deref()))
+            .or_else(|| {
+                self.selected_row()
+                    .and_then(|row| row.external_thread_id.as_deref())
+            })
             .unwrap_or("channel row");
         TabAction::Status(format!(
             "selected channel {}",
@@ -410,7 +439,8 @@ pub fn compose_channel_review_rows(
                     && thread.external_thread_id == diagnostic.external_thread_id
             })
         });
-        let external_thread_id = paired_diagnostic.map(|diagnostic| diagnostic.external_thread_id.clone());
+        let external_thread_id =
+            paired_diagnostic.map(|diagnostic| diagnostic.external_thread_id.clone());
         let latest_decision_kind = external_thread_id.as_deref().and_then(|thread_id| {
             decisions
                 .iter()
@@ -425,7 +455,8 @@ pub fn compose_channel_review_rows(
 
         rows.push(ChannelReviewRow {
             adapter_id: identity.adapter_id.clone(),
-            external_user_id: Some(identity.external_user_id.clone()).filter(|value| !value.is_empty()),
+            external_user_id: Some(identity.external_user_id.clone())
+                .filter(|value| !value.is_empty()),
             external_thread_id,
             workspace_id: Some(identity.workspace_id.clone()).filter(|value| !value.is_empty()),
             session_id: paired_thread
@@ -498,7 +529,11 @@ pub fn render_channel_tab_lines(
 
     for (visible_index, row_index) in filtered_indexes.iter().enumerate().take(12) {
         let row = &rows[*row_index];
-        let marker = if visible_index == selected_index { ">" } else { " " };
+        let marker = if visible_index == selected_index {
+            ">"
+        } else {
+            " "
+        };
         lines.push(format!(
             "{marker} {} user={} thread={} workspace={} state={} decision={}",
             redact(&row.adapter_id),

@@ -1,3 +1,6 @@
+pub use zen_agent_client::channel::{
+    approve_channel_binding, reject_channel_binding, reset_channel_binding,
+};
 pub use zen_agent_client::health::{
     apply_runtime_cache_cleanup, create_dependency_preparation_proposal,
     create_runtime_cache_prune_proposal, fetch_managed_runtime_statuses,

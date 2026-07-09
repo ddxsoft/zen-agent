@@ -4,7 +4,7 @@ pub mod dashboard;
 pub mod ui;
 
 use anyhow::{Context, Result};
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 use std::path::PathBuf;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, Duration};
@@ -19,6 +19,26 @@ pub enum InteractiveChatTestAction {
     Resume,
     CancelLatestTask(String),
     WaitForEvent(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelDashboardTestAction {
+    Refresh,
+    SelectNext,
+    ApproveSelected,
+    RejectSelected,
+    ResetSelected,
+    Filter(String),
+    OpenDetail,
+}
+
+fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+    KeyEvent {
+        code,
+        modifiers,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }
 }
 
 pub async fn run_dashboard_once_for_test(
@@ -516,6 +536,123 @@ pub async fn run_dashboard_chat_script_for_test(
                     &mut panels,
                 )
                 .await?;
+            }
+        }
+    }
+
+    Ok(dashboard::render_dashboard_with_panels_to_string(
+        &dashboard_state,
+        &panels,
+        width,
+        height,
+    ))
+}
+
+pub async fn run_dashboard_channels_script_for_test(
+    endpoint: String,
+    actions: Vec<ChannelDashboardTestAction>,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let snapshot = dashboard::fetch_channel_review_snapshot_for_test(endpoint.clone()).await?;
+    let mut dashboard_state =
+        dashboard::DashboardState::new(endpoint.clone(), dashboard::DashboardTab::Channels, None);
+    let mut panels = dashboard::DashboardPanels::operator_m4(None);
+    panels.set_channels_snapshot(snapshot);
+
+    for action in actions {
+        match action {
+            ChannelDashboardTestAction::Refresh => {
+                panels
+                    .set_channel_intent_for_test(dashboard::channels_tab::ChannelIntent::Refresh)?;
+                dashboard::dispatch_pending_channel_intent_for_test(
+                    endpoint.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+            }
+            ChannelDashboardTestAction::SelectNext => {
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Down, KeyModifiers::NONE),
+                );
+            }
+            ChannelDashboardTestAction::ApproveSelected => {
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Char('a'), KeyModifiers::NONE),
+                );
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Enter, KeyModifiers::NONE),
+                );
+                dashboard::dispatch_pending_channel_intent_for_test(
+                    endpoint.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+            }
+            ChannelDashboardTestAction::RejectSelected => {
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Char('x'), KeyModifiers::NONE),
+                );
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Enter, KeyModifiers::NONE),
+                );
+                dashboard::dispatch_pending_channel_intent_for_test(
+                    endpoint.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+            }
+            ChannelDashboardTestAction::ResetSelected => {
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Char('r'), KeyModifiers::NONE),
+                );
+                dashboard::dispatch_pending_channel_intent_for_test(
+                    endpoint.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+            }
+            ChannelDashboardTestAction::Filter(filter) => {
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Char('/'), KeyModifiers::NONE),
+                );
+                for value in filter.chars() {
+                    dashboard::handle_dashboard_key(
+                        &mut dashboard_state,
+                        &mut panels,
+                        key(KeyCode::Char(value), KeyModifiers::NONE),
+                    );
+                }
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Enter, KeyModifiers::NONE),
+                );
+            }
+            ChannelDashboardTestAction::OpenDetail => {
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Enter, KeyModifiers::NONE),
+                );
             }
         }
     }

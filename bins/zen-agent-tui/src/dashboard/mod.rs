@@ -1,5 +1,5 @@
-pub mod chat_tab;
 pub mod channels_tab;
+pub mod chat_tab;
 pub mod keys;
 pub mod status_tab;
 pub mod tasks_tab;
@@ -141,6 +141,19 @@ impl DashboardPanels {
         ])
     }
 
+    pub fn operator_m4(session_id: Option<String>) -> Self {
+        use std::time::Duration;
+
+        Self::new(vec![
+            Box::new(status_tab::StatusTab::new(Duration::from_secs(2))),
+            Box::new(tasks_tab::TasksTab::new()),
+            Box::new(chat_tab::ChatTab::new(session_id)),
+            Box::new(channels_tab::ChannelsTab::new()),
+            Box::new(StaticTabPanel::new(DashboardTab::Mcp)),
+            Box::new(StaticTabPanel::new(DashboardTab::Diagnostics)),
+        ])
+    }
+
     pub fn set_status_snapshot(
         &mut self,
         snapshot: crate::client::ControlPlaneStatusSnapshot,
@@ -231,6 +244,53 @@ impl DashboardPanels {
         self.panel_mut(DashboardTab::Chat)
             .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
             .and_then(chat_tab::ChatTab::take_pending_intent)
+    }
+
+    pub fn set_channels_snapshot(&mut self, snapshot: channels_tab::ChannelReviewSnapshot) -> bool {
+        self.panel_mut(DashboardTab::Channels)
+            .and_then(|panel| {
+                panel
+                    .as_any_mut()
+                    .downcast_mut::<channels_tab::ChannelsTab>()
+            })
+            .map(|panel| {
+                panel.set_snapshot(snapshot);
+            })
+            .is_some()
+    }
+
+    pub fn channels_refresh_requested(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Channels)
+            .and_then(|panel| {
+                panel
+                    .as_any_mut()
+                    .downcast_mut::<channels_tab::ChannelsTab>()
+            })
+            .map(|panel| panel.refresh_requested())
+            .unwrap_or(false)
+    }
+
+    pub fn mark_channels_refresh_attempted(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Channels)
+            .and_then(|panel| {
+                panel
+                    .as_any_mut()
+                    .downcast_mut::<channels_tab::ChannelsTab>()
+            })
+            .map(|panel| {
+                panel.mark_refresh_attempted();
+            })
+            .is_some()
+    }
+
+    pub fn take_channel_intent(&mut self) -> Option<channels_tab::ChannelIntent> {
+        self.panel_mut(DashboardTab::Channels)
+            .and_then(|panel| {
+                panel
+                    .as_any_mut()
+                    .downcast_mut::<channels_tab::ChannelsTab>()
+            })
+            .and_then(channels_tab::ChannelsTab::take_pending_intent)
     }
 
     pub fn chat_snapshot_requested(&mut self) -> bool {
@@ -384,6 +444,23 @@ impl DashboardPanels {
             .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
             .ok_or_else(|| anyhow::anyhow!("Dashboard Chat panel is not mounted"))?;
         chat.set_pending_intent_for_test(intent);
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    pub fn set_channel_intent_for_test(
+        &mut self,
+        intent: channels_tab::ChannelIntent,
+    ) -> anyhow::Result<()> {
+        let channels = self
+            .panel_mut(DashboardTab::Channels)
+            .and_then(|panel| {
+                panel
+                    .as_any_mut()
+                    .downcast_mut::<channels_tab::ChannelsTab>()
+            })
+            .ok_or_else(|| anyhow::anyhow!("Dashboard Channels panel is not mounted"))?;
+        channels.set_pending_intent_for_test(intent);
         Ok(())
     }
 
@@ -576,6 +653,8 @@ pub enum DashboardDataEvent {
     ChatSnapshot(Result<crate::client::ChatWorkflowSnapshot, String>),
     ChatRuntimeEvents(Result<Vec<crate::client::RuntimeEventSnapshot>, String>),
     ChatIntent(Result<crate::client::ChatWorkflowSnapshot, String>),
+    ChannelsSnapshot(Result<channels_tab::ChannelReviewSnapshot, String>),
+    ChannelIntent(Result<channels_tab::ChannelReviewSnapshot, String>),
 }
 
 #[doc(hidden)]
@@ -586,6 +665,95 @@ pub struct DashboardRefreshState {
     chat_snapshot_in_flight: bool,
     chat_watch_in_flight: bool,
     chat_intent_in_flight: bool,
+    channels_in_flight: bool,
+    channel_intent_in_flight: bool,
+}
+
+async fn fetch_channel_review_snapshot(
+    endpoint: String,
+) -> Result<channels_tab::ChannelReviewSnapshot, String> {
+    let bindings = crate::client::fetch_channel_bindings(endpoint.clone(), None)
+        .await
+        .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
+    let decisions = crate::client::fetch_channel_binding_decisions(endpoint.clone(), None, 24)
+        .await
+        .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
+    let diagnostics = crate::client::fetch_channel_ingress_diagnostics(endpoint, None, 24)
+        .await
+        .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
+    Ok(channels_tab::ChannelReviewSnapshot {
+        bindings,
+        decisions,
+        diagnostics,
+    })
+}
+
+async fn execute_channel_intent(
+    endpoint: String,
+    intent: channels_tab::ChannelIntent,
+) -> Result<channels_tab::ChannelReviewSnapshot, String> {
+    match intent {
+        channels_tab::ChannelIntent::Approve {
+            adapter_id,
+            external_user_id,
+            external_thread_id,
+            workspace_id,
+            session_id,
+            reason,
+            operator_id,
+        } => {
+            crate::client::approve_channel_binding(
+                endpoint.clone(),
+                adapter_id,
+                external_user_id,
+                external_thread_id,
+                workspace_id,
+                session_id,
+                reason,
+                operator_id,
+            )
+            .await
+            .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
+        }
+        channels_tab::ChannelIntent::Reject {
+            adapter_id,
+            external_user_id,
+            external_thread_id,
+            workspace_id,
+            reason,
+            operator_id,
+        } => {
+            crate::client::reject_channel_binding(
+                endpoint.clone(),
+                adapter_id,
+                external_user_id,
+                external_thread_id,
+                workspace_id,
+                reason,
+                operator_id,
+            )
+            .await
+            .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
+        }
+        channels_tab::ChannelIntent::Reset {
+            binding_kind,
+            binding_id,
+            reason,
+            operator_id,
+        } => {
+            crate::client::reset_channel_binding(
+                endpoint.clone(),
+                binding_kind.to_ascii_uppercase(),
+                binding_id,
+                reason,
+                operator_id,
+            )
+            .await
+            .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
+        }
+        channels_tab::ChannelIntent::Refresh => {}
+    }
+    fetch_channel_review_snapshot(endpoint).await
 }
 
 async fn execute_chat_intent(
@@ -675,6 +843,32 @@ pub async fn dispatch_pending_chat_intent_for_test(
         .map_err(|message| anyhow::anyhow!(message))?;
     panels.set_chat_snapshot(snapshot);
     state.status_line = "Chat intent applied".to_owned();
+    Ok(())
+}
+
+#[doc(hidden)]
+pub async fn fetch_channel_review_snapshot_for_test(
+    endpoint: String,
+) -> anyhow::Result<channels_tab::ChannelReviewSnapshot> {
+    fetch_channel_review_snapshot(endpoint)
+        .await
+        .map_err(|message| anyhow::anyhow!(message))
+}
+
+#[doc(hidden)]
+pub async fn dispatch_pending_channel_intent_for_test(
+    endpoint: String,
+    state: &mut DashboardState,
+    panels: &mut DashboardPanels,
+) -> anyhow::Result<()> {
+    let Some(intent) = panels.take_channel_intent() else {
+        return Ok(());
+    };
+    let snapshot = execute_channel_intent(endpoint, intent)
+        .await
+        .map_err(|message| anyhow::anyhow!(message))?;
+    panels.set_channels_snapshot(snapshot);
+    state.status_line = "Channel intent applied".to_owned();
     Ok(())
 }
 
@@ -818,6 +1012,32 @@ fn schedule_dashboard_data_refresh(
             }
         }
     }
+
+    if state.active_tab == DashboardTab::Channels {
+        if !refresh.channel_intent_in_flight {
+            if let Some(intent) = panels.take_channel_intent() {
+                refresh.channel_intent_in_flight = true;
+                let endpoint = state.endpoint.clone();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let result = execute_channel_intent(endpoint, intent).await;
+                    let _ = tx.send(DashboardDataEvent::ChannelIntent(result));
+                });
+                return;
+            }
+        }
+
+        if panels.channels_refresh_requested() && !refresh.channels_in_flight {
+            refresh.channels_in_flight = true;
+            let _ = panels.mark_channels_refresh_attempted();
+            let endpoint = state.endpoint.clone();
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let result = fetch_channel_review_snapshot(endpoint).await;
+                let _ = tx.send(DashboardDataEvent::ChannelsSnapshot(result));
+            });
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -882,6 +1102,26 @@ pub fn drain_dashboard_data_events(
             DashboardDataEvent::ChatIntent(Err(message)) => {
                 refresh.chat_intent_in_flight = false;
                 state.status_line = format!("Chat intent failed: {message}");
+            }
+            DashboardDataEvent::ChannelsSnapshot(Ok(snapshot)) => {
+                refresh.channels_in_flight = false;
+                if panels.set_channels_snapshot(snapshot) {
+                    state.status_line = "Channels snapshot loaded".to_owned();
+                }
+            }
+            DashboardDataEvent::ChannelsSnapshot(Err(message)) => {
+                refresh.channels_in_flight = false;
+                state.status_line = format!("Channels snapshot failed: {message}");
+            }
+            DashboardDataEvent::ChannelIntent(Ok(snapshot)) => {
+                refresh.channel_intent_in_flight = false;
+                if panels.set_channels_snapshot(snapshot) {
+                    state.status_line = "Channel intent applied".to_owned();
+                }
+            }
+            DashboardDataEvent::ChannelIntent(Err(message)) => {
+                refresh.channel_intent_in_flight = false;
+                state.status_line = format!("Channel intent failed: {message}");
             }
         }
     }
