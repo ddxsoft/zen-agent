@@ -1,6 +1,6 @@
 use zen_agent_client::chat_session::{
-    format_skill_status, parse_skill_directive, ActiveSkillSet, ChatSessionDriver, SkillDirective,
-    SkillDirectiveAction,
+    format_skill_status, parse_skill_directive, ActiveSkillSet, ChatEventLoopConfig, ChatEventMode,
+    ChatSessionDriver, SkillDirective, SkillDirectiveAction,
 };
 
 #[test]
@@ -90,6 +90,27 @@ fn format_skill_status_truncates_long_lists() {
     let names_part = status.trim_start_matches("skills: ");
     let without_ellipsis = names_part.trim_end_matches("...");
     assert_eq!(without_ellipsis.chars().count(), 80);
+}
+
+#[test]
+fn chat_event_mode_parses_stream_and_poll() {
+    assert_eq!(
+        "stream".parse::<ChatEventMode>().unwrap(),
+        ChatEventMode::Stream
+    );
+    assert_eq!(
+        "poll".parse::<ChatEventMode>().unwrap(),
+        ChatEventMode::Poll
+    );
+    assert!("STREAM".parse::<ChatEventMode>().is_err());
+}
+
+#[test]
+fn chat_event_loop_config_defaults_to_stream() {
+    let config = ChatEventLoopConfig::default();
+    assert_eq!(config.event_mode, ChatEventMode::Stream);
+    assert_eq!(config.replay_limit, 64);
+    assert_eq!(config.batch_limit, 16);
 }
 
 #[test]

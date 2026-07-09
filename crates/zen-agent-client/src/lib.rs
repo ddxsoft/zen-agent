@@ -30,7 +30,8 @@ pub use autonomy::*;
 pub use call::*;
 pub use channel::*;
 pub use chat_session::{
-    format_skill_status, parse_skill_directive, ActiveSkillSet, ChatSessionDriver,
+    format_skill_status, parse_skill_directive, ActiveSkillSet, ChatEventLoopBatch,
+    ChatEventLoopConfig, ChatEventLoopNotice, ChatEventMode, ChatEventWatcher, ChatSessionDriver,
     ChatSubmitPromptCommand, SkillDirective, SkillDirectiveAction, SkillDirectiveOutcome,
 };
 pub use compatibility::*;

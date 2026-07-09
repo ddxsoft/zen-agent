@@ -30,6 +30,21 @@ impl From<View> for zen_agent_tui::dashboard::DashboardView {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum EventModeArg {
+    Stream,
+    Poll,
+}
+
+impl From<EventModeArg> for zen_agent_tui::client::ChatEventMode {
+    fn from(value: EventModeArg) -> Self {
+        match value {
+            EventModeArg::Stream => Self::Stream,
+            EventModeArg::Poll => Self::Poll,
+        }
+    }
+}
+
 #[derive(Debug, Parser)]
 struct Cli {
     #[arg(long)]
@@ -44,6 +59,8 @@ struct Cli {
     session_id: Option<String>,
     #[arg(long = "skill")]
     skill_names: Vec<String>,
+    #[arg(long, value_enum, default_value_t = EventModeArg::Stream)]
+    event_mode: EventModeArg,
     #[arg(long)]
     task_id: Option<String>,
     #[arg(long)]
@@ -71,6 +88,7 @@ async fn main() -> Result<()> {
         zen_agent_tui::config::service_endpoint_with_profile(cli.endpoint, cli.profile_dir)?;
     let launch_mode =
         zen_agent_tui::dashboard::resolve_launch_mode(cli.view.map(Into::into), cli.tab);
+    let event_mode = cli.event_mode.into();
     match launch_mode {
         zen_agent_tui::dashboard::LaunchMode::Dashboard(initial_tab) => {
             zen_agent_tui::dashboard::run_dashboard(
@@ -78,6 +96,7 @@ async fn main() -> Result<()> {
                 initial_tab,
                 cli.session_id,
                 cli.skill_names,
+                event_mode,
             )
             .await?;
         }
@@ -121,6 +140,7 @@ async fn main() -> Result<()> {
                         endpoint,
                         session_id,
                         cli.skill_names,
+                        event_mode,
                     )
                     .await?;
                 }
@@ -196,6 +216,20 @@ mod tests {
                 "skill.safe-execution".to_owned(),
                 "skill.codegen".to_owned(),
             ]
+        );
+    }
+
+    #[test]
+    fn event_mode_defaults_to_stream_and_parses_poll() {
+        let default_cli = Cli::try_parse_from(["zen-agent-tui"]).expect("default cli should parse");
+        assert_eq!(default_cli.event_mode, EventModeArg::Stream);
+
+        let poll_cli = Cli::try_parse_from(["zen-agent-tui", "--event-mode", "poll"])
+            .expect("poll mode should parse");
+        assert_eq!(poll_cli.event_mode, EventModeArg::Poll);
+        assert_eq!(
+            zen_agent_tui::client::ChatEventMode::from(poll_cli.event_mode),
+            zen_agent_tui::client::ChatEventMode::Poll
         );
     }
 }

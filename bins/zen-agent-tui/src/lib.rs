@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 use std::path::PathBuf;
 use tokio::sync::mpsc;
-use tokio::time::{sleep, Duration};
+use tokio::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InteractiveChatTestAction {
@@ -860,6 +860,7 @@ pub async fn run_interactive_chat_terminal(
     endpoint: String,
     session_id: String,
     skill_names: Vec<String>,
+    chat_event_mode: client::ChatEventMode,
 ) -> Result<()> {
     use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
     use crossterm::{
@@ -910,36 +911,14 @@ pub async fn run_interactive_chat_terminal(
     let (event_tx, mut event_rx) = mpsc::channel(32);
     let watch_endpoint = endpoint.clone();
     let watch_session_id = session_id.clone();
-    tokio::spawn(async move {
-        let mut cursor = after_sequence_no;
-        loop {
-            match client::watch_chat_runtime_events(
-                watch_endpoint.clone(),
-                watch_session_id.clone(),
-                cursor,
-                64,
-                16,
-            )
-            .await
-            {
-                Ok(batch) if batch.is_empty() => {
-                    sleep(Duration::from_millis(250)).await;
-                }
-                Ok(batch) => {
-                    cursor = batch
-                        .last()
-                        .map(|event| event.sequence_no)
-                        .unwrap_or(cursor);
-                    if event_tx.send(batch).await.is_err() {
-                        break;
-                    }
-                }
-                Err(_) => {
-                    sleep(Duration::from_millis(500)).await;
-                }
-            }
-        }
-    });
+    spawn_interactive_chat_event_watcher(
+        watch_endpoint,
+        watch_session_id,
+        after_sequence_no,
+        chat_event_mode,
+        event_tx,
+        Duration::from_millis(500),
+    );
 
     let mut guard = TerminalGuard::new();
     enable_raw_mode()?;
@@ -954,10 +933,14 @@ pub async fn run_interactive_chat_terminal(
     let result: Result<()> = async {
         loop {
             while let Ok(batch) = event_rx.try_recv() {
-                for event in &batch {
+                if let Some(notice) = batch.notice {
+                    state.status_line = notice.message;
+                }
+                for event in &batch.events {
                     state.apply_runtime_event(event);
                 }
                 after_sequence_no = batch
+                    .events
                     .last()
                     .map(|event| event.sequence_no)
                     .unwrap_or(after_sequence_no);
@@ -1107,6 +1090,84 @@ pub async fn run_interactive_chat_terminal(
     leave_result?;
     raw_result?;
     Ok(())
+}
+
+fn spawn_interactive_chat_event_watcher(
+    endpoint: String,
+    session_id: String,
+    after_sequence_no: u64,
+    chat_event_mode: client::ChatEventMode,
+    event_tx: mpsc::Sender<client::ChatEventLoopBatch>,
+    retry_delay: Duration,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut cursor = after_sequence_no;
+        loop {
+            let mut watcher = match client::chat_event_watcher(
+                endpoint.clone(),
+                session_id.clone(),
+                cursor,
+                client::ChatEventLoopConfig {
+                    event_mode: chat_event_mode,
+                    replay_limit: 64,
+                    batch_limit: 16,
+                    ..Default::default()
+                },
+            )
+            .await
+            {
+                Ok(watcher) => watcher,
+                Err(_) => {
+                    tokio::time::sleep(retry_delay).await;
+                    continue;
+                }
+            };
+
+            loop {
+                match watcher.next_batch().await {
+                    Ok(batch) => {
+                        advance_interactive_watch_cursor(&mut cursor, &batch);
+                        if event_tx.send(batch).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(_) => {
+                        tokio::time::sleep(retry_delay).await;
+                        break;
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn advance_interactive_watch_cursor(cursor: &mut u64, batch: &client::ChatEventLoopBatch) {
+    for event in &batch.events {
+        if event.stream_terminal && event.replay_kind == "CURSOR_OUT_OF_RANGE" {
+            *cursor = event.latest_sequence_no;
+        } else {
+            *cursor = (*cursor).max(event.sequence_no);
+        }
+    }
+}
+
+#[doc(hidden)]
+pub fn spawn_interactive_chat_event_watcher_for_test(
+    endpoint: String,
+    session_id: String,
+    after_sequence_no: u64,
+    chat_event_mode: client::ChatEventMode,
+    event_tx: mpsc::Sender<client::ChatEventLoopBatch>,
+    retry_delay: Duration,
+) -> tokio::task::JoinHandle<()> {
+    spawn_interactive_chat_event_watcher(
+        endpoint,
+        session_id,
+        after_sequence_no,
+        chat_event_mode,
+        event_tx,
+        retry_delay,
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

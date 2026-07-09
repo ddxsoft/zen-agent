@@ -66,6 +66,7 @@ pub struct DashboardState {
     pub session_id: Option<String>,
     pub help_overlay: bool,
     pub status_line: String,
+    pub chat_event_mode: crate::client::ChatEventMode,
 }
 
 impl DashboardState {
@@ -76,7 +77,13 @@ impl DashboardState {
             session_id,
             help_overlay: false,
             status_line: "F1-F6 switch tabs | ? help | Ctrl+Q quit".to_owned(),
+            chat_event_mode: crate::client::ChatEventMode::Stream,
         }
+    }
+
+    pub fn with_chat_event_mode(mut self, chat_event_mode: crate::client::ChatEventMode) -> Self {
+        self.chat_event_mode = chat_event_mode;
+        self
     }
 }
 
@@ -850,9 +857,9 @@ pub enum DashboardDataEvent {
     Status(Result<crate::client::ControlPlaneStatusSnapshot, String>),
     Tasks(Result<Vec<crate::client::TaskSnapshot>, String>),
     ChatSnapshot(Result<crate::client::ChatWorkflowSnapshot, String>),
-    ChatRuntimeEvents {
+    ChatRuntimeBatch {
         session_id: String,
-        result: Result<Vec<crate::client::RuntimeEventSnapshot>, String>,
+        result: Result<crate::client::ChatEventLoopBatch, String>,
     },
     ChatIntent(Result<ChatIntentOutcome, String>),
     ChatSessionList(Result<Vec<crate::client::SessionListItemSnapshot>, String>),
@@ -872,6 +879,10 @@ pub struct DashboardRefreshState {
     tasks_in_flight: bool,
     chat_snapshot_in_flight: bool,
     chat_watch_in_flight: bool,
+    chat_watch_task: Option<tokio::task::JoinHandle<()>>,
+    chat_watch_task_session_id: Option<String>,
+    chat_watch_task_requested_mode: Option<crate::client::ChatEventMode>,
+    last_chat_stream_fallback_session_id: Option<String>,
     chat_intent_in_flight: bool,
     chat_session_list_in_flight: bool,
     last_chat_session_list_attempt: Option<std::time::Instant>,
@@ -883,6 +894,15 @@ pub struct DashboardRefreshState {
     mcp_authorization_in_flight: bool,
     mcp_intent_in_flight: bool,
     diagnostics_in_flight: bool,
+}
+
+fn stop_chat_watch_task(refresh: &mut DashboardRefreshState) {
+    if let Some(task) = refresh.chat_watch_task.take() {
+        task.abort();
+    }
+    refresh.chat_watch_in_flight = false;
+    refresh.chat_watch_task_session_id = None;
+    refresh.chat_watch_task_requested_mode = None;
 }
 
 async fn fetch_channel_review_snapshot(
@@ -1090,7 +1110,9 @@ async fn execute_chat_intent(
 ) -> Result<ChatIntentOutcome, String> {
     let mut session_id = current_session_id;
     match intent {
-        chat_tab::ChatIntent::SwitchSession { session_id: selected } => {
+        chat_tab::ChatIntent::SwitchSession {
+            session_id: selected,
+        } => {
             session_id = Some(selected);
         }
         chat_tab::ChatIntent::NewSession => {
@@ -1103,8 +1125,12 @@ async fn execute_chat_intent(
             let active_session_id = session_id
                 .clone()
                 .ok_or_else(|| "Chat session required".to_owned())?;
-            execute_existing_chat_session_intent(endpoint.clone(), active_session_id.clone(), other)
-                .await?;
+            execute_existing_chat_session_intent(
+                endpoint.clone(),
+                active_session_id.clone(),
+                other,
+            )
+            .await?;
             session_id = Some(active_session_id);
         }
     }
@@ -1262,6 +1288,11 @@ fn schedule_dashboard_data_refresh(
     refresh: &mut DashboardRefreshState,
     tx: &tokio::sync::mpsc::UnboundedSender<DashboardDataEvent>,
 ) {
+    if state.active_tab != DashboardTab::Chat && refresh.chat_watch_task.is_some() {
+        stop_chat_watch_task(refresh);
+        let _ = panels.mark_chat_watch_in_flight(false);
+    }
+
     if state.active_tab == DashboardTab::Status
         && panels.status_refresh_requested()
         && !refresh.status_in_flight
@@ -1363,29 +1394,67 @@ fn schedule_dashboard_data_refresh(
                 });
             }
 
-            if !refresh.chat_watch_in_flight && panels.chat_watch_requested() {
+            let requested_mode = state.chat_event_mode;
+            let needs_new_watch_task = panels.chat_watch_requested()
+                && (refresh.chat_watch_task.is_none()
+                    || refresh.chat_watch_task_session_id.as_deref() != Some(session_id.as_str())
+                    || refresh.chat_watch_task_requested_mode != Some(requested_mode));
+
+            if needs_new_watch_task {
+                stop_chat_watch_task(refresh);
                 refresh.chat_watch_in_flight = true;
+                refresh.chat_watch_task_session_id = Some(session_id.clone());
+                refresh.chat_watch_task_requested_mode = Some(requested_mode);
                 let _ = panels.mark_chat_watch_in_flight(true);
                 let _ = panels.mark_chat_watch_attempted();
                 let endpoint = state.endpoint.clone();
                 let after_sequence_no = panels.chat_latest_sequence_no().unwrap_or(0);
                 let tx = tx.clone();
-                tokio::spawn(async move {
+                refresh.chat_watch_task = Some(tokio::spawn(async move {
                     let watched_session_id = session_id.clone();
-                    let result = crate::client::watch_chat_runtime_events(
+                    let mut watcher = match crate::client::chat_event_watcher(
                         endpoint,
                         session_id,
                         after_sequence_no,
-                        64,
-                        16,
+                        crate::client::ChatEventLoopConfig {
+                            event_mode: requested_mode,
+                            replay_limit: 64,
+                            batch_limit: 16,
+                            ..Default::default()
+                        },
                     )
                     .await
-                    .map_err(|err| redact_dashboard_metadata(&err.to_string()));
-                    let _ = tx.send(DashboardDataEvent::ChatRuntimeEvents {
-                        session_id: watched_session_id,
-                        result,
-                    });
-                });
+                    {
+                        Ok(watcher) => watcher,
+                        Err(err) => {
+                            let _ = tx.send(DashboardDataEvent::ChatRuntimeBatch {
+                                session_id: watched_session_id,
+                                result: Err(redact_dashboard_metadata(&err.to_string())),
+                            });
+                            return;
+                        }
+                    };
+
+                    loop {
+                        let result = watcher
+                            .next_batch()
+                            .await
+                            .map_err(|err| redact_dashboard_metadata(&err.to_string()));
+                        let should_continue = result.is_ok();
+                        if tx
+                            .send(DashboardDataEvent::ChatRuntimeBatch {
+                                session_id: watched_session_id.clone(),
+                                result,
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                        if !should_continue {
+                            break;
+                        }
+                    }
+                }));
             }
         }
     }
@@ -1520,26 +1589,39 @@ pub fn drain_dashboard_data_events(
                 refresh.chat_snapshot_in_flight = false;
                 state.status_line = format!("Chat snapshot failed: {message}");
             }
-            DashboardDataEvent::ChatRuntimeEvents {
+            DashboardDataEvent::ChatRuntimeBatch {
                 session_id,
-                result: Ok(events),
+                result: Ok(batch),
             } => {
-                refresh.chat_watch_in_flight = false;
-                let event_count = events.len();
+                let event_count = batch.events.len();
+                let notice = batch.notice.clone();
                 if state.session_id.as_deref() != Some(session_id.as_str()) {
                     let _ = panels.mark_chat_watch_in_flight(false);
                     continue;
                 }
-                if panels.apply_chat_runtime_events(events) && event_count > 0 {
+                if panels.apply_chat_runtime_events(batch.events) && event_count > 0 {
                     state.status_line = format!("Chat events applied: {event_count}");
                 }
-                let _ = panels.mark_chat_watch_succeeded();
+                if let Some(notice) = notice {
+                    if refresh.last_chat_stream_fallback_session_id.as_deref()
+                        != Some(session_id.as_str())
+                    {
+                        refresh.last_chat_stream_fallback_session_id = Some(session_id.clone());
+                        state.status_line = format!(
+                            "Chat stream fallback: {}",
+                            redact_dashboard_metadata(&notice.message)
+                        );
+                    }
+                }
+                if event_count > 0 {
+                    let _ = panels.mark_chat_watch_succeeded();
+                }
             }
-            DashboardDataEvent::ChatRuntimeEvents {
+            DashboardDataEvent::ChatRuntimeBatch {
                 session_id,
                 result: Err(message),
             } => {
-                refresh.chat_watch_in_flight = false;
+                stop_chat_watch_task(refresh);
                 let _ = panels.mark_chat_watch_in_flight(false);
                 if state.session_id.as_deref() == Some(session_id.as_str()) {
                     state.status_line = format!("Chat watch failed: {message}");
@@ -1548,7 +1630,13 @@ pub fn drain_dashboard_data_events(
             DashboardDataEvent::ChatIntent(Ok(outcome)) => {
                 refresh.chat_intent_in_flight = false;
                 let _ = panels.invalidate_chat_session_list();
+                let previous_session_id = state.session_id.clone();
                 state.session_id = Some(outcome.session_id.clone());
+                if previous_session_id.as_deref() != Some(outcome.session_id.as_str()) {
+                    stop_chat_watch_task(refresh);
+                    refresh.last_chat_stream_fallback_session_id = None;
+                    let _ = panels.mark_chat_watch_in_flight(false);
+                }
                 if panels.set_chat_snapshot(outcome.snapshot) {
                     state.status_line = format!(
                         "Chat session active: {}",
@@ -1652,6 +1740,7 @@ pub async fn run_dashboard(
     initial_tab: DashboardTab,
     session_id: Option<String>,
     skill_names: Vec<String>,
+    chat_event_mode: crate::client::ChatEventMode,
 ) -> anyhow::Result<()> {
     use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
     use crossterm::{
@@ -1693,7 +1782,8 @@ pub async fn run_dashboard(
         }
     }
 
-    let mut state = DashboardState::new(endpoint, initial_tab, session_id.clone());
+    let mut state = DashboardState::new(endpoint, initial_tab, session_id.clone())
+        .with_chat_event_mode(chat_event_mode);
     let mut panels = DashboardPanels::operator_m5(session_id.clone(), skill_names);
     let (data_tx, mut data_rx) = tokio::sync::mpsc::unbounded_channel();
     let mut refresh = DashboardRefreshState::default();

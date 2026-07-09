@@ -15,14 +15,18 @@ pub use zen_agent_client::session::{
     fetch_session_snapshot, fetch_session_transcript, interrupt_session, list_sessions,
     resume_session, start_session,
 };
-pub use zen_agent_client::{SessionListItemSnapshot, SessionListSnapshot};
 pub use zen_agent_client::snapshots::*;
 pub use zen_agent_client::task::{
     cancel_child_task_graph, cancel_task, cancel_task_graph, resume_parent_from_task_graph,
 };
+pub use zen_agent_client::tui::chat_event_watcher;
 pub use zen_agent_client::tui::*;
 pub use zen_agent_client::{
     format_skill_status, list_skill_packages, parse_skill_directive, ActiveSkillSet,
     ChatSessionDriver, ChatSubmitPromptCommand, SkillDirective, SkillDirectiveAction,
     SkillDirectiveOutcome,
+};
+pub use zen_agent_client::{
+    ChatEventLoopBatch, ChatEventLoopConfig, ChatEventLoopNotice, ChatEventMode,
+    SessionListItemSnapshot, SessionListSnapshot,
 };

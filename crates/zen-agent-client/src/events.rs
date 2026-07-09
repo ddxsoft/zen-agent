@@ -1,10 +1,49 @@
 use crate::error::ClientError;
 use crate::snapshots::{RuntimeEventSnapshot, TaskEventSnapshot};
 use tokio::time::{timeout, Duration};
+use tonic::Streaming;
 use zen_agent_proto::control::{
     session_control_client::SessionControlClient, task_control_client::TaskControlClient,
-    WatchSessionEventsRequest, WatchTaskEventsRequest,
+    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
+
+pub struct SessionEventStream {
+    inner: Streaming<WatchSessionEventsReply>,
+}
+
+impl SessionEventStream {
+    pub async fn next_event(&mut self) -> Result<Option<RuntimeEventSnapshot>, ClientError> {
+        let Some(reply) = self
+            .inner
+            .message()
+            .await
+            .map_err(crate::connect::map_status)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(map_watch_session_event_reply(reply)))
+    }
+}
+
+pub async fn watch_session_events_stream(
+    endpoint: String,
+    session_id: String,
+    after_sequence_no: u64,
+    replay_limit: u32,
+) -> Result<SessionEventStream, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let mut session = SessionControlClient::new(channel);
+    let stream = session
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id,
+            after_sequence_no,
+            replay_limit,
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    Ok(SessionEventStream { inner: stream })
+}
 
 pub async fn watch_session_events_until(
     endpoint: String,
@@ -34,20 +73,31 @@ pub async fn watch_session_events_until(
         }) else {
             break;
         };
-        events.push(RuntimeEventSnapshot {
-            session_id: event.session_id,
-            sequence_no: event.sequence_no,
-            event_type: event.event_type,
-            payload_json: event.payload_json,
-            recorded_at: event.recorded_at,
-            requested_after_sequence_no: event.requested_after_sequence_no,
-            latest_sequence_no: event.latest_sequence_no,
-            replay_kind: event.replay_kind,
-            stream_terminal: event.stream_terminal,
-        });
+        events.push(map_watch_session_event_reply(event));
     }
 
     Ok(events)
+}
+
+fn map_watch_session_event_reply(event: WatchSessionEventsReply) -> RuntimeEventSnapshot {
+    RuntimeEventSnapshot {
+        session_id: event.session_id,
+        sequence_no: event.sequence_no,
+        event_type: event.event_type,
+        payload_json: event.payload_json,
+        recorded_at: event.recorded_at,
+        requested_after_sequence_no: event.requested_after_sequence_no,
+        latest_sequence_no: event.latest_sequence_no,
+        replay_kind: event.replay_kind,
+        stream_terminal: event.stream_terminal,
+    }
+}
+
+#[doc(hidden)]
+pub fn map_watch_session_event_reply_for_test(
+    event: WatchSessionEventsReply,
+) -> RuntimeEventSnapshot {
+    map_watch_session_event_reply(event)
 }
 
 pub async fn watch_task_events_until(

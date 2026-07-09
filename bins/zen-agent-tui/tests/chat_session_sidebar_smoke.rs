@@ -13,7 +13,12 @@ fn sidebar_renders_redacted_recent_sessions_and_selection() {
 
     let mut sidebar = SessionSidebarState::new();
     sidebar.apply_items(vec![
-        item("session-2", "IDLE", "2026-07-09T00:02:00Z", "AssistantTurnCompleted"),
+        item(
+            "session-2",
+            "IDLE",
+            "2026-07-09T00:02:00Z",
+            "AssistantTurnCompleted",
+        ),
         item(
             "session-1",
             "INTERRUPTED",
@@ -38,8 +43,18 @@ fn sidebar_renders_redacted_recent_sessions_and_selection() {
 fn sidebar_navigation_clamps_to_available_sessions() {
     let mut sidebar = SessionSidebarState::new();
     sidebar.apply_items(vec![
-        item("session-2", "IDLE", "2026-07-09T00:02:00Z", "AssistantTurnCompleted"),
-        item("session-1", "IDLE", "2026-07-09T00:01:00Z", "SessionStarted"),
+        item(
+            "session-2",
+            "IDLE",
+            "2026-07-09T00:02:00Z",
+            "AssistantTurnCompleted",
+        ),
+        item(
+            "session-1",
+            "IDLE",
+            "2026-07-09T00:01:00Z",
+            "SessionStarted",
+        ),
     ]);
 
     sidebar.move_selection(1);
@@ -75,8 +90,18 @@ fn ctrl_e_toggles_session_sidebar_without_submitting_composer() {
 fn sidebar_enter_requests_switch_for_selected_session() {
     let mut panel = ChatTab::with_state(InteractiveChatState::for_session("session-1".to_owned()));
     panel.apply_session_list(vec![
-        item("session-2", "IDLE", "2026-07-09T00:02:00Z", "AssistantTurnCompleted"),
-        item("session-1", "IDLE", "2026-07-09T00:01:00Z", "SessionStarted"),
+        item(
+            "session-2",
+            "IDLE",
+            "2026-07-09T00:02:00Z",
+            "AssistantTurnCompleted",
+        ),
+        item(
+            "session-1",
+            "IDLE",
+            "2026-07-09T00:01:00Z",
+            "SessionStarted",
+        ),
     ]);
     let _ = panel.handle_key(key(KeyCode::Char('e'), KeyModifiers::CONTROL));
 
@@ -164,7 +189,11 @@ async fn switch_session_reloads_transcript() -> anyhow::Result<()> {
     zen_agent_tui::client::ChatSessionDriver::new(endpoint.clone(), first.session_id.clone())
         .submit_prompt("marker-from-first-session".to_owned())
         .await?;
-    let mut state = DashboardState::new(endpoint.clone(), DashboardTab::Chat, Some(first.session_id.clone()));
+    let mut state = DashboardState::new(
+        endpoint.clone(),
+        DashboardTab::Chat,
+        Some(first.session_id.clone()),
+    );
     let mut panels = DashboardPanels::operator_m5(Some(first.session_id.clone()), Vec::new());
     panels.set_chat_intent_for_test(ChatIntent::SwitchSession {
         session_id: second.session_id.clone(),
@@ -172,9 +201,18 @@ async fn switch_session_reloads_transcript() -> anyhow::Result<()> {
 
     dispatch_pending_chat_intent_for_test(endpoint, &mut state, &mut panels).await?;
 
-    assert_eq!(state.session_id.as_deref(), Some(second.session_id.as_str()));
-    assert_eq!(panels.chat_session_id_for_test(), Some(second.session_id.clone()));
-    assert_ne!(panels.chat_session_id_for_test(), Some(first.session_id.clone()));
+    assert_eq!(
+        state.session_id.as_deref(),
+        Some(second.session_id.as_str())
+    );
+    assert_eq!(
+        panels.chat_session_id_for_test(),
+        Some(second.session_id.clone())
+    );
+    assert_ne!(
+        panels.chat_session_id_for_test(),
+        Some(first.session_id.clone())
+    );
     assert!(
         state.status_line.contains("Chat session active"),
         "status_line should reflect applied switch: {}",
@@ -215,13 +253,14 @@ fn stale_watch_events_after_session_switch_are_dropped() {
     let mut refresh = DashboardRefreshState::default();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
-    tx.send(DashboardDataEvent::ChatRuntimeEvents {
+    tx.send(DashboardDataEvent::ChatRuntimeBatch {
         session_id: "session-1".to_owned(),
-        result: Ok(vec![runtime_event(
-            "session-1",
-            7,
-            "marker-from-old-session",
-        )]),
+        result: Ok(zen_agent_tui::client::ChatEventLoopBatch {
+            session_id: "session-1".to_owned(),
+            events: vec![runtime_event("session-1", 7, "marker-from-old-session")],
+            effective_event_mode: zen_agent_tui::client::ChatEventMode::Stream,
+            notice: None,
+        }),
     })
     .expect("send stale event batch");
 
@@ -239,7 +278,8 @@ async fn new_session_starts_empty_chat() -> anyhow::Result<()> {
         spawn_test_server_with_database(&temp_sqlite_database_url("tui-sidebar-new")).await?;
     wait_for_serving(&endpoint).await?;
     let first = zen_agent_tui::client::start_session(endpoint.clone()).await?;
-    let mut state = DashboardState::new(endpoint.clone(), DashboardTab::Chat, Some(first.session_id));
+    let mut state =
+        DashboardState::new(endpoint.clone(), DashboardTab::Chat, Some(first.session_id));
     let mut panels = DashboardPanels::operator_m5(state.session_id.clone(), Vec::new());
     panels.set_chat_intent_for_test(ChatIntent::NewSession)?;
 
@@ -268,7 +308,10 @@ async fn new_session_from_no_active_session_starts_empty_chat() -> anyhow::Resul
 
     let new_session_id = state.session_id.clone().expect("new session selected");
     assert_ne!(new_session_id, "");
-    assert_eq!(panels.chat_session_id_for_test(), Some(new_session_id.clone()));
+    assert_eq!(
+        panels.chat_session_id_for_test(),
+        Some(new_session_id.clone())
+    );
     assert!(state.status_line.contains("Chat session active"));
     assert!(state.status_line.contains(&new_session_id));
     assert!(panels.chat_latest_sequence_no().is_some());
@@ -280,7 +323,8 @@ async fn new_session_from_no_active_session_starts_empty_chat() -> anyhow::Resul
 #[tokio::test]
 async fn tui_client_list_sessions_helper_reads_service_sessions() -> anyhow::Result<()> {
     let (endpoint, shutdown_tx, server_task) =
-        spawn_test_server_with_database(&temp_sqlite_database_url("tui-client-list-sessions")).await?;
+        spawn_test_server_with_database(&temp_sqlite_database_url("tui-client-list-sessions"))
+            .await?;
     wait_for_serving(&endpoint).await?;
     let first = zen_agent_tui::client::start_session(endpoint.clone()).await?;
     let second = zen_agent_tui::client::start_session(endpoint.clone()).await?;
@@ -313,7 +357,10 @@ async fn list_sessions_orders_by_latest_runtime_activity() -> anyhow::Result<()>
     assert!(listed.items.len() >= 2);
     assert_eq!(listed.items[0].session_id, first.session_id);
     assert_eq!(listed.items[1].session_id, second.session_id);
-    assert_ne!(listed.items[0].last_event_type.as_deref(), Some("SessionStarted"));
+    assert_ne!(
+        listed.items[0].last_event_type.as_deref(),
+        Some("SessionStarted")
+    );
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

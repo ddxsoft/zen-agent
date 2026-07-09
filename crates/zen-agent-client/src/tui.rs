@@ -274,14 +274,50 @@ pub async fn watch_chat_runtime_events(
     limit: usize,
     max_batches: usize,
 ) -> Result<Vec<RuntimeEventSnapshot>, ClientError> {
-    crate::events::watch_session_events_until(
+    Ok(watch_chat_runtime_events_with_mode(
         endpoint,
         session_id,
         after_sequence_no,
-        limit as u32,
+        limit,
         max_batches,
+        crate::chat_session::ChatEventMode::Poll,
     )
-    .await
+    .await?
+    .events)
+}
+
+pub async fn chat_event_watcher(
+    endpoint: String,
+    session_id: String,
+    after_sequence_no: u64,
+    config: crate::chat_session::ChatEventLoopConfig,
+) -> Result<crate::chat_session::ChatEventWatcher, ClientError> {
+    crate::chat_session::ChatSessionDriver::new(endpoint, session_id)
+        .watch_events(after_sequence_no, config)
+        .await
+}
+
+pub async fn watch_chat_runtime_events_with_mode(
+    endpoint: String,
+    session_id: String,
+    after_sequence_no: u64,
+    limit: usize,
+    max_batches: usize,
+    event_mode: crate::chat_session::ChatEventMode,
+) -> Result<crate::chat_session::ChatEventLoopBatch, ClientError> {
+    let mut watcher = chat_event_watcher(
+        endpoint,
+        session_id,
+        after_sequence_no,
+        crate::chat_session::ChatEventLoopConfig {
+            event_mode,
+            replay_limit: limit as u32,
+            batch_limit: max_batches,
+            ..Default::default()
+        },
+    )
+    .await?;
+    watcher.next_batch().await
 }
 
 pub async fn fetch_chat_workflow_snapshot(

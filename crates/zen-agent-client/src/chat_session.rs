@@ -1,5 +1,7 @@
 use crate::error::ClientError;
-use crate::snapshots::SubmitPromptSnapshot;
+use crate::snapshots::{RuntimeEventSnapshot, SubmitPromptSnapshot};
+use std::str::FromStr;
+use tokio::time::{timeout, Duration};
 
 const SKILL_STATUS_MAX_NAMES_CHARS: usize = 80;
 
@@ -33,6 +35,84 @@ pub struct ChatSubmitPromptCommand {
     pub session_id: String,
     pub prompt_text: String,
     pub skill_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatEventMode {
+    Stream,
+    Poll,
+}
+
+impl Default for ChatEventMode {
+    fn default() -> Self {
+        Self::Stream
+    }
+}
+
+impl FromStr for ChatEventMode {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "stream" => Ok(Self::Stream),
+            "poll" => Ok(Self::Poll),
+            other => Err(format!("unsupported chat event mode {other}")),
+        }
+    }
+}
+
+impl std::fmt::Display for ChatEventMode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Stream => "stream",
+            Self::Poll => "poll",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatEventLoopConfig {
+    pub event_mode: ChatEventMode,
+    pub replay_limit: u32,
+    pub batch_limit: usize,
+    pub stream_idle_timeout: Duration,
+    pub poll_interval: Duration,
+}
+
+impl Default for ChatEventLoopConfig {
+    fn default() -> Self {
+        Self {
+            event_mode: ChatEventMode::Stream,
+            replay_limit: 64,
+            batch_limit: 16,
+            stream_idle_timeout: Duration::from_secs(3),
+            poll_interval: Duration::from_millis(250),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatEventLoopNotice {
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatEventLoopBatch {
+    pub session_id: String,
+    pub events: Vec<RuntimeEventSnapshot>,
+    pub effective_event_mode: ChatEventMode,
+    pub notice: Option<ChatEventLoopNotice>,
+}
+
+pub struct ChatEventWatcher {
+    endpoint: String,
+    session_id: String,
+    cursor: u64,
+    config: ChatEventLoopConfig,
+    stream: Option<crate::events::SessionEventStream>,
+    effective_event_mode: ChatEventMode,
+    fallback_notice_sent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,5 +283,131 @@ impl ChatSessionDriver {
             command.skill_names,
         )
         .await
+    }
+
+    pub async fn watch_events(
+        &self,
+        after_sequence_no: u64,
+        config: ChatEventLoopConfig,
+    ) -> Result<ChatEventWatcher, ClientError> {
+        Ok(ChatEventWatcher {
+            endpoint: self.endpoint.clone(),
+            session_id: self.session_id.clone(),
+            cursor: after_sequence_no,
+            effective_event_mode: config.event_mode,
+            config,
+            stream: None,
+            fallback_notice_sent: false,
+        })
+    }
+}
+
+impl ChatEventWatcher {
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    pub fn effective_event_mode(&self) -> ChatEventMode {
+        self.effective_event_mode
+    }
+
+    pub async fn next_batch(&mut self) -> Result<ChatEventLoopBatch, ClientError> {
+        match self.effective_event_mode {
+            ChatEventMode::Poll => self.next_poll_batch(None).await,
+            ChatEventMode::Stream => match self.next_stream_batch().await {
+                Ok(batch) => Ok(batch),
+                Err(stream_error) => {
+                    self.stream = None;
+                    self.effective_event_mode = ChatEventMode::Poll;
+                    let notice = if self.fallback_notice_sent {
+                        None
+                    } else {
+                        self.fallback_notice_sent = true;
+                        Some(ChatEventLoopNotice {
+                            code: "stream_fallback_to_poll".to_owned(),
+                            message: format!(
+                                "stream unavailable; fell back to poll: {}",
+                                crate::redact_sensitive(&stream_error.to_string())
+                            ),
+                        })
+                    };
+                    self.next_poll_batch(notice).await
+                }
+            },
+        }
+    }
+
+    async fn next_stream_batch(&mut self) -> Result<ChatEventLoopBatch, ClientError> {
+        if self.stream.is_none() {
+            self.stream = Some(
+                crate::events::watch_session_events_stream(
+                    self.endpoint.clone(),
+                    self.session_id.clone(),
+                    self.cursor,
+                    self.config.replay_limit,
+                )
+                .await?,
+            );
+        }
+
+        let stream = self.stream.as_mut().expect("stream initialized above");
+        let mut events = Vec::new();
+        let mut stream_closed = false;
+        while events.len() < self.config.batch_limit {
+            let next = timeout(self.config.stream_idle_timeout, stream.next_event()).await;
+            let Some(event) = (match next {
+                Ok(result) => result?,
+                Err(_) => break,
+            }) else {
+                stream_closed = true;
+                break;
+            };
+            Self::advance_cursor_from_event(&mut self.cursor, &event);
+            events.push(event);
+        }
+        if stream_closed {
+            self.stream = None;
+        }
+
+        Ok(ChatEventLoopBatch {
+            session_id: self.session_id.clone(),
+            events,
+            effective_event_mode: ChatEventMode::Stream,
+            notice: None,
+        })
+    }
+
+    async fn next_poll_batch(
+        &mut self,
+        notice: Option<ChatEventLoopNotice>,
+    ) -> Result<ChatEventLoopBatch, ClientError> {
+        let events = crate::events::watch_session_events_until(
+            self.endpoint.clone(),
+            self.session_id.clone(),
+            self.cursor,
+            self.config.replay_limit,
+            self.config.batch_limit,
+        )
+        .await?;
+        if events.is_empty() {
+            tokio::time::sleep(self.config.poll_interval).await;
+        }
+        for event in &events {
+            Self::advance_cursor_from_event(&mut self.cursor, event);
+        }
+        Ok(ChatEventLoopBatch {
+            session_id: self.session_id.clone(),
+            events,
+            effective_event_mode: ChatEventMode::Poll,
+            notice,
+        })
+    }
+
+    fn advance_cursor_from_event(cursor: &mut u64, event: &RuntimeEventSnapshot) {
+        if event.stream_terminal && event.replay_kind == "CURSOR_OUT_OF_RANGE" {
+            *cursor = event.latest_sequence_no;
+        } else {
+            *cursor = (*cursor).max(event.sequence_no);
+        }
     }
 }
