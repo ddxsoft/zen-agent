@@ -1,4 +1,5 @@
 pub mod chat_tab;
+pub mod channels_tab;
 pub mod keys;
 pub mod status_tab;
 pub mod tasks_tab;
