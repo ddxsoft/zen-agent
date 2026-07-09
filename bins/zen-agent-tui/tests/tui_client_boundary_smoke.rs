@@ -81,6 +81,7 @@ fn dashboard_source_has_no_direct_grpc_mapping_or_legacy_chat_loop_call() {
     for path in [
         "src/dashboard/mod.rs",
         "src/dashboard/keys.rs",
+        "src/dashboard/chat_tab.rs",
         "src/dashboard/status_tab.rs",
         "src/dashboard/tasks_tab.rs",
     ] {
@@ -106,6 +107,7 @@ fn dashboard_source_has_no_direct_grpc_mapping_or_legacy_chat_loop_call() {
 fn dashboard_tabs_do_not_own_nested_terminal_loops() {
     for path in [
         "src/dashboard/keys.rs",
+        "src/dashboard/chat_tab.rs",
         "src/dashboard/status_tab.rs",
         "src/dashboard/tasks_tab.rs",
     ] {

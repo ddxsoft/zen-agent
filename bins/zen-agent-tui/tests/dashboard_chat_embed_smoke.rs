@@ -114,6 +114,28 @@ fn chat_tab_with_state_renders_transcript_activity_and_composer() {
 }
 
 #[test]
+fn dashboard_chat_frame_does_not_render_secret_markers() {
+    let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
+    chat.transcript_lines = vec![
+        "user: Bearer live-token".to_owned(),
+        "assistant: tenant_access_token=hidden".to_owned(),
+    ];
+    chat.latest_tool_activity = vec!["ToolCallCompleted app_secret=hidden".to_owned()];
+    chat.composer_text = "password=hidden".to_owned();
+    chat.status_line = "api_key=hidden".to_owned();
+
+    let rendered = render_chat_tab_lines(Some(&chat), Some("session-1"), true).join("\n");
+
+    assert!(rendered.contains("REDACTED"));
+    assert!(!rendered.contains("Bearer "));
+    assert!(!rendered.contains("live-token"));
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("app_secret"));
+    assert!(!rendered.contains("password=hidden"));
+    assert!(!rendered.contains("api_key=hidden"));
+}
+
+#[test]
 fn chat_tab_ctrl_actions_queue_intents_without_async_work() {
     let mut panel = ChatTab::with_state(ui::InteractiveChatState::for_session(
         "session-1".to_owned(),
