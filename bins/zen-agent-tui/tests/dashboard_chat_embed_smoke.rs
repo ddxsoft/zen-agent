@@ -114,6 +114,79 @@ fn chat_tab_with_state_renders_transcript_activity_and_composer() {
 }
 
 #[test]
+fn chat_snapshot_refresh_preserves_local_composer_text() {
+    let mut panels = DashboardPanels::operator_m3(Some("session-1".to_owned()));
+    panels.set_chat_snapshot(chat_workflow_snapshot(
+        "session-1",
+        vec![("user", "before")],
+        1,
+    ));
+    panels.append_chat_composer_for_test("draft message");
+
+    panels.set_chat_snapshot(chat_workflow_snapshot(
+        "session-1",
+        vec![("user", "before"), ("assistant", "after")],
+        2,
+    ));
+
+    let state = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Chat,
+        Some("session-1".to_owned()),
+    );
+    let rendered =
+        zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 140, 30);
+
+    assert!(rendered.contains("assistant: after"));
+    assert!(rendered.contains("composer: draft message"));
+}
+
+#[test]
+fn chat_tab_transcript_scroll_changes_rendered_window() {
+    let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
+    chat.transcript_lines = (1..=20).map(|index| format!("line {index:02}")).collect();
+    let mut panel = ChatTab::with_state(chat);
+
+    assert_eq!(
+        panel.handle_key(key(KeyCode::Home, KeyModifiers::NONE)),
+        zen_agent_tui::dashboard::TabAction::Status("Chat transcript top".to_owned())
+    );
+    let rendered = render_chat_tab_lines(panel.state(), Some("session-1"), true).join("\n");
+
+    assert!(rendered.contains("line 01"));
+    assert!(rendered.contains("line 12"));
+    assert!(!rendered.contains("line 20"));
+}
+
+#[test]
+fn chat_snapshot_and_watch_attempts_throttle_immediate_retry() {
+    let mut panel = ChatTab::with_state(ui::InteractiveChatState::for_session(
+        "session-1".to_owned(),
+    ));
+    panel.on_focus();
+
+    assert!(panel.watch_requested());
+    panel.mark_watch_attempted();
+    panel.mark_watch_in_flight(false);
+    assert!(!panel.watch_requested());
+
+    let mut unloaded = ChatTab::new(Some("session-1".to_owned()));
+    unloaded.on_focus();
+    assert!(unloaded.snapshot_requested());
+    unloaded.mark_snapshot_attempted();
+    assert!(!unloaded.snapshot_requested());
+}
+
+#[test]
+fn dashboard_chat_treats_already_resolved_approval_as_non_fatal() {
+    assert!(
+        zen_agent_tui::dashboard::is_already_resolved_approval_error(
+            "RPC failed: approval request already resolved"
+        )
+    );
+}
+
+#[test]
 fn dashboard_chat_frame_does_not_render_secret_markers() {
     let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
     chat.transcript_lines = vec![
@@ -418,4 +491,79 @@ fn temp_workspace_root(name: &str) -> Result<PathBuf> {
 fn sqlite_url_from_path(path: PathBuf) -> String {
     let normalized = path.to_string_lossy().replace('\\', "/");
     format!("sqlite://{normalized}")
+}
+
+fn chat_workflow_snapshot(
+    session_id: &str,
+    transcript: Vec<(&str, &str)>,
+    runtime_event_count: u64,
+) -> zen_agent_tui::client::ChatWorkflowSnapshot {
+    zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: zen_agent_tui::client::SessionSnapshot {
+            session_id: session_id.to_owned(),
+            lifecycle_state: "IDLE".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+            runtime_event_count,
+            last_event_type: "AssistantTurnCompleted".to_owned(),
+        },
+        transcript: zen_agent_tui::client::SessionTranscriptSnapshot {
+            session_id: session_id.to_owned(),
+            items: transcript
+                .into_iter()
+                .enumerate()
+                .map(
+                    |(index, (role, text))| zen_agent_tui::client::TranscriptItemSnapshot {
+                        sequence_no: index as u64 + 1,
+                        role: role.to_owned(),
+                        text: text.to_owned(),
+                        source_event_type: "TranscriptProjected".to_owned(),
+                        recorded_at: "2026-07-09T00:00:00Z".to_owned(),
+                    },
+                )
+                .collect(),
+            runtime_event_count,
+            last_event_type: "AssistantTurnCompleted".to_owned(),
+        },
+        latest_task: None,
+        latest_approval: None,
+        budget_usage: zen_agent_tui::client::BudgetUsageSnapshot {
+            session_id: session_id.to_owned(),
+            consumed_tool_units: 0,
+            max_tool_units: 12,
+        },
+        runtime_events: Vec::new(),
+        latest_context_pressure_state: None,
+        latest_context_used_units: None,
+        latest_context_max_units: None,
+        memory_recall_state: None,
+        memory_recall_count: None,
+        latest_memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
+        memory_write_state: None,
+        recovery_projection_state: None,
+        latest_compression_summary: None,
+        latest_provider_error_category: None,
+        latest_provider_error_message: None,
+        latest_provider_error_provider: None,
+        latest_provider_error_model: None,
+        latest_provider_error_note: None,
+        active_provider: None,
+        active_model: None,
+        active_streaming_state: None,
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: None,
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: None,
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
+        latest_failure_chain: None,
+        latest_stuck_reason: None,
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
+        profile_context_state: None,
+        profile_context_count: None,
+    }
 }

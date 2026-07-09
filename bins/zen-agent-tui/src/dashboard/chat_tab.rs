@@ -1,6 +1,9 @@
 use super::{DashboardState, DashboardTab, DashboardTabPanel, TabAction};
 use crate::{handle_interactive_key_event, ui, InteractiveKeyAction};
 use crossterm::event::KeyEvent;
+use std::time::{Duration, Instant};
+
+const CHAT_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatIntent {
@@ -36,6 +39,8 @@ pub struct ChatTab {
     pending_intent: Option<ChatIntent>,
     snapshot_loaded: bool,
     watch_in_flight: bool,
+    last_snapshot_attempt: Option<Instant>,
+    last_watch_attempt: Option<Instant>,
 }
 
 impl ChatTab {
@@ -47,6 +52,8 @@ impl ChatTab {
             pending_intent: None,
             snapshot_loaded: false,
             watch_in_flight: false,
+            last_snapshot_attempt: None,
+            last_watch_attempt: None,
         }
     }
 
@@ -58,6 +65,8 @@ impl ChatTab {
             pending_intent: None,
             snapshot_loaded: true,
             watch_in_flight: false,
+            last_snapshot_attempt: None,
+            last_watch_attempt: None,
         }
     }
 
@@ -83,6 +92,21 @@ impl ChatTab {
         self.session_id = Some(state.session_id.clone());
         self.state = Some(state);
         self.snapshot_loaded = true;
+        self.last_snapshot_attempt = None;
+    }
+
+    pub fn apply_snapshot(&mut self, snapshot: &crate::client::ChatWorkflowSnapshot) {
+        self.session_id = Some(snapshot.session.session_id.clone());
+        if let Some(state) = self.state.as_mut() {
+            state.apply_chat_snapshot(snapshot);
+        } else {
+            let mut state =
+                ui::InteractiveChatState::for_session(snapshot.session.session_id.clone());
+            state.apply_chat_snapshot(snapshot);
+            self.state = Some(state);
+        }
+        self.snapshot_loaded = true;
+        self.last_snapshot_attempt = None;
     }
 
     pub fn take_pending_intent(&mut self) -> Option<ChatIntent> {
@@ -95,15 +119,41 @@ impl ChatTab {
     }
 
     pub fn snapshot_requested(&self) -> bool {
-        self.focused && self.session_id.is_some() && !self.snapshot_loaded
+        self.focused
+            && self.session_id.is_some()
+            && !self.snapshot_loaded
+            && self
+                .last_snapshot_attempt
+                .map(|attempt| attempt.elapsed() >= CHAT_RETRY_INTERVAL)
+                .unwrap_or(true)
     }
 
     pub fn watch_requested(&self) -> bool {
-        self.focused && self.session_id.is_some() && self.snapshot_loaded && !self.watch_in_flight
+        self.focused
+            && self.session_id.is_some()
+            && self.snapshot_loaded
+            && !self.watch_in_flight
+            && self
+                .last_watch_attempt
+                .map(|attempt| attempt.elapsed() >= CHAT_RETRY_INTERVAL)
+                .unwrap_or(true)
     }
 
     pub fn mark_watch_in_flight(&mut self, value: bool) {
         self.watch_in_flight = value;
+    }
+
+    pub fn mark_snapshot_attempted(&mut self) {
+        self.last_snapshot_attempt = Some(Instant::now());
+    }
+
+    pub fn mark_watch_attempted(&mut self) {
+        self.last_watch_attempt = Some(Instant::now());
+    }
+
+    pub fn mark_watch_succeeded(&mut self) {
+        self.last_watch_attempt = None;
+        self.watch_in_flight = false;
     }
 }
 
@@ -261,16 +311,11 @@ pub fn render_chat_tab_lines(
             .unwrap_or_default()
     ));
     lines.push("Transcript".to_owned());
+    let transcript_window = transcript_window(&state.transcript_lines, 12, state);
     lines.extend(
-        state
-            .transcript_lines
-            .iter()
-            .rev()
-            .take(12)
-            .map(|line| redact_chat_frame_value(line))
-            .collect::<Vec<_>>()
+        transcript_window
             .into_iter()
-            .rev(),
+            .map(|line| redact_chat_frame_value(line)),
     );
     if !state.assistant_stream_text.is_empty() {
         lines.push(format!(
@@ -304,4 +349,22 @@ pub fn render_chat_tab_lines(
 
 fn redact_chat_frame_value(value: &str) -> String {
     super::redact_dashboard_metadata(value)
+}
+
+fn transcript_window<'a>(
+    transcript_lines: &'a [String],
+    visible_lines: usize,
+    state: &ui::InteractiveChatState,
+) -> Vec<&'a str> {
+    if transcript_lines.is_empty() || visible_lines == 0 {
+        return Vec::new();
+    }
+    let max_scroll = transcript_lines.len().saturating_sub(visible_lines) as u16;
+    let start = state.current_transcript_scroll(max_scroll) as usize;
+    transcript_lines
+        .iter()
+        .skip(start)
+        .take(visible_lines)
+        .map(String::as_str)
+        .collect()
 }

@@ -204,11 +204,7 @@ impl DashboardPanels {
         self.panel_mut(DashboardTab::Chat)
             .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
             .map(|panel| {
-                let mut state = crate::ui::InteractiveChatState::for_session(
-                    snapshot.session.session_id.clone(),
-                );
-                state.apply_chat_snapshot(&snapshot);
-                panel.set_state(state);
+                panel.apply_snapshot(&snapshot);
             })
             .is_some()
     }
@@ -255,6 +251,33 @@ impl DashboardPanels {
             .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
             .map(|panel| {
                 panel.mark_watch_in_flight(value);
+            })
+            .is_some()
+    }
+
+    pub fn mark_chat_snapshot_attempted(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .map(|panel| {
+                panel.mark_snapshot_attempted();
+            })
+            .is_some()
+    }
+
+    pub fn mark_chat_watch_attempted(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .map(|panel| {
+                panel.mark_watch_attempted();
+            })
+            .is_some()
+    }
+
+    pub fn mark_chat_watch_succeeded(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .map(|panel| {
+                panel.mark_watch_succeeded();
             })
             .is_some()
     }
@@ -579,27 +602,35 @@ async fn execute_chat_intent(
             approval_request_id,
             note,
         } => {
-            crate::client::respond_approval(
+            if let Err(err) = crate::client::respond_approval(
                 endpoint.clone(),
                 approval_request_id,
                 "approve".to_owned(),
                 note,
             )
             .await
-            .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
+            {
+                if !is_already_resolved_approval_error(&err.to_string()) {
+                    return Err(redact_dashboard_metadata(&err.to_string()));
+                }
+            }
         }
         chat_tab::ChatIntent::Deny {
             approval_request_id,
             note,
         } => {
-            crate::client::respond_approval(
+            if let Err(err) = crate::client::respond_approval(
                 endpoint.clone(),
                 approval_request_id,
                 "deny".to_owned(),
                 note,
             )
             .await
-            .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
+            {
+                if !is_already_resolved_approval_error(&err.to_string()) {
+                    return Err(redact_dashboard_metadata(&err.to_string()));
+                }
+            }
         }
         chat_tab::ChatIntent::Interrupt => {
             crate::client::interrupt_session(endpoint.clone(), session_id.clone())
@@ -622,6 +653,10 @@ async fn execute_chat_intent(
     crate::client::fetch_chat_workflow_snapshot(endpoint, session_id)
         .await
         .map_err(|err| redact_dashboard_metadata(&err.to_string()))
+}
+
+pub fn is_already_resolved_approval_error(message: &str) -> bool {
+    message.contains("approval request already resolved")
 }
 
 #[doc(hidden)]
@@ -748,6 +783,7 @@ fn schedule_dashboard_data_refresh(
 
             if !refresh.chat_snapshot_in_flight && panels.chat_snapshot_requested() {
                 refresh.chat_snapshot_in_flight = true;
+                let _ = panels.mark_chat_snapshot_attempted();
                 let endpoint = state.endpoint.clone();
                 let tx = tx.clone();
                 let session_id = session_id.clone();
@@ -762,6 +798,7 @@ fn schedule_dashboard_data_refresh(
             if !refresh.chat_watch_in_flight && panels.chat_watch_requested() {
                 refresh.chat_watch_in_flight = true;
                 let _ = panels.mark_chat_watch_in_flight(true);
+                let _ = panels.mark_chat_watch_attempted();
                 let endpoint = state.endpoint.clone();
                 let after_sequence_no = panels.chat_latest_sequence_no().unwrap_or(0);
                 let tx = tx.clone();
@@ -828,6 +865,7 @@ pub fn drain_dashboard_data_events(
                 if panels.apply_chat_runtime_events(events) && event_count > 0 {
                     state.status_line = format!("Chat events applied: {event_count}");
                 }
+                let _ = panels.mark_chat_watch_succeeded();
             }
             DashboardDataEvent::ChatRuntimeEvents(Err(message)) => {
                 refresh.chat_watch_in_flight = false;
