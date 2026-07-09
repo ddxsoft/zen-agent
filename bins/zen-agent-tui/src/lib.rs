@@ -586,7 +586,7 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum InteractiveKeyAction {
+pub enum InteractiveKeyAction {
     Noop,
     Exit,
     SubmitComposer,
@@ -599,7 +599,7 @@ enum InteractiveKeyAction {
     CancelLatestTask,
 }
 
-fn handle_interactive_key_event(
+pub fn handle_interactive_key_event(
     state: &mut ui::InteractiveChatState,
     key: KeyEvent,
 ) -> InteractiveKeyAction {
