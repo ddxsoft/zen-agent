@@ -3,8 +3,12 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use clap::ValueEnum;
+use rustyline::DefaultEditor;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use zen_agent_client::chat_session::{ChatEventLoopConfig, ChatEventMode, ChatSessionDriver};
+use zen_agent_client::chat_session::{
+    format_skill_status, parse_skill_directive, ActiveSkillSet, ChatEventLoopConfig, ChatEventMode,
+    ChatSessionDriver,
+};
 
 const STREAM_CATCH_UP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -68,10 +72,55 @@ pub struct ChatCommandOutput {
     pub exit_code: i32,
 }
 
+pub trait ChatLineReader {
+    fn read_line(&mut self, prompt: &str) -> Result<Option<String>>;
+    fn add_history_entry(&mut self, line: &str) -> Result<()>;
+}
+
+pub struct RustylineChatLineReader {
+    editor: DefaultEditor,
+}
+
+impl RustylineChatLineReader {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            editor: DefaultEditor::new().context("create chat line editor")?,
+        })
+    }
+}
+
+impl ChatLineReader for RustylineChatLineReader {
+    fn read_line(&mut self, prompt: &str) -> Result<Option<String>> {
+        match self.editor.readline(prompt) {
+            Ok(line) => Ok(Some(line)),
+            Err(rustyline::error::ReadlineError::Interrupted)
+            | Err(rustyline::error::ReadlineError::Eof) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn add_history_entry(&mut self, line: &str) -> Result<()> {
+        let _ = self.editor.add_history_entry(line)?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatSlashCommand {
+    Quit,
+    Status,
+    Session,
+    New,
+    Approve(Option<String>),
+    Deny(Option<String>),
+    Skill(String),
+    Unknown(String),
+}
+
 struct ChatRuntimeState {
     endpoint: String,
     session_id: String,
-    active_skills: Vec<String>,
+    active_skills: ActiveSkillSet,
     event_mode: ChatEventMode,
     latest_approval_request_id: Option<String>,
 }
@@ -93,7 +142,7 @@ impl ChatRuntimeState {
         Ok(Self {
             endpoint,
             session_id,
-            active_skills: args.skill_names.clone(),
+            active_skills: ActiveSkillSet::from_names(args.skill_names.clone()),
             event_mode: args.event_mode.into(),
             latest_approval_request_id: None,
         })
@@ -101,12 +150,16 @@ impl ChatRuntimeState {
 
     fn driver(&self) -> ChatSessionDriver {
         ChatSessionDriver::new(self.endpoint.clone(), self.session_id.clone())
-            .with_active_skills(self.active_skills.clone())
+            .with_active_skills(self.active_skills.to_vec())
     }
 }
 
 pub fn resolve_chat_io_mode(args: &ChatCommandArgs, terminal: ChatTerminalState) -> ChatIoMode {
-    if let Some(message) = args.message.as_deref().filter(|value| !value.trim().is_empty()) {
+    if let Some(message) = args
+        .message
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
         return ChatIoMode::OneShot(message.to_string());
     }
 
@@ -127,6 +180,31 @@ pub fn resolve_chat_io_mode(args: &ChatCommandArgs, terminal: ChatTerminalState)
     }
 
     ChatIoMode::FallbackError
+}
+
+pub fn parse_chat_slash_command(line: &str) -> Option<ChatSlashCommand> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('/') {
+        return None;
+    }
+
+    let mut parts = trimmed.splitn(2, char::is_whitespace);
+    let command = parts.next().unwrap_or_default();
+    let rest = parts
+        .next()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+
+    Some(match command {
+        "/quit" | "/exit" => ChatSlashCommand::Quit,
+        "/status" => ChatSlashCommand::Status,
+        "/session" => ChatSlashCommand::Session,
+        "/new" => ChatSlashCommand::New,
+        "/approve" => ChatSlashCommand::Approve(rest.map(ToOwned::to_owned)),
+        "/deny" => ChatSlashCommand::Deny(rest.map(ToOwned::to_owned)),
+        "/skill" => ChatSlashCommand::Skill(trimmed.to_owned()),
+        other => ChatSlashCommand::Unknown(other.to_string()),
+    })
 }
 
 pub async fn run_chat_command(endpoint: String, args: ChatCommandArgs) -> Result<()> {
@@ -159,15 +237,8 @@ pub async fn run_chat_command_captured(
     let mut stderr = Vec::new();
     let stdin = BufReader::new(stdin_text.as_bytes());
 
-    let exit_code = run_chat_command_with_io(
-        endpoint,
-        args,
-        terminal,
-        stdin,
-        &mut stdout,
-        &mut stderr,
-    )
-    .await?;
+    let exit_code =
+        run_chat_command_with_io(endpoint, args, terminal, stdin, &mut stdout, &mut stderr).await?;
 
     Ok(ChatCommandOutput {
         stdout: String::from_utf8(stdout).context("stdout should be utf-8")?,
@@ -232,6 +303,8 @@ where
     W: AsyncWrite + Unpin,
     E: AsyncWrite + Unpin,
 {
+    state.latest_approval_request_id = None;
+
     let before =
         zen_agent_client::fetch_session_snapshot(state.endpoint.clone(), state.session_id.clone())
             .await
@@ -268,7 +341,10 @@ where
 
     tokio::time::timeout(STREAM_CATCH_UP_TIMEOUT, async {
         while highest_sequence_no < reply.runtime_event_count {
-            let batch = watcher.next_batch().await.context("read chat event batch")?;
+            let batch = watcher
+                .next_batch()
+                .await
+                .context("read chat event batch")?;
 
             if let Some(notice) = batch.notice {
                 stderr
@@ -366,17 +442,180 @@ where
 }
 
 async fn run_repl_chat<W, E>(
-    _endpoint: String,
-    _args: ChatCommandArgs,
-    _stdout: &mut W,
+    endpoint: String,
+    args: ChatCommandArgs,
+    stdout: &mut W,
     stderr: &mut E,
 ) -> Result<()>
 where
     W: AsyncWrite + Unpin,
     E: AsyncWrite + Unpin,
 {
+    let mut reader = RustylineChatLineReader::new()?;
+    run_repl_chat_with_reader(endpoint, args, &mut reader, stdout, stderr).await
+}
+
+pub async fn run_repl_chat_with_reader<R, W, E>(
+    endpoint: String,
+    args: ChatCommandArgs,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<()>
+where
+    R: ChatLineReader,
+    W: AsyncWrite + Unpin,
+    E: AsyncWrite + Unpin,
+{
+    let mut state = ChatRuntimeState::connect(endpoint, &args, stderr).await?;
+    stderr.write_all(b"zen chat REPL\n").await?;
+    stderr.flush().await?;
+
+    while let Some(line) = reader.read_line("zen> ")? {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        reader.add_history_entry(trimmed)?;
+
+        if let Some(command) = parse_chat_slash_command(trimmed) {
+            if handle_slash_command(&mut state, command, stderr).await? {
+                break;
+            }
+            continue;
+        }
+
+        submit_and_stream_once(&mut state, trimmed, stdout, stderr).await?;
+        stdout.write_all(b"\n").await?;
+        stdout.flush().await?;
+    }
+
+    Ok(())
+}
+
+async fn handle_slash_command<E>(
+    state: &mut ChatRuntimeState,
+    command: ChatSlashCommand,
+    stderr: &mut E,
+) -> Result<bool>
+where
+    E: AsyncWrite + Unpin,
+{
+    match command {
+        ChatSlashCommand::Quit => Ok(true),
+        ChatSlashCommand::Status => {
+            stderr
+                .write_all(
+                    format!(
+                        "session {}\n{}\nevent-mode: {}\n",
+                        state.session_id,
+                        format_skill_status(state.active_skills.as_slice()),
+                        state.event_mode
+                    )
+                    .as_bytes(),
+                )
+                .await?;
+            stderr.flush().await?;
+            Ok(false)
+        }
+        ChatSlashCommand::Session => {
+            stderr
+                .write_all(format!("session {}\n", state.session_id).as_bytes())
+                .await?;
+            stderr.flush().await?;
+            Ok(false)
+        }
+        ChatSlashCommand::New => {
+            state.session_id = start_chat_session(&state.endpoint).await?;
+            state.latest_approval_request_id = None;
+            stderr
+                .write_all(format!("session {}\n", state.session_id).as_bytes())
+                .await?;
+            stderr.flush().await?;
+            Ok(false)
+        }
+        ChatSlashCommand::Approve(note) => {
+            respond_to_latest_approval(state, true, note, stderr).await?;
+            Ok(false)
+        }
+        ChatSlashCommand::Deny(note) => {
+            respond_to_latest_approval(state, false, note, stderr).await?;
+            Ok(false)
+        }
+        ChatSlashCommand::Skill(raw_directive) => {
+            let message = match parse_skill_directive(&raw_directive) {
+                Some(directive) => {
+                    let outcome = state.active_skills.apply_directive(directive);
+                    outcome.message
+                }
+                None => format_skill_status(state.active_skills.as_slice()),
+            };
+            stderr.write_all(format!("{message}\n").as_bytes()).await?;
+            stderr.flush().await?;
+            Ok(false)
+        }
+        ChatSlashCommand::Unknown(command) => {
+            stderr
+                .write_all(format!("unknown command {command}\n").as_bytes())
+                .await?;
+            stderr.flush().await?;
+            Ok(false)
+        }
+    }
+}
+
+async fn respond_to_latest_approval<E>(
+    state: &mut ChatRuntimeState,
+    approve: bool,
+    note: Option<String>,
+    stderr: &mut E,
+) -> Result<()>
+where
+    E: AsyncWrite + Unpin,
+{
+    let Some(approval_request_id) = state.latest_approval_request_id.clone() else {
+        stderr.write_all(b"no pending approval\n").await?;
+        stderr.flush().await?;
+        return Ok(());
+    };
+
+    let decision = if approve { "approve" } else { "deny" };
+    let note = note.unwrap_or_else(|| {
+        if approve {
+            "approved from zen chat".to_owned()
+        } else {
+            "denied from zen chat".to_owned()
+        }
+    });
+
+    let snapshot = zen_agent_client::respond_approval(
+        state.endpoint.clone(),
+        approval_request_id,
+        decision.to_owned(),
+        note,
+        false,
+    )
+    .await
+    .context("respond approval")?;
+    state.latest_approval_request_id = None;
+
     stderr
-        .write_all(b"zen chat REPL is not implemented in Task 2 yet\n")
+        .write_all(
+            format!(
+                concat!(
+                    "approval_request_id: {}\n",
+                    "approval_state: {}\n",
+                    "task_id: {}\n",
+                    "task_state: {}\n"
+                ),
+                snapshot.approval_request_id,
+                snapshot.approval_state,
+                snapshot.task_id,
+                snapshot.task_lifecycle_state,
+            )
+            .as_bytes(),
+        )
         .await?;
     stderr.flush().await?;
     Ok(())
@@ -409,5 +648,10 @@ fn approval_request_id(event: &zen_agent_client::RuntimeEventSnapshot) -> Option
 fn json_field(payload_json: &str, field: &str) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(payload_json)
         .ok()
-        .and_then(|value| value.get(field).and_then(|value| value.as_str()).map(str::to_owned))
+        .and_then(|value| {
+            value
+                .get(field)
+                .and_then(|value| value.as_str())
+                .map(str::to_owned)
+        })
 }

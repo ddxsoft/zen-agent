@@ -1,9 +1,38 @@
 mod support;
 
+use std::collections::VecDeque;
+
 use zen_agent_cli::chat_repl::{
-    resolve_chat_io_mode, run_chat_command_captured, ChatCommandArgs, ChatEventModeArg,
-    ChatIoMode, ChatTerminalState,
+    parse_chat_slash_command, resolve_chat_io_mode, run_chat_command_captured,
+    run_repl_chat_with_reader, ChatCommandArgs, ChatEventModeArg, ChatIoMode, ChatLineReader,
+    ChatSlashCommand, ChatTerminalState,
 };
+
+struct VecChatLineReader {
+    lines: VecDeque<String>,
+}
+
+impl VecChatLineReader {
+    fn from_lines<I, S>(lines: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            lines: lines.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl ChatLineReader for VecChatLineReader {
+    fn read_line(&mut self, _prompt: &str) -> anyhow::Result<Option<String>> {
+        Ok(self.lines.pop_front())
+    }
+
+    fn add_history_entry(&mut self, _line: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
 
 #[test]
 fn chat_mode_prefers_message_over_terminal_repl() {
@@ -92,6 +121,46 @@ fn chat_mode_errors_when_no_message_and_stdout_is_not_tty() {
     assert_eq!(mode, ChatIoMode::FallbackError);
 }
 
+#[test]
+fn slash_parser_accepts_required_commands() {
+    assert_eq!(
+        parse_chat_slash_command("/quit"),
+        Some(ChatSlashCommand::Quit)
+    );
+    assert_eq!(
+        parse_chat_slash_command("/exit"),
+        Some(ChatSlashCommand::Quit)
+    );
+    assert_eq!(
+        parse_chat_slash_command("/status"),
+        Some(ChatSlashCommand::Status)
+    );
+    assert_eq!(
+        parse_chat_slash_command("/session"),
+        Some(ChatSlashCommand::Session)
+    );
+    assert_eq!(
+        parse_chat_slash_command("/new"),
+        Some(ChatSlashCommand::New)
+    );
+    assert_eq!(
+        parse_chat_slash_command("/approve looks good"),
+        Some(ChatSlashCommand::Approve(Some("looks good".to_string())))
+    );
+    assert_eq!(
+        parse_chat_slash_command("/deny unsafe"),
+        Some(ChatSlashCommand::Deny(Some("unsafe".to_string())))
+    );
+    assert_eq!(
+        parse_chat_slash_command("/skill writer"),
+        Some(ChatSlashCommand::Skill("/skill writer".to_string()))
+    );
+    assert_eq!(
+        parse_chat_slash_command("/skill -writer"),
+        Some(ChatSlashCommand::Skill("/skill -writer".to_string()))
+    );
+}
+
 #[tokio::test]
 async fn one_shot_mode_prints_assistant_stdout() -> anyhow::Result<()> {
     let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
@@ -162,6 +231,33 @@ async fn non_tty_no_input_exits_with_hint() -> anyhow::Result<()> {
     assert!(output.stderr.contains("zen chat -m"));
     assert!(output.stderr.contains("zen prompt"));
     assert!(output.stderr.contains("zen-tui"));
+    support::shutdown_test_server(shutdown_tx, server_task).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn repl_submits_two_turns_integration() -> anyhow::Result<()> {
+    let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+    let mut reader = VecChatLineReader::from_lines(["hello one", "hello two", "/quit"]);
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+
+    run_repl_chat_with_reader(
+        endpoint.clone(),
+        ChatCommandArgs::default(),
+        &mut reader,
+        &mut stdout,
+        &mut stderr,
+    )
+    .await?;
+
+    let stdout = String::from_utf8(stdout).expect("stdout utf-8");
+    let stderr = String::from_utf8(stderr).expect("stderr utf-8");
+
+    assert!(stdout.to_lowercase().contains("hello"));
+    assert!(stdout.lines().count() >= 2);
+    assert!(stderr.contains("zen chat REPL"));
+    assert!(stderr.contains("session"));
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())
 }
