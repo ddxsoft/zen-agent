@@ -2108,7 +2108,10 @@ mod tests {
             } => {
                 assert!(session_id.is_none());
                 assert!(skill_names.is_empty());
-                assert_eq!(event_mode, zen_agent_cli::chat_repl::ChatEventModeArg::Stream);
+                assert_eq!(
+                    event_mode,
+                    zen_agent_cli::chat_repl::ChatEventModeArg::Stream
+                );
                 assert_eq!(message.as_deref(), Some("hello from flag"));
                 assert!(positional_message.is_none());
             }
@@ -2130,7 +2133,10 @@ mod tests {
             } => {
                 assert!(session_id.is_none());
                 assert!(skill_names.is_empty());
-                assert_eq!(event_mode, zen_agent_cli::chat_repl::ChatEventModeArg::Stream);
+                assert_eq!(
+                    event_mode,
+                    zen_agent_cli::chat_repl::ChatEventModeArg::Stream
+                );
                 assert!(message.is_none());
                 assert_eq!(positional_message.as_deref(), Some("hello positional"));
             }
