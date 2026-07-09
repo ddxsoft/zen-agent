@@ -2038,11 +2038,19 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
 }
 
 pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
+    let mut composer_lines = Vec::new();
+    for (idx, line) in state.composer.lines.iter().enumerate() {
+        let prefix = if idx == 0 { "composer: " } else { "          " };
+        composer_lines.push(format!("{prefix}{line}"));
+    }
+    composer_lines.push(format!("status: {}", state.status_line));
+    let composer_height = (composer_lines.len() as u16 + 2).clamp(4, 8);
+
     let areas = Layout::vertical([
         Constraint::Length(10),
         Constraint::Min(10),
         Constraint::Length(7),
-        Constraint::Length(4),
+        Constraint::Length(composer_height),
     ])
     .split(frame.area());
 
@@ -2124,12 +2132,8 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
     );
 
     frame.render_widget(
-        Paragraph::new(format!(
-            "composer: {}\nstatus: {}",
-            state.composer.display_text(),
-            state.status_line
-        ))
-        .block(Block::default().title("Composer").borders(Borders::ALL)),
+        Paragraph::new(composer_lines.join("\n"))
+            .block(Block::default().title("Composer").borders(Borders::ALL)),
         areas[3],
     );
 }

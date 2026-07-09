@@ -169,7 +169,7 @@ async fn dashboard_skeleton_helper_defaults_to_status_tab() -> anyhow::Result<()
 
 #[test]
 fn existing_dashboard_once_helper_signature_is_preserved_for_status_smoke() {
-    let lib = read("src/lib.rs");
+    let lib = read("src/lib.rs").replace("\r\n", "\n");
     assert!(lib.contains("pub async fn run_dashboard_once_for_test("));
     assert!(lib.contains("endpoint: String,\n    width: u16,\n    height: u16"));
     assert!(lib.contains("ui::render_status_to_string"));

@@ -2513,6 +2513,21 @@ fn tui_interactive_chat_surface_renders_composer_stream_and_controls() {
 }
 
 #[test]
+fn tui_interactive_chat_surface_renders_multiline_composer_and_status() {
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+    state.composer.clear();
+    state.composer.insert_str("line1\nline2\nline3");
+    state.status_line = "ready for multiline input".to_owned();
+
+    let rendered = zen_agent_tui::ui::render_interactive_chat_to_string(&state, 120, 32);
+
+    assert!(rendered.contains("composer: line1"));
+    assert!(rendered.contains("line2"));
+    assert!(rendered.contains("line3"));
+    assert!(rendered.contains("status: ready for multiline input"));
+}
+
+#[test]
 fn tui_interactive_chat_surface_shows_pending_approval_feedback_in_transcript() {
     let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
     state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
