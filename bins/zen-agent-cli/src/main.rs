@@ -2093,6 +2093,89 @@ mod tests {
             other => panic!("unexpected command: {other:?}"),
         }
     }
+
+    #[test]
+    fn chat_cli_parses_message_flag_with_short_m() {
+        let cli = Cli::parse_from(["zen", "chat", "-m", "hello from flag"]);
+
+        match cli.command {
+            Command::Chat {
+                session_id,
+                skill_names,
+                event_mode,
+                message,
+                positional_message,
+            } => {
+                assert!(session_id.is_none());
+                assert!(skill_names.is_empty());
+                assert_eq!(event_mode, zen_agent_cli::chat_repl::ChatEventModeArg::Stream);
+                assert_eq!(message.as_deref(), Some("hello from flag"));
+                assert!(positional_message.is_none());
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn chat_cli_parses_positional_message() {
+        let cli = Cli::parse_from(["zen", "chat", "hello positional"]);
+
+        match cli.command {
+            Command::Chat {
+                session_id,
+                skill_names,
+                event_mode,
+                message,
+                positional_message,
+            } => {
+                assert!(session_id.is_none());
+                assert!(skill_names.is_empty());
+                assert_eq!(event_mode, zen_agent_cli::chat_repl::ChatEventModeArg::Stream);
+                assert!(message.is_none());
+                assert_eq!(positional_message.as_deref(), Some("hello positional"));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn chat_cli_parses_session_skill_and_poll_event_mode() {
+        let cli = Cli::parse_from([
+            "zen",
+            "chat",
+            "--session-id",
+            "session-1",
+            "--skill",
+            "skill.safe-execution",
+            "--skill",
+            "skill.tool.use",
+            "--event-mode",
+            "poll",
+        ]);
+
+        match cli.command {
+            Command::Chat {
+                session_id,
+                skill_names,
+                event_mode,
+                message,
+                positional_message,
+            } => {
+                assert_eq!(session_id.as_deref(), Some("session-1"));
+                assert_eq!(
+                    skill_names,
+                    vec![
+                        "skill.safe-execution".to_owned(),
+                        "skill.tool.use".to_owned()
+                    ]
+                );
+                assert_eq!(event_mode, zen_agent_cli::chat_repl::ChatEventModeArg::Poll);
+                assert!(message.is_none());
+                assert!(positional_message.is_none());
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 }
 
 fn main() -> Result<()> {
