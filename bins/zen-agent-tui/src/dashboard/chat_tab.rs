@@ -88,6 +88,10 @@ impl ChatTab {
         self.state.as_mut()
     }
 
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
     pub fn set_state(&mut self, state: ui::InteractiveChatState) {
         self.session_id = Some(state.session_id.clone());
         self.state = Some(state);

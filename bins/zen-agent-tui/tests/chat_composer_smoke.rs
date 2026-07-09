@@ -130,3 +130,11 @@ fn alt_enter_inserts_newline_without_submit() {
     assert_eq!(action, InteractiveKeyAction::Noop);
     assert_eq!(state.composer.display_text(), "line1\n");
 }
+
+#[test]
+fn paste_insert_str_preserves_embedded_newlines_without_submit() {
+    let mut composer = ComposerState::new();
+    composer.insert_str("alpha\nbeta");
+    assert_eq!(composer.display_text(), "alpha\nbeta");
+    assert_eq!(composer.history_len(), 0);
+}

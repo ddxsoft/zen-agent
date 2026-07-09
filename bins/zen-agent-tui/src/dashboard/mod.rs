@@ -474,6 +474,18 @@ impl DashboardPanels {
         }
     }
 
+    pub fn paste_into_active_chat_composer(&mut self, text: &str) -> bool {
+        self.panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .filter(|panel| panel.is_focused())
+            .and_then(|panel| panel.state_mut())
+            .map(|state| {
+                state.composer.insert_str(text);
+                true
+            })
+            .unwrap_or(false)
+    }
+
     #[doc(hidden)]
     pub fn queue_chat_submit_for_test(&mut self) -> anyhow::Result<()> {
         let chat = self
@@ -1440,7 +1452,7 @@ pub async fn run_dashboard(
     initial_tab: DashboardTab,
     session_id: Option<String>,
 ) -> anyhow::Result<()> {
-    use crossterm::event::{self, Event};
+    use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
     use crossterm::{
         execute,
         terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
@@ -1452,6 +1464,7 @@ pub async fn run_dashboard(
     struct TerminalGuard {
         raw_enabled: bool,
         alternate_entered: bool,
+        bracketed_paste_enabled: bool,
     }
 
     impl TerminalGuard {
@@ -1459,14 +1472,18 @@ pub async fn run_dashboard(
             Self {
                 raw_enabled: false,
                 alternate_entered: false,
+                bracketed_paste_enabled: false,
             }
         }
     }
 
     impl Drop for TerminalGuard {
         fn drop(&mut self) {
+            let mut stdout = stdout();
+            if self.bracketed_paste_enabled {
+                let _ = execute!(stdout, DisableBracketedPaste);
+            }
             if self.alternate_entered {
-                let mut stdout = stdout();
                 let _ = execute!(stdout, LeaveAlternateScreen);
             }
             if self.raw_enabled {
@@ -1491,6 +1508,7 @@ pub async fn run_dashboard(
     guard.alternate_entered = true;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
+    guard.bracketed_paste_enabled = execute!(terminal.backend_mut(), EnableBracketedPaste).is_ok();
 
     let result: anyhow::Result<()> = async {
         loop {
@@ -1511,14 +1529,22 @@ pub async fn run_dashboard(
             })?;
 
             if event::poll(Duration::from_millis(50))? {
-                if let Event::Key(key) = event::read()? {
-                    match handle_dashboard_key(&mut state, &mut panels, key) {
-                        DashboardAction::Quit => break,
-                        DashboardAction::None
-                        | DashboardAction::SwitchTab(_)
-                        | DashboardAction::ToggleHelp
-                        | DashboardAction::CloseHelp => {}
+                match event::read()? {
+                    Event::Key(key) => {
+                        match handle_dashboard_key(&mut state, &mut panels, key) {
+                            DashboardAction::Quit => break,
+                            DashboardAction::None
+                            | DashboardAction::SwitchTab(_)
+                            | DashboardAction::ToggleHelp
+                            | DashboardAction::CloseHelp => {}
+                        }
                     }
+                    Event::Paste(text) => {
+                        if state.active_tab == DashboardTab::Chat {
+                            let _ = panels.paste_into_active_chat_composer(&text);
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -1526,6 +1552,10 @@ pub async fn run_dashboard(
     }
     .await;
 
+    if guard.bracketed_paste_enabled {
+        let _ = execute!(terminal.backend_mut(), DisableBracketedPaste);
+        guard.bracketed_paste_enabled = false;
+    }
     let leave_result = execute!(terminal.backend_mut(), LeaveAlternateScreen);
     if leave_result.is_ok() {
         guard.alternate_entered = false;

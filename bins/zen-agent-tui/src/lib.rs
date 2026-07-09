@@ -799,13 +799,44 @@ pub async fn run_dashboard_mcp_script_for_test(
 }
 
 pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String) -> Result<()> {
-    use crossterm::event::{self, Event};
+    use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
     use crossterm::{
         execute,
         terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
     };
     use ratatui::{backend::CrosstermBackend, Terminal};
     use std::io::stdout;
+
+    struct TerminalGuard {
+        raw_enabled: bool,
+        alternate_entered: bool,
+        bracketed_paste_enabled: bool,
+    }
+
+    impl TerminalGuard {
+        fn new() -> Self {
+            Self {
+                raw_enabled: false,
+                alternate_entered: false,
+                bracketed_paste_enabled: false,
+            }
+        }
+    }
+
+    impl Drop for TerminalGuard {
+        fn drop(&mut self) {
+            let mut stdout = stdout();
+            if self.bracketed_paste_enabled {
+                let _ = execute!(stdout, DisableBracketedPaste);
+            }
+            if self.alternate_entered {
+                let _ = execute!(stdout, LeaveAlternateScreen);
+            }
+            if self.raw_enabled {
+                let _ = disable_raw_mode();
+            }
+        }
+    }
 
     let snapshot =
         client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
@@ -847,11 +878,15 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
         }
     });
 
+    let mut guard = TerminalGuard::new();
     enable_raw_mode()?;
+    guard.raw_enabled = true;
     let mut stdout = stdout();
     execute!(stdout, EnterAlternateScreen)?;
+    guard.alternate_entered = true;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
+    guard.bracketed_paste_enabled = execute!(terminal.backend_mut(), EnableBracketedPaste).is_ok();
 
     let result: Result<()> = async {
         loop {
@@ -868,105 +903,115 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
             terminal.draw(|frame| ui::draw_interactive_chat(frame, &state))?;
 
             if event::poll(Duration::from_millis(50))? {
-                if let Event::Key(key) = event::read()? {
-                    let action = handle_interactive_key_event(&mut state, key);
-                    let should_refresh_snapshot = match action {
-                        InteractiveKeyAction::Noop
-                        | InteractiveKeyAction::Exit
-                        | InteractiveKeyAction::TranscriptTop
-                        | InteractiveKeyAction::TranscriptBottom => false,
-                        _ => true,
-                    };
+                match event::read()? {
+                    Event::Key(key) => {
+                        let action = handle_interactive_key_event(&mut state, key);
+                        let should_refresh_snapshot = match action {
+                            InteractiveKeyAction::Noop
+                            | InteractiveKeyAction::Exit
+                            | InteractiveKeyAction::TranscriptTop
+                            | InteractiveKeyAction::TranscriptBottom => false,
+                            _ => true,
+                        };
 
-                    match action {
-                        InteractiveKeyAction::Noop => {}
-                        InteractiveKeyAction::Exit => break,
-                        InteractiveKeyAction::TranscriptTop => {
-                            state.scroll_transcript_top();
-                        }
-                        InteractiveKeyAction::TranscriptBottom => {
-                            state.scroll_transcript_bottom();
-                        }
-                        InteractiveKeyAction::Approve => {
-                            if let Some(approval_request_id) =
-                                state.latest_approval_request_id.clone()
-                            {
-                                if let Err(error) = client::respond_approval(
-                                    endpoint.clone(),
-                                    approval_request_id,
-                                    "approve".to_owned(),
-                                    "approved from tui".to_owned(),
-                                )
-                                .await
+                        match action {
+                            InteractiveKeyAction::Noop => {}
+                            InteractiveKeyAction::Exit => break,
+                            InteractiveKeyAction::TranscriptTop => {
+                                state.scroll_transcript_top();
+                            }
+                            InteractiveKeyAction::TranscriptBottom => {
+                                state.scroll_transcript_bottom();
+                            }
+                            InteractiveKeyAction::Approve => {
+                                if let Some(approval_request_id) =
+                                    state.latest_approval_request_id.clone()
                                 {
-                                    if is_already_resolved_approval_error(&error) {
-                                        state.status_line = "approval already resolved".to_owned();
-                                    } else {
-                                        return Err(error.into());
+                                    if let Err(error) = client::respond_approval(
+                                        endpoint.clone(),
+                                        approval_request_id,
+                                        "approve".to_owned(),
+                                        "approved from tui".to_owned(),
+                                    )
+                                    .await
+                                    {
+                                        if is_already_resolved_approval_error(&error) {
+                                            state.status_line =
+                                                "approval already resolved".to_owned();
+                                        } else {
+                                            return Err(error.into());
+                                        }
                                     }
                                 }
                             }
-                        }
-                        InteractiveKeyAction::Deny => {
-                            if let Some(approval_request_id) =
-                                state.latest_approval_request_id.clone()
-                            {
-                                if let Err(error) = client::respond_approval(
-                                    endpoint.clone(),
-                                    approval_request_id,
-                                    "deny".to_owned(),
-                                    "denied from tui".to_owned(),
-                                )
-                                .await
+                            InteractiveKeyAction::Deny => {
+                                if let Some(approval_request_id) =
+                                    state.latest_approval_request_id.clone()
                                 {
-                                    if is_already_resolved_approval_error(&error) {
-                                        state.status_line = "approval already resolved".to_owned();
-                                    } else {
-                                        return Err(error.into());
+                                    if let Err(error) = client::respond_approval(
+                                        endpoint.clone(),
+                                        approval_request_id,
+                                        "deny".to_owned(),
+                                        "denied from tui".to_owned(),
+                                    )
+                                    .await
+                                    {
+                                        if is_already_resolved_approval_error(&error) {
+                                            state.status_line =
+                                                "approval already resolved".to_owned();
+                                        } else {
+                                            return Err(error.into());
+                                        }
                                     }
                                 }
                             }
-                        }
-                        InteractiveKeyAction::Interrupt => {
-                            client::interrupt_session(endpoint.clone(), session_id.clone()).await?;
-                        }
-                        InteractiveKeyAction::Resume => {
-                            client::resume_session(endpoint.clone(), session_id.clone()).await?;
-                        }
-                        InteractiveKeyAction::CancelLatestTask => {
-                            if let Some(task_id) = state.latest_task_id.clone() {
-                                client::cancel_task(
-                                    endpoint.clone(),
-                                    task_id,
-                                    "canceled from tui".to_owned(),
-                                )
-                                .await?;
+                            InteractiveKeyAction::Interrupt => {
+                                client::interrupt_session(endpoint.clone(), session_id.clone())
+                                    .await?;
+                            }
+                            InteractiveKeyAction::Resume => {
+                                client::resume_session(endpoint.clone(), session_id.clone())
+                                    .await?;
+                            }
+                            InteractiveKeyAction::CancelLatestTask => {
+                                if let Some(task_id) = state.latest_task_id.clone() {
+                                    client::cancel_task(
+                                        endpoint.clone(),
+                                        task_id,
+                                        "canceled from tui".to_owned(),
+                                    )
+                                    .await?;
+                                }
+                            }
+                            InteractiveKeyAction::SubmitComposer => {
+                                if let Some(prompt_text) = state.composer.take_submit_text() {
+                                    client::submit_prompt(
+                                        endpoint.clone(),
+                                        session_id.clone(),
+                                        prompt_text,
+                                        vec![],
+                                    )
+                                    .await?;
+                                }
                             }
                         }
-                        InteractiveKeyAction::SubmitComposer => {
-                            if let Some(prompt_text) = state.composer.take_submit_text() {
-                                client::submit_prompt(
-                                    endpoint.clone(),
-                                    session_id.clone(),
-                                    prompt_text,
-                                    vec![],
-                                )
-                                .await?;
-                            }
-                        }
-                    }
 
-                    if should_refresh_snapshot {
-                        let snapshot = client::fetch_chat_workflow_snapshot(
-                            endpoint.clone(),
-                            session_id.clone(),
-                        )
-                        .await?;
-                        state.apply_chat_snapshot(&snapshot);
-                        after_sequence_no = state
-                            .latest_sequence_no
-                            .max(snapshot.session.runtime_event_count);
+                        if should_refresh_snapshot {
+                            let snapshot = client::fetch_chat_workflow_snapshot(
+                                endpoint.clone(),
+                                session_id.clone(),
+                            )
+                            .await?;
+                            state.apply_chat_snapshot(&snapshot);
+                            after_sequence_no = state
+                                .latest_sequence_no
+                                .max(snapshot.session.runtime_event_count);
+                        }
                     }
+                    Event::Paste(text) => {
+                        state.composer.insert_str(&text);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -974,9 +1019,23 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
     }
     .await;
 
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    result
+    if guard.bracketed_paste_enabled {
+        let _ = execute!(terminal.backend_mut(), DisableBracketedPaste);
+        guard.bracketed_paste_enabled = false;
+    }
+    let leave_result = execute!(terminal.backend_mut(), LeaveAlternateScreen);
+    if leave_result.is_ok() {
+        guard.alternate_entered = false;
+    }
+    let raw_result = disable_raw_mode();
+    if raw_result.is_ok() {
+        guard.raw_enabled = false;
+    }
+
+    result?;
+    leave_result?;
+    raw_result?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
