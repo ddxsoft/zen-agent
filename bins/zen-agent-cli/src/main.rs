@@ -34,6 +34,22 @@ pub(crate) enum Command {
         #[arg(long, default_value_t = 16)]
         stream_limit: usize,
     },
+    Chat {
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long = "skill")]
+        skill_names: Vec<String>,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = zen_agent_cli::chat_repl::ChatEventModeArg::Stream
+        )]
+        event_mode: zen_agent_cli::chat_repl::ChatEventModeArg,
+        #[arg(short = 'm', long = "message")]
+        message: Option<String>,
+        #[arg(value_name = "MESSAGE")]
+        positional_message: Option<String>,
+    },
     Approve {
         approval_request_id: String,
         #[arg(long, default_value = "approved from cli")]
@@ -2228,6 +2244,22 @@ async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 .await?
             };
             print!("{output}");
+        }
+        Command::Chat {
+            session_id,
+            skill_names,
+            event_mode,
+            message,
+            positional_message,
+        } => {
+            let args = zen_agent_cli::chat_repl::ChatCommandArgs {
+                session_id,
+                skill_names,
+                event_mode,
+                message,
+                positional_message,
+            };
+            zen_agent_cli::chat_repl::run_chat_command(endpoint, args).await?;
         }
         Command::Approve {
             approval_request_id,

@@ -1,4 +1,5 @@
 pub mod call;
+pub mod chat_repl;
 pub mod client;
 pub mod config;
 pub mod json_output;
