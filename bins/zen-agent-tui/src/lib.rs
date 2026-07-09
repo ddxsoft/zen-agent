@@ -1,5 +1,6 @@
 pub mod client;
 pub mod config;
+pub mod dashboard;
 pub mod ui;
 
 use anyhow::{Context, Result};
@@ -27,6 +28,17 @@ pub async fn run_dashboard_once_for_test(
 ) -> Result<String> {
     let snapshot = client::fetch_status_snapshot(endpoint).await?;
     Ok(ui::render_status_to_string(&snapshot, width, height))
+}
+
+pub async fn run_dashboard_skeleton_once_for_test(
+    endpoint: String,
+    initial_tab: dashboard::DashboardTab,
+    session_id: Option<String>,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let state = dashboard::DashboardState::new(endpoint, initial_tab, session_id);
+    Ok(dashboard::render_dashboard_to_string(&state, width, height))
 }
 
 pub async fn run_transcript_once_for_test(

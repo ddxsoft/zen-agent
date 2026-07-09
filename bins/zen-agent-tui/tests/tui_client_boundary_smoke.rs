@@ -75,3 +75,43 @@ fn tui_smoke_embedded_service_uses_hermetic_test_config() {
         "TUI smoke service must not read profile/env configuration"
     );
 }
+
+#[test]
+fn dashboard_source_has_no_direct_grpc_mapping_or_legacy_chat_loop_call() {
+    for path in ["src/dashboard/mod.rs", "src/dashboard/keys.rs"] {
+        let source = read(path);
+        for forbidden in [
+            "zen_agent_proto::control",
+            "tonic::transport",
+            "ControlClient::connect",
+            "Channel::builder",
+            "WatchSessionEventsRequest",
+            "WatchTaskEventsRequest",
+            "run_interactive_chat_terminal",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "{path} must not contain dashboard boundary token {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dashboard_tabs_do_not_own_nested_terminal_loops() {
+    for path in ["src/dashboard/keys.rs"] {
+        let source = read(path);
+        assert!(!source.contains("EnterAlternateScreen"));
+        assert!(!source.contains("event::poll"));
+        assert!(!source.contains("enable_raw_mode"));
+    }
+
+    let dashboard = read("src/dashboard/mod.rs");
+    assert_eq!(
+        dashboard
+            .matches("execute!(stdout, EnterAlternateScreen)")
+            .count(),
+        1
+    );
+    assert_eq!(dashboard.matches("event::poll").count(), 1);
+}
