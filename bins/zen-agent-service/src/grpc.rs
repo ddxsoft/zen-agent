@@ -2003,6 +2003,7 @@ impl ChannelControl for ControlPlaneGrpc {
                         adapter_id: binding.adapter_id,
                         external_user_id: binding.external_user_id,
                         state: binding.state,
+                        workspace_id: binding.workspace_id,
                     },
                 )
                 .collect(),
@@ -2108,6 +2109,7 @@ impl ChannelControl for ControlPlaneGrpc {
                     adapter_id: binding.adapter_id,
                     external_user_id: binding.external_user_id,
                     state: binding.state,
+                    workspace_id: binding.workspace_id,
                 }
             }),
             thread_binding: thread_binding.map(|binding| {

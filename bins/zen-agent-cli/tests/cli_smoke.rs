@@ -2826,6 +2826,7 @@ fn cli_formats_channel_bindings_and_ingress_diagnostics() {
             identity_binding_id: "identity-binding-1".to_owned(),
             adapter_id: "feishu.default".to_owned(),
             external_user_id: "user-1".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
             state: "REVIEW_NEEDED".to_owned(),
         }],
         thread_bindings: vec![zen_agent_cli::client::ChannelThreadBindingSnapshot {

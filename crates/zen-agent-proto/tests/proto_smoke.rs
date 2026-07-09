@@ -1087,6 +1087,7 @@ fn proto_exposes_v051_channel_binding_review_contract() {
             identity_binding_id: "identity-1".to_owned(),
             adapter_id: "feishu.default".to_owned(),
             external_user_id: "user-1".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
             state: "REVIEW_NEEDED".to_owned(),
         }],
         thread_bindings: vec![zen_agent_proto::control::ChannelThreadBindingSnapshot {
@@ -1130,6 +1131,7 @@ fn proto_exposes_v051_channel_binding_review_contract() {
 
     assert_eq!(submit.binding_state, "REVIEW_NEEDED");
     assert_eq!(bindings.identity_bindings[0].state, "REVIEW_NEEDED");
+    assert_eq!(bindings.identity_bindings[0].workspace_id, "workspace-1");
     assert_eq!(
         decision.decision.as_ref().expect("decision").decision_kind,
         "APPROVED"

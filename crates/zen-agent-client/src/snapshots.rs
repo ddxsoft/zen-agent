@@ -1492,6 +1492,7 @@ pub struct ChannelIdentityBindingSnapshot {
     pub identity_binding_id: String,
     pub adapter_id: String,
     pub external_user_id: String,
+    pub workspace_id: String,
     pub state: String,
 }
 

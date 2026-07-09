@@ -441,6 +441,7 @@ pub(crate) fn map_channel_identity_binding_snapshot(
         identity_binding_id: binding.identity_binding_id,
         adapter_id: binding.adapter_id,
         external_user_id: binding.external_user_id,
+        workspace_id: binding.workspace_id,
         state: binding.state,
     }
 }
@@ -2291,6 +2292,19 @@ mod tests {
         assert_eq!(snapshot.kind, "feishu");
         assert_eq!(snapshot.state, "enabled");
         assert_eq!(snapshot.risk_class, "trusted");
+    }
+
+    #[test]
+    fn channel_identity_binding_maps_workspace_id() {
+        let mapped = map_channel_identity_binding_snapshot(ProtoChannelIdentityBindingSnapshot {
+            identity_binding_id: "identity-1".to_owned(),
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "ou_user_1".to_owned(),
+            state: "REVIEW_NEEDED".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+        });
+
+        assert_eq!(mapped.workspace_id, "workspace-1");
     }
 
     #[test]

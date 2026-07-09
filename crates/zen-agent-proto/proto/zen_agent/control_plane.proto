@@ -523,6 +523,7 @@ message ChannelIdentityBindingSnapshot {
   string adapter_id = 2;
   string external_user_id = 3;
   string state = 4;
+  string workspace_id = 5;
 }
 
 message ChannelThreadBindingSnapshot {
