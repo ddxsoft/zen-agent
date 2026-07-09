@@ -195,10 +195,9 @@ impl DashboardTabPanel for ChatTab {
                 TabAction::Status("Chat transcript bottom".to_owned())
             }
             InteractiveKeyAction::SubmitComposer => {
-                if state.composer_text.is_empty() {
+                let Some(prompt_text) = state.composer.take_submit_text() else {
                     return TabAction::Status("Chat composer is empty".to_owned());
-                }
-                let prompt_text = std::mem::take(&mut state.composer_text);
+                };
                 self.pending_intent = Some(ChatIntent::SubmitPrompt { prompt_text });
                 TabAction::Status("Chat submit requested".to_owned())
             }
@@ -338,7 +337,7 @@ pub fn render_chat_tab_lines(
     lines.push("Composer".to_owned());
     lines.push(format!(
         "composer: {}",
-        redact_chat_frame_value(&state.composer_text)
+        redact_chat_frame_value(&state.composer.display_text())
     ));
     lines.push(format!(
         "status: {}",

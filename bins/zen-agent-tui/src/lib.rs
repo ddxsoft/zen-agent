@@ -1,7 +1,10 @@
 pub mod client;
+pub mod composer;
 pub mod config;
 pub mod dashboard;
 pub mod ui;
+
+pub use composer::{ComposerState, DEFAULT_HISTORY_CAPACITY};
 
 use anyhow::{Context, Result};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
@@ -321,17 +324,14 @@ pub async fn run_interactive_chat_script_for_test(
 
     for action in actions {
         match action {
-            InteractiveChatTestAction::Type(text) => state.composer_text.push_str(&text),
+            InteractiveChatTestAction::Type(text) => state.composer.insert_str(&text),
             InteractiveChatTestAction::Submit => {
-                client::submit_prompt(
-                    endpoint.clone(),
-                    session_id.clone(),
-                    state.composer_text.clone(),
-                    vec![],
-                )
-                .await
-                .context("interactive chat submit prompt failed")?;
-                state.composer_text.clear();
+                let Some(prompt_text) = state.composer.take_submit_text() else {
+                    continue;
+                };
+                client::submit_prompt(endpoint.clone(), session_id.clone(), prompt_text, vec![])
+                    .await
+                    .context("interactive chat submit prompt failed")?;
             }
             InteractiveChatTestAction::Approve(note) => {
                 if let Some(approval_request_id) = state.latest_approval_request_id.clone() {
@@ -944,15 +944,14 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
                             }
                         }
                         InteractiveKeyAction::SubmitComposer => {
-                            if !state.composer_text.is_empty() {
+                            if let Some(prompt_text) = state.composer.take_submit_text() {
                                 client::submit_prompt(
                                     endpoint.clone(),
                                     session_id.clone(),
-                                    state.composer_text.clone(),
+                                    prompt_text,
                                     vec![],
                                 )
                                 .await?;
-                                state.composer_text.clear();
                             }
                         }
                     }
@@ -1039,13 +1038,13 @@ pub fn handle_interactive_key_event(
             InteractiveKeyAction::SubmitComposer
         }
         (KeyCode::Backspace, _) => {
-            state.composer_text.pop();
+            state.composer.backspace();
             InteractiveKeyAction::Noop
         }
         (KeyCode::Char(ch), modifiers)
             if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
         {
-            state.composer_text.push(ch);
+            state.composer.insert_char(ch);
             InteractiveKeyAction::Noop
         }
         _ => InteractiveKeyAction::Noop,

@@ -2481,7 +2481,8 @@ fn tui_chat_state_reduces_tool_completed_contract() {
 #[test]
 fn tui_interactive_chat_surface_renders_composer_stream_and_controls() {
     let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
-    state.composer_text = "hello".to_owned();
+    state.composer.clear();
+    state.composer.insert_str("hello");
     state.transcript_lines = vec!["user: hello".to_owned()];
     state.assistant_stream_text = "streaming reply".to_owned();
     state.latest_task_id = Some("task-1".to_owned());
@@ -2584,7 +2585,7 @@ fn tui_interactive_chat_ignores_non_press_char_events() {
         },
     );
 
-    assert_eq!(state.composer_text, "你");
+    assert_eq!(state.composer.display_text(), "你");
 }
 
 #[test]

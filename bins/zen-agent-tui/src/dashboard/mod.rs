@@ -469,7 +469,7 @@ impl DashboardPanels {
             .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
         {
             if let Some(state) = chat.state_mut() {
-                state.composer_text.push_str(text);
+                state.composer.insert_str(text);
             }
         }
     }
@@ -483,10 +483,9 @@ impl DashboardPanels {
         let state = chat
             .state_mut()
             .ok_or_else(|| anyhow::anyhow!("Dashboard Chat state is not loaded"))?;
-        if state.composer_text.is_empty() {
+        let Some(prompt_text) = state.composer.take_submit_text() else {
             return Err(anyhow::anyhow!("Dashboard Chat composer is empty"));
-        }
-        let prompt_text = std::mem::take(&mut state.composer_text);
+        };
         chat.set_pending_intent_for_test(chat_tab::ChatIntent::SubmitPrompt { prompt_text });
         Ok(())
     }

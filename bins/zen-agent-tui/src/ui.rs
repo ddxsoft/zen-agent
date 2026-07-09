@@ -32,11 +32,12 @@ use crate::client::{
     StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot, TaskSnapshot,
     WatchTriggerSnapshot,
 };
+use crate::composer::ComposerState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InteractiveChatState {
     pub session_id: String,
-    pub composer_text: String,
+    pub composer: ComposerState,
     pub transcript_lines: Vec<String>,
     pub transcript_scroll_override: Option<u16>,
     pub assistant_stream_text: String,
@@ -65,7 +66,7 @@ impl InteractiveChatState {
     pub fn for_session(session_id: String) -> Self {
         Self {
             session_id,
-            composer_text: String::new(),
+            composer: ComposerState::new(),
             transcript_lines: Vec::new(),
             transcript_scroll_override: None,
             assistant_stream_text: String::new(),
@@ -2125,7 +2126,8 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
     frame.render_widget(
         Paragraph::new(format!(
             "composer: {}\nstatus: {}",
-            state.composer_text, state.status_line
+            state.composer.display_text(),
+            state.status_line
         ))
         .block(Block::default().title("Composer").borders(Borders::ALL)),
         areas[3],

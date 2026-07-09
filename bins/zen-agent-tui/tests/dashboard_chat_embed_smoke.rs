@@ -78,7 +78,7 @@ fn shared_interactive_key_contract_keeps_composer_characters_local() {
         ),
         InteractiveKeyAction::Noop
     );
-    assert_eq!(state.composer_text, "/");
+    assert_eq!(state.composer.display_text(), "/");
 }
 
 #[test]
@@ -97,7 +97,8 @@ fn chat_tab_with_state_renders_transcript_activity_and_composer() {
     let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
     chat.transcript_lines = vec!["user: hello".to_owned(), "assistant: hi".to_owned()];
     chat.latest_tool_activity = vec!["ToolCallCompleted native.fs.read ok".to_owned()];
-    chat.composer_text = "next".to_owned();
+    chat.composer.clear();
+    chat.composer.insert_str("next");
     chat.status_line = "ready".to_owned();
 
     let rendered = render_chat_tab_lines(Some(&chat), Some("session-1"), true).join("\n");
@@ -194,7 +195,8 @@ fn dashboard_chat_frame_does_not_render_secret_markers() {
         "assistant: tenant_access_token=hidden".to_owned(),
     ];
     chat.latest_tool_activity = vec!["ToolCallCompleted app_secret=hidden".to_owned()];
-    chat.composer_text = "password=hidden".to_owned();
+    chat.composer.clear();
+    chat.composer.insert_str("password=hidden");
     chat.status_line = "api_key=hidden".to_owned();
 
     let rendered = render_chat_tab_lines(Some(&chat), Some("session-1"), true).join("\n");
