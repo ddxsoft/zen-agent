@@ -1,10 +1,12 @@
 use std::io::{self as std_io, IsTerminal};
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use clap::ValueEnum;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use zen_agent_client::chat_session::{ChatEventLoopConfig, ChatEventMode, ChatSessionDriver};
+
+const STREAM_CATCH_UP_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ChatEventModeArg {
@@ -264,45 +266,58 @@ where
     let mut saw_delta = false;
     let mut highest_sequence_no = before.runtime_event_count;
 
-    while highest_sequence_no < reply.runtime_event_count {
-        let batch = watcher.next_batch().await.context("read chat event batch")?;
+    tokio::time::timeout(STREAM_CATCH_UP_TIMEOUT, async {
+        while highest_sequence_no < reply.runtime_event_count {
+            let batch = watcher.next_batch().await.context("read chat event batch")?;
 
-        if let Some(notice) = batch.notice {
-            stderr
-                .write_all(format!("{}\n", notice.message).as_bytes())
-                .await?;
-        }
-
-        if batch.events.is_empty() {
-            continue;
-        }
-
-        for event in batch.events {
-            highest_sequence_no = highest_sequence_no.max(event.sequence_no);
-
-            if let Some(delta_text) = assistant_delta_text(&event) {
-                stdout.write_all(delta_text.as_bytes()).await?;
-                saw_delta = true;
-                wrote_output = true;
-            }
-
-            if let Some(approval_request_id) = approval_request_id(&event) {
-                state.latest_approval_request_id = Some(approval_request_id.clone());
+            if let Some(notice) = batch.notice {
                 stderr
-                    .write_all(format!("approval_request_id: {approval_request_id}\n").as_bytes())
+                    .write_all(format!("{}\n", notice.message).as_bytes())
                     .await?;
             }
 
-            if !saw_delta {
-                if let Some(assistant_text) = completed_assistant_text(&event) {
-                    if !assistant_text.is_empty() {
-                        stdout.write_all(assistant_text.as_bytes()).await?;
-                        wrote_output = true;
+            if batch.events.is_empty() {
+                continue;
+            }
+
+            for event in batch.events {
+                highest_sequence_no = highest_sequence_no.max(event.sequence_no);
+
+                if let Some(delta_text) = assistant_delta_text(&event) {
+                    stdout.write_all(delta_text.as_bytes()).await?;
+                    saw_delta = true;
+                    wrote_output = true;
+                }
+
+                if let Some(approval_request_id) = approval_request_id(&event) {
+                    state.latest_approval_request_id = Some(approval_request_id.clone());
+                    stderr
+                        .write_all(
+                            format!("approval_request_id: {approval_request_id}\n").as_bytes(),
+                        )
+                        .await?;
+                }
+
+                if !saw_delta {
+                    if let Some(assistant_text) = completed_assistant_text(&event) {
+                        if !assistant_text.is_empty() {
+                            stdout.write_all(assistant_text.as_bytes()).await?;
+                            wrote_output = true;
+                        }
                     }
                 }
             }
         }
-    }
+
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
+    .map_err(|_| {
+        anyhow!(
+            "timed out waiting for chat events to reach sequence {}",
+            reply.runtime_event_count
+        )
+    })??;
 
     if !wrote_output && !reply.assistant_text.is_empty() {
         stdout.write_all(reply.assistant_text.as_bytes()).await?;

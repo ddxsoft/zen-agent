@@ -111,6 +111,9 @@ async fn one_shot_mode_prints_assistant_stdout() -> anyhow::Result<()> {
 
     assert_eq!(output.exit_code, 0);
     assert!(output.stdout.to_lowercase().contains("hello"));
+    assert!(!output.stdout.contains("session "));
+    assert!(!output.stdout.contains("stdin line mode"));
+    assert!(!output.stderr.contains("stub-echo:"));
     assert!(output.stderr.contains("session"));
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())
@@ -132,6 +135,9 @@ async fn stdin_line_mode_reads_pipe() -> anyhow::Result<()> {
 
     assert_eq!(output.exit_code, 0);
     assert!(output.stdout.lines().count() >= 2);
+    assert!(!output.stdout.contains("session "));
+    assert!(!output.stdout.contains("stdin line mode"));
+    assert!(!output.stderr.contains("stub-echo:"));
     assert!(output.stderr.contains("stdin line mode"));
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())
