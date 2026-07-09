@@ -5,10 +5,17 @@ use zen_agent_tui::dashboard::session_sidebar::{
 
 #[test]
 fn sidebar_renders_redacted_recent_sessions_and_selection() {
+    const SENSITIVE_SUMMARY: &str = "ApprovalRequired api_key=sk-test-secret";
+
     let mut sidebar = SessionSidebarState::new();
     sidebar.apply_items(vec![
         item("session-2", "IDLE", "2026-07-09T00:02:00Z", "AssistantTurnCompleted"),
-        item("session-1", "INTERRUPTED", "2026-07-09T00:01:00Z", "ApprovalRequired"),
+        item(
+            "session-1",
+            "INTERRUPTED",
+            "2026-07-09T00:01:00Z",
+            SENSITIVE_SUMMARY,
+        ),
     ]);
 
     let rendered = render_session_sidebar_lines(&sidebar).join("\n");
@@ -19,6 +26,8 @@ fn sidebar_renders_redacted_recent_sessions_and_selection() {
     assert!(rendered.contains("AssistantTurnCompleted"));
     assert!(rendered.contains("n new"));
     assert!(!rendered.contains("api_key"));
+    assert!(!rendered.contains("sk-test-secret"));
+    assert!(rendered.contains("REDACTED"));
 }
 
 #[test]
