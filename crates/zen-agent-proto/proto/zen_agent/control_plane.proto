@@ -55,6 +55,25 @@ message GetSessionReply {
   string latest_background_job_state = 11;
 }
 
+message ListSessionsRequest {
+  uint32 limit = 1;
+  string status_filter = 2;
+}
+
+message ListSessionItem {
+  string session_id = 1;
+  string lifecycle_state = 2;
+  string workspace_id = 3;
+  uint64 runtime_event_count = 4;
+  string last_event_type = 5;
+  string last_activity_at = 6;
+  string title_summary = 7;
+}
+
+message ListSessionsReply {
+  repeated ListSessionItem items = 1;
+}
+
 message InterruptSessionRequest {
   string session_id = 1;
 }
@@ -3525,6 +3544,7 @@ service SessionControl {
   rpc GetSessionShell(GetSessionShellRequest) returns (GetSessionShellReply);
   rpc StartSession(StartSessionRequest) returns (StartSessionReply);
   rpc GetSession(GetSessionRequest) returns (GetSessionReply);
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsReply);
   rpc InterruptSession(InterruptSessionRequest) returns (InterruptSessionReply);
   rpc ResumeSession(ResumeSessionRequest) returns (ResumeSessionReply);
   rpc SubmitPrompt(SubmitPromptRequest) returns (SubmitPromptReply);

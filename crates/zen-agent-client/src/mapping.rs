@@ -198,6 +198,20 @@ pub(crate) fn map_session_snapshot(
     }
 }
 
+pub(crate) fn map_session_list_item(
+    item: zen_agent_proto::control::ListSessionItem,
+) -> crate::snapshots::SessionListItemSnapshot {
+    crate::snapshots::SessionListItemSnapshot {
+        session_id: item.session_id,
+        lifecycle_state: item.lifecycle_state,
+        workspace_id: item.workspace_id,
+        runtime_event_count: item.runtime_event_count,
+        last_event_type: crate::util::non_empty(item.last_event_type),
+        last_activity_at: item.last_activity_at,
+        title_summary: item.title_summary,
+    }
+}
+
 pub(crate) fn map_budget_usage_snapshot(budget: ProtoBudgetUsageSnapshot) -> BudgetUsageSnapshot {
     BudgetUsageSnapshot {
         session_id: budget.session_id,

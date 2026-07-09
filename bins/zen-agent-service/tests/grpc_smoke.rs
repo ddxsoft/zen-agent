@@ -54,7 +54,7 @@ use zen_agent_proto::control::{
     ListExternalSourceTrustPoliciesRequest, ListLearningIntentsRequest, ListManagedRuntimesRequest,
     ListMcpServersRequest, ListMemoryEvidenceRequest, ListMemoryImportanceRequest,
     ListProfileFactsRequest, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest,
-    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
+    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest, ListSessionsRequest,
     ListSkillCandidatesRequest, ListSkillPackagesRequest, ListSkillRegistryEntriesRequest,
     ListTaskGraphsRequest, ListTasksRequest, McpAuthorizationGrantIntent,
     McpServerAuthorizationStartSnapshot, OverrideMemoryImportanceRequest,
@@ -6201,6 +6201,30 @@ async fn grpc_learning_intent_control_lists_reviews_and_routes() -> Result<()> {
     assert_eq!(diagnostics.latest_learning_route_target, "PROFILE_FACT");
     assert_eq!(diagnostics.learning_degraded_reason, "");
 
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_list_sessions_returns_recent_sessions() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    let first = client.start_session(StartSessionRequest {}).await?.into_inner();
+    let second = client.start_session(StartSessionRequest {}).await?.into_inner();
+
+    let listed = client
+        .list_sessions(ListSessionsRequest {
+            limit: 10,
+            status_filter: String::new(),
+        })
+        .await?
+        .into_inner();
+
+    assert!(listed.items.len() >= 2);
+    assert_eq!(listed.items[0].session_id, second.session_id);
+    assert_eq!(listed.items[1].session_id, first.session_id);
+    assert_eq!(listed.items[0].lifecycle_state, "IDLE");
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

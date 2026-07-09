@@ -166,7 +166,8 @@ use zen_agent_proto::control::{
     ListRemoteRegistryStagedProposalsReply, ListRemoteRegistryStagedProposalsRequest,
     ListRuntimeCacheEntriesReply, ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesReply,
     ListRuntimeSourcePoliciesRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
-    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
+    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSessionItem,
+    ListSessionsReply, ListSessionsRequest, ListSkillCandidatesReply,
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
     ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply,
     ListStewardshipGoalsRequest, ListTaskGraphsReply, ListTaskGraphsRequest, ListTasksReply,
@@ -3883,6 +3884,36 @@ impl SessionControl for ControlPlaneGrpc {
                 .unwrap_or_default(),
             latest_background_job_id: snapshot.latest_background_job_id.unwrap_or_default(),
             latest_background_job_state: snapshot.latest_background_job_state.unwrap_or_default(),
+        }))
+    }
+
+    async fn list_sessions(
+        &self,
+        request: tonic::Request<ListSessionsRequest>,
+    ) -> Result<tonic::Response<ListSessionsReply>, tonic::Status> {
+        let request = request.into_inner();
+        let status_filter = (!request.status_filter.trim().is_empty())
+            .then_some(request.status_filter);
+        let snapshot = self
+            .app
+            .session()
+            .list_sessions(request.limit as usize, status_filter)
+            .await
+            .map_err(map_app_service_error)?;
+        Ok(tonic::Response::new(ListSessionsReply {
+            items: snapshot
+                .items
+                .into_iter()
+                .map(|item| ListSessionItem {
+                    session_id: item.session_id,
+                    lifecycle_state: item.lifecycle_state,
+                    workspace_id: item.workspace_id,
+                    runtime_event_count: item.runtime_event_count as u64,
+                    last_event_type: item.last_event_type.unwrap_or_default(),
+                    last_activity_at: item.last_activity_at,
+                    title_summary: item.title_summary,
+                })
+                .collect(),
         }))
     }
 

@@ -3,19 +3,19 @@ use crate::mapping::{
     map_approval_snapshot, map_background_job_snapshot, map_budget_usage_snapshot,
     map_local_ecosystem_snapshot, map_memory_deposition_diagnostics_snapshot,
     map_memory_recall_citation_snapshot, map_memory_recall_tool_diagnostics_snapshot,
-    map_runtime_event_delta_snapshot, map_session_snapshot, map_task_snapshot,
-    map_tool_diagnostics_snapshot,
+    map_runtime_event_delta_snapshot, map_session_list_item, map_session_snapshot,
+    map_task_snapshot, map_tool_diagnostics_snapshot,
 };
 use crate::snapshots::{
-    SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SubmitPromptSnapshot,
-    TranscriptItemSnapshot,
+    SessionDiagnosticsSnapshot, SessionListSnapshot, SessionSnapshot, SessionTranscriptSnapshot,
+    SubmitPromptSnapshot, TranscriptItemSnapshot,
 };
 use crate::util::{non_empty, non_zero, non_zero_i64};
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
     session_control_client::SessionControlClient, GetSessionDiagnosticsRequest, GetSessionRequest,
-    GetSessionTranscriptRequest, InterruptSessionRequest, ResumeSessionRequest,
-    StartSessionRequest, SubmitPromptRequest,
+    GetSessionTranscriptRequest, InterruptSessionRequest, ListSessionsRequest,
+    ResumeSessionRequest, StartSessionRequest, SubmitPromptRequest,
 };
 
 pub async fn start_session(endpoint: String) -> Result<SessionSnapshot, ClientError> {
@@ -127,6 +127,27 @@ pub async fn fetch_session_snapshot(
         workspace_id: reply.workspace_id,
         runtime_event_count: reply.runtime_event_count,
         last_event_type: reply.last_event_type,
+    })
+}
+
+pub async fn list_sessions(
+    endpoint: String,
+    limit: u32,
+    status_filter: Option<String>,
+) -> Result<SessionListSnapshot, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let mut session = SessionControlClient::new(channel);
+    let reply = session
+        .list_sessions(ListSessionsRequest {
+            limit,
+            status_filter: status_filter.unwrap_or_default(),
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+
+    Ok(SessionListSnapshot {
+        items: reply.items.into_iter().map(map_session_list_item).collect(),
     })
 }
 

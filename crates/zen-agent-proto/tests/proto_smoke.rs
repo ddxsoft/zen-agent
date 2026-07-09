@@ -36,7 +36,8 @@ use zen_agent_proto::control::{
     ListProfileFactsReply, ListProviderProfilesReply, ListRemoteCatalogEntriesReply,
     ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply, ListRemoteRegistriesRequest,
     ListRemoteRegistryStagedProposalsReply, ListRemoteRegistryStagedProposalsRequest,
-    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
+    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSessionItem,
+    ListSessionsReply, ListSessionsRequest, ListSkillCandidatesReply,
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
     ListTaskGraphsRequest, ListTasksReply, ListUpcomingSchedulesReply,
     ListUpcomingSchedulesRequest, ManagedRuntimeStatusSnapshot, McpAuthorizationGrantIntent,
@@ -3008,4 +3009,34 @@ fn proto_forward_feishu_callback_reply_is_redaction_safe() {
             "reply leaked forbidden proto field: {forbidden}"
         );
     }
+}
+
+#[test]
+fn proto_exposes_list_sessions_contract() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto.contains("message ListSessionsRequest"));
+    assert!(proto.contains("message ListSessionItem"));
+    assert!(proto.contains("message ListSessionsReply"));
+    assert!(proto.contains("rpc ListSessions(ListSessionsRequest) returns (ListSessionsReply);"));
+
+    let item = ListSessionItem {
+        session_id: "session-1".to_owned(),
+        lifecycle_state: "IDLE".to_owned(),
+        workspace_id: "bootstrap".to_owned(),
+        runtime_event_count: 1,
+        last_event_type: "SessionStarted".to_owned(),
+        last_activity_at: "2026-07-09T00:00:00Z".to_owned(),
+        title_summary: "SessionStarted".to_owned(),
+    };
+    let reply = ListSessionsReply {
+        items: vec![item.clone()],
+    };
+    let request = ListSessionsRequest {
+        limit: 10,
+        status_filter: String::new(),
+    };
+
+    assert_eq!(request.limit, 10);
+    assert_eq!(reply.items[0].session_id, item.session_id);
+    assert_eq!(reply.items[0].title_summary, "SessionStarted");
 }
