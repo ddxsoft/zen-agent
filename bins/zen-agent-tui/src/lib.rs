@@ -403,6 +403,131 @@ pub async fn run_interactive_chat_script_for_test(
     Ok(ui::render_interactive_chat_to_string(&state, width, height))
 }
 
+pub async fn run_dashboard_chat_script_for_test(
+    endpoint: String,
+    session_id: String,
+    actions: Vec<InteractiveChatTestAction>,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let snapshot =
+        client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
+    let mut dashboard_state = dashboard::DashboardState::new(
+        endpoint.clone(),
+        dashboard::DashboardTab::Chat,
+        Some(session_id.clone()),
+    );
+    let mut panels = dashboard::DashboardPanels::operator_m3(Some(session_id.clone()));
+    let mut after_sequence_no = snapshot.session.runtime_event_count;
+    panels.set_chat_snapshot(snapshot);
+
+    for action in actions {
+        match action {
+            InteractiveChatTestAction::Type(text) => {
+                panels.append_chat_composer_for_test(&text);
+            }
+            InteractiveChatTestAction::Submit => {
+                panels.queue_chat_submit_for_test()?;
+                dashboard::dispatch_pending_chat_intent_for_test(
+                    endpoint.clone(),
+                    session_id.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+            }
+            InteractiveChatTestAction::Approve(note) => {
+                panels.queue_chat_approval_for_test("approve", note)?;
+                dashboard::dispatch_pending_chat_intent_for_test(
+                    endpoint.clone(),
+                    session_id.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+                after_sequence_no = panels
+                    .chat_latest_sequence_no()
+                    .unwrap_or(after_sequence_no)
+                    .max(after_sequence_no);
+            }
+            InteractiveChatTestAction::Deny(note) => {
+                panels.queue_chat_approval_for_test("deny", note)?;
+                dashboard::dispatch_pending_chat_intent_for_test(
+                    endpoint.clone(),
+                    session_id.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+                after_sequence_no = panels
+                    .chat_latest_sequence_no()
+                    .unwrap_or(after_sequence_no)
+                    .max(after_sequence_no);
+            }
+            InteractiveChatTestAction::Interrupt => {
+                panels.queue_chat_interrupt_for_test()?;
+                dashboard::dispatch_pending_chat_intent_for_test(
+                    endpoint.clone(),
+                    session_id.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+                after_sequence_no = panels
+                    .chat_latest_sequence_no()
+                    .unwrap_or(after_sequence_no)
+                    .max(after_sequence_no);
+            }
+            InteractiveChatTestAction::Resume => {
+                panels.queue_chat_resume_for_test()?;
+                dashboard::dispatch_pending_chat_intent_for_test(
+                    endpoint.clone(),
+                    session_id.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+                after_sequence_no = panels
+                    .chat_latest_sequence_no()
+                    .unwrap_or(after_sequence_no)
+                    .max(after_sequence_no);
+            }
+            InteractiveChatTestAction::CancelLatestTask(note) => {
+                panels.queue_chat_cancel_for_test(note)?;
+                dashboard::dispatch_pending_chat_intent_for_test(
+                    endpoint.clone(),
+                    session_id.clone(),
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+                after_sequence_no = panels
+                    .chat_latest_sequence_no()
+                    .unwrap_or(after_sequence_no)
+                    .max(after_sequence_no);
+            }
+            InteractiveChatTestAction::WaitForEvent(kind) => {
+                after_sequence_no = dashboard::watch_chat_until_event_for_test(
+                    endpoint.clone(),
+                    session_id.clone(),
+                    after_sequence_no,
+                    kind,
+                    &mut dashboard_state,
+                    &mut panels,
+                )
+                .await?;
+            }
+        }
+    }
+
+    Ok(dashboard::render_dashboard_with_panels_to_string(
+        &dashboard_state,
+        &panels,
+        width,
+        height,
+    ))
+}
+
 pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String) -> Result<()> {
     use crossterm::event::{self, Event};
     use crossterm::{

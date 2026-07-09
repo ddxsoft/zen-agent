@@ -1,6 +1,11 @@
+use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::time::{sleep, Duration};
+use uuid::Uuid;
 use zen_agent_tui::dashboard::chat_tab::{render_chat_tab_lines, ChatIntent, ChatTab};
 use zen_agent_tui::dashboard::{
     DashboardAction, DashboardPanels, DashboardState, DashboardTab, DashboardTabPanel,
@@ -110,10 +115,12 @@ fn chat_tab_with_state_renders_transcript_activity_and_composer() {
 
 #[test]
 fn chat_tab_ctrl_actions_queue_intents_without_async_work() {
-    let mut panel =
-        ChatTab::with_state(ui::InteractiveChatState::for_session("session-1".to_owned()));
+    let mut panel = ChatTab::with_state(ui::InteractiveChatState::for_session(
+        "session-1".to_owned(),
+    ));
     panel.state_mut_for_test().latest_approval_request_id = Some("approval-1".to_owned());
     panel.state_mut_for_test().latest_task_id = Some("task-1".to_owned());
+    panel.state_mut_for_test().latest_task_state = Some("RUNNING".to_owned());
 
     assert_eq!(
         panel.handle_key(key(KeyCode::Char('a'), KeyModifiers::CONTROL)),
@@ -141,9 +148,25 @@ fn chat_tab_ctrl_actions_queue_intents_without_async_work() {
 }
 
 #[test]
+fn chat_tab_cancel_does_not_queue_terminal_task_intent() {
+    let mut panel = ChatTab::with_state(ui::InteractiveChatState::for_session(
+        "session-1".to_owned(),
+    ));
+    panel.state_mut_for_test().latest_task_id = Some("task-1".to_owned());
+    panel.state_mut_for_test().latest_task_state = Some("COMPLETED".to_owned());
+
+    assert_eq!(
+        panel.handle_key(key(KeyCode::Char('x'), KeyModifiers::CONTROL)),
+        zen_agent_tui::dashboard::TabAction::Status("latest task already terminal".to_owned())
+    );
+    assert_eq!(panel.take_pending_intent(), None);
+}
+
+#[test]
 fn chat_tab_esc_does_not_queue_exit_intent() {
-    let mut panel =
-        ChatTab::with_state(ui::InteractiveChatState::for_session("session-1".to_owned()));
+    let mut panel = ChatTab::with_state(ui::InteractiveChatState::for_session(
+        "session-1".to_owned(),
+    ));
 
     assert_eq!(
         panel.handle_key(key(KeyCode::Esc, KeyModifiers::NONE)),
@@ -214,4 +237,163 @@ fn run_dashboard_mounts_operator_m3_panels() {
     let source = read("src/dashboard/mod.rs");
     assert!(source.contains("DashboardPanels::operator_m3(session_id.clone())"));
     assert!(!source.contains("let mut panels = DashboardPanels::operator_m2();"));
+}
+
+#[tokio::test]
+async fn dashboard_chat_script_submits_prompt_and_streams_reply() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    wait_for_serving(&endpoint).await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let rendered = zen_agent_tui::run_dashboard_chat_script_for_test(
+        endpoint.clone(),
+        session_id,
+        vec![
+            zen_agent_tui::InteractiveChatTestAction::Type("hello dashboard chat".to_owned()),
+            zen_agent_tui::InteractiveChatTestAction::Submit,
+            zen_agent_tui::InteractiveChatTestAction::WaitForEvent(
+                "AssistantTurnCompleted".to_owned(),
+            ),
+        ],
+        180,
+        40,
+    )
+    .await?;
+
+    assert!(rendered.contains("Zen Agent Dashboard"));
+    assert!(rendered.contains("Active: Chat"));
+    assert!(rendered.contains("hello dashboard chat"));
+    assert!(rendered.contains("assistant"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn dashboard_chat_script_handles_approval_interrupt_resume_and_cancel() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    wait_for_serving(&endpoint).await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let rendered = zen_agent_tui::run_dashboard_chat_script_for_test(
+        endpoint.clone(),
+        session_id,
+        vec![
+            zen_agent_tui::InteractiveChatTestAction::Type(
+                "tool:native.fs.write {\"path\":\"m3.txt\",\"content\":\"ok\"}".to_owned(),
+            ),
+            zen_agent_tui::InteractiveChatTestAction::Submit,
+            zen_agent_tui::InteractiveChatTestAction::WaitForEvent("ApprovalRequired".to_owned()),
+            zen_agent_tui::InteractiveChatTestAction::Approve(
+                "approved from dashboard chat smoke".to_owned(),
+            ),
+            zen_agent_tui::InteractiveChatTestAction::Interrupt,
+            zen_agent_tui::InteractiveChatTestAction::Resume,
+            zen_agent_tui::InteractiveChatTestAction::CancelLatestTask(
+                "canceled from dashboard chat smoke".to_owned(),
+            ),
+        ],
+        180,
+        40,
+    )
+    .await?;
+
+    assert!(rendered.contains("Active: Chat"));
+    assert!(rendered.contains("ApprovalRequired") || rendered.contains("APPROVED"));
+    assert!(rendered.contains("APPROVED"));
+    assert!(rendered.contains("SessionResumed") || rendered.contains("session resumed"));
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("Bearer "));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+async fn start_session(endpoint: String) -> Result<String> {
+    use zen_agent_proto::control::{
+        session_control_client::SessionControlClient, StartSessionRequest,
+    };
+
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    let started = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    Ok(started.session_id)
+}
+
+async fn spawn_test_server() -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    spawn_test_server_with_database(&temp_sqlite_database_url("dashboard-chat-smoke")).await
+}
+
+async fn spawn_test_server_with_database(
+    database_url: &str,
+) -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let endpoint = format!("http://{}", addr);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let database_url = database_url.to_owned();
+    let workspace_root = temp_workspace_root("dashboard-chat-smoke-workspace")?;
+
+    let server_task = tokio::spawn(async move {
+        zen_agent_service::run_with_listener_shutdown_database_url_workspace_root(
+            listener,
+            database_url,
+            workspace_root,
+            async move {
+                let _ = shutdown_rx.await;
+            },
+        )
+        .await
+    });
+
+    Ok((endpoint, shutdown_tx, server_task))
+}
+
+async fn wait_for_serving(endpoint: &str) -> Result<()> {
+    use zen_agent_proto::control::{
+        health_control_client::HealthControlClient, HealthCheckRequest,
+    };
+
+    for _ in 0..40 {
+        if let Ok(mut client) = HealthControlClient::connect(endpoint.to_owned()).await {
+            if let Ok(reply) = client.check(HealthCheckRequest {}).await {
+                if reply.into_inner().status == "SERVING" {
+                    return Ok(());
+                }
+            }
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+
+    anyhow::bail!("service never reached SERVING")
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    sqlite_url_from_path(path)
+}
+
+fn temp_workspace_root(name: &str) -> Result<PathBuf> {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&path)?;
+    Ok(path)
+}
+
+fn sqlite_url_from_path(path: PathBuf) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    format!("sqlite://{normalized}")
 }

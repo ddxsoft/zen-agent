@@ -204,8 +204,9 @@ impl DashboardPanels {
         self.panel_mut(DashboardTab::Chat)
             .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
             .map(|panel| {
-                let mut state =
-                    crate::ui::InteractiveChatState::for_session(snapshot.session.session_id.clone());
+                let mut state = crate::ui::InteractiveChatState::for_session(
+                    snapshot.session.session_id.clone(),
+                );
                 state.apply_chat_snapshot(&snapshot);
                 panel.set_state(state);
             })
@@ -262,6 +263,104 @@ impl DashboardPanels {
         self.panel_mut(DashboardTab::Chat)
             .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
             .and_then(|panel| panel.state().map(|state| state.latest_sequence_no))
+    }
+
+    #[doc(hidden)]
+    pub fn append_chat_composer_for_test(&mut self, text: &str) {
+        if let Some(chat) = self
+            .panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+        {
+            if let Some(state) = chat.state_mut() {
+                state.composer_text.push_str(text);
+            }
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn queue_chat_submit_for_test(&mut self) -> anyhow::Result<()> {
+        let chat = self
+            .panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .ok_or_else(|| anyhow::anyhow!("Dashboard Chat panel is not mounted"))?;
+        let state = chat
+            .state_mut()
+            .ok_or_else(|| anyhow::anyhow!("Dashboard Chat state is not loaded"))?;
+        if state.composer_text.is_empty() {
+            return Err(anyhow::anyhow!("Dashboard Chat composer is empty"));
+        }
+        let prompt_text = std::mem::take(&mut state.composer_text);
+        chat.set_pending_intent_for_test(chat_tab::ChatIntent::SubmitPrompt { prompt_text });
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    pub fn queue_chat_approval_for_test(
+        &mut self,
+        decision: &str,
+        note: String,
+    ) -> anyhow::Result<()> {
+        let chat = self
+            .panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .ok_or_else(|| anyhow::anyhow!("Dashboard Chat panel is not mounted"))?;
+        let approval_request_id = chat
+            .state()
+            .and_then(|state| state.latest_approval_request_id.clone())
+            .ok_or_else(|| anyhow::anyhow!("Dashboard Chat has no pending approval"))?;
+        let intent = match decision {
+            "approve" => chat_tab::ChatIntent::Approve {
+                approval_request_id,
+                note,
+            },
+            "deny" => chat_tab::ChatIntent::Deny {
+                approval_request_id,
+                note,
+            },
+            other => return Err(anyhow::anyhow!("unsupported approval decision {other}")),
+        };
+        chat.set_pending_intent_for_test(intent);
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    pub fn queue_chat_interrupt_for_test(&mut self) -> anyhow::Result<()> {
+        self.set_chat_intent_for_test(chat_tab::ChatIntent::Interrupt)
+    }
+
+    #[doc(hidden)]
+    pub fn queue_chat_resume_for_test(&mut self) -> anyhow::Result<()> {
+        self.set_chat_intent_for_test(chat_tab::ChatIntent::Resume)
+    }
+
+    #[doc(hidden)]
+    pub fn queue_chat_cancel_for_test(&mut self, note: String) -> anyhow::Result<()> {
+        let chat = self
+            .panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .ok_or_else(|| anyhow::anyhow!("Dashboard Chat panel is not mounted"))?;
+        let state = chat
+            .state()
+            .ok_or_else(|| anyhow::anyhow!("Dashboard Chat state is not loaded"))?;
+        if !chat_tab::is_terminal_task_state(state.latest_task_state.as_deref()) {
+            if let Some(task_id) = state.latest_task_id.clone() {
+                chat.set_pending_intent_for_test(chat_tab::ChatIntent::CancelLatestTask {
+                    task_id,
+                    note,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    pub fn set_chat_intent_for_test(&mut self, intent: chat_tab::ChatIntent) -> anyhow::Result<()> {
+        let chat = self
+            .panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .ok_or_else(|| anyhow::anyhow!("Dashboard Chat panel is not mounted"))?;
+        chat.set_pending_intent_for_test(intent);
+        Ok(())
     }
 
     fn panel_mut(&mut self, tab: DashboardTab) -> Option<&mut (dyn DashboardTabPanel + '_)> {
@@ -523,6 +622,75 @@ async fn execute_chat_intent(
     crate::client::fetch_chat_workflow_snapshot(endpoint, session_id)
         .await
         .map_err(|err| redact_dashboard_metadata(&err.to_string()))
+}
+
+#[doc(hidden)]
+pub async fn dispatch_pending_chat_intent_for_test(
+    endpoint: String,
+    session_id: String,
+    state: &mut DashboardState,
+    panels: &mut DashboardPanels,
+) -> anyhow::Result<()> {
+    let Some(intent) = panels.take_chat_intent() else {
+        return Ok(());
+    };
+    let snapshot = execute_chat_intent(endpoint, session_id, intent)
+        .await
+        .map_err(|message| anyhow::anyhow!(message))?;
+    panels.set_chat_snapshot(snapshot);
+    state.status_line = "Chat intent applied".to_owned();
+    Ok(())
+}
+
+#[doc(hidden)]
+pub async fn watch_chat_until_event_for_test(
+    endpoint: String,
+    session_id: String,
+    mut after_sequence_no: u64,
+    event_type: String,
+    state: &mut DashboardState,
+    panels: &mut DashboardPanels,
+) -> anyhow::Result<u64> {
+    for _ in 0..80 {
+        let batch = crate::client::watch_chat_runtime_events(
+            endpoint.clone(),
+            session_id.clone(),
+            after_sequence_no,
+            64,
+            16,
+        )
+        .await?;
+        let saw_event = batch.iter().any(|event| event.event_type == event_type);
+        let saw_terminal = batch.iter().any(|event| {
+            matches!(
+                event.event_type.as_str(),
+                "AssistantTurnCompleted" | "ApprovalRequired"
+            ) || (event.event_type == "TaskStateChanged"
+                && event.payload_json.contains("\"to_state\":\"COMPLETED\""))
+                || event.payload_json.contains("\"to_state\":\"FAILED\"")
+                || event.payload_json.contains("\"to_state\":\"CANCELED\"")
+        });
+        after_sequence_no = batch
+            .last()
+            .map(|event| event.sequence_no)
+            .unwrap_or(after_sequence_no);
+        panels.apply_chat_runtime_events(batch);
+        if saw_terminal {
+            let snapshot =
+                crate::client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone())
+                    .await?;
+            after_sequence_no = after_sequence_no.max(snapshot.session.runtime_event_count);
+            panels.set_chat_snapshot(snapshot);
+        }
+        if saw_event {
+            state.status_line = format!("observed event: {event_type}");
+            return Ok(after_sequence_no);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    Err(anyhow::anyhow!(
+        "timed out waiting for Dashboard Chat event {event_type}"
+    ))
 }
 
 fn schedule_dashboard_data_refresh(

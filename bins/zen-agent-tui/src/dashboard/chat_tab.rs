@@ -24,6 +24,10 @@ pub enum ChatIntent {
     RefreshSnapshot,
 }
 
+pub fn is_terminal_task_state(state: Option<&str>) -> bool {
+    matches!(state, Some("COMPLETED" | "FAILED" | "CANCELED"))
+}
+
 #[derive(Debug, Clone)]
 pub struct ChatTab {
     session_id: Option<String>,
@@ -85,6 +89,11 @@ impl ChatTab {
         self.pending_intent.take()
     }
 
+    #[doc(hidden)]
+    pub fn set_pending_intent_for_test(&mut self, intent: ChatIntent) {
+        self.pending_intent = Some(intent);
+    }
+
     pub fn snapshot_requested(&self) -> bool {
         self.focused && self.session_id.is_some() && !self.snapshot_loaded
     }
@@ -108,7 +117,11 @@ impl DashboardTabPanel for ChatTab {
     }
 
     fn draw_lines(&self, _state: &DashboardState) -> Vec<String> {
-        render_chat_tab_lines(self.state.as_ref(), self.session_id.as_deref(), self.focused)
+        render_chat_tab_lines(
+            self.state.as_ref(),
+            self.session_id.as_deref(),
+            self.focused,
+        )
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> TabAction {
@@ -170,7 +183,9 @@ impl DashboardTabPanel for ChatTab {
                 TabAction::Status("Chat resume requested".to_owned())
             }
             InteractiveKeyAction::CancelLatestTask => {
-                if let Some(task_id) = state.latest_task_id.clone() {
+                if is_terminal_task_state(state.latest_task_state.as_deref()) {
+                    TabAction::Status("latest task already terminal".to_owned())
+                } else if let Some(task_id) = state.latest_task_id.clone() {
                     self.pending_intent = Some(ChatIntent::CancelLatestTask {
                         task_id,
                         note: "canceled from tui dashboard".to_owned(),
