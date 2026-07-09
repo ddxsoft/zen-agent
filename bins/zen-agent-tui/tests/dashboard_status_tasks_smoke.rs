@@ -305,7 +305,7 @@ fn m2_dashboard_keeps_later_tabs_static() {
 #[test]
 fn run_dashboard_mounts_operator_m5_panels_after_diagnostics_embed() {
     let source = read("src/dashboard/mod.rs");
-    assert!(source.contains("DashboardPanels::operator_m5(session_id.clone())"));
+    assert!(source.contains("DashboardPanels::operator_m5(session_id.clone(), skill_names)"));
     assert!(!source.contains("let mut panels = DashboardPanels::operator_m4(session_id.clone())"));
     assert!(!source.contains("let mut panels = DashboardPanels::operator_m3(session_id.clone())"));
     assert!(!source.contains("let mut panels = DashboardPanels::operator_m2();"));

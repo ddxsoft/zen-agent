@@ -42,6 +42,8 @@ struct Cli {
     tab: Option<zen_agent_tui::dashboard::DashboardTabArg>,
     #[arg(long)]
     session_id: Option<String>,
+    #[arg(long = "skill")]
+    skill_names: Vec<String>,
     #[arg(long)]
     task_id: Option<String>,
     #[arg(long)]
@@ -71,7 +73,13 @@ async fn main() -> Result<()> {
         zen_agent_tui::dashboard::resolve_launch_mode(cli.view.map(Into::into), cli.tab);
     match launch_mode {
         zen_agent_tui::dashboard::LaunchMode::Dashboard(initial_tab) => {
-            zen_agent_tui::dashboard::run_dashboard(endpoint, initial_tab, cli.session_id).await?;
+            zen_agent_tui::dashboard::run_dashboard(
+                endpoint,
+                initial_tab,
+                cli.session_id,
+                cli.skill_names,
+            )
+            .await?;
         }
         zen_agent_tui::dashboard::LaunchMode::Legacy(view) => match view {
             zen_agent_tui::dashboard::DashboardView::Status => {
@@ -109,7 +117,12 @@ async fn main() -> Result<()> {
                             .await?;
                     zen_agent_tui::ui::render_chat_workflow_to_terminal(&snapshot)?;
                 } else {
-                    zen_agent_tui::run_interactive_chat_terminal(endpoint, session_id).await?;
+                    zen_agent_tui::run_interactive_chat_terminal(
+                        endpoint,
+                        session_id,
+                        cli.skill_names,
+                    )
+                    .await?;
                 }
             }
             zen_agent_tui::dashboard::DashboardView::ChannelReview => {
@@ -155,4 +168,34 @@ async fn main() -> Result<()> {
         },
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn repeated_skill_flags_parse_in_order() {
+        let cli = Cli::try_parse_from([
+            "zen-agent-tui",
+            "--tab",
+            "chat",
+            "--session-id",
+            "session-1",
+            "--skill",
+            "skill.safe-execution",
+            "--skill",
+            "skill.codegen",
+        ])
+        .expect("repeated --skill flags should parse");
+
+        assert_eq!(
+            cli.skill_names,
+            vec![
+                "skill.safe-execution".to_owned(),
+                "skill.codegen".to_owned(),
+            ]
+        );
+    }
 }

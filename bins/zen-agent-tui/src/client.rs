@@ -19,3 +19,8 @@ pub use zen_agent_client::task::{
     cancel_child_task_graph, cancel_task, cancel_task_graph, resume_parent_from_task_graph,
 };
 pub use zen_agent_client::tui::*;
+pub use zen_agent_client::{
+    format_skill_status, list_skill_packages, parse_skill_directive, ActiveSkillSet,
+    ChatSessionDriver, ChatSubmitPromptCommand, SkillDirective, SkillDirectiveAction,
+    SkillDirectiveOutcome,
+};

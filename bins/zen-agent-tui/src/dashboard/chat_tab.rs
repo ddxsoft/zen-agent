@@ -9,6 +9,7 @@ const CHAT_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 pub enum ChatIntent {
     SubmitPrompt {
         prompt_text: String,
+        skill_names: Vec<String>,
     },
     Approve {
         approval_request_id: String,
@@ -34,6 +35,8 @@ pub fn is_terminal_task_state(state: Option<&str>) -> bool {
 #[derive(Debug, Clone)]
 pub struct ChatTab {
     session_id: Option<String>,
+    initial_skills: Vec<String>,
+    attachable_skill_names: Option<Vec<String>>,
     state: Option<ui::InteractiveChatState>,
     focused: bool,
     pending_intent: Option<ChatIntent>,
@@ -45,8 +48,15 @@ pub struct ChatTab {
 
 impl ChatTab {
     pub fn new(session_id: Option<String>) -> Self {
+        Self::new_with_skills(session_id, Vec::<String>::new())
+    }
+
+    pub fn new_with_skills(session_id: Option<String>, skill_names: Vec<String>) -> Self {
+        let initial_skills = crate::client::ActiveSkillSet::from_names(skill_names).to_vec();
         Self {
             session_id,
+            initial_skills,
+            attachable_skill_names: None,
             state: None,
             focused: false,
             pending_intent: None,
@@ -58,8 +68,11 @@ impl ChatTab {
     }
 
     pub fn with_state(state: ui::InteractiveChatState) -> Self {
+        let initial_skills = state.active_skills.to_vec();
         Self {
             session_id: Some(state.session_id.clone()),
+            initial_skills,
+            attachable_skill_names: None,
             state: Some(state),
             focused: false,
             pending_intent: None,
@@ -94,7 +107,9 @@ impl ChatTab {
 
     pub fn set_state(&mut self, state: ui::InteractiveChatState) {
         self.session_id = Some(state.session_id.clone());
+        self.initial_skills = state.active_skills.to_vec();
         self.state = Some(state);
+        self.refresh_skill_warning();
         self.snapshot_loaded = true;
         self.last_snapshot_attempt = None;
     }
@@ -104,11 +119,14 @@ impl ChatTab {
         if let Some(state) = self.state.as_mut() {
             state.apply_chat_snapshot(snapshot);
         } else {
-            let mut state =
-                ui::InteractiveChatState::for_session(snapshot.session.session_id.clone());
+            let mut state = ui::InteractiveChatState::for_session_with_skills(
+                snapshot.session.session_id.clone(),
+                self.initial_skills.clone(),
+            );
             state.apply_chat_snapshot(snapshot);
             self.state = Some(state);
         }
+        self.refresh_skill_warning();
         self.snapshot_loaded = true;
         self.last_snapshot_attempt = None;
     }
@@ -159,6 +177,38 @@ impl ChatTab {
         self.last_watch_attempt = None;
         self.watch_in_flight = false;
     }
+
+    pub fn apply_attachable_skill_names(&mut self, attachable_names: Vec<String>) {
+        self.attachable_skill_names = Some(attachable_names);
+        self.refresh_skill_warning();
+    }
+
+    #[doc(hidden)]
+    pub fn set_attachable_skill_names_for_test(&mut self, names: Vec<String>) {
+        self.apply_attachable_skill_names(names);
+    }
+
+    fn refresh_skill_warning(&mut self) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        let Some(attachable_names) = self.attachable_skill_names.as_ref() else {
+            state.skill_warning_line = None;
+            return;
+        };
+        let missing: Vec<String> = state
+            .active_skills
+            .as_slice()
+            .iter()
+            .filter(|name| !attachable_names.iter().any(|candidate| candidate == *name))
+            .cloned()
+            .collect();
+        state.skill_warning_line = if missing.is_empty() {
+            None
+        } else {
+            Some(format!("unknown skills: {}", missing.join(",")))
+        };
+    }
 }
 
 impl DashboardTabPanel for ChatTab {
@@ -198,15 +248,29 @@ impl DashboardTabPanel for ChatTab {
                 state.scroll_transcript_bottom();
                 TabAction::Status("Chat transcript bottom".to_owned())
             }
-            InteractiveKeyAction::SubmitComposer => {
-                match state.composer.take_submit_text() {
-                    Some(prompt_text) => {
-                        self.pending_intent = Some(ChatIntent::SubmitPrompt { prompt_text });
-                        TabAction::Status("Chat submit requested".to_owned())
+            InteractiveKeyAction::SubmitComposer => match state.composer.take_submit_text() {
+                Some(prompt_text) => {
+                    if let Some(directive) = crate::client::parse_skill_directive(&prompt_text) {
+                        let message = {
+                            let outcome = state.active_skills.apply_directive(directive);
+                            state.skill_status_line = outcome.message.clone();
+                            outcome.message
+                        };
+                        self.refresh_skill_warning();
+                        return TabAction::Status(message);
                     }
-                    None => TabAction::Status("Chat composer is empty".to_owned()),
+                    let driver =
+                        crate::client::ChatSessionDriver::new("", state.session_id.clone())
+                            .with_active_skills(state.active_skills.to_vec());
+                    let command = driver.submit_command(prompt_text);
+                    self.pending_intent = Some(ChatIntent::SubmitPrompt {
+                        prompt_text: command.prompt_text,
+                        skill_names: command.skill_names,
+                    });
+                    TabAction::Status("Chat submit requested".to_owned())
                 }
-            }
+                None => TabAction::Status("Chat composer is empty".to_owned()),
+            },
             InteractiveKeyAction::Approve => {
                 if let Some(approval_request_id) = state.latest_approval_request_id.clone() {
                     self.pending_intent = Some(ChatIntent::Approve {
@@ -257,7 +321,11 @@ impl DashboardTabPanel for ChatTab {
         self.focused = true;
         if self.state.is_none() {
             if let Some(session_id) = self.session_id.clone() {
-                self.state = Some(ui::InteractiveChatState::for_session(session_id));
+                self.state = Some(ui::InteractiveChatState::for_session_with_skills(
+                    session_id,
+                    self.initial_skills.clone(),
+                ));
+                self.refresh_skill_warning();
             }
         }
     }
@@ -292,6 +360,13 @@ pub fn render_chat_tab_lines(
         redact_chat_frame_value(&state.session_id),
         state.latest_sequence_no
     ));
+    lines.push(redact_chat_frame_value(&state.skill_status_line));
+    if let Some(warning) = state.skill_warning_line.as_deref() {
+        lines.push(format!(
+            "skill warning: {}",
+            redact_chat_frame_value(warning)
+        ));
+    }
     lines.push(format!(
         "task={} {} | approval={} {}",
         state
@@ -345,9 +420,8 @@ pub fn render_chat_tab_lines(
         let prefix = if idx == 0 { "composer: " } else { "          " };
         lines.push(format!("{prefix}{}", redact_chat_frame_value(line)));
     }
-    lines.push(
-        "keys: Enter submit | Alt+Enter newline | Up/Down history | Ctrl+U clear".to_owned(),
-    );
+    lines
+        .push("keys: Enter submit | Alt+Enter newline | Up/Down history | Ctrl+U clear".to_owned());
     lines.push(format!(
         "status: {}",
         redact_chat_frame_value(&state.status_line)

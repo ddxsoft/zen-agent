@@ -277,7 +277,7 @@ pub async fn run_dashboard_diagnostics_once_for_test(
         dashboard::DashboardTab::Diagnostics,
         session_id.clone(),
     );
-    let mut panels = dashboard::DashboardPanels::operator_m5(session_id);
+    let mut panels = dashboard::DashboardPanels::operator_m5(session_id, Vec::new());
     panels.set_diagnostics_snapshot(snapshot);
     Ok(dashboard::render_dashboard_with_panels_to_string(
         &state, &panels, width, height,
@@ -316,9 +316,29 @@ pub async fn run_interactive_chat_script_for_test(
     width: u16,
     height: u16,
 ) -> Result<String> {
+    run_interactive_chat_script_with_skills_for_test(
+        endpoint,
+        session_id,
+        Vec::new(),
+        actions,
+        width,
+        height,
+    )
+    .await
+}
+
+pub async fn run_interactive_chat_script_with_skills_for_test(
+    endpoint: String,
+    session_id: String,
+    skill_names: Vec<String>,
+    actions: Vec<InteractiveChatTestAction>,
+    width: u16,
+    height: u16,
+) -> Result<String> {
     let snapshot =
         client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
-    let mut state = ui::InteractiveChatState::for_session(session_id.clone());
+    let mut state =
+        ui::InteractiveChatState::for_session_with_skills(session_id.clone(), skill_names);
     state.apply_chat_snapshot(&snapshot);
     let mut after_sequence_no = snapshot.session.runtime_event_count;
 
@@ -329,7 +349,14 @@ pub async fn run_interactive_chat_script_for_test(
                 let Some(prompt_text) = state.composer.take_submit_text() else {
                     continue;
                 };
-                client::submit_prompt(endpoint.clone(), session_id.clone(), prompt_text, vec![])
+                if let Some(directive) = client::parse_skill_directive(&prompt_text) {
+                    let outcome = state.active_skills.apply_directive(directive);
+                    state.skill_status_line = outcome.message;
+                    continue;
+                }
+                client::ChatSessionDriver::new(endpoint.clone(), session_id.clone())
+                    .with_active_skills(state.active_skills.to_vec())
+                    .submit_prompt(prompt_text)
                     .await
                     .context("interactive chat submit prompt failed")?;
             }
@@ -478,6 +505,25 @@ pub async fn run_dashboard_chat_script_for_test(
     width: u16,
     height: u16,
 ) -> Result<String> {
+    run_dashboard_chat_script_with_skills_for_test(
+        endpoint,
+        session_id,
+        Vec::new(),
+        actions,
+        width,
+        height,
+    )
+    .await
+}
+
+pub async fn run_dashboard_chat_script_with_skills_for_test(
+    endpoint: String,
+    session_id: String,
+    skill_names: Vec<String>,
+    actions: Vec<InteractiveChatTestAction>,
+    width: u16,
+    height: u16,
+) -> Result<String> {
     let snapshot =
         client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
     let mut dashboard_state = dashboard::DashboardState::new(
@@ -485,7 +531,7 @@ pub async fn run_dashboard_chat_script_for_test(
         dashboard::DashboardTab::Chat,
         Some(session_id.clone()),
     );
-    let mut panels = dashboard::DashboardPanels::operator_m3(Some(session_id.clone()));
+    let mut panels = dashboard::DashboardPanels::operator_m5(Some(session_id.clone()), skill_names);
     let mut after_sequence_no = snapshot.session.runtime_event_count;
     panels.set_chat_snapshot(snapshot);
 
@@ -798,7 +844,11 @@ pub async fn run_dashboard_mcp_script_for_test(
     ))
 }
 
-pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String) -> Result<()> {
+pub async fn run_interactive_chat_terminal(
+    endpoint: String,
+    session_id: String,
+    skill_names: Vec<String>,
+) -> Result<()> {
     use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
     use crossterm::{
         execute,
@@ -840,7 +890,8 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
 
     let snapshot =
         client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
-    let mut state = ui::InteractiveChatState::for_session(session_id.clone());
+    let mut state =
+        ui::InteractiveChatState::for_session_with_skills(session_id.clone(), skill_names);
     state.apply_chat_snapshot(&snapshot);
     let mut after_sequence_no = snapshot.session.runtime_event_count;
 
@@ -985,12 +1036,20 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
                             }
                             InteractiveKeyAction::SubmitComposer => {
                                 if let Some(prompt_text) = state.composer.take_submit_text() {
-                                    client::submit_prompt(
+                                    if let Some(directive) =
+                                        client::parse_skill_directive(&prompt_text)
+                                    {
+                                        let outcome =
+                                            state.active_skills.apply_directive(directive);
+                                        state.skill_status_line = outcome.message;
+                                        continue;
+                                    }
+                                    client::ChatSessionDriver::new(
                                         endpoint.clone(),
                                         session_id.clone(),
-                                        prompt_text,
-                                        vec![],
                                     )
+                                    .with_active_skills(state.active_skills.to_vec())
+                                    .submit_prompt(prompt_text)
                                     .await?;
                                 }
                             }

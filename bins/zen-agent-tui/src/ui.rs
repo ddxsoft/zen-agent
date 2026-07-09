@@ -38,6 +38,9 @@ use crate::composer::ComposerState;
 pub struct InteractiveChatState {
     pub session_id: String,
     pub composer: ComposerState,
+    pub active_skills: crate::client::ActiveSkillSet,
+    pub skill_status_line: String,
+    pub skill_warning_line: Option<String>,
     pub transcript_lines: Vec<String>,
     pub transcript_scroll_override: Option<u16>,
     pub assistant_stream_text: String,
@@ -64,9 +67,18 @@ pub struct InteractiveChatState {
 
 impl InteractiveChatState {
     pub fn for_session(session_id: String) -> Self {
+        Self::for_session_with_skills(session_id, Vec::<String>::new())
+    }
+
+    pub fn for_session_with_skills(session_id: String, skill_names: Vec<String>) -> Self {
+        let active_skills = crate::client::ActiveSkillSet::from_names(skill_names);
+        let skill_status_line = crate::client::format_skill_status(active_skills.as_slice());
         Self {
             session_id,
             composer: ComposerState::new(),
+            active_skills,
+            skill_status_line,
+            skill_warning_line: None,
             transcript_lines: Vec::new(),
             transcript_scroll_override: None,
             assistant_stream_text: String::new(),
@@ -90,6 +102,10 @@ impl InteractiveChatState {
             status_line: String::new(),
             runtime_events: Vec::new(),
         }
+    }
+
+    pub fn refresh_skill_status(&mut self) {
+        self.skill_status_line = crate::client::format_skill_status(self.active_skills.as_slice());
     }
 
     pub fn apply_runtime_event(&mut self, event: &RuntimeEventSnapshot) {
@@ -1898,8 +1914,8 @@ pub fn render_aggregated_diagnostics_for_test(
 pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
     let areas = Layout::vertical([
         Constraint::Length(10),
-        Constraint::Length(5),
-        Constraint::Length(11),
+        Constraint::Length(4),
+        Constraint::Min(12),
         Constraint::Length(4),
     ])
     .split(frame.area());
@@ -2046,9 +2062,14 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
     composer_lines.push(format!("status: {}", state.status_line));
     let composer_height = (composer_lines.len() as u16 + 2).clamp(4, 8);
 
+    let header_height = if state.skill_warning_line.is_some() {
+        12
+    } else {
+        11
+    };
     let areas = Layout::vertical([
-        Constraint::Length(10),
-        Constraint::Min(10),
+        Constraint::Length(header_height),
+        Constraint::Min(8),
         Constraint::Length(7),
         Constraint::Length(composer_height),
     ])
@@ -2080,10 +2101,15 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
         .map(|event| format!("{} {}", event.sequence_no, event.event_type))
         .collect::<Vec<_>>()
         .join("\n");
+    let skill_warning_line = state
+        .skill_warning_line
+        .as_deref()
+        .map(|warning| format!("\nskill warning: {warning}"))
+        .unwrap_or_default();
 
     frame.render_widget(
         Paragraph::new(format!(
-            "session: {} | latest_sequence: {}\ntask: {} {}\napproval: {} {}\napproval_safety: {}\ncontext: {}\nmemory: {}\nrecovery: {}\nbudget: {}/{}",
+            "session: {} | latest_sequence: {}\ntask: {} {}\napproval: {} {}\napproval_safety: {}\n{}{}\ncontext: {}\nmemory: {}\nrecovery: {}\nbudget: {}/{}",
             state.session_id,
             state.latest_sequence_no,
             state.latest_task_id.as_deref().unwrap_or(""),
@@ -2091,6 +2117,8 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
             state.latest_approval_request_id.as_deref().unwrap_or(""),
             state.latest_approval_state.as_deref().unwrap_or(""),
             format_interactive_approval_safety_summary(state),
+            state.skill_status_line,
+            skill_warning_line,
             state.latest_context_signal.as_deref().unwrap_or(""),
             state.latest_memory_signal.as_deref().unwrap_or(""),
             state.latest_recovery_signal.as_deref().unwrap_or(""),

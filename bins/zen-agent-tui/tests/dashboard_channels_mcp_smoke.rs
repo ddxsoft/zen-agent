@@ -757,7 +757,7 @@ fn mcp_tab_empty_state_is_operator_readable() {
 #[test]
 fn production_dashboard_mounts_channels_and_mcp_panels() {
     let source = read("src/dashboard/mod.rs");
-    assert!(source.contains("DashboardPanels::operator_m5(session_id.clone())"));
+    assert!(source.contains("DashboardPanels::operator_m5(session_id.clone(), skill_names)"));
     assert!(!source.contains("let mut panels = DashboardPanels::operator_m4(session_id.clone())"));
     assert!(!source.contains("let mut panels = DashboardPanels::operator_m3(session_id.clone())"));
 
@@ -766,7 +766,7 @@ fn production_dashboard_mounts_channels_and_mcp_panels() {
         zen_agent_tui::dashboard::DashboardTab::Channels,
         None,
     );
-    let panels = zen_agent_tui::dashboard::DashboardPanels::operator_m5(None);
+    let panels = zen_agent_tui::dashboard::DashboardPanels::operator_m5(None, Vec::new());
     let rendered =
         zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 120, 24);
 

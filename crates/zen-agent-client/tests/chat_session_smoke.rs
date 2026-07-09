@@ -1,0 +1,123 @@
+use zen_agent_client::chat_session::{
+    format_skill_status, parse_skill_directive, ActiveSkillSet, ChatSessionDriver, SkillDirective,
+    SkillDirectiveAction,
+};
+
+#[test]
+fn active_skill_set_trims_dedupes_and_preserves_order() {
+    let skills = ActiveSkillSet::from_names([
+        " skill.safe-execution ",
+        "",
+        "skill.codegen",
+        "skill.safe-execution",
+    ]);
+
+    assert_eq!(
+        skills.to_vec(),
+        vec![
+            "skill.safe-execution".to_owned(),
+            "skill.codegen".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn skill_directive_adds_and_removes_names() {
+    let add =
+        parse_skill_directive("/skill skill.safe-execution").expect("add directive should parse");
+    assert_eq!(
+        add,
+        SkillDirective {
+            action: SkillDirectiveAction::Add,
+            name: Some("skill.safe-execution".to_owned()),
+        }
+    );
+
+    let remove = parse_skill_directive(" /skill -skill.safe-execution ")
+        .expect("remove directive should parse");
+    assert_eq!(remove.action, SkillDirectiveAction::Remove);
+    assert_eq!(remove.name.as_deref(), Some("skill.safe-execution"));
+
+    let mut skills = ActiveSkillSet::default();
+    let outcome = skills.apply_directive(add);
+    assert!(outcome.changed);
+    assert_eq!(skills.to_vec(), vec!["skill.safe-execution".to_owned()]);
+
+    let outcome = skills.apply_directive(remove);
+    assert!(outcome.changed);
+    assert!(skills.as_slice().is_empty());
+}
+
+#[test]
+fn bare_skill_directive_lists_without_changing() {
+    let directive = parse_skill_directive("/skill").expect("bare directive should parse");
+    assert_eq!(directive.action, SkillDirectiveAction::List);
+    assert_eq!(directive.name, None);
+
+    let mut skills = ActiveSkillSet::from_names(["skill.safe-execution"]);
+    let outcome = skills.apply_directive(directive);
+    assert!(!outcome.changed);
+    assert_eq!(
+        outcome.active_skills,
+        vec!["skill.safe-execution".to_owned()]
+    );
+}
+
+#[test]
+fn skill_remove_with_empty_name_is_noop() {
+    let directive = parse_skill_directive("/skill -").expect("dash-only should parse");
+    assert_eq!(directive.action, SkillDirectiveAction::Remove);
+    assert_eq!(directive.name, None);
+
+    let mut skills = ActiveSkillSet::from_names(["skill.safe-execution"]);
+    let outcome = skills.apply_directive(directive);
+    assert!(!outcome.changed);
+    assert_eq!(skills.to_vec(), vec!["skill.safe-execution".to_owned()]);
+}
+
+#[test]
+fn normal_prompt_is_not_skill_directive() {
+    assert!(parse_skill_directive("please use /skill in text").is_none());
+    assert!(parse_skill_directive("/skills skill.safe-execution").is_none());
+}
+
+#[test]
+fn format_skill_status_truncates_long_lists() {
+    let long_name = "skill.".to_owned() + &"a".repeat(100);
+    let status = format_skill_status(&[long_name]);
+    assert!(status.starts_with("skills: "));
+    assert!(status.ends_with("..."));
+    let names_part = status.trim_start_matches("skills: ");
+    let without_ellipsis = names_part.trim_end_matches("...");
+    assert_eq!(without_ellipsis.chars().count(), 80);
+}
+
+#[test]
+fn submit_prompt_passes_skill_names() {
+    let driver = ChatSessionDriver::new("http://127.0.0.1:50051", "session-1")
+        .with_active_skills(["skill.safe-execution", "skill.codegen"]);
+
+    let command = driver.submit_command("hello");
+
+    assert_eq!(command.session_id, "session-1");
+    assert_eq!(command.prompt_text, "hello");
+    assert_eq!(
+        command.skill_names,
+        vec![
+            "skill.safe-execution".to_owned(),
+            "skill.codegen".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn chat_session_source_uses_skill_aware_submit_path() {
+    let source = include_str!("../src/chat_session.rs");
+
+    assert!(source.contains("submit_prompt_with_skills"));
+    assert!(source.contains("command.skill_names"));
+    assert!(
+        !source.contains("submit_prompt(endpoint") && !source.contains("skill_names: Vec::new()"),
+        "chat_session must not use a skill-blind submit path"
+    );
+}

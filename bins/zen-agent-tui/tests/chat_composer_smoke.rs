@@ -2,8 +2,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifi
 use std::fs;
 use std::path::Path;
 use zen_agent_tui::composer::{ComposerState, DEFAULT_HISTORY_CAPACITY};
-use zen_agent_tui::{handle_interactive_key_event, InteractiveKeyAction};
 use zen_agent_tui::ui::InteractiveChatState;
+use zen_agent_tui::{handle_interactive_key_event, InteractiveKeyAction};
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
     KeyEvent {
@@ -23,10 +23,7 @@ fn read(path: &str) -> String {
 fn multiline_submit_preserves_newlines() {
     let mut state = InteractiveChatState::for_session("session-1".to_owned());
     let _ = handle_interactive_key_event(&mut state, key(KeyCode::Char('a'), KeyModifiers::NONE));
-    let _ = handle_interactive_key_event(
-        &mut state,
-        key(KeyCode::Enter, KeyModifiers::ALT),
-    );
+    let _ = handle_interactive_key_event(&mut state, key(KeyCode::Enter, KeyModifiers::ALT));
     let _ = handle_interactive_key_event(&mut state, key(KeyCode::Char('b'), KeyModifiers::NONE));
 
     let action = handle_interactive_key_event(&mut state, key(KeyCode::Enter, KeyModifiers::NONE));
@@ -125,8 +122,7 @@ fn ctrl_u_clears_composer_without_submit() {
 fn alt_enter_inserts_newline_without_submit() {
     let mut state = InteractiveChatState::for_session("session-1".to_owned());
     state.composer.insert_str("line1");
-    let action =
-        handle_interactive_key_event(&mut state, key(KeyCode::Enter, KeyModifiers::ALT));
+    let action = handle_interactive_key_event(&mut state, key(KeyCode::Enter, KeyModifiers::ALT));
     assert_eq!(action, InteractiveKeyAction::Noop);
     assert_eq!(state.composer.display_text(), "line1\n");
 }

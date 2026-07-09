@@ -2,6 +2,7 @@ pub mod approval;
 pub mod autonomy;
 pub mod call;
 pub mod channel;
+pub mod chat_session;
 pub mod compatibility;
 pub mod config;
 pub mod connect;
@@ -28,6 +29,10 @@ pub use approval::*;
 pub use autonomy::*;
 pub use call::*;
 pub use channel::*;
+pub use chat_session::{
+    format_skill_status, parse_skill_directive, ActiveSkillSet, ChatSessionDriver,
+    ChatSubmitPromptCommand, SkillDirective, SkillDirectiveAction, SkillDirectiveOutcome,
+};
 pub use compatibility::*;
 pub use config::{
     default_profile_dir, resolve_service_endpoint, service_endpoint, service_endpoint_with_profile,

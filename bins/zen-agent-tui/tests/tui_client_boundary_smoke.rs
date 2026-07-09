@@ -147,7 +147,7 @@ fn dashboard_production_registry_uses_m5_panels() {
     let dashboard = read("src/dashboard/mod.rs");
     assert!(dashboard.contains("pub fn operator_m5("));
     assert!(dashboard.contains("Box::new(diagnostics_tab::DiagnosticsTab::new"));
-    assert!(dashboard.contains("DashboardPanels::operator_m5(session_id.clone())"));
+    assert!(dashboard.contains("DashboardPanels::operator_m5(session_id.clone(), skill_names)"));
     assert!(
         !dashboard.contains("let mut panels = DashboardPanels::operator_m4(session_id.clone())")
     );

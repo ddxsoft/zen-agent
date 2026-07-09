@@ -63,6 +63,14 @@ fn session_module_reexports_session_rpc_functions() {
 }
 
 #[test]
+fn chat_session_module_reexports_driver_and_skill_helpers() {
+    let _: fn(&str) -> Option<zen_agent_client::SkillDirective> =
+        zen_agent_client::parse_skill_directive;
+    let driver = zen_agent_client::ChatSessionDriver::new("http://127.0.0.1:50051", "session-1");
+    assert_eq!(driver.session_id(), "session-1");
+}
+
+#[test]
 fn task_module_reexports_task_rpc_functions() {
     let _: fn(String) -> _ = zen_agent_client::list_tasks;
     let _: fn(String, String) -> _ = zen_agent_client::get_task;

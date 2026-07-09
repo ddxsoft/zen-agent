@@ -169,8 +169,10 @@ fn operator_m5_mounts_real_diagnostics_panel() {
         DashboardTab::Diagnostics,
         Some("session-m5".to_owned()),
     );
-    let mut panels =
-        zen_agent_tui::dashboard::DashboardPanels::operator_m5(Some("session-m5".to_owned()));
+    let mut panels = zen_agent_tui::dashboard::DashboardPanels::operator_m5(
+        Some("session-m5".to_owned()),
+        Vec::new(),
+    );
 
     assert!(panels.set_diagnostics_snapshot(aggregated_snapshot()));
     let rendered =
@@ -190,7 +192,7 @@ fn run_dashboard_uses_operator_m5_registry() {
     .expect("dashboard mod");
 
     assert!(source.contains("pub fn operator_m5("));
-    assert!(source.contains("DashboardPanels::operator_m5(session_id.clone())"));
+    assert!(source.contains("DashboardPanels::operator_m5(session_id.clone(), skill_names)"));
     assert!(!source.contains("let mut panels = DashboardPanels::operator_m4(session_id.clone())"));
 }
 
@@ -201,7 +203,7 @@ fn dashboard_diagnostics_does_not_claim_memory_evidence_tab() {
         DashboardTab::Diagnostics,
         None,
     );
-    let mut panels = zen_agent_tui::dashboard::DashboardPanels::operator_m5(None);
+    let mut panels = zen_agent_tui::dashboard::DashboardPanels::operator_m5(None, Vec::new());
     panels.set_diagnostics_snapshot(aggregated_snapshot());
 
     let rendered =

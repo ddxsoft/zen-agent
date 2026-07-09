@@ -156,13 +156,16 @@ impl DashboardPanels {
         ])
     }
 
-    pub fn operator_m5(session_id: Option<String>) -> Self {
+    pub fn operator_m5(session_id: Option<String>, skill_names: Vec<String>) -> Self {
         use std::time::Duration;
 
         Self::new(vec![
             Box::new(status_tab::StatusTab::new(Duration::from_secs(2))),
             Box::new(tasks_tab::TasksTab::new()),
-            Box::new(chat_tab::ChatTab::new(session_id.clone())),
+            Box::new(chat_tab::ChatTab::new_with_skills(
+                session_id.clone(),
+                skill_names,
+            )),
             Box::new(channels_tab::ChannelsTab::new()),
             Box::new(mcp_tab::McpTab::new()),
             Box::new(diagnostics_tab::DiagnosticsTab::new(
@@ -236,6 +239,15 @@ impl DashboardPanels {
             .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
             .map(|panel| {
                 panel.apply_snapshot(&snapshot);
+            })
+            .is_some()
+    }
+
+    pub fn apply_chat_skill_catalog(&mut self, names: Vec<String>) -> bool {
+        self.panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .map(|panel| {
+                panel.apply_attachable_skill_names(names);
             })
             .is_some()
     }
@@ -498,7 +510,13 @@ impl DashboardPanels {
         let Some(prompt_text) = state.composer.take_submit_text() else {
             return Err(anyhow::anyhow!("Dashboard Chat composer is empty"));
         };
-        chat.set_pending_intent_for_test(chat_tab::ChatIntent::SubmitPrompt { prompt_text });
+        let driver = crate::client::ChatSessionDriver::new("", state.session_id.clone())
+            .with_active_skills(state.active_skills.to_vec());
+        let command = driver.submit_command(prompt_text);
+        chat.set_pending_intent_for_test(chat_tab::ChatIntent::SubmitPrompt {
+            prompt_text: command.prompt_text,
+            skill_names: command.skill_names,
+        });
         Ok(())
     }
 
@@ -790,6 +808,7 @@ pub enum DashboardDataEvent {
     ChatSnapshot(Result<crate::client::ChatWorkflowSnapshot, String>),
     ChatRuntimeEvents(Result<Vec<crate::client::RuntimeEventSnapshot>, String>),
     ChatIntent(Result<crate::client::ChatWorkflowSnapshot, String>),
+    ChatSkillCatalog(Result<Vec<String>, String>),
     ChannelsSnapshot(Result<channels_tab::ChannelReviewSnapshot, String>),
     ChannelIntent(Result<channels_tab::ChannelReviewSnapshot, String>),
     McpServers(Result<Vec<crate::client::McpServerOperatorSnapshot>, String>),
@@ -806,6 +825,8 @@ pub struct DashboardRefreshState {
     chat_snapshot_in_flight: bool,
     chat_watch_in_flight: bool,
     chat_intent_in_flight: bool,
+    chat_skill_catalog_in_flight: bool,
+    chat_skill_catalog_loaded: bool,
     channels_in_flight: bool,
     channel_intent_in_flight: bool,
     mcp_servers_in_flight: bool,
@@ -944,8 +965,13 @@ async fn execute_chat_intent(
     intent: chat_tab::ChatIntent,
 ) -> Result<crate::client::ChatWorkflowSnapshot, String> {
     match intent {
-        chat_tab::ChatIntent::SubmitPrompt { prompt_text } => {
-            crate::client::submit_prompt(endpoint.clone(), session_id.clone(), prompt_text, vec![])
+        chat_tab::ChatIntent::SubmitPrompt {
+            prompt_text,
+            skill_names,
+        } => {
+            crate::client::ChatSessionDriver::new(endpoint.clone(), session_id.clone())
+                .with_active_skills(skill_names)
+                .submit_prompt(prompt_text)
                 .await
                 .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
         }
@@ -1178,6 +1204,25 @@ fn schedule_dashboard_data_refresh(
     }
 
     if state.active_tab == DashboardTab::Chat {
+        if !refresh.chat_skill_catalog_loaded && !refresh.chat_skill_catalog_in_flight {
+            refresh.chat_skill_catalog_in_flight = true;
+            let endpoint = state.endpoint.clone();
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let result = crate::client::list_skill_packages(endpoint)
+                    .await
+                    .map(|packages| {
+                        packages
+                            .into_iter()
+                            .filter(|package| package.is_attachable)
+                            .map(|package| package.name)
+                            .collect::<Vec<_>>()
+                    })
+                    .map_err(|err| redact_dashboard_metadata(&err.to_string()));
+                let _ = tx.send(DashboardDataEvent::ChatSkillCatalog(result));
+            });
+        }
+
         if let Some(session_id) = state.session_id.clone() {
             if !refresh.chat_intent_in_flight {
                 if let Some(intent) = panels.take_chat_intent() {
@@ -1382,6 +1427,18 @@ pub fn drain_dashboard_data_events(
                 refresh.chat_intent_in_flight = false;
                 state.status_line = format!("Chat intent failed: {message}");
             }
+            DashboardDataEvent::ChatSkillCatalog(Ok(names)) => {
+                refresh.chat_skill_catalog_in_flight = false;
+                refresh.chat_skill_catalog_loaded = true;
+                if panels.apply_chat_skill_catalog(names) {
+                    state.status_line = "Chat skill catalog loaded".to_owned();
+                }
+            }
+            DashboardDataEvent::ChatSkillCatalog(Err(message)) => {
+                refresh.chat_skill_catalog_in_flight = false;
+                refresh.chat_skill_catalog_loaded = true;
+                state.status_line = format!("Chat skill catalog unavailable: {message}");
+            }
             DashboardDataEvent::ChannelsSnapshot(Ok(snapshot)) => {
                 refresh.channels_in_flight = false;
                 if panels.set_channels_snapshot(snapshot) {
@@ -1451,6 +1508,7 @@ pub async fn run_dashboard(
     endpoint: String,
     initial_tab: DashboardTab,
     session_id: Option<String>,
+    skill_names: Vec<String>,
 ) -> anyhow::Result<()> {
     use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
     use crossterm::{
@@ -1493,7 +1551,7 @@ pub async fn run_dashboard(
     }
 
     let mut state = DashboardState::new(endpoint, initial_tab, session_id.clone());
-    let mut panels = DashboardPanels::operator_m5(session_id.clone());
+    let mut panels = DashboardPanels::operator_m5(session_id.clone(), skill_names);
     let (data_tx, mut data_rx) = tokio::sync::mpsc::unbounded_channel();
     let mut refresh = DashboardRefreshState::default();
     if let Some(panel) = panels.panel_mut(state.active_tab) {
@@ -1530,15 +1588,13 @@ pub async fn run_dashboard(
 
             if event::poll(Duration::from_millis(50))? {
                 match event::read()? {
-                    Event::Key(key) => {
-                        match handle_dashboard_key(&mut state, &mut panels, key) {
-                            DashboardAction::Quit => break,
-                            DashboardAction::None
-                            | DashboardAction::SwitchTab(_)
-                            | DashboardAction::ToggleHelp
-                            | DashboardAction::CloseHelp => {}
-                        }
-                    }
+                    Event::Key(key) => match handle_dashboard_key(&mut state, &mut panels, key) {
+                        DashboardAction::Quit => break,
+                        DashboardAction::None
+                        | DashboardAction::SwitchTab(_)
+                        | DashboardAction::ToggleHelp
+                        | DashboardAction::CloseHelp => {}
+                    },
                     Event::Paste(text) => {
                         if state.active_tab == DashboardTab::Chat {
                             let _ = panels.paste_into_active_chat_composer(&text);
