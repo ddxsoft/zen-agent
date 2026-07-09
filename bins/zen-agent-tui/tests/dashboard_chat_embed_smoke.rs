@@ -1,6 +1,10 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+use std::fs;
+use std::path::Path;
 use zen_agent_tui::dashboard::chat_tab::{render_chat_tab_lines, ChatIntent, ChatTab};
-use zen_agent_tui::dashboard::DashboardTabPanel;
+use zen_agent_tui::dashboard::{
+    DashboardAction, DashboardPanels, DashboardState, DashboardTab, DashboardTabPanel,
+};
 use zen_agent_tui::{ui, InteractiveKeyAction};
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
@@ -10,6 +14,11 @@ fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
         kind: KeyEventKind::Press,
         state: KeyEventState::NONE,
     }
+}
+
+fn read(path: &str) -> String {
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path))
+        .unwrap_or_else(|err| panic!("failed to read {path}: {err}"))
 }
 
 #[test]
@@ -143,4 +152,66 @@ fn chat_tab_esc_does_not_queue_exit_intent() {
         )
     );
     assert_eq!(panel.take_pending_intent(), None);
+}
+
+#[test]
+fn operator_m3_mounts_real_chat_tab_and_keeps_status_tasks_real() {
+    let state = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Chat,
+        Some("session-1".to_owned()),
+    );
+    let panels = DashboardPanels::operator_m3(Some("session-1".to_owned()));
+    let rendered =
+        zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 140, 30);
+
+    assert!(rendered.contains("Active: Chat"));
+    assert!(rendered.contains("session-1"));
+    assert!(!rendered.contains("Chat panel will be implemented in V0.12.1-M3"));
+
+    let status = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Status,
+        None,
+    );
+    let status_rendered =
+        zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&status, &panels, 140, 30);
+    assert!(!status_rendered.contains("Status panel will be implemented in V0.12.1-M2"));
+}
+
+#[test]
+fn global_f_keys_and_ctrl_q_still_win_over_chat_composer() {
+    let mut state = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Chat,
+        Some("session-1".to_owned()),
+    );
+    let mut panels = DashboardPanels::operator_m3(Some("session-1".to_owned()));
+
+    assert_eq!(
+        zen_agent_tui::dashboard::handle_dashboard_key(
+            &mut state,
+            &mut panels,
+            key(KeyCode::F(1), KeyModifiers::NONE),
+        ),
+        DashboardAction::SwitchTab(DashboardTab::Status)
+    );
+    assert_eq!(state.active_tab, DashboardTab::Status);
+
+    state.active_tab = DashboardTab::Chat;
+    assert_eq!(
+        zen_agent_tui::dashboard::handle_dashboard_key(
+            &mut state,
+            &mut panels,
+            key(KeyCode::Char('q'), KeyModifiers::CONTROL),
+        ),
+        DashboardAction::Quit
+    );
+}
+
+#[test]
+fn run_dashboard_mounts_operator_m3_panels() {
+    let source = read("src/dashboard/mod.rs");
+    assert!(source.contains("DashboardPanels::operator_m3(session_id.clone())"));
+    assert!(!source.contains("let mut panels = DashboardPanels::operator_m2();"));
 }

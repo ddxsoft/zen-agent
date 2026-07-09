@@ -303,9 +303,10 @@ fn m2_dashboard_keeps_later_tabs_static() {
 }
 
 #[test]
-fn run_dashboard_mounts_operator_m2_panels() {
+fn run_dashboard_mounts_operator_m3_panels_after_chat_embed() {
     let source = read("src/dashboard/mod.rs");
-    assert!(source.contains("DashboardPanels::operator_m2()"));
+    assert!(source.contains("DashboardPanels::operator_m3(session_id.clone())"));
+    assert!(!source.contains("let mut panels = DashboardPanels::operator_m2();"));
     assert!(!source.contains("let mut panels = DashboardPanels::static_skeleton();"));
 }
 
