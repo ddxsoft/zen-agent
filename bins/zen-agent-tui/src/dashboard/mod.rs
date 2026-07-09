@@ -1,6 +1,7 @@
 pub mod channels_tab;
 pub mod chat_tab;
 pub mod keys;
+pub mod mcp_tab;
 pub mod status_tab;
 pub mod tasks_tab;
 
@@ -149,7 +150,7 @@ impl DashboardPanels {
             Box::new(tasks_tab::TasksTab::new()),
             Box::new(chat_tab::ChatTab::new(session_id)),
             Box::new(channels_tab::ChannelsTab::new()),
-            Box::new(StaticTabPanel::new(DashboardTab::Mcp)),
+            Box::new(mcp_tab::McpTab::new()),
             Box::new(StaticTabPanel::new(DashboardTab::Diagnostics)),
         ])
     }

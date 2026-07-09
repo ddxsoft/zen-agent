@@ -568,3 +568,156 @@ fn sqlite_url_from_path(path: PathBuf) -> String {
     let normalized = path.to_string_lossy().replace('\\', "/");
     format!("sqlite://{normalized}")
 }
+
+fn mcp_server(
+    server_id: &str,
+    enabled: bool,
+    authorization_state: Option<&str>,
+) -> zen_agent_tui::client::McpServerOperatorSnapshot {
+    zen_agent_tui::client::McpServerOperatorSnapshot {
+        server_id: server_id.to_owned(),
+        display_name: format!("Server {server_id}"),
+        enabled,
+        transport: "stdio".to_owned(),
+        endpoint_summary: String::new(),
+        network_egress_posture: "not_required".to_owned(),
+        tls_policy: "not_applicable".to_owned(),
+        runtime_state: "ready".to_owned(),
+        reason_code: "mcp.operator.ready".to_owned(),
+        config_digest: format!("sha256:{server_id}"),
+        startup_policy: "manual".to_owned(),
+        read_only: true,
+        credential_refs: vec!["tenant_access_token=hidden".to_owned()],
+        trust_state: "trusted".to_owned(),
+        allowed_tool_name_prefixes: vec![format!("mcp.{server_id}.")],
+        allowed_resource_uri_prefixes: vec![format!("mcp://{server_id}/")],
+        latest_check: None,
+        next_action: "none".to_owned(),
+        runtime_kind: "process".to_owned(),
+        runtime_source: "system".to_owned(),
+        runtime_resolution_state: "resolved".to_owned(),
+        runtime_version: "1.0.0".to_owned(),
+        runtime_path_label: "fake-docs".to_owned(),
+        runtime_reason_code: String::new(),
+        authorization_state: authorization_state.map(str::to_owned),
+        authorization_reason_code: authorization_state.map(|_| "mcp.oauth.pkce.pending".to_owned()),
+        authorization_expiry: None,
+        authorization_redaction_marker: Some("AUTH_MARKER".to_owned()),
+    }
+}
+
+fn mcp_authorization(server_id: &str) -> zen_agent_tui::client::McpAuthorizationSnapshot {
+    zen_agent_tui::client::McpAuthorizationSnapshot {
+        server_id: server_id.to_owned(),
+        state: "PENDING".to_owned(),
+        reason_code: "mcp.oauth.pkce.pending".to_owned(),
+        job_id: "job-1".to_owned(),
+        job_state: "PENDING".to_owned(),
+        next_action: "Open authorization URL".to_owned(),
+        redaction_marker: "REDACTED_AUTH".to_owned(),
+        grant_type: "authorization_code_pkce".to_owned(),
+        binding_digest: "digest:redacted".to_owned(),
+    }
+}
+
+#[test]
+fn mcp_tab_shows_redacted_auth_state() {
+    let mut tab = zen_agent_tui::dashboard::mcp_tab::McpTab::new();
+    tab.set_servers(vec![mcp_server(
+        "docs_http",
+        true,
+        Some("authorization_required"),
+    )]);
+    tab.set_authorization_status(Some(mcp_authorization("docs_http")));
+
+    let rendered = zen_agent_tui::dashboard::mcp_tab::render_mcp_tab_lines(&tab, true).join("\n");
+
+    assert!(rendered.contains("docs_http"));
+    assert!(rendered.contains("REDACTED_AUTH"));
+    assert!(rendered.contains("AUTH_MARKER"));
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("client_secret"));
+}
+
+#[test]
+fn mcp_enable_disable_keys_queue_set_enabled_intents() {
+    let mut tab = zen_agent_tui::dashboard::mcp_tab::McpTab::new();
+    tab.set_servers(vec![mcp_server("docs_http", true, None)]);
+
+    assert_eq!(
+        tab.handle_key(key(KeyCode::Char('d'), KeyModifiers::NONE)),
+        zen_agent_tui::dashboard::TabAction::Status(
+            "queued disable MCP server docs_http".to_owned()
+        )
+    );
+    assert_eq!(
+        tab.take_pending_intent().unwrap(),
+        zen_agent_tui::dashboard::mcp_tab::McpIntent::SetEnabled {
+            server_id: "docs_http".to_owned(),
+            enabled: false,
+            reason: "disabled from tui dashboard".to_owned(),
+        }
+    );
+
+    assert_eq!(
+        tab.handle_key(key(KeyCode::Char('e'), KeyModifiers::NONE)),
+        zen_agent_tui::dashboard::TabAction::Status(
+            "queued enable MCP server docs_http".to_owned()
+        )
+    );
+    assert_eq!(
+        tab.take_pending_intent().unwrap(),
+        zen_agent_tui::dashboard::mcp_tab::McpIntent::SetEnabled {
+            server_id: "docs_http".to_owned(),
+            enabled: true,
+            reason: "enabled from tui dashboard".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn mcp_enter_opens_detail_and_queues_authorization_inspect() {
+    let mut tab = zen_agent_tui::dashboard::mcp_tab::McpTab::new();
+    tab.set_servers(vec![mcp_server("docs_http", true, None)]);
+
+    assert_eq!(
+        tab.handle_key(key(KeyCode::Enter, KeyModifiers::NONE)),
+        zen_agent_tui::dashboard::TabAction::Status(
+            "requested MCP authorization docs_http".to_owned()
+        )
+    );
+    assert_eq!(
+        tab.take_pending_intent().unwrap(),
+        zen_agent_tui::dashboard::mcp_tab::McpIntent::InspectAuthorization {
+            server_id: "docs_http".to_owned(),
+        }
+    );
+    let rendered = zen_agent_tui::dashboard::mcp_tab::render_mcp_tab_lines(&tab, true).join("\n");
+    assert!(rendered.contains("MCP Detail"));
+    assert!(rendered.contains("docs_http"));
+}
+
+#[test]
+fn mcp_selection_moves_between_servers() {
+    let mut tab = zen_agent_tui::dashboard::mcp_tab::McpTab::new();
+    tab.set_servers(vec![
+        mcp_server("alpha", true, None),
+        mcp_server("beta", false, None),
+    ]);
+
+    assert_eq!(
+        tab.handle_key(key(KeyCode::Down, KeyModifiers::NONE)),
+        zen_agent_tui::dashboard::TabAction::Status("selected MCP server beta".to_owned())
+    );
+    let rendered = zen_agent_tui::dashboard::mcp_tab::render_mcp_tab_lines(&tab, true).join("\n");
+    assert!(rendered.contains("> beta"));
+}
+
+#[test]
+fn mcp_tab_empty_state_is_operator_readable() {
+    let tab = zen_agent_tui::dashboard::mcp_tab::McpTab::new();
+    let rendered = zen_agent_tui::dashboard::mcp_tab::render_mcp_tab_lines(&tab, true).join("\n");
+
+    assert!(rendered.contains("Active: MCP"));
+    assert!(rendered.contains("no MCP servers reported by service"));
+}
