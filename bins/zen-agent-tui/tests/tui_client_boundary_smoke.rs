@@ -84,6 +84,9 @@ fn dashboard_source_has_no_direct_grpc_mapping_or_legacy_chat_loop_call() {
         "src/dashboard/chat_tab.rs",
         "src/dashboard/status_tab.rs",
         "src/dashboard/tasks_tab.rs",
+        "src/dashboard/channels_tab.rs",
+        "src/dashboard/mcp_tab.rs",
+        "src/dashboard/diagnostics_tab.rs",
     ] {
         let source = read(path);
         for forbidden in [
@@ -114,12 +117,52 @@ fn legacy_product_routes_do_not_call_test_helpers() {
 }
 
 #[test]
+fn legacy_view_routes_remain_available_after_dashboard_m5() {
+    let main = read("src/main.rs");
+    for view in [
+        "Status",
+        "Tasks",
+        "Session",
+        "Task",
+        "Chat",
+        "ChannelReview",
+        "AggregatedDiagnostics",
+        "MemoryEvidence",
+        "McpAuthorization",
+    ] {
+        assert!(
+            main.contains(&format!("View::{view}")),
+            "missing View::{view}"
+        );
+    }
+    assert!(main.contains("DashboardView::AggregatedDiagnostics"));
+    assert!(main.contains("DashboardView::MemoryEvidence"));
+    assert!(main.contains("run_memory_evidence_once_for_test"));
+    assert!(!main.contains("run_channel_review_once_for_test(endpoint"));
+    assert!(!main.contains("run_mcp_authorization_once_for_test(endpoint"));
+}
+
+#[test]
+fn dashboard_production_registry_uses_m5_panels() {
+    let dashboard = read("src/dashboard/mod.rs");
+    assert!(dashboard.contains("pub fn operator_m5("));
+    assert!(dashboard.contains("Box::new(diagnostics_tab::DiagnosticsTab::new"));
+    assert!(dashboard.contains("DashboardPanels::operator_m5(session_id.clone())"));
+    assert!(
+        !dashboard.contains("let mut panels = DashboardPanels::operator_m4(session_id.clone())")
+    );
+}
+
+#[test]
 fn dashboard_tabs_do_not_own_nested_terminal_loops() {
     for path in [
         "src/dashboard/keys.rs",
         "src/dashboard/chat_tab.rs",
         "src/dashboard/status_tab.rs",
         "src/dashboard/tasks_tab.rs",
+        "src/dashboard/channels_tab.rs",
+        "src/dashboard/mcp_tab.rs",
+        "src/dashboard/diagnostics_tab.rs",
     ] {
         let source = read(path);
         assert!(!source.contains("EnterAlternateScreen"));

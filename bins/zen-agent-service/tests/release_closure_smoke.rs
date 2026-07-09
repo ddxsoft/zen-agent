@@ -4626,3 +4626,125 @@ fn v0_12_0_boundary_audit_keeps_clients_thin_and_json_redacted() {
         );
     }
 }
+
+#[test]
+fn v0_12_1_release_closure_links_dashboard_operator_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.1/2026-07-07-zen-agent-v0.12.1-tui-operator-dashboard-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.1/2026-07-07-zen-agent-v0.12.1-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.1/2026-07-09-zen-agent-v0.12.1-release-closure.md",
+    );
+    let operator = read_workspace_file(
+        "docs/operations/2026-07-09-zen-agent-v0.12.1-tui-dashboard-operator-guide.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-09-zen-agent-v0.12.1-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-09-zen-agent-v0.12.1-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-07-09-zen-agent-v0.12.1-release-validation-notes.md",
+    );
+    let evidence = read_workspace_file(
+        "docs/plans/v0.12.1/2026-07-09-zen-agent-v0.12.1-m5-implementation-evidence.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let source = format!(
+        "{design}\n{milestones}\n{closure}\n{operator}\n{limitations}\n{rollback}\n{validation}\n{evidence}\n{matrix}"
+    );
+
+    for milestone in [
+        "V0.12.1-M1",
+        "V0.12.1-M2",
+        "V0.12.1-M3",
+        "V0.12.1-M4",
+        "V0.12.1-M5",
+    ] {
+        assert!(source.contains(milestone), "missing milestone {milestone}");
+    }
+
+    for contract in [
+        "TUI Operator Dashboard And Interactive Panels",
+        "default Tab=Status",
+        "F1-F6",
+        "F6 Diagnostics",
+        "single Dashboard event loop",
+        "Dashboard Chat tab",
+        "Channels approve/reject/reset",
+        "MCP enable/disable",
+        "fetch_aggregated_diagnostics",
+        "legacy --view compatibility",
+        "Memory Evidence remains --view memory-evidence --once",
+        "operator guide",
+        "known limitations",
+        "rollback boundary",
+        "cargo test -q -j 1",
+    ] {
+        assert!(
+            source.contains(contract),
+            "missing v0.12.1 release contract {contract}"
+        );
+    }
+
+    assert!(
+        closure.contains("2026-07-09-zen-agent-v0.12.1-m5-release-closure-implementation-plan.md")
+    );
+    assert!(closure.contains("2026-07-09-zen-agent-v0.12.1-m5-implementation-evidence.md"));
+}
+
+#[test]
+fn v0_12_1_boundary_audit_keeps_dashboard_thin_compatible_and_redacted() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.1/2026-07-09-zen-agent-v0.12.1-release-closure.md",
+    );
+    let operator = read_workspace_file(
+        "docs/operations/2026-07-09-zen-agent-v0.12.1-tui-dashboard-operator-guide.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-09-zen-agent-v0.12.1-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-09-zen-agent-v0.12.1-rollback-boundary.md");
+    let source = format!("{closure}\n{operator}\n{limitations}\n{rollback}");
+    let lower = source.to_ascii_lowercase();
+
+    for required in [
+        "thin client",
+        "zen-agent-client",
+        "no local feishu api",
+        "no local mcp api",
+        "legacy --view remains supported",
+        "memory evidence is not a dashboard tab",
+        "no multiline composer",
+        "no session sidebar",
+        "no streaming push default",
+        "no zen chat repl",
+        "tenant access token",
+        "app secret",
+        "verification token",
+        "encrypt key",
+        "bearer token",
+        "secret",
+        "credential",
+    ] {
+        assert!(lower.contains(required), "missing boundary {required}");
+    }
+
+    for forbidden_claim in [
+        "memory evidence dashboard tab is available",
+        "multiline composer is available",
+        "session sidebar is available",
+        "streaming push is default",
+        "zen chat repl is available",
+        "tui calls feishu directly",
+        "tui calls mcp directly",
+        "dashboard stores binding truth",
+    ] {
+        assert!(
+            !lower.contains(forbidden_claim),
+            "forbidden claim {forbidden_claim}"
+        );
+    }
+}

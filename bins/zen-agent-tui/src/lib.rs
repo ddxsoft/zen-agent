@@ -253,6 +253,34 @@ pub async fn run_aggregated_diagnostics_once_for_test(
     ))
 }
 
+pub async fn run_dashboard_diagnostics_once_for_test(
+    endpoint: String,
+    session_id: Option<String>,
+    goal_id: Option<String>,
+    channel_adapter_id: Option<String>,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let snapshot = client::fetch_aggregated_diagnostics(
+        endpoint.clone(),
+        session_id.clone(),
+        goal_id,
+        channel_adapter_id,
+        20,
+    )
+    .await?;
+    let state = dashboard::DashboardState::new(
+        endpoint,
+        dashboard::DashboardTab::Diagnostics,
+        session_id.clone(),
+    );
+    let mut panels = dashboard::DashboardPanels::operator_m5(session_id);
+    panels.set_diagnostics_snapshot(snapshot);
+    Ok(dashboard::render_dashboard_with_panels_to_string(
+        &state, &panels, width, height,
+    ))
+}
+
 pub async fn run_memory_evidence_once_for_test(
     endpoint: String,
     workspace_id: String,

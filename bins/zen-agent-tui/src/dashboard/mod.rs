@@ -1,5 +1,6 @@
 pub mod channels_tab;
 pub mod chat_tab;
+pub mod diagnostics_tab;
 pub mod keys;
 pub mod mcp_tab;
 pub mod status_tab;
@@ -152,6 +153,21 @@ impl DashboardPanels {
             Box::new(channels_tab::ChannelsTab::new()),
             Box::new(mcp_tab::McpTab::new()),
             Box::new(StaticTabPanel::new(DashboardTab::Diagnostics)),
+        ])
+    }
+
+    pub fn operator_m5(session_id: Option<String>) -> Self {
+        use std::time::Duration;
+
+        Self::new(vec![
+            Box::new(status_tab::StatusTab::new(Duration::from_secs(2))),
+            Box::new(tasks_tab::TasksTab::new()),
+            Box::new(chat_tab::ChatTab::new(session_id.clone())),
+            Box::new(channels_tab::ChannelsTab::new()),
+            Box::new(mcp_tab::McpTab::new()),
+            Box::new(diagnostics_tab::DiagnosticsTab::new(
+                session_id, None, None, 20,
+            )),
         ])
     }
 
@@ -338,6 +354,56 @@ impl DashboardPanels {
         self.panel_mut(DashboardTab::Mcp)
             .and_then(|panel| panel.as_any_mut().downcast_mut::<mcp_tab::McpTab>())
             .and_then(mcp_tab::McpTab::take_pending_intent)
+    }
+
+    pub fn set_diagnostics_snapshot(
+        &mut self,
+        snapshot: crate::client::AggregatedDiagnosticsSnapshot,
+    ) -> bool {
+        self.panel_mut(DashboardTab::Diagnostics)
+            .and_then(|panel| {
+                panel
+                    .as_any_mut()
+                    .downcast_mut::<diagnostics_tab::DiagnosticsTab>()
+            })
+            .map(|panel| {
+                panel.set_snapshot(snapshot);
+            })
+            .is_some()
+    }
+
+    pub fn diagnostics_refresh_requested(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Diagnostics)
+            .and_then(|panel| {
+                panel
+                    .as_any_mut()
+                    .downcast_mut::<diagnostics_tab::DiagnosticsTab>()
+            })
+            .map(|panel| panel.refresh_requested())
+            .unwrap_or(false)
+    }
+
+    pub fn mark_diagnostics_refresh_attempted(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Diagnostics)
+            .and_then(|panel| {
+                panel
+                    .as_any_mut()
+                    .downcast_mut::<diagnostics_tab::DiagnosticsTab>()
+            })
+            .map(|panel| {
+                panel.mark_refresh_attempted();
+            })
+            .is_some()
+    }
+
+    pub fn diagnostics_filters(&mut self) -> Option<diagnostics_tab::DiagnosticsFilters> {
+        self.panel_mut(DashboardTab::Diagnostics)
+            .and_then(|panel| {
+                panel
+                    .as_any_mut()
+                    .downcast_mut::<diagnostics_tab::DiagnosticsTab>()
+            })
+            .map(|panel| panel.filters().clone())
     }
 
     pub fn chat_snapshot_requested(&mut self) -> bool {
@@ -715,6 +781,7 @@ pub enum DashboardDataEvent {
     McpServers(Result<Vec<crate::client::McpServerOperatorSnapshot>, String>),
     McpAuthorization(Result<Option<crate::client::McpAuthorizationSnapshot>, String>),
     McpIntent(Result<Vec<crate::client::McpServerOperatorSnapshot>, String>),
+    DiagnosticsSnapshot(Result<crate::client::AggregatedDiagnosticsSnapshot, String>),
 }
 
 #[doc(hidden)]
@@ -730,6 +797,7 @@ pub struct DashboardRefreshState {
     mcp_servers_in_flight: bool,
     mcp_authorization_in_flight: bool,
     mcp_intent_in_flight: bool,
+    diagnostics_in_flight: bool,
 }
 
 async fn fetch_channel_review_snapshot(
@@ -1209,6 +1277,32 @@ fn schedule_dashboard_data_refresh(
             });
         }
     }
+
+    if state.active_tab == DashboardTab::Diagnostics
+        && panels.diagnostics_refresh_requested()
+        && !refresh.diagnostics_in_flight
+    {
+        let Some(filters) = panels.diagnostics_filters() else {
+            return;
+        };
+        refresh.diagnostics_in_flight = true;
+        let _ = panels.mark_diagnostics_refresh_attempted();
+        let endpoint = state.endpoint.clone();
+        let tx = tx.clone();
+        let session_id = filters.session_id.or_else(|| state.session_id.clone());
+        tokio::spawn(async move {
+            let result = crate::client::fetch_aggregated_diagnostics(
+                endpoint,
+                session_id,
+                filters.goal_id,
+                filters.channel_adapter_id,
+                filters.limit,
+            )
+            .await
+            .map_err(|err| redact_dashboard_metadata(&err.to_string()));
+            let _ = tx.send(DashboardDataEvent::DiagnosticsSnapshot(result));
+        });
+    }
 }
 
 #[doc(hidden)]
@@ -1325,6 +1419,16 @@ pub fn drain_dashboard_data_events(
                 refresh.mcp_intent_in_flight = false;
                 state.status_line = format!("MCP intent failed: {message}");
             }
+            DashboardDataEvent::DiagnosticsSnapshot(Ok(snapshot)) => {
+                refresh.diagnostics_in_flight = false;
+                if panels.set_diagnostics_snapshot(snapshot) {
+                    state.status_line = "Diagnostics snapshot loaded".to_owned();
+                }
+            }
+            DashboardDataEvent::DiagnosticsSnapshot(Err(message)) => {
+                refresh.diagnostics_in_flight = false;
+                state.status_line = format!("Diagnostics load failed: {message}");
+            }
         }
     }
 }
@@ -1370,7 +1474,7 @@ pub async fn run_dashboard(
     }
 
     let mut state = DashboardState::new(endpoint, initial_tab, session_id.clone());
-    let mut panels = DashboardPanels::operator_m4(session_id.clone());
+    let mut panels = DashboardPanels::operator_m5(session_id.clone());
     let (data_tx, mut data_rx) = tokio::sync::mpsc::unbounded_channel();
     let mut refresh = DashboardRefreshState::default();
     if let Some(panel) = panels.panel_mut(state.active_tab) {

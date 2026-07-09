@@ -328,10 +328,11 @@ fn global_f_keys_and_ctrl_q_still_win_over_chat_composer() {
 }
 
 #[test]
-fn run_dashboard_mounts_operator_m4_panels() {
+fn run_dashboard_mounts_operator_m5_panels() {
     let source = read("src/dashboard/mod.rs");
-    assert!(source.contains("DashboardPanels::operator_m4(session_id.clone())"));
-    assert!(!source.contains("DashboardPanels::operator_m3(session_id.clone())"));
+    assert!(source.contains("DashboardPanels::operator_m5(session_id.clone())"));
+    assert!(!source.contains("let mut panels = DashboardPanels::operator_m4(session_id.clone())"));
+    assert!(!source.contains("let mut panels = DashboardPanels::operator_m3(session_id.clone())"));
     assert!(!source.contains("let mut panels = DashboardPanels::operator_m2();"));
 }
 
