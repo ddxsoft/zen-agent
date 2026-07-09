@@ -142,3 +142,139 @@ fn item(id: &str, state: &str, last_activity_at: &str, summary: &str) -> Session
         title_summary: summary.to_owned(),
     }
 }
+
+use std::path::PathBuf;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::time::{sleep, Duration};
+use uuid::Uuid;
+use zen_agent_tui::dashboard::{
+    dispatch_pending_chat_intent_for_test, DashboardPanels, DashboardState, DashboardTab,
+};
+
+#[tokio::test]
+async fn switch_session_reloads_transcript() -> anyhow::Result<()> {
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_test_server_with_database(&temp_sqlite_database_url("tui-sidebar-switch")).await?;
+    wait_for_serving(&endpoint).await?;
+    let first = zen_agent_tui::client::start_session(endpoint.clone()).await?;
+    let second = zen_agent_tui::client::start_session(endpoint.clone()).await?;
+    let mut state = DashboardState::new(endpoint.clone(), DashboardTab::Chat, Some(first.session_id.clone()));
+    let mut panels = DashboardPanels::operator_m5(Some(first.session_id), Vec::new());
+    panels.set_chat_intent_for_test(ChatIntent::SwitchSession {
+        session_id: second.session_id.clone(),
+    })?;
+
+    dispatch_pending_chat_intent_for_test(endpoint, &mut state, &mut panels).await?;
+
+    assert_eq!(state.session_id.as_deref(), Some(second.session_id.as_str()));
+    assert_eq!(panels.chat_session_id_for_test(), Some(second.session_id.clone()));
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_session_starts_empty_chat() -> anyhow::Result<()> {
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_test_server_with_database(&temp_sqlite_database_url("tui-sidebar-new")).await?;
+    wait_for_serving(&endpoint).await?;
+    let first = zen_agent_tui::client::start_session(endpoint.clone()).await?;
+    let mut state = DashboardState::new(endpoint.clone(), DashboardTab::Chat, Some(first.session_id));
+    let mut panels = DashboardPanels::operator_m5(state.session_id.clone(), Vec::new());
+    panels.set_chat_intent_for_test(ChatIntent::NewSession)?;
+
+    dispatch_pending_chat_intent_for_test(endpoint, &mut state, &mut panels).await?;
+
+    let switched = state.session_id.clone().expect("new session selected");
+    assert_ne!(switched, "");
+    assert_eq!(panels.chat_session_id_for_test(), Some(switched.clone()));
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tui_client_list_sessions_helper_reads_service_sessions() -> anyhow::Result<()> {
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_test_server_with_database(&temp_sqlite_database_url("tui-client-list-sessions")).await?;
+    wait_for_serving(&endpoint).await?;
+    let first = zen_agent_tui::client::start_session(endpoint.clone()).await?;
+    let second = zen_agent_tui::client::start_session(endpoint.clone()).await?;
+
+    let listed = zen_agent_tui::client::list_sessions(endpoint, 10, None).await?;
+
+    assert!(listed.items.len() >= 2);
+    assert_eq!(listed.items[0].session_id, second.session_id);
+    assert_eq!(listed.items[1].session_id, first.session_id);
+    assert_eq!(listed.items[0].title_summary, "SessionStarted");
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+async fn spawn_test_server_with_database(
+    database_url: &str,
+) -> anyhow::Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let endpoint = format!("http://{}", addr);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let database_url = database_url.to_owned();
+    let workspace_root = temp_workspace_root("session-sidebar-smoke-workspace")?;
+
+    let server_task = tokio::spawn(async move {
+        zen_agent_service::run_with_listener_shutdown_database_url_workspace_root(
+            listener,
+            database_url,
+            workspace_root,
+            async move {
+                let _ = shutdown_rx.await;
+            },
+        )
+        .await
+    });
+
+    Ok((endpoint, shutdown_tx, server_task))
+}
+
+async fn wait_for_serving(endpoint: &str) -> anyhow::Result<()> {
+    use zen_agent_proto::control::{
+        health_control_client::HealthControlClient, HealthCheckRequest,
+    };
+
+    for _ in 0..40 {
+        if let Ok(mut client) = HealthControlClient::connect(endpoint.to_owned()).await {
+            if let Ok(reply) = client.check(HealthCheckRequest {}).await {
+                if reply.into_inner().status == "SERVING" {
+                    return Ok(());
+                }
+            }
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+
+    anyhow::bail!("service never reached SERVING")
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    sqlite_url_from_path(path)
+}
+
+fn temp_workspace_root(name: &str) -> anyhow::Result<PathBuf> {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&path)?;
+    Ok(path)
+}
+
+fn sqlite_url_from_path(path: PathBuf) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    format!("sqlite://{normalized}")
+}

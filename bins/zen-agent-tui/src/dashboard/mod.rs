@@ -475,6 +475,41 @@ impl DashboardPanels {
             .and_then(|panel| panel.state().map(|state| state.latest_sequence_no))
     }
 
+    pub fn chat_sidebar_refresh_requested(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .map(|panel| panel.session_list_refresh_requested())
+            .unwrap_or(false)
+    }
+
+    pub fn invalidate_chat_session_list(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .map(|panel| {
+                panel.invalidate_session_list();
+            })
+            .is_some()
+    }
+
+    pub fn apply_chat_session_list(
+        &mut self,
+        items: Vec<crate::client::SessionListItemSnapshot>,
+    ) -> bool {
+        self.panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .map(|panel| {
+                panel.apply_session_list(items);
+            })
+            .is_some()
+    }
+
+    #[doc(hidden)]
+    pub fn chat_session_id_for_test(&mut self) -> Option<String> {
+        self.panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .and_then(|panel| panel.session_id().map(str::to_owned))
+    }
+
     #[doc(hidden)]
     pub fn append_chat_composer_for_test(&mut self, text: &str) {
         if let Some(chat) = self
@@ -803,12 +838,20 @@ fn redact_dashboard_metadata(value: &str) -> String {
 }
 
 #[doc(hidden)]
+#[derive(Debug, Clone)]
+pub struct ChatIntentOutcome {
+    pub session_id: String,
+    pub snapshot: crate::client::ChatWorkflowSnapshot,
+}
+
+#[doc(hidden)]
 pub enum DashboardDataEvent {
     Status(Result<crate::client::ControlPlaneStatusSnapshot, String>),
     Tasks(Result<Vec<crate::client::TaskSnapshot>, String>),
     ChatSnapshot(Result<crate::client::ChatWorkflowSnapshot, String>),
     ChatRuntimeEvents(Result<Vec<crate::client::RuntimeEventSnapshot>, String>),
-    ChatIntent(Result<crate::client::ChatWorkflowSnapshot, String>),
+    ChatIntent(Result<ChatIntentOutcome, String>),
+    ChatSessionList(Result<Vec<crate::client::SessionListItemSnapshot>, String>),
     ChatSkillCatalog(Result<Vec<String>, String>),
     ChannelsSnapshot(Result<channels_tab::ChannelReviewSnapshot, String>),
     ChannelIntent(Result<channels_tab::ChannelReviewSnapshot, String>),
@@ -826,6 +869,8 @@ pub struct DashboardRefreshState {
     chat_snapshot_in_flight: bool,
     chat_watch_in_flight: bool,
     chat_intent_in_flight: bool,
+    chat_session_list_in_flight: bool,
+    last_chat_session_list_attempt: Option<std::time::Instant>,
     chat_skill_catalog_in_flight: bool,
     chat_skill_catalog_loaded: bool,
     channels_in_flight: bool,
@@ -960,11 +1005,11 @@ async fn execute_mcp_intent(
     fetch_mcp_servers(endpoint).await
 }
 
-async fn execute_chat_intent(
+async fn execute_existing_chat_session_intent(
     endpoint: String,
     session_id: String,
     intent: chat_tab::ChatIntent,
-) -> Result<crate::client::ChatWorkflowSnapshot, String> {
+) -> Result<(), String> {
     match intent {
         chat_tab::ChatIntent::SubmitPrompt {
             prompt_text,
@@ -1027,14 +1072,46 @@ async fn execute_chat_intent(
         }
         chat_tab::ChatIntent::RefreshSnapshot => {}
         chat_tab::ChatIntent::SwitchSession { .. } | chat_tab::ChatIntent::NewSession => {
-            return Err("session sidebar intents are dispatched by dashboard session list wiring"
-                .to_owned());
+            return Err("unsupported nested chat session intent".to_owned());
         }
     }
 
-    crate::client::fetch_chat_workflow_snapshot(endpoint, session_id)
+    Ok(())
+}
+
+async fn execute_chat_intent(
+    endpoint: String,
+    current_session_id: Option<String>,
+    intent: chat_tab::ChatIntent,
+) -> Result<ChatIntentOutcome, String> {
+    let mut session_id = current_session_id;
+    match intent {
+        chat_tab::ChatIntent::SwitchSession { session_id: selected } => {
+            session_id = Some(selected);
+        }
+        chat_tab::ChatIntent::NewSession => {
+            let started = crate::client::start_session(endpoint.clone())
+                .await
+                .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
+            session_id = Some(started.session_id);
+        }
+        other => {
+            let active_session_id = session_id
+                .clone()
+                .ok_or_else(|| "Chat session required".to_owned())?;
+            execute_existing_chat_session_intent(endpoint.clone(), active_session_id.clone(), other)
+                .await?;
+            session_id = Some(active_session_id);
+        }
+    }
+    let session_id = session_id.ok_or_else(|| "Chat session required".to_owned())?;
+    let snapshot = crate::client::fetch_chat_workflow_snapshot(endpoint, session_id.clone())
         .await
-        .map_err(|err| redact_dashboard_metadata(&err.to_string()))
+        .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
+    Ok(ChatIntentOutcome {
+        session_id,
+        snapshot,
+    })
 }
 
 pub fn is_already_resolved_approval_error(message: &str) -> bool {
@@ -1044,18 +1121,23 @@ pub fn is_already_resolved_approval_error(message: &str) -> bool {
 #[doc(hidden)]
 pub async fn dispatch_pending_chat_intent_for_test(
     endpoint: String,
-    session_id: String,
     state: &mut DashboardState,
     panels: &mut DashboardPanels,
 ) -> anyhow::Result<()> {
     let Some(intent) = panels.take_chat_intent() else {
         return Ok(());
     };
-    let snapshot = execute_chat_intent(endpoint, session_id, intent)
+    let outcome = execute_chat_intent(endpoint, state.session_id.clone(), intent)
         .await
         .map_err(|message| anyhow::anyhow!(message))?;
-    panels.set_chat_snapshot(snapshot);
-    state.status_line = "Chat intent applied".to_owned();
+    let _ = panels.invalidate_chat_session_list();
+    state.session_id = Some(outcome.session_id.clone());
+    if panels.set_chat_snapshot(outcome.snapshot) {
+        state.status_line = format!(
+            "Chat session active: {}",
+            redact_dashboard_metadata(&outcome.session_id)
+        );
+    }
     Ok(())
 }
 
@@ -1228,20 +1310,41 @@ fn schedule_dashboard_data_refresh(
             });
         }
 
-        if let Some(session_id) = state.session_id.clone() {
-            if !refresh.chat_intent_in_flight {
-                if let Some(intent) = panels.take_chat_intent() {
-                    refresh.chat_intent_in_flight = true;
-                    let endpoint = state.endpoint.clone();
-                    let tx = tx.clone();
-                    tokio::spawn(async move {
-                        let result = execute_chat_intent(endpoint, session_id, intent).await;
-                        let _ = tx.send(DashboardDataEvent::ChatIntent(result));
-                    });
-                    return;
-                }
-            }
+        let chat_sidebar_needs_list = panels.chat_sidebar_refresh_requested()
+            && !refresh.chat_session_list_in_flight
+            && refresh
+                .last_chat_session_list_attempt
+                .map(|attempt| attempt.elapsed() >= std::time::Duration::from_secs(2))
+                .unwrap_or(true);
+        if chat_sidebar_needs_list {
+            refresh.chat_session_list_in_flight = true;
+            refresh.last_chat_session_list_attempt = Some(std::time::Instant::now());
+            let endpoint = state.endpoint.clone();
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let result = crate::client::list_sessions(endpoint, 50, None)
+                    .await
+                    .map(|snapshot| snapshot.items)
+                    .map_err(|err| redact_dashboard_metadata(&err.to_string()));
+                let _ = tx.send(DashboardDataEvent::ChatSessionList(result));
+            });
+        }
 
+        if !refresh.chat_intent_in_flight {
+            if let Some(intent) = panels.take_chat_intent() {
+                refresh.chat_intent_in_flight = true;
+                let endpoint = state.endpoint.clone();
+                let current_session_id = state.session_id.clone();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let result = execute_chat_intent(endpoint, current_session_id, intent).await;
+                    let _ = tx.send(DashboardDataEvent::ChatIntent(result));
+                });
+                return;
+            }
+        }
+
+        if let Some(session_id) = state.session_id.clone() {
             if !refresh.chat_snapshot_in_flight && panels.chat_snapshot_requested() {
                 refresh.chat_snapshot_in_flight = true;
                 let _ = panels.mark_chat_snapshot_attempted();
@@ -1422,15 +1525,30 @@ pub fn drain_dashboard_data_events(
                 let _ = panels.mark_chat_watch_in_flight(false);
                 state.status_line = format!("Chat watch failed: {message}");
             }
-            DashboardDataEvent::ChatIntent(Ok(snapshot)) => {
+            DashboardDataEvent::ChatIntent(Ok(outcome)) => {
                 refresh.chat_intent_in_flight = false;
-                if panels.set_chat_snapshot(snapshot) {
-                    state.status_line = "Chat intent applied".to_owned();
+                let _ = panels.invalidate_chat_session_list();
+                state.session_id = Some(outcome.session_id.clone());
+                if panels.set_chat_snapshot(outcome.snapshot) {
+                    state.status_line = format!(
+                        "Chat session active: {}",
+                        redact_dashboard_metadata(&outcome.session_id)
+                    );
                 }
             }
             DashboardDataEvent::ChatIntent(Err(message)) => {
                 refresh.chat_intent_in_flight = false;
                 state.status_line = format!("Chat intent failed: {message}");
+            }
+            DashboardDataEvent::ChatSessionList(Ok(items)) => {
+                refresh.chat_session_list_in_flight = false;
+                if panels.apply_chat_session_list(items) {
+                    state.status_line = "Chat sessions loaded".to_owned();
+                }
+            }
+            DashboardDataEvent::ChatSessionList(Err(message)) => {
+                refresh.chat_session_list_in_flight = false;
+                state.status_line = format!("Chat sessions load failed: {message}");
             }
             DashboardDataEvent::ChatSkillCatalog(Ok(names)) => {
                 refresh.chat_skill_catalog_in_flight = false;

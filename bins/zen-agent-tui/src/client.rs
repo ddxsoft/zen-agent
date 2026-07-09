@@ -13,7 +13,7 @@ pub use zen_agent_client::mcp::{
 };
 pub use zen_agent_client::session::{
     fetch_session_snapshot, fetch_session_transcript, interrupt_session, list_sessions,
-    resume_session,
+    resume_session, start_session,
 };
 pub use zen_agent_client::{SessionListItemSnapshot, SessionListSnapshot};
 pub use zen_agent_client::snapshots::*;

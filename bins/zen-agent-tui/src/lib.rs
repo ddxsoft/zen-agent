@@ -518,7 +518,7 @@ pub async fn run_dashboard_chat_script_for_test(
 
 pub async fn run_dashboard_chat_script_with_skills_for_test(
     endpoint: String,
-    session_id: String,
+    mut session_id: String,
     skill_names: Vec<String>,
     actions: Vec<InteractiveChatTestAction>,
     width: u16,
@@ -544,21 +544,25 @@ pub async fn run_dashboard_chat_script_with_skills_for_test(
                 panels.queue_chat_submit_for_test()?;
                 dashboard::dispatch_pending_chat_intent_for_test(
                     endpoint.clone(),
-                    session_id.clone(),
                     &mut dashboard_state,
                     &mut panels,
                 )
                 .await?;
+                if let Some(active_session_id) = dashboard_state.session_id.clone() {
+                    session_id = active_session_id;
+                }
             }
             InteractiveChatTestAction::Approve(note) => {
                 panels.queue_chat_approval_for_test("approve", note)?;
                 dashboard::dispatch_pending_chat_intent_for_test(
                     endpoint.clone(),
-                    session_id.clone(),
                     &mut dashboard_state,
                     &mut panels,
                 )
                 .await?;
+                if let Some(active_session_id) = dashboard_state.session_id.clone() {
+                    session_id = active_session_id;
+                }
                 after_sequence_no = panels
                     .chat_latest_sequence_no()
                     .unwrap_or(after_sequence_no)
@@ -568,11 +572,13 @@ pub async fn run_dashboard_chat_script_with_skills_for_test(
                 panels.queue_chat_approval_for_test("deny", note)?;
                 dashboard::dispatch_pending_chat_intent_for_test(
                     endpoint.clone(),
-                    session_id.clone(),
                     &mut dashboard_state,
                     &mut panels,
                 )
                 .await?;
+                if let Some(active_session_id) = dashboard_state.session_id.clone() {
+                    session_id = active_session_id;
+                }
                 after_sequence_no = panels
                     .chat_latest_sequence_no()
                     .unwrap_or(after_sequence_no)
@@ -582,11 +588,13 @@ pub async fn run_dashboard_chat_script_with_skills_for_test(
                 panels.queue_chat_interrupt_for_test()?;
                 dashboard::dispatch_pending_chat_intent_for_test(
                     endpoint.clone(),
-                    session_id.clone(),
                     &mut dashboard_state,
                     &mut panels,
                 )
                 .await?;
+                if let Some(active_session_id) = dashboard_state.session_id.clone() {
+                    session_id = active_session_id;
+                }
                 after_sequence_no = panels
                     .chat_latest_sequence_no()
                     .unwrap_or(after_sequence_no)
@@ -596,11 +604,13 @@ pub async fn run_dashboard_chat_script_with_skills_for_test(
                 panels.queue_chat_resume_for_test()?;
                 dashboard::dispatch_pending_chat_intent_for_test(
                     endpoint.clone(),
-                    session_id.clone(),
                     &mut dashboard_state,
                     &mut panels,
                 )
                 .await?;
+                if let Some(active_session_id) = dashboard_state.session_id.clone() {
+                    session_id = active_session_id;
+                }
                 after_sequence_no = panels
                     .chat_latest_sequence_no()
                     .unwrap_or(after_sequence_no)
@@ -610,11 +620,13 @@ pub async fn run_dashboard_chat_script_with_skills_for_test(
                 panels.queue_chat_cancel_for_test(note)?;
                 dashboard::dispatch_pending_chat_intent_for_test(
                     endpoint.clone(),
-                    session_id.clone(),
                     &mut dashboard_state,
                     &mut panels,
                 )
                 .await?;
+                if let Some(active_session_id) = dashboard_state.session_id.clone() {
+                    session_id = active_session_id;
+                }
                 after_sequence_no = panels
                     .chat_latest_sequence_no()
                     .unwrap_or(after_sequence_no)
