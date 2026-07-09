@@ -91,7 +91,8 @@ impl RustylineChatLineReader {
 
 impl ChatLineReader for RustylineChatLineReader {
     fn read_line(&mut self, prompt: &str) -> Result<Option<String>> {
-        match self.editor.readline(prompt) {
+        let _ = prompt;
+        match self.editor.readline("") {
             Ok(line) => Ok(Some(line)),
             Err(rustyline::error::ReadlineError::Interrupted)
             | Err(rustyline::error::ReadlineError::Eof) => Ok(None),
@@ -303,8 +304,6 @@ where
     W: AsyncWrite + Unpin,
     E: AsyncWrite + Unpin,
 {
-    state.latest_approval_request_id = None;
-
     let before =
         zen_agent_client::fetch_session_snapshot(state.endpoint.clone(), state.session_id.clone())
             .await
@@ -471,7 +470,13 @@ where
     stderr.write_all(b"zen chat REPL\n").await?;
     stderr.flush().await?;
 
-    while let Some(line) = reader.read_line("zen> ")? {
+    loop {
+        stderr.write_all(b"zen> ").await?;
+        stderr.flush().await?;
+
+        let Some(line) = reader.read_line("")? else {
+            break;
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;

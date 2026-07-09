@@ -261,3 +261,50 @@ async fn repl_submits_two_turns_integration() -> anyhow::Result<()> {
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn repl_slash_commands_write_status_to_stderr() -> anyhow::Result<()> {
+    let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+    let mut reader = VecChatLineReader::from_lines([
+        "/status",
+        "/session",
+        "/skill writer",
+        "/status",
+        "/skill -writer",
+        "/approve",
+        "/deny",
+        "/new",
+        "/wat",
+        "/exit",
+    ]);
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+
+    run_repl_chat_with_reader(
+        endpoint.clone(),
+        ChatCommandArgs::default(),
+        &mut reader,
+        &mut stdout,
+        &mut stderr,
+    )
+    .await?;
+
+    let stdout = String::from_utf8(stdout).expect("stdout utf-8");
+    let stderr = String::from_utf8(stderr).expect("stderr utf-8");
+
+    assert!(stdout.is_empty(), "slash-only REPL should keep stdout empty");
+    assert!(stderr.contains("zen chat REPL"));
+    assert!(stderr.contains("zen> "));
+    assert!(stderr.contains("session "));
+    assert!(stderr.contains("skills: writer"));
+    assert!(stderr.contains("skills: none"));
+    assert!(stderr.contains("no pending approval"));
+    assert!(stderr.contains("unknown command /wat"));
+    assert!(!stdout.contains("session "));
+    assert!(!stdout.contains("skills:"));
+    assert!(!stdout.contains("no pending approval"));
+    assert!(!stdout.contains("unknown command"));
+
+    support::shutdown_test_server(shutdown_tx, server_task).await?;
+    Ok(())
+}
