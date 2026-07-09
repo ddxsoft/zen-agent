@@ -149,6 +149,7 @@ fn help_overlay_renders_global_key_contract() {
     assert!(rendered.contains("F1-F6"));
     assert!(rendered.contains("Esc closes this help"));
     assert!(rendered.contains("Esc without overlay does not quit Dashboard"));
+    assert!(rendered.contains("Chat session sidebar: Ctrl+E toggle"));
 }
 
 #[tokio::test]

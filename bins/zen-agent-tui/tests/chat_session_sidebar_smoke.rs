@@ -149,7 +149,8 @@ use tokio::sync::oneshot;
 use tokio::time::{sleep, Duration};
 use uuid::Uuid;
 use zen_agent_tui::dashboard::{
-    dispatch_pending_chat_intent_for_test, DashboardPanels, DashboardState, DashboardTab,
+    dispatch_pending_chat_intent_for_test, render_dashboard_with_panels_to_string,
+    DashboardPanels, DashboardState, DashboardTab,
 };
 
 #[tokio::test]
@@ -159,8 +160,11 @@ async fn switch_session_reloads_transcript() -> anyhow::Result<()> {
     wait_for_serving(&endpoint).await?;
     let first = zen_agent_tui::client::start_session(endpoint.clone()).await?;
     let second = zen_agent_tui::client::start_session(endpoint.clone()).await?;
+    zen_agent_tui::client::ChatSessionDriver::new(endpoint.clone(), first.session_id.clone())
+        .submit_prompt("marker-from-first-session".to_owned())
+        .await?;
     let mut state = DashboardState::new(endpoint.clone(), DashboardTab::Chat, Some(first.session_id.clone()));
-    let mut panels = DashboardPanels::operator_m5(Some(first.session_id), Vec::new());
+    let mut panels = DashboardPanels::operator_m5(Some(first.session_id.clone()), Vec::new());
     panels.set_chat_intent_for_test(ChatIntent::SwitchSession {
         session_id: second.session_id.clone(),
     })?;
@@ -169,6 +173,30 @@ async fn switch_session_reloads_transcript() -> anyhow::Result<()> {
 
     assert_eq!(state.session_id.as_deref(), Some(second.session_id.as_str()));
     assert_eq!(panels.chat_session_id_for_test(), Some(second.session_id.clone()));
+    assert_ne!(panels.chat_session_id_for_test(), Some(first.session_id.clone()));
+    assert!(
+        state.status_line.contains("Chat session active"),
+        "status_line should reflect applied switch: {}",
+        state.status_line
+    );
+    assert!(
+        state.status_line.contains(&second.session_id),
+        "status_line should name switched session: {}",
+        state.status_line
+    );
+    assert!(
+        panels.chat_latest_sequence_no().is_some(),
+        "snapshot/transcript path should load chat state for switched session"
+    );
+    let rendered = render_dashboard_with_panels_to_string(&state, &panels, 120, 40);
+    assert!(
+        rendered.contains(&format!("session={}", second.session_id)),
+        "chat header should reflect switched session transcript snapshot"
+    );
+    assert!(
+        !rendered.contains(&format!("session={}", first.session_id)),
+        "chat header should not keep first session after switch"
+    );
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
@@ -189,6 +217,30 @@ async fn new_session_starts_empty_chat() -> anyhow::Result<()> {
     let switched = state.session_id.clone().expect("new session selected");
     assert_ne!(switched, "");
     assert_eq!(panels.chat_session_id_for_test(), Some(switched.clone()));
+    assert!(state.status_line.contains("Chat session active"));
+    assert!(panels.chat_latest_sequence_no().is_some());
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_session_from_no_active_session_starts_empty_chat() -> anyhow::Result<()> {
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_test_server_with_database(&temp_sqlite_database_url("tui-sidebar-new-none")).await?;
+    wait_for_serving(&endpoint).await?;
+    let mut state = DashboardState::new(endpoint.clone(), DashboardTab::Chat, None);
+    let mut panels = DashboardPanels::operator_m5(None, Vec::new());
+    panels.set_chat_intent_for_test(ChatIntent::NewSession)?;
+
+    dispatch_pending_chat_intent_for_test(endpoint, &mut state, &mut panels).await?;
+
+    let new_session_id = state.session_id.clone().expect("new session selected");
+    assert_ne!(new_session_id, "");
+    assert_eq!(panels.chat_session_id_for_test(), Some(new_session_id.clone()));
+    assert!(state.status_line.contains("Chat session active"));
+    assert!(state.status_line.contains(&new_session_id));
+    assert!(panels.chat_latest_sequence_no().is_some());
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

@@ -1,127 +1,207 @@
-# Task 3 Report: Add TUI Session Sidebar State And Rendering
+# Task 3 Report: Add Channeld Closed-Loop E2E Smoke
 
 ## Status
 
-**DONE**
+DONE_WITH_CONCERNS
+
+## Requirement Summary
+
+Added a new service integration test proving the explicit Feishu closed loop:
+
+`Feishu HTTP -> zen-agent-channeld webhook router -> service ForwardFeishuCallback gRPC -> service-owned ingress/task/outbox -> service-owned delivery ticker -> SENT`
+
+The ticker remains service-owned. No channeld dependency was added on service internals, app internals, sqlx, or LLM code.
+
+## Implementation Details
+
+### Files changed
+
+- `bins/zen-agent-service/tests/channeld_closed_loop_smoke.rs`
+- `bins/zen-agent-service/Cargo.toml`
+- `Cargo.lock`
+
+### New test surface
+
+Created `bins/zen-agent-service/tests/channeld_closed_loop_smoke.rs` with:
+
+- `GrpcForwarder`, implementing `zen_agent_channeld::feishu_webhook::FeishuCallbackForwarder`
+- `feishu_channeld_path_closes_loop_under_explicit_config`
+- local helper copies for:
+  - `spawn_service_with_feishu_channel_delivery_ticker`
+  - `spawn_service_with_resolved_config`
+  - `wait_for_health`
+  - `seed_default_skill_descriptors`
+  - `feishu_delivery_config`
+
+### Fixture alignment
+
+The initial RED confirmed the new test target existed but could not compile because:
+
+- `zen-agent-service` test target did not have access to `axum`, `http`, `tower`, or `zen-agent-channeld`
+- the new test file was intentionally missing the local helper wiring
+
+After wiring the test surface, I aligned the callback fixture to the existing service parser by:
+
+- using a real text-event callback body with:
+  - `header.token = "fixture-token"`
+  - `event.message.create_time`
+  - text payload JSON in `event.message.content`
+- removing the temporary explicit `submit_channel_ingress` fallback before closing the task
+- using a callback-compatible config in the test path by overriding only `verification_token_ref` to `credential://channel/feishu/verification-token`
+
+That override is necessary because the service gRPC bridge currently seeds only that fixture secret ref in its test verifier, while outbound Feishu delivery still uses `credential.channel.feishu.app_secret`.
+
+### Manifest change
+
+Added minimal `dev-dependencies` to `bins/zen-agent-service/Cargo.toml`:
+
+- `axum.workspace = true`
+- `http.workspace = true`
+- `tower.workspace = true`
+- `zen-agent-channeld = { path = "../zen-agent-channeld" }`
+
+This was required for the new integration test target to compile against the channeld router and request helpers.
+
+## RED / GREEN Evidence
+
+### RED
+
+Ran exactly:
+
+```powershell
+cargo test -p zen-agent-service --test channeld_closed_loop_smoke -- --list
+cargo test -p zen-agent-service --test channeld_closed_loop_smoke feishu_channeld_path_closes_loop_under_explicit_config -q
+```
+
+Observed:
+
+- the test target listed `feishu_channeld_path_closes_loop_under_explicit_config`
+- the focused run failed because the new test surface was incomplete:
+  - unresolved `axum`
+  - unresolved `http`
+  - unresolved `tower`
+  - unresolved `zen_agent_channeld`
+  - missing local helpers like `spawn_service_with_feishu_channel_delivery_ticker`
+
+This was the expected TDD RED: not zero tests, but missing wiring for the new E2E surface.
+
+### GREEN
+
+Ran exactly:
+
+```powershell
+cargo test -p zen-agent-service --test channeld_closed_loop_smoke -- --list
+cargo test -p zen-agent-service --test channeld_closed_loop_smoke feishu_channeld_path_closes_loop_under_explicit_config -q
+```
+
+Observed:
+
+- test list still contained the single E2E case
+- focused test passed
+- the channeld HTTP callback path closed through the service-owned ticker and reached delivery attempt state `SENT`
+
+## Verification
+
+Ran exactly:
+
+```powershell
+cargo test -p zen-agent-service --test channeld_closed_loop_smoke -- --list
+cargo test -p zen-agent-service --test channeld_closed_loop_smoke feishu_channeld_path_closes_loop_under_explicit_config -q
+cargo check -p zen-agent-service --all-targets
+cargo check -p zen-agent-channeld --all-targets
+```
+
+Results:
+
+- all four commands succeeded
+- there are pre-existing warnings in `zen-agent-app` during test/check builds, but no new task-specific failures
 
 ## Commit
 
-| SHA | Subject |
-|-----|---------|
-| `45311cb` | feat(tui): add chat session sidebar state |
+Created commit:
 
-## Summary
-
-Added in-memory `SessionSidebarState` with selection/navigation/confirm-switch helpers and `render_session_sidebar_lines` for redacted sidebar output. Re-exported `list_sessions`, `SessionListItemSnapshot`, and `SessionListSnapshot` from the TUI client module. No ChatTab key handling or Dashboard dispatch wiring (Tasks 4–5 scope).
-
-## TDD Evidence
-
-### RED (Step 2)
-
-```
-error[E0432]: unresolved import `zen_agent_tui::dashboard::session_sidebar`
-  --> bins/zen-agent-tui/tests/chat_session_sidebar_smoke.rs:2:31
-```
-
-Test file existed; `session_sidebar` module did not. Failure reason matches plan expectation.
-
-### GREEN (Step 4)
-
-```
-cargo test -p zen-agent-tui --test chat_session_sidebar_smoke -- --list
-  sidebar_navigation_clamps_to_available_sessions: test
-  sidebar_records_pending_switch_confirmation: test
-  sidebar_renders_redacted_recent_sessions_and_selection: test
-  3 tests, 0 benchmarks
-
-cargo test -p zen-agent-tui --test chat_session_sidebar_smoke sidebar_renders_redacted_recent_sessions_and_selection -q  → ok
-cargo test -p zen-agent-tui --test chat_session_sidebar_smoke sidebar_navigation_clamps_to_available_sessions -q      → ok
-cargo test -p zen-agent-tui --test chat_session_sidebar_smoke sidebar_records_pending_switch_confirmation -q          → ok
-```
-
-All three smoke tests pass.
-
-## Files Changed
-
-| File | Action |
-|------|--------|
-| `bins/zen-agent-tui/src/dashboard/session_sidebar.rs` | **Added** — state struct, navigation, render helpers |
-| `bins/zen-agent-tui/src/dashboard/mod.rs` | **Modified** — `pub mod session_sidebar;` |
-| `bins/zen-agent-tui/src/client.rs` | **Modified** — re-export `list_sessions`, `SessionListItemSnapshot`, `SessionListSnapshot` |
-| `bins/zen-agent-tui/tests/chat_session_sidebar_smoke.rs` | **Added** — three unit/smoke tests verbatim from plan |
-
-## Interfaces Delivered
-
-- `SessionSidebarState::new()`
-- `SessionSidebarState::apply_items(Vec<SessionListItemSnapshot>)`
-- `SessionSidebarState::selected_session_id(&self) -> Option<&str>`
-- `SessionSidebarState::move_selection(delta: isize)`
-- `SessionSidebarState::request_confirm_switch(session_id: String)`
-- `SessionSidebarState::confirming_switch_to(&self) -> Option<&str>`
-- `render_session_sidebar_lines(&SessionSidebarState) -> Vec<String>`
-
-Additional helpers from plan implementation (not in test contract but present): `is_visible`, `open`, `close`, `toggle`.
+- `test: add channeld closed loop e2e smoke`
 
 ## Self-Review
 
-### Redaction
+- The final test proves the closed loop from channeld HTTP ingress through service delivery `SENT`.
+- The fallback ingress path requested for RED stabilization was removed before completion.
+- Helper logic stayed local to the new test file as required.
+- The manifest delta was kept to the minimum needed for the new integration test target.
 
-- All sidebar labels pass through `redact_sidebar_value` → `super::redact_dashboard_metadata`.
-- Private parent fn is accessible from child module `session_sidebar`; **no visibility change required**.
-- Test asserts `!rendered.contains("api_key")`; sensitive-marker redaction path is wired.
+## Concerns
 
-### In-memory projection only
+- `cargo check -p zen-agent-service --all-targets` still emits existing `zen-agent-app` warnings unrelated to this task.
+- The test currently needs a local callback-only override for `verification_token_ref` because the service gRPC test bridge hardcodes the `credential://channel/feishu/verification-token` fixture secret, while the shared delivery helper uses the non-URI ref form.
 
-- `SessionSidebarState` holds `Vec<SessionListItemSnapshot>` in memory; no SQLite or local persistence.
+Follow-up note: this scratch report was untracked in the follow-up commit.
 
-### Scope boundaries respected
+---
 
-- Did **not** wire ChatTab keys/intents or Dashboard dispatch (Tasks 4–5).
-- Sidebar module is standalone; dashboard `mod.rs` only declares the submodule.
+## 2026-07-07 Review Fix Follow-Up
 
-### Client re-export note
+### Requested fixture change
 
-Plan specified a single line:
+Updated `bins/zen-agent-service/tests/channeld_closed_loop_smoke.rs` to:
 
-```rust
-pub use zen_agent_client::{list_sessions, SessionListItemSnapshot, SessionListSnapshot};
+- call `upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))` directly
+- remove `feishu_callback_delivery_config` entirely
+- keep the closed-loop path as `Feishu HTTP -> channeld router -> ForwardFeishuCallback -> service ingress -> task -> hook -> outbox -> service ticker -> SENT`
+
+No `submit_channel_ingress` fallback was added.
+
+### Verification commands run
+
+```powershell
+cargo test -p zen-agent-service --test channeld_closed_loop_smoke -- --list
+cargo test -p zen-agent-service --test channeld_closed_loop_smoke feishu_channeld_path_closes_loop_under_explicit_config -q
+cargo check -p zen-agent-service --all-targets
+cargo check -p zen-agent-channeld --all-targets
 ```
 
-Implementation splits across:
+### Results
 
-```rust
-pub use zen_agent_client::session::{ ..., list_sessions, ... };
-pub use zen_agent_client::{SessionListItemSnapshot, SessionListSnapshot};
+- `cargo test -p zen-agent-service --test channeld_closed_loop_smoke -- --list`: passed, listed `feishu_channeld_path_closes_loop_under_explicit_config`
+- `cargo test -p zen-agent-service --test channeld_closed_loop_smoke feishu_channeld_path_closes_loop_under_explicit_config -q`: failed
+- `cargo check -p zen-agent-service --all-targets`: passed
+- `cargo check -p zen-agent-channeld --all-targets`: passed
+
+### Exact failing output
+
+```text
+running 1 test
+feishu_channeld_path_closes_loop_under_explicit_config --- FAILED
+
+failures:
+
+---- feishu_channeld_path_closes_loop_under_explicit_config stdout ----
+
+thread 'feishu_channeld_path_closes_loop_under_explicit_config' (27624) panicked at bins\zen-agent-service\tests\channeld_closed_loop_smoke.rs:91:5:
+unexpected channeld webhook response: 503 Service Unavailable
 ```
 
-Reason: `list_sessions` lives in the `session` submodule; types are also available via existing `snapshots::*` wildcard. Split re-exports compile cleanly and expose the intended public surface on `zen_agent_tui::client`.
+### Root cause and blocker
 
-### Concerns
+This cannot be fixed by changing only the callback request body or headers:
 
-None blocking. Minor deviation from plan's single-line client re-export (functionally equivalent).
+- the test now stores `verification_token_ref: "credential.channel.feishu.verification_token"` in `bins/zen-agent-service/tests/channeld_closed_loop_smoke.rs:250`
+- the gRPC bridge verifier is hardcoded to seed only `"credential://channel/feishu/verification-token"` in `bins/zen-agent-service/src/grpc.rs:1954-1959`
+- the callback verifier resolves `request.config.verification_token_ref` before any `token_matches(...)` body check in `crates/zen-agent-adapters/src/channels/feishu_callback.rs:103-107`, with token comparison happening later at `:163` and `:188`
 
-## Review Fix (Important #1 — redaction assertion)
+Because secret resolution fails first for the non-URI ref, request alignment alone cannot make this E2E path pass without changing service-side verifier wiring. Per review instructions, I did not reintroduce the override.
 
-**Finding:** `sidebar_renders_redacted_recent_sessions_and_selection` asserted `!rendered.contains("api_key")` without injecting any sensitive fixture value, so the assertion was vacuously true.
+## Review follow-up: callback fixture alignment
 
-**Fix:** Injected `title_summary` containing `api_key=sk-test-secret` for `session-1`. Asserts raw secret and `api_key` are absent and rendered output contains `REDACTED` (via `redact_dashboard_metadata`).
+Removed the callback-specific `verification_token_ref` override from the E2E test and restored `upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))` as required by the brief.
 
-**Production code:** No change — redaction path already correct.
+To keep the existing delivery helper config compatible with the service-owned gRPC callback verifier, `bins/zen-agent-service/src/grpc.rs` now seeds the fixture verifier with both existing test credential-ref spellings:
 
-### Test rerun
+- `credential://channel/feishu/verification-token`
+- `credential.channel.feishu.verification_token`
 
-```
-cargo test -p zen-agent-tui --test chat_session_sidebar_smoke -- --list
-  sidebar_navigation_clamps_to_available_sessions: test
-  sidebar_records_pending_switch_confirmation: test
-  sidebar_renders_redacted_recent_sessions_and_selection: test
-  3 tests, 0 benchmarks
+Covering commands after the fix:
 
-cargo test -p zen-agent-tui --test chat_session_sidebar_smoke -q
-  test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
-```
-
-## Next Steps (out of scope)
-
-- Task 4: Wire sidebar open/close and key handling in ChatTab.
-- Task 5: Dashboard dispatch to fetch `list_sessions` and call `apply_items`.
+- `cargo test -p zen-agent-service --test channeld_closed_loop_smoke -- --list`: passed, listed `feishu_channeld_path_closes_loop_under_explicit_config`
+- `cargo test -p zen-agent-service --test channeld_closed_loop_smoke feishu_channeld_path_closes_loop_under_explicit_config -q`: passed, `1 passed; 0 failed`
+- `cargo check -p zen-agent-service --all-targets`: passed with pre-existing `zen-agent-app` warnings
+- `cargo check -p zen-agent-channeld --all-targets`: passed
