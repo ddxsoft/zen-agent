@@ -149,6 +149,7 @@ pub struct ChannelsTab {
 enum ConfirmAction {
     Approve,
     Reject,
+    Reset,
 }
 
 impl ChannelsTab {
@@ -263,10 +264,14 @@ impl ChannelsTab {
                 TabAction::Status("confirm approve channel binding".to_owned())
             }
             ConfirmAction::Reject => TabAction::Status("confirm reject channel binding".to_owned()),
+            ConfirmAction::Reset => TabAction::Status("confirm reset channel binding".to_owned()),
         }
     }
 
     fn queue_confirmed_review(&mut self, action: ConfirmAction) -> TabAction {
+        if action == ConfirmAction::Reset {
+            return self.queue_confirmed_reset();
+        }
         let Some(row) = self.selected_row().cloned() else {
             self.confirm = None;
             return TabAction::Status("no channel row selected".to_owned());
@@ -300,19 +305,34 @@ impl ChannelsTab {
                 reason: REJECT_REASON.to_owned(),
                 operator_id: OPERATOR_ID.to_owned(),
             },
+            ConfirmAction::Reset => return self.queue_confirmed_reset(),
         });
         self.confirm = None;
         match action {
             ConfirmAction::Approve => TabAction::Status("queued channel approve".to_owned()),
             ConfirmAction::Reject => TabAction::Status("queued channel reject".to_owned()),
+            ConfirmAction::Reset => self.queue_confirmed_reset(),
         }
     }
 
-    fn queue_reset(&mut self) -> TabAction {
+    fn confirm_reset(&mut self) -> TabAction {
         let Some(row) = self.selected_row() else {
             return TabAction::Status("no channel row selected".to_owned());
         };
+        if row.reset_binding().is_none() {
+            return TabAction::Status("channel reset unavailable for selected row".to_owned());
+        };
+        self.confirm = Some(ConfirmAction::Reset);
+        TabAction::Status("confirm reset channel binding".to_owned())
+    }
+
+    fn queue_confirmed_reset(&mut self) -> TabAction {
+        let Some(row) = self.selected_row() else {
+            self.confirm = None;
+            return TabAction::Status("no channel row selected".to_owned());
+        };
         let Some((binding_kind, binding_id)) = row.reset_binding() else {
+            self.confirm = None;
             return TabAction::Status("channel reset unavailable for selected row".to_owned());
         };
         self.pending_intent = Some(ChannelIntent::Reset {
@@ -321,6 +341,7 @@ impl ChannelsTab {
             reason: RESET_REASON.to_owned(),
             operator_id: OPERATOR_ID.to_owned(),
         });
+        self.confirm = None;
         TabAction::Status("queued channel reset".to_owned())
     }
 }
@@ -378,7 +399,12 @@ impl DashboardTabPanel for ChannelsTab {
 
         if let Some(action) = self.confirm {
             return match key.code {
-                KeyCode::Enter => self.queue_confirmed_review(action),
+                KeyCode::Enter => match action {
+                    ConfirmAction::Approve | ConfirmAction::Reject => {
+                        self.queue_confirmed_review(action)
+                    }
+                    ConfirmAction::Reset => self.queue_confirmed_reset(),
+                },
                 KeyCode::Esc => {
                     self.confirm = None;
                     TabAction::Status("channel review confirmation canceled".to_owned())
@@ -403,8 +429,8 @@ impl DashboardTabPanel for ChannelsTab {
                 TabAction::Status("channel filter mode".to_owned())
             }
             KeyCode::Char('a') => self.confirm_review(ConfirmAction::Approve),
-            KeyCode::Char('x') => self.confirm_review(ConfirmAction::Reject),
-            KeyCode::Char('r') => self.queue_reset(),
+            KeyCode::Char('r') => self.confirm_review(ConfirmAction::Reject),
+            KeyCode::Char('R') => self.confirm_reset(),
             _ => TabAction::None,
         }
     }
@@ -509,7 +535,7 @@ pub fn render_channel_tab_lines(
     let mut lines = vec![
         "Active: Channels".to_owned(),
         format!("watch: {}", if focused { "focused" } else { "paused" }),
-        "keys: Up/Down select | Enter detail | a approve | x reject | r reset | / filter"
+        "keys: Up/Down select | Enter detail | a approve | r reject | R reset | / filter"
             .to_owned(),
         format!(
             "filter{}: {}",

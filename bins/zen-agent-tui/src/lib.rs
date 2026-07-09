@@ -621,7 +621,7 @@ pub async fn run_dashboard_channels_script_for_test(
                 dashboard::handle_dashboard_key(
                     &mut dashboard_state,
                     &mut panels,
-                    key(KeyCode::Char('x'), KeyModifiers::NONE),
+                    key(KeyCode::Char('r'), KeyModifiers::NONE),
                 );
                 dashboard::handle_dashboard_key(
                     &mut dashboard_state,
@@ -639,7 +639,12 @@ pub async fn run_dashboard_channels_script_for_test(
                 dashboard::handle_dashboard_key(
                     &mut dashboard_state,
                     &mut panels,
-                    key(KeyCode::Char('r'), KeyModifiers::NONE),
+                    key(KeyCode::Char('R'), KeyModifiers::SHIFT),
+                );
+                dashboard::handle_dashboard_key(
+                    &mut dashboard_state,
+                    &mut panels,
+                    key(KeyCode::Enter, KeyModifiers::NONE),
                 );
                 dashboard::dispatch_pending_channel_intent_for_test(
                     endpoint.clone(),

@@ -194,7 +194,7 @@ fn channels_tab_approve_key_opens_confirm_then_queues_snapshot_intent() {
 fn channels_tab_reject_key_queues_snapshot_intent_after_confirm() {
     let mut tab = zen_agent_tui::dashboard::channels_tab::ChannelsTab::new();
     tab.set_snapshot(channel_review_snapshot());
-    let _ = tab.handle_key(key(KeyCode::Char('x'), KeyModifiers::NONE));
+    let _ = tab.handle_key(key(KeyCode::Char('r'), KeyModifiers::NONE));
     assert_eq!(
         tab.handle_key(key(KeyCode::Enter, KeyModifiers::NONE)),
         zen_agent_tui::dashboard::TabAction::Status("queued channel reject".to_owned())
@@ -207,6 +207,31 @@ fn channels_tab_reject_key_queues_snapshot_intent_after_confirm() {
 }
 
 #[test]
+fn channels_tab_reset_key_requires_confirm_then_queues_snapshot_intent() {
+    let mut tab = zen_agent_tui::dashboard::channels_tab::ChannelsTab::new();
+    tab.set_snapshot(channel_review_snapshot());
+
+    assert_eq!(
+        tab.handle_key(key(KeyCode::Char('R'), KeyModifiers::SHIFT)),
+        zen_agent_tui::dashboard::TabAction::Status("confirm reset channel binding".to_owned())
+    );
+    assert!(tab.take_pending_intent().is_none());
+    assert_eq!(
+        tab.handle_key(key(KeyCode::Enter, KeyModifiers::NONE)),
+        zen_agent_tui::dashboard::TabAction::Status("queued channel reset".to_owned())
+    );
+
+    assert!(matches!(
+        tab.take_pending_intent(),
+        Some(zen_agent_tui::dashboard::channels_tab::ChannelIntent::Reset {
+            binding_kind,
+            binding_id,
+            ..
+        }) if binding_kind == "identity" && binding_id == "identity-1"
+    ));
+}
+
+#[test]
 fn channels_tab_reset_disabled_when_binding_id_is_absent() {
     let mut snapshot = channel_review_snapshot();
     snapshot.bindings.identity_bindings[0]
@@ -216,7 +241,7 @@ fn channels_tab_reset_disabled_when_binding_id_is_absent() {
     tab.set_snapshot(snapshot);
 
     assert_eq!(
-        tab.handle_key(key(KeyCode::Char('r'), KeyModifiers::NONE)),
+        tab.handle_key(key(KeyCode::Char('R'), KeyModifiers::SHIFT)),
         zen_agent_tui::dashboard::TabAction::Status(
             "channel reset unavailable for selected row".to_owned()
         )
