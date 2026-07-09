@@ -699,6 +699,9 @@ pub fn render_dashboard_with_panels_to_string(
         lines.push("Esc closes this help".to_owned());
         lines.push("Esc without overlay does not quit Dashboard".to_owned());
         lines.push("Ctrl+Q quits Dashboard".to_owned());
+        lines.push("Chat Composer: Enter submit | Alt+Enter newline".to_owned());
+        lines.push("Chat Composer: Up/Down history | Ctrl+U clear | Ctrl+S submit".to_owned());
+        lines.push("Chat transcript scroll: PageUp/PageDown/Home/End".to_owned());
     }
 
     lines

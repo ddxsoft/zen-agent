@@ -195,11 +195,13 @@ impl DashboardTabPanel for ChatTab {
                 TabAction::Status("Chat transcript bottom".to_owned())
             }
             InteractiveKeyAction::SubmitComposer => {
-                let Some(prompt_text) = state.composer.take_submit_text() else {
-                    return TabAction::Status("Chat composer is empty".to_owned());
-                };
-                self.pending_intent = Some(ChatIntent::SubmitPrompt { prompt_text });
-                TabAction::Status("Chat submit requested".to_owned())
+                match state.composer.take_submit_text() {
+                    Some(prompt_text) => {
+                        self.pending_intent = Some(ChatIntent::SubmitPrompt { prompt_text });
+                        TabAction::Status("Chat submit requested".to_owned())
+                    }
+                    None => TabAction::Status("Chat composer is empty".to_owned()),
+                }
             }
             InteractiveKeyAction::Approve => {
                 if let Some(approval_request_id) = state.latest_approval_request_id.clone() {
@@ -335,10 +337,16 @@ pub fn render_chat_tab_lines(
             .rev(),
     );
     lines.push("Composer".to_owned());
-    lines.push(format!(
-        "composer: {}",
-        redact_chat_frame_value(&state.composer.display_text())
-    ));
+    for (idx, line) in state.composer.display_text().lines().enumerate() {
+        let prefix = if idx == 0 { "composer: " } else { "          " };
+        lines.push(format!("{prefix}{}", redact_chat_frame_value(line)));
+    }
+    if state.composer.display_text().is_empty() {
+        lines.push("composer: ".to_owned());
+    }
+    lines.push(
+        "keys: Enter submit | Alt+Enter newline | Up/Down history | Ctrl+U clear".to_owned(),
+    );
     lines.push(format!(
         "status: {}",
         redact_chat_frame_value(&state.status_line)

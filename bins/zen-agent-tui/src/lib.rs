@@ -993,11 +993,14 @@ pub enum InteractiveKeyAction {
     CancelLatestTask,
 }
 
+fn trim_blank_lines_preview(text: &str) -> String {
+    composer::trim_blank_lines_for_preview(text)
+}
+
 pub fn handle_interactive_key_event(
     state: &mut ui::InteractiveChatState,
     key: KeyEvent,
 ) -> InteractiveKeyAction {
-    const TRANSCRIPT_SCROLL_STEP: u16 = 1;
     const TRANSCRIPT_PAGE_STEP: u16 = 10;
 
     if key.kind != KeyEventKind::Press {
@@ -1006,14 +1009,7 @@ pub fn handle_interactive_key_event(
 
     match (key.code, key.modifiers) {
         (KeyCode::Esc, _) => InteractiveKeyAction::Exit,
-        (KeyCode::Up, _) => {
-            state.scroll_transcript_up(TRANSCRIPT_SCROLL_STEP, u16::MAX);
-            InteractiveKeyAction::Noop
-        }
-        (KeyCode::Down, _) => {
-            state.scroll_transcript_down(TRANSCRIPT_SCROLL_STEP, u16::MAX);
-            InteractiveKeyAction::Noop
-        }
+        // Transcript scroll keeps PageUp/PageDown/Home/End.
         (KeyCode::PageUp, _) => {
             state.scroll_transcript_up(TRANSCRIPT_PAGE_STEP, u16::MAX);
             InteractiveKeyAction::Noop
@@ -1029,13 +1025,33 @@ pub fn handle_interactive_key_event(
         (KeyCode::Char('i'), KeyModifiers::CONTROL) => InteractiveKeyAction::Interrupt,
         (KeyCode::Char('r'), KeyModifiers::CONTROL) => InteractiveKeyAction::Resume,
         (KeyCode::Char('x'), KeyModifiers::CONTROL) => InteractiveKeyAction::CancelLatestTask,
-        (KeyCode::Enter, _) => {
-            state.scroll_transcript_bottom();
-            InteractiveKeyAction::SubmitComposer
+        (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
+            state.composer.clear();
+            InteractiveKeyAction::Noop
         }
-        (KeyCode::Char('s'), KeyModifiers::CONTROL) => {
-            state.scroll_transcript_bottom();
-            InteractiveKeyAction::SubmitComposer
+        (KeyCode::Enter, modifiers) if modifiers.contains(KeyModifiers::ALT) => {
+            state.composer.insert_newline();
+            InteractiveKeyAction::Noop
+        }
+        (KeyCode::Enter, _) | (KeyCode::Char('s'), KeyModifiers::CONTROL) => {
+            // Chat tab / legacy loop call take_submit_text on SubmitComposer.
+            // Return SubmitComposer only when non-empty after trim preview.
+            if state.composer.is_empty()
+                || trim_blank_lines_preview(&state.composer.display_text()).is_empty()
+            {
+                InteractiveKeyAction::Noop
+            } else {
+                state.scroll_transcript_bottom();
+                InteractiveKeyAction::SubmitComposer
+            }
+        }
+        (KeyCode::Up, _) => {
+            state.composer.history_prev();
+            InteractiveKeyAction::Noop
+        }
+        (KeyCode::Down, _) => {
+            state.composer.history_next();
+            InteractiveKeyAction::Noop
         }
         (KeyCode::Backspace, _) => {
             state.composer.backspace();
@@ -1069,6 +1085,7 @@ mod tests {
     #[test]
     fn ctrl_s_submits_composer() {
         let mut state = ui::InteractiveChatState::for_session("session-1".to_owned());
+        state.composer.insert_str("draft");
         let action = handle_interactive_key_event(
             &mut state,
             KeyEvent {
@@ -1085,30 +1102,30 @@ mod tests {
     #[test]
     fn transcript_navigation_keys_adjust_scroll_offset() {
         let mut state = ui::InteractiveChatState::for_session("session-1".to_owned());
-        state.transcript_scroll_override = Some(5);
+        state.transcript_scroll_override = Some(15);
 
         let action = handle_interactive_key_event(
             &mut state,
             KeyEvent {
-                code: KeyCode::Up,
+                code: KeyCode::PageUp,
                 modifiers: KeyModifiers::NONE,
                 kind: KeyEventKind::Press,
                 state: KeyEventState::NONE,
             },
         );
         assert_eq!(action, InteractiveKeyAction::Noop);
-        assert_eq!(state.transcript_scroll_override, Some(4));
+        assert_eq!(state.transcript_scroll_override, Some(5));
 
         let _ = handle_interactive_key_event(
             &mut state,
             KeyEvent {
-                code: KeyCode::Down,
+                code: KeyCode::PageDown,
                 modifiers: KeyModifiers::NONE,
                 kind: KeyEventKind::Press,
                 state: KeyEventState::NONE,
             },
         );
-        assert_eq!(state.transcript_scroll_override, Some(5));
+        assert_eq!(state.transcript_scroll_override, Some(15));
     }
 
     #[test]
@@ -1168,6 +1185,7 @@ mod tests {
     #[test]
     fn submit_action_restores_transcript_auto_follow() {
         let mut state = ui::InteractiveChatState::for_session("session-1".to_owned());
+        state.composer.insert_str("draft");
         state.transcript_scroll_override = Some(7);
 
         let action = handle_interactive_key_event(
