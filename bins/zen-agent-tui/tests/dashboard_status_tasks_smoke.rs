@@ -1,0 +1,489 @@
+use anyhow::Result;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::time::sleep;
+use uuid::Uuid;
+use zen_agent_tui::dashboard::status_tab::{
+    render_status_tab_lines, StatusRefreshClock, StatusTab,
+};
+use zen_agent_tui::dashboard::tasks_tab::{render_tasks_tab_lines, TasksTab};
+use zen_agent_tui::dashboard::{
+    handle_dashboard_key, DashboardAction, DashboardPanels, DashboardState, DashboardTab,
+};
+
+fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+    KeyEvent {
+        code,
+        modifiers,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }
+}
+
+fn read(path: &str) -> String {
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path))
+        .unwrap_or_else(|err| panic!("failed to read {path}: {err}"))
+}
+
+fn status_snapshot() -> zen_agent_tui::client::ControlPlaneStatusSnapshot {
+    zen_agent_tui::client::ControlPlaneStatusSnapshot {
+        service_name: "zen-agent-service".to_owned(),
+        status: "SERVING".to_owned(),
+        crate_version: "0.12.1-test".to_owned(),
+        protocol_version: "zenagent.control.v1".to_owned(),
+        phase: "operator-dashboard".to_owned(),
+        session_store_ready: true,
+        supported_rpcs: vec![
+            "HealthCheck".to_owned(),
+            "ListTasks".to_owned(),
+            "GetTaskDiagnostics".to_owned(),
+        ],
+        skill_packages: vec![],
+        remote_registries: vec![],
+        remote_staged_proposals: vec![],
+    }
+}
+
+#[test]
+fn status_tab_renders_service_health() {
+    let snapshot = status_snapshot();
+    let rendered = render_status_tab_lines(Some(&snapshot), true).join("\n");
+
+    assert!(rendered.contains("Active: Status"));
+    assert!(rendered.contains("service: zen-agent-service"));
+    assert!(rendered.contains("status: SERVING"));
+    assert!(rendered.contains("protocol: zenagent.control.v1"));
+    assert!(rendered.contains("session_store_ready: true"));
+    assert!(rendered.contains("r: refresh"));
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("Bearer "));
+}
+
+#[test]
+fn status_tab_empty_state_is_operator_readable() {
+    let rendered = render_status_tab_lines(None, true).join("\n");
+
+    assert!(rendered.contains("Active: Status"));
+    assert!(rendered.contains("status snapshot has not been loaded"));
+    assert!(rendered.contains("r: refresh"));
+}
+
+#[test]
+fn status_refresh_clock_pauses_when_tab_unfocused() {
+    let mut clock = StatusRefreshClock::new(Duration::from_secs(2));
+    assert!(!clock.is_focused());
+
+    clock.on_focus();
+    assert!(clock.is_focused());
+    assert!(clock.should_refresh());
+
+    clock.mark_refreshed();
+    assert!(!clock.should_refresh());
+
+    clock.on_blur();
+    assert!(!clock.is_focused());
+    assert!(!clock.should_refresh());
+}
+
+#[test]
+fn status_tab_r_key_requests_refresh_without_global_conflict() {
+    let mut state = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Status,
+        None,
+    );
+    let mut panels =
+        DashboardPanels::new(vec![Box::new(StatusTab::with_snapshot(status_snapshot()))]);
+
+    assert_eq!(
+        handle_dashboard_key(
+            &mut state,
+            &mut panels,
+            key(KeyCode::Char('r'), KeyModifiers::NONE),
+        ),
+        DashboardAction::None
+    );
+    assert!(state.status_line.contains("Status refresh requested"));
+}
+
+fn task_snapshot(
+    task_id: &str,
+    session_id: &str,
+    state: &str,
+) -> zen_agent_tui::client::TaskSnapshot {
+    zen_agent_tui::client::TaskSnapshot {
+        task_id: task_id.to_owned(),
+        session_id: session_id.to_owned(),
+        lifecycle_state: state.to_owned(),
+        workspace_id: "workspace-1".to_owned(),
+        input_text: format!("input for {task_id}"),
+        task_event_count: 3,
+        last_event_type: "TaskTransitioned".to_owned(),
+        latest_approval_request_id: String::new(),
+        latest_approval_request_state: "NONE".to_owned(),
+        latest_background_job_id: String::new(),
+        latest_background_job_state: "NONE".to_owned(),
+    }
+}
+
+#[test]
+fn tasks_tab_lists_active_tasks() {
+    let tasks = vec![
+        task_snapshot("task-1", "session-a", "RUNNING"),
+        task_snapshot("task-2", "session-b", "WAITING_APPROVAL"),
+    ];
+
+    let rendered = render_tasks_tab_lines(&tasks, 1, false).join("\n");
+
+    assert!(rendered.contains("Active: Tasks"));
+    assert!(rendered.contains("task-1"));
+    assert!(rendered.contains("task-2"));
+    assert!(rendered.contains("> WAITING_APPROVAL"));
+    assert!(rendered.contains("Enter: detail"));
+}
+
+#[test]
+fn tasks_tab_empty_state_is_operator_readable() {
+    let rendered = render_tasks_tab_lines(&[], 0, false).join("\n");
+
+    assert!(rendered.contains("Active: Tasks"));
+    assert!(rendered.contains("no tasks reported by service"));
+}
+
+#[test]
+fn tasks_tab_selection_moves_and_enter_opens_detail_section() {
+    let mut state = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Tasks,
+        None,
+    );
+    let mut panels = DashboardPanels::new(vec![Box::new(TasksTab::with_tasks(vec![
+        task_snapshot("task-1", "session-a", "RUNNING"),
+        task_snapshot("task-2", "session-b", "WAITING_APPROVAL"),
+    ]))]);
+
+    assert_eq!(
+        handle_dashboard_key(
+            &mut state,
+            &mut panels,
+            key(KeyCode::Down, KeyModifiers::NONE),
+        ),
+        DashboardAction::None
+    );
+    assert!(state.status_line.contains("selected task task-2"));
+
+    assert_eq!(
+        handle_dashboard_key(
+            &mut state,
+            &mut panels,
+            key(KeyCode::Enter, KeyModifiers::NONE),
+        ),
+        DashboardAction::None
+    );
+    assert!(state.status_line.contains("opened task detail task-2"));
+
+    let rendered =
+        zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 140, 30);
+    assert!(rendered.contains("Task Detail"));
+    assert!(rendered.contains("task_id: task-2"));
+    assert!(rendered.contains("session_id: session-b"));
+}
+
+#[test]
+fn tasks_tab_esc_closes_detail_section_without_quitting_dashboard() {
+    let mut state = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Tasks,
+        None,
+    );
+    let mut panels =
+        DashboardPanels::new(vec![Box::new(TasksTab::with_tasks(vec![task_snapshot(
+            "task-1",
+            "session-a",
+            "RUNNING",
+        )]))]);
+
+    let _ = handle_dashboard_key(
+        &mut state,
+        &mut panels,
+        key(KeyCode::Enter, KeyModifiers::NONE),
+    );
+    let _ = handle_dashboard_key(
+        &mut state,
+        &mut panels,
+        key(KeyCode::Esc, KeyModifiers::NONE),
+    );
+
+    assert_eq!(state.active_tab, DashboardTab::Tasks);
+    assert!(state.status_line.contains("closed task detail"));
+}
+
+#[test]
+fn m2_dashboard_panels_replace_status_and_tasks_placeholders() {
+    let state = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Status,
+        None,
+    );
+    let panels = DashboardPanels::operator_m2();
+    let rendered =
+        zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 140, 30);
+
+    assert!(rendered.contains("Active: Status"));
+    assert!(rendered.contains("status snapshot has not been loaded"));
+    assert!(!rendered.contains("Status panel will be implemented in V0.12.1-M2"));
+}
+
+#[test]
+fn m2_dashboard_keeps_later_tabs_static() {
+    let state = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Chat,
+        Some("session-1".to_owned()),
+    );
+    let panels = DashboardPanels::operator_m2();
+    let rendered =
+        zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 140, 30);
+
+    assert!(rendered.contains("Active: Chat"));
+    assert!(rendered.contains("Chat panel will be implemented in V0.12.1-M3"));
+}
+
+#[test]
+fn run_dashboard_mounts_operator_m2_panels() {
+    let source = read("src/dashboard/mod.rs");
+    assert!(source.contains("DashboardPanels::operator_m2()"));
+    assert!(!source.contains("let mut panels = DashboardPanels::static_skeleton();"));
+}
+
+#[test]
+fn m2_panel_setters_apply_real_snapshots() {
+    let state = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Status,
+        None,
+    );
+    let mut panels = DashboardPanels::operator_m2();
+
+    assert!(panels.set_status_snapshot(status_snapshot()));
+    let rendered =
+        zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 140, 30);
+
+    assert!(rendered.contains("service: zen-agent-service"));
+    assert!(rendered.contains("status: SERVING"));
+
+    let mut task_state = state.clone();
+    task_state.active_tab = DashboardTab::Tasks;
+    assert!(!panels.tasks_loaded());
+    assert!(panels.set_tasks(vec![task_snapshot("task-1", "session-a", "RUNNING",)]));
+    assert!(panels.tasks_loaded());
+
+    let rendered = zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(
+        &task_state,
+        &panels,
+        140,
+        30,
+    );
+    assert!(rendered.contains("task-1"));
+}
+
+#[test]
+fn production_dashboard_source_uses_nonblocking_status_tasks_data_pump() {
+    let source = read("src/dashboard/mod.rs");
+
+    assert!(source.contains("enum DashboardDataEvent"));
+    assert!(source.contains("struct DashboardRefreshState"));
+    assert!(source.contains("tokio::spawn"));
+    assert!(source.contains("fetch_status_snapshot"));
+    assert!(source.contains("fetch_tasks_snapshot"));
+    assert!(source.contains("try_recv"));
+    assert!(source.contains("schedule_dashboard_data_refresh"));
+    assert!(source.contains("drain_dashboard_data_events"));
+}
+
+#[test]
+fn data_pump_drain_applies_completed_snapshot_events_to_mounted_panels() {
+    let mut state = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Status,
+        None,
+    );
+    let mut panels = DashboardPanels::operator_m2();
+    let mut refresh = zen_agent_tui::dashboard::DashboardRefreshState::default();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+    tx.send(zen_agent_tui::dashboard::DashboardDataEvent::Status(Ok(
+        status_snapshot(),
+    )))
+    .expect("send status event");
+    tx.send(zen_agent_tui::dashboard::DashboardDataEvent::Tasks(Ok(
+        vec![task_snapshot("task-1", "session-a", "RUNNING")],
+    )))
+    .expect("send tasks event");
+
+    zen_agent_tui::dashboard::drain_dashboard_data_events(
+        &mut state,
+        &mut panels,
+        &mut refresh,
+        &mut rx,
+    );
+
+    let rendered =
+        zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 140, 30);
+    assert!(rendered.contains("service: zen-agent-service"));
+
+    state.active_tab = DashboardTab::Tasks;
+    let rendered =
+        zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 140, 30);
+    assert!(rendered.contains("task-1"));
+}
+
+#[tokio::test]
+async fn dashboard_status_tab_renders_service_health_from_client() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    wait_for_serving(&endpoint).await?;
+
+    let rendered =
+        zen_agent_tui::run_dashboard_status_once_for_test(endpoint.clone(), 180, 40).await?;
+
+    assert!(rendered.contains("Zen Agent Dashboard"));
+    assert!(rendered.contains("Active: Status"));
+    assert!(rendered.contains("zen-agent-service"));
+    assert!(rendered.contains("SERVING"));
+    assert!(rendered.contains("ListTasks"));
+    assert!(!rendered.contains("Status panel will be implemented in V0.12.1-M2"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn dashboard_tasks_tab_renders_service_owned_tasks() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    wait_for_serving(&endpoint).await?;
+    let first = start_session(endpoint.clone()).await?;
+    let second = start_session(endpoint.clone()).await?;
+    submit_prompt(endpoint.clone(), first, "background:echo queued work").await?;
+    submit_prompt(endpoint.clone(), second, "approval:deploy prod").await?;
+
+    let rendered =
+        zen_agent_tui::run_dashboard_tasks_once_for_test(endpoint.clone(), 180, 40).await?;
+
+    assert!(rendered.contains("Zen Agent Dashboard"));
+    assert!(rendered.contains("Active: Tasks"));
+    assert!(rendered.contains("WAITING_APPROVAL"));
+    assert!(rendered.contains("PLANNED") || rendered.contains("COMPLETED"));
+    assert!(!rendered.contains("Tasks panel will be implemented in V0.12.1-M2"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+async fn start_session(endpoint: String) -> Result<String> {
+    use zen_agent_proto::control::{
+        session_control_client::SessionControlClient, StartSessionRequest,
+    };
+
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    let started = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    Ok(started.session_id)
+}
+
+async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
+    use zen_agent_proto::control::{
+        session_control_client::SessionControlClient, SubmitPromptRequest,
+    };
+
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    client
+        .submit_prompt(SubmitPromptRequest {
+            session_id,
+            prompt_text: prompt_text.to_owned(),
+            skill_names: vec![],
+        })
+        .await?;
+    Ok(())
+}
+
+async fn spawn_test_server() -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    spawn_test_server_with_database(&temp_sqlite_database_url("dashboard-status-tasks")).await
+}
+
+async fn spawn_test_server_with_database(
+    database_url: &str,
+) -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let endpoint = format!("http://{}", addr);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let database_url = database_url.to_owned();
+    let workspace_root = temp_workspace_root("dashboard-status-tasks-workspace")?;
+
+    let server_task = tokio::spawn(async move {
+        zen_agent_service::run_with_listener_shutdown_database_url_workspace_root(
+            listener,
+            database_url,
+            workspace_root,
+            async move {
+                let _ = shutdown_rx.await;
+            },
+        )
+        .await
+    });
+
+    Ok((endpoint, shutdown_tx, server_task))
+}
+
+async fn wait_for_serving(endpoint: &str) -> Result<()> {
+    use zen_agent_proto::control::{
+        health_control_client::HealthControlClient, HealthCheckRequest,
+    };
+
+    for _ in 0..40 {
+        if let Ok(mut client) = HealthControlClient::connect(endpoint.to_owned()).await {
+            if let Ok(reply) = client.check(HealthCheckRequest {}).await {
+                if reply.into_inner().status == "SERVING" {
+                    return Ok(());
+                }
+            }
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+
+    anyhow::bail!("service never reached SERVING")
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    sqlite_url_from_path(path)
+}
+
+fn temp_workspace_root(name: &str) -> Result<PathBuf> {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&path)?;
+    Ok(path)
+}
+
+fn sqlite_url_from_path(path: PathBuf) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    format!("sqlite://{normalized}")
+}

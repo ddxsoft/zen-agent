@@ -1,4 +1,6 @@
 pub mod keys;
+pub mod status_tab;
+pub mod tasks_tab;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DashboardTab {
@@ -80,6 +82,7 @@ pub enum TabAction {
 }
 
 pub trait DashboardTabPanel {
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
     fn tab(&self) -> DashboardTab;
     fn draw_lines(&self, state: &DashboardState) -> Vec<String>;
     fn handle_key(&mut self, _key: crossterm::event::KeyEvent) -> TabAction {
@@ -108,6 +111,54 @@ impl DashboardPanels {
                 .map(|tab| Box::new(StaticTabPanel::new(*tab)) as Box<dyn DashboardTabPanel>)
                 .collect(),
         )
+    }
+
+    pub fn operator_m2() -> Self {
+        use std::time::Duration;
+
+        Self::new(vec![
+            Box::new(status_tab::StatusTab::new(Duration::from_secs(2))),
+            Box::new(tasks_tab::TasksTab::new()),
+            Box::new(StaticTabPanel::new(DashboardTab::Chat)),
+            Box::new(StaticTabPanel::new(DashboardTab::Channels)),
+            Box::new(StaticTabPanel::new(DashboardTab::Mcp)),
+            Box::new(StaticTabPanel::new(DashboardTab::Diagnostics)),
+        ])
+    }
+
+    pub fn set_status_snapshot(
+        &mut self,
+        snapshot: crate::client::ControlPlaneStatusSnapshot,
+    ) -> bool {
+        self.panel_mut(DashboardTab::Status)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<status_tab::StatusTab>())
+            .map(|panel| {
+                panel.set_snapshot(snapshot);
+            })
+            .is_some()
+    }
+
+    pub fn set_tasks(&mut self, tasks: Vec<crate::client::TaskSnapshot>) -> bool {
+        self.panel_mut(DashboardTab::Tasks)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<tasks_tab::TasksTab>())
+            .map(|panel| {
+                panel.set_tasks(tasks);
+            })
+            .is_some()
+    }
+
+    pub fn status_refresh_requested(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Status)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<status_tab::StatusTab>())
+            .map(|panel| panel.refresh_requested())
+            .unwrap_or(false)
+    }
+
+    pub fn tasks_loaded(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Tasks)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<tasks_tab::TasksTab>())
+            .map(|panel| panel.tasks_loaded())
+            .unwrap_or(true)
     }
 
     fn panel_mut(&mut self, tab: DashboardTab) -> Option<&mut (dyn DashboardTabPanel + '_)> {
@@ -156,6 +207,10 @@ impl StaticTabPanel {
 }
 
 impl DashboardTabPanel for StaticTabPanel {
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
     fn tab(&self) -> DashboardTab {
         self.tab
     }
@@ -288,6 +343,88 @@ fn redact_dashboard_metadata(value: &str) -> String {
     }
 }
 
+#[doc(hidden)]
+pub enum DashboardDataEvent {
+    Status(Result<crate::client::ControlPlaneStatusSnapshot, String>),
+    Tasks(Result<Vec<crate::client::TaskSnapshot>, String>),
+}
+
+#[doc(hidden)]
+#[derive(Debug, Default)]
+pub struct DashboardRefreshState {
+    status_in_flight: bool,
+    tasks_in_flight: bool,
+}
+
+fn schedule_dashboard_data_refresh(
+    state: &DashboardState,
+    panels: &mut DashboardPanels,
+    refresh: &mut DashboardRefreshState,
+    tx: &tokio::sync::mpsc::UnboundedSender<DashboardDataEvent>,
+) {
+    if state.active_tab == DashboardTab::Status
+        && panels.status_refresh_requested()
+        && !refresh.status_in_flight
+    {
+        refresh.status_in_flight = true;
+        let endpoint = state.endpoint.clone();
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            let result = crate::client::fetch_status_snapshot(endpoint)
+                .await
+                .map_err(|err| redact_dashboard_metadata(&err.to_string()));
+            let _ = tx.send(DashboardDataEvent::Status(result));
+        });
+    }
+
+    if state.active_tab == DashboardTab::Tasks && !panels.tasks_loaded() && !refresh.tasks_in_flight
+    {
+        refresh.tasks_in_flight = true;
+        let endpoint = state.endpoint.clone();
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            let result = crate::client::fetch_tasks_snapshot(endpoint)
+                .await
+                .map_err(|err| redact_dashboard_metadata(&err.to_string()));
+            let _ = tx.send(DashboardDataEvent::Tasks(result));
+        });
+    }
+}
+
+#[doc(hidden)]
+pub fn drain_dashboard_data_events(
+    state: &mut DashboardState,
+    panels: &mut DashboardPanels,
+    refresh: &mut DashboardRefreshState,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<DashboardDataEvent>,
+) {
+    while let Ok(event) = rx.try_recv() {
+        match event {
+            DashboardDataEvent::Status(Ok(snapshot)) => {
+                refresh.status_in_flight = false;
+                if panels.set_status_snapshot(snapshot) {
+                    state.status_line = "Status refreshed".to_owned();
+                }
+            }
+            DashboardDataEvent::Status(Err(message)) => {
+                refresh.status_in_flight = false;
+                state.status_line = format!("Status refresh failed: {message}");
+            }
+            DashboardDataEvent::Tasks(Ok(tasks)) => {
+                refresh.tasks_in_flight = false;
+                let task_count = tasks.len();
+                if panels.set_tasks(tasks) {
+                    state.status_line = format!("Tasks loaded: {task_count}");
+                }
+            }
+            DashboardDataEvent::Tasks(Err(message)) => {
+                refresh.tasks_in_flight = false;
+                state.status_line = format!("Tasks load failed: {message}");
+            }
+        }
+    }
+}
+
 pub async fn run_dashboard(
     endpoint: String,
     initial_tab: DashboardTab,
@@ -329,7 +466,12 @@ pub async fn run_dashboard(
     }
 
     let mut state = DashboardState::new(endpoint, initial_tab, session_id);
-    let mut panels = DashboardPanels::static_skeleton();
+    let mut panels = DashboardPanels::operator_m2();
+    let (data_tx, mut data_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut refresh = DashboardRefreshState::default();
+    if let Some(panel) = panels.panel_mut(state.active_tab) {
+        panel.on_focus();
+    }
     let mut guard = TerminalGuard::new();
 
     enable_raw_mode()?;
@@ -342,6 +484,9 @@ pub async fn run_dashboard(
 
     let result: anyhow::Result<()> = async {
         loop {
+            drain_dashboard_data_events(&mut state, &mut panels, &mut refresh, &mut data_rx);
+            schedule_dashboard_data_refresh(&state, &mut panels, &mut refresh, &data_tx);
+
             terminal.draw(|frame| {
                 let area = frame.area();
                 let rendered = render_dashboard_with_panels_to_string(

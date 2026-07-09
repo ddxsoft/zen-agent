@@ -78,7 +78,12 @@ fn tui_smoke_embedded_service_uses_hermetic_test_config() {
 
 #[test]
 fn dashboard_source_has_no_direct_grpc_mapping_or_legacy_chat_loop_call() {
-    for path in ["src/dashboard/mod.rs", "src/dashboard/keys.rs"] {
+    for path in [
+        "src/dashboard/mod.rs",
+        "src/dashboard/keys.rs",
+        "src/dashboard/status_tab.rs",
+        "src/dashboard/tasks_tab.rs",
+    ] {
         let source = read(path);
         for forbidden in [
             "zen_agent_proto::control",
@@ -99,7 +104,11 @@ fn dashboard_source_has_no_direct_grpc_mapping_or_legacy_chat_loop_call() {
 
 #[test]
 fn dashboard_tabs_do_not_own_nested_terminal_loops() {
-    for path in ["src/dashboard/keys.rs"] {
+    for path in [
+        "src/dashboard/keys.rs",
+        "src/dashboard/status_tab.rs",
+        "src/dashboard/tasks_tab.rs",
+    ] {
         let source = read(path);
         assert!(!source.contains("EnterAlternateScreen"));
         assert!(!source.contains("event::poll"));

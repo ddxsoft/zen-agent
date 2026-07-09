@@ -1,0 +1,141 @@
+use super::{DashboardState, DashboardTab, DashboardTabPanel, TabAction};
+use crate::client::ControlPlaneStatusSnapshot;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone)]
+pub struct StatusRefreshClock {
+    interval: Duration,
+    focused: bool,
+    last_refresh: Option<Instant>,
+}
+
+impl StatusRefreshClock {
+    pub fn new(interval: Duration) -> Self {
+        Self {
+            interval,
+            focused: false,
+            last_refresh: None,
+        }
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    pub fn on_focus(&mut self) {
+        self.focused = true;
+    }
+
+    pub fn on_blur(&mut self) {
+        self.focused = false;
+    }
+
+    pub fn mark_refreshed(&mut self) {
+        self.last_refresh = Some(Instant::now());
+    }
+
+    pub fn should_refresh(&self) -> bool {
+        if !self.focused {
+            return false;
+        }
+        self.last_refresh
+            .map(|last| last.elapsed() >= self.interval)
+            .unwrap_or(true)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct StatusTab {
+    snapshot: Option<ControlPlaneStatusSnapshot>,
+    refresh: StatusRefreshClock,
+    refresh_requested: bool,
+}
+
+impl StatusTab {
+    pub fn new(refresh_interval: Duration) -> Self {
+        Self {
+            snapshot: None,
+            refresh: StatusRefreshClock::new(refresh_interval),
+            refresh_requested: false,
+        }
+    }
+
+    pub fn with_snapshot(snapshot: ControlPlaneStatusSnapshot) -> Self {
+        Self {
+            snapshot: Some(snapshot),
+            refresh: StatusRefreshClock::new(Duration::from_secs(2)),
+            refresh_requested: false,
+        }
+    }
+
+    pub fn set_snapshot(&mut self, snapshot: ControlPlaneStatusSnapshot) {
+        self.snapshot = Some(snapshot);
+        self.refresh.mark_refreshed();
+        self.refresh_requested = false;
+    }
+
+    pub fn refresh_requested(&self) -> bool {
+        self.refresh_requested || self.refresh.should_refresh()
+    }
+}
+
+impl DashboardTabPanel for StatusTab {
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn tab(&self) -> DashboardTab {
+        DashboardTab::Status
+    }
+
+    fn draw_lines(&self, _state: &DashboardState) -> Vec<String> {
+        render_status_tab_lines(self.snapshot.as_ref(), self.refresh.is_focused())
+    }
+
+    fn handle_key(&mut self, key: KeyEvent) -> TabAction {
+        if key.kind == KeyEventKind::Press && matches!(key.code, KeyCode::Char('r')) {
+            self.refresh_requested = true;
+            return TabAction::Status("Status refresh requested".to_owned());
+        }
+        TabAction::None
+    }
+
+    fn on_focus(&mut self) {
+        self.refresh.on_focus();
+    }
+
+    fn on_blur(&mut self) {
+        self.refresh.on_blur();
+    }
+}
+
+pub fn render_status_tab_lines(
+    snapshot: Option<&ControlPlaneStatusSnapshot>,
+    focused: bool,
+) -> Vec<String> {
+    let mut lines = vec![
+        "Active: Status".to_owned(),
+        format!(
+            "refresh: {} | r: refresh",
+            if focused { "focused" } else { "paused" }
+        ),
+    ];
+
+    if let Some(snapshot) = snapshot {
+        lines.extend([
+            format!("service: {}", snapshot.service_name),
+            format!("status: {}", snapshot.status),
+            format!(
+                "phase: {} | protocol: {} | crate: {}",
+                snapshot.phase, snapshot.protocol_version, snapshot.crate_version
+            ),
+            format!("session_store_ready: {}", snapshot.session_store_ready),
+            format!("supported_rpcs: {}", snapshot.supported_rpcs.join(" | ")),
+        ]);
+    } else {
+        lines.push("status snapshot has not been loaded".to_owned());
+    }
+
+    lines
+}

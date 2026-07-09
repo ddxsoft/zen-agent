@@ -41,6 +41,40 @@ pub async fn run_dashboard_skeleton_once_for_test(
     Ok(dashboard::render_dashboard_to_string(&state, width, height))
 }
 
+pub async fn run_dashboard_status_once_for_test(
+    endpoint: String,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let snapshot = client::fetch_status_snapshot(endpoint.clone()).await?;
+    let state = dashboard::DashboardState::new(endpoint, dashboard::DashboardTab::Status, None);
+    let panels = dashboard::DashboardPanels::new(vec![
+        Box::new(dashboard::status_tab::StatusTab::with_snapshot(snapshot)),
+        Box::new(dashboard::tasks_tab::TasksTab::new()),
+    ]);
+    Ok(dashboard::render_dashboard_with_panels_to_string(
+        &state, &panels, width, height,
+    ))
+}
+
+pub async fn run_dashboard_tasks_once_for_test(
+    endpoint: String,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let tasks = client::fetch_tasks_snapshot(endpoint.clone()).await?;
+    let state = dashboard::DashboardState::new(endpoint, dashboard::DashboardTab::Tasks, None);
+    let panels = dashboard::DashboardPanels::new(vec![
+        Box::new(dashboard::status_tab::StatusTab::new(
+            std::time::Duration::from_secs(2),
+        )),
+        Box::new(dashboard::tasks_tab::TasksTab::with_tasks(tasks)),
+    ]);
+    Ok(dashboard::render_dashboard_with_panels_to_string(
+        &state, &panels, width, height,
+    ))
+}
+
 pub async fn run_transcript_once_for_test(
     endpoint: String,
     session_id: String,
