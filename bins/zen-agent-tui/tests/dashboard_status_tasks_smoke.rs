@@ -13,6 +13,7 @@ use zen_agent_tui::dashboard::status_tab::{
 use zen_agent_tui::dashboard::tasks_tab::{render_tasks_tab_lines, TasksTab};
 use zen_agent_tui::dashboard::{
     handle_dashboard_key, DashboardAction, DashboardPanels, DashboardState, DashboardTab,
+    DashboardTabPanel,
 };
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
@@ -90,6 +91,17 @@ fn status_refresh_clock_pauses_when_tab_unfocused() {
 }
 
 #[test]
+fn status_refresh_clock_throttles_failed_attempts_without_success() {
+    let mut clock = StatusRefreshClock::new(Duration::from_secs(60));
+    clock.on_focus();
+
+    assert!(clock.should_refresh());
+    clock.mark_attempted();
+
+    assert!(!clock.should_refresh());
+}
+
+#[test]
 fn status_tab_r_key_requests_refresh_without_global_conflict() {
     let mut state = DashboardState::new(
         "http://127.0.0.1:50051".to_owned(),
@@ -155,6 +167,23 @@ fn tasks_tab_empty_state_is_operator_readable() {
 }
 
 #[test]
+fn tasks_tab_r_key_requests_refresh_after_initial_load() {
+    let mut tab = TasksTab::with_tasks(vec![task_snapshot("task-1", "session-a", "RUNNING")]);
+
+    assert!(!tab.refresh_requested());
+
+    let action = tab.handle_key(key(KeyCode::Char('r'), KeyModifiers::NONE));
+
+    assert!(matches!(
+        action,
+        zen_agent_tui::dashboard::TabAction::Status(_)
+    ));
+    assert!(tab.refresh_requested());
+    tab.mark_refresh_attempted();
+    assert!(!tab.refresh_requested());
+}
+
+#[test]
 fn tasks_tab_selection_moves_and_enter_opens_detail_section() {
     let mut state = DashboardState::new(
         "http://127.0.0.1:50051".to_owned(),
@@ -191,6 +220,26 @@ fn tasks_tab_selection_moves_and_enter_opens_detail_section() {
     assert!(rendered.contains("Task Detail"));
     assert!(rendered.contains("task_id: task-2"));
     assert!(rendered.contains("session_id: session-b"));
+}
+
+#[test]
+fn tasks_tab_detail_redacts_sensitive_input_text() {
+    let mut task = task_snapshot("task-1", "session-a", "RUNNING");
+    task.input_text = [
+        "deploy with ",
+        "Bearer",
+        " secret-token and pass",
+        "word=plain",
+    ]
+    .concat();
+    let tasks = vec![task];
+
+    let rendered = render_tasks_tab_lines(&tasks, 0, true).join("\n");
+
+    assert!(rendered.contains("Task Detail"));
+    assert!(rendered.contains("input: REDACTED"));
+    assert!(!rendered.contains("secret-token"));
+    assert!(!rendered.contains("password=plain"));
 }
 
 #[test]

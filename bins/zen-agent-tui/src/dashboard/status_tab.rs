@@ -8,6 +8,7 @@ pub struct StatusRefreshClock {
     interval: Duration,
     focused: bool,
     last_refresh: Option<Instant>,
+    last_attempt: Option<Instant>,
 }
 
 impl StatusRefreshClock {
@@ -16,6 +17,7 @@ impl StatusRefreshClock {
             interval,
             focused: false,
             last_refresh: None,
+            last_attempt: None,
         }
     }
 
@@ -32,14 +34,21 @@ impl StatusRefreshClock {
     }
 
     pub fn mark_refreshed(&mut self) {
-        self.last_refresh = Some(Instant::now());
+        let now = Instant::now();
+        self.last_refresh = Some(now);
+        self.last_attempt = Some(now);
+    }
+
+    pub fn mark_attempted(&mut self) {
+        self.last_attempt = Some(Instant::now());
     }
 
     pub fn should_refresh(&self) -> bool {
         if !self.focused {
             return false;
         }
-        self.last_refresh
+        self.last_attempt
+            .or(self.last_refresh)
             .map(|last| last.elapsed() >= self.interval)
             .unwrap_or(true)
     }
@@ -62,9 +71,11 @@ impl StatusTab {
     }
 
     pub fn with_snapshot(snapshot: ControlPlaneStatusSnapshot) -> Self {
+        let mut refresh = StatusRefreshClock::new(Duration::from_secs(2));
+        refresh.mark_refreshed();
         Self {
             snapshot: Some(snapshot),
-            refresh: StatusRefreshClock::new(Duration::from_secs(2)),
+            refresh,
             refresh_requested: false,
         }
     }
@@ -77,6 +88,11 @@ impl StatusTab {
 
     pub fn refresh_requested(&self) -> bool {
         self.refresh_requested || self.refresh.should_refresh()
+    }
+
+    pub fn mark_refresh_attempted(&mut self) {
+        self.refresh.mark_attempted();
+        self.refresh_requested = false;
     }
 }
 

@@ -154,11 +154,36 @@ impl DashboardPanels {
             .unwrap_or(false)
     }
 
+    pub fn mark_status_refresh_attempted(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Status)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<status_tab::StatusTab>())
+            .map(|panel| {
+                panel.mark_refresh_attempted();
+            })
+            .is_some()
+    }
+
     pub fn tasks_loaded(&mut self) -> bool {
         self.panel_mut(DashboardTab::Tasks)
             .and_then(|panel| panel.as_any_mut().downcast_mut::<tasks_tab::TasksTab>())
             .map(|panel| panel.tasks_loaded())
             .unwrap_or(true)
+    }
+
+    pub fn tasks_refresh_requested(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Tasks)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<tasks_tab::TasksTab>())
+            .map(|panel| panel.refresh_requested())
+            .unwrap_or(false)
+    }
+
+    pub fn mark_tasks_refresh_attempted(&mut self) -> bool {
+        self.panel_mut(DashboardTab::Tasks)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<tasks_tab::TasksTab>())
+            .map(|panel| {
+                panel.mark_refresh_attempted();
+            })
+            .is_some()
     }
 
     fn panel_mut(&mut self, tab: DashboardTab) -> Option<&mut (dyn DashboardTabPanel + '_)> {
@@ -367,6 +392,7 @@ fn schedule_dashboard_data_refresh(
         && !refresh.status_in_flight
     {
         refresh.status_in_flight = true;
+        let _ = panels.mark_status_refresh_attempted();
         let endpoint = state.endpoint.clone();
         let tx = tx.clone();
         tokio::spawn(async move {
@@ -377,9 +403,12 @@ fn schedule_dashboard_data_refresh(
         });
     }
 
-    if state.active_tab == DashboardTab::Tasks && !panels.tasks_loaded() && !refresh.tasks_in_flight
+    if state.active_tab == DashboardTab::Tasks
+        && panels.tasks_refresh_requested()
+        && !refresh.tasks_in_flight
     {
         refresh.tasks_in_flight = true;
+        let _ = panels.mark_tasks_refresh_attempted();
         let endpoint = state.endpoint.clone();
         let tx = tx.clone();
         tokio::spawn(async move {

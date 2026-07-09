@@ -1,6 +1,9 @@
-use super::{DashboardState, DashboardTab, DashboardTabPanel, TabAction};
+use super::{
+    redact_dashboard_metadata, DashboardState, DashboardTab, DashboardTabPanel, TabAction,
+};
 use crate::client::TaskSnapshot;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 pub struct TasksTab {
@@ -8,6 +11,10 @@ pub struct TasksTab {
     selected_index: usize,
     detail_open: bool,
     loaded: bool,
+    focused: bool,
+    refresh_interval: Duration,
+    last_refresh_attempt: Option<Instant>,
+    refresh_requested: bool,
 }
 
 impl TasksTab {
@@ -17,6 +24,10 @@ impl TasksTab {
             selected_index: 0,
             detail_open: false,
             loaded: false,
+            focused: false,
+            refresh_interval: Duration::from_secs(2),
+            last_refresh_attempt: None,
+            refresh_requested: false,
         }
     }
 
@@ -26,6 +37,10 @@ impl TasksTab {
             selected_index: 0,
             detail_open: false,
             loaded: true,
+            focused: false,
+            refresh_interval: Duration::from_secs(2),
+            last_refresh_attempt: Some(Instant::now()),
+            refresh_requested: false,
         }
     }
 
@@ -42,6 +57,21 @@ impl TasksTab {
 
     pub fn tasks_loaded(&self) -> bool {
         self.loaded
+    }
+
+    pub fn refresh_requested(&self) -> bool {
+        self.refresh_requested
+            || (self.focused
+                && (!self.loaded
+                    || self
+                        .last_refresh_attempt
+                        .map(|last| last.elapsed() >= self.refresh_interval)
+                        .unwrap_or(true)))
+    }
+
+    pub fn mark_refresh_attempted(&mut self) {
+        self.last_refresh_attempt = Some(Instant::now());
+        self.refresh_requested = false;
     }
 
     fn selected_task(&self) -> Option<&TaskSnapshot> {
@@ -74,6 +104,10 @@ impl DashboardTabPanel for TasksTab {
         }
 
         match key.code {
+            KeyCode::Char('r') => {
+                self.refresh_requested = true;
+                TabAction::Status("Tasks refresh requested".to_owned())
+            }
             KeyCode::Down if !self.tasks.is_empty() => {
                 self.selected_index = (self.selected_index + 1).min(self.tasks.len() - 1);
                 selected_status(self.selected_task())
@@ -96,6 +130,14 @@ impl DashboardTabPanel for TasksTab {
             _ => TabAction::None,
         }
     }
+
+    fn on_focus(&mut self) {
+        self.focused = true;
+    }
+
+    fn on_blur(&mut self) {
+        self.focused = false;
+    }
 }
 
 fn selected_status(task: Option<&TaskSnapshot>) -> TabAction {
@@ -110,7 +152,7 @@ pub fn render_tasks_tab_lines(
 ) -> Vec<String> {
     let mut lines = vec![
         "Active: Tasks".to_owned(),
-        "keys: Up/Down select | Enter: detail | Esc: close detail".to_owned(),
+        "keys: Up/Down select | Enter: detail | Esc: close detail | r: refresh".to_owned(),
     ];
 
     if tasks.is_empty() {
@@ -141,10 +183,24 @@ pub fn render_tasks_tab_lines(
                 format!("state: {}", task.lifecycle_state),
                 format!("events: {}", task.task_event_count),
                 format!("last_event_type: {}", task.last_event_type),
-                format!("input: {}", task.input_text),
+                format!(
+                    "input: {}",
+                    truncate_dashboard_value(&redact_dashboard_metadata(&task.input_text))
+                ),
             ]);
         }
     }
 
     lines
+}
+
+fn truncate_dashboard_value(value: &str) -> String {
+    const MAX_LEN: usize = 120;
+    if value.chars().count() <= MAX_LEN {
+        return value.to_owned();
+    }
+
+    let mut truncated = value.chars().take(MAX_LEN).collect::<String>();
+    truncated.push_str("...");
+    truncated
 }
