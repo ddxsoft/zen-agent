@@ -12,8 +12,10 @@ pub use zen_agent_client::mcp::{
     get_mcp_authorization_status, list_mcp_servers, set_mcp_server_enabled,
 };
 pub use zen_agent_client::session::{
-    fetch_session_snapshot, fetch_session_transcript, interrupt_session, resume_session,
+    fetch_session_snapshot, fetch_session_transcript, interrupt_session, list_sessions,
+    resume_session,
 };
+pub use zen_agent_client::{SessionListItemSnapshot, SessionListSnapshot};
 pub use zen_agent_client::snapshots::*;
 pub use zen_agent_client::task::{
     cancel_child_task_graph, cancel_task, cancel_task_graph, resume_parent_from_task_graph,

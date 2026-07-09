@@ -3,6 +3,7 @@ pub mod chat_tab;
 pub mod diagnostics_tab;
 pub mod keys;
 pub mod mcp_tab;
+pub mod session_sidebar;
 pub mod status_tab;
 pub mod tasks_tab;
 
