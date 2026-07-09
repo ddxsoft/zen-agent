@@ -161,6 +161,10 @@ pub async fn run_mcp_authorization_once_for_test(
     Ok(ui::render_mcp_authorization_for_test(&authorization))
 }
 
+pub async fn run_mcp_authorization_once(endpoint: String, server_id: String) -> Result<String> {
+    run_mcp_authorization_once_for_test(endpoint, server_id).await
+}
+
 pub async fn run_external_source_trust_once_for_test(endpoint: String) -> Result<String> {
     let policies = client::fetch_external_source_trust_policies(endpoint).await?;
     Ok(ui::render_external_source_trust_for_test(&policies))
@@ -179,6 +183,13 @@ pub async fn run_channel_review_once_for_test(
         &decisions,
         &diagnostics,
     ))
+}
+
+pub async fn run_channel_review_once(
+    endpoint: String,
+    adapter_id: Option<String>,
+) -> Result<String> {
+    run_channel_review_once_for_test(endpoint, adapter_id).await
 }
 
 pub async fn run_autonomy_status_once_for_test(

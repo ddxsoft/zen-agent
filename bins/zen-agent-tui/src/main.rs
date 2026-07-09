@@ -114,8 +114,7 @@ async fn main() -> Result<()> {
             }
             zen_agent_tui::dashboard::DashboardView::ChannelReview => {
                 let rendered =
-                    zen_agent_tui::run_channel_review_once_for_test(endpoint, cli.adapter_id)
-                        .await?;
+                    zen_agent_tui::run_channel_review_once(endpoint, cli.adapter_id).await?;
                 print!("{rendered}");
             }
             zen_agent_tui::dashboard::DashboardView::AggregatedDiagnostics => {
@@ -150,7 +149,7 @@ async fn main() -> Result<()> {
                     anyhow::anyhow!("--server-id is required for --view mcp-authorization")
                 })?;
                 let rendered =
-                    zen_agent_tui::run_mcp_authorization_once_for_test(endpoint, server_id).await?;
+                    zen_agent_tui::run_mcp_authorization_once(endpoint, server_id).await?;
                 print!("{rendered}");
             }
         },

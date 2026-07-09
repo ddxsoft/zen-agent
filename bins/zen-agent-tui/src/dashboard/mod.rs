@@ -1370,7 +1370,7 @@ pub async fn run_dashboard(
     }
 
     let mut state = DashboardState::new(endpoint, initial_tab, session_id.clone());
-    let mut panels = DashboardPanels::operator_m3(session_id.clone());
+    let mut panels = DashboardPanels::operator_m4(session_id.clone());
     let (data_tx, mut data_rx) = tokio::sync::mpsc::unbounded_channel();
     let mut refresh = DashboardRefreshState::default();
     if let Some(panel) = panels.panel_mut(state.active_tab) {

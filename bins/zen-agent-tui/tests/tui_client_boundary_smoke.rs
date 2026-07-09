@@ -104,6 +104,16 @@ fn dashboard_source_has_no_direct_grpc_mapping_or_legacy_chat_loop_call() {
 }
 
 #[test]
+fn legacy_product_routes_do_not_call_test_helpers() {
+    let main_rs = read("src/main.rs");
+
+    assert!(!main_rs.contains("run_channel_review_once_for_test(endpoint"));
+    assert!(!main_rs.contains("run_mcp_authorization_once_for_test(endpoint"));
+    assert!(main_rs.contains("run_channel_review_once(endpoint"));
+    assert!(main_rs.contains("run_mcp_authorization_once(endpoint"));
+}
+
+#[test]
 fn dashboard_tabs_do_not_own_nested_terminal_loops() {
     for path in [
         "src/dashboard/keys.rs",

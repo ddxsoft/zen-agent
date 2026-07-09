@@ -1,5 +1,7 @@
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+use std::fs;
+use std::path::Path;
 use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -14,6 +16,11 @@ fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
         kind: KeyEventKind::Press,
         state: KeyEventState::NONE,
     }
+}
+
+fn read(path: &str) -> String {
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path))
+        .unwrap_or_else(|err| panic!("failed to read {path}: {err}"))
 }
 
 fn identity(
@@ -720,6 +727,25 @@ fn mcp_tab_empty_state_is_operator_readable() {
 
     assert!(rendered.contains("Active: MCP"));
     assert!(rendered.contains("no MCP servers reported by service"));
+}
+
+#[test]
+fn production_dashboard_mounts_channels_and_mcp_panels() {
+    let source = read("src/dashboard/mod.rs");
+    assert!(source.contains("DashboardPanels::operator_m4(session_id.clone())"));
+    assert!(!source.contains("DashboardPanels::operator_m3(session_id.clone())"));
+
+    let state = zen_agent_tui::dashboard::DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        zen_agent_tui::dashboard::DashboardTab::Channels,
+        None,
+    );
+    let panels = zen_agent_tui::dashboard::DashboardPanels::operator_m4(None);
+    let rendered =
+        zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 120, 24);
+
+    assert!(rendered.contains("Active: Channels"));
+    assert!(!rendered.contains("Channels panel will be implemented in V0.12.1-M4"));
 }
 
 #[tokio::test]
