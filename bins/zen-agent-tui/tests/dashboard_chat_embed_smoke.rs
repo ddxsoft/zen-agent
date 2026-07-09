@@ -83,7 +83,7 @@ fn shared_interactive_key_contract_keeps_composer_characters_local() {
 
 #[test]
 fn chat_tab_without_session_renders_non_blocking_placeholder() {
-    let rendered = render_chat_tab_lines(None, None, true).join("\n");
+    let rendered = render_chat_tab_lines(None, None, true, None).join("\n");
 
     assert!(rendered.contains("Active: Chat"));
     assert!(rendered.contains("no session selected"));
@@ -106,7 +106,7 @@ fn chat_tab_render_preserves_trailing_blank_composer_line_after_alt_enter() {
     assert_eq!(chat.composer.lines.len(), 2);
     assert_eq!(chat.composer.display_text(), "line1\n");
 
-    let rendered = render_chat_tab_lines(Some(&chat), Some("session-1"), true);
+    let rendered = render_chat_tab_lines(Some(&chat), Some("session-1"), true, None);
     let composer_lines: Vec<_> = rendered
         .iter()
         .skip_while(|line| line.as_str() != "Composer")
@@ -128,7 +128,7 @@ fn chat_tab_with_state_renders_transcript_activity_and_composer() {
     chat.composer.insert_str("next");
     chat.status_line = "ready".to_owned();
 
-    let rendered = render_chat_tab_lines(Some(&chat), Some("session-1"), true).join("\n");
+    let rendered = render_chat_tab_lines(Some(&chat), Some("session-1"), true, None).join("\n");
 
     assert!(rendered.contains("Active: Chat"));
     assert!(rendered.contains("Header"));
@@ -179,7 +179,7 @@ fn chat_tab_transcript_scroll_changes_rendered_window() {
         panel.handle_key(key(KeyCode::Home, KeyModifiers::NONE)),
         zen_agent_tui::dashboard::TabAction::Status("Chat transcript top".to_owned())
     );
-    let rendered = render_chat_tab_lines(panel.state(), Some("session-1"), true).join("\n");
+    let rendered = render_chat_tab_lines(panel.state(), Some("session-1"), true, None).join("\n");
 
     assert!(rendered.contains("line 01"));
     assert!(rendered.contains("line 12"));
@@ -226,7 +226,7 @@ fn dashboard_chat_frame_does_not_render_secret_markers() {
     chat.composer.insert_str("password=hidden");
     chat.status_line = "api_key=hidden".to_owned();
 
-    let rendered = render_chat_tab_lines(Some(&chat), Some("session-1"), true).join("\n");
+    let rendered = render_chat_tab_lines(Some(&chat), Some("session-1"), true, None).join("\n");
 
     assert!(rendered.contains("REDACTED"));
     assert!(!rendered.contains("Bearer "));

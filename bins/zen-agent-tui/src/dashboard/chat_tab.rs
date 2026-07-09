@@ -1,4 +1,5 @@
 use super::{DashboardState, DashboardTab, DashboardTabPanel, TabAction};
+use super::session_sidebar::{render_session_sidebar_lines, SessionSidebarState};
 use crate::{handle_interactive_key_event, ui, InteractiveKeyAction};
 use crossterm::event::KeyEvent;
 use std::time::{Duration, Instant};
@@ -26,6 +27,10 @@ pub enum ChatIntent {
         note: String,
     },
     RefreshSnapshot,
+    SwitchSession {
+        session_id: String,
+    },
+    NewSession,
 }
 
 pub fn is_terminal_task_state(state: Option<&str>) -> bool {
@@ -44,6 +49,8 @@ pub struct ChatTab {
     watch_in_flight: bool,
     last_snapshot_attempt: Option<Instant>,
     last_watch_attempt: Option<Instant>,
+    session_sidebar: SessionSidebarState,
+    session_list_refresh_requested: bool,
 }
 
 impl ChatTab {
@@ -64,6 +71,8 @@ impl ChatTab {
             watch_in_flight: false,
             last_snapshot_attempt: None,
             last_watch_attempt: None,
+            session_sidebar: SessionSidebarState::new(),
+            session_list_refresh_requested: false,
         }
     }
 
@@ -80,6 +89,8 @@ impl ChatTab {
             watch_in_flight: false,
             last_snapshot_attempt: None,
             last_watch_attempt: None,
+            session_sidebar: SessionSidebarState::new(),
+            session_list_refresh_requested: false,
         }
     }
 
@@ -183,6 +194,24 @@ impl ChatTab {
         self.refresh_skill_warning();
     }
 
+    pub fn apply_session_list(&mut self, items: Vec<crate::client::SessionListItemSnapshot>) {
+        self.session_sidebar.apply_items(items);
+        self.session_list_refresh_requested = false;
+    }
+
+    pub fn session_list_refresh_requested(&self) -> bool {
+        self.session_sidebar.is_visible() && self.session_list_refresh_requested
+    }
+
+    pub fn invalidate_session_list(&mut self) {
+        self.session_list_refresh_requested = true;
+    }
+
+    #[doc(hidden)]
+    pub fn sidebar_visible_for_test(&self) -> bool {
+        self.session_sidebar.is_visible()
+    }
+
     #[doc(hidden)]
     pub fn set_attachable_skill_names_for_test(&mut self, names: Vec<String>) {
         self.apply_attachable_skill_names(names);
@@ -225,10 +254,75 @@ impl DashboardTabPanel for ChatTab {
             self.state.as_ref(),
             self.session_id.as_deref(),
             self.focused,
+            Some(&self.session_sidebar),
         )
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> TabAction {
+        if key.code == crossterm::event::KeyCode::Char('e')
+            && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)
+        {
+            self.session_sidebar.toggle();
+            if self.session_sidebar.is_visible() {
+                self.session_list_refresh_requested = true;
+            }
+            return TabAction::Status(if self.session_sidebar.is_visible() {
+                "Session sidebar opened".to_owned()
+            } else {
+                "Session sidebar closed".to_owned()
+            });
+        }
+
+        if self.session_sidebar.is_visible() {
+            return match key.code {
+                crossterm::event::KeyCode::Esc => {
+                    self.session_sidebar.close();
+                    TabAction::Status("Session sidebar closed".to_owned())
+                }
+                crossterm::event::KeyCode::Up => {
+                    self.session_sidebar.move_selection(-1);
+                    TabAction::Status("Session selection moved".to_owned())
+                }
+                crossterm::event::KeyCode::Down => {
+                    self.session_sidebar.move_selection(1);
+                    TabAction::Status("Session selection moved".to_owned())
+                }
+                crossterm::event::KeyCode::Char('n') => {
+                    self.pending_intent = Some(ChatIntent::NewSession);
+                    self.session_sidebar.close();
+                    TabAction::Status("New session requested".to_owned())
+                }
+                crossterm::event::KeyCode::Enter => {
+                    if let Some(selected) =
+                        self.session_sidebar.selected_session_id().map(str::to_owned)
+                    {
+                        let has_pending_approval = self
+                            .state
+                            .as_ref()
+                            .and_then(|state| state.latest_approval_state.as_deref())
+                            .is_some_and(|state| state == "PENDING");
+                        if has_pending_approval
+                            && self.session_sidebar.confirming_switch_to() != Some(selected.as_str())
+                        {
+                            self.session_sidebar.request_confirm_switch(selected);
+                            return TabAction::Status(
+                                "confirm switch with pending approval: Enter confirm | Esc cancel"
+                                    .to_owned(),
+                            );
+                        }
+                        self.pending_intent = Some(ChatIntent::SwitchSession {
+                            session_id: selected,
+                        });
+                        self.session_sidebar.close();
+                        TabAction::Status("Session switch requested".to_owned())
+                    } else {
+                        TabAction::Status("No session selected".to_owned())
+                    }
+                }
+                _ => TabAction::None,
+            };
+        }
+
         let Some(state) = self.state.as_mut() else {
             return TabAction::Status(
                 "Chat requires --session-id before local keys are active".to_owned(),
@@ -340,11 +434,16 @@ pub fn render_chat_tab_lines(
     state: Option<&ui::InteractiveChatState>,
     session_id: Option<&str>,
     focused: bool,
+    sidebar: Option<&SessionSidebarState>,
 ) -> Vec<String> {
     let mut lines = vec![
         "Active: Chat".to_owned(),
         format!("watch: {}", if focused { "focused" } else { "paused" }),
     ];
+
+    if let Some(sidebar) = sidebar.filter(|sidebar| sidebar.is_visible()) {
+        lines.extend(render_session_sidebar_lines(sidebar));
+    }
 
     let Some(state) = state else {
         lines.push(format!(

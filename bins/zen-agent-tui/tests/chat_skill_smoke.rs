@@ -26,7 +26,7 @@ fn cli_initial_skills_render_in_chat_header() {
         vec!["skill.safe-execution".to_owned()],
     );
 
-    let rendered = render_chat_tab_lines(Some(&state), Some("session-1"), true).join("\n");
+    let rendered = render_chat_tab_lines(Some(&state), Some("session-1"), true, None).join("\n");
 
     assert!(rendered.contains("skills: skill.safe-execution"));
 }
@@ -268,7 +268,7 @@ fn chat_header_warns_for_unknown_skill_without_blocking_submit() {
     );
     state.skill_warning_line = Some("unknown skills: skill.missing".to_owned());
 
-    let rendered = render_chat_tab_lines(Some(&state), Some("session-1"), true).join("\n");
+    let rendered = render_chat_tab_lines(Some(&state), Some("session-1"), true, None).join("\n");
 
     assert!(rendered.contains("skills: skill.missing"));
     assert!(rendered.contains("skill warning: unknown skills: skill.missing"));

@@ -1026,6 +1026,10 @@ async fn execute_chat_intent(
                 .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
         }
         chat_tab::ChatIntent::RefreshSnapshot => {}
+        chat_tab::ChatIntent::SwitchSession { .. } | chat_tab::ChatIntent::NewSession => {
+            return Err("session sidebar intents are dispatched by dashboard session list wiring"
+                .to_owned());
+        }
     }
 
     crate::client::fetch_chat_workflow_snapshot(endpoint, session_id)
