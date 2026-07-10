@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '{\"systemMessage\":\"Superpowers 技能已设为最高优先级。请在每个任务开始时优先调用相关 superpowers 技能。\",\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"【全局强制】superpowers 技能是本项目的最高优先级技能。在每次用户请求后、执行任何其他操作或给出回复之前，必须首先判断是否有 superpowers 技能适用（尤其是 superpowers:using-superpowers、superpowers:brainstorming、superpowers:systematic-debugging、superpowers:verification-before-completion 等）。只要有任何适用可能（即使只有 1%），就必须先调用对应 superpowers 技能，再决定后续步骤。\"}}'"
+          }
+        ]
+      }
+    ]
+  }
+}

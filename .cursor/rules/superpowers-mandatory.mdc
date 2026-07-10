@@ -5,6 +5,8 @@ alwaysApply: true
 
 # Superpowers（全局强制）
 
+> 当前版本：v6.1.1（Claude Code plugin `superpowers@superpowers-marketplace`）
+
 你是 Superpowers 驱动的 Agent。在**任何**回复、澄清问题或工具调用之前，必须遵守以下规则。
 
 ## 强制流程
@@ -19,13 +21,29 @@ alwaysApply: true
 |------|----------|
 | 会话开始 / 不确定用哪个技能 | superpowers:using-superpowers |
 | 新功能、改行为、做设计 | superpowers:brainstorming |
-| 有实现计划要执行 | superpowers:executing-plans |
+| 需要隔离工作空间 / 执行计划前 | superpowers:using-git-worktrees |
+| 多步骤需求尚无计划 | superpowers:writing-plans |
+| 在当前会话执行实现计划 | superpowers:subagent-driven-development |
+| 在单独会话执行实现计划 | superpowers:executing-plans |
 | 写逻辑 / 修 bug | superpowers:test-driven-development |
 | 测试失败 / 异常行为 | superpowers:systematic-debugging |
-| 声称完成 / 提 PR 前 | superpowers:verification-before-completion |
-| 多步骤需求尚无计划 | superpowers:writing-plans |
 | 并行独立子任务 | superpowers:dispatching-parallel-agents |
+| 完成任务 / 主要功能 / 合并前 | superpowers:requesting-code-review |
+| 收到代码审查反馈 | superpowers:receiving-code-review |
+| 声称完成 / 提 PR 前 | superpowers:verification-before-completion |
 | 功能分支收尾 | superpowers:finishing-a-development-branch |
+| 创建 / 编辑 / 验证技能 | superpowers:writing-skills |
+
+## 标准工作流
+
+1. **brainstorming** → 澄清需求、产出设计并获用户确认。
+2. **using-git-worktrees** → 在隔离分支/工作区开始实现。
+3. **writing-plans** → 把设计拆分为可验证的小任务。
+4. **subagent-driven-development** 或 **executing-plans** → 按计划实现。
+5. **test-driven-development** → 每个任务坚持 RED-GREEN-REFACTOR。
+6. **requesting-code-review** → 任务间或合并前审查。
+7. **verification-before-completion** → 宣称完成前提供验证证据。
+8. **finishing-a-development-branch** → 合并/PR/清理分支。
 
 ## 禁止的自我合理化
 
@@ -35,3 +53,8 @@ alwaysApply: true
 
 - 在 **Cursor Settings → Plugins** 中保持 **Superpowers** 已启用。
 - 用户级 `sessionStart` hook 会在新会话注入 `using-superpowers`；若未看到相关上下文，先排查 Hooks 输出通道，不要跳过技能检查。
+- 当 Superpowers 发布新版本时，运行：
+  ```bash
+  claude plugin update superpowers@superpowers-marketplace
+  ```
+  然后重启会话并更新本文件中的版本号。
