@@ -1,4 +1,5 @@
 use sha2::{Digest, Sha256};
+use std::path::Path;
 use zen_agent_domain::{
     evaluate_skill_availability, SkillActionReasonCode, SkillAvailability,
     SkillAvailabilityEvaluationInput, SkillPackageFormat, SkillPackageScanVerdict,
@@ -27,14 +28,13 @@ impl SkillCatalogScopeSnapshot {
 
     pub fn to_metadata(&self) -> SkillCatalogScopeMetadata {
         SkillCatalogScopeMetadata {
-            workspace_id: self.workspace_id.clone(),
+            workspace_id: sanitize_scope_metadata_text(&self.workspace_id),
             source_roots: self
                 .source_roots
                 .iter()
-                .map(|source| SkillCatalogSourceIdentitySnapshot {
+                .map(|source| SkillCatalogMetadataSourceRoot {
                     source_kind: source.source_kind.clone(),
-                    root_label: source.root_label.clone(),
-                    relative_package_path: None,
+                    root_label: sanitize_scope_metadata_text(&source.root_label),
                 })
                 .collect(),
             readiness_revision: opaque_revision(&self.runtime_readiness_fingerprint),
@@ -52,8 +52,14 @@ pub struct SkillCatalogSourceScopeInput {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SkillCatalogScopeMetadata {
     pub workspace_id: String,
-    pub source_roots: Vec<SkillCatalogSourceIdentitySnapshot>,
+    pub source_roots: Vec<SkillCatalogMetadataSourceRoot>,
     pub readiness_revision: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SkillCatalogMetadataSourceRoot {
+    pub source_kind: SkillPackageSourceKind,
+    pub root_label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -161,11 +167,18 @@ pub struct SkillCatalogEntrySnapshotInput {
     pub shadowed_sources: Vec<SkillCatalogSourceIdentitySnapshot>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SkillCatalogSnapshotSafetyError {
+    pub field: &'static str,
+}
+
 pub fn build_skill_catalog_entry_snapshot(
     input: SkillCatalogEntrySnapshotInput,
-) -> SkillCatalogEntrySnapshot {
+) -> Result<SkillCatalogEntrySnapshot, SkillCatalogSnapshotSafetyError> {
+    validate_entry_snapshot_input(&input)?;
+
     let availability = evaluate_skill_availability(input.availability_input);
-    SkillCatalogEntrySnapshot {
+    Ok(SkillCatalogEntrySnapshot {
         identity: input.identity,
         display_name: input.display_name,
         description: input.description,
@@ -199,13 +212,110 @@ pub fn build_skill_catalog_entry_snapshot(
         reason_codes: availability.reason_codes,
         next_action: availability.next_action,
         shadowed_sources: input.shadowed_sources,
-    }
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCatalogProjection {
     pub scope: SkillCatalogScopeSnapshot,
     pub entries: Vec<SkillCatalogEntrySnapshot>,
+}
+
+fn validate_entry_snapshot_input(
+    input: &SkillCatalogEntrySnapshotInput,
+) -> Result<(), SkillCatalogSnapshotSafetyError> {
+    validate_text("identity root label", &input.identity.root_label)?;
+    validate_optional_text(
+        "relative package path",
+        input.identity.relative_package_path.as_deref(),
+    )?;
+    validate_text("stable name", &input.identity.stable_name)?;
+    validate_text("display name", &input.display_name)?;
+    validate_text("description", &input.description)?;
+    validate_text("category", &input.category)?;
+    validate_texts("tag", &input.tags)?;
+    validate_text("runtime state", &input.runtime_state)?;
+    validate_text("diagnostics posture", &input.diagnostics.posture)?;
+    validate_optional_text(
+        "diagnostics highest severity",
+        input.diagnostics.highest_severity.as_deref(),
+    )?;
+    validate_texts(
+        "diagnostics source category",
+        &input.diagnostics.source_categories,
+    )?;
+    validate_text("readiness posture", &input.readiness.posture)?;
+    validate_texts(
+        "readiness missing requirement kind",
+        &input.readiness.missing_requirement_kinds,
+    )?;
+    validate_texts(
+        "readiness missing requirement name",
+        &input.readiness.missing_requirement_names,
+    )?;
+    validate_text("effectiveness posture", &input.effectiveness.posture)?;
+
+    for source in &input.shadowed_sources {
+        validate_text("shadowed source root label", &source.root_label)?;
+        validate_optional_text(
+            "shadowed source relative package path",
+            source.relative_package_path.as_deref(),
+        )?;
+    }
+
+    Ok(())
+}
+
+fn validate_optional_text(
+    field: &'static str,
+    value: Option<&str>,
+) -> Result<(), SkillCatalogSnapshotSafetyError> {
+    if let Some(value) = value {
+        validate_text(field, value)?;
+    }
+    Ok(())
+}
+
+fn validate_texts(
+    field: &'static str,
+    values: &[String],
+) -> Result<(), SkillCatalogSnapshotSafetyError> {
+    for value in values {
+        validate_text(field, value)?;
+    }
+    Ok(())
+}
+
+fn validate_text(field: &'static str, value: &str) -> Result<(), SkillCatalogSnapshotSafetyError> {
+    if contains_forbidden_snapshot_content(value) {
+        return Err(SkillCatalogSnapshotSafetyError { field });
+    }
+    Ok(())
+}
+
+fn sanitize_scope_metadata_text(value: &str) -> String {
+    if contains_forbidden_snapshot_content(value) {
+        "[redacted]".to_owned()
+    } else {
+        value.to_owned()
+    }
+}
+
+fn contains_forbidden_snapshot_content(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    Path::new(value).is_absolute()
+        || value.starts_with('\\')
+        || [
+            "secret",
+            "linked file",
+            "raw prompt",
+            "transcript",
+            "tool output",
+            "cache-key",
+            "cache key",
+        ]
+        .iter()
+        .any(|marker| lower.contains(marker))
 }
 
 fn opaque_revision(fingerprint: &str) -> String {

@@ -79,9 +79,10 @@ pub use extensions::catalog_snapshot::{
     build_skill_catalog_entry_snapshot, SkillCatalogDiagnosticsSummaryInput,
     SkillCatalogDiagnosticsSummarySnapshot, SkillCatalogEffectivenessSummaryInput,
     SkillCatalogEffectivenessSummarySnapshot, SkillCatalogEntryIdentitySnapshot,
-    SkillCatalogEntrySnapshot, SkillCatalogEntrySnapshotInput, SkillCatalogProjection,
-    SkillCatalogReadinessSummaryInput, SkillCatalogReadinessSummarySnapshot,
-    SkillCatalogScopeMetadata, SkillCatalogScopeSnapshot, SkillCatalogSourceIdentitySnapshot,
+    SkillCatalogEntrySnapshot, SkillCatalogEntrySnapshotInput, SkillCatalogMetadataSourceRoot,
+    SkillCatalogProjection, SkillCatalogReadinessSummaryInput,
+    SkillCatalogReadinessSummarySnapshot, SkillCatalogScopeMetadata, SkillCatalogScopeSnapshot,
+    SkillCatalogSnapshotSafetyError, SkillCatalogSourceIdentitySnapshot,
     SkillCatalogSourceScopeInput,
 };
 pub use extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;

@@ -48,7 +48,8 @@ fn catalog_snapshot_exposes_only_allowlisted_summaries() {
         },
         availability_input: SkillAvailabilityEvaluationInput::default(),
         shadowed_sources: vec![],
-    });
+    })
+    .unwrap();
 
     let encoded = serde_json::to_string(&snapshot).unwrap();
     assert_eq!(snapshot.diagnostics.issue_count, 1);
@@ -65,14 +66,52 @@ fn catalog_snapshot_exposes_only_allowlisted_summaries() {
 }
 
 #[test]
+fn catalog_snapshot_rejects_adversarial_entry_path_display_and_summary_text() {
+    let cases = [
+        ("relative package path", "C:\\absolute\\skill-root", 0),
+        ("display name", "secret-value", 1),
+        ("description", "linked file body", 2),
+        ("diagnostics posture", "raw prompt", 3),
+        ("readiness posture", "transcript", 4),
+        ("effectiveness posture", "tool output", 5),
+        ("diagnostics source category", "cache-key", 6),
+    ];
+
+    for (field, value, case) in cases {
+        let mut input = representative_entry_input();
+        match case {
+            0 => input.identity.relative_package_path = Some(value.to_owned()),
+            1 => input.display_name = value.to_owned(),
+            2 => input.description = value.to_owned(),
+            3 => input.diagnostics.posture = value.to_owned(),
+            4 => input.readiness.posture = value.to_owned(),
+            5 => input.effectiveness.posture = value.to_owned(),
+            6 => input.diagnostics.source_categories = vec![value.to_owned()],
+            _ => unreachable!(),
+        }
+
+        let error = build_skill_catalog_entry_snapshot(input).unwrap_err();
+        assert_eq!(error.field, field);
+        assert!(!serde_json::to_string(&error).unwrap().contains(value));
+    }
+}
+
+#[test]
 fn catalog_scope_metadata_discards_internal_fingerprints() {
     let scope = SkillCatalogScopeSnapshot::new(
         "workspace-1",
-        vec![SkillCatalogSourceScopeInput {
-            source_kind: SkillPackageSourceKind::Workspace,
-            root_label: "workspace-skills".to_owned(),
-            root_fingerprint: "internal-fingerprint".to_owned(),
-        }],
+        vec![
+            SkillCatalogSourceScopeInput {
+                source_kind: SkillPackageSourceKind::Workspace,
+                root_label: "workspace-skills".to_owned(),
+                root_fingerprint: "internal-fingerprint".to_owned(),
+            },
+            SkillCatalogSourceScopeInput {
+                source_kind: SkillPackageSourceKind::Profile,
+                root_label: "E:\\absolute\\skill-root cache-key".to_owned(),
+                root_fingerprint: "cache-key".to_owned(),
+            },
+        ],
         "runtime-fingerprint",
     );
 
@@ -83,4 +122,46 @@ fn catalog_scope_metadata_discards_internal_fingerprints() {
     assert!(!encoded.contains("runtime-fingerprint"));
     assert!(!encoded.contains("E:\\\\absolute\\\\skill-root"));
     assert!(!encoded.contains("cache-key"));
+    assert!(!encoded.contains("relative_package_path"));
+}
+
+fn representative_entry_input() -> SkillCatalogEntrySnapshotInput {
+    SkillCatalogEntrySnapshotInput {
+        identity: SkillCatalogEntryIdentitySnapshot {
+            source_kind: SkillPackageSourceKind::Workspace,
+            root_label: "workspace-skills".to_owned(),
+            relative_package_path: Some("skills/release-notes".to_owned()),
+            stable_name: "release-notes".to_owned(),
+        },
+        display_name: "Release notes".to_owned(),
+        description: "Create concise release notes.".to_owned(),
+        category: "engineering".to_owned(),
+        tags: vec!["release".to_owned()],
+        format: SkillPackageFormat::DirectorySkillPackage,
+        runtime_state: "enabled".to_owned(),
+        scan_verdict: SkillPackageScanVerdict::Allow,
+        is_attachable: true,
+        diagnostics: SkillCatalogDiagnosticsSummaryInput {
+            posture: "warning".to_owned(),
+            highest_severity: Some("warning".to_owned()),
+            reason_codes: vec![],
+            issue_count: 1,
+            source_categories: vec!["authoring".to_owned()],
+        },
+        readiness: SkillCatalogReadinessSummaryInput {
+            posture: "ready".to_owned(),
+            missing_requirement_kinds: vec![],
+            missing_requirement_names: vec![],
+            reason_codes: vec![],
+        },
+        effectiveness: SkillCatalogEffectivenessSummaryInput {
+            posture: "insufficient_data".to_owned(),
+            usage_count: 0,
+            success_count: 0,
+            failure_count: 0,
+            reason_codes: vec![],
+        },
+        availability_input: SkillAvailabilityEvaluationInput::default(),
+        shadowed_sources: vec![],
+    }
 }
