@@ -2,7 +2,7 @@ use time::OffsetDateTime;
 use zen_agent_app::{
     build_skill_catalog_entry_snapshot, build_skill_catalog_projection, sort_skill_catalog_entries,
     SkillCatalogDiagnosticsSummaryInput, SkillCatalogEffectivenessSummaryInput,
-    SkillCatalogEntryIdentityInput, SkillCatalogEntrySnapshotInput,
+    SkillCatalogEntryIdentityInput, SkillCatalogEntrySnapshotInput, SkillCatalogProjection,
     SkillCatalogReadinessSummaryInput, SkillCatalogScopeSnapshot, SkillCatalogSourceIdentityInput,
     SkillCatalogSourceScopeInput,
 };
@@ -48,7 +48,10 @@ fn catalog_snapshot_exposes_only_allowlisted_summaries() {
             failure_count: 0,
             reason_codes: vec![],
         },
-        availability_input: SkillAvailabilityEvaluationInput::default(),
+        availability_input: SkillAvailabilityEvaluationInput {
+            source_shadowed: true,
+            ..SkillAvailabilityEvaluationInput::default()
+        },
         shadowed_sources: vec![SkillCatalogSourceIdentityInput {
             source_kind: SkillPackageSourceKind::Profile,
             root_label: "profile-skills".to_owned(),
@@ -80,12 +83,16 @@ fn catalog_snapshot_exposes_only_allowlisted_summaries() {
 fn catalog_snapshot_rejects_adversarial_entry_path_display_and_summary_text() {
     let cases = [
         ("relative package path", "C:\\absolute\\skill-root", 0),
-        ("display name", "secret-value", 1),
-        ("description", "linked file body", 2),
-        ("diagnostics posture", "raw prompt", 3),
-        ("readiness posture", "transcript", 4),
-        ("effectiveness posture", "tool output", 5),
-        ("diagnostics source category", "cache-key", 6),
+        (
+            "display name",
+            "diagnostic at C:\\Users\\alice\\notes.txt",
+            1,
+        ),
+        ("description", "{\"diagnostic\":\"raw evidence\"}", 2),
+        ("diagnostics posture", "Bearer token=abc123", 3),
+        ("readiness posture", "password: hunter2", 4),
+        ("effectiveness posture", "api_key=abc123", 5),
+        ("diagnostics source category", "cache_key", 6),
     ];
 
     for (field, value, case) in cases {
@@ -108,16 +115,52 @@ fn catalog_snapshot_rejects_adversarial_entry_path_display_and_summary_text() {
 }
 
 #[test]
-fn catalog_snapshot_rejects_unknown_summary_reason_codes() {
+fn catalog_snapshot_retains_safe_unknown_summary_reason_codes() {
     let cases = [
-        ("diagnostics reason code", 0),
-        ("readiness reason code", 1),
-        ("effectiveness reason code", 2),
+        ("skill.catalog.diagnostic.future", 0),
+        ("skill.catalog.readiness.future", 1),
+        ("skill.catalog.effectiveness.future", 2),
     ];
 
-    for (field, case) in cases {
+    for (raw_reason, case) in cases {
         let mut input = representative_entry_input();
-        let reason = SkillReasonCode::Unknown("untrusted-unknown-reason-code".to_owned());
+        let reason = SkillReasonCode::Unknown(raw_reason.to_owned());
+        match case {
+            0 => input.diagnostics.reason_codes = vec![reason],
+            1 => input.readiness.reason_codes = vec![reason],
+            2 => input.effectiveness.reason_codes = vec![reason],
+            _ => unreachable!(),
+        }
+
+        let snapshot = build_skill_catalog_entry_snapshot(input).unwrap();
+        let reasons = match case {
+            0 => snapshot.diagnostics().reason_codes(),
+            1 => snapshot.readiness().reason_codes(),
+            2 => snapshot.effectiveness().reason_codes(),
+            _ => unreachable!(),
+        };
+        assert_eq!(reasons, &[SkillReasonCode::Unknown(raw_reason.to_owned())]);
+        assert!(serde_json::to_string(&snapshot)
+            .unwrap()
+            .contains(raw_reason));
+    }
+}
+
+#[test]
+fn catalog_snapshot_rejects_unsafe_unknown_summary_reason_codes() {
+    let cases = [
+        ("diagnostics reason code", "skill.catalog.token=abc", 0),
+        ("readiness reason code", "outside.catalog.namespace", 1),
+        (
+            "effectiveness reason code",
+            "skill.catalog.diagnostic at C:\\Users\\alice\\notes.txt",
+            2,
+        ),
+    ];
+
+    for (field, raw_reason, case) in cases {
+        let mut input = representative_entry_input();
+        let reason = SkillReasonCode::Unknown(raw_reason.to_owned());
         match case {
             0 => input.diagnostics.reason_codes = vec![reason],
             1 => input.readiness.reason_codes = vec![reason],
@@ -127,9 +170,7 @@ fn catalog_snapshot_rejects_unknown_summary_reason_codes() {
 
         let error = build_skill_catalog_entry_snapshot(input).unwrap_err();
         assert_eq!(error.field(), field);
-        assert!(!serde_json::to_string(&error)
-            .unwrap()
-            .contains("untrusted-unknown-reason-code"));
+        assert!(!serde_json::to_string(&error).unwrap().contains(raw_reason));
     }
 }
 #[test]
@@ -266,9 +307,31 @@ fn projection_sorting_uses_stable_name_then_source_precedence_then_identity() {
 }
 
 #[test]
+fn direct_projection_constructor_preserves_deterministic_ordering() {
+    let entries = vec![
+        entry_snapshot("beta", SkillPackageSourceKind::Static, "root-b", None),
+        entry_snapshot("alpha", SkillPackageSourceKind::Workspace, "root-a", None),
+    ];
+    let scope = SkillCatalogScopeSnapshot::new("workspace-1", vec![], "readiness-1");
+
+    let projection = SkillCatalogProjection::new(scope, entries, OffsetDateTime::UNIX_EPOCH);
+
+    let stable_names: Vec<_> = projection
+        .entries()
+        .iter()
+        .map(|entry| entry.identity().stable_name())
+        .collect();
+    assert_eq!(stable_names, vec!["alpha", "beta"]);
+}
+#[test]
 fn source_shadowing_stays_ready_and_exposes_only_safe_source_identity() {
     let mut input = representative_entry_input();
     input.availability_input.source_shadowed = true;
+    input.shadowed_sources = vec![SkillCatalogSourceIdentityInput {
+        source_kind: SkillPackageSourceKind::Profile,
+        root_label: "profile-skills".to_owned(),
+        relative_package_path: Some("skills/legacy-release-notes".to_owned()),
+    }];
     let snapshot = build_skill_catalog_entry_snapshot(input).unwrap();
 
     assert_eq!(snapshot.availability(), &SkillAvailability::Ready);
@@ -296,6 +359,7 @@ fn source_shadowing_stays_ready_and_exposes_only_safe_source_identity() {
 #[test]
 fn blocked_scan_preserves_typed_availability_action_and_reasons() {
     let mut input = representative_entry_input();
+    input.scan_verdict = SkillPackageScanVerdict::Block;
     input.availability_input = SkillAvailabilityEvaluationInput {
         scan_blocked: true,
         scan_warning: true,
@@ -315,6 +379,27 @@ fn blocked_scan_preserves_typed_availability_action_and_reasons() {
     );
 }
 
+#[test]
+fn catalog_snapshot_rejects_contradictory_scan_and_shadowing_inputs() {
+    let mut blocked_scan = representative_entry_input();
+    blocked_scan.scan_verdict = SkillPackageScanVerdict::Block;
+    let error = build_skill_catalog_entry_snapshot(blocked_scan).unwrap_err();
+    assert_eq!(error.field(), "scan verdict");
+
+    let mut unmarked_shadowed_sources = representative_entry_input();
+    unmarked_shadowed_sources.shadowed_sources = vec![SkillCatalogSourceIdentityInput {
+        source_kind: SkillPackageSourceKind::Profile,
+        root_label: "profile-skills".to_owned(),
+        relative_package_path: Some("skills/legacy-release-notes".to_owned()),
+    }];
+    let error = build_skill_catalog_entry_snapshot(unmarked_shadowed_sources).unwrap_err();
+    assert_eq!(error.field(), "shadowed sources");
+
+    let mut missing_shadowed_source = representative_entry_input();
+    missing_shadowed_source.availability_input.source_shadowed = true;
+    let error = build_skill_catalog_entry_snapshot(missing_shadowed_source).unwrap_err();
+    assert_eq!(error.field(), "shadowed sources");
+}
 #[test]
 fn catalog_snapshot_source_remains_m1_pure() {
     let source_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -394,10 +479,6 @@ fn representative_entry_input() -> SkillCatalogEntrySnapshotInput {
             reason_codes: vec![],
         },
         availability_input: SkillAvailabilityEvaluationInput::default(),
-        shadowed_sources: vec![SkillCatalogSourceIdentityInput {
-            source_kind: SkillPackageSourceKind::Profile,
-            root_label: "profile-skills".to_owned(),
-            relative_package_path: Some("skills/legacy-release-notes".to_owned()),
-        }],
+        shadowed_sources: vec![],
     }
 }

@@ -396,9 +396,10 @@ pub struct SkillCatalogProjection {
 impl SkillCatalogProjection {
     pub fn new(
         scope: SkillCatalogScopeSnapshot,
-        entries: Vec<SkillCatalogEntrySnapshot>,
+        mut entries: Vec<SkillCatalogEntrySnapshot>,
         generated_at: OffsetDateTime,
     ) -> Self {
+        sort_skill_catalog_entries(&mut entries);
         Self {
             scope,
             entries,
@@ -436,10 +437,9 @@ pub fn sort_skill_catalog_entries(entries: &mut [SkillCatalogEntrySnapshot]) {
 
 pub fn build_skill_catalog_projection(
     scope: SkillCatalogScopeSnapshot,
-    mut entries: Vec<SkillCatalogEntrySnapshot>,
+    entries: Vec<SkillCatalogEntrySnapshot>,
     generated_at: OffsetDateTime,
 ) -> SkillCatalogProjection {
-    sort_skill_catalog_entries(&mut entries);
     SkillCatalogProjection::new(scope, entries, generated_at)
 }
 
@@ -454,6 +454,20 @@ fn source_precedence(source_kind: &SkillPackageSourceKind) -> u8 {
 fn validate_entry_snapshot_input(
     input: &SkillCatalogEntrySnapshotInput,
 ) -> Result<(), SkillCatalogSnapshotSafetyError> {
+    if matches!(input.scan_verdict, SkillPackageScanVerdict::Block)
+        && !input.availability_input.scan_blocked
+    {
+        return Err(SkillCatalogSnapshotSafetyError {
+            field: "scan verdict",
+        });
+    }
+    if (!input.shadowed_sources.is_empty() && !input.availability_input.source_shadowed)
+        || (input.shadowed_sources.is_empty() && input.availability_input.source_shadowed)
+    {
+        return Err(SkillCatalogSnapshotSafetyError {
+            field: "shadowed sources",
+        });
+    }
     validate_text("identity root label", &input.identity.root_label)?;
     validate_optional_text(
         "relative package path",
@@ -521,11 +535,14 @@ fn validate_reason_codes(
     field: &'static str,
     reason_codes: &[SkillReasonCode],
 ) -> Result<(), SkillCatalogSnapshotSafetyError> {
-    if reason_codes
-        .iter()
-        .any(|reason_code| matches!(reason_code, SkillReasonCode::Unknown(_)))
-    {
-        return Err(SkillCatalogSnapshotSafetyError { field });
+    for reason_code in reason_codes {
+        if let SkillReasonCode::Unknown(raw_reason) = reason_code {
+            if !raw_reason.starts_with("skill.catalog.")
+                || contains_forbidden_snapshot_content(raw_reason)
+            {
+                return Err(SkillCatalogSnapshotSafetyError { field });
+            }
+        }
     }
     Ok(())
 }
@@ -544,18 +561,43 @@ fn sanitize_scope_metadata_text(value: &str) -> String {
 }
 fn contains_forbidden_snapshot_content(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
+    let normalized: String = lower
+        .bytes()
+        .filter(|byte| byte.is_ascii_alphanumeric())
+        .map(char::from)
+        .collect();
     is_absolute_path_lexically(value)
+        || contains_embedded_absolute_path(value)
+        || looks_like_evidence_or_diagnostic_payload(value)
         || [
             "secret",
-            "linked file",
-            "raw prompt",
+            "linkedfile",
+            "rawprompt",
             "transcript",
-            "tool output",
-            "cache-key",
-            "cache key",
+            "tooloutput",
+            "cachekey",
+            "credential",
+            "token",
+            "password",
+            "apikey",
         ]
         .iter()
-        .any(|marker| lower.contains(marker))
+        .any(|marker| normalized.contains(marker))
+}
+fn contains_embedded_absolute_path(value: &str) -> bool {
+    value.contains("\\\\")
+        || value.as_bytes().windows(3).any(|window| {
+            matches!(window, [drive, b':', separator] if drive.is_ascii_alphabetic() && matches!(separator, b'\\' | b'/'))
+        })
+}
+fn looks_like_evidence_or_diagnostic_payload(value: &str) -> bool {
+    let trimmed = value.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    trimmed.starts_with('{')
+        && trimmed.ends_with('}')
+        && ["\"diagnostic\"", "\"evidence\"", "\"payload\""]
+            .iter()
+            .any(|marker| lower.contains(marker))
 }
 fn is_absolute_path_lexically(value: &str) -> bool {
     Path::new(value).is_absolute()
