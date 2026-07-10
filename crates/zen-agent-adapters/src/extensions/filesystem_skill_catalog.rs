@@ -35,39 +35,41 @@ fn fingerprint_skill_root(root: &Path) -> Result<String> {
         return Ok(format!("sha256:{:x}", hasher.finalize()));
     }
 
-    let mut files = Vec::new();
-    collect_skill_root_files(root, root, &mut files)?;
-    files.sort();
-    for (relative, len, modified_nanos) in files {
+    let mut entries = Vec::new();
+    collect_skill_root_entries(root, root, &mut entries)?;
+    entries.sort();
+    for (relative, entry_kind, len, modified_nanos) in entries {
         hasher.update(relative.as_bytes());
+        hasher.update([entry_kind]);
         hasher.update(len.to_le_bytes());
         hasher.update(modified_nanos.to_le_bytes());
     }
     Ok(format!("sha256:{:x}", hasher.finalize()))
 }
 
-fn collect_skill_root_files(
+fn collect_skill_root_entries(
     root: &Path,
     current: &Path,
-    files: &mut Vec<(String, u64, u128)>,
+    entries: &mut Vec<(String, u8, u64, u128)>,
 ) -> Result<()> {
     for entry in std::fs::read_dir(current)? {
         let entry = entry?;
         let path = entry.path();
         let metadata = entry.metadata()?;
+        let relative = path
+            .strip_prefix(root)?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let modified_nanos = metadata
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
         if metadata.is_dir() {
-            collect_skill_root_files(root, &path, files)?;
+            entries.push((relative, 0, 0, modified_nanos));
+            collect_skill_root_entries(root, &path, entries)?;
         } else if metadata.is_file() {
-            let relative = path
-                .strip_prefix(root)?
-                .to_string_lossy()
-                .replace('\\', "/");
-            let modified_nanos = metadata
-                .modified()?
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            files.push((relative, metadata.len(), modified_nanos));
+            entries.push((relative, 1, metadata.len(), modified_nanos));
         }
     }
     Ok(())

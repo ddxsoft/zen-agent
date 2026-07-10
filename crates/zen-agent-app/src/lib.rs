@@ -77,7 +77,8 @@ pub use compatibility::{
 };
 pub use extensions::catalog_projection::{
     assemble_skill_catalog_projection, skill_catalog_cache_key, ExplainSkillCatalogRequest,
-    ListSkillCatalogRequest, SkillCatalogProjectionAssemblyInput, SkillCatalogProjectionCacheKey,
+    ListSkillCatalogRequest, SkillCatalogProjectionAssemblyInput, SkillCatalogProjectionCache,
+    SkillCatalogProjectionCacheKey,
 };
 pub use extensions::catalog_snapshot::{
     build_skill_catalog_entry_snapshot, build_skill_catalog_projection, sort_skill_catalog_entries,

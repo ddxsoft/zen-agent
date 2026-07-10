@@ -7,6 +7,8 @@ use zen_agent_domain::{
 
 use crate::{
     extensions::{
+        catalog_projection::{ExplainSkillCatalogRequest, ListSkillCatalogRequest},
+        catalog_snapshot::{SkillCatalogEntrySnapshot, SkillCatalogProjection},
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         snapshot::{
             ExtensionsCatalogSnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot,
@@ -86,6 +88,14 @@ pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
         registry_id: String,
         entry_id: String,
     ) -> Result<Option<RemoteCatalogEntryOperatorSnapshot>>;
+    async fn list_skill_catalog(
+        &self,
+        request: ListSkillCatalogRequest,
+    ) -> Result<SkillCatalogProjection>;
+    async fn explain_skill_catalog(
+        &self,
+        request: ExplainSkillCatalogRequest,
+    ) -> Result<SkillCatalogEntrySnapshot>;
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>>;
     async fn open_remote_registry_install_review(
         &self,
@@ -343,6 +353,19 @@ impl<'a> ExtensionsAppService<'a> {
         self.runtime.list_remote_registry_staged_proposals().await
     }
 
+    pub async fn list_skill_catalog(
+        &self,
+        request: ListSkillCatalogRequest,
+    ) -> Result<SkillCatalogProjection> {
+        self.runtime.list_skill_catalog(request).await
+    }
+
+    pub async fn explain_skill_catalog(
+        &self,
+        request: ExplainSkillCatalogRequest,
+    ) -> Result<SkillCatalogEntrySnapshot> {
+        self.runtime.explain_skill_catalog(request).await
+    }
     pub async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {
         self.runtime.list_skill_packages().await
     }

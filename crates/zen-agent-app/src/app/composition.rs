@@ -50,13 +50,20 @@ use crate::{
         ChannelThreadBindingSnapshot, ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
         QueuedChannelDeliverySnapshot,
     },
-    extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest,
-    extensions::snapshot::{
-        ExtensionsCatalogSnapshot, RemoteCatalogEntryOperatorSnapshot,
-        RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
-        RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
-        SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
-        SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
+    extensions::{
+        catalog_projection::{
+            ExplainSkillCatalogRequest, ListSkillCatalogRequest, SkillCatalogProjectionCache,
+        },
+        catalog_snapshot::{SkillCatalogEntrySnapshot, SkillCatalogProjection},
+        lifecycle::ExecutableSourceRollbackEvidenceRequest,
+        snapshot::{
+            ExtensionsCatalogSnapshot, RemoteCatalogEntryOperatorSnapshot,
+            RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
+            RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
+            SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot,
+            SkillPackageInspectSnapshot, SkillPackageReadinessSnapshot, SkillPackageStateSnapshot,
+            SkillPackageSummarySnapshot,
+        },
     },
     mcp::{
         diagnostics::McpRuntimeDiagnosticsInput, operator::McpOperatorConfigCatalogInput,
@@ -105,7 +112,7 @@ use crate::{
 use anyhow::anyhow;
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
@@ -486,10 +493,15 @@ impl RuntimeServices {
             learning_intents: handles.learning_intents.clone(),
             deposition_policy: options.memory_deposition_policy.clone(),
         }));
+        let skill_catalog_cache = Arc::new(SkillCatalogProjectionCache::new(
+            Duration::from_secs(30),
+            256,
+        ));
         let extensions = Arc::new(ExtensionService::new(ExtensionServiceDeps {
             catalog: handles.extensions.clone(),
             package_state: handles.skill_package_state.clone(),
             skill_registry: handles.skill_registry.clone(),
+            skill_catalog_cache: skill_catalog_cache.clone(),
             tools: handles.tool_registry.clone(),
             workspace_root: workspace_root.clone(),
             mcp_client: options.mcp_client.clone(),
@@ -515,6 +527,7 @@ impl RuntimeServices {
             profiles: handles.profiles.clone(),
             skill_candidates: handles.skill_candidates.clone(),
             skill_registry: handles.skill_registry.clone(),
+            skill_catalog_cache: skill_catalog_cache.clone(),
             tasks: task.clone(),
             memory_evidence: memory.clone(),
             goal_links: stewardship.clone(),
@@ -2413,6 +2426,22 @@ impl RuntimeArchitecture {
         self.services.extensions.load_skill_index_entries().await
     }
 
+    pub(crate) async fn list_skill_catalog(
+        &self,
+        request: ListSkillCatalogRequest,
+    ) -> anyhow::Result<SkillCatalogProjection> {
+        self.services.extensions.list_skill_catalog(request).await
+    }
+
+    pub(crate) async fn explain_skill_catalog(
+        &self,
+        request: ExplainSkillCatalogRequest,
+    ) -> anyhow::Result<SkillCatalogEntrySnapshot> {
+        self.services
+            .extensions
+            .explain_skill_catalog(request)
+            .await
+    }
     pub(crate) async fn list_skill_packages(
         &self,
     ) -> anyhow::Result<Vec<SkillPackageSummarySnapshot>> {

@@ -2,10 +2,12 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
+    time::Instant,
 };
 
 use anyhow::{anyhow, ensure, Result};
 use async_trait::async_trait;
+use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::{
@@ -41,7 +43,7 @@ use zen_agent_ports::{
     RuntimeCacheLifecycleInspectRequest, RuntimeCacheLifecycleListRequest,
     RuntimeCacheLifecyclePort, RuntimeCacheLifecycleVerifyRequest,
     RuntimeCachePruneProposalRequest, RuntimeResolveRequest, RuntimeResolverPort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, ToolRegistryPort,
+    SkillPackageStateStorePort, SkillRegistryStorePort, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
@@ -50,6 +52,12 @@ use crate::{
     },
     build_bootstrap_workspace,
     extensions::{
+        catalog_projection::{
+            assemble_skill_catalog_projection, skill_catalog_cache_key, ExplainSkillCatalogRequest,
+            ListSkillCatalogRequest, SkillCatalogProjectionAssemblyInput,
+            SkillCatalogProjectionCache,
+        },
+        catalog_snapshot::{SkillCatalogEntrySnapshot, SkillCatalogProjection},
         lifecycle::{
             build_executable_source_lifecycle_evidence, build_executable_source_lifecycle_snapshot,
             ensure_recoverable_manifest, overlay_executable_lifecycle_on_sources,
@@ -222,6 +230,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub catalog: Arc<dyn ExtensionCatalogPort>,
     pub package_state: Arc<dyn SkillPackageStateStorePort>,
     pub skill_registry: Arc<dyn SkillRegistryStorePort>,
+    pub skill_catalog_cache: Arc<SkillCatalogProjectionCache>,
     pub tools: Arc<dyn ToolRegistryPort>,
     pub workspace_root: PathBuf,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
@@ -489,6 +498,119 @@ impl ExtensionService {
         }
     }
 
+    pub(crate) async fn list_skill_catalog(
+        &self,
+        request: ListSkillCatalogRequest,
+    ) -> Result<SkillCatalogProjection> {
+        let workspace_id = operator_workspace_id();
+        let source_revisions = self
+            .deps
+            .catalog
+            .skill_package_catalog_source_revisions()
+            .await?;
+        let package_states = self
+            .deps
+            .package_state
+            .list_skill_package_states(&workspace_id)
+            .await?;
+        let registry_entries = self
+            .deps
+            .skill_registry
+            .list_skill_registry_entries(None, 10_000)
+            .await?;
+        let active_versions = self
+            .deps
+            .skill_registry
+            .list_active_skill_versions()
+            .await?;
+        let package_state_revision = revision_for_package_states(&package_states);
+        let lifecycle_revision = revision_for_lifecycle(&registry_entries, &active_versions);
+        let runtime_readiness_revision =
+            runtime_readiness_revision(self.deps.tools.as_ref()).await?;
+        let key = skill_catalog_cache_key(
+            &workspace_id,
+            &source_revisions,
+            &package_state_revision,
+            &lifecycle_revision,
+            &runtime_readiness_revision,
+        );
+
+        if !request.refresh {
+            if let Some(cached) = self.deps.skill_catalog_cache.get(&key) {
+                tracing::debug!(
+                    target: "skill_catalog",
+                    cache_hit = true,
+                    refresh = request.refresh,
+                    entry_count = cached.entries().len(),
+                    "skill catalog projection cache hit"
+                );
+                return Ok(cached);
+            }
+        }
+
+        let _guard = self
+            .deps
+            .skill_catalog_cache
+            .acquire_build_guard(&key)
+            .await;
+        if !request.refresh {
+            if let Some(cached) = self.deps.skill_catalog_cache.get(&key) {
+                tracing::debug!(
+                    target: "skill_catalog",
+                    cache_hit = true,
+                    refresh = request.refresh,
+                    entry_count = cached.entries().len(),
+                    "skill catalog projection cache hit"
+                );
+                return Ok(cached);
+            }
+        }
+
+        let started = Instant::now();
+        let packages = self.deps.catalog.list_skill_packages().await?;
+        let authoring_diagnostics = self.deps.catalog.list_skill_authoring_diagnostics().await?;
+        let versions = self
+            .load_skill_versions_for_entries(&registry_entries)
+            .await?;
+        let projection = assemble_skill_catalog_projection(SkillCatalogProjectionAssemblyInput {
+            workspace_id,
+            source_revisions,
+            runtime_readiness_fingerprint: runtime_readiness_revision,
+            package_state_revision,
+            lifecycle_revision,
+            packages,
+            package_states,
+            authoring_diagnostics,
+            registry_entries,
+            versions,
+            generated_at: OffsetDateTime::now_utc(),
+        })?;
+        tracing::debug!(
+            target: "skill_catalog",
+            cache_hit = false,
+            cache_miss_reason = if request.refresh { "refresh_flag" } else { "key_miss" },
+            entry_count = projection.entries().len(),
+            build_duration_ms = started.elapsed().as_millis() as u64,
+            "skill catalog projection cache miss"
+        );
+        Ok(self.deps.skill_catalog_cache.insert(key, projection))
+    }
+
+    pub(crate) async fn explain_skill_catalog(
+        &self,
+        request: ExplainSkillCatalogRequest,
+    ) -> Result<SkillCatalogEntrySnapshot> {
+        let skill_name = request.skill_name.clone();
+        self.list_skill_catalog(ListSkillCatalogRequest {
+            refresh: request.refresh,
+        })
+        .await?
+        .entries()
+        .iter()
+        .find(|entry| entry.identity().stable_name() == skill_name)
+        .cloned()
+        .ok_or_else(|| anyhow!("skill catalog entry not found: {skill_name}"))
+    }
     pub(crate) async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {
         let workspace_id = operator_workspace_id();
         let states = state_records_by_skill_name(
@@ -2509,9 +2631,27 @@ impl ExtensionService {
             .package_state
             .upsert_skill_package_state(record)
             .await?;
+        self.deps
+            .skill_catalog_cache
+            .invalidate_workspace(&operator_workspace_id());
         self.skill_package_state_snapshot(&skill_name).await
     }
 
+    async fn load_skill_versions_for_entries(
+        &self,
+        entries: &[zen_agent_domain::SkillRegistryEntry],
+    ) -> Result<Vec<zen_agent_domain::SkillVersion>> {
+        let mut versions = Vec::new();
+        for entry in entries {
+            versions.extend(
+                self.deps
+                    .skill_registry
+                    .list_skill_versions(&entry.skill_registry_entry_id)
+                    .await?,
+            );
+        }
+        Ok(versions)
+    }
     async fn latest_remote_registry_evidence(
         &self,
         registry_id: &str,
@@ -2644,6 +2784,87 @@ fn mcp_operator_config_from_registry_draft(
     })
 }
 
+fn revision_for_package_states(records: &[SkillPackageStateRecord]) -> String {
+    let mut records = records.to_vec();
+    records.sort_by(|left, right| left.skill_name.cmp(&right.skill_name));
+    let mut hasher = Sha256::new();
+    for record in records {
+        hasher.update(record.workspace_id.0.as_bytes());
+        hasher.update(record.skill_name.as_bytes());
+        hasher.update(format!("{:?}", record.runtime_state).as_bytes());
+        if let Some(reason) = record.disabled_reason {
+            hasher.update(reason.as_bytes());
+        }
+        hasher.update(record.updated_at.unix_timestamp_nanos().to_le_bytes());
+    }
+    format!("sha256:{:x}", hasher.finalize())
+}
+
+fn revision_for_lifecycle(
+    entries: &[zen_agent_domain::SkillRegistryEntry],
+    versions: &[zen_agent_domain::SkillVersion],
+) -> String {
+    let mut entry_refs = entries.iter().collect::<Vec<_>>();
+    entry_refs.sort_by(|left, right| left.stable_name.cmp(&right.stable_name));
+    let mut version_refs = versions.iter().collect::<Vec<_>>();
+    version_refs.sort_by(|left, right| {
+        left.skill_registry_entry_id
+            .0
+            .cmp(&right.skill_registry_entry_id.0)
+            .then_with(|| left.version.cmp(&right.version))
+            .then_with(|| left.skill_version_id.0.cmp(&right.skill_version_id.0))
+    });
+    let mut hasher = Sha256::new();
+    for entry in entry_refs {
+        hasher.update(entry.skill_registry_entry_id.0.as_bytes());
+        hasher.update(entry.stable_name.as_bytes());
+        hasher.update(entry.state.as_str().as_bytes());
+        if let Some(active_version_id) = &entry.active_version_id {
+            hasher.update(active_version_id.0.as_bytes());
+        }
+        hasher.update(entry.updated_at.unix_timestamp_nanos().to_le_bytes());
+    }
+    for version in version_refs {
+        hasher.update(version.skill_registry_entry_id.0.as_bytes());
+        hasher.update(version.skill_version_id.0.as_bytes());
+        hasher.update(version.version.to_le_bytes());
+        hasher.update(version.rollout_state.as_str().as_bytes());
+        hasher.update(version.effectiveness.usage_count.to_le_bytes());
+        hasher.update(version.effectiveness.successful_usage_count.to_le_bytes());
+        hasher.update(version.effectiveness.failed_usage_count.to_le_bytes());
+        hasher.update(
+            version
+                .effectiveness
+                .operator_correction_count
+                .to_le_bytes(),
+        );
+        hasher.update(version.updated_at.unix_timestamp_nanos().to_le_bytes());
+    }
+    format!("sha256:{:x}", hasher.finalize())
+}
+
+async fn runtime_readiness_revision(tools: &dyn ToolRegistryPort) -> Result<String> {
+    let mut tool_specs = tools.list_tools(ToolSpecQuery::all()).await?;
+    tool_specs.sort_by(|left, right| left.name.cmp(&right.name));
+    let mut hasher = Sha256::new();
+    for tool in tool_specs {
+        hasher.update(tool.name.as_bytes());
+        hasher.update(tool.toolset.as_bytes());
+        hasher.update(format!("{:?}", tool.backend).as_bytes());
+        hasher.update(format!("{:?}", tool.scope).as_bytes());
+        hasher.update(format!("{:?}", tool.permission_level).as_bytes());
+        hasher.update(format!("{:?}", tool.availability).as_bytes());
+        hasher.update(format!("{:?}", tool.source).as_bytes());
+        hasher.update(tool.default_compaction_rule.as_bytes());
+        hasher.update([u8::from(tool.is_high_frequency)]);
+        hasher.update([u8::from(tool.requires_approval_hint)]);
+        hasher.update([u8::from(tool.concurrency_safe)]);
+        for capability in tool.required_sandbox_capabilities {
+            hasher.update(capability.as_bytes());
+        }
+    }
+    Ok(format!("sha256:{:x}", hasher.finalize()))
+}
 fn operator_workspace_id() -> WorkspaceId {
     build_bootstrap_workspace()
 }

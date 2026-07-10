@@ -1,13 +1,29 @@
-use anyhow::Result;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, RwLock,
+};
+
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
 use time::OffsetDateTime;
+use uuid::Uuid;
 use zen_agent_app::{
-    assemble_skill_catalog_projection, ExplainSkillCatalogRequest, ListSkillCatalogRequest,
-    SkillCatalogProjectionAssemblyInput,
+    assemble_skill_catalog_projection, skill_catalog_cache_key, ExplainSkillCatalogRequest,
+    ListSkillCatalogRequest, RuntimeTestBuilder, SkillCatalogProjectionAssemblyInput,
+    SkillCatalogProjectionCache,
 };
 use zen_agent_domain::{
-    SkillAvailability, SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat,
-    SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict,
-    SkillPackageSource, SkillPackageSourceKind, SkillReasonCode, WorkspaceId,
+    GatewayDescriptor, PluginDescriptor, SkillAuthoringDiagnostics, SkillAvailability,
+    SkillContextBlock, SkillDescriptor, SkillPackageConditionSummary, SkillPackageDescriptor,
+    SkillPackageFileViewDescriptor, SkillPackageFormat, SkillPackageMetadata,
+    SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
+    SkillPackageSourceKind, SkillReasonCode, SkillRegistryEntry, SkillRegistryEntryId,
+    SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness, SkillVersionId,
+    SkillVersionRolloutState, WorkspaceId,
+};
+use zen_agent_ports::{
+    ExtensionCatalogPort, SkillPackageCatalogSourceRevision, SkillPackageExportDescriptor,
+    SkillPackageExportRequest,
 };
 
 #[test]
@@ -66,6 +82,424 @@ fn projection_assembly_prefers_workspace_and_exposes_shadowed_sources() -> Resul
     Ok(())
 }
 
+#[test]
+fn projection_assembly_reflects_scan_verdict_in_readiness_summary() -> Result<()> {
+    let mut blocked = workspace_package("skill.blocked");
+    blocked.scan.verdict = SkillPackageScanVerdict::Block;
+    blocked.is_attachable = false;
+    let mut warned = workspace_package("skill.warned");
+    warned.scan.verdict = SkillPackageScanVerdict::Warn;
+
+    let mut input = fixture_input(blocked);
+    input.packages.push(warned);
+    let projection = assemble_skill_catalog_projection(input)?;
+
+    let blocked_entry = projection
+        .entries()
+        .iter()
+        .find(|entry| entry.identity().stable_name() == "skill.blocked")
+        .expect("blocked entry");
+    assert_eq!(blocked_entry.availability(), &SkillAvailability::Blocked);
+    assert_eq!(blocked_entry.readiness().posture(), "blocked");
+    assert!(blocked_entry
+        .readiness()
+        .reason_codes()
+        .contains(&SkillReasonCode::ScanBlocked));
+
+    let warned_entry = projection
+        .entries()
+        .iter()
+        .find(|entry| entry.identity().stable_name() == "skill.warned")
+        .expect("warned entry");
+    assert_eq!(warned_entry.readiness().posture(), "warnings");
+    assert!(warned_entry
+        .readiness()
+        .reason_codes()
+        .contains(&SkillReasonCode::ScanWarning));
+    Ok(())
+}
+
+#[test]
+fn projection_assembly_uses_active_version_effectiveness_without_latest_outcome() -> Result<()> {
+    let entry_id = SkillRegistryEntryId(Uuid::new_v4());
+    let active_version_id = SkillVersionId(Uuid::new_v4());
+    let mut input = fixture_input(workspace_package("skill.active"));
+    input.registry_entries.push(active_entry(
+        "skill.active",
+        entry_id.clone(),
+        active_version_id.clone(),
+    ));
+    input.versions.push(active_version(
+        entry_id,
+        active_version_id,
+        SkillVersionEffectiveness {
+            usage_count: 3,
+            successful_usage_count: 2,
+            failed_usage_count: 1,
+            operator_correction_count: 0,
+            latest_outcome: Some("raw outcome must not leak".to_owned()),
+        },
+    ));
+
+    let projection = assemble_skill_catalog_projection(input)?;
+    let encoded = serde_json::to_string(projection.entries()).unwrap();
+    let entry = projection
+        .entries()
+        .iter()
+        .find(|entry| entry.identity().stable_name() == "skill.active")
+        .expect("entry");
+
+    assert_eq!(entry.availability(), &SkillAvailability::Ready);
+    assert_eq!(entry.effectiveness().usage_count(), 3);
+    assert_eq!(entry.effectiveness().success_count(), 2);
+    assert_eq!(entry.effectiveness().failure_count(), 1);
+    assert!(!encoded.contains("raw outcome must not leak"));
+    Ok(())
+}
+#[tokio::test]
+async fn list_skill_catalog_reuses_cached_projection_without_rescan() -> Result<()> {
+    let catalog = CountingSkillCatalog::with_revision("rev-1");
+    let service = build_test_app_with_catalog(catalog.clone()).await?;
+
+    let first = service
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+        .await?;
+    let second = service
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+        .await?;
+
+    assert_eq!(first.entries().len(), second.entries().len());
+    assert_eq!(catalog.list_skill_packages_count(), 1);
+    assert!(catalog.source_revision_count() >= 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_skill_catalog_refresh_bypasses_cache() -> Result<()> {
+    let catalog = CountingSkillCatalog::with_revision("rev-1");
+    let service = build_test_app_with_catalog(catalog.clone()).await?;
+
+    service
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+        .await?;
+    service
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: true })
+        .await?;
+
+    assert_eq!(catalog.list_skill_packages_count(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn explain_skill_catalog_uses_service_projection_and_returns_not_found() -> Result<()> {
+    let catalog = CountingSkillCatalog::with_revision("rev-1");
+    let service = build_test_app_with_catalog(catalog.clone()).await?;
+
+    let found = service
+        .extensions()
+        .explain_skill_catalog(ExplainSkillCatalogRequest {
+            skill_name: "skill.counted".to_owned(),
+            refresh: false,
+        })
+        .await?;
+    assert_eq!(found.identity().stable_name(), "skill.counted");
+
+    let missing = service
+        .extensions()
+        .explain_skill_catalog(ExplainSkillCatalogRequest {
+            skill_name: "skill.missing".to_owned(),
+            refresh: false,
+        })
+        .await
+        .unwrap_err();
+    assert!(missing
+        .to_string()
+        .contains("skill catalog entry not found"));
+    assert_eq!(catalog.list_skill_packages_count(), 1);
+    Ok(())
+}
+#[test]
+fn skill_catalog_read_path_uses_plan_scoped_revision_inputs_before_cache() {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/services/extensions.rs"),
+    )
+    .expect("extensions service source");
+    let read_path = source
+        .split("pub(crate) async fn list_skill_catalog(")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn explain_skill_catalog(")
+                .next()
+        })
+        .expect("list_skill_catalog body");
+
+    assert!(
+        read_path.contains("list_skill_registry_entries(None, 10_000)"),
+        "catalog read path must use the M2 planned lifecycle entry limit"
+    );
+    assert!(
+        read_path.contains("list_active_skill_versions"),
+        "catalog cache key must use active version facts before cache lookup"
+    );
+    assert!(
+        read_path.contains("runtime_readiness_revision(self.deps.tools.as_ref()).await?"),
+        "catalog cache key must derive runtime readiness from tools"
+    );
+
+    let before_full_build = read_path
+        .split("let packages = self.deps.catalog.list_skill_packages().await?;")
+        .next()
+        .expect("full package build split");
+    assert!(
+        !before_full_build.contains("load_skill_versions_for_entries"),
+        "cache hit path must not perform full version scans before build"
+    );
+    let build_path = read_path
+        .split("let packages = self.deps.catalog.list_skill_packages().await?;")
+        .nth(1)
+        .expect("full package build tail");
+    assert!(
+        build_path.contains("load_skill_versions_for_entries"),
+        "full version loading should happen only on cache miss/build"
+    );
+    assert!(
+        read_path.contains("acquire_build_guard"),
+        "cache miss path must use per-key single-flight guard"
+    );
+}
+#[tokio::test]
+async fn package_state_write_invalidates_catalog_before_return() -> Result<()> {
+    let catalog = CountingSkillCatalog::with_revision("rev-1");
+    let service = build_test_app_with_catalog(catalog).await?;
+
+    let before = service
+        .extensions()
+        .explain_skill_catalog(ExplainSkillCatalogRequest {
+            skill_name: "skill.counted".to_owned(),
+            refresh: false,
+        })
+        .await?;
+    assert_eq!(before.runtime_state(), "enabled");
+
+    service
+        .extensions()
+        .disable_skill_package("skill.counted".to_owned(), Some("test".to_owned()))
+        .await?;
+
+    let after = service
+        .extensions()
+        .explain_skill_catalog(ExplainSkillCatalogRequest {
+            skill_name: "skill.counted".to_owned(),
+            refresh: false,
+        })
+        .await?;
+    assert_eq!(after.runtime_state(), "disabled");
+    assert!(after
+        .reason_codes()
+        .contains(&SkillReasonCode::PackageDisabled));
+    Ok(())
+}
+
+#[test]
+fn skill_catalog_mutation_paths_call_scoped_invalidation() {
+    let extensions = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/services/extensions.rs"),
+    )
+    .expect("extensions service source");
+    let learning = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/services/learning.rs"),
+    )
+    .expect("learning service source");
+
+    for method in ["set_skill_package_state"] {
+        let body = method_body(&extensions, method);
+        assert!(
+            body.contains("skill_catalog_cache") && body.contains("invalidate_workspace"),
+            "{method} must invalidate catalog cache"
+        );
+    }
+    for method in [
+        "import_skill_candidate",
+        "import_filesystem_skill_package",
+        "activate_skill_version",
+        "disable_skill_registry_entry",
+        "retire_skill_registry_entry",
+        "rollback_skill_registry_entry",
+    ] {
+        let body = method_body(&learning, method);
+        assert!(
+            body.contains("skill_catalog_cache") && body.contains("invalidate_workspace"),
+            "{method} must invalidate catalog cache"
+        );
+    }
+}
+
+#[tokio::test]
+async fn catalog_scan_error_does_not_return_stale_fresh_projection() -> Result<()> {
+    let catalog = CountingSkillCatalog::with_revision("rev-1");
+    let service = build_test_app_with_catalog(catalog.clone()).await?;
+
+    service
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+        .await?;
+
+    catalog.set_list_error("scan failed");
+    catalog.set_revision("rev-2");
+    let err = service
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+        .await
+        .unwrap_err();
+
+    assert!(err.to_string().contains("scan failed"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn different_source_scope_does_not_reuse_cached_projection() -> Result<()> {
+    let catalog = CountingSkillCatalog::with_revision("rev-1");
+    let service = build_test_app_with_catalog(catalog.clone()).await?;
+
+    service
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+        .await?;
+    catalog.set_revision("rev-2");
+    service
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+        .await?;
+
+    assert_eq!(catalog.list_skill_packages_count(), 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_cold_list_coalesces_full_catalog_scan() -> Result<()> {
+    let catalog = CountingSkillCatalog::with_revision("rev-1")
+        .with_list_delay(std::time::Duration::from_millis(50));
+    let service = build_test_app_with_catalog(catalog.clone()).await?;
+
+    let extensions = service.extensions();
+    let first = extensions.list_skill_catalog(ListSkillCatalogRequest { refresh: false });
+    let second = extensions.list_skill_catalog(ListSkillCatalogRequest { refresh: false });
+    let (first, second) = tokio::join!(first, second);
+
+    assert_eq!(first?.entries().len(), second?.entries().len());
+    assert_eq!(catalog.list_skill_packages_count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn catalog_build_guard_cleans_in_flight_after_success_and_error() -> Result<()> {
+    let cache = SkillCatalogProjectionCache::new(std::time::Duration::from_secs(30), 2);
+    let key = skill_catalog_cache_key(
+        &WorkspaceId("workspace-test".to_owned()),
+        &[],
+        "state-1",
+        "lifecycle-1",
+        "ready-1",
+    );
+
+    {
+        let _guard = cache.acquire_build_guard(&key).await;
+        assert_eq!(cache.in_flight_len(), 1);
+    }
+    assert_eq!(cache.in_flight_len(), 0);
+
+    {
+        let _guard = cache.acquire_build_guard(&key).await;
+        let simulated_error: Result<()> = Err(anyhow!("build failed"));
+        assert!(simulated_error.is_err());
+    }
+    assert_eq!(cache.in_flight_len(), 0);
+    Ok(())
+}
+#[test]
+fn m2_catalog_projection_does_not_define_transport_or_client_surface() {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/extensions/catalog_projection.rs"),
+    )
+    .expect("catalog projection source");
+    for forbidden in [
+        "tonic",
+        "proto",
+        "zen-agent-client",
+        "zen skills",
+        "tui",
+        "enable_skill_package(",
+        "activate_skill_version(",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "M2 catalog projection must not contain {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn m2_cache_contract_is_bounded_self_cleaning_and_observable() {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/extensions/catalog_projection.rs"),
+    )
+    .expect("catalog projection source");
+    for required in [
+        "max_entries",
+        "prune_expired",
+        "entry_count",
+        "in_flight_len",
+        "SkillCatalogBuildGuard",
+    ] {
+        assert!(
+            source.contains(required),
+            "M2 catalog cache must expose {required}"
+        );
+    }
+    let service = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/services/extensions.rs"),
+    )
+    .expect("extensions service source");
+    for required in [
+        "tracing::",
+        "cache_hit",
+        "cache_miss_reason",
+        "build_duration_ms",
+    ] {
+        assert!(
+            service.contains(required),
+            "M2 catalog read path must trace {required}"
+        );
+    }
+}
+fn method_body(source: &str, method: &str) -> String {
+    let marker = format!("fn {method}(");
+    let Some(start) = source.find(&marker) else {
+        panic!("method not found: {method}");
+    };
+    let tail = &source[start..];
+    let body_start = tail.find('{').expect("method body start");
+    let mut depth = 0i32;
+    for (index, ch) in tail[body_start..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return tail[..body_start + index + 1].to_owned();
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("method body end not found: {method}");
+}
 fn fixture_input(package: SkillPackageDescriptor) -> SkillCatalogProjectionAssemblyInput {
     SkillCatalogProjectionAssemblyInput {
         workspace_id: WorkspaceId("workspace-test".to_owned()),
@@ -119,5 +553,185 @@ fn package(
         },
         is_attachable: true,
         may_be_runtime_owner: false,
+    }
+}
+
+fn active_entry(
+    stable_name: &str,
+    entry_id: SkillRegistryEntryId,
+    active_version_id: SkillVersionId,
+) -> SkillRegistryEntry {
+    SkillRegistryEntry {
+        skill_registry_entry_id: entry_id,
+        stable_name: stable_name.to_owned(),
+        display_name: stable_name.to_owned(),
+        description: "Active skill.".to_owned(),
+        state: SkillRegistryEntryState::Active,
+        active_version_id: Some(active_version_id),
+        source_candidate_id: None,
+        created_at: OffsetDateTime::now_utc(),
+        updated_at: OffsetDateTime::now_utc(),
+    }
+}
+
+fn active_version(
+    entry_id: SkillRegistryEntryId,
+    version_id: SkillVersionId,
+    effectiveness: SkillVersionEffectiveness,
+) -> SkillVersion {
+    SkillVersion {
+        skill_version_id: version_id,
+        skill_registry_entry_id: entry_id,
+        version: 1,
+        source_candidate_id: None,
+        content_hash: "sha256:test".to_owned(),
+        context_blocks: vec![SkillContextBlock::new("skill.active", "Use active skill.")],
+        rollout_state: SkillVersionRolloutState::Active,
+        rollback_target_version_id: None,
+        operator_note: "activate test skill".to_owned(),
+        filesystem_provenance: None,
+        effectiveness,
+        created_at: OffsetDateTime::now_utc(),
+        updated_at: OffsetDateTime::now_utc(),
+    }
+}
+async fn build_test_app_with_catalog(
+    catalog: CountingSkillCatalog,
+) -> Result<zen_agent_app::ZenAgentApp> {
+    RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await
+}
+
+#[derive(Debug, Clone)]
+struct CountingSkillCatalog {
+    inner: Arc<CountingSkillCatalogInner>,
+}
+
+#[derive(Debug)]
+struct CountingSkillCatalogInner {
+    revision: RwLock<String>,
+    list_error: RwLock<Option<String>>,
+    list_delay: RwLock<Option<std::time::Duration>>,
+    list_skill_packages_count: AtomicUsize,
+    source_revision_count: AtomicUsize,
+}
+
+impl CountingSkillCatalog {
+    fn with_revision(revision: &str) -> Self {
+        Self {
+            inner: Arc::new(CountingSkillCatalogInner {
+                revision: RwLock::new(revision.to_owned()),
+                list_error: RwLock::new(None),
+                list_delay: RwLock::new(None),
+                list_skill_packages_count: AtomicUsize::new(0),
+                source_revision_count: AtomicUsize::new(0),
+            }),
+        }
+    }
+
+    fn with_list_delay(self, delay: std::time::Duration) -> Self {
+        *self.inner.list_delay.write().expect("delay lock") = Some(delay);
+        self
+    }
+
+    fn set_revision(&self, revision: &str) {
+        *self.inner.revision.write().expect("revision lock") = revision.to_owned();
+    }
+
+    fn set_list_error(&self, message: &str) {
+        *self.inner.list_error.write().expect("list error lock") = Some(message.to_owned());
+    }
+
+    fn list_skill_packages_count(&self) -> usize {
+        self.inner.list_skill_packages_count.load(Ordering::SeqCst)
+    }
+
+    fn source_revision_count(&self) -> usize {
+        self.inner.source_revision_count.load(Ordering::SeqCst)
+    }
+
+    fn revision(&self) -> String {
+        self.inner.revision.read().expect("revision lock").clone()
+    }
+}
+
+#[async_trait]
+impl ExtensionCatalogPort for CountingSkillCatalog {
+    async fn list_gateways(&self) -> Result<Vec<GatewayDescriptor>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_gateway(&self, _: &str) -> Result<Option<GatewayDescriptor>> {
+        Ok(None)
+    }
+
+    async fn list_plugins(&self) -> Result<Vec<PluginDescriptor>> {
+        Ok(Vec::new())
+    }
+
+    async fn list_skills(&self) -> Result<Vec<SkillDescriptor>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_skill(&self, _: &str) -> Result<Option<SkillDescriptor>> {
+        Ok(None)
+    }
+
+    async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
+        let delay = *self.inner.list_delay.read().expect("delay lock");
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
+        self.inner
+            .list_skill_packages_count
+            .fetch_add(1, Ordering::SeqCst);
+        if let Some(message) = self
+            .inner
+            .list_error
+            .read()
+            .expect("list error lock")
+            .clone()
+        {
+            return Err(anyhow!(message));
+        }
+        Ok(vec![workspace_package("skill.counted")])
+    }
+
+    async fn skill_package_catalog_source_revisions(
+        &self,
+    ) -> Result<Vec<SkillPackageCatalogSourceRevision>> {
+        self.inner
+            .source_revision_count
+            .fetch_add(1, Ordering::SeqCst);
+        Ok(vec![SkillPackageCatalogSourceRevision {
+            source_kind: SkillPackageSourceKind::Workspace,
+            root_label: "workspace".to_owned(),
+            source_fingerprint: self.revision(),
+        }])
+    }
+
+    async fn get_skill_package(&self, skill_name: &str) -> Result<Option<SkillPackageDescriptor>> {
+        Ok((skill_name == "skill.counted").then(|| workspace_package("skill.counted")))
+    }
+
+    async fn list_skill_authoring_diagnostics(&self) -> Result<Vec<SkillAuthoringDiagnostics>> {
+        Ok(Vec::new())
+    }
+
+    async fn view_skill_package_file(
+        &self,
+        _: &str,
+        _: &str,
+        _: u64,
+    ) -> Result<Option<SkillPackageFileViewDescriptor>> {
+        Ok(None)
+    }
+
+    async fn export_skill_package(
+        &self,
+        _: SkillPackageExportRequest,
+    ) -> Result<SkillPackageExportDescriptor> {
+        Err(anyhow!("export is not supported by counting catalog"))
     }
 }

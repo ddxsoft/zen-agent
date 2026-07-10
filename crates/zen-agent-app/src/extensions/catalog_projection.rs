@@ -1,7 +1,12 @@
 use anyhow::Result;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use time::OffsetDateTime;
+use tokio::sync::OwnedMutexGuard;
 use zen_agent_domain::{
     SkillAuthoringDiagnosticSeverity, SkillAuthoringDiagnostics, SkillAvailabilityEvaluationInput,
     SkillPackageDescriptor, SkillPackageRuntimeState, SkillPackageScanVerdict,
@@ -82,6 +87,126 @@ pub fn skill_catalog_cache_key(
     }
 }
 
+#[derive(Debug)]
+pub struct SkillCatalogProjectionCache {
+    ttl: Duration,
+    max_entries: usize,
+    entries: Mutex<HashMap<SkillCatalogProjectionCacheKey, CachedSkillCatalogProjection>>,
+    in_flight: Arc<Mutex<HashMap<SkillCatalogProjectionCacheKey, Arc<tokio::sync::Mutex<()>>>>>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedSkillCatalogProjection {
+    inserted_at: Instant,
+    projection: SkillCatalogProjection,
+}
+
+#[derive(Debug)]
+pub struct SkillCatalogBuildGuard {
+    key: SkillCatalogProjectionCacheKey,
+    slot: Arc<tokio::sync::Mutex<()>>,
+    in_flight: Arc<Mutex<HashMap<SkillCatalogProjectionCacheKey, Arc<tokio::sync::Mutex<()>>>>>,
+    _lock: OwnedMutexGuard<()>,
+}
+
+impl Drop for SkillCatalogBuildGuard {
+    fn drop(&mut self) {
+        let mut in_flight = self.in_flight.lock().expect("skill catalog in-flight lock");
+        if Arc::strong_count(&self.slot) <= 3 {
+            in_flight.remove(&self.key);
+        }
+    }
+}
+
+impl SkillCatalogProjectionCache {
+    pub fn new(ttl: Duration, max_entries: usize) -> Self {
+        Self {
+            ttl,
+            max_entries: max_entries.max(1),
+            entries: Mutex::new(HashMap::new()),
+            in_flight: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn get(&self, key: &SkillCatalogProjectionCacheKey) -> Option<SkillCatalogProjection> {
+        let mut entries = self.entries.lock().expect("skill catalog cache lock");
+        prune_expired_entries(&mut entries, self.ttl);
+        entries.get(key).map(|entry| entry.projection.clone())
+    }
+
+    pub fn insert(
+        &self,
+        key: SkillCatalogProjectionCacheKey,
+        projection: SkillCatalogProjection,
+    ) -> SkillCatalogProjection {
+        let mut entries = self.entries.lock().expect("skill catalog cache lock");
+        prune_expired_entries(&mut entries, self.ttl);
+        while entries.len() >= self.max_entries {
+            if let Some(oldest_key) = entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.inserted_at)
+                .map(|(key, _)| key.clone())
+            {
+                entries.remove(&oldest_key);
+            } else {
+                break;
+            }
+        }
+        entries.insert(
+            key,
+            CachedSkillCatalogProjection {
+                inserted_at: Instant::now(),
+                projection: projection.clone(),
+            },
+        );
+        projection
+    }
+
+    pub async fn acquire_build_guard(
+        &self,
+        key: &SkillCatalogProjectionCacheKey,
+    ) -> SkillCatalogBuildGuard {
+        let slot = {
+            let mut in_flight = self.in_flight.lock().expect("skill catalog in-flight lock");
+            in_flight
+                .entry(key.clone())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        let lock = slot.clone().lock_owned().await;
+        SkillCatalogBuildGuard {
+            key: key.clone(),
+            slot,
+            in_flight: self.in_flight.clone(),
+            _lock: lock,
+        }
+    }
+
+    pub fn entry_count(&self) -> usize {
+        let mut entries = self.entries.lock().expect("skill catalog cache lock");
+        prune_expired_entries(&mut entries, self.ttl);
+        entries.len()
+    }
+
+    pub fn in_flight_len(&self) -> usize {
+        self.in_flight
+            .lock()
+            .expect("skill catalog in-flight lock")
+            .len()
+    }
+
+    pub fn invalidate_workspace(&self, workspace_id: &WorkspaceId) {
+        let mut entries = self.entries.lock().expect("skill catalog cache lock");
+        entries.retain(|key, _| key.workspace_id != workspace_id.0);
+    }
+}
+fn prune_expired_entries(
+    entries: &mut HashMap<SkillCatalogProjectionCacheKey, CachedSkillCatalogProjection>,
+    ttl: Duration,
+) {
+    let now = Instant::now();
+    entries.retain(|_, entry| now.duration_since(entry.inserted_at) <= ttl);
+}
 pub fn assemble_skill_catalog_projection(
     input: SkillCatalogProjectionAssemblyInput,
 ) -> Result<SkillCatalogProjection> {
@@ -171,6 +296,14 @@ pub fn assemble_skill_catalog_projection(
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
+        let setup_required = !missing_requirement_names.is_empty();
+        let readiness_input = readiness_summary(
+            package_disabled,
+            &package.scan.verdict,
+            setup_required,
+            missing_requirement_kinds,
+            missing_requirement_names,
+        );
         let diagnostics_input = diagnostic_summary(diagnostic);
         let effectiveness_input = effectiveness_summary(effectiveness);
         entries.push(
@@ -195,23 +328,12 @@ pub fn assemble_skill_catalog_projection(
                 scan_verdict: package.scan.verdict.clone(),
                 is_attachable: package.is_attachable,
                 diagnostics: diagnostics_input,
-                readiness: SkillCatalogReadinessSummaryInput {
-                    posture: if missing_requirement_names.is_empty() {
-                        "ready"
-                    } else {
-                        "setup_needed"
-                    }
-                    .to_owned(),
-                    missing_requirement_kinds,
-                    missing_requirement_names,
-                    reason_codes: Vec::new(),
-                },
+                readiness: readiness_input,
                 effectiveness: effectiveness_input,
                 availability_input: SkillAvailabilityEvaluationInput {
                     package_disabled,
                     scan_blocked: package.scan.verdict == SkillPackageScanVerdict::Block,
-                    setup_required: !package.readiness.required_environment_variables.is_empty()
-                        || !package.readiness.required_config_keys.is_empty(),
+                    setup_required,
                     required_tool_missing: false,
                     required_runtime_missing: false,
                     lifecycle_review_needed,
@@ -268,6 +390,36 @@ fn source_precedence(kind: &SkillPackageSourceKind) -> u8 {
     }
 }
 
+fn readiness_summary(
+    package_disabled: bool,
+    scan_verdict: &SkillPackageScanVerdict,
+    setup_required: bool,
+    missing_requirement_kinds: Vec<String>,
+    missing_requirement_names: Vec<String>,
+) -> SkillCatalogReadinessSummaryInput {
+    let mut reason_codes = Vec::new();
+    let posture = if package_disabled {
+        reason_codes.push(SkillReasonCode::PackageDisabled);
+        "disabled"
+    } else if matches!(scan_verdict, SkillPackageScanVerdict::Block) {
+        reason_codes.push(SkillReasonCode::ScanBlocked);
+        "blocked"
+    } else if setup_required {
+        reason_codes.push(SkillReasonCode::SetupRequired);
+        "setup_needed"
+    } else if matches!(scan_verdict, SkillPackageScanVerdict::Warn) {
+        reason_codes.push(SkillReasonCode::ScanWarning);
+        "warnings"
+    } else {
+        "ready"
+    };
+    SkillCatalogReadinessSummaryInput {
+        posture: posture.to_owned(),
+        missing_requirement_kinds,
+        missing_requirement_names,
+        reason_codes,
+    }
+}
 fn diagnostic_summary(
     diagnostic: Option<&SkillAuthoringDiagnostics>,
 ) -> SkillCatalogDiagnosticsSummaryInput {

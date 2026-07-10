@@ -6,6 +6,8 @@ use zen_agent_domain::{
 
 use crate::{
     extensions::{
+        catalog_projection::{ExplainSkillCatalogRequest, ListSkillCatalogRequest},
+        catalog_snapshot::{SkillCatalogEntrySnapshot, SkillCatalogProjection},
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         service::ExtensionsRuntimeBoundary,
         snapshot::{
@@ -144,6 +146,19 @@ impl ExtensionsRuntimeBoundary for RuntimeArchitecture {
         RuntimeArchitecture::inspect_remote_catalog_entry(self, registry_id, entry_id).await
     }
 
+    async fn list_skill_catalog(
+        &self,
+        request: ListSkillCatalogRequest,
+    ) -> anyhow::Result<SkillCatalogProjection> {
+        RuntimeArchitecture::list_skill_catalog(self, request).await
+    }
+
+    async fn explain_skill_catalog(
+        &self,
+        request: ExplainSkillCatalogRequest,
+    ) -> anyhow::Result<SkillCatalogEntrySnapshot> {
+        RuntimeArchitecture::explain_skill_catalog(self, request).await
+    }
     async fn list_skill_packages(&self) -> anyhow::Result<Vec<SkillPackageSummarySnapshot>> {
         RuntimeArchitecture::list_skill_packages(self).await
     }

@@ -26,6 +26,8 @@ use crate::{
         ReadinessLearningReader, RuntimeEventJournal, SessionActiveSkillDiagnosticsInput,
         SessionLearningDiagnosticsInput, SessionSkillContextEventDiagnosticsInput,
     },
+    build_bootstrap_workspace,
+    extensions::catalog_projection::SkillCatalogProjectionCache,
     learning::{
         diagnostics::collect_active_skill_filesystem_diagnostics,
         snapshot::{
@@ -83,6 +85,7 @@ pub(crate) struct LearningServiceDeps {
     pub profiles: Arc<dyn ProfileFactStorePort>,
     pub skill_candidates: Arc<dyn SkillCandidateStorePort>,
     pub skill_registry: Arc<dyn SkillRegistryStorePort>,
+    pub skill_catalog_cache: Arc<SkillCatalogProjectionCache>,
     pub tasks: Arc<dyn LearningTaskReader>,
     pub memory_evidence: Arc<dyn LearningMemoryEvidenceRecorder>,
     pub goal_links: Arc<dyn LearningGoalLinkRecorder>,
@@ -701,6 +704,9 @@ impl LearningService {
             })
             .await?;
 
+        self.deps
+            .skill_catalog_cache
+            .invalidate_workspace(&build_bootstrap_workspace());
         self.get_skill_registry_entry(entry.skill_registry_entry_id.0.to_string())
             .await
     }
@@ -797,6 +803,9 @@ impl LearningService {
             .create_skill_version(version)
             .await?;
 
+        self.deps
+            .skill_catalog_cache
+            .invalidate_workspace(&build_bootstrap_workspace());
         self.get_skill_registry_entry(entry.skill_registry_entry_id.0.to_string())
             .await
     }
@@ -860,6 +869,9 @@ impl LearningService {
             .skill_registry
             .set_active_skill_version(&entry_id, &version_id)
             .await?;
+        self.deps
+            .skill_catalog_cache
+            .invalidate_workspace(&build_bootstrap_workspace());
         self.get_skill_registry_entry(skill_registry_entry_id).await
     }
 
@@ -867,22 +879,32 @@ impl LearningService {
         &self,
         skill_registry_entry_id: String,
     ) -> Result<Option<SkillRegistryEntrySnapshot>> {
-        self.set_skill_registry_entry_state(
-            skill_registry_entry_id,
-            SkillRegistryEntryState::Disabled,
-        )
-        .await
+        let snapshot = self
+            .set_skill_registry_entry_state(
+                skill_registry_entry_id,
+                SkillRegistryEntryState::Disabled,
+            )
+            .await?;
+        self.deps
+            .skill_catalog_cache
+            .invalidate_workspace(&build_bootstrap_workspace());
+        Ok(snapshot)
     }
 
     pub(crate) async fn retire_skill_registry_entry(
         &self,
         skill_registry_entry_id: String,
     ) -> Result<Option<SkillRegistryEntrySnapshot>> {
-        self.set_skill_registry_entry_state(
-            skill_registry_entry_id,
-            SkillRegistryEntryState::Retired,
-        )
-        .await
+        let snapshot = self
+            .set_skill_registry_entry_state(
+                skill_registry_entry_id,
+                SkillRegistryEntryState::Retired,
+            )
+            .await?;
+        self.deps
+            .skill_catalog_cache
+            .invalidate_workspace(&build_bootstrap_workspace());
+        Ok(snapshot)
     }
 
     pub(crate) async fn rollback_skill_registry_entry(
@@ -910,6 +932,9 @@ impl LearningService {
             .skill_registry
             .set_active_skill_version(&entry_id, &target_version_id)
             .await?;
+        self.deps
+            .skill_catalog_cache
+            .invalidate_workspace(&build_bootstrap_workspace());
         self.get_skill_registry_entry(skill_registry_entry_id).await
     }
 
@@ -1220,11 +1245,17 @@ impl LearningService {
             }
             version.effectiveness.latest_outcome = Some(task.lifecycle_state.as_str().to_owned());
             version.updated_at = OffsetDateTime::now_utc();
-            let _ = self
+            if self
                 .deps
                 .skill_registry
                 .update_skill_version_effectiveness(version)
-                .await;
+                .await
+                .is_ok()
+            {
+                self.deps
+                    .skill_catalog_cache
+                    .invalidate_workspace(&build_bootstrap_workspace());
+            }
         }
 
         Ok(())

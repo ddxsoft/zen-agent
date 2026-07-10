@@ -47,6 +47,36 @@ async fn filesystem_skill_catalog_source_revision_changes_when_skill_file_change
     Ok(())
 }
 #[tokio::test]
+async fn filesystem_skill_catalog_source_revision_changes_when_empty_skill_dir_is_added(
+) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&workspace_dir)?;
+    let catalog =
+        zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir.clone());
+    let before = catalog.skill_package_catalog_source_revisions().await?;
+
+    std::fs::create_dir_all(workspace_dir.join("missing-skill-md"))?;
+
+    let after = catalog.skill_package_catalog_source_revisions().await?;
+    let before_workspace = before
+        .iter()
+        .find(|revision| revision.root_label == "workspace")
+        .expect("workspace revision");
+    let after_workspace = after
+        .iter()
+        .find(|revision| revision.root_label == "workspace")
+        .expect("workspace revision");
+
+    assert_ne!(
+        before_workspace.source_fingerprint,
+        after_workspace.source_fingerprint
+    );
+    Ok(())
+}
+#[tokio::test]
 async fn filesystem_skill_catalog_merges_profile_and_workspace_skills() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let profile_dir = temp.path().join(".zen-agent").join("skills");
