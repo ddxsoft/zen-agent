@@ -1,5 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use sha2::{Digest, Sha256};
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, GatewayDescriptor,
     LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
@@ -12,7 +13,8 @@ use zen_agent_domain::{
     SkillPackageSource, SkillPackageSourceKind, ToolPermissionLevel, ToolSource,
 };
 use zen_agent_ports::{
-    ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
+    ExtensionCatalogPort, SkillPackageCatalogSourceRevision, SkillPackageExportDescriptor,
+    SkillPackageExportRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -359,6 +361,22 @@ impl ExtensionCatalogPort for StaticExtensionCatalog {
 
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
         Ok(self.skill_packages())
+    }
+
+    async fn skill_package_catalog_source_revisions(
+        &self,
+    ) -> Result<Vec<SkillPackageCatalogSourceRevision>> {
+        let mut hasher = Sha256::new();
+        for package in self.skill_packages() {
+            hasher.update(package.metadata.name.as_bytes());
+            hasher.update(package.metadata.version.as_bytes());
+            hasher.update(format!("{:?}", package.scan.verdict).as_bytes());
+        }
+        Ok(vec![SkillPackageCatalogSourceRevision {
+            source_kind: SkillPackageSourceKind::Static,
+            root_label: "static".to_owned(),
+            source_fingerprint: format!("sha256:{:x}", hasher.finalize()),
+        }])
     }
 
     async fn get_skill_package(&self, skill_name: &str) -> Result<Option<SkillPackageDescriptor>> {

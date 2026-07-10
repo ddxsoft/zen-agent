@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -19,13 +20,58 @@ use zen_agent_domain::{
     ToolSource,
 };
 use zen_agent_ports::{
-    ExtensionCatalogPort, RuntimeResolveRequest, RuntimeResolverPort, SkillPackageExportDescriptor,
-    SkillPackageExportRequest,
+    ExtensionCatalogPort, RuntimeResolveRequest, RuntimeResolverPort,
+    SkillPackageCatalogSourceRevision, SkillPackageExportDescriptor, SkillPackageExportRequest,
 };
 
 use crate::StaticExtensionCatalog;
 
 const MAX_SKILL_FILE_BYTES: u64 = 65_536;
+
+fn fingerprint_skill_root(root: &Path) -> Result<String> {
+    let mut hasher = Sha256::new();
+    if !root.exists() {
+        hasher.update(b"missing");
+        return Ok(format!("sha256:{:x}", hasher.finalize()));
+    }
+
+    let mut files = Vec::new();
+    collect_skill_root_files(root, root, &mut files)?;
+    files.sort();
+    for (relative, len, modified_nanos) in files {
+        hasher.update(relative.as_bytes());
+        hasher.update(len.to_le_bytes());
+        hasher.update(modified_nanos.to_le_bytes());
+    }
+    Ok(format!("sha256:{:x}", hasher.finalize()))
+}
+
+fn collect_skill_root_files(
+    root: &Path,
+    current: &Path,
+    files: &mut Vec<(String, u64, u128)>,
+) -> Result<()> {
+    for entry in std::fs::read_dir(current)? {
+        let entry = entry?;
+        let path = entry.path();
+        let metadata = entry.metadata()?;
+        if metadata.is_dir() {
+            collect_skill_root_files(root, &path, files)?;
+        } else if metadata.is_file() {
+            let relative = path
+                .strip_prefix(root)?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let modified_nanos = metadata
+                .modified()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            files.push((relative, metadata.len(), modified_nanos));
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone)]
 pub struct FilesystemSkillCatalog {
@@ -1633,6 +1679,43 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
 
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
         self.merged_packages()
+    }
+
+    async fn skill_package_catalog_source_revisions(
+        &self,
+    ) -> Result<Vec<SkillPackageCatalogSourceRevision>> {
+        let workspace_dir = self.workspace_skills_dir.clone();
+        let profile_dir = self.profile_skills_dir.clone();
+        let workspace_fingerprint =
+            tokio::task::spawn_blocking(move || fingerprint_skill_root(&workspace_dir)).await??;
+        let profile_fingerprint =
+            tokio::task::spawn_blocking(move || fingerprint_skill_root(&profile_dir)).await??;
+        let static_fingerprint = self
+            .static_catalog
+            .skill_package_catalog_source_revisions()
+            .await?
+            .into_iter()
+            .map(|revision| revision.source_fingerprint)
+            .collect::<Vec<_>>()
+            .join("|");
+
+        Ok(vec![
+            SkillPackageCatalogSourceRevision {
+                source_kind: SkillPackageSourceKind::Workspace,
+                root_label: "workspace".to_owned(),
+                source_fingerprint: workspace_fingerprint,
+            },
+            SkillPackageCatalogSourceRevision {
+                source_kind: SkillPackageSourceKind::Profile,
+                root_label: "profile".to_owned(),
+                source_fingerprint: profile_fingerprint,
+            },
+            SkillPackageCatalogSourceRevision {
+                source_kind: SkillPackageSourceKind::Static,
+                root_label: "static".to_owned(),
+                source_fingerprint: static_fingerprint,
+            },
+        ])
     }
 
     async fn get_skill_package(&self, skill_name: &str) -> Result<Option<SkillPackageDescriptor>> {

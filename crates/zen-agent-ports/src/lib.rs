@@ -97,7 +97,8 @@ pub use executable_lifecycle_store::{
     ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort,
 };
 pub use extension_catalog::{
-    ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
+    ExtensionCatalogPort, SkillPackageCatalogSourceRevision, SkillPackageExportDescriptor,
+    SkillPackageExportRequest,
 };
 pub use external_source_trust_store::{
     ExternalSourceTrustPolicyQuery, ExternalSourceTrustPolicyStorePort,

@@ -3,8 +3,15 @@ use async_trait::async_trait;
 use zen_agent_domain::{
     GatewayDescriptor, LocalExecutableSourceSnapshot, PluginDescriptor, RemoteRegistrySourceConfig,
     SkillAuthoringDiagnostics, SkillDescriptor, SkillPackageDescriptor,
-    SkillPackageFileViewDescriptor,
+    SkillPackageFileViewDescriptor, SkillPackageSourceKind,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPackageCatalogSourceRevision {
+    pub source_kind: SkillPackageSourceKind,
+    pub root_label: String,
+    pub source_fingerprint: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillPackageExportRequest {
@@ -41,6 +48,12 @@ pub trait ExtensionCatalogPort: Send + Sync {
     async fn get_skill(&self, skill_name: &str) -> Result<Option<SkillDescriptor>>;
 
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>>;
+
+    async fn skill_package_catalog_source_revisions(
+        &self,
+    ) -> Result<Vec<SkillPackageCatalogSourceRevision>> {
+        Ok(Vec::new())
+    }
 
     async fn get_skill_package(&self, skill_name: &str) -> Result<Option<SkillPackageDescriptor>>;
 

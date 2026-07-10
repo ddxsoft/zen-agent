@@ -14,10 +14,65 @@ use zen_agent_domain::{
     SkillPackageSourceKind, SkillPackageStateRecord, ToolPermissionLevel, ToolSource, WorkspaceId,
 };
 use zen_agent_ports::{
-    ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
-    SkillPackageStateStorePort,
+    ExtensionCatalogPort, SkillPackageCatalogSourceRevision, SkillPackageExportDescriptor,
+    SkillPackageExportRequest, SkillPackageStateStorePort,
 };
+#[derive(Debug)]
+struct RevisionOnlyCatalog;
 
+#[async_trait]
+impl ExtensionCatalogPort for RevisionOnlyCatalog {
+    async fn list_gateways(&self) -> Result<Vec<GatewayDescriptor>> {
+        Ok(Vec::new())
+    }
+    async fn get_gateway(&self, _: &str) -> Result<Option<GatewayDescriptor>> {
+        Ok(None)
+    }
+    async fn list_plugins(&self) -> Result<Vec<PluginDescriptor>> {
+        Ok(Vec::new())
+    }
+    async fn list_skills(&self) -> Result<Vec<SkillDescriptor>> {
+        Ok(Vec::new())
+    }
+    async fn get_skill(&self, _: &str) -> Result<Option<SkillDescriptor>> {
+        Ok(None)
+    }
+    async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
+        Ok(Vec::new())
+    }
+    async fn get_skill_package(&self, _: &str) -> Result<Option<SkillPackageDescriptor>> {
+        Ok(None)
+    }
+    async fn view_skill_package_file(
+        &self,
+        _: &str,
+        _: &str,
+        _: u64,
+    ) -> Result<Option<zen_agent_domain::SkillPackageFileViewDescriptor>> {
+        Ok(None)
+    }
+    async fn export_skill_package(
+        &self,
+        _: SkillPackageExportRequest,
+    ) -> Result<SkillPackageExportDescriptor> {
+        anyhow::bail!("not supported")
+    }
+}
+
+#[tokio::test]
+async fn extension_catalog_port_exposes_source_revisions_with_default() -> Result<()> {
+    let revisions = RevisionOnlyCatalog
+        .skill_package_catalog_source_revisions()
+        .await?;
+    assert!(revisions.is_empty());
+    let manual = SkillPackageCatalogSourceRevision {
+        source_kind: SkillPackageSourceKind::Workspace,
+        root_label: "workspace".to_owned(),
+        source_fingerprint: "rev-1".to_owned(),
+    };
+    assert_eq!(manual.root_label, "workspace");
+    Ok(())
+}
 #[tokio::test]
 async fn extension_catalog_lists_gateways_plugins_and_skills() -> Result<()> {
     let catalog = FakeExtensionCatalog;

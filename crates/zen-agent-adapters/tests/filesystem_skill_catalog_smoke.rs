@@ -7,12 +7,45 @@ use zen_agent_domain::{
     RemoteRegistrySourceConfig, RemoteRegistryTransport, RuntimeResolutionEvidence,
     RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode,
     SkillAuthoringDiagnosticReasonCode, SkillAuthoringDiagnosticSeverity, SkillLinkedFileKind,
-    SkillLinkedFileScanState, SkillPackageScanVerdict,
+    SkillLinkedFileScanState, SkillPackageScanVerdict, SkillPackageSourceKind,
 };
 use zen_agent_ports::{
     ExtensionCatalogPort, RuntimeResolveRequest, RuntimeResolverPort, SkillPackageExportRequest,
 };
-
+#[tokio::test]
+async fn filesystem_skill_catalog_source_revision_changes_when_skill_file_changes() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("changed");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(package_dir.join("SKILL.md"), "---\nname: skill.changed\ndescription: Changed.\nversion: 1.0.0\ncategory: test\n---\nBody v1\n")?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let before = catalog.skill_package_catalog_source_revisions().await?;
+    std::fs::write(temp.path().join("skills").join("changed").join("SKILL.md"), "---\nname: skill.changed\ndescription: Changed.\nversion: 1.0.1\ncategory: test\n---\nBody v2\n")?;
+    let after = catalog.skill_package_catalog_source_revisions().await?;
+    let before_workspace = before
+        .iter()
+        .find(|revision| revision.root_label == "workspace")
+        .expect("workspace revision");
+    let after_workspace = after
+        .iter()
+        .find(|revision| revision.root_label == "workspace")
+        .expect("workspace revision");
+    assert_eq!(
+        before_workspace.source_kind,
+        SkillPackageSourceKind::Workspace
+    );
+    assert_ne!(
+        before_workspace.source_fingerprint,
+        after_workspace.source_fingerprint
+    );
+    assert!(!before_workspace
+        .source_fingerprint
+        .contains(&temp.path().display().to_string()));
+    Ok(())
+}
 #[tokio::test]
 async fn filesystem_skill_catalog_merges_profile_and_workspace_skills() -> Result<()> {
     let temp = tempfile::tempdir()?;
