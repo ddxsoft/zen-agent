@@ -93,6 +93,10 @@ fn catalog_snapshot_rejects_adversarial_entry_path_display_and_summary_text() {
         ("readiness posture", "password: hunter2", 4),
         ("effectiveness posture", "api_key=abc123", 5),
         ("diagnostics source category", "cache_key", 6),
+        ("display name", "diagnostic at /var/log/zen.log", 7),
+        ("relative package path", "/home/alice/config.toml", 8),
+        ("description", "raw evidence: scanner bytes...", 9),
+        ("diagnostics posture", "Authorization: Bearer abc123", 10),
     ];
 
     for (field, value, case) in cases {
@@ -105,6 +109,10 @@ fn catalog_snapshot_rejects_adversarial_entry_path_display_and_summary_text() {
             4 => input.readiness.posture = value.to_owned(),
             5 => input.effectiveness.posture = value.to_owned(),
             6 => input.diagnostics.source_categories = vec![value.to_owned()],
+            7 => input.display_name = value.to_owned(),
+            8 => input.identity.relative_package_path = Some(value.to_owned()),
+            9 => input.description = value.to_owned(),
+            10 => input.diagnostics.posture = value.to_owned(),
             _ => unreachable!(),
         }
 
@@ -384,6 +392,11 @@ fn catalog_snapshot_rejects_contradictory_scan_and_shadowing_inputs() {
     let mut blocked_scan = representative_entry_input();
     blocked_scan.scan_verdict = SkillPackageScanVerdict::Block;
     let error = build_skill_catalog_entry_snapshot(blocked_scan).unwrap_err();
+    assert_eq!(error.field(), "scan verdict");
+
+    let mut allowed_scan = representative_entry_input();
+    allowed_scan.availability_input.scan_blocked = true;
+    let error = build_skill_catalog_entry_snapshot(allowed_scan).unwrap_err();
     assert_eq!(error.field(), "scan verdict");
 
     let mut unmarked_shadowed_sources = representative_entry_input();

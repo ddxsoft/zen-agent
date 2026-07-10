@@ -455,7 +455,7 @@ fn validate_entry_snapshot_input(
     input: &SkillCatalogEntrySnapshotInput,
 ) -> Result<(), SkillCatalogSnapshotSafetyError> {
     if matches!(input.scan_verdict, SkillPackageScanVerdict::Block)
-        && !input.availability_input.scan_blocked
+        != input.availability_input.scan_blocked
     {
         return Err(SkillCatalogSnapshotSafetyError {
             field: "scan verdict",
@@ -589,15 +589,22 @@ fn contains_embedded_absolute_path(value: &str) -> bool {
         || value.as_bytes().windows(3).any(|window| {
             matches!(window, [drive, b':', separator] if drive.is_ascii_alphabetic() && matches!(separator, b'\\' | b'/'))
         })
+        || value.as_bytes().windows(2).enumerate().any(|(index, window)| {
+            matches!(window, [b'/', next] if next.is_ascii_alphanumeric())
+                && (index == 0
+                    || matches!(value.as_bytes()[index - 1], b' ' | b'\t' | b'\n' | b'\r' | b':' | b'=' | b'(' | b'[' | b'{' | b'\'' | b'"'))
+        })
 }
 fn looks_like_evidence_or_diagnostic_payload(value: &str) -> bool {
     let trimmed = value.trim();
     let lower = trimmed.to_ascii_lowercase();
-    trimmed.starts_with('{')
+    (trimmed.starts_with('{')
         && trimmed.ends_with('}')
         && ["\"diagnostic\"", "\"evidence\"", "\"payload\""]
             .iter()
-            .any(|marker| lower.contains(marker))
+            .any(|marker| lower.contains(marker)))
+        || lower.contains("raw evidence")
+        || lower.contains("authorization: bearer ")
 }
 fn is_absolute_path_lexically(value: &str) -> bool {
     Path::new(value).is_absolute()
