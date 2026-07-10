@@ -1,5 +1,6 @@
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use time::OffsetDateTime;
 use zen_agent_domain::{
     evaluate_skill_availability, SkillActionReasonCode, SkillAvailability,
     SkillAvailabilityEvaluationInput, SkillPackageFormat, SkillPackageScanVerdict,
@@ -390,16 +391,63 @@ pub fn build_skill_catalog_entry_snapshot(
 pub struct SkillCatalogProjection {
     scope: SkillCatalogScopeSnapshot,
     entries: Vec<SkillCatalogEntrySnapshot>,
+    generated_at: OffsetDateTime,
 }
 impl SkillCatalogProjection {
-    pub fn new(scope: SkillCatalogScopeSnapshot, entries: Vec<SkillCatalogEntrySnapshot>) -> Self {
-        Self { scope, entries }
+    pub fn new(
+        scope: SkillCatalogScopeSnapshot,
+        entries: Vec<SkillCatalogEntrySnapshot>,
+        generated_at: OffsetDateTime,
+    ) -> Self {
+        Self {
+            scope,
+            entries,
+            generated_at,
+        }
     }
     pub fn scope(&self) -> &SkillCatalogScopeSnapshot {
         &self.scope
     }
     pub fn entries(&self) -> &[SkillCatalogEntrySnapshot] {
         &self.entries
+    }
+    pub fn generated_at(&self) -> OffsetDateTime {
+        self.generated_at
+    }
+}
+
+pub fn sort_skill_catalog_entries(entries: &mut [SkillCatalogEntrySnapshot]) {
+    entries.sort_by(|left, right| {
+        left.identity
+            .stable_name
+            .cmp(&right.identity.stable_name)
+            .then_with(|| {
+                source_precedence(&left.identity.source_kind)
+                    .cmp(&source_precedence(&right.identity.source_kind))
+            })
+            .then_with(|| left.identity.root_label.cmp(&right.identity.root_label))
+            .then_with(|| {
+                left.identity
+                    .relative_package_path
+                    .cmp(&right.identity.relative_package_path)
+            })
+    });
+}
+
+pub fn build_skill_catalog_projection(
+    scope: SkillCatalogScopeSnapshot,
+    mut entries: Vec<SkillCatalogEntrySnapshot>,
+    generated_at: OffsetDateTime,
+) -> SkillCatalogProjection {
+    sort_skill_catalog_entries(&mut entries);
+    SkillCatalogProjection::new(scope, entries, generated_at)
+}
+
+fn source_precedence(source_kind: &SkillPackageSourceKind) -> u8 {
+    match source_kind {
+        SkillPackageSourceKind::Workspace => 0,
+        SkillPackageSourceKind::Profile => 1,
+        SkillPackageSourceKind::Static => 2,
     }
 }
 

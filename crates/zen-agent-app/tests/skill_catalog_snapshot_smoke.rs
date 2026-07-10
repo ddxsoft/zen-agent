@@ -1,11 +1,13 @@
+use time::OffsetDateTime;
 use zen_agent_app::{
-    build_skill_catalog_entry_snapshot, SkillCatalogDiagnosticsSummaryInput,
-    SkillCatalogEffectivenessSummaryInput, SkillCatalogEntryIdentityInput,
-    SkillCatalogEntrySnapshotInput, SkillCatalogReadinessSummaryInput, SkillCatalogScopeSnapshot,
-    SkillCatalogSourceIdentityInput, SkillCatalogSourceScopeInput,
+    build_skill_catalog_entry_snapshot, build_skill_catalog_projection, sort_skill_catalog_entries,
+    SkillCatalogDiagnosticsSummaryInput, SkillCatalogEffectivenessSummaryInput,
+    SkillCatalogEntryIdentityInput, SkillCatalogEntrySnapshotInput,
+    SkillCatalogReadinessSummaryInput, SkillCatalogScopeSnapshot, SkillCatalogSourceIdentityInput,
+    SkillCatalogSourceScopeInput,
 };
 use zen_agent_domain::{
-    SkillActionReasonCode, SkillAvailabilityEvaluationInput, SkillPackageFormat,
+    SkillActionReasonCode, SkillAvailability, SkillAvailabilityEvaluationInput, SkillPackageFormat,
     SkillPackageScanVerdict, SkillPackageSourceKind, SkillReasonCode,
 };
 
@@ -159,6 +161,202 @@ fn catalog_scope_metadata_discards_internal_fingerprints() {
     assert!(!encoded.contains("relative_package_path"));
 }
 
+#[test]
+fn projection_sorting_uses_stable_name_then_source_precedence_then_identity() {
+    let entries = vec![
+        entry_snapshot(
+            "beta",
+            SkillPackageSourceKind::Static,
+            "root-b",
+            Some("skills/z"),
+        ),
+        entry_snapshot(
+            "alpha",
+            SkillPackageSourceKind::Static,
+            "root-a",
+            Some("skills/z"),
+        ),
+        entry_snapshot(
+            "alpha",
+            SkillPackageSourceKind::Profile,
+            "root-z",
+            Some("skills/z"),
+        ),
+        entry_snapshot(
+            "alpha",
+            SkillPackageSourceKind::Workspace,
+            "root-b",
+            Some("skills/z"),
+        ),
+        entry_snapshot(
+            "alpha",
+            SkillPackageSourceKind::Workspace,
+            "root-a",
+            Some("skills/z"),
+        ),
+        entry_snapshot(
+            "alpha",
+            SkillPackageSourceKind::Workspace,
+            "root-a",
+            Some("skills/a"),
+        ),
+    ];
+    let scope = SkillCatalogScopeSnapshot::new("workspace-1", vec![], "readiness-1");
+    let projection =
+        build_skill_catalog_projection(scope, entries.clone(), OffsetDateTime::UNIX_EPOCH);
+
+    let mut directly_sorted_entries = entries;
+    sort_skill_catalog_entries(&mut directly_sorted_entries);
+    assert_eq!(projection.entries(), directly_sorted_entries);
+
+    let identities: Vec<_> = projection
+        .entries()
+        .iter()
+        .map(|entry| {
+            (
+                entry.identity().stable_name(),
+                entry.identity().source_kind(),
+                entry.identity().root_label(),
+                entry.identity().relative_package_path(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        identities,
+        vec![
+            (
+                "alpha",
+                &SkillPackageSourceKind::Workspace,
+                "root-a",
+                Some("skills/a")
+            ),
+            (
+                "alpha",
+                &SkillPackageSourceKind::Workspace,
+                "root-a",
+                Some("skills/z")
+            ),
+            (
+                "alpha",
+                &SkillPackageSourceKind::Workspace,
+                "root-b",
+                Some("skills/z")
+            ),
+            (
+                "alpha",
+                &SkillPackageSourceKind::Profile,
+                "root-z",
+                Some("skills/z")
+            ),
+            (
+                "alpha",
+                &SkillPackageSourceKind::Static,
+                "root-a",
+                Some("skills/z")
+            ),
+            (
+                "beta",
+                &SkillPackageSourceKind::Static,
+                "root-b",
+                Some("skills/z")
+            ),
+        ]
+    );
+    assert_eq!(projection.generated_at(), OffsetDateTime::UNIX_EPOCH);
+}
+
+#[test]
+fn source_shadowing_stays_ready_and_exposes_only_safe_source_identity() {
+    let mut input = representative_entry_input();
+    input.availability_input.source_shadowed = true;
+    let snapshot = build_skill_catalog_entry_snapshot(input).unwrap();
+
+    assert_eq!(snapshot.availability(), &SkillAvailability::Ready);
+    assert_eq!(
+        snapshot.next_action(),
+        &SkillActionReasonCode::UseActiveVersion
+    );
+    assert_eq!(
+        snapshot.reason_codes(),
+        &[
+            SkillReasonCode::ActiveVersionReady,
+            SkillReasonCode::SourceShadowed,
+        ]
+    );
+    assert_eq!(snapshot.shadowed_sources().len(), 1);
+    let source = &snapshot.shadowed_sources()[0];
+    assert_eq!(source.source_kind(), &SkillPackageSourceKind::Profile);
+    assert_eq!(source.root_label(), "profile-skills");
+    assert_eq!(
+        source.relative_package_path(),
+        Some("skills/legacy-release-notes")
+    );
+}
+
+#[test]
+fn blocked_scan_preserves_typed_availability_action_and_reasons() {
+    let mut input = representative_entry_input();
+    input.availability_input = SkillAvailabilityEvaluationInput {
+        scan_blocked: true,
+        scan_warning: true,
+        ..SkillAvailabilityEvaluationInput::default()
+    };
+
+    let snapshot = build_skill_catalog_entry_snapshot(input).unwrap();
+
+    assert_eq!(snapshot.availability(), &SkillAvailability::Blocked);
+    assert_eq!(
+        snapshot.next_action(),
+        &SkillActionReasonCode::InspectPackage
+    );
+    assert_eq!(
+        snapshot.reason_codes(),
+        &[SkillReasonCode::ScanBlocked, SkillReasonCode::ScanWarning]
+    );
+}
+
+#[test]
+fn catalog_snapshot_source_remains_m1_pure() {
+    let source_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("extensions")
+        .join("catalog_snapshot.rs");
+    let source = std::fs::read_to_string(source_path).unwrap();
+    let prohibited_terms = [
+        "ExtensionCatalogPort",
+        "list_skill_packages",
+        "SkillRegistryStorePort",
+        "list_skill_package_states",
+        "tokio::",
+        "SkillCatalogProjectionCache",
+        "skill_catalog_cache_key",
+        "tonic",
+        "proto",
+        "enable_skill_package",
+        "activate_skill",
+    ];
+
+    for term in prohibited_terms {
+        assert!(
+            !source.contains(term),
+            "catalog_snapshot.rs must not contain prohibited term: {term}"
+        );
+    }
+}
+
+fn entry_snapshot(
+    stable_name: &str,
+    source_kind: SkillPackageSourceKind,
+    root_label: &str,
+    relative_package_path: Option<&str>,
+) -> zen_agent_app::SkillCatalogEntrySnapshot {
+    let mut input = representative_entry_input();
+    input.identity.stable_name = stable_name.to_owned();
+    input.identity.source_kind = source_kind;
+    input.identity.root_label = root_label.to_owned();
+    input.identity.relative_package_path = relative_package_path.map(str::to_owned);
+    build_skill_catalog_entry_snapshot(input).unwrap()
+}
 fn representative_entry_input() -> SkillCatalogEntrySnapshotInput {
     SkillCatalogEntrySnapshotInput {
         identity: SkillCatalogEntryIdentityInput {
