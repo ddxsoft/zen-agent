@@ -426,6 +426,7 @@ fn validate_entry_snapshot_input(
         "diagnostics source category",
         &input.diagnostics.source_categories,
     )?;
+    validate_reason_codes("diagnostics reason code", &input.diagnostics.reason_codes)?;
     validate_text("readiness posture", &input.readiness.posture)?;
     validate_texts(
         "readiness missing requirement kind",
@@ -435,7 +436,12 @@ fn validate_entry_snapshot_input(
         "readiness missing requirement name",
         &input.readiness.missing_requirement_names,
     )?;
+    validate_reason_codes("readiness reason code", &input.readiness.reason_codes)?;
     validate_text("effectiveness posture", &input.effectiveness.posture)?;
+    validate_reason_codes(
+        "effectiveness reason code",
+        &input.effectiveness.reason_codes,
+    )?;
     for source in &input.shadowed_sources {
         validate_text("shadowed source root label", &source.root_label)?;
         validate_optional_text(
@@ -460,6 +466,18 @@ fn validate_texts(
 ) -> Result<(), SkillCatalogSnapshotSafetyError> {
     for value in values {
         validate_text(field, value)?;
+    }
+    Ok(())
+}
+fn validate_reason_codes(
+    field: &'static str,
+    reason_codes: &[SkillReasonCode],
+) -> Result<(), SkillCatalogSnapshotSafetyError> {
+    if reason_codes
+        .iter()
+        .any(|reason_code| matches!(reason_code, SkillReasonCode::Unknown(_)))
+    {
+        return Err(SkillCatalogSnapshotSafetyError { field });
     }
     Ok(())
 }

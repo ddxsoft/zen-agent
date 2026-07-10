@@ -6,7 +6,7 @@ use zen_agent_app::{
 };
 use zen_agent_domain::{
     SkillActionReasonCode, SkillAvailabilityEvaluationInput, SkillPackageFormat,
-    SkillPackageScanVerdict, SkillPackageSourceKind,
+    SkillPackageScanVerdict, SkillPackageSourceKind, SkillReasonCode,
 };
 
 #[test]
@@ -105,6 +105,31 @@ fn catalog_snapshot_rejects_adversarial_entry_path_display_and_summary_text() {
     }
 }
 
+#[test]
+fn catalog_snapshot_rejects_unknown_summary_reason_codes() {
+    let cases = [
+        ("diagnostics reason code", 0),
+        ("readiness reason code", 1),
+        ("effectiveness reason code", 2),
+    ];
+
+    for (field, case) in cases {
+        let mut input = representative_entry_input();
+        let reason = SkillReasonCode::Unknown("untrusted-unknown-reason-code".to_owned());
+        match case {
+            0 => input.diagnostics.reason_codes = vec![reason],
+            1 => input.readiness.reason_codes = vec![reason],
+            2 => input.effectiveness.reason_codes = vec![reason],
+            _ => unreachable!(),
+        }
+
+        let error = build_skill_catalog_entry_snapshot(input).unwrap_err();
+        assert_eq!(error.field(), field);
+        assert!(!serde_json::to_string(&error)
+            .unwrap()
+            .contains("untrusted-unknown-reason-code"));
+    }
+}
 #[test]
 fn catalog_scope_metadata_discards_internal_fingerprints() {
     let scope = SkillCatalogScopeSnapshot::new(
