@@ -3499,6 +3499,111 @@ pub async fn run_executable_source_lifecycle_command(
     Ok(format_executable_source_lifecycle(&source))
 }
 
+pub fn format_skill_catalog_list(snapshot: &client::SkillCatalogProjectionSnapshot) -> String {
+    snapshot
+        .entries
+        .iter()
+        .map(|entry| {
+            format!(
+                "skill: {}\n  display_name: {}\n  availability: {}\n  reasons: {}\n  next_action: {}\n  source: {}/{}\n  format: {}\n  scan_verdict: {}\n  lifecycle: registry={} active={} rollback={} readiness={}\n  summary: {}",
+                entry.identity.stable_name,
+                entry.display_name,
+                entry.availability.as_str(),
+                entry
+                    .reason_codes
+                    .iter()
+                    .map(|reason| reason.as_str())
+                    .collect::<Vec<_>>()
+                    .join(","),
+                entry.next_action.as_str(),
+                entry.identity.source_kind.as_str(),
+                entry.identity.root_label,
+                entry.format.as_str(),
+                entry.scan_verdict.as_str(),
+                entry.lifecycle.has_registry_entry,
+                entry.lifecycle.has_active_version,
+                entry.lifecycle.rollback_available,
+                entry.lifecycle.readiness_posture,
+                entry.human_summary,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_skill_catalog_explain(snapshot: &client::SkillCatalogExplainSnapshot) -> String {
+    let entry = &snapshot.entry;
+    format!(
+        "skill: {}\ngenerated_at: {}\nworkspace_id: {}\ndisplay_name: {}\ndescription: {}\navailability: {}\nreasons: {}\nnext_action: {}\nsource: {}/{}\nformat: {}\nruntime_state: {}\nscan_verdict: {}\nlifecycle: registry={} active={} rollback={} readiness={}\ndiagnostics: posture={} issues={} severity={}\nreadiness: posture={} missing_kinds={} missing_names={}\neffectiveness: posture={} usage={} success={} failure={}\nsummary: {}\nshadowed_sources: {}\n",
+        entry.identity.stable_name,
+        snapshot.generated_at,
+        snapshot.scope.workspace_id,
+        entry.display_name,
+        entry.description,
+        entry.availability.as_str(),
+        entry
+            .reason_codes
+            .iter()
+            .map(|reason| reason.as_str())
+            .collect::<Vec<_>>()
+            .join(","),
+        entry.next_action.as_str(),
+        entry.identity.source_kind.as_str(),
+        entry.identity.root_label,
+        entry.format.as_str(),
+        entry.runtime_state,
+        entry.scan_verdict.as_str(),
+        entry.lifecycle.has_registry_entry,
+        entry.lifecycle.has_active_version,
+        entry.lifecycle.rollback_available,
+        entry.lifecycle.readiness_posture,
+        entry.diagnostics.posture,
+        entry.diagnostics.issue_count,
+        entry.diagnostics.highest_severity.as_deref().unwrap_or(""),
+        entry.readiness.posture,
+        entry.readiness.missing_requirement_kinds.join(","),
+        entry.readiness.missing_requirement_names.join(","),
+        entry.effectiveness.posture,
+        entry.effectiveness.usage_count,
+        entry.effectiveness.success_count,
+        entry.effectiveness.failure_count,
+        entry.human_summary,
+        entry
+            .shadowed_sources
+            .iter()
+            .map(|source| format!("{}/{}", source.source_kind.as_str(), source.root_label))
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
+pub async fn run_skills_list_command(endpoint: String, refresh: bool) -> Result<String> {
+    let snapshot = client::list_skill_catalog(endpoint, refresh).await?;
+    Ok(format_skill_catalog_list(&snapshot))
+}
+
+pub async fn run_skills_explain_command(
+    endpoint: String,
+    skill_name: String,
+    refresh: bool,
+) -> Result<String> {
+    let snapshot = client::explain_skill_catalog(endpoint, skill_name, refresh).await?;
+    Ok(format_skill_catalog_explain(&snapshot))
+}
+
+pub async fn run_skills_list_json_command(endpoint: String, refresh: bool) -> Result<String> {
+    let snapshot = client::list_skill_catalog(endpoint, refresh).await?;
+    json_output::success_envelope(serde_json::to_value(snapshot)?)
+}
+
+pub async fn run_skills_explain_json_command(
+    endpoint: String,
+    skill_name: String,
+    refresh: bool,
+) -> Result<String> {
+    let snapshot = client::explain_skill_catalog(endpoint, skill_name, refresh).await?;
+    json_output::success_envelope(serde_json::to_value(snapshot)?)
+}
 pub async fn run_skill_packages_list_command(endpoint: String) -> Result<String> {
     let packages = client::list_skill_packages(endpoint).await?;
     Ok(packages

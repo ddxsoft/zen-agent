@@ -4436,9 +4436,11 @@ name = "zen-agent-client"
 version = "0.1.0"
 dependencies = [
  "http",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-stream",
  "tonic",
  "tracing",
  "zen-agent-core",

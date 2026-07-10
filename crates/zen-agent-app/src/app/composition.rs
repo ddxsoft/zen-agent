@@ -54,7 +54,7 @@ use crate::{
         catalog_projection::{
             ExplainSkillCatalogRequest, ListSkillCatalogRequest, SkillCatalogProjectionCache,
         },
-        catalog_snapshot::{SkillCatalogEntrySnapshot, SkillCatalogProjection},
+        catalog_snapshot::{SkillCatalogExplainSnapshot, SkillCatalogProjection},
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         snapshot::{
             ExtensionsCatalogSnapshot, RemoteCatalogEntryOperatorSnapshot,
@@ -2436,7 +2436,7 @@ impl RuntimeArchitecture {
     pub(crate) async fn explain_skill_catalog(
         &self,
         request: ExplainSkillCatalogRequest,
-    ) -> anyhow::Result<SkillCatalogEntrySnapshot> {
+    ) -> anyhow::Result<SkillCatalogExplainSnapshot> {
         self.services
             .extensions
             .explain_skill_catalog(request)

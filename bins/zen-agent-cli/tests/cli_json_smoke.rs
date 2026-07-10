@@ -201,3 +201,138 @@ async fn text_output_remains_default_without_json_flag() -> Result<()> {
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn skills_binary_list_and_explain_reach_service_catalog() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+
+    let text_endpoint = endpoint.clone();
+    let text = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
+            .arg("--endpoint")
+            .arg(text_endpoint)
+            .args(["skills", "list", "--refresh"])
+            .output()
+            .expect("run zen skills list")
+    })
+    .await?;
+    assert!(
+        text.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    assert!(String::from_utf8_lossy(&text.stdout).contains("skill: skill.cli-e2e"));
+
+    let list_endpoint = endpoint.clone();
+    let list = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
+            .arg("--endpoint")
+            .arg(list_endpoint)
+            .args(["skills", "list", "--refresh", "--json"])
+            .output()
+            .expect("run zen skills list json")
+    })
+    .await?;
+    assert!(
+        list.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let listed: serde_json::Value = serde_json::from_slice(&list.stdout)?;
+    assert_eq!(listed["ok"], true);
+    assert_eq!(
+        listed["data"]["entries"][0]["identity"]["stable_name"],
+        "skill.cli-e2e"
+    );
+
+    let explain_endpoint = endpoint.clone();
+    let explained = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
+            .arg("--endpoint")
+            .arg(explain_endpoint)
+            .args(["skills", "explain", "skill.cli-e2e", "--refresh", "--json"])
+            .output()
+            .expect("run zen skills explain json")
+    })
+    .await?;
+    assert!(
+        explained.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&explained.stderr)
+    );
+    let explained: serde_json::Value = serde_json::from_slice(&explained.stdout)?;
+    assert_eq!(explained["ok"], true);
+    assert_eq!(
+        explained["data"]["entry"]["identity"]["stable_name"],
+        "skill.cli-e2e"
+    );
+
+    support::shutdown_test_server(shutdown_tx, server_task).await?;
+    Ok(())
+}
+#[test]
+fn formats_skill_catalog_json_from_client_snapshot() -> Result<()> {
+    let snapshot = zen_agent_cli::client::SkillCatalogProjectionSnapshot {
+        scope: zen_agent_cli::client::SkillCatalogScopeMetadataSnapshot {
+            workspace_id: "workspace".to_owned(),
+            source_roots: vec![],
+            readiness_revision: "rev".to_owned(),
+        },
+        generated_at: "2026-07-10T00:00:00Z".to_owned(),
+        entries: vec![zen_agent_cli::client::SkillCatalogEntrySnapshot {
+            identity: zen_agent_cli::client::SkillCatalogEntryIdentitySnapshot {
+                source_kind: zen_agent_cli::client::SkillCatalogSourceKind::Workspace,
+                root_label: "workspace".to_owned(),
+                relative_package_path: None,
+                stable_name: "skill.demo".to_owned(),
+            },
+            display_name: "Demo".to_owned(),
+            description: "Demo skill".to_owned(),
+            category: "test".to_owned(),
+            tags: vec![],
+            format: zen_agent_cli::client::SkillCatalogPackageFormat::DirectorySkillPackage,
+            runtime_state: "enabled".to_owned(),
+            scan_verdict: zen_agent_cli::client::SkillCatalogScanVerdict::Allow,
+            is_attachable: true,
+            diagnostics: zen_agent_cli::client::SkillCatalogDiagnosticsSummarySnapshot {
+                posture: "clean".to_owned(),
+                highest_severity: None,
+                reason_codes: vec![],
+                issue_count: 0,
+                source_categories: vec![],
+            },
+            readiness: zen_agent_cli::client::SkillCatalogReadinessSummarySnapshot {
+                posture: "ready".to_owned(),
+                missing_requirement_kinds: vec![],
+                missing_requirement_names: vec![],
+                reason_codes: vec![],
+            },
+            effectiveness: zen_agent_cli::client::SkillCatalogEffectivenessSummarySnapshot {
+                posture: "insufficient_data".to_owned(),
+                usage_count: 0,
+                success_count: 0,
+                failure_count: 0,
+                reason_codes: vec![],
+            },
+            lifecycle: zen_agent_cli::client::SkillCatalogLifecycleSummarySnapshot {
+                has_registry_entry: true,
+                has_active_version: false,
+                rollback_available: false,
+                readiness_posture: "no_active_version".to_owned(),
+            },
+            availability: zen_agent_cli::client::SkillCatalogAvailability::ReviewNeeded,
+            reason_codes: vec![zen_agent_cli::client::SkillCatalogReasonCode::Unknown(
+                "skill.catalog.future_reason".to_owned(),
+            )],
+            next_action: zen_agent_cli::client::SkillCatalogActionCode::ReviewLifecycle,
+            shadowed_sources: vec![],
+            human_summary: "Demo needs review.".to_owned(),
+        }],
+    };
+    let value = serde_json::to_value(snapshot)?;
+    assert_eq!(
+        value["entries"][0]["reason_codes"][0],
+        "skill.catalog.future_reason"
+    );
+    Ok(())
+}

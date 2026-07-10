@@ -1354,6 +1354,57 @@ impl ExtensionControl for ControlPlaneGrpc {
         }))
     }
 
+    async fn list_skill_catalog(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::ListSkillCatalogRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::ListSkillCatalogReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let projection = self
+            .app
+            .extensions()
+            .list_skill_catalog(zen_agent_app::ListSkillCatalogRequest {
+                refresh: request.refresh,
+            })
+            .await
+            .map_err(map_skill_catalog_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::ListSkillCatalogReply {
+                projection: Some(map_skill_catalog_projection(projection)?),
+            },
+        ))
+    }
+
+    async fn explain_skill_catalog(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::ExplainSkillCatalogRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::ExplainSkillCatalogReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let explained = self
+            .app
+            .extensions()
+            .explain_skill_catalog(zen_agent_app::ExplainSkillCatalogRequest {
+                skill_name: request.skill_name,
+                refresh: request.refresh,
+            })
+            .await
+            .map_err(map_skill_catalog_error)?;
+        let generated_at = explained
+            .generated_at()
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|error| {
+                tonic::Status::internal(format!("skill catalog timestamp format failed: {error}"))
+            })?;
+        let scope = explained.scope().to_metadata();
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::ExplainSkillCatalogReply {
+                entry: Some(map_skill_catalog_entry(explained.entry())),
+                scope: Some(map_skill_catalog_scope_metadata(&scope)),
+                generated_at,
+            },
+        ))
+    }
     async fn submit_gateway_prompt(
         &self,
         request: tonic::Request<SubmitGatewayPromptRequest>,
@@ -6148,6 +6199,197 @@ fn map_mcp_authorization_error(error: anyhow::Error) -> tonic::Status {
     internal_error(anyhow::anyhow!("mcp.authorization.failed"))
 }
 
+fn map_skill_catalog_projection(
+    projection: zen_agent_app::SkillCatalogProjection,
+) -> Result<zen_agent_proto::control::SkillCatalogProjectionSnapshot, tonic::Status> {
+    let scope = projection.scope().to_metadata();
+    Ok(zen_agent_proto::control::SkillCatalogProjectionSnapshot {
+        scope: Some(map_skill_catalog_scope_metadata(&scope)),
+        generated_at: projection
+            .generated_at()
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|error| {
+                tonic::Status::internal(format!("skill catalog timestamp format failed: {error}"))
+            })?,
+        entries: projection
+            .entries()
+            .iter()
+            .map(map_skill_catalog_entry)
+            .collect(),
+    })
+}
+
+fn map_skill_catalog_scope_metadata(
+    scope: &zen_agent_app::SkillCatalogScopeMetadata,
+) -> zen_agent_proto::control::SkillCatalogScopeMetadata {
+    zen_agent_proto::control::SkillCatalogScopeMetadata {
+        workspace_id: scope.workspace_id().to_owned(),
+        source_roots: scope
+            .source_roots()
+            .iter()
+            .map(
+                |root| zen_agent_proto::control::SkillCatalogSourceRootMetadata {
+                    source_kind: skill_source_kind_wire(root.source_kind()).to_owned(),
+                    root_label: root.root_label().to_owned(),
+                },
+            )
+            .collect(),
+        readiness_revision: scope.readiness_revision().to_owned(),
+    }
+}
+
+fn map_skill_catalog_entry(
+    entry: &zen_agent_app::SkillCatalogEntrySnapshot,
+) -> zen_agent_proto::control::SkillCatalogEntry {
+    zen_agent_proto::control::SkillCatalogEntry {
+        identity: Some(map_skill_catalog_entry_identity(entry.identity())),
+        display_name: entry.display_name().to_owned(),
+        description: entry.description().to_owned(),
+        category: entry.category().to_owned(),
+        tags: entry.tags().to_vec(),
+        format: skill_format_wire(entry.format()).to_owned(),
+        runtime_state: entry.runtime_state().to_owned(),
+        scan_verdict: skill_scan_verdict_wire(entry.scan_verdict()).to_owned(),
+        is_attachable: entry.is_attachable(),
+        diagnostics: Some(map_skill_catalog_diagnostics(entry.diagnostics())),
+        readiness: Some(map_skill_catalog_readiness(entry.readiness())),
+        effectiveness: Some(map_skill_catalog_effectiveness(entry.effectiveness())),
+        lifecycle: Some(map_skill_catalog_lifecycle(entry.lifecycle())),
+        availability: entry.availability().as_str().to_owned(),
+        reason_codes: entry
+            .reason_codes()
+            .iter()
+            .map(|reason| reason.as_str().to_owned())
+            .collect(),
+        next_action: entry.next_action().as_str().to_owned(),
+        shadowed_sources: entry
+            .shadowed_sources()
+            .iter()
+            .map(map_skill_catalog_source_identity)
+            .collect(),
+        human_summary: entry.human_summary().to_owned(),
+    }
+}
+
+fn map_skill_catalog_entry_identity(
+    identity: &zen_agent_app::SkillCatalogEntryIdentitySnapshot,
+) -> zen_agent_proto::control::SkillCatalogEntryIdentity {
+    zen_agent_proto::control::SkillCatalogEntryIdentity {
+        source_kind: skill_source_kind_wire(identity.source_kind()).to_owned(),
+        root_label: identity.root_label().to_owned(),
+        relative_package_path: identity
+            .relative_package_path()
+            .unwrap_or_default()
+            .to_owned(),
+        stable_name: identity.stable_name().to_owned(),
+    }
+}
+
+fn map_skill_catalog_source_identity(
+    identity: &zen_agent_app::SkillCatalogSourceIdentitySnapshot,
+) -> zen_agent_proto::control::SkillCatalogSourceIdentity {
+    zen_agent_proto::control::SkillCatalogSourceIdentity {
+        source_kind: skill_source_kind_wire(identity.source_kind()).to_owned(),
+        root_label: identity.root_label().to_owned(),
+        relative_package_path: identity
+            .relative_package_path()
+            .unwrap_or_default()
+            .to_owned(),
+    }
+}
+
+fn map_skill_catalog_diagnostics(
+    diagnostics: &zen_agent_app::SkillCatalogDiagnosticsSummarySnapshot,
+) -> zen_agent_proto::control::SkillCatalogDiagnosticsSummary {
+    zen_agent_proto::control::SkillCatalogDiagnosticsSummary {
+        posture: diagnostics.posture().to_owned(),
+        highest_severity: diagnostics
+            .highest_severity()
+            .unwrap_or_default()
+            .to_owned(),
+        reason_codes: diagnostics
+            .reason_codes()
+            .iter()
+            .map(|reason| reason.as_str().to_owned())
+            .collect(),
+        issue_count: diagnostics.issue_count(),
+        source_categories: diagnostics.source_categories().to_vec(),
+    }
+}
+
+fn map_skill_catalog_readiness(
+    readiness: &zen_agent_app::SkillCatalogReadinessSummarySnapshot,
+) -> zen_agent_proto::control::SkillCatalogReadinessSummary {
+    zen_agent_proto::control::SkillCatalogReadinessSummary {
+        posture: readiness.posture().to_owned(),
+        missing_requirement_kinds: readiness.missing_requirement_kinds().to_vec(),
+        missing_requirement_names: readiness.missing_requirement_names().to_vec(),
+        reason_codes: readiness
+            .reason_codes()
+            .iter()
+            .map(|reason| reason.as_str().to_owned())
+            .collect(),
+    }
+}
+
+fn map_skill_catalog_effectiveness(
+    effectiveness: &zen_agent_app::SkillCatalogEffectivenessSummarySnapshot,
+) -> zen_agent_proto::control::SkillCatalogEffectivenessSummary {
+    zen_agent_proto::control::SkillCatalogEffectivenessSummary {
+        posture: effectiveness.posture().to_owned(),
+        usage_count: effectiveness.usage_count(),
+        success_count: effectiveness.success_count(),
+        failure_count: effectiveness.failure_count(),
+        reason_codes: effectiveness
+            .reason_codes()
+            .iter()
+            .map(|reason| reason.as_str().to_owned())
+            .collect(),
+    }
+}
+
+fn map_skill_catalog_lifecycle(
+    lifecycle: &zen_agent_app::SkillCatalogLifecycleSummarySnapshot,
+) -> zen_agent_proto::control::SkillCatalogLifecycleSummary {
+    zen_agent_proto::control::SkillCatalogLifecycleSummary {
+        has_registry_entry: lifecycle.has_registry_entry(),
+        has_active_version: lifecycle.has_active_version(),
+        rollback_available: lifecycle.rollback_available(),
+        readiness_posture: lifecycle.readiness_posture().to_owned(),
+    }
+}
+
+fn skill_source_kind_wire(kind: &zen_agent_domain::SkillPackageSourceKind) -> &'static str {
+    match kind {
+        zen_agent_domain::SkillPackageSourceKind::Workspace => "workspace",
+        zen_agent_domain::SkillPackageSourceKind::Profile => "profile",
+        zen_agent_domain::SkillPackageSourceKind::Static => "static",
+    }
+}
+
+fn skill_format_wire(format: &zen_agent_domain::SkillPackageFormat) -> &'static str {
+    match format {
+        zen_agent_domain::SkillPackageFormat::DirectorySkillPackage => "directory_skill_package",
+        zen_agent_domain::SkillPackageFormat::LegacyJsonDescriptor => "legacy_json_descriptor",
+        zen_agent_domain::SkillPackageFormat::StaticCompatibility => "static_compatibility",
+    }
+}
+
+fn skill_scan_verdict_wire(verdict: &zen_agent_domain::SkillPackageScanVerdict) -> &'static str {
+    match verdict {
+        zen_agent_domain::SkillPackageScanVerdict::Allow => "allow",
+        zen_agent_domain::SkillPackageScanVerdict::Warn => "warn",
+        zen_agent_domain::SkillPackageScanVerdict::Block => "block",
+    }
+}
+
+fn map_skill_catalog_error(error: anyhow::Error) -> tonic::Status {
+    let message = error.to_string();
+    if message.starts_with("skill catalog entry not found:") {
+        return tonic::Status::not_found(message);
+    }
+    internal_error(error)
+}
 fn map_skill_package_error(error: anyhow::Error) -> tonic::Status {
     let message = error.to_string();
     if message.starts_with("skill package not found") || message == "skill package file not found" {

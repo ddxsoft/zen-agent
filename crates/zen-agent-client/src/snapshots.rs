@@ -2363,3 +2363,182 @@ pub struct SkillPackageExportSnapshot {
     pub operator_note: String,
     pub overwritten: bool,
 }
+
+macro_rules! skill_catalog_wire_enum {
+    ($name:ident { $($variant:ident => $wire:literal,)+ }) => {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum $name {
+            $($variant,)+
+            Unknown(String),
+        }
+
+        impl $name {
+            pub fn from_wire(value: String) -> Self {
+                match value.as_str() {
+                    $($wire => Self::$variant,)+
+                    _ => Self::Unknown(value),
+                }
+            }
+
+            pub fn as_str(&self) -> &str {
+                match self {
+                    $(Self::$variant => $wire,)+
+                    Self::Unknown(value) => value,
+                }
+            }
+        }
+
+        impl serde::Serialize for $name {
+            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+            where
+                S: serde::Serializer,
+            {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+    };
+}
+
+skill_catalog_wire_enum!(SkillCatalogAvailability {
+    Ready => "skill.catalog.ready",
+    SetupNeeded => "skill.catalog.setup_needed",
+    Blocked => "skill.catalog.blocked",
+    Disabled => "skill.catalog.disabled",
+    ReviewNeeded => "skill.catalog.review_needed",
+});
+skill_catalog_wire_enum!(SkillCatalogReasonCode {
+    PackageDisabled => "skill.catalog.package_disabled",
+    ScanBlocked => "skill.catalog.scan_blocked",
+    ScanWarning => "skill.catalog.scan_warning",
+    SetupRequired => "skill.catalog.setup_required",
+    RequiredToolMissing => "skill.catalog.required_tool_missing",
+    RequiredRuntimeMissing => "skill.catalog.required_runtime_missing",
+    LifecycleReviewNeeded => "skill.catalog.lifecycle_review_needed",
+    NoActiveVersion => "skill.catalog.no_active_version",
+    ActiveVersionReady => "skill.catalog.active_version_ready",
+    RollbackAvailable => "skill.catalog.rollback_available",
+    AuthoringDiagnosticsPresent => "skill.catalog.authoring_diagnostics_present",
+    EffectivenessInsufficientData => "skill.catalog.effectiveness_insufficient_data",
+    SourceShadowed => "skill.catalog.source_shadowed",
+});
+skill_catalog_wire_enum!(SkillCatalogActionCode {
+    InspectPackage => "skill.catalog.inspect_package",
+    EnablePackage => "skill.catalog.enable_package",
+    CompleteSetup => "skill.catalog.complete_setup",
+    ReviewLifecycle => "skill.catalog.review_lifecycle",
+    InspectDiagnostics => "skill.catalog.inspect_diagnostics",
+    UseActiveVersion => "skill.catalog.use_active_version",
+});
+skill_catalog_wire_enum!(SkillCatalogSourceKind {
+    Workspace => "workspace",
+    Profile => "profile",
+    Static => "static",
+});
+skill_catalog_wire_enum!(SkillCatalogPackageFormat {
+    DirectorySkillPackage => "directory_skill_package",
+    LegacyJsonDescriptor => "legacy_json_descriptor",
+    StaticCompatibility => "static_compatibility",
+});
+skill_catalog_wire_enum!(SkillCatalogScanVerdict {
+    Allow => "allow",
+    Warn => "warn",
+    Block => "block",
+});
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillCatalogSourceRootMetadataSnapshot {
+    pub source_kind: SkillCatalogSourceKind,
+    pub root_label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillCatalogScopeMetadataSnapshot {
+    pub workspace_id: String,
+    pub source_roots: Vec<SkillCatalogSourceRootMetadataSnapshot>,
+    pub readiness_revision: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillCatalogSourceIdentitySnapshot {
+    pub source_kind: SkillCatalogSourceKind,
+    pub root_label: String,
+    pub relative_package_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillCatalogEntryIdentitySnapshot {
+    pub source_kind: SkillCatalogSourceKind,
+    pub root_label: String,
+    pub relative_package_path: Option<String>,
+    pub stable_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillCatalogDiagnosticsSummarySnapshot {
+    pub posture: String,
+    pub highest_severity: Option<String>,
+    pub reason_codes: Vec<SkillCatalogReasonCode>,
+    pub issue_count: u32,
+    pub source_categories: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillCatalogReadinessSummarySnapshot {
+    pub posture: String,
+    pub missing_requirement_kinds: Vec<String>,
+    pub missing_requirement_names: Vec<String>,
+    pub reason_codes: Vec<SkillCatalogReasonCode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillCatalogEffectivenessSummarySnapshot {
+    pub posture: String,
+    pub usage_count: u32,
+    pub success_count: u32,
+    pub failure_count: u32,
+    pub reason_codes: Vec<SkillCatalogReasonCode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillCatalogLifecycleSummarySnapshot {
+    pub has_registry_entry: bool,
+    pub has_active_version: bool,
+    pub rollback_available: bool,
+    pub readiness_posture: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillCatalogEntrySnapshot {
+    pub identity: SkillCatalogEntryIdentitySnapshot,
+    pub display_name: String,
+    pub description: String,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub format: SkillCatalogPackageFormat,
+    pub runtime_state: String,
+    pub scan_verdict: SkillCatalogScanVerdict,
+    pub is_attachable: bool,
+    pub diagnostics: SkillCatalogDiagnosticsSummarySnapshot,
+    pub readiness: SkillCatalogReadinessSummarySnapshot,
+    pub effectiveness: SkillCatalogEffectivenessSummarySnapshot,
+    pub lifecycle: SkillCatalogLifecycleSummarySnapshot,
+    pub availability: SkillCatalogAvailability,
+    pub reason_codes: Vec<SkillCatalogReasonCode>,
+    pub next_action: SkillCatalogActionCode,
+    pub shadowed_sources: Vec<SkillCatalogSourceIdentitySnapshot>,
+    pub human_summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillCatalogProjectionSnapshot {
+    pub scope: SkillCatalogScopeMetadataSnapshot,
+    pub generated_at: String,
+    pub entries: Vec<SkillCatalogEntrySnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillCatalogExplainSnapshot {
+    pub scope: SkillCatalogScopeMetadataSnapshot,
+    pub generated_at: String,
+    pub entry: SkillCatalogEntrySnapshot,
+}

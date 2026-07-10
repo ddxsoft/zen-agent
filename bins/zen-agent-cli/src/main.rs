@@ -79,6 +79,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: SkillPackageCommand,
     },
+    Skills {
+        #[command(subcommand)]
+        command: SkillsCommand,
+    },
     Compatibility,
     Models,
     ProviderStatus,
@@ -581,6 +585,22 @@ pub(crate) enum SkillLifecycleCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub(crate) enum SkillsCommand {
+    List {
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    Explain {
+        skill_name: String,
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
 #[derive(Debug, Subcommand)]
 pub(crate) enum SkillPackageCommand {
     List,
@@ -1185,8 +1205,8 @@ mod tests {
         DelegationCommand, ExecutableSourceCommand, LearningIntentCommand, McpCommand,
         OperatorMemoryCommand, ProfileCommand, RegistryCommand, ScheduleCommand,
         ScheduledAutomationCommand, SkillCandidateCommand, SkillLifecycleCommand,
-        SkillPackageCommand, StewardshipCommand, StewardshipGoalCommand, TaskGraphCommand,
-        TaskGraphPlanCommand,
+        SkillPackageCommand, SkillsCommand, StewardshipCommand, StewardshipGoalCommand,
+        TaskGraphCommand, TaskGraphPlanCommand,
     };
     use clap::Parser;
 
@@ -2182,6 +2202,38 @@ mod tests {
             other => panic!("unexpected command: {other:?}"),
         }
     }
+    #[test]
+    fn parses_skills_list_and_explain_commands() {
+        let list = Cli::parse_from(["zen-agent-cli", "skills", "list", "--refresh", "--json"]);
+        assert!(matches!(
+            list.command,
+            Command::Skills {
+                command: SkillsCommand::List {
+                    refresh: true,
+                    json: true,
+                }
+            }
+        ));
+
+        let explain = Cli::parse_from([
+            "zen-agent-cli",
+            "skills",
+            "explain",
+            "skill.demo",
+            "--refresh",
+            "--json",
+        ]);
+        assert!(matches!(
+            explain.command,
+            Command::Skills {
+                command: SkillsCommand::Explain {
+                    skill_name,
+                    refresh: true,
+                    json: true,
+                }
+            } if skill_name == "skill.demo"
+        ));
+    }
 }
 
 fn main() -> Result<()> {
@@ -2638,6 +2690,42 @@ async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                     )
                     .await?
                 );
+            }
+        },
+        Command::Skills { command } => match command {
+            SkillsCommand::List { refresh, json } => {
+                if json {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skills_list_json_command(endpoint, refresh).await?
+                    );
+                } else {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skills_list_command(endpoint, refresh).await?
+                    );
+                }
+            }
+            SkillsCommand::Explain {
+                skill_name,
+                refresh,
+                json,
+            } => {
+                if json {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skills_explain_json_command(
+                            endpoint, skill_name, refresh
+                        )
+                        .await?
+                    );
+                } else {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skills_explain_command(endpoint, skill_name, refresh)
+                            .await?
+                    );
+                }
             }
         },
         Command::SkillPackages { command } => match command {

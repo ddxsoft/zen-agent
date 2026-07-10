@@ -1,29 +1,67 @@
 use crate::error::ClientError;
 use crate::mapping::{
-    map_learning_intent_snapshot, map_skill_candidate_snapshot,
-    map_skill_package_explanation_snapshot, map_skill_package_export_snapshot,
-    map_skill_package_file_view_snapshot, map_skill_package_inspect_snapshot,
-    map_skill_package_state_snapshot, map_skill_package_summary_snapshot,
-    map_skill_registry_entry_snapshot,
+    map_learning_intent_snapshot, map_skill_candidate_snapshot, map_skill_catalog_explain_snapshot,
+    map_skill_catalog_projection_snapshot, map_skill_package_explanation_snapshot,
+    map_skill_package_export_snapshot, map_skill_package_file_view_snapshot,
+    map_skill_package_inspect_snapshot, map_skill_package_state_snapshot,
+    map_skill_package_summary_snapshot, map_skill_registry_entry_snapshot,
 };
 use crate::snapshots::{
-    LearningIntentSnapshot, SkillCandidateSnapshot, SkillPackageExplanationSnapshot,
-    SkillPackageExportSnapshot, SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
-    SkillPackageStateSnapshot, SkillPackageSummarySnapshot, SkillRegistryEntrySnapshot,
+    LearningIntentSnapshot, SkillCandidateSnapshot, SkillCatalogExplainSnapshot,
+    SkillCatalogProjectionSnapshot, SkillPackageExplanationSnapshot, SkillPackageExportSnapshot,
+    SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot, SkillPackageStateSnapshot,
+    SkillPackageSummarySnapshot, SkillRegistryEntrySnapshot,
 };
 use zen_agent_proto::control::{
     extension_control_client::ExtensionControlClient,
     learning_intent_control_client::LearningIntentControlClient,
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient, ActivateSkillVersionRequest,
-    DisableSkillRegistryEntryRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
-    GetSkillCandidateRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
-    InspectSkillPackageRequest, ListLearningIntentsRequest, ListSkillCandidatesRequest,
-    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, RetireSkillRegistryEntryRequest,
-    ReviewLearningIntentRequest, ReviewSkillCandidateRequest, RollbackSkillRegistryEntryRequest,
-    RouteLearningIntentRequest, SetSkillPackageStateRequest, ViewSkillPackageFileRequest,
+    DisableSkillRegistryEntryRequest, ExplainSkillCatalogRequest, ExplainSkillPackageRequest,
+    ExportSkillPackageRequest, GetSkillCandidateRequest, ImportSkillCandidateRequest,
+    ImportSkillPackageRequest, InspectSkillPackageRequest, ListLearningIntentsRequest,
+    ListSkillCandidatesRequest, ListSkillCatalogRequest, ListSkillPackagesRequest,
+    ListSkillRegistryEntriesRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest,
+    ReviewSkillCandidateRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    SetSkillPackageStateRequest, ViewSkillPackageFileRequest,
 };
 
+pub async fn list_skill_catalog(
+    endpoint: String,
+    refresh: bool,
+) -> Result<SkillCatalogProjectionSnapshot, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let mut extensions = ExtensionControlClient::new(channel);
+    let reply = extensions
+        .list_skill_catalog(ListSkillCatalogRequest { refresh })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    map_skill_catalog_projection_snapshot(reply.projection.ok_or_else(|| {
+        ClientError::RpcFailed {
+            code: "MISSING_FIELD".to_owned(),
+            message: "projection missing from skill catalog response".to_owned(),
+        }
+    })?)
+}
+
+pub async fn explain_skill_catalog(
+    endpoint: String,
+    skill_name: String,
+    refresh: bool,
+) -> Result<SkillCatalogExplainSnapshot, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let mut extensions = ExtensionControlClient::new(channel);
+    let reply = extensions
+        .explain_skill_catalog(ExplainSkillCatalogRequest {
+            skill_name,
+            refresh,
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    map_skill_catalog_explain_snapshot(reply)
+}
 pub async fn list_skill_packages(
     endpoint: String,
 ) -> Result<Vec<SkillPackageSummarySnapshot>, ClientError> {

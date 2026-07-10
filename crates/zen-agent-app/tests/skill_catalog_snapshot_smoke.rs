@@ -2,9 +2,9 @@ use time::OffsetDateTime;
 use zen_agent_app::{
     build_skill_catalog_entry_snapshot, build_skill_catalog_projection, sort_skill_catalog_entries,
     SkillCatalogDiagnosticsSummaryInput, SkillCatalogEffectivenessSummaryInput,
-    SkillCatalogEntryIdentityInput, SkillCatalogEntrySnapshotInput, SkillCatalogProjection,
-    SkillCatalogReadinessSummaryInput, SkillCatalogScopeSnapshot, SkillCatalogSourceIdentityInput,
-    SkillCatalogSourceScopeInput,
+    SkillCatalogEntryIdentityInput, SkillCatalogEntrySnapshotInput,
+    SkillCatalogLifecycleSummaryInput, SkillCatalogProjection, SkillCatalogReadinessSummaryInput,
+    SkillCatalogScopeSnapshot, SkillCatalogSourceIdentityInput, SkillCatalogSourceScopeInput,
 };
 use zen_agent_domain::{
     SkillActionReasonCode, SkillAvailability, SkillAvailabilityEvaluationInput, SkillPackageFormat,
@@ -48,6 +48,12 @@ fn catalog_snapshot_exposes_only_allowlisted_summaries() {
             failure_count: 0,
             reason_codes: vec![],
         },
+        lifecycle: SkillCatalogLifecycleSummaryInput {
+            has_registry_entry: false,
+            has_active_version: false,
+            rollback_available: false,
+            readiness_posture: "no_active_version".to_owned(),
+        },
         availability_input: SkillAvailabilityEvaluationInput {
             source_shadowed: true,
             ..SkillAvailabilityEvaluationInput::default()
@@ -57,6 +63,7 @@ fn catalog_snapshot_exposes_only_allowlisted_summaries() {
             root_label: "profile-skills".to_owned(),
             relative_package_path: Some("skills/legacy-release-notes".to_owned()),
         }],
+        human_summary: "Release notes has a shadowed source.".to_owned(),
     })
     .unwrap();
 
@@ -79,6 +86,27 @@ fn catalog_snapshot_exposes_only_allowlisted_summaries() {
     assert!(!encoded.contains("transcript"));
 }
 
+#[test]
+fn catalog_snapshot_exposes_lifecycle_summary_and_human_summary() {
+    let mut input = representative_entry_input();
+    input.lifecycle = SkillCatalogLifecycleSummaryInput {
+        has_registry_entry: true,
+        has_active_version: true,
+        rollback_available: false,
+        readiness_posture: "ready".to_owned(),
+    };
+    input.human_summary = "Release notes is ready to use.".to_owned();
+
+    let snapshot = build_skill_catalog_entry_snapshot(input).unwrap();
+
+    assert!(snapshot.lifecycle().has_registry_entry());
+    assert!(snapshot.lifecycle().has_active_version());
+    assert!(!snapshot.lifecycle().rollback_available());
+    assert_eq!(snapshot.lifecycle().readiness_posture(), "ready");
+    assert_eq!(snapshot.human_summary(), "Release notes is ready to use.");
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(encoded.contains("Release notes is ready to use."));
+}
 #[test]
 fn catalog_snapshot_rejects_adversarial_entry_path_display_and_summary_text() {
     let cases = [
@@ -491,7 +519,14 @@ fn representative_entry_input() -> SkillCatalogEntrySnapshotInput {
             failure_count: 0,
             reason_codes: vec![],
         },
+        lifecycle: SkillCatalogLifecycleSummaryInput {
+            has_registry_entry: false,
+            has_active_version: false,
+            rollback_available: false,
+            readiness_posture: "no_active_version".to_owned(),
+        },
         availability_input: SkillAvailabilityEvaluationInput::default(),
         shadowed_sources: vec![],
+        human_summary: "Release notes needs lifecycle review.".to_owned(),
     }
 }

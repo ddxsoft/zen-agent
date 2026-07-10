@@ -1,5 +1,6 @@
 #![allow(dead_code, unused_imports)]
 
+use crate::error::ClientError;
 use crate::snapshots::*;
 use crate::util::{non_empty, non_zero, non_zero_i64};
 
@@ -2215,8 +2216,282 @@ pub(crate) fn map_skill_package_export_snapshot(
     }
 }
 
+fn missing_skill_catalog_field(field: &str) -> ClientError {
+    ClientError::RpcFailed {
+        code: "MISSING_FIELD".to_owned(),
+        message: format!("{field} missing from skill catalog response"),
+    }
+}
+
+pub(crate) fn map_skill_catalog_projection_snapshot(
+    projection: zen_agent_proto::control::SkillCatalogProjectionSnapshot,
+) -> Result<SkillCatalogProjectionSnapshot, ClientError> {
+    Ok(SkillCatalogProjectionSnapshot {
+        scope: map_skill_catalog_scope_metadata(
+            projection
+                .scope
+                .ok_or_else(|| missing_skill_catalog_field("scope"))?,
+        ),
+        generated_at: projection.generated_at,
+        entries: projection
+            .entries
+            .into_iter()
+            .map(map_skill_catalog_entry_snapshot)
+            .collect::<Result<Vec<_>, _>>()?,
+    })
+}
+
+pub(crate) fn map_skill_catalog_explain_snapshot(
+    reply: zen_agent_proto::control::ExplainSkillCatalogReply,
+) -> Result<SkillCatalogExplainSnapshot, ClientError> {
+    Ok(SkillCatalogExplainSnapshot {
+        entry: map_skill_catalog_entry_snapshot(
+            reply
+                .entry
+                .ok_or_else(|| missing_skill_catalog_field("entry"))?,
+        )?,
+        scope: map_skill_catalog_scope_metadata(
+            reply
+                .scope
+                .ok_or_else(|| missing_skill_catalog_field("scope"))?,
+        ),
+        generated_at: reply.generated_at,
+    })
+}
+
+fn map_skill_catalog_scope_metadata(
+    scope: zen_agent_proto::control::SkillCatalogScopeMetadata,
+) -> SkillCatalogScopeMetadataSnapshot {
+    SkillCatalogScopeMetadataSnapshot {
+        workspace_id: scope.workspace_id,
+        source_roots: scope
+            .source_roots
+            .into_iter()
+            .map(|root| SkillCatalogSourceRootMetadataSnapshot {
+                source_kind: SkillCatalogSourceKind::from_wire(root.source_kind),
+                root_label: root.root_label,
+            })
+            .collect(),
+        readiness_revision: scope.readiness_revision,
+    }
+}
+
+pub(crate) fn map_skill_catalog_entry_snapshot(
+    entry: zen_agent_proto::control::SkillCatalogEntry,
+) -> Result<SkillCatalogEntrySnapshot, ClientError> {
+    Ok(SkillCatalogEntrySnapshot {
+        identity: map_skill_catalog_entry_identity(
+            entry
+                .identity
+                .ok_or_else(|| missing_skill_catalog_field("identity"))?,
+        ),
+        display_name: entry.display_name,
+        description: entry.description,
+        category: entry.category,
+        tags: entry.tags,
+        format: SkillCatalogPackageFormat::from_wire(entry.format),
+        runtime_state: entry.runtime_state,
+        scan_verdict: SkillCatalogScanVerdict::from_wire(entry.scan_verdict),
+        is_attachable: entry.is_attachable,
+        diagnostics: map_skill_catalog_diagnostics(
+            entry
+                .diagnostics
+                .ok_or_else(|| missing_skill_catalog_field("diagnostics"))?,
+        ),
+        readiness: map_skill_catalog_readiness(
+            entry
+                .readiness
+                .ok_or_else(|| missing_skill_catalog_field("readiness"))?,
+        ),
+        effectiveness: map_skill_catalog_effectiveness(
+            entry
+                .effectiveness
+                .ok_or_else(|| missing_skill_catalog_field("effectiveness"))?,
+        ),
+        lifecycle: map_skill_catalog_lifecycle(
+            entry
+                .lifecycle
+                .ok_or_else(|| missing_skill_catalog_field("lifecycle"))?,
+        ),
+        availability: SkillCatalogAvailability::from_wire(entry.availability),
+        reason_codes: entry
+            .reason_codes
+            .into_iter()
+            .map(SkillCatalogReasonCode::from_wire)
+            .collect(),
+        next_action: SkillCatalogActionCode::from_wire(entry.next_action),
+        shadowed_sources: entry
+            .shadowed_sources
+            .into_iter()
+            .map(map_skill_catalog_source_identity)
+            .collect(),
+        human_summary: entry.human_summary,
+    })
+}
+
+fn map_skill_catalog_entry_identity(
+    identity: zen_agent_proto::control::SkillCatalogEntryIdentity,
+) -> SkillCatalogEntryIdentitySnapshot {
+    SkillCatalogEntryIdentitySnapshot {
+        source_kind: SkillCatalogSourceKind::from_wire(identity.source_kind),
+        root_label: identity.root_label,
+        relative_package_path: non_empty(identity.relative_package_path),
+        stable_name: identity.stable_name,
+    }
+}
+
+fn map_skill_catalog_source_identity(
+    identity: zen_agent_proto::control::SkillCatalogSourceIdentity,
+) -> SkillCatalogSourceIdentitySnapshot {
+    SkillCatalogSourceIdentitySnapshot {
+        source_kind: SkillCatalogSourceKind::from_wire(identity.source_kind),
+        root_label: identity.root_label,
+        relative_package_path: non_empty(identity.relative_package_path),
+    }
+}
+
+fn map_skill_catalog_diagnostics(
+    diagnostics: zen_agent_proto::control::SkillCatalogDiagnosticsSummary,
+) -> SkillCatalogDiagnosticsSummarySnapshot {
+    SkillCatalogDiagnosticsSummarySnapshot {
+        posture: diagnostics.posture,
+        highest_severity: non_empty(diagnostics.highest_severity),
+        reason_codes: diagnostics
+            .reason_codes
+            .into_iter()
+            .map(SkillCatalogReasonCode::from_wire)
+            .collect(),
+        issue_count: diagnostics.issue_count,
+        source_categories: diagnostics.source_categories,
+    }
+}
+
+fn map_skill_catalog_readiness(
+    readiness: zen_agent_proto::control::SkillCatalogReadinessSummary,
+) -> SkillCatalogReadinessSummarySnapshot {
+    SkillCatalogReadinessSummarySnapshot {
+        posture: readiness.posture,
+        missing_requirement_kinds: readiness.missing_requirement_kinds,
+        missing_requirement_names: readiness.missing_requirement_names,
+        reason_codes: readiness
+            .reason_codes
+            .into_iter()
+            .map(SkillCatalogReasonCode::from_wire)
+            .collect(),
+    }
+}
+
+fn map_skill_catalog_effectiveness(
+    effectiveness: zen_agent_proto::control::SkillCatalogEffectivenessSummary,
+) -> SkillCatalogEffectivenessSummarySnapshot {
+    SkillCatalogEffectivenessSummarySnapshot {
+        posture: effectiveness.posture,
+        usage_count: effectiveness.usage_count,
+        success_count: effectiveness.success_count,
+        failure_count: effectiveness.failure_count,
+        reason_codes: effectiveness
+            .reason_codes
+            .into_iter()
+            .map(SkillCatalogReasonCode::from_wire)
+            .collect(),
+    }
+}
+
+fn map_skill_catalog_lifecycle(
+    lifecycle: zen_agent_proto::control::SkillCatalogLifecycleSummary,
+) -> SkillCatalogLifecycleSummarySnapshot {
+    SkillCatalogLifecycleSummarySnapshot {
+        has_registry_entry: lifecycle.has_registry_entry,
+        has_active_version: lifecycle.has_active_version,
+        rollback_available: lifecycle.rollback_available,
+        readiness_posture: lifecycle.readiness_posture,
+    }
+}
 #[cfg(test)]
 mod tests {
+    fn skill_catalog_entry_fixture() -> zen_agent_proto::control::SkillCatalogEntry {
+        zen_agent_proto::control::SkillCatalogEntry {
+            identity: Some(zen_agent_proto::control::SkillCatalogEntryIdentity {
+                source_kind: "workspace".to_owned(),
+                root_label: "workspace".to_owned(),
+                relative_package_path: "skills/demo".to_owned(),
+                stable_name: "skill.demo".to_owned(),
+            }),
+            display_name: "Demo".to_owned(),
+            description: "Demo skill".to_owned(),
+            category: "test".to_owned(),
+            tags: vec!["daily".to_owned()],
+            format: "directory_skill_package".to_owned(),
+            runtime_state: "enabled".to_owned(),
+            scan_verdict: "allow".to_owned(),
+            is_attachable: true,
+            diagnostics: Some(zen_agent_proto::control::SkillCatalogDiagnosticsSummary {
+                posture: "clean".to_owned(),
+                highest_severity: String::new(),
+                reason_codes: vec![],
+                issue_count: 0,
+                source_categories: vec![],
+            }),
+            readiness: Some(zen_agent_proto::control::SkillCatalogReadinessSummary {
+                posture: "ready".to_owned(),
+                missing_requirement_kinds: vec![],
+                missing_requirement_names: vec![],
+                reason_codes: vec![],
+            }),
+            effectiveness: Some(zen_agent_proto::control::SkillCatalogEffectivenessSummary {
+                posture: "insufficient_data".to_owned(),
+                usage_count: 0,
+                success_count: 0,
+                failure_count: 0,
+                reason_codes: vec!["skill.catalog.future_reason".to_owned()],
+            }),
+            lifecycle: Some(zen_agent_proto::control::SkillCatalogLifecycleSummary {
+                has_registry_entry: true,
+                has_active_version: false,
+                rollback_available: false,
+                readiness_posture: "no_active_version".to_owned(),
+            }),
+            availability: "skill.catalog.future_availability".to_owned(),
+            reason_codes: vec!["skill.catalog.future_reason".to_owned()],
+            next_action: "skill.catalog.review_lifecycle".to_owned(),
+            shadowed_sources: vec![],
+            human_summary: "Demo needs review.".to_owned(),
+        }
+    }
+
+    #[test]
+    fn skill_catalog_client_mapping_preserves_unknown_wire_codes() {
+        let mapped = map_skill_catalog_entry_snapshot(skill_catalog_entry_fixture()).unwrap();
+        assert_eq!(
+            mapped.availability,
+            SkillCatalogAvailability::Unknown("skill.catalog.future_availability".to_owned())
+        );
+        assert_eq!(
+            mapped.reason_codes,
+            vec![SkillCatalogReasonCode::Unknown(
+                "skill.catalog.future_reason".to_owned()
+            )]
+        );
+        assert_eq!(
+            mapped.availability.as_str(),
+            "skill.catalog.future_availability"
+        );
+    }
+
+    #[test]
+    fn skill_catalog_client_mapping_rejects_missing_identity() {
+        let mut entry = skill_catalog_entry_fixture();
+        entry.identity = None;
+        let error = map_skill_catalog_entry_snapshot(entry).unwrap_err();
+        match error {
+            ClientError::RpcFailed { code, message } => {
+                assert_eq!(code, "MISSING_FIELD");
+                assert!(message.contains("identity missing"));
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -2460,5 +2735,25 @@ mod tests {
         assert_eq!(snapshot.entry_id, "compat-1");
         assert_eq!(snapshot.legacy_surface, "cli");
         assert_eq!(snapshot.status, "supported");
+    }
+    #[test]
+    fn skill_catalog_client_mapping_types_all_current_availabilities() {
+        let mut setup = skill_catalog_entry_fixture();
+        setup.availability = "skill.catalog.setup_needed".to_owned();
+        let setup = map_skill_catalog_entry_snapshot(setup).unwrap();
+        assert_eq!(setup.availability, SkillCatalogAvailability::SetupNeeded);
+        assert_eq!(
+            serde_json::to_value(&setup.availability).unwrap(),
+            "skill.catalog.setup_needed"
+        );
+
+        let mut disabled = skill_catalog_entry_fixture();
+        disabled.availability = "skill.catalog.disabled".to_owned();
+        let disabled = map_skill_catalog_entry_snapshot(disabled).unwrap();
+        assert_eq!(disabled.availability, SkillCatalogAvailability::Disabled);
+        assert_eq!(
+            serde_json::to_value(&disabled.availability).unwrap(),
+            "skill.catalog.disabled"
+        );
     }
 }

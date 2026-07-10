@@ -54,10 +54,10 @@ use crate::{
     extensions::{
         catalog_projection::{
             assemble_skill_catalog_projection, skill_catalog_cache_key, ExplainSkillCatalogRequest,
-            ListSkillCatalogRequest, SkillCatalogProjectionAssemblyInput,
+            ListSkillCatalogRequest, SkillCatalogCacheLookup, SkillCatalogProjectionAssemblyInput,
             SkillCatalogProjectionCache,
         },
-        catalog_snapshot::{SkillCatalogEntrySnapshot, SkillCatalogProjection},
+        catalog_snapshot::{SkillCatalogExplainSnapshot, SkillCatalogProjection},
         lifecycle::{
             build_executable_source_lifecycle_evidence, build_executable_source_lifecycle_snapshot,
             ensure_recoverable_manifest, overlay_executable_lifecycle_on_sources,
@@ -535,39 +535,60 @@ impl ExtensionService {
             &runtime_readiness_revision,
         );
 
+        let mut cache_miss_reason = if request.refresh {
+            "refresh_flag"
+        } else {
+            "key_miss"
+        };
         if !request.refresh {
-            if let Some(cached) = self.deps.skill_catalog_cache.get(&key) {
-                tracing::debug!(
-                    target: "skill_catalog",
-                    cache_hit = true,
-                    refresh = request.refresh,
-                    entry_count = cached.entries().len(),
-                    "skill catalog projection cache hit"
-                );
-                return Ok(cached);
+            match self.deps.skill_catalog_cache.lookup(&key) {
+                SkillCatalogCacheLookup::Hit(cached) => {
+                    tracing::debug!(
+                        target: "skill_catalog",
+                        cache_hit = true,
+                        refresh = request.refresh,
+                        entry_count = cached.entries().len(),
+                        "skill catalog projection cache hit"
+                    );
+                    return Ok(cached);
+                }
+                SkillCatalogCacheLookup::Expired => cache_miss_reason = "expired",
+                SkillCatalogCacheLookup::Missing => {}
             }
         }
 
-        let _guard = self
+        let guard = self
             .deps
             .skill_catalog_cache
             .acquire_build_guard(&key)
             .await;
+        tracing::debug!(
+            target: "skill_catalog",
+            joined_existing = guard.joined_existing(),
+            "skill catalog projection build coordinated"
+        );
         if !request.refresh {
-            if let Some(cached) = self.deps.skill_catalog_cache.get(&key) {
-                tracing::debug!(
-                    target: "skill_catalog",
-                    cache_hit = true,
-                    refresh = request.refresh,
-                    entry_count = cached.entries().len(),
-                    "skill catalog projection cache hit"
-                );
-                return Ok(cached);
+            match self.deps.skill_catalog_cache.lookup(&key) {
+                SkillCatalogCacheLookup::Hit(cached) => {
+                    tracing::debug!(
+                        target: "skill_catalog",
+                        cache_hit = true,
+                        refresh = request.refresh,
+                        entry_count = cached.entries().len(),
+                        "skill catalog projection cache hit"
+                    );
+                    return Ok(cached);
+                }
+                SkillCatalogCacheLookup::Expired => cache_miss_reason = "expired",
+                SkillCatalogCacheLookup::Missing => {}
             }
         }
-
         let started = Instant::now();
-        let packages = self.deps.catalog.list_skill_packages().await?;
+        let packages = self
+            .deps
+            .catalog
+            .list_skill_package_projection_candidates()
+            .await?;
         let authoring_diagnostics = self.deps.catalog.list_skill_authoring_diagnostics().await?;
         let versions = self
             .load_skill_versions_for_entries(&registry_entries)
@@ -588,7 +609,7 @@ impl ExtensionService {
         tracing::debug!(
             target: "skill_catalog",
             cache_hit = false,
-            cache_miss_reason = if request.refresh { "refresh_flag" } else { "key_miss" },
+            cache_miss_reason,
             entry_count = projection.entries().len(),
             build_duration_ms = started.elapsed().as_millis() as u64,
             "skill catalog projection cache miss"
@@ -599,17 +620,24 @@ impl ExtensionService {
     pub(crate) async fn explain_skill_catalog(
         &self,
         request: ExplainSkillCatalogRequest,
-    ) -> Result<SkillCatalogEntrySnapshot> {
+    ) -> Result<SkillCatalogExplainSnapshot> {
         let skill_name = request.skill_name.clone();
-        self.list_skill_catalog(ListSkillCatalogRequest {
-            refresh: request.refresh,
-        })
-        .await?
-        .entries()
-        .iter()
-        .find(|entry| entry.identity().stable_name() == skill_name)
-        .cloned()
-        .ok_or_else(|| anyhow!("skill catalog entry not found: {skill_name}"))
+        let projection = self
+            .list_skill_catalog(ListSkillCatalogRequest {
+                refresh: request.refresh,
+            })
+            .await?;
+        let entry = projection
+            .entries()
+            .iter()
+            .find(|entry| entry.identity().stable_name() == skill_name)
+            .cloned()
+            .ok_or_else(|| anyhow!("skill catalog entry not found: {skill_name}"))?;
+        Ok(SkillCatalogExplainSnapshot::new(
+            projection.scope().clone(),
+            projection.generated_at(),
+            entry,
+        ))
     }
     pub(crate) async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {
         let workspace_id = operator_workspace_id();

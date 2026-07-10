@@ -9,17 +9,17 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_app::{
     assemble_skill_catalog_projection, skill_catalog_cache_key, ExplainSkillCatalogRequest,
-    ListSkillCatalogRequest, RuntimeTestBuilder, SkillCatalogProjectionAssemblyInput,
-    SkillCatalogProjectionCache,
+    ListSkillCatalogRequest, RuntimeTestBuilder, SkillCatalogCacheLookup,
+    SkillCatalogProjectionAssemblyInput, SkillCatalogProjectionCache,
 };
 use zen_agent_domain::{
     GatewayDescriptor, PluginDescriptor, SkillAuthoringDiagnostics, SkillAvailability,
     SkillContextBlock, SkillDescriptor, SkillPackageConditionSummary, SkillPackageDescriptor,
     SkillPackageFileViewDescriptor, SkillPackageFormat, SkillPackageMetadata,
-    SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
-    SkillPackageSourceKind, SkillReasonCode, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness, SkillVersionId,
-    SkillVersionRolloutState, WorkspaceId,
+    SkillPackageReadiness, SkillPackageRuntimeState, SkillPackageScanReport,
+    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillPackageStateRecord,
+    SkillReasonCode, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
+    SkillVersion, SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState, WorkspaceId,
 };
 use zen_agent_ports::{
     ExtensionCatalogPort, SkillPackageCatalogSourceRevision, SkillPackageExportDescriptor,
@@ -57,6 +57,53 @@ fn projection_assembly_preserves_package_when_lifecycle_is_missing() -> Result<(
     Ok(())
 }
 
+#[tokio::test]
+async fn filesystem_catalog_projection_exposes_shadowed_sources() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("zen-agent-m2-shadow-{}", Uuid::new_v4()));
+    let profile_dir = root.join(".zen-agent").join("skills");
+    let workspace_dir = root.join("skills");
+    let profile_package = profile_dir.join("shared");
+    let workspace_package = workspace_dir.join("shared");
+    std::fs::create_dir_all(&profile_package)?;
+    std::fs::create_dir_all(&workspace_package)?;
+    std::fs::write(
+        profile_package.join("SKILL.md"),
+        "---\nname: skill.shared\ndescription: Profile.\nversion: 1.0.0\ncategory: test\n---\nProfile body.\n",
+    )?;
+    std::fs::write(
+        workspace_package.join("SKILL.md"),
+        "---\nname: skill.shared\ndescription: Workspace.\nversion: 1.0.0\ncategory: test\n---\nWorkspace body.\n",
+    )?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await?;
+
+    let projection = app
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: true })
+        .await?;
+    let entry = projection
+        .entries()
+        .iter()
+        .find(|entry| entry.identity().stable_name() == "skill.shared")
+        .expect("shared entry");
+    assert_eq!(
+        entry.identity().source_kind(),
+        &SkillPackageSourceKind::Workspace
+    );
+    assert!(entry
+        .reason_codes()
+        .contains(&SkillReasonCode::SourceShadowed));
+    assert_eq!(entry.shadowed_sources().len(), 1);
+    assert_eq!(
+        entry.shadowed_sources()[0].source_kind(),
+        &SkillPackageSourceKind::Profile
+    );
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
 #[test]
 fn projection_assembly_prefers_workspace_and_exposes_shadowed_sources() -> Result<()> {
     let mut input = fixture_input(workspace_package("skill.shadowed"));
@@ -82,6 +129,46 @@ fn projection_assembly_prefers_workspace_and_exposes_shadowed_sources() -> Resul
     Ok(())
 }
 
+#[test]
+fn projection_human_summary_uses_availability_precedence() -> Result<()> {
+    let disabled_package = workspace_package("skill.disabled-summary");
+    let mut disabled_input = fixture_input(disabled_package);
+    disabled_input.package_states.push(SkillPackageStateRecord {
+        workspace_id: WorkspaceId("workspace-test".to_owned()),
+        skill_name: "skill.disabled-summary".to_owned(),
+        runtime_state: SkillPackageRuntimeState::Disabled,
+        disabled_reason: Some("operator disabled".to_owned()),
+        updated_at: OffsetDateTime::now_utc(),
+    });
+    let disabled = assemble_skill_catalog_projection(disabled_input)?;
+    let disabled = &disabled.entries()[0];
+    assert_eq!(disabled.availability(), &SkillAvailability::Disabled);
+    assert_eq!(
+        disabled.human_summary(),
+        "skill.disabled-summary is disabled."
+    );
+
+    let mut setup_package = workspace_package("skill.setup-summary");
+    setup_package
+        .readiness
+        .required_config_keys
+        .push("demo.mode".to_owned());
+    let setup = assemble_skill_catalog_projection(fixture_input(setup_package))?;
+    let setup = &setup.entries()[0];
+    assert_eq!(setup.availability(), &SkillAvailability::SetupNeeded);
+    assert_eq!(setup.human_summary(), "skill.setup-summary requires setup.");
+    let mut blocked_package = workspace_package("skill.blocked-summary");
+    blocked_package.scan.verdict = SkillPackageScanVerdict::Block;
+    blocked_package.is_attachable = false;
+    let blocked = assemble_skill_catalog_projection(fixture_input(blocked_package))?;
+    let blocked = &blocked.entries()[0];
+    assert_eq!(blocked.availability(), &SkillAvailability::Blocked);
+    assert_eq!(
+        blocked.human_summary(),
+        "skill.blocked-summary is blocked by scan."
+    );
+    Ok(())
+}
 #[test]
 fn projection_assembly_reflects_scan_verdict_in_readiness_summary() -> Result<()> {
     let mut blocked = workspace_package("skill.blocked");
@@ -206,7 +293,9 @@ async fn explain_skill_catalog_uses_service_projection_and_returns_not_found() -
             refresh: false,
         })
         .await?;
-    assert_eq!(found.identity().stable_name(), "skill.counted");
+    assert_eq!(found.entry().identity().stable_name(), "skill.counted");
+    assert_eq!(found.scope().to_metadata().workspace_id(), "default");
+    assert!(found.generated_at() <= OffsetDateTime::now_utc());
 
     let missing = service
         .extensions()
@@ -251,7 +340,7 @@ fn skill_catalog_read_path_uses_plan_scoped_revision_inputs_before_cache() {
     );
 
     let before_full_build = read_path
-        .split("let packages = self.deps.catalog.list_skill_packages().await?;")
+        .split(".list_skill_package_projection_candidates()")
         .next()
         .expect("full package build split");
     assert!(
@@ -259,7 +348,7 @@ fn skill_catalog_read_path_uses_plan_scoped_revision_inputs_before_cache() {
         "cache hit path must not perform full version scans before build"
     );
     let build_path = read_path
-        .split("let packages = self.deps.catalog.list_skill_packages().await?;")
+        .split(".list_skill_package_projection_candidates()")
         .nth(1)
         .expect("full package build tail");
     assert!(
@@ -283,7 +372,7 @@ async fn package_state_write_invalidates_catalog_before_return() -> Result<()> {
             refresh: false,
         })
         .await?;
-    assert_eq!(before.runtime_state(), "enabled");
+    assert_eq!(before.entry().runtime_state(), "enabled");
 
     service
         .extensions()
@@ -297,10 +386,82 @@ async fn package_state_write_invalidates_catalog_before_return() -> Result<()> {
             refresh: false,
         })
         .await?;
-    assert_eq!(after.runtime_state(), "disabled");
+    assert_eq!(after.entry().runtime_state(), "disabled");
     assert!(after
+        .entry()
         .reason_codes()
         .contains(&SkillReasonCode::PackageDisabled));
+    Ok(())
+}
+
+#[tokio::test]
+async fn lifecycle_activation_updates_cached_catalog_without_refresh() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("zen-agent-m2-lifecycle-{}", Uuid::new_v4()));
+    let profile_dir = root.join(".zen-agent").join("skills");
+    let workspace_dir = root.join("skills");
+    let package_dir = workspace_dir.join("lifecycle");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        "---\nname: skill.lifecycle-cache\ndescription: Lifecycle cache.\nversion: 1.0.0\ncategory: test\n---\nLifecycle body.\n",
+    )?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await?;
+    let imported = app
+        .learning()
+        .import_filesystem_skill_package(
+            "skill.lifecycle-cache".to_owned(),
+            "import for cache test".to_owned(),
+        )
+        .await?
+        .expect("imported lifecycle entry");
+
+    let before = app
+        .extensions()
+        .explain_skill_catalog(ExplainSkillCatalogRequest {
+            skill_name: "skill.lifecycle-cache".to_owned(),
+            refresh: false,
+        })
+        .await?;
+    assert!(before
+        .entry()
+        .reason_codes()
+        .contains(&SkillReasonCode::NoActiveVersion));
+
+    assert_eq!(imported.stable_name, "skill.package.skill.lifecycle.cache");
+    let activated = app
+        .learning()
+        .activate_skill_version(
+            imported.skill_registry_entry_id,
+            imported.versions[0].skill_version_id.clone(),
+        )
+        .await?
+        .expect("activated lifecycle entry");
+    assert_eq!(
+        activated.active_version_id.as_deref(),
+        Some(imported.versions[0].skill_version_id.as_str())
+    );
+    let after = app
+        .extensions()
+        .explain_skill_catalog(ExplainSkillCatalogRequest {
+            skill_name: "skill.lifecycle-cache".to_owned(),
+            refresh: false,
+        })
+        .await?;
+    assert_eq!(
+        after.entry().availability(),
+        &SkillAvailability::Ready,
+        "unexpected reasons: {:?}",
+        after.entry().reason_codes()
+    );
+    assert!(!after
+        .entry()
+        .reason_codes()
+        .contains(&SkillReasonCode::NoActiveVersion));
+    std::fs::remove_dir_all(root)?;
     Ok(())
 }
 
@@ -420,6 +581,87 @@ async fn catalog_build_guard_cleans_in_flight_after_success_and_error() -> Resul
     assert_eq!(cache.in_flight_len(), 0);
     Ok(())
 }
+#[tokio::test(flavor = "current_thread")]
+async fn cancelled_build_waiter_removes_in_flight_slot() -> Result<()> {
+    let cache = Arc::new(SkillCatalogProjectionCache::new(
+        std::time::Duration::from_secs(30),
+        2,
+    ));
+    let key = skill_catalog_cache_key(
+        &WorkspaceId("workspace-cancel".to_owned()),
+        &[],
+        "state-1",
+        "lifecycle-1",
+        "ready-1",
+    );
+    let first = cache.acquire_build_guard(&key).await;
+    let waiting_cache = cache.clone();
+    let waiting_key = key.clone();
+    let waiter = tokio::spawn(async move {
+        let _guard = waiting_cache.acquire_build_guard(&waiting_key).await;
+    });
+    tokio::task::yield_now().await;
+
+    drop(first);
+    waiter.abort();
+    let _ = waiter.await;
+
+    assert_eq!(cache.in_flight_len(), 0);
+    Ok(())
+}
+
+#[test]
+fn cache_lookup_distinguishes_expired_from_missing() -> Result<()> {
+    let cache = SkillCatalogProjectionCache::new(std::time::Duration::ZERO, 2);
+    let key = skill_catalog_cache_key(
+        &WorkspaceId("workspace-expired".to_owned()),
+        &[],
+        "state-1",
+        "lifecycle-1",
+        "ready-1",
+    );
+    assert!(matches!(
+        cache.lookup(&key),
+        SkillCatalogCacheLookup::Missing
+    ));
+    let projection =
+        assemble_skill_catalog_projection(fixture_input(workspace_package("skill.expired")))?;
+    cache.insert(key.clone(), projection);
+    std::thread::sleep(std::time::Duration::from_millis(1));
+    assert!(matches!(
+        cache.lookup(&key),
+        SkillCatalogCacheLookup::Expired
+    ));
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn build_guard_reports_joined_single_flight() -> Result<()> {
+    let cache = Arc::new(SkillCatalogProjectionCache::new(
+        std::time::Duration::from_secs(30),
+        2,
+    ));
+    let key = skill_catalog_cache_key(
+        &WorkspaceId("workspace-joined".to_owned()),
+        &[],
+        "state-1",
+        "lifecycle-1",
+        "ready-1",
+    );
+    let first = cache.acquire_build_guard(&key).await;
+    assert!(!first.joined_existing());
+    let waiting_cache = cache.clone();
+    let waiting_key = key.clone();
+    let waiter = tokio::spawn(async move {
+        let guard = waiting_cache.acquire_build_guard(&waiting_key).await;
+        guard.joined_existing()
+    });
+    tokio::task::yield_now().await;
+    drop(first);
+    assert!(waiter.await?);
+    Ok(())
+}
+
 #[test]
 fn m2_catalog_projection_does_not_define_transport_or_client_surface() {
     let source = std::fs::read_to_string(

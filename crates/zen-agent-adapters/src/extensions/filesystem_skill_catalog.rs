@@ -1215,14 +1215,13 @@ impl FilesystemSkillCatalog {
         )
     }
 
-    fn load_packages_from_dir(
+    fn packages_from_dir(
         path: &Path,
         source_kind: SkillPackageSourceKind,
         root_label: &str,
-        merged: &mut BTreeMap<String, SkillPackageDescriptor>,
-    ) -> Result<()> {
+    ) -> Result<Vec<SkillPackageDescriptor>> {
         if !path.exists() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         if !path.is_dir() {
             return Err(anyhow!(
@@ -1233,19 +1232,19 @@ impl FilesystemSkillCatalog {
 
         let mut entries = std::fs::read_dir(path)?.collect::<std::result::Result<Vec<_>, _>>()?;
         entries.sort_by_key(|entry| entry.file_name());
+        let mut packages = Vec::new();
 
         for entry in entries {
             let entry_path = entry.path();
             let entry_name = entry.file_name().to_string_lossy().to_string();
             if entry.file_type()?.is_dir() {
                 if entry_path.join("SKILL.md").is_file() {
-                    let package = Self::load_directory_package(
+                    packages.push(Self::load_directory_package(
                         &entry_path,
                         &entry_name,
                         source_kind.clone(),
                         root_label,
-                    )?;
-                    merged.insert(package.metadata.name.clone(), package);
+                    )?);
                 }
                 continue;
             }
@@ -1269,18 +1268,28 @@ impl FilesystemSkillCatalog {
             }
 
             let relative_package_path = Self::relative_package_path(root_label, &entry_name);
-            let package = Self::legacy_json_package(
+            packages.push(Self::legacy_json_package(
                 skill,
                 source_kind.clone(),
                 root_label,
                 relative_package_path,
-            );
-            merged.insert(package.metadata.name.clone(), package);
+            ));
         }
 
-        Ok(())
+        Ok(packages)
     }
 
+    fn load_packages_from_dir(
+        path: &Path,
+        source_kind: SkillPackageSourceKind,
+        root_label: &str,
+        merged: &mut BTreeMap<String, SkillPackageDescriptor>,
+    ) -> Result<()> {
+        for package in Self::packages_from_dir(path, source_kind, root_label)? {
+            merged.insert(package.metadata.name.clone(), package);
+        }
+        Ok(())
+    }
     fn merged_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
         let mut merged = BTreeMap::new();
         for package in self.static_catalog.skill_packages() {
@@ -1681,6 +1690,23 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
 
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
         self.merged_packages()
+    }
+
+    async fn list_skill_package_projection_candidates(
+        &self,
+    ) -> Result<Vec<SkillPackageDescriptor>> {
+        let mut packages = self.static_catalog.skill_packages();
+        packages.extend(Self::packages_from_dir(
+            &self.profile_skills_dir,
+            SkillPackageSourceKind::Profile,
+            "profile",
+        )?);
+        packages.extend(Self::packages_from_dir(
+            &self.workspace_skills_dir,
+            SkillPackageSourceKind::Workspace,
+            "workspace",
+        )?);
+        Ok(packages)
     }
 
     async fn skill_package_catalog_source_revisions(

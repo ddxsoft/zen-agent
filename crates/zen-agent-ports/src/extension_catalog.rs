@@ -49,6 +49,12 @@ pub trait ExtensionCatalogPort: Send + Sync {
 
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>>;
 
+    async fn list_skill_package_projection_candidates(
+        &self,
+    ) -> Result<Vec<SkillPackageDescriptor>> {
+        self.list_skill_packages().await
+    }
+
     async fn skill_package_catalog_source_revisions(
         &self,
     ) -> Result<Vec<SkillPackageCatalogSourceRevision>> {

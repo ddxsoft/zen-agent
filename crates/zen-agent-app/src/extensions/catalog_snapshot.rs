@@ -235,6 +235,34 @@ pub struct SkillCatalogEffectivenessSummaryInput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillCatalogLifecycleSummarySnapshot {
+    has_registry_entry: bool,
+    has_active_version: bool,
+    rollback_available: bool,
+    readiness_posture: String,
+}
+impl SkillCatalogLifecycleSummarySnapshot {
+    pub fn has_registry_entry(&self) -> bool {
+        self.has_registry_entry
+    }
+    pub fn has_active_version(&self) -> bool {
+        self.has_active_version
+    }
+    pub fn rollback_available(&self) -> bool {
+        self.rollback_available
+    }
+    pub fn readiness_posture(&self) -> &str {
+        &self.readiness_posture
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCatalogLifecycleSummaryInput {
+    pub has_registry_entry: bool,
+    pub has_active_version: bool,
+    pub rollback_available: bool,
+    pub readiness_posture: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillCatalogEntrySnapshot {
     identity: SkillCatalogEntryIdentitySnapshot,
     display_name: String,
@@ -248,10 +276,12 @@ pub struct SkillCatalogEntrySnapshot {
     diagnostics: SkillCatalogDiagnosticsSummarySnapshot,
     readiness: SkillCatalogReadinessSummarySnapshot,
     effectiveness: SkillCatalogEffectivenessSummarySnapshot,
+    lifecycle: SkillCatalogLifecycleSummarySnapshot,
     availability: SkillAvailability,
     reason_codes: Vec<SkillReasonCode>,
     next_action: SkillActionReasonCode,
     shadowed_sources: Vec<SkillCatalogSourceIdentitySnapshot>,
+    human_summary: String,
 }
 impl SkillCatalogEntrySnapshot {
     pub fn identity(&self) -> &SkillCatalogEntryIdentitySnapshot {
@@ -290,6 +320,9 @@ impl SkillCatalogEntrySnapshot {
     pub fn effectiveness(&self) -> &SkillCatalogEffectivenessSummarySnapshot {
         &self.effectiveness
     }
+    pub fn lifecycle(&self) -> &SkillCatalogLifecycleSummarySnapshot {
+        &self.lifecycle
+    }
     pub fn availability(&self) -> &SkillAvailability {
         &self.availability
     }
@@ -301,6 +334,9 @@ impl SkillCatalogEntrySnapshot {
     }
     pub fn shadowed_sources(&self) -> &[SkillCatalogSourceIdentitySnapshot] {
         &self.shadowed_sources
+    }
+    pub fn human_summary(&self) -> &str {
+        &self.human_summary
     }
 }
 
@@ -318,8 +354,10 @@ pub struct SkillCatalogEntrySnapshotInput {
     pub diagnostics: SkillCatalogDiagnosticsSummaryInput,
     pub readiness: SkillCatalogReadinessSummaryInput,
     pub effectiveness: SkillCatalogEffectivenessSummaryInput,
+    pub lifecycle: SkillCatalogLifecycleSummaryInput,
     pub availability_input: SkillAvailabilityEvaluationInput,
     pub shadowed_sources: Vec<SkillCatalogSourceIdentityInput>,
+    pub human_summary: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -372,6 +410,12 @@ pub fn build_skill_catalog_entry_snapshot(
             failure_count: input.effectiveness.failure_count,
             reason_codes: input.effectiveness.reason_codes,
         },
+        lifecycle: SkillCatalogLifecycleSummarySnapshot {
+            has_registry_entry: input.lifecycle.has_registry_entry,
+            has_active_version: input.lifecycle.has_active_version,
+            rollback_available: input.lifecycle.rollback_available,
+            readiness_posture: input.lifecycle.readiness_posture,
+        },
         availability: availability.availability,
         reason_codes: availability.reason_codes,
         next_action: availability.next_action,
@@ -384,6 +428,7 @@ pub fn build_skill_catalog_entry_snapshot(
                 relative_package_path: source.relative_package_path,
             })
             .collect(),
+        human_summary: input.human_summary,
     })
 }
 
@@ -435,6 +480,34 @@ pub fn sort_skill_catalog_entries(entries: &mut [SkillCatalogEntrySnapshot]) {
     });
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCatalogExplainSnapshot {
+    scope: SkillCatalogScopeSnapshot,
+    generated_at: OffsetDateTime,
+    entry: SkillCatalogEntrySnapshot,
+}
+impl SkillCatalogExplainSnapshot {
+    pub fn new(
+        scope: SkillCatalogScopeSnapshot,
+        generated_at: OffsetDateTime,
+        entry: SkillCatalogEntrySnapshot,
+    ) -> Self {
+        Self {
+            scope,
+            generated_at,
+            entry,
+        }
+    }
+    pub fn scope(&self) -> &SkillCatalogScopeSnapshot {
+        &self.scope
+    }
+    pub fn generated_at(&self) -> OffsetDateTime {
+        self.generated_at
+    }
+    pub fn entry(&self) -> &SkillCatalogEntrySnapshot {
+        &self.entry
+    }
+}
 pub fn build_skill_catalog_projection(
     scope: SkillCatalogScopeSnapshot,
     entries: Vec<SkillCatalogEntrySnapshot>,
@@ -504,6 +577,11 @@ fn validate_entry_snapshot_input(
         "effectiveness reason code",
         &input.effectiveness.reason_codes,
     )?;
+    validate_text(
+        "lifecycle readiness posture",
+        &input.lifecycle.readiness_posture,
+    )?;
+    validate_text("human summary", &input.human_summary)?;
     for source in &input.shadowed_sources {
         validate_text("shadowed source root label", &source.root_label)?;
         validate_optional_text(

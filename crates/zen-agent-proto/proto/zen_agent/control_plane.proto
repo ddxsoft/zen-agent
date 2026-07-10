@@ -514,6 +514,105 @@ message ExplainSkillPackageReply {
   string latest_evidence_reason = 10;
 }
 
+message SkillCatalogSourceRootMetadata {
+  string source_kind = 1;
+  string root_label = 2;
+}
+
+message SkillCatalogScopeMetadata {
+  string workspace_id = 1;
+  repeated SkillCatalogSourceRootMetadata source_roots = 2;
+  string readiness_revision = 3;
+}
+
+message SkillCatalogSourceIdentity {
+  string source_kind = 1;
+  string root_label = 2;
+  string relative_package_path = 3;
+}
+
+message SkillCatalogEntryIdentity {
+  string source_kind = 1;
+  string root_label = 2;
+  string relative_package_path = 3;
+  string stable_name = 4;
+}
+
+message SkillCatalogDiagnosticsSummary {
+  string posture = 1;
+  string highest_severity = 2;
+  repeated string reason_codes = 3;
+  uint32 issue_count = 4;
+  repeated string source_categories = 5;
+}
+
+message SkillCatalogReadinessSummary {
+  string posture = 1;
+  repeated string missing_requirement_kinds = 2;
+  repeated string missing_requirement_names = 3;
+  repeated string reason_codes = 4;
+}
+
+message SkillCatalogEffectivenessSummary {
+  string posture = 1;
+  uint32 usage_count = 2;
+  uint32 success_count = 3;
+  uint32 failure_count = 4;
+  repeated string reason_codes = 5;
+}
+
+message SkillCatalogLifecycleSummary {
+  bool has_registry_entry = 1;
+  bool has_active_version = 2;
+  bool rollback_available = 3;
+  string readiness_posture = 4;
+}
+
+message SkillCatalogEntry {
+  SkillCatalogEntryIdentity identity = 1;
+  string display_name = 2;
+  string description = 3;
+  string category = 4;
+  repeated string tags = 5;
+  string format = 6;
+  string runtime_state = 7;
+  string scan_verdict = 8;
+  bool is_attachable = 9;
+  SkillCatalogDiagnosticsSummary diagnostics = 10;
+  SkillCatalogReadinessSummary readiness = 11;
+  SkillCatalogEffectivenessSummary effectiveness = 12;
+  SkillCatalogLifecycleSummary lifecycle = 13;
+  string availability = 14;
+  repeated string reason_codes = 15;
+  string next_action = 16;
+  repeated SkillCatalogSourceIdentity shadowed_sources = 17;
+  string human_summary = 18;
+}
+
+message SkillCatalogProjectionSnapshot {
+  SkillCatalogScopeMetadata scope = 1;
+  string generated_at = 2;
+  repeated SkillCatalogEntry entries = 3;
+}
+
+message ListSkillCatalogRequest {
+  bool refresh = 1;
+}
+
+message ListSkillCatalogReply {
+  SkillCatalogProjectionSnapshot projection = 1;
+}
+
+message ExplainSkillCatalogRequest {
+  string skill_name = 1;
+  bool refresh = 2;
+}
+
+message ExplainSkillCatalogReply {
+  SkillCatalogEntry entry = 1;
+  SkillCatalogScopeMetadata scope = 2;
+  string generated_at = 3;
+}
 message SubmitGatewayPromptRequest {
   string gateway_name = 1;
   string external_thread_id = 2;
@@ -3437,6 +3536,8 @@ service ExtensionControl {
   rpc ViewSkillPackageFile(ViewSkillPackageFileRequest) returns (ViewSkillPackageFileReply);
   rpc SetSkillPackageState(SetSkillPackageStateRequest) returns (SetSkillPackageStateReply);
   rpc ExplainSkillPackage(ExplainSkillPackageRequest) returns (ExplainSkillPackageReply);
+  rpc ListSkillCatalog(ListSkillCatalogRequest) returns (ListSkillCatalogReply);
+  rpc ExplainSkillCatalog(ExplainSkillCatalogRequest) returns (ExplainSkillCatalogReply);
   rpc SubmitGatewayPrompt(SubmitGatewayPromptRequest) returns (SubmitGatewayPromptReply);
   rpc ListMcpServers(ListMcpServersRequest) returns (ListMcpServersReply);
   rpc InspectMcpServer(InspectMcpServerRequest) returns (InspectMcpServerReply);

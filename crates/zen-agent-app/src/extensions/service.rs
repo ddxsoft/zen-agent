@@ -8,7 +8,7 @@ use zen_agent_domain::{
 use crate::{
     extensions::{
         catalog_projection::{ExplainSkillCatalogRequest, ListSkillCatalogRequest},
-        catalog_snapshot::{SkillCatalogEntrySnapshot, SkillCatalogProjection},
+        catalog_snapshot::{SkillCatalogExplainSnapshot, SkillCatalogProjection},
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         snapshot::{
             ExtensionsCatalogSnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot,
@@ -95,7 +95,7 @@ pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
     async fn explain_skill_catalog(
         &self,
         request: ExplainSkillCatalogRequest,
-    ) -> Result<SkillCatalogEntrySnapshot>;
+    ) -> Result<SkillCatalogExplainSnapshot>;
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>>;
     async fn open_remote_registry_install_review(
         &self,
@@ -363,7 +363,7 @@ impl<'a> ExtensionsAppService<'a> {
     pub async fn explain_skill_catalog(
         &self,
         request: ExplainSkillCatalogRequest,
-    ) -> Result<SkillCatalogEntrySnapshot> {
+    ) -> Result<SkillCatalogExplainSnapshot> {
         self.runtime.explain_skill_catalog(request).await
     }
     pub async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {

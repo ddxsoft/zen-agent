@@ -12,6 +12,89 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     ExtensionCatalogPort, RuntimeResolveRequest, RuntimeResolverPort, SkillPackageExportRequest,
 };
+
+#[tokio::test]
+async fn filesystem_projection_candidates_preserve_shadowed_sources() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let profile_package = profile_dir.join("shared");
+    let workspace_package = workspace_dir.join("shared");
+    std::fs::create_dir_all(&profile_package)?;
+    std::fs::create_dir_all(&workspace_package)?;
+    std::fs::write(
+        profile_package.join("SKILL.md"),
+        "---\nname: skill.shared\ndescription: Profile.\nversion: 1.0.0\ncategory: test\n---\nProfile body.\n",
+    )?;
+    std::fs::write(
+        workspace_package.join("SKILL.md"),
+        "---\nname: skill.shared\ndescription: Workspace.\nversion: 1.0.0\ncategory: test\n---\nWorkspace body.\n",
+    )?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+
+    let merged = catalog.list_skill_packages().await?;
+    let candidates = catalog.list_skill_package_projection_candidates().await?;
+
+    let merged_shared = merged
+        .iter()
+        .filter(|package| package.metadata.name == "skill.shared")
+        .collect::<Vec<_>>();
+    assert_eq!(merged_shared.len(), 1);
+    assert_eq!(
+        merged_shared[0].source.kind,
+        SkillPackageSourceKind::Workspace
+    );
+    let candidate_sources = candidates
+        .iter()
+        .filter(|package| package.metadata.name == "skill.shared")
+        .map(|package| package.source.kind.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        candidate_sources,
+        vec![
+            SkillPackageSourceKind::Profile,
+            SkillPackageSourceKind::Workspace
+        ]
+    );
+    Ok(())
+}
+#[tokio::test]
+async fn filesystem_source_revision_does_not_follow_directory_symlinks() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let outside_dir = temp.path().join("outside");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&workspace_dir)?;
+    std::fs::create_dir_all(&outside_dir)?;
+    std::fs::write(outside_dir.join("external.txt"), "before")?;
+    if create_dir_symlink(&outside_dir, workspace_dir.join("linked-outside")).is_err() {
+        return Ok(());
+    }
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let before = catalog.skill_package_catalog_source_revisions().await?;
+
+    std::fs::write(
+        outside_dir.join("external.txt"),
+        "after-with-different-length",
+    )?;
+    let after = catalog.skill_package_catalog_source_revisions().await?;
+    let workspace_fingerprint =
+        |revisions: &[zen_agent_ports::SkillPackageCatalogSourceRevision]| {
+            revisions
+                .iter()
+                .find(|revision| revision.source_kind == SkillPackageSourceKind::Workspace)
+                .expect("workspace revision")
+                .source_fingerprint
+                .clone()
+        };
+    assert_eq!(
+        workspace_fingerprint(&before),
+        workspace_fingerprint(&after)
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn filesystem_skill_catalog_source_revision_changes_when_skill_file_changes() -> Result<()> {
     let temp = tempfile::tempdir()?;
@@ -1876,7 +1959,21 @@ fn create_dir_symlink(
     original: impl AsRef<std::path::Path>,
     link: impl AsRef<std::path::Path>,
 ) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_dir(original, link)
+    let original = original.as_ref();
+    let link = link.as_ref();
+    if std::os::windows::fs::symlink_dir(original, link).is_ok() {
+        return Ok(());
+    }
+    let status = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(link)
+        .arg(original)
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("failed to create directory junction"))
+    }
 }
 
 #[cfg(windows)]

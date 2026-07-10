@@ -41,13 +41,14 @@ use zen_agent_proto::control::{
     ApplyMcpRegistryDraftRequest, BootstrapManagedRuntimeRequest, CancelChildTaskRequest,
     CancelTaskRequest, CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
     CreateDelegatedTaskPlanRequest, DisableProfileFactRequest, ExplainProfileFactRequest,
-    ExplainSkillPackageRequest, ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest,
-    GetCanaryPromotionAssessmentRequest, GetChannelDeliveryWorkerStatusRequest,
-    GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
-    GetProviderStatusRequest, GetReadinessRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
-    GetSessionShellRequest, GetSessionTranscriptRequest, GetTaskDiagnosticsRequest,
-    GetTaskGraphRequest, GetTaskRequest, GetVersionRequest, GetWorkspaceReductionMetricsRequest,
-    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    ExplainSkillCatalogRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
+    GetAggregatedDiagnosticsRequest, GetCanaryPromotionAssessmentRequest,
+    GetChannelDeliveryWorkerStatusRequest, GetMcpAuthorizationStatusRequest,
+    GetMemoryQualityRequest, GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
+    GetVersionRequest, GetWorkspaceReductionMetricsRequest, HealthCheckRequest,
+    ImportSkillCandidateRequest, ImportSkillPackageRequest,
     InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest, ListCanaryPromotionAssessmentsRequest, ListExtensionsRequest,
@@ -55,10 +56,10 @@ use zen_agent_proto::control::{
     ListMcpServersRequest, ListMemoryEvidenceRequest, ListMemoryImportanceRequest,
     ListProfileFactsRequest, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest,
     ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest, ListSessionsRequest,
-    ListSkillCandidatesRequest, ListSkillPackagesRequest, ListSkillRegistryEntriesRequest,
-    ListTaskGraphsRequest, ListTasksRequest, McpAuthorizationGrantIntent,
-    McpServerAuthorizationStartSnapshot, OverrideMemoryImportanceRequest,
-    PollChannelTransportRequest, RecallMemoryOnDemandRequest,
+    ListSkillCandidatesRequest, ListSkillCatalogRequest, ListSkillPackagesRequest,
+    ListSkillRegistryEntriesRequest, ListTaskGraphsRequest, ListTasksRequest,
+    McpAuthorizationGrantIntent, McpServerAuthorizationStartSnapshot,
+    OverrideMemoryImportanceRequest, PollChannelTransportRequest, RecallMemoryOnDemandRequest,
     RecordCanaryPromotionAssessmentRequest, ReductionMetricsRollupKey,
     RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
     ResumeParentFromTaskGraphRequest, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
@@ -1058,6 +1059,85 @@ Use scripts carefully.
     Ok(())
 }
 
+#[tokio::test]
+async fn grpc_skill_catalog_lists_and_explains() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let package_dir = layout.profile_dir.join("skills").join("viewable");
+    std::fs::create_dir_all(package_dir.join("references"))?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.viewable
+description: Viewable skill.
+version: 1.0.0
+category: research
+---
+Use workspace evidence before guessing.
+"#,
+    )?;
+
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+
+    let catalog = client
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: true })
+        .await?
+        .into_inner()
+        .projection
+        .expect("catalog projection");
+    let viewable_catalog_entry = catalog
+        .entries
+        .iter()
+        .find(|entry| {
+            entry
+                .identity
+                .as_ref()
+                .map(|identity| identity.stable_name.as_str())
+                == Some("skill.viewable")
+        })
+        .expect("skill.viewable catalog entry");
+    assert_eq!(
+        viewable_catalog_entry.availability,
+        "skill.catalog.review_needed"
+    );
+    assert!(viewable_catalog_entry
+        .reason_codes
+        .contains(&"skill.catalog.no_active_version".to_owned()));
+    assert!(catalog.scope.is_some());
+    assert!(!catalog.generated_at.is_empty());
+
+    let explained_catalog = client
+        .explain_skill_catalog(ExplainSkillCatalogRequest {
+            skill_name: "skill.viewable".to_owned(),
+            refresh: false,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(
+        explained_catalog
+            .entry
+            .expect("catalog entry")
+            .identity
+            .expect("catalog identity")
+            .stable_name,
+        "skill.viewable"
+    );
+
+    let missing_catalog = client
+        .explain_skill_catalog(ExplainSkillCatalogRequest {
+            skill_name: "skill.catalog.missing".to_owned(),
+            refresh: false,
+        })
+        .await
+        .expect_err("missing skill should be not found");
+    assert_eq!(missing_catalog.code(), tonic::Code::NotFound);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
 #[tokio::test]
 async fn grpc_list_compatibility_returns_retirement_matrix() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

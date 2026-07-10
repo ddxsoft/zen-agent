@@ -12,6 +12,12 @@ pub async fn spawn_test_server() -> Result<(
     let temp_root = std::env::temp_dir().join(format!("zen-agent-cli-m4-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_root)?;
     let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    let skill_dir = layout.profile_dir.join("skills").join("cli-e2e");
+    std::fs::create_dir_all(&skill_dir)?;
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: skill.cli-e2e\ndescription: CLI catalog integration fixture.\nversion: 1.0.0\ncategory: test\n---\nUse this fixture for CLI integration coverage.\n",
+    )?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     write_profile_endpoints(&layout, addr)?;

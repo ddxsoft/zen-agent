@@ -4124,3 +4124,80 @@ fn extract_field(output: &str, field: &str) -> String {
         .trim()
         .to_owned()
 }
+
+#[test]
+fn formats_skill_catalog_list_and_explain_text() {
+    let entry = skill_catalog_entry_fixture();
+    let projection = zen_agent_cli::client::SkillCatalogProjectionSnapshot {
+        scope: zen_agent_cli::client::SkillCatalogScopeMetadataSnapshot {
+            workspace_id: "workspace".to_owned(),
+            source_roots: vec![],
+            readiness_revision: "rev".to_owned(),
+        },
+        generated_at: "2026-07-10T00:00:00Z".to_owned(),
+        entries: vec![entry.clone()],
+    };
+    let listed = zen_agent_cli::format_skill_catalog_list(&projection);
+    assert!(listed.contains("skill: skill.demo"));
+    assert!(listed.contains("availability: skill.catalog.ready"));
+
+    let explained = zen_agent_cli::format_skill_catalog_explain(
+        &zen_agent_cli::client::SkillCatalogExplainSnapshot {
+            scope: projection.scope,
+            generated_at: projection.generated_at,
+            entry,
+        },
+    );
+    assert!(explained.contains("next_action: skill.catalog.use_active_version"));
+    assert!(explained.contains("summary: Demo is ready."));
+}
+
+fn skill_catalog_entry_fixture() -> zen_agent_cli::client::SkillCatalogEntrySnapshot {
+    zen_agent_cli::client::SkillCatalogEntrySnapshot {
+        identity: zen_agent_cli::client::SkillCatalogEntryIdentitySnapshot {
+            source_kind: zen_agent_cli::client::SkillCatalogSourceKind::Workspace,
+            root_label: "workspace".to_owned(),
+            relative_package_path: Some("skills/demo".to_owned()),
+            stable_name: "skill.demo".to_owned(),
+        },
+        display_name: "Demo".to_owned(),
+        description: "Demo skill".to_owned(),
+        category: "test".to_owned(),
+        tags: vec!["daily".to_owned()],
+        format: zen_agent_cli::client::SkillCatalogPackageFormat::DirectorySkillPackage,
+        runtime_state: "enabled".to_owned(),
+        scan_verdict: zen_agent_cli::client::SkillCatalogScanVerdict::Allow,
+        is_attachable: true,
+        diagnostics: zen_agent_cli::client::SkillCatalogDiagnosticsSummarySnapshot {
+            posture: "clean".to_owned(),
+            highest_severity: None,
+            reason_codes: vec![],
+            issue_count: 0,
+            source_categories: vec![],
+        },
+        readiness: zen_agent_cli::client::SkillCatalogReadinessSummarySnapshot {
+            posture: "ready".to_owned(),
+            missing_requirement_kinds: vec![],
+            missing_requirement_names: vec![],
+            reason_codes: vec![],
+        },
+        effectiveness: zen_agent_cli::client::SkillCatalogEffectivenessSummarySnapshot {
+            posture: "insufficient_data".to_owned(),
+            usage_count: 0,
+            success_count: 0,
+            failure_count: 0,
+            reason_codes: vec![],
+        },
+        lifecycle: zen_agent_cli::client::SkillCatalogLifecycleSummarySnapshot {
+            has_registry_entry: true,
+            has_active_version: true,
+            rollback_available: false,
+            readiness_posture: "ready".to_owned(),
+        },
+        availability: zen_agent_cli::client::SkillCatalogAvailability::Ready,
+        reason_codes: vec![zen_agent_cli::client::SkillCatalogReasonCode::ActiveVersionReady],
+        next_action: zen_agent_cli::client::SkillCatalogActionCode::UseActiveVersion,
+        shadowed_sources: vec![],
+        human_summary: "Demo is ready.".to_owned(),
+    }
+}

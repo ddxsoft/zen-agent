@@ -77,6 +77,90 @@ fn proto_contains_memory_importance_review_surface() {
 }
 
 #[test]
+fn skill_catalog_proto_constructs_read_only_projection() {
+    use zen_agent_proto::control::{
+        ExplainSkillCatalogRequest, ListSkillCatalogRequest, SkillCatalogDiagnosticsSummary,
+        SkillCatalogEffectivenessSummary, SkillCatalogEntry, SkillCatalogEntryIdentity,
+        SkillCatalogLifecycleSummary, SkillCatalogProjectionSnapshot, SkillCatalogReadinessSummary,
+        SkillCatalogScopeMetadata, SkillCatalogSourceIdentity, SkillCatalogSourceRootMetadata,
+    };
+
+    let request = ListSkillCatalogRequest { refresh: true };
+    assert!(request.refresh);
+
+    let entry = SkillCatalogEntry {
+        identity: Some(SkillCatalogEntryIdentity {
+            source_kind: "workspace".to_owned(),
+            root_label: "workspace".to_owned(),
+            relative_package_path: "skills/demo".to_owned(),
+            stable_name: "skill.demo".to_owned(),
+        }),
+        display_name: "Demo".to_owned(),
+        description: "Demo skill".to_owned(),
+        category: "test".to_owned(),
+        tags: vec!["daily".to_owned()],
+        format: "markdown".to_owned(),
+        runtime_state: "enabled".to_owned(),
+        scan_verdict: "allow".to_owned(),
+        is_attachable: true,
+        diagnostics: Some(SkillCatalogDiagnosticsSummary {
+            posture: "clean".to_owned(),
+            highest_severity: String::new(),
+            reason_codes: vec![],
+            issue_count: 0,
+            source_categories: vec![],
+        }),
+        readiness: Some(SkillCatalogReadinessSummary {
+            posture: "ready".to_owned(),
+            missing_requirement_kinds: vec![],
+            missing_requirement_names: vec![],
+            reason_codes: vec![],
+        }),
+        effectiveness: Some(SkillCatalogEffectivenessSummary {
+            posture: "insufficient_data".to_owned(),
+            usage_count: 0,
+            success_count: 0,
+            failure_count: 0,
+            reason_codes: vec!["skill.catalog.future_reason".to_owned()],
+        }),
+        lifecycle: Some(SkillCatalogLifecycleSummary {
+            has_registry_entry: true,
+            has_active_version: true,
+            rollback_available: false,
+            readiness_posture: "ready".to_owned(),
+        }),
+        availability: "skill.catalog.ready".to_owned(),
+        reason_codes: vec!["skill.catalog.active_version_ready".to_owned()],
+        next_action: "skill.catalog.use_active_version".to_owned(),
+        shadowed_sources: vec![SkillCatalogSourceIdentity {
+            source_kind: "profile".to_owned(),
+            root_label: "profile".to_owned(),
+            relative_package_path: "skills/demo".to_owned(),
+        }],
+        human_summary: "Demo is ready to use.".to_owned(),
+    };
+
+    let projection = SkillCatalogProjectionSnapshot {
+        scope: Some(SkillCatalogScopeMetadata {
+            workspace_id: "workspace".to_owned(),
+            source_roots: vec![SkillCatalogSourceRootMetadata {
+                source_kind: "workspace".to_owned(),
+                root_label: "workspace".to_owned(),
+            }],
+            readiness_revision: "rev:opaque".to_owned(),
+        }),
+        generated_at: "2026-07-10T00:00:00Z".to_owned(),
+        entries: vec![entry],
+    };
+    assert_eq!(projection.entries[0].availability, "skill.catalog.ready");
+
+    let explain = ExplainSkillCatalogRequest {
+        skill_name: "skill.demo".to_owned(),
+        refresh: false,
+    };
+    assert_eq!(explain.skill_name, "skill.demo");
+}
+#[test]
 fn channel_prompt_evidence_snapshot_carries_delivery_target() {
     let evidence = zen_agent_proto::control::ChannelPromptEvidenceSnapshot {
         task_id: "task-1".to_owned(),
