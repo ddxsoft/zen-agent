@@ -1,0 +1,187 @@
+use crate::{
+    SkillLifecycleReadinessReasonCode, SkillPackageReadinessReasonCode, SkillPackageSourceKind,
+};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::{cmp::Ordering, fmt};
+
+macro_rules! string_code {
+    ($name:ident { $($variant:ident => $value:literal),+ $(,)? }) => {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum $name { $($variant,)+ Unknown(String) }
+        impl $name {
+            pub fn as_str(&self) -> &str { match self { $(Self::$variant => $value,)+ Self::Unknown(value) => value } }
+            fn from_string(value: String) -> Self { match value.as_str() { $($value => Self::$variant,)+ _ => Self::Unknown(value) } }
+        }
+        impl fmt::Display for $name { fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(self.as_str()) } }
+        impl Serialize for $name { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: Serializer { serializer.serialize_str(self.as_str()) } }
+        impl<'de> Deserialize<'de> for $name { fn deserialize<D>(deserializer: D) -> Result<Self, D::Error> where D: Deserializer<'de> { String::deserialize(deserializer).map(Self::from_string) } }
+    };
+}
+
+string_code!(SkillReasonCode {
+    PackageDisabled => "skill.catalog.package_disabled", ScanBlocked => "skill.catalog.scan_blocked", ScanWarning => "skill.catalog.scan_warning", SetupRequired => "skill.catalog.setup_required", RequiredToolMissing => "skill.catalog.required_tool_missing", RequiredRuntimeMissing => "skill.catalog.required_runtime_missing", LifecycleReviewNeeded => "skill.catalog.lifecycle_review_needed", NoActiveVersion => "skill.catalog.no_active_version", ActiveVersionReady => "skill.catalog.active_version_ready", RollbackAvailable => "skill.catalog.rollback_available", AuthoringDiagnosticsPresent => "skill.catalog.authoring_diagnostics_present", EffectivenessInsufficientData => "skill.catalog.effectiveness_insufficient_data", SourceShadowed => "skill.catalog.source_shadowed",
+});
+string_code!(SkillActionReasonCode {
+    InspectPackage => "skill.catalog.inspect_package", EnablePackage => "skill.catalog.enable_package", CompleteSetup => "skill.catalog.complete_setup", ReviewLifecycle => "skill.catalog.review_lifecycle", InspectDiagnostics => "skill.catalog.inspect_diagnostics", UseActiveVersion => "skill.catalog.use_active_version",
+});
+string_code!(SkillAvailability {
+    Ready => "skill.catalog.ready", SetupNeeded => "skill.catalog.setup_needed", Blocked => "skill.catalog.blocked", Disabled => "skill.catalog.disabled", ReviewNeeded => "skill.catalog.review_needed",
+});
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCatalogEntryIdentity {
+    pub source_kind: SkillPackageSourceKind,
+    pub root_label: String,
+    pub relative_package_path: Option<String>,
+    pub stable_name: String,
+}
+impl Ord for SkillCatalogEntryIdentity {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.stable_name
+            .cmp(&other.stable_name)
+            .then_with(|| {
+                source_precedence(&self.source_kind).cmp(&source_precedence(&other.source_kind))
+            })
+            .then_with(|| self.root_label.cmp(&other.root_label))
+            .then_with(|| self.relative_package_path.cmp(&other.relative_package_path))
+    }
+}
+impl PartialOrd for SkillCatalogEntryIdentity {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+fn source_precedence(kind: &SkillPackageSourceKind) -> u8 {
+    match kind {
+        SkillPackageSourceKind::Workspace => 0,
+        SkillPackageSourceKind::Profile => 1,
+        SkillPackageSourceKind::Static => 2,
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SkillAvailabilityEvaluationInput {
+    pub package_disabled: bool,
+    pub scan_blocked: bool,
+    pub setup_required: bool,
+    pub required_tool_missing: bool,
+    pub required_runtime_missing: bool,
+    pub lifecycle_review_needed: bool,
+    pub no_active_version: bool,
+    pub scan_warning: bool,
+    pub authoring_diagnostics_present: bool,
+    pub rollback_available: bool,
+    pub effectiveness_insufficient_data: bool,
+    pub source_shadowed: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAvailabilityEvaluation {
+    pub availability: SkillAvailability,
+    pub next_action: SkillActionReasonCode,
+    pub reason_codes: Vec<SkillReasonCode>,
+}
+
+pub fn evaluate_skill_availability(
+    input: SkillAvailabilityEvaluationInput,
+) -> SkillAvailabilityEvaluation {
+    let mut reason_codes = Vec::new();
+    let (availability, next_action) = if input.package_disabled {
+        reason_codes.push(SkillReasonCode::PackageDisabled);
+        (
+            SkillAvailability::Disabled,
+            SkillActionReasonCode::EnablePackage,
+        )
+    } else if input.scan_blocked {
+        reason_codes.push(SkillReasonCode::ScanBlocked);
+        (
+            SkillAvailability::Blocked,
+            SkillActionReasonCode::InspectPackage,
+        )
+    } else if input.setup_required || input.required_tool_missing || input.required_runtime_missing
+    {
+        if input.setup_required {
+            reason_codes.push(SkillReasonCode::SetupRequired);
+        }
+        if input.required_tool_missing {
+            reason_codes.push(SkillReasonCode::RequiredToolMissing);
+        }
+        if input.required_runtime_missing {
+            reason_codes.push(SkillReasonCode::RequiredRuntimeMissing);
+        }
+        (
+            SkillAvailability::SetupNeeded,
+            SkillActionReasonCode::CompleteSetup,
+        )
+    } else if input.lifecycle_review_needed || input.no_active_version {
+        if input.lifecycle_review_needed {
+            reason_codes.push(SkillReasonCode::LifecycleReviewNeeded);
+        }
+        if input.no_active_version {
+            reason_codes.push(SkillReasonCode::NoActiveVersion);
+        }
+        (
+            SkillAvailability::ReviewNeeded,
+            SkillActionReasonCode::ReviewLifecycle,
+        )
+    } else {
+        reason_codes.push(SkillReasonCode::ActiveVersionReady);
+        (
+            SkillAvailability::Ready,
+            SkillActionReasonCode::UseActiveVersion,
+        )
+    };
+    if input.scan_warning {
+        reason_codes.push(SkillReasonCode::ScanWarning);
+    }
+    if input.authoring_diagnostics_present {
+        reason_codes.push(SkillReasonCode::AuthoringDiagnosticsPresent);
+    }
+    if input.rollback_available {
+        reason_codes.push(SkillReasonCode::RollbackAvailable);
+    }
+    if input.effectiveness_insufficient_data {
+        reason_codes.push(SkillReasonCode::EffectivenessInsufficientData);
+    }
+    if input.source_shadowed {
+        reason_codes.push(SkillReasonCode::SourceShadowed);
+    }
+    SkillAvailabilityEvaluation {
+        availability,
+        next_action,
+        reason_codes,
+    }
+}
+
+pub fn catalog_reason_from_package_readiness(
+    reason: SkillPackageReadinessReasonCode,
+) -> SkillReasonCode {
+    match reason {
+        SkillPackageReadinessReasonCode::Ready
+        | SkillPackageReadinessReasonCode::NotAttachable
+        | SkillPackageReadinessReasonCode::PromptContextSourceOnly => {
+            SkillReasonCode::ActiveVersionReady
+        }
+        SkillPackageReadinessReasonCode::SetupNeeded => SkillReasonCode::SetupRequired,
+        SkillPackageReadinessReasonCode::Disabled => SkillReasonCode::PackageDisabled,
+        SkillPackageReadinessReasonCode::BlockedScan => SkillReasonCode::ScanBlocked,
+        SkillPackageReadinessReasonCode::WarnScan
+        | SkillPackageReadinessReasonCode::ScriptWarning
+        | SkillPackageReadinessReasonCode::UnsafeLinkedFile
+        | SkillPackageReadinessReasonCode::OversizedLinkedFile => SkillReasonCode::ScanWarning,
+        SkillPackageReadinessReasonCode::MissingRequiredTool
+        | SkillPackageReadinessReasonCode::MissingRequiredToolset => {
+            SkillReasonCode::RequiredToolMissing
+        }
+        SkillPackageReadinessReasonCode::PlatformMismatch => {
+            SkillReasonCode::RequiredRuntimeMissing
+        }
+    }
+}
+pub fn catalog_reason_from_lifecycle(reason: SkillLifecycleReadinessReasonCode) -> SkillReasonCode {
+    match reason {
+        SkillLifecycleReadinessReasonCode::Ready => SkillReasonCode::ActiveVersionReady,
+        SkillLifecycleReadinessReasonCode::NoActiveVersions => SkillReasonCode::NoActiveVersion,
+        SkillLifecycleReadinessReasonCode::RollbackAvailable => SkillReasonCode::RollbackAvailable,
+        SkillLifecycleReadinessReasonCode::ReviewNeeded => SkillReasonCode::LifecycleReviewNeeded,
+    }
+}

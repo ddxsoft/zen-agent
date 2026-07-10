@@ -28,6 +28,7 @@ mod runtime_event;
 mod sandbox;
 mod session;
 mod skill_candidate;
+mod skill_catalog;
 mod skill_lifecycle;
 mod stewardship;
 mod task;
@@ -242,6 +243,12 @@ pub use skill_candidate::{
     SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateReviewDecision,
     SkillCandidateRiskLabel, SkillCandidateSourceKind, SkillCandidateSourceLink,
     SkillCandidateState,
+};
+pub use skill_catalog::{
+    catalog_reason_from_lifecycle, catalog_reason_from_package_readiness,
+    evaluate_skill_availability, SkillActionReasonCode, SkillAvailability,
+    SkillAvailabilityEvaluation, SkillAvailabilityEvaluationInput, SkillCatalogEntryIdentity,
+    SkillReasonCode,
 };
 pub use skill_lifecycle::{
     SkillFilesystemProvenance, SkillFilesystemProvenanceKind, SkillLifecycleReadinessReasonCode,
