@@ -4760,9 +4760,8 @@ fn v0_12_2_release_closure_links_zen_chat_operator_limits_and_rollback() {
     let closure = read_workspace_file(
         "docs/architecture/v0.12/v0.12.2/2026-07-10-zen-agent-v0.12.2-release-closure.md",
     );
-    let operator = read_workspace_file(
-        "docs/operations/2026-07-10-zen-agent-v0.12.2-chat-operator-guide.md",
-    );
+    let operator =
+        read_workspace_file("docs/operations/2026-07-10-zen-agent-v0.12.2-chat-operator-guide.md");
     let limitations =
         read_workspace_file("docs/operations/2026-07-10-zen-agent-v0.12.2-known-limitations.md");
     let rollback =

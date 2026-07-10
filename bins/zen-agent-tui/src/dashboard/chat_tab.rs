@@ -1,5 +1,5 @@
-use super::{DashboardState, DashboardTab, DashboardTabPanel, TabAction};
 use super::session_sidebar::{render_session_sidebar_lines, SessionSidebarState};
+use super::{DashboardState, DashboardTab, DashboardTabPanel, TabAction};
 use crate::{handle_interactive_key_event, ui, InteractiveKeyAction};
 use crossterm::event::KeyEvent;
 use std::time::{Duration, Instant};
@@ -260,7 +260,9 @@ impl DashboardTabPanel for ChatTab {
 
     fn handle_key(&mut self, key: KeyEvent) -> TabAction {
         if key.code == crossterm::event::KeyCode::Char('e')
-            && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)
+            && key
+                .modifiers
+                .contains(crossterm::event::KeyModifiers::CONTROL)
         {
             self.session_sidebar.toggle();
             if self.session_sidebar.is_visible() {
@@ -293,8 +295,10 @@ impl DashboardTabPanel for ChatTab {
                     TabAction::Status("New session requested".to_owned())
                 }
                 crossterm::event::KeyCode::Enter => {
-                    if let Some(selected) =
-                        self.session_sidebar.selected_session_id().map(str::to_owned)
+                    if let Some(selected) = self
+                        .session_sidebar
+                        .selected_session_id()
+                        .map(str::to_owned)
                     {
                         let has_pending_approval = self
                             .state
@@ -302,7 +306,8 @@ impl DashboardTabPanel for ChatTab {
                             .and_then(|state| state.latest_approval_state.as_deref())
                             .is_some_and(|state| state == "PENDING");
                         if has_pending_approval
-                            && self.session_sidebar.confirming_switch_to() != Some(selected.as_str())
+                            && self.session_sidebar.confirming_switch_to()
+                                != Some(selected.as_str())
                         {
                             self.session_sidebar.request_confirm_switch(selected);
                             return TabAction::Status(

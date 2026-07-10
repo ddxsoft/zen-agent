@@ -306,7 +306,10 @@ impl SessionService {
         let sessions = self
             .deps
             .sessions
-            .list_sessions(SessionListQuery { limit, status_filter })
+            .list_sessions(SessionListQuery {
+                limit,
+                status_filter,
+            })
             .await?;
         let mut items = Vec::with_capacity(sessions.len());
         for session in sessions {
@@ -326,7 +329,9 @@ impl SessionService {
                 lifecycle_state: session.lifecycle_state.as_str().to_owned(),
                 workspace_id: session.workspace_id,
                 runtime_event_count: events.len(),
-                title_summary: last_event_type.clone().unwrap_or_else(|| "new session".to_owned()),
+                title_summary: last_event_type
+                    .clone()
+                    .unwrap_or_else(|| "new session".to_owned()),
                 last_event_type,
                 last_activity_at,
             });

@@ -55,10 +55,7 @@ impl SessionSidebarState {
             return;
         }
         let max = self.items.len() - 1;
-        self.selected_index = self
-            .selected_index
-            .saturating_add_signed(delta)
-            .min(max);
+        self.selected_index = self.selected_index.saturating_add_signed(delta).min(max);
         self.confirming_switch_session_id = None;
     }
 
@@ -87,7 +84,11 @@ pub fn render_session_sidebar_lines(sidebar: &SessionSidebarState) -> Vec<String
         return lines;
     }
     for (idx, item) in sidebar.items.iter().enumerate().take(12) {
-        let marker = if idx == sidebar.selected_index { ">" } else { " " };
+        let marker = if idx == sidebar.selected_index {
+            ">"
+        } else {
+            " "
+        };
         lines.push(format!(
             "{marker} {} {} events={} at={} {}",
             redact_sidebar_value(&item.session_id),

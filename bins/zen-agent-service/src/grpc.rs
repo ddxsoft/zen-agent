@@ -167,12 +167,12 @@ use zen_agent_proto::control::{
     ListRuntimeCacheEntriesReply, ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesReply,
     ListRuntimeSourcePoliciesRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSessionItem,
-    ListSessionsReply, ListSessionsRequest, ListSkillCandidatesReply,
-    ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
-    ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply,
-    ListStewardshipGoalsRequest, ListTaskGraphsReply, ListTaskGraphsRequest, ListTasksReply,
-    ListTasksRequest, ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest,
-    ListWatchTriggersReply, ListWatchTriggersRequest, LocalEcosystemSnapshot,
+    ListSessionsReply, ListSessionsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
+    ListSkillPackagesReply, ListSkillPackagesRequest, ListSkillRegistryEntriesReply,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply, ListStewardshipGoalsRequest,
+    ListTaskGraphsReply, ListTaskGraphsRequest, ListTasksReply, ListTasksRequest,
+    ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest, ListWatchTriggersReply,
+    ListWatchTriggersRequest, LocalEcosystemSnapshot,
     ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpReply,
     ManualResumeFollowUpRequest, McpAuthorizationGrantIntent, McpAuthorizationSnapshot,
     McpRegistryApplySnapshot, McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
@@ -3892,8 +3892,8 @@ impl SessionControl for ControlPlaneGrpc {
         request: tonic::Request<ListSessionsRequest>,
     ) -> Result<tonic::Response<ListSessionsReply>, tonic::Status> {
         let request = request.into_inner();
-        let status_filter = (!request.status_filter.trim().is_empty())
-            .then_some(request.status_filter);
+        let status_filter =
+            (!request.status_filter.trim().is_empty()).then_some(request.status_filter);
         let snapshot = self
             .app
             .session()

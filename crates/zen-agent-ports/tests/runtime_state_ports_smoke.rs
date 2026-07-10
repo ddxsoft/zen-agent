@@ -35,7 +35,10 @@ impl SessionStorePort for NoopStore {
             .get_session(&SessionId(Uuid::nil()))
             .await?
             .expect("noop session exists");
-        Ok(vec![session].into_iter().take(query.bounded_limit()).collect())
+        Ok(vec![session]
+            .into_iter()
+            .take(query.bounded_limit())
+            .collect())
     }
 }
 

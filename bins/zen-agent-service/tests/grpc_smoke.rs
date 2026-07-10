@@ -6210,8 +6210,14 @@ async fn grpc_learning_intent_control_lists_reviews_and_routes() -> Result<()> {
 async fn grpc_list_sessions_returns_recent_sessions() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = SessionControlClient::connect(endpoint).await?;
-    let first = client.start_session(StartSessionRequest {}).await?.into_inner();
-    let second = client.start_session(StartSessionRequest {}).await?.into_inner();
+    let first = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let second = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
 
     let listed = client
         .list_sessions(ListSessionsRequest {

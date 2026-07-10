@@ -7,7 +7,10 @@ use super::contracts::PromptSubmitExecutor;
 use crate::session::{
     api::SubmitPromptResult,
     api::{InterruptSessionResult, ResumeSessionResult},
-    snapshot::{RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
+    snapshot::{
+        RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
+        SessionTranscriptSnapshot,
+    },
 };
 
 #[derive(Clone)]

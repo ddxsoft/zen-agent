@@ -5,7 +5,10 @@ use crate::{
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
         service::SessionAppRuntimeBoundary,
-        snapshot::{RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
+        snapshot::{
+            RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
+            SessionTranscriptSnapshot,
+        },
     },
 };
 

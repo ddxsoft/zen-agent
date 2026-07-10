@@ -16,7 +16,10 @@ async fn app_session_list_returns_recent_service_owned_items() -> Result<()> {
     assert_eq!(listed.items[1].session_id, first.session_id);
     assert_eq!(listed.items[0].lifecycle_state, "IDLE");
     assert_eq!(listed.items[0].runtime_event_count, 1);
-    assert_eq!(listed.items[0].last_event_type.as_deref(), Some("SessionStarted"));
+    assert_eq!(
+        listed.items[0].last_event_type.as_deref(),
+        Some("SessionStarted")
+    );
     assert!(!listed.items[0].last_activity_at.is_empty());
     assert_eq!(listed.items[0].title_summary, "SessionStarted");
     Ok(())
