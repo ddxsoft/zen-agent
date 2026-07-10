@@ -75,6 +75,15 @@ pub use channel::workflow::stream::{
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
 };
+pub use extensions::catalog_snapshot::{
+    build_skill_catalog_entry_snapshot, SkillCatalogDiagnosticsSummaryInput,
+    SkillCatalogDiagnosticsSummarySnapshot, SkillCatalogEffectivenessSummaryInput,
+    SkillCatalogEffectivenessSummarySnapshot, SkillCatalogEntryIdentitySnapshot,
+    SkillCatalogEntrySnapshot, SkillCatalogEntrySnapshotInput, SkillCatalogProjection,
+    SkillCatalogReadinessSummaryInput, SkillCatalogReadinessSummarySnapshot,
+    SkillCatalogScopeMetadata, SkillCatalogScopeSnapshot, SkillCatalogSourceIdentitySnapshot,
+    SkillCatalogSourceScopeInput,
+};
 pub use extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;
 pub use extensions::snapshot::{
     ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot,
