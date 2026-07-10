@@ -49,43 +49,118 @@ pub struct SkillCatalogSourceScopeInput {
     pub root_fingerprint: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillCatalogScopeMetadata {
-    pub workspace_id: String,
-    pub source_roots: Vec<SkillCatalogMetadataSourceRoot>,
-    pub readiness_revision: String,
+    workspace_id: String,
+    source_roots: Vec<SkillCatalogMetadataSourceRoot>,
+    readiness_revision: String,
+}
+impl SkillCatalogScopeMetadata {
+    pub fn workspace_id(&self) -> &str {
+        &self.workspace_id
+    }
+    pub fn source_roots(&self) -> &[SkillCatalogMetadataSourceRoot] {
+        &self.source_roots
+    }
+    pub fn readiness_revision(&self) -> &str {
+        &self.readiness_revision
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillCatalogMetadataSourceRoot {
-    pub source_kind: SkillPackageSourceKind,
-    pub root_label: String,
+    source_kind: SkillPackageSourceKind,
+    root_label: String,
+}
+impl SkillCatalogMetadataSourceRoot {
+    pub fn source_kind(&self) -> &SkillPackageSourceKind {
+        &self.source_kind
+    }
+    pub fn root_label(&self) -> &str {
+        &self.root_label
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillCatalogSourceIdentitySnapshot {
+    source_kind: SkillPackageSourceKind,
+    root_label: String,
+    relative_package_path: Option<String>,
+}
+impl SkillCatalogSourceIdentitySnapshot {
+    pub fn source_kind(&self) -> &SkillPackageSourceKind {
+        &self.source_kind
+    }
+    pub fn root_label(&self) -> &str {
+        &self.root_label
+    }
+    pub fn relative_package_path(&self) -> Option<&str> {
+        self.relative_package_path.as_deref()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCatalogSourceIdentityInput {
     pub source_kind: SkillPackageSourceKind,
     pub root_label: String,
     pub relative_package_path: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillCatalogEntryIdentitySnapshot {
+    source_kind: SkillPackageSourceKind,
+    root_label: String,
+    relative_package_path: Option<String>,
+    stable_name: String,
+}
+impl SkillCatalogEntryIdentitySnapshot {
+    pub fn source_kind(&self) -> &SkillPackageSourceKind {
+        &self.source_kind
+    }
+    pub fn root_label(&self) -> &str {
+        &self.root_label
+    }
+    pub fn relative_package_path(&self) -> Option<&str> {
+        self.relative_package_path.as_deref()
+    }
+    pub fn stable_name(&self) -> &str {
+        &self.stable_name
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCatalogEntryIdentityInput {
     pub source_kind: SkillPackageSourceKind,
     pub root_label: String,
     pub relative_package_path: Option<String>,
     pub stable_name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillCatalogDiagnosticsSummarySnapshot {
-    pub posture: String,
-    pub highest_severity: Option<String>,
-    pub reason_codes: Vec<SkillReasonCode>,
-    pub issue_count: u32,
-    pub source_categories: Vec<String>,
+    posture: String,
+    highest_severity: Option<String>,
+    reason_codes: Vec<SkillReasonCode>,
+    issue_count: u32,
+    source_categories: Vec<String>,
 }
-
+impl SkillCatalogDiagnosticsSummarySnapshot {
+    pub fn posture(&self) -> &str {
+        &self.posture
+    }
+    pub fn highest_severity(&self) -> Option<&str> {
+        self.highest_severity.as_deref()
+    }
+    pub fn reason_codes(&self) -> &[SkillReasonCode] {
+        &self.reason_codes
+    }
+    pub fn issue_count(&self) -> u32 {
+        self.issue_count
+    }
+    pub fn source_categories(&self) -> &[String] {
+        &self.source_categories
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCatalogDiagnosticsSummaryInput {
     pub posture: String,
@@ -95,14 +170,27 @@ pub struct SkillCatalogDiagnosticsSummaryInput {
     pub source_categories: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillCatalogReadinessSummarySnapshot {
-    pub posture: String,
-    pub missing_requirement_kinds: Vec<String>,
-    pub missing_requirement_names: Vec<String>,
-    pub reason_codes: Vec<SkillReasonCode>,
+    posture: String,
+    missing_requirement_kinds: Vec<String>,
+    missing_requirement_names: Vec<String>,
+    reason_codes: Vec<SkillReasonCode>,
 }
-
+impl SkillCatalogReadinessSummarySnapshot {
+    pub fn posture(&self) -> &str {
+        &self.posture
+    }
+    pub fn missing_requirement_kinds(&self) -> &[String] {
+        &self.missing_requirement_kinds
+    }
+    pub fn missing_requirement_names(&self) -> &[String] {
+        &self.missing_requirement_names
+    }
+    pub fn reason_codes(&self) -> &[SkillReasonCode] {
+        &self.reason_codes
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCatalogReadinessSummaryInput {
     pub posture: String,
@@ -111,15 +199,31 @@ pub struct SkillCatalogReadinessSummaryInput {
     pub reason_codes: Vec<SkillReasonCode>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillCatalogEffectivenessSummarySnapshot {
-    pub posture: String,
-    pub usage_count: u32,
-    pub success_count: u32,
-    pub failure_count: u32,
-    pub reason_codes: Vec<SkillReasonCode>,
+    posture: String,
+    usage_count: u32,
+    success_count: u32,
+    failure_count: u32,
+    reason_codes: Vec<SkillReasonCode>,
 }
-
+impl SkillCatalogEffectivenessSummarySnapshot {
+    pub fn posture(&self) -> &str {
+        &self.posture
+    }
+    pub fn usage_count(&self) -> u32 {
+        self.usage_count
+    }
+    pub fn success_count(&self) -> u32 {
+        self.success_count
+    }
+    pub fn failure_count(&self) -> u32 {
+        self.failure_count
+    }
+    pub fn reason_codes(&self) -> &[SkillReasonCode] {
+        &self.reason_codes
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCatalogEffectivenessSummaryInput {
     pub posture: String,
@@ -129,29 +233,79 @@ pub struct SkillCatalogEffectivenessSummaryInput {
     pub reason_codes: Vec<SkillReasonCode>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillCatalogEntrySnapshot {
-    pub identity: SkillCatalogEntryIdentitySnapshot,
-    pub display_name: String,
-    pub description: String,
-    pub category: String,
-    pub tags: Vec<String>,
-    pub format: SkillPackageFormat,
-    pub runtime_state: String,
-    pub scan_verdict: SkillPackageScanVerdict,
-    pub is_attachable: bool,
-    pub diagnostics: SkillCatalogDiagnosticsSummarySnapshot,
-    pub readiness: SkillCatalogReadinessSummarySnapshot,
-    pub effectiveness: SkillCatalogEffectivenessSummarySnapshot,
-    pub availability: SkillAvailability,
-    pub reason_codes: Vec<SkillReasonCode>,
-    pub next_action: SkillActionReasonCode,
-    pub shadowed_sources: Vec<SkillCatalogSourceIdentitySnapshot>,
+    identity: SkillCatalogEntryIdentitySnapshot,
+    display_name: String,
+    description: String,
+    category: String,
+    tags: Vec<String>,
+    format: SkillPackageFormat,
+    runtime_state: String,
+    scan_verdict: SkillPackageScanVerdict,
+    is_attachable: bool,
+    diagnostics: SkillCatalogDiagnosticsSummarySnapshot,
+    readiness: SkillCatalogReadinessSummarySnapshot,
+    effectiveness: SkillCatalogEffectivenessSummarySnapshot,
+    availability: SkillAvailability,
+    reason_codes: Vec<SkillReasonCode>,
+    next_action: SkillActionReasonCode,
+    shadowed_sources: Vec<SkillCatalogSourceIdentitySnapshot>,
+}
+impl SkillCatalogEntrySnapshot {
+    pub fn identity(&self) -> &SkillCatalogEntryIdentitySnapshot {
+        &self.identity
+    }
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+    pub fn category(&self) -> &str {
+        &self.category
+    }
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+    pub fn format(&self) -> &SkillPackageFormat {
+        &self.format
+    }
+    pub fn runtime_state(&self) -> &str {
+        &self.runtime_state
+    }
+    pub fn scan_verdict(&self) -> &SkillPackageScanVerdict {
+        &self.scan_verdict
+    }
+    pub fn is_attachable(&self) -> bool {
+        self.is_attachable
+    }
+    pub fn diagnostics(&self) -> &SkillCatalogDiagnosticsSummarySnapshot {
+        &self.diagnostics
+    }
+    pub fn readiness(&self) -> &SkillCatalogReadinessSummarySnapshot {
+        &self.readiness
+    }
+    pub fn effectiveness(&self) -> &SkillCatalogEffectivenessSummarySnapshot {
+        &self.effectiveness
+    }
+    pub fn availability(&self) -> &SkillAvailability {
+        &self.availability
+    }
+    pub fn reason_codes(&self) -> &[SkillReasonCode] {
+        &self.reason_codes
+    }
+    pub fn next_action(&self) -> &SkillActionReasonCode {
+        &self.next_action
+    }
+    pub fn shadowed_sources(&self) -> &[SkillCatalogSourceIdentitySnapshot] {
+        &self.shadowed_sources
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCatalogEntrySnapshotInput {
-    pub identity: SkillCatalogEntryIdentitySnapshot,
+    pub identity: SkillCatalogEntryIdentityInput,
     pub display_name: String,
     pub description: String,
     pub category: String,
@@ -164,22 +318,31 @@ pub struct SkillCatalogEntrySnapshotInput {
     pub readiness: SkillCatalogReadinessSummaryInput,
     pub effectiveness: SkillCatalogEffectivenessSummaryInput,
     pub availability_input: SkillAvailabilityEvaluationInput,
-    pub shadowed_sources: Vec<SkillCatalogSourceIdentitySnapshot>,
+    pub shadowed_sources: Vec<SkillCatalogSourceIdentityInput>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillCatalogSnapshotSafetyError {
-    pub field: &'static str,
+    field: &'static str,
+}
+impl SkillCatalogSnapshotSafetyError {
+    pub fn field(&self) -> &'static str {
+        self.field
+    }
 }
 
 pub fn build_skill_catalog_entry_snapshot(
     input: SkillCatalogEntrySnapshotInput,
 ) -> Result<SkillCatalogEntrySnapshot, SkillCatalogSnapshotSafetyError> {
     validate_entry_snapshot_input(&input)?;
-
     let availability = evaluate_skill_availability(input.availability_input);
     Ok(SkillCatalogEntrySnapshot {
-        identity: input.identity,
+        identity: SkillCatalogEntryIdentitySnapshot {
+            source_kind: input.identity.source_kind,
+            root_label: input.identity.root_label,
+            relative_package_path: input.identity.relative_package_path,
+            stable_name: input.identity.stable_name,
+        },
         display_name: input.display_name,
         description: input.description,
         category: input.category,
@@ -211,14 +374,33 @@ pub fn build_skill_catalog_entry_snapshot(
         availability: availability.availability,
         reason_codes: availability.reason_codes,
         next_action: availability.next_action,
-        shadowed_sources: input.shadowed_sources,
+        shadowed_sources: input
+            .shadowed_sources
+            .into_iter()
+            .map(|source| SkillCatalogSourceIdentitySnapshot {
+                source_kind: source.source_kind,
+                root_label: source.root_label,
+                relative_package_path: source.relative_package_path,
+            })
+            .collect(),
     })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCatalogProjection {
-    pub scope: SkillCatalogScopeSnapshot,
-    pub entries: Vec<SkillCatalogEntrySnapshot>,
+    scope: SkillCatalogScopeSnapshot,
+    entries: Vec<SkillCatalogEntrySnapshot>,
+}
+impl SkillCatalogProjection {
+    pub fn new(scope: SkillCatalogScopeSnapshot, entries: Vec<SkillCatalogEntrySnapshot>) -> Self {
+        Self { scope, entries }
+    }
+    pub fn scope(&self) -> &SkillCatalogScopeSnapshot {
+        &self.scope
+    }
+    pub fn entries(&self) -> &[SkillCatalogEntrySnapshot] {
+        &self.entries
+    }
 }
 
 fn validate_entry_snapshot_input(
@@ -254,7 +436,6 @@ fn validate_entry_snapshot_input(
         &input.readiness.missing_requirement_names,
     )?;
     validate_text("effectiveness posture", &input.effectiveness.posture)?;
-
     for source in &input.shadowed_sources {
         validate_text("shadowed source root label", &source.root_label)?;
         validate_optional_text(
@@ -262,10 +443,8 @@ fn validate_entry_snapshot_input(
             source.relative_package_path.as_deref(),
         )?;
     }
-
     Ok(())
 }
-
 fn validate_optional_text(
     field: &'static str,
     value: Option<&str>,
@@ -275,7 +454,6 @@ fn validate_optional_text(
     }
     Ok(())
 }
-
 fn validate_texts(
     field: &'static str,
     values: &[String],
@@ -285,14 +463,12 @@ fn validate_texts(
     }
     Ok(())
 }
-
 fn validate_text(field: &'static str, value: &str) -> Result<(), SkillCatalogSnapshotSafetyError> {
     if contains_forbidden_snapshot_content(value) {
         return Err(SkillCatalogSnapshotSafetyError { field });
     }
     Ok(())
 }
-
 fn sanitize_scope_metadata_text(value: &str) -> String {
     if contains_forbidden_snapshot_content(value) {
         "[redacted]".to_owned()
@@ -300,11 +476,9 @@ fn sanitize_scope_metadata_text(value: &str) -> String {
         value.to_owned()
     }
 }
-
 fn contains_forbidden_snapshot_content(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
-    Path::new(value).is_absolute()
-        || value.starts_with('\\')
+    is_absolute_path_lexically(value)
         || [
             "secret",
             "linked file",
@@ -317,7 +491,11 @@ fn contains_forbidden_snapshot_content(value: &str) -> bool {
         .iter()
         .any(|marker| lower.contains(marker))
 }
-
+fn is_absolute_path_lexically(value: &str) -> bool {
+    Path::new(value).is_absolute()
+        || value.starts_with("\\\\")
+        || matches!(value.as_bytes(), [drive, b':', separator, ..] if drive.is_ascii_alphabetic() && matches!(separator, b'\\' | b'/'))
+}
 fn opaque_revision(fingerprint: &str) -> String {
     let digest = Sha256::digest(fingerprint.as_bytes());
     format!("sha256:{digest:x}")

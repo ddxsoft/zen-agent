@@ -78,12 +78,12 @@ pub use compatibility::{
 pub use extensions::catalog_snapshot::{
     build_skill_catalog_entry_snapshot, SkillCatalogDiagnosticsSummaryInput,
     SkillCatalogDiagnosticsSummarySnapshot, SkillCatalogEffectivenessSummaryInput,
-    SkillCatalogEffectivenessSummarySnapshot, SkillCatalogEntryIdentitySnapshot,
-    SkillCatalogEntrySnapshot, SkillCatalogEntrySnapshotInput, SkillCatalogMetadataSourceRoot,
-    SkillCatalogProjection, SkillCatalogReadinessSummaryInput,
+    SkillCatalogEffectivenessSummarySnapshot, SkillCatalogEntryIdentityInput,
+    SkillCatalogEntryIdentitySnapshot, SkillCatalogEntrySnapshot, SkillCatalogEntrySnapshotInput,
+    SkillCatalogMetadataSourceRoot, SkillCatalogProjection, SkillCatalogReadinessSummaryInput,
     SkillCatalogReadinessSummarySnapshot, SkillCatalogScopeMetadata, SkillCatalogScopeSnapshot,
-    SkillCatalogSnapshotSafetyError, SkillCatalogSourceIdentitySnapshot,
-    SkillCatalogSourceScopeInput,
+    SkillCatalogSnapshotSafetyError, SkillCatalogSourceIdentityInput,
+    SkillCatalogSourceIdentitySnapshot, SkillCatalogSourceScopeInput,
 };
 pub use extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;
 pub use extensions::snapshot::{

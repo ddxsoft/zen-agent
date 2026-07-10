@@ -1,8 +1,8 @@
 use zen_agent_app::{
     build_skill_catalog_entry_snapshot, SkillCatalogDiagnosticsSummaryInput,
-    SkillCatalogEffectivenessSummaryInput, SkillCatalogEntryIdentitySnapshot,
+    SkillCatalogEffectivenessSummaryInput, SkillCatalogEntryIdentityInput,
     SkillCatalogEntrySnapshotInput, SkillCatalogReadinessSummaryInput, SkillCatalogScopeSnapshot,
-    SkillCatalogSourceScopeInput,
+    SkillCatalogSourceIdentityInput, SkillCatalogSourceScopeInput,
 };
 use zen_agent_domain::{
     SkillActionReasonCode, SkillAvailabilityEvaluationInput, SkillPackageFormat,
@@ -12,7 +12,7 @@ use zen_agent_domain::{
 #[test]
 fn catalog_snapshot_exposes_only_allowlisted_summaries() {
     let snapshot = build_skill_catalog_entry_snapshot(SkillCatalogEntrySnapshotInput {
-        identity: SkillCatalogEntryIdentitySnapshot {
+        identity: SkillCatalogEntryIdentityInput {
             source_kind: SkillPackageSourceKind::Workspace,
             root_label: "workspace-skills".to_owned(),
             relative_package_path: Some("skills/release-notes".to_owned()),
@@ -47,17 +47,26 @@ fn catalog_snapshot_exposes_only_allowlisted_summaries() {
             reason_codes: vec![],
         },
         availability_input: SkillAvailabilityEvaluationInput::default(),
-        shadowed_sources: vec![],
+        shadowed_sources: vec![SkillCatalogSourceIdentityInput {
+            source_kind: SkillPackageSourceKind::Profile,
+            root_label: "profile-skills".to_owned(),
+            relative_package_path: Some("skills/legacy-release-notes".to_owned()),
+        }],
     })
     .unwrap();
 
     let encoded = serde_json::to_string(&snapshot).unwrap();
-    assert_eq!(snapshot.diagnostics.issue_count, 1);
-    assert_eq!(snapshot.readiness.posture, "ready");
-    assert_eq!(snapshot.effectiveness.usage_count, 0);
+    assert_eq!(snapshot.identity().stable_name(), "release-notes");
     assert_eq!(
-        snapshot.next_action,
-        SkillActionReasonCode::UseActiveVersion
+        snapshot.shadowed_sources()[0].root_label(),
+        "profile-skills"
+    );
+    assert_eq!(snapshot.diagnostics().issue_count(), 1);
+    assert_eq!(snapshot.readiness().posture(), "ready");
+    assert_eq!(snapshot.effectiveness().usage_count(), 0);
+    assert_eq!(
+        snapshot.next_action(),
+        &SkillActionReasonCode::UseActiveVersion
     );
     assert!(!encoded.contains("linked file body"));
     assert!(!encoded.contains("secret-value"));
@@ -91,7 +100,7 @@ fn catalog_snapshot_rejects_adversarial_entry_path_display_and_summary_text() {
         }
 
         let error = build_skill_catalog_entry_snapshot(input).unwrap_err();
-        assert_eq!(error.field, field);
+        assert_eq!(error.field(), field);
         assert!(!serde_json::to_string(&error).unwrap().contains(value));
     }
 }
@@ -127,7 +136,7 @@ fn catalog_scope_metadata_discards_internal_fingerprints() {
 
 fn representative_entry_input() -> SkillCatalogEntrySnapshotInput {
     SkillCatalogEntrySnapshotInput {
-        identity: SkillCatalogEntryIdentitySnapshot {
+        identity: SkillCatalogEntryIdentityInput {
             source_kind: SkillPackageSourceKind::Workspace,
             root_label: "workspace-skills".to_owned(),
             relative_package_path: Some("skills/release-notes".to_owned()),
@@ -162,6 +171,10 @@ fn representative_entry_input() -> SkillCatalogEntrySnapshotInput {
             reason_codes: vec![],
         },
         availability_input: SkillAvailabilityEvaluationInput::default(),
-        shadowed_sources: vec![],
+        shadowed_sources: vec![SkillCatalogSourceIdentityInput {
+            source_kind: SkillPackageSourceKind::Profile,
+            root_label: "profile-skills".to_owned(),
+            relative_package_path: Some("skills/legacy-release-notes".to_owned()),
+        }],
     }
 }
