@@ -4748,3 +4748,64 @@ fn v0_12_1_boundary_audit_keeps_dashboard_thin_compatible_and_redacted() {
         );
     }
 }
+
+#[test]
+fn v0_12_2_release_closure_links_zen_chat_operator_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.2/2026-07-07-zen-agent-v0.12.2-tui-chat-experience-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.2/2026-07-07-zen-agent-v0.12.2-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.12/v0.12.2/2026-07-10-zen-agent-v0.12.2-release-closure.md",
+    );
+    let operator = read_workspace_file(
+        "docs/operations/2026-07-10-zen-agent-v0.12.2-chat-operator-guide.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-10-zen-agent-v0.12.2-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-10-zen-agent-v0.12.2-rollback-boundary.md");
+    let plan = read_workspace_file(
+        "docs/plans/v0.12.2/2026-07-10-zen-agent-v0.12.2-m5-zen-chat-repl-fallback-release-closure-implementation-plan.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let source = format!(
+        "{design}\n{milestones}\n{closure}\n{operator}\n{limitations}\n{rollback}\n{plan}\n{matrix}"
+    );
+
+    for milestone in [
+        "V0.12.2-M1",
+        "V0.12.2-M2",
+        "V0.12.2-M3",
+        "V0.12.2-M4",
+        "V0.12.2-M5",
+    ] {
+        assert!(source.contains(milestone), "missing milestone {milestone}");
+    }
+
+    for contract in [
+        "zen chat",
+        "zen-tui",
+        "zen prompt",
+        "non-TTY",
+        "v0.12.2-M5-zen-chat-repl-non-tty-release-closure",
+        "No Hermes full slash command registry",
+        "Rollback",
+        "stdout",
+        "stderr",
+        "/quit",
+        "/approve [note]",
+        "cargo test -p zen-agent-service --test release_closure_smoke v0_12_2 -q",
+    ] {
+        assert!(
+            source.contains(contract),
+            "missing v0.12.2 release contract {contract}"
+        );
+    }
+
+    assert!(
+        closure.contains("2026-07-10-zen-agent-v0.12.2-m5-zen-chat-repl-fallback-release-closure-implementation-plan.md")
+    );
+}
