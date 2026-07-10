@@ -67,11 +67,35 @@ fn availability_precedence_matrix_selects_the_expected_action() {
         ),
         (
             SkillAvailabilityEvaluationInput {
+                setup_required: true,
+                ..Default::default()
+            },
+            SkillAvailability::SetupNeeded,
+            SkillActionReasonCode::CompleteSetup,
+        ),
+        (
+            SkillAvailabilityEvaluationInput {
+                required_tool_missing: true,
+                ..Default::default()
+            },
+            SkillAvailability::SetupNeeded,
+            SkillActionReasonCode::CompleteSetup,
+        ),
+        (
+            SkillAvailabilityEvaluationInput {
                 required_runtime_missing: true,
                 ..Default::default()
             },
             SkillAvailability::SetupNeeded,
             SkillActionReasonCode::CompleteSetup,
+        ),
+        (
+            SkillAvailabilityEvaluationInput {
+                lifecycle_review_needed: true,
+                ..Default::default()
+            },
+            SkillAvailability::ReviewNeeded,
+            SkillActionReasonCode::ReviewLifecycle,
         ),
         (
             SkillAvailabilityEvaluationInput {
@@ -139,6 +163,12 @@ fn catalog_identity_orders_by_name_source_root_then_path() {
         SkillCatalogEntryIdentity {
             source_kind: SkillPackageSourceKind::Workspace,
             root_label: "a".to_owned(),
+            relative_package_path: Some("a".to_owned()),
+            stable_name: "alpha".to_owned(),
+        },
+        SkillCatalogEntryIdentity {
+            source_kind: SkillPackageSourceKind::Workspace,
+            root_label: "a".to_owned(),
             relative_package_path: Some("z".to_owned()),
             stable_name: "alpha".to_owned(),
         },
@@ -153,9 +183,11 @@ fn catalog_identity_orders_by_name_source_root_then_path() {
     identities.sort();
     assert_eq!(identities[0].stable_name, "alpha");
     assert_eq!(identities[0].root_label, "a");
-    assert_eq!(identities[1].source_kind, SkillPackageSourceKind::Workspace);
-    assert_eq!(identities[2].source_kind, SkillPackageSourceKind::Static);
-    assert_eq!(identities[3].stable_name, "beta");
+    assert_eq!(identities[0].relative_package_path.as_deref(), Some("a"));
+    assert_eq!(identities[1].relative_package_path.as_deref(), Some("z"));
+    assert_eq!(identities[2].source_kind, SkillPackageSourceKind::Workspace);
+    assert_eq!(identities[3].source_kind, SkillPackageSourceKind::Static);
+    assert_eq!(identities[4].stable_name, "beta");
 }
 
 #[test]
