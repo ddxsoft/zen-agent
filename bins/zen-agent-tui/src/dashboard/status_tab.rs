@@ -1,5 +1,5 @@
 use super::{DashboardState, DashboardTab, DashboardTabPanel, TabAction};
-use crate::client::ControlPlaneStatusSnapshot;
+use crate::client::{ControlPlaneStatusSnapshot, SkillCatalogProjectionSnapshot};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use std::time::{Duration, Instant};
 
@@ -57,6 +57,7 @@ impl StatusRefreshClock {
 #[derive(Debug, Clone)]
 pub struct StatusTab {
     snapshot: Option<ControlPlaneStatusSnapshot>,
+    skill_catalog: Option<SkillCatalogProjectionSnapshot>,
     refresh: StatusRefreshClock,
     refresh_requested: bool,
 }
@@ -65,6 +66,7 @@ impl StatusTab {
     pub fn new(refresh_interval: Duration) -> Self {
         Self {
             snapshot: None,
+            skill_catalog: None,
             refresh: StatusRefreshClock::new(refresh_interval),
             refresh_requested: false,
         }
@@ -75,6 +77,7 @@ impl StatusTab {
         refresh.mark_refreshed();
         Self {
             snapshot: Some(snapshot),
+            skill_catalog: None,
             refresh,
             refresh_requested: false,
         }
@@ -84,6 +87,10 @@ impl StatusTab {
         self.snapshot = Some(snapshot);
         self.refresh.mark_refreshed();
         self.refresh_requested = false;
+    }
+
+    pub fn set_skill_catalog(&mut self, catalog: SkillCatalogProjectionSnapshot) {
+        self.skill_catalog = Some(catalog);
     }
 
     pub fn refresh_requested(&self) -> bool {
@@ -106,7 +113,11 @@ impl DashboardTabPanel for StatusTab {
     }
 
     fn draw_lines(&self, _state: &DashboardState) -> Vec<String> {
-        render_status_tab_lines(self.snapshot.as_ref(), self.refresh.is_focused())
+        render_status_tab_lines(
+            self.snapshot.as_ref(),
+            self.skill_catalog.as_ref(),
+            self.refresh.is_focused(),
+        )
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> TabAction {
@@ -128,6 +139,7 @@ impl DashboardTabPanel for StatusTab {
 
 pub fn render_status_tab_lines(
     snapshot: Option<&ControlPlaneStatusSnapshot>,
+    skill_catalog: Option<&SkillCatalogProjectionSnapshot>,
     focused: bool,
 ) -> Vec<String> {
     let mut lines = vec![
@@ -153,5 +165,6 @@ pub fn render_status_tab_lines(
         lines.push("status snapshot has not been loaded".to_owned());
     }
 
+    lines.extend(crate::ui::render_skill_catalog_summary_lines(skill_catalog));
     lines
 }

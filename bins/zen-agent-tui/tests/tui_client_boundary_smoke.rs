@@ -28,6 +28,63 @@ fn tui_client_module_is_thin_shared_reexport() {
     );
     assert!(source.contains("pub use zen_agent_client::snapshots::*;"));
     assert!(source.contains("pub use zen_agent_client::tui::*;"));
+    assert!(source.contains("list_skill_catalog"));
+    assert!(source.contains("explain_skill_catalog"));
+}
+
+#[test]
+fn tui_status_catalog_path_uses_thin_client_without_local_truth() {
+    let dashboard = read("src/dashboard/mod.rs");
+    let status_tab = read("src/dashboard/status_tab.rs");
+    let ui = read("src/ui.rs");
+    assert!(dashboard.contains("DashboardDataEvent::SkillCatalog"));
+    assert!(dashboard.contains("crate::client::list_skill_catalog(endpoint, false)"));
+    assert!(status_tab.contains("SkillCatalogProjectionSnapshot"));
+    assert!(ui.contains("render_skill_catalog_summary_lines"));
+
+    let status_refresh = function_source(
+        &dashboard,
+        "if state.active_tab == DashboardTab::Status",
+        "if state.active_tab == DashboardTab::Tasks",
+    );
+    for forbidden in [
+        "std::fs",
+        "read_dir",
+        "SKILL.md",
+        "Sqlite",
+        "sqlite",
+        "StateStore",
+        "ProjectionCache",
+        "activate_skill",
+        "disable_skill",
+        "rollback_skill",
+        "import_skill",
+        "set_mcp_server_enabled",
+    ] {
+        assert!(
+            !status_refresh.contains(forbidden),
+            "Status catalog refresh must not contain local truth or mutation token {forbidden}"
+        );
+    }
+
+    let catalog_renderer = function_source(
+        &ui,
+        "pub fn render_skill_catalog_summary_lines",
+        "fn render_remote_registry_lines",
+    );
+    for forbidden in [
+        "relative_package_path",
+        "SKILL.md",
+        "raw_diagnostics",
+        "diagnostics",
+        "fingerprint",
+        "cache_key",
+    ] {
+        assert!(
+            !catalog_renderer.contains(forbidden),
+            "Status catalog rendering must not format sensitive token {forbidden}"
+        );
+    }
 }
 
 #[test]

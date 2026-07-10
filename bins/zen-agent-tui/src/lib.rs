@@ -58,8 +58,14 @@ pub async fn run_dashboard_once_for_test(
     width: u16,
     height: u16,
 ) -> Result<String> {
-    let snapshot = client::fetch_status_snapshot(endpoint).await?;
-    Ok(ui::render_status_to_string(&snapshot, width, height))
+    let snapshot = client::fetch_status_snapshot(endpoint.clone()).await?;
+    let catalog = client::list_skill_catalog(endpoint, false).await?;
+    Ok(ui::render_status_to_string_with_catalog(
+        &snapshot,
+        Some(&catalog),
+        width,
+        height,
+    ))
 }
 
 pub async fn run_dashboard_skeleton_once_for_test(
@@ -79,11 +85,13 @@ pub async fn run_dashboard_status_once_for_test(
     height: u16,
 ) -> Result<String> {
     let snapshot = client::fetch_status_snapshot(endpoint.clone()).await?;
+    let catalog = client::list_skill_catalog(endpoint.clone(), false).await?;
     let state = dashboard::DashboardState::new(endpoint, dashboard::DashboardTab::Status, None);
-    let panels = dashboard::DashboardPanels::new(vec![
+    let mut panels = dashboard::DashboardPanels::new(vec![
         Box::new(dashboard::status_tab::StatusTab::with_snapshot(snapshot)),
         Box::new(dashboard::tasks_tab::TasksTab::new()),
     ]);
+    let _ = panels.set_skill_catalog(catalog);
     Ok(dashboard::render_dashboard_with_panels_to_string(
         &state, &panels, width, height,
     ))

@@ -22,9 +22,9 @@ pub use zen_agent_client::task::{
 pub use zen_agent_client::tui::chat_event_watcher;
 pub use zen_agent_client::tui::*;
 pub use zen_agent_client::{
-    format_skill_status, list_skill_packages, parse_skill_directive, ActiveSkillSet,
-    ChatSessionDriver, ChatSubmitPromptCommand, SkillDirective, SkillDirectiveAction,
-    SkillDirectiveOutcome,
+    explain_skill_catalog, format_skill_status, list_skill_catalog, list_skill_packages,
+    parse_skill_directive, ActiveSkillSet, ChatSessionDriver, ChatSubmitPromptCommand,
+    SkillDirective, SkillDirectiveAction, SkillDirectiveOutcome,
 };
 pub use zen_agent_client::{
     ChatEventLoopBatch, ChatEventLoopConfig, ChatEventLoopNotice, ChatEventMode,

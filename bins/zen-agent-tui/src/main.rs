@@ -102,8 +102,13 @@ async fn main() -> Result<()> {
         }
         zen_agent_tui::dashboard::LaunchMode::Legacy(view) => match view {
             zen_agent_tui::dashboard::DashboardView::Status => {
-                let snapshot = zen_agent_tui::client::fetch_status_snapshot(endpoint).await?;
-                zen_agent_tui::ui::render_status_to_terminal(&snapshot)?;
+                let snapshot =
+                    zen_agent_tui::client::fetch_status_snapshot(endpoint.clone()).await?;
+                let catalog = zen_agent_tui::client::list_skill_catalog(endpoint, false).await?;
+                zen_agent_tui::ui::render_status_to_terminal_with_catalog(
+                    &snapshot,
+                    Some(&catalog),
+                )?;
             }
             zen_agent_tui::dashboard::DashboardView::Tasks => {
                 let tasks = zen_agent_tui::client::fetch_tasks_snapshot(endpoint).await?;

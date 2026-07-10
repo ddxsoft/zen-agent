@@ -194,6 +194,18 @@ impl DashboardPanels {
             .is_some()
     }
 
+    pub fn set_skill_catalog(
+        &mut self,
+        catalog: crate::client::SkillCatalogProjectionSnapshot,
+    ) -> bool {
+        self.panel_mut(DashboardTab::Status)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<status_tab::StatusTab>())
+            .map(|panel| {
+                panel.set_skill_catalog(catalog);
+            })
+            .is_some()
+    }
+
     pub fn set_tasks(&mut self, tasks: Vec<crate::client::TaskSnapshot>) -> bool {
         self.panel_mut(DashboardTab::Tasks)
             .and_then(|panel| panel.as_any_mut().downcast_mut::<tasks_tab::TasksTab>())
@@ -855,6 +867,7 @@ pub struct ChatIntentOutcome {
 #[doc(hidden)]
 pub enum DashboardDataEvent {
     Status(Result<crate::client::ControlPlaneStatusSnapshot, String>),
+    SkillCatalog(Result<crate::client::SkillCatalogProjectionSnapshot, String>),
     Tasks(Result<Vec<crate::client::TaskSnapshot>, String>),
     ChatSnapshot(Result<crate::client::ChatWorkflowSnapshot, String>),
     ChatRuntimeBatch {
@@ -876,6 +889,7 @@ pub enum DashboardDataEvent {
 #[derive(Debug, Default)]
 pub struct DashboardRefreshState {
     status_in_flight: bool,
+    skill_catalog_in_flight: bool,
     tasks_in_flight: bool,
     chat_snapshot_in_flight: bool,
     chat_watch_in_flight: bool,
@@ -1296,16 +1310,26 @@ fn schedule_dashboard_data_refresh(
     if state.active_tab == DashboardTab::Status
         && panels.status_refresh_requested()
         && !refresh.status_in_flight
+        && !refresh.skill_catalog_in_flight
     {
         refresh.status_in_flight = true;
+        refresh.skill_catalog_in_flight = true;
         let _ = panels.mark_status_refresh_attempted();
         let endpoint = state.endpoint.clone();
-        let tx = tx.clone();
+        let status_tx = tx.clone();
         tokio::spawn(async move {
             let result = crate::client::fetch_status_snapshot(endpoint)
                 .await
                 .map_err(|err| redact_dashboard_metadata(&err.to_string()));
-            let _ = tx.send(DashboardDataEvent::Status(result));
+            let _ = status_tx.send(DashboardDataEvent::Status(result));
+        });
+        let endpoint = state.endpoint.clone();
+        let catalog_tx = tx.clone();
+        tokio::spawn(async move {
+            let result = crate::client::list_skill_catalog(endpoint, false)
+                .await
+                .map_err(|err| redact_dashboard_metadata(&err.to_string()));
+            let _ = catalog_tx.send(DashboardDataEvent::SkillCatalog(result));
         });
     }
 
@@ -1567,6 +1591,17 @@ pub fn drain_dashboard_data_events(
             DashboardDataEvent::Status(Err(message)) => {
                 refresh.status_in_flight = false;
                 state.status_line = format!("Status refresh failed: {message}");
+            }
+            DashboardDataEvent::SkillCatalog(Ok(catalog)) => {
+                refresh.skill_catalog_in_flight = false;
+                let skill_count = catalog.entries.len();
+                if panels.set_skill_catalog(catalog) {
+                    state.status_line = format!("Skill catalog loaded: {skill_count}");
+                }
+            }
+            DashboardDataEvent::SkillCatalog(Err(message)) => {
+                refresh.skill_catalog_in_flight = false;
+                state.status_line = format!("Skill catalog load failed: {message}");
             }
             DashboardDataEvent::Tasks(Ok(tasks)) => {
                 refresh.tasks_in_flight = false;

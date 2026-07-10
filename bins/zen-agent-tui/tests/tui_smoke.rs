@@ -297,9 +297,6 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("StartSession"));
     assert!(rendered.contains("GetSession"));
     assert!(rendered.contains("SubmitPrompt"));
-    assert!(rendered.contains("reason=skill.package.ready"));
-    assert!(rendered.contains("authoring=clean(0)"));
-    assert!(rendered.contains("scripts=0"));
     assert!(rendered.contains("GetSessionTranscript"));
     assert!(rendered.contains("WatchSessionEvents"));
     assert!(rendered.contains("InterruptSession"));
@@ -317,16 +314,11 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("WatchTaskEvents"));
     assert!(rendered.contains("GetSessionDiagnostics"));
     assert!(rendered.contains("GetTaskDiagnostics"));
-    assert!(rendered.contains("Skill Packages"));
-    assert!(rendered.contains("skill.safe-execution"));
-    assert!(rendered.contains("state=enabled"));
-    assert!(rendered.contains("skill.disabled"));
-    assert!(rendered.contains("state=disabled"));
-    assert!(rendered.contains("operator disabled"));
-    assert!(rendered.contains("skill.setup-needed"));
-    assert!(rendered.contains("setup_needed"));
-    assert!(rendered.contains("missing_env"));
-    assert!(rendered.contains("authoring=warnings(1)"));
+    assert!(rendered.contains("Unified Skills"));
+    assert!(rendered.contains("skill catalog has not been loaded"));
+    assert!(!rendered.contains("Skill Packages"));
+    assert!(!rendered.contains("reason=skill.package.ready"));
+    assert!(!rendered.contains("operator disabled"));
 }
 
 #[test]
@@ -2919,6 +2911,37 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn tui_status_uses_service_owned_skill_catalog_snapshot() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    wait_for_serving(&endpoint).await?;
+
+    let catalog = zen_agent_tui::client::list_skill_catalog(endpoint.clone(), false).await?;
+    let entry = catalog
+        .entries
+        .first()
+        .expect("test service should expose at least one skill catalog entry")
+        .clone();
+    let expected_reason = entry
+        .reason_codes
+        .first()
+        .map(|reason| reason.as_str().to_owned())
+        .unwrap_or_else(|| "none".to_owned());
+
+    let rendered = zen_agent_tui::run_dashboard_once_for_test(endpoint.clone(), 220, 80).await?;
+
+    assert!(rendered.contains("Unified Skills"));
+    assert!(rendered.contains(&entry.identity.stable_name));
+    assert!(rendered.contains(entry.availability.as_str()));
+    assert!(rendered.contains(&expected_reason));
+    assert!(!rendered.contains("SKILL.md"));
+    assert!(!rendered.contains("Bearer "));
+    assert!(!rendered.contains("tenant_access_token"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
 #[test]
 fn tui_formats_channel_delivery_worker_status() {
     let rendered = zen_agent_tui::ui::format_channel_delivery_worker_status_summary(

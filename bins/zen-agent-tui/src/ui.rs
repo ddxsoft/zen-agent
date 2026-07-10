@@ -467,13 +467,21 @@ impl InteractiveChatState {
 }
 
 pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSnapshot) {
+    draw_status_dashboard_with_catalog(frame, snapshot, None);
+}
+
+pub fn draw_status_dashboard_with_catalog(
+    frame: &mut Frame,
+    snapshot: &ControlPlaneStatusSnapshot,
+    skill_catalog: Option<&crate::client::SkillCatalogProjectionSnapshot>,
+) {
     let rpc_lines = snapshot
         .supported_rpcs
         .chunks(5)
         .map(|chunk| chunk.join(" | "))
         .collect::<Vec<_>>()
         .join("\n");
-    let skill_package_lines = render_skill_package_lines(snapshot);
+    let skill_catalog_lines = render_skill_catalog_summary_lines(skill_catalog).join("\n");
     let registry_lines = render_remote_registry_lines(snapshot);
 
     let areas = Layout::vertical([
@@ -504,9 +512,9 @@ pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSna
     );
 
     frame.render_widget(
-        Paragraph::new(skill_package_lines).block(
+        Paragraph::new(skill_catalog_lines).block(
             Block::default()
-                .title("Skill Packages")
+                .title("Unified Skills")
                 .borders(Borders::ALL),
         ),
         areas[2],
@@ -535,47 +543,43 @@ pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSna
     );
 }
 
-fn render_skill_package_lines(snapshot: &ControlPlaneStatusSnapshot) -> String {
-    if snapshot.skill_packages.is_empty() {
-        return "no skill packages reported by service".to_owned();
+pub fn render_skill_catalog_summary_lines(
+    catalog: Option<&crate::client::SkillCatalogProjectionSnapshot>,
+) -> Vec<String> {
+    let mut lines = vec!["Unified Skills".to_owned()];
+    let Some(catalog) = catalog else {
+        lines.push("skill catalog has not been loaded".to_owned());
+        return lines;
+    };
+
+    lines.push(format!("catalog_generated_at: {}", catalog.generated_at));
+    lines.push(format!("catalog_workspace: {}", catalog.scope.workspace_id));
+
+    if catalog.entries.is_empty() {
+        lines.push("no skills reported by unified catalog".to_owned());
+        return lines;
     }
 
-    snapshot
-        .skill_packages
-        .iter()
-        .map(|package| {
-            let note = if !package.disabled_reason.is_empty() {
-                format!(" | note={}", package.disabled_reason)
-            } else if !package.latest_evidence_reason_code.is_empty()
-                || !package.latest_evidence_reason.is_empty()
-            {
-                format!(
-                    " | note={} {}",
-                    package.latest_evidence_reason_code, package.latest_evidence_reason
-                )
-            } else if !package.latest_evidence_kind.is_empty() {
-                format!(" | note={}", package.latest_evidence_kind)
-            } else if package.is_attachable {
-                " | note=attachable".to_owned()
-            } else {
-                " | note=not attachable".to_owned()
-            };
-            format!(
-                "{} | state={} | readiness={}{} | scripts={} | authoring={}({}) | reason={}",
-                package.name,
-                package.runtime_state,
-                package.readiness_state,
-                note,
-                package.script_warning_count,
-                package.authoring_status,
-                package.authoring_issue_count,
-                package.reason_code
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    for entry in catalog.entries.iter().take(8) {
+        let primary_reason = entry
+            .reason_codes
+            .first()
+            .map(|reason| reason.as_str())
+            .unwrap_or("none");
+        lines.push(format!(
+            "{} availability={} reason={} source={}/{}",
+            entry.identity.stable_name,
+            entry.availability.as_str(),
+            primary_reason,
+            entry.identity.source_kind.as_str(),
+            entry.identity.root_label
+        ));
+    }
+    if catalog.entries.len() > 8 {
+        lines.push(format!("... {} more skills", catalog.entries.len() - 8));
+    }
+    lines
 }
-
 fn render_remote_registry_lines(snapshot: &ControlPlaneStatusSnapshot) -> String {
     let mut lines = Vec::new();
     if snapshot.remote_registries.is_empty() {
@@ -612,13 +616,20 @@ fn render_remote_registry_lines(snapshot: &ControlPlaneStatusSnapshot) -> String
 }
 
 pub fn render_status_to_terminal(snapshot: &ControlPlaneStatusSnapshot) -> Result<()> {
+    render_status_to_terminal_with_catalog(snapshot, None)
+}
+
+pub fn render_status_to_terminal_with_catalog(
+    snapshot: &ControlPlaneStatusSnapshot,
+    skill_catalog: Option<&crate::client::SkillCatalogProjectionSnapshot>,
+) -> Result<()> {
     let mut stdout: Stdout = stdout();
     enable_raw_mode()?;
     execute!(stdout, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    terminal.draw(|frame| draw_status_dashboard(frame, snapshot))?;
+    terminal.draw(|frame| draw_status_dashboard_with_catalog(frame, snapshot, skill_catalog))?;
 
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
@@ -630,11 +641,20 @@ pub fn render_status_to_string(
     width: u16,
     height: u16,
 ) -> String {
+    render_status_to_string_with_catalog(snapshot, None, width, height)
+}
+
+pub fn render_status_to_string_with_catalog(
+    snapshot: &ControlPlaneStatusSnapshot,
+    skill_catalog: Option<&crate::client::SkillCatalogProjectionSnapshot>,
+    width: u16,
+    height: u16,
+) -> String {
     let backend = TestBackend::new(width, height);
     let mut terminal = Terminal::new(backend).expect("test backend");
 
     terminal
-        .draw(|frame| draw_status_dashboard(frame, snapshot))
+        .draw(|frame| draw_status_dashboard_with_catalog(frame, snapshot, skill_catalog))
         .expect("draw status panel");
 
     let buffer = terminal.backend().buffer().clone();

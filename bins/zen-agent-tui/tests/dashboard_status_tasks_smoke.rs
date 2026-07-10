@@ -49,10 +49,84 @@ fn status_snapshot() -> zen_agent_tui::client::ControlPlaneStatusSnapshot {
     }
 }
 
+fn skill_catalog_projection() -> zen_agent_tui::client::SkillCatalogProjectionSnapshot {
+    zen_agent_tui::client::SkillCatalogProjectionSnapshot {
+        scope: zen_agent_tui::client::SkillCatalogScopeMetadataSnapshot {
+            workspace_id: "workspace-test".to_owned(),
+            source_roots: vec![
+                zen_agent_tui::client::SkillCatalogSourceRootMetadataSnapshot {
+                    source_kind: zen_agent_tui::client::SkillCatalogSourceKind::Workspace,
+                    root_label: "workspace".to_owned(),
+                },
+            ],
+            readiness_revision: "readiness:test".to_owned(),
+        },
+        generated_at: "2026-07-11T00:00:00Z".to_owned(),
+        entries: vec![skill_catalog_entry(
+            "skill.demo",
+            zen_agent_tui::client::SkillCatalogAvailability::ReviewNeeded,
+            zen_agent_tui::client::SkillCatalogReasonCode::NoActiveVersion,
+        )],
+    }
+}
+
+fn skill_catalog_entry(
+    name: &str,
+    availability: zen_agent_tui::client::SkillCatalogAvailability,
+    reason: zen_agent_tui::client::SkillCatalogReasonCode,
+) -> zen_agent_tui::client::SkillCatalogEntrySnapshot {
+    zen_agent_tui::client::SkillCatalogEntrySnapshot {
+        identity: zen_agent_tui::client::SkillCatalogEntryIdentitySnapshot {
+            source_kind: zen_agent_tui::client::SkillCatalogSourceKind::Workspace,
+            root_label: "workspace".to_owned(),
+            relative_package_path: Some("skills/demo".to_owned()),
+            stable_name: name.to_owned(),
+        },
+        display_name: "Demo".to_owned(),
+        description: "Demo skill".to_owned(),
+        category: "daily".to_owned(),
+        tags: vec!["demo".to_owned()],
+        format: zen_agent_tui::client::SkillCatalogPackageFormat::DirectorySkillPackage,
+        runtime_state: "enabled".to_owned(),
+        scan_verdict: zen_agent_tui::client::SkillCatalogScanVerdict::Allow,
+        is_attachable: true,
+        diagnostics: zen_agent_tui::client::SkillCatalogDiagnosticsSummarySnapshot {
+            posture: "clean".to_owned(),
+            highest_severity: None,
+            reason_codes: vec![],
+            issue_count: 0,
+            source_categories: vec![],
+        },
+        readiness: zen_agent_tui::client::SkillCatalogReadinessSummarySnapshot {
+            posture: "ready".to_owned(),
+            missing_requirement_kinds: vec![],
+            missing_requirement_names: vec![],
+            reason_codes: vec![],
+        },
+        effectiveness: zen_agent_tui::client::SkillCatalogEffectivenessSummarySnapshot {
+            posture: "insufficient_data".to_owned(),
+            usage_count: 0,
+            success_count: 0,
+            failure_count: 0,
+            reason_codes: vec![],
+        },
+        lifecycle: zen_agent_tui::client::SkillCatalogLifecycleSummarySnapshot {
+            has_registry_entry: false,
+            has_active_version: false,
+            rollback_available: false,
+            readiness_posture: "review_needed".to_owned(),
+        },
+        availability,
+        reason_codes: vec![reason],
+        next_action: zen_agent_tui::client::SkillCatalogActionCode::ReviewLifecycle,
+        shadowed_sources: vec![],
+        human_summary: "Demo needs lifecycle review.".to_owned(),
+    }
+}
 #[test]
 fn status_tab_renders_service_health() {
     let snapshot = status_snapshot();
-    let rendered = render_status_tab_lines(Some(&snapshot), true).join("\n");
+    let rendered = render_status_tab_lines(Some(&snapshot), None, true).join("\n");
 
     assert!(rendered.contains("Active: Status"));
     assert!(rendered.contains("service: zen-agent-service"));
@@ -65,8 +139,34 @@ fn status_tab_renders_service_health() {
 }
 
 #[test]
+fn status_tab_renders_unified_skill_catalog_summary() {
+    let rendered = render_status_tab_lines(
+        Some(&status_snapshot()),
+        Some(&skill_catalog_projection()),
+        true,
+    )
+    .join("\n");
+
+    assert!(rendered.contains("Unified Skills"));
+    assert!(rendered.contains("skill.demo"));
+    assert!(rendered.contains("skill.catalog.review_needed"));
+    assert!(rendered.contains("skill.catalog.no_active_version"));
+    assert!(rendered.contains("catalog_generated_at: 2026-07-11T00:00:00Z"));
+    assert!(!rendered.contains("skills/demo/SKILL.md"));
+    assert!(!rendered.contains("Bearer "));
+    assert!(!rendered.contains("secret"));
+}
+
+#[test]
+fn status_tab_catalog_empty_state_is_operator_readable() {
+    let rendered = render_status_tab_lines(Some(&status_snapshot()), None, true).join("\n");
+
+    assert!(rendered.contains("Unified Skills"));
+    assert!(rendered.contains("skill catalog has not been loaded"));
+}
+#[test]
 fn status_tab_empty_state_is_operator_readable() {
-    let rendered = render_status_tab_lines(None, true).join("\n");
+    let rendered = render_status_tab_lines(None, None, true).join("\n");
 
     assert!(rendered.contains("Active: Status"));
     assert!(rendered.contains("status snapshot has not been loaded"));
@@ -392,6 +492,40 @@ fn data_pump_drain_applies_completed_snapshot_events_to_mounted_panels() {
     let rendered =
         zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 140, 30);
     assert!(rendered.contains("task-1"));
+}
+
+#[test]
+fn data_pump_drain_applies_skill_catalog_to_status_panel() {
+    let mut state = DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        DashboardTab::Status,
+        None,
+    );
+    let mut panels = DashboardPanels::operator_m2();
+    let mut refresh = zen_agent_tui::dashboard::DashboardRefreshState::default();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+    tx.send(zen_agent_tui::dashboard::DashboardDataEvent::Status(Ok(
+        status_snapshot(),
+    )))
+    .expect("send status event");
+    tx.send(zen_agent_tui::dashboard::DashboardDataEvent::SkillCatalog(
+        Ok(skill_catalog_projection()),
+    ))
+    .expect("send skill catalog event");
+
+    zen_agent_tui::dashboard::drain_dashboard_data_events(
+        &mut state,
+        &mut panels,
+        &mut refresh,
+        &mut rx,
+    );
+
+    let rendered =
+        zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 140, 30);
+    assert!(rendered.contains("service: zen-agent-service"));
+    assert!(rendered.contains("skill.demo"));
+    assert!(rendered.contains("skill.catalog.review_needed"));
 }
 
 #[tokio::test]

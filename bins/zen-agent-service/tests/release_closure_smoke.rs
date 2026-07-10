@@ -4808,3 +4808,107 @@ fn v0_12_2_release_closure_links_zen_chat_operator_limits_and_rollback() {
         closure.contains("2026-07-10-zen-agent-v0.12.2-m5-zen-chat-repl-fallback-release-closure-implementation-plan.md")
     );
 }
+
+#[test]
+fn v0_13_0_release_closure_links_skill_catalog_tui_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.13/v0.13.0/2026-07-10-zen-agent-v0.13.0-skills-current-state-projection-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.13/v0.13.0/2026-07-10-zen-agent-v0.13.0-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.13/v0.13.0/2026-07-11-zen-agent-v0.13.0-release-closure.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-11-zen-agent-v0.13.0-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-11-zen-agent-v0.13.0-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-07-11-zen-agent-v0.13.0-release-validation-notes.md",
+    );
+    let evidence = read_workspace_file(
+        "docs/plans/v0.13.0/2026-07-11-zen-agent-v0.13.0-m4-implementation-evidence.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let source = format!(
+        "{design}\n{milestones}\n{closure}\n{limitations}\n{rollback}\n{validation}\n{evidence}\n{matrix}"
+    );
+
+    for milestone in ["V0.13.0-M1", "V0.13.0-M2", "V0.13.0-M3", "V0.13.0-M4"] {
+        assert!(source.contains(milestone), "missing milestone {milestone}");
+    }
+    for contract in [
+        "Skills Current-State Projection And Unified Catalog",
+        "SkillCatalogProjection",
+        "service-owned unified skill catalog projection",
+        "typed reason/action reason contract",
+        "projection cache",
+        "ListSkillCatalog",
+        "ExplainSkillCatalog",
+        "zen skills list",
+        "zen skills explain",
+        "TUI minimal read-only summary",
+        "CLI/TUI same service-owned catalog",
+        "known limitations",
+        "rollback boundary",
+        "cargo test -p zen-agent-tui --test tui_smoke",
+    ] {
+        assert!(
+            source.contains(contract),
+            "missing v0.13.0 contract {contract}"
+        );
+    }
+}
+
+#[test]
+fn v0_13_0_boundary_audit_keeps_skill_catalog_read_only() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.13/v0.13.0/2026-07-11-zen-agent-v0.13.0-release-closure.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-11-zen-agent-v0.13.0-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-11-zen-agent-v0.13.0-rollback-boundary.md");
+    let source = format!("{closure}\n{limitations}\n{rollback}");
+    let lower = source.to_ascii_lowercase();
+
+    for required in [
+        "read-only",
+        "service-owned truth",
+        "thin client",
+        "no recommendation",
+        "no authoring workflow",
+        "no service action planner",
+        "no automatic mutation",
+        "no marketplace",
+        "no install",
+        "no sync",
+        "no local filesystem scan",
+        "no sqlite read from tui",
+        "tenant access token",
+        "bearer token",
+        "secret",
+        "credential",
+    ] {
+        assert!(lower.contains(required), "missing boundary {required}");
+    }
+
+    for forbidden_claim in [
+        "recommendations are available",
+        "skills create is available",
+        "daily action planner is available",
+        "automatic enable is available",
+        "automatic import is available",
+        "automatic activate is available",
+        "marketplace install is available",
+        "tui owns skill catalog truth",
+        "cli scans skill directories",
+        "tui scans skill directories",
+    ] {
+        assert!(
+            !lower.contains(forbidden_claim),
+            "forbidden claim {forbidden_claim}"
+        );
+    }
+}
