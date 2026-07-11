@@ -70,10 +70,10 @@ pub use extensions::{
     local_plugin_executable_tool_spec_from_manifest,
     local_skill_executable_tool_spec_from_manifest, normalize_remote_registry_index,
     verify_signed_mcp_registry_index, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
-    HttpRemoteRegistryCatalog, McpRegistryIndexAllowlist, McpRegistryVerificationEvidence,
-    McpRegistryVerificationOutcome, McpRegistryVerificationStatus, NormalizedRemoteRegistryIndex,
-    StaticExtensionCatalog, WorkspaceSkillTargetPlan, WorkspaceSkillTargetPolicy,
-    WorkspaceSkillTargetPolicyError,
+    FilesystemSkillPackageWriter, HttpRemoteRegistryCatalog, McpRegistryIndexAllowlist,
+    McpRegistryVerificationEvidence, McpRegistryVerificationOutcome, McpRegistryVerificationStatus,
+    NormalizedRemoteRegistryIndex, StaticExtensionCatalog, WorkspaceSkillTargetPlan,
+    WorkspaceSkillTargetPolicy, WorkspaceSkillTargetPolicyError,
 };
 #[cfg(feature = "full")]
 pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};
