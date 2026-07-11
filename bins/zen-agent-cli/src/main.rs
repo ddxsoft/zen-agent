@@ -600,6 +600,29 @@ pub(crate) enum SkillsCommand {
         #[arg(long)]
         json: bool,
     },
+    Create {
+        name: String,
+        #[arg(long)]
+        description: String,
+        #[arg(long)]
+        category: Option<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    Check {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    DryRun {
+        name: String,
+        #[arg(long)]
+        prompt: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 #[derive(Debug, Subcommand)]
 pub(crate) enum SkillPackageCommand {
@@ -2233,6 +2256,40 @@ mod tests {
                 }
             } if skill_name == "skill.demo"
         ));
+    }
+
+    #[test]
+    fn parses_skill_authoring_create_check_and_dry_run_commands() {
+        let create = Cli::try_parse_from([
+            "zen", "skills", "create", "demo", "--description", "Demo skill",
+            "--category", "ops", "--tag", "daily", "--tag", "safe", "--json",
+        ]).unwrap();
+        assert!(matches!(create.command, Command::Skills {
+            command: SkillsCommand::Create { name, description, category: Some(category), tags, json: true }
+        } if name == "demo" && description == "Demo skill" && category == "ops"
+            && tags == vec!["daily", "safe"]));
+
+        let check = Cli::try_parse_from(["zen", "skills", "check", "demo", "--json"]).unwrap();
+        assert!(matches!(check.command, Command::Skills {
+            command: SkillsCommand::Check { name, json: true }
+        } if name == "demo"));
+
+        let dry_run = Cli::try_parse_from(["zen", "skills", "dry-run", "demo", "--prompt", "inspect safely", "--json"]).unwrap();
+        assert!(matches!(dry_run.command, Command::Skills {
+            command: SkillsCommand::DryRun { name, prompt, json: true }
+        } if name == "demo" && prompt == "inspect safely"));
+    }
+
+    #[test]
+    fn skill_authoring_parser_rejects_missing_inputs_and_power_flags() {
+        assert!(Cli::try_parse_from(["zen", "skills", "create", "demo"]).is_err());
+        assert!(Cli::try_parse_from(["zen", "skills", "dry-run", "demo"]).is_err());
+        
+        for flag in ["--force", "--fix", "--execute", "--remote-template", "--overwrite"] {
+            assert!(Cli::try_parse_from(["zen", "skills", "create", "demo", "--description", "desc", flag]).is_err());
+            assert!(Cli::try_parse_from(["zen", "skills", "check", "demo", flag]).is_err());
+            assert!(Cli::try_parse_from(["zen", "skills", "dry-run", "demo", "--prompt", "prompt", flag]).is_err());
+        }
     }
 }
 
