@@ -85,6 +85,31 @@ async fn skill_catalog_requests_preserve_refresh_values() {
     assert_eq!(recording.list_refresh_values(), vec![false, true]);
     assert_eq!(recording.explain_refresh_values(), vec![false, true]);
 }
+
+#[tokio::test]
+async fn skill_recommendation_client_preserves_request_and_snapshot() {
+    let recording = start_recording_extension_control().await;
+    let snapshot = zen_agent_client::recommend_skills(
+        recording.endpoint(),
+        zen_agent_client::RecommendSkillsRequest {
+            prompt_preview: "review a pdf".to_owned(),
+            session_id: Some("opaque-session".to_owned()),
+            active_skill_names: vec!["skill.active".to_owned()],
+            limit: 7,
+        },
+    )
+    .await
+    .expect("recommendation response");
+
+    let requests = recording.recommend_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].prompt_preview, "review a pdf");
+    assert_eq!(requests[0].session_id.as_deref(), Some("opaque-session"));
+    assert_eq!(requests[0].active_skill_names, ["skill.active"]);
+    assert_eq!(requests[0].limit, 7);
+    assert_eq!(snapshot.entries[0].identity.stable_name, "skill.demo");
+    assert_eq!(snapshot.catalog_generated_at, "2026-07-11T00:00:00Z");
+}
 use std::sync::{Arc, Mutex};
 
 use tokio::net::TcpListener;
@@ -94,14 +119,17 @@ use tonic::transport::Server;
 use zen_agent_proto::control::{
     extension_control_server::{ExtensionControl, ExtensionControlServer},
     ExplainSkillCatalogReply, ExplainSkillCatalogRequest, ListSkillCatalogReply,
-    ListSkillCatalogRequest, SkillCatalogDiagnosticsSummary, SkillCatalogEffectivenessSummary,
-    SkillCatalogEntry, SkillCatalogEntryIdentity, SkillCatalogLifecycleSummary,
-    SkillCatalogProjectionSnapshot, SkillCatalogReadinessSummary, SkillCatalogScopeMetadata,
+    ListSkillCatalogRequest, RecommendSkillsReply, RecommendSkillsRequest,
+    SkillCatalogDiagnosticsSummary, SkillCatalogEffectivenessSummary, SkillCatalogEntry,
+    SkillCatalogEntryIdentity, SkillCatalogLifecycleSummary, SkillCatalogProjectionSnapshot,
+    SkillCatalogReadinessSummary, SkillCatalogScopeMetadata, SkillRecommendationEntry,
+    SkillRecommendationOmittedCounts, SkillRecommendationSnapshot,
 };
 
 struct RecordingExtensionControl {
     list_refresh_values: Arc<Mutex<Vec<bool>>>,
     explain_refresh_values: Arc<Mutex<Vec<bool>>>,
+    recommend_requests: Arc<Mutex<Vec<RecommendSkillsRequest>>>,
 }
 
 #[tonic::async_trait]
@@ -131,6 +159,19 @@ impl ExtensionControl for RecordingExtensionControl {
             entry: Some(skill_catalog_entry_fixture()),
             scope: Some(skill_catalog_scope_fixture()),
             generated_at: "2026-07-10T00:00:00Z".to_owned(),
+        }))
+    }
+
+    async fn recommend_skills(
+        &self,
+        request: tonic::Request<RecommendSkillsRequest>,
+    ) -> Result<tonic::Response<RecommendSkillsReply>, tonic::Status> {
+        self.recommend_requests
+            .lock()
+            .expect("recommend request lock")
+            .push(request.into_inner());
+        Ok(tonic::Response::new(RecommendSkillsReply {
+            snapshot: Some(skill_recommendation_snapshot_fixture()),
         }))
     }
 
@@ -432,6 +473,7 @@ struct RecordingExtensionControlServer {
     endpoint: String,
     list_refresh_values: Arc<Mutex<Vec<bool>>>,
     explain_refresh_values: Arc<Mutex<Vec<bool>>>,
+    recommend_requests: Arc<Mutex<Vec<RecommendSkillsRequest>>>,
     _task: JoinHandle<()>,
 }
 
@@ -453,6 +495,13 @@ impl RecordingExtensionControlServer {
             .expect("explain refresh lock")
             .clone()
     }
+
+    fn recommend_requests(&self) -> Vec<RecommendSkillsRequest> {
+        self.recommend_requests
+            .lock()
+            .expect("recommend request lock")
+            .clone()
+    }
 }
 
 async fn start_recording_extension_control() -> RecordingExtensionControlServer {
@@ -465,9 +514,11 @@ async fn start_recording_extension_control() -> RecordingExtensionControlServer 
     );
     let list_refresh_values = Arc::new(Mutex::new(Vec::new()));
     let explain_refresh_values = Arc::new(Mutex::new(Vec::new()));
+    let recommend_requests = Arc::new(Mutex::new(Vec::new()));
     let service = RecordingExtensionControl {
         list_refresh_values: Arc::clone(&list_refresh_values),
         explain_refresh_values: Arc::clone(&explain_refresh_values),
+        recommend_requests: Arc::clone(&recommend_requests),
     };
     let task = tokio::spawn(async move {
         Server::builder()
@@ -481,6 +532,7 @@ async fn start_recording_extension_control() -> RecordingExtensionControlServer 
         endpoint,
         list_refresh_values,
         explain_refresh_values,
+        recommend_requests,
         _task: task,
     }
 }
@@ -548,5 +600,45 @@ fn skill_catalog_projection_fixture() -> SkillCatalogProjectionSnapshot {
         scope: Some(skill_catalog_scope_fixture()),
         generated_at: "2026-07-10T00:00:00Z".to_owned(),
         entries: vec![skill_catalog_entry_fixture()],
+    }
+}
+
+fn skill_recommendation_snapshot_fixture() -> SkillRecommendationSnapshot {
+    SkillRecommendationSnapshot {
+        catalog_scope: Some(skill_catalog_scope_fixture()),
+        catalog_generated_at: "2026-07-11T00:00:00Z".to_owned(),
+        entries: vec![SkillRecommendationEntry {
+            identity: Some(SkillCatalogEntryIdentity {
+                source_kind: "workspace".to_owned(),
+                root_label: "workspace".to_owned(),
+                relative_package_path: "skills/demo".to_owned(),
+                stable_name: "skill.demo".to_owned(),
+            }),
+            display_name: "Demo".to_owned(),
+            description: "Demo recommendation.".to_owned(),
+            category: "test".to_owned(),
+            tags: vec!["pdf".to_owned()],
+            relevance_score: 42,
+            effectiveness_adjustment: 3,
+            final_score: 45,
+            posture: "skill.recommendation.recommended".to_owned(),
+            reason_codes: vec!["skill.recommendation.tag_matched".to_owned()],
+            human_summary: "Demo matches the requested task.".to_owned(),
+            availability: "skill.catalog.ready".to_owned(),
+            next_action: "skill.recommendation.use_skill".to_owned(),
+        }],
+        matched_count: 1,
+        returned_count: 1,
+        omitted_counts: Some(SkillRecommendationOmittedCounts {
+            recommended: 0,
+            already_active: 0,
+            setup_needed: 0,
+            blocked: 0,
+        }),
+        reason_codes: vec![],
+        human_summary: "One relevant skill found.".to_owned(),
+        next_action: Some("skill.recommendation.use_skill".to_owned()),
+        unknown_active_skill_names: vec![],
+        omitted_unknown_active_skill_count: 0,
     }
 }
