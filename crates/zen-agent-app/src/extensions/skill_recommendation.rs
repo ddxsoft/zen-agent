@@ -10,6 +10,7 @@ use zen_agent_domain::{
 pub const DEFAULT_SKILL_RECOMMENDATION_LIMIT: u32 = 5;
 pub const MAX_SKILL_RECOMMENDATION_LIMIT: u32 = 20;
 pub const MAX_SKILL_RECOMMENDATION_PROMPT_BYTES: usize = 4096;
+pub const MAX_ACTIVE_SKILL_NAME_BYTES: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecommendSkillsRequest {
@@ -57,6 +58,9 @@ pub enum SkillRecommendationValidationError {
         minimum: u32,
         maximum: u32,
     },
+    InvalidActiveSkillName {
+        maximum_bytes: usize,
+    },
 }
 
 pub fn validate_recommend_skills_request(
@@ -89,7 +93,16 @@ pub fn validate_recommend_skills_request(
         .into_iter()
         .map(|name| name.trim().to_lowercase())
         .filter(|name| !name.is_empty())
-        .collect::<BTreeSet<_>>()
+        .map(|name| {
+            if is_valid_active_skill_name(&name) {
+                Ok(name)
+            } else {
+                Err(SkillRecommendationValidationError::InvalidActiveSkillName {
+                    maximum_bytes: MAX_ACTIVE_SKILL_NAME_BYTES,
+                })
+            }
+        })
+        .collect::<Result<BTreeSet<_>, _>>()?
         .into_iter()
         .collect();
     Ok(ValidatedRecommendSkillsRequest {
@@ -98,6 +111,14 @@ pub fn validate_recommend_skills_request(
         active_skill_names,
         limit,
     })
+}
+
+fn is_valid_active_skill_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_ACTIVE_SKILL_NAME_BYTES
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillRecommendationTextScore {
@@ -123,6 +144,10 @@ pub fn score_skill_recommendation_text(
     let name_matched = value_matches_query(stable_name, &normalized_query, &compact_query)
         || value_matches_query(display_name, &normalized_query, &compact_query);
     let matched_tags = tags
+        .iter()
+        .map(|tag| normalize_text(tag))
+        .filter(|tag| !tag.is_empty())
+        .collect::<BTreeSet<_>>()
         .iter()
         .filter(|tag| field_matches_terms_or_compact(tag, &terms, &compact_query))
         .count() as u32;
@@ -209,10 +234,14 @@ fn contains_non_ascii(value: &str) -> bool {
 }
 pub fn skill_effectiveness_adjustment(usage_count: u32, success_count: u32) -> i32 {
     if usage_count < 5 {
-        0
-    } else if success_count.saturating_mul(100) >= usage_count.saturating_mul(80) {
+        return 0;
+    }
+
+    let success_ratio = success_count as u64 * 100;
+    let usage = usage_count as u64;
+    if success_ratio >= usage * 80 {
         5
-    } else if success_count.saturating_mul(100) <= usage_count.saturating_mul(40) {
+    } else if success_ratio <= usage * 40 {
         -5
     } else {
         0

@@ -9476,7 +9476,12 @@ fn skill_recommendation_scorer_remains_pure_and_transport_free() {
         "ToolExecutorPort",
         "ChatCompletion",
         "tonic::",
+        "reqwest::",
+        "sqlx::",
         "std::fs",
+        "std::net",
+        "std::process",
+        "tokio::fs",
         "tokio::process",
         "recommend_skills(",
     ] {

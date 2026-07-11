@@ -70,6 +70,21 @@ fn recommendation_request_rejects_empty_oversized_and_invalid_limit() {
         })
     );
 }
+
+#[test]
+fn recommendation_request_rejects_privacy_sensitive_active_skill_names() {
+    let request = validate_recommend_skills_request(RecommendSkillsRequest {
+        prompt_preview: "review".to_owned(),
+        session_id: None,
+        active_skill_names: vec!["C:\\secrets\\key.txt".to_owned()],
+        limit: 5,
+    });
+
+    assert_eq!(
+        request,
+        Err(SkillRecommendationValidationError::InvalidActiveSkillName { maximum_bytes: 128 })
+    );
+}
 use zen_agent_app::score_skill_recommendation_text;
 
 #[test]
@@ -85,6 +100,21 @@ fn recommendation_text_matching_is_case_and_punctuation_stable() {
     assert!(score.name_matched);
     assert_eq!(score.matched_tags, 2);
     assert_eq!(score.relevance_score, 85);
+}
+
+#[test]
+fn recommendation_text_matching_deduplicates_normalized_tags() {
+    let score = score_skill_recommendation_text(
+        "rust",
+        "docs",
+        "Docs",
+        "writing",
+        &["rust".to_owned(), "RUST".to_owned(), "rust!".to_owned()],
+        "",
+    );
+
+    assert_eq!(score.matched_tags, 1);
+    assert_eq!(score.relevance_score, 15);
 }
 
 #[test]
@@ -108,6 +138,14 @@ fn effectiveness_adjustment_uses_exact_sample_and_ratio_boundaries() {
     assert_eq!(zen_agent_app::skill_effectiveness_adjustment(5, 4), 5);
     assert_eq!(zen_agent_app::skill_effectiveness_adjustment(5, 2), -5);
     assert_eq!(zen_agent_app::skill_effectiveness_adjustment(5, 3), 0);
+}
+
+#[test]
+fn effectiveness_adjustment_does_not_saturate_large_counts() {
+    assert_eq!(
+        zen_agent_app::skill_effectiveness_adjustment(u32::MAX, 2_000_000_000),
+        0
+    );
 }
 #[test]
 fn evaluator_orders_by_relevance_posture_final_score_and_identity() {
