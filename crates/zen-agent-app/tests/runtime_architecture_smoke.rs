@@ -9552,6 +9552,63 @@ fn skill_recommendation_m3_keeps_cli_tui_and_chat_surfaces_absent() {
 }
 
 #[test]
+fn skill_recommendation_m3_transport_is_mapping_only_and_ux_free() {
+    let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("workspace root");
+    let proto = std::fs::read_to_string(
+        workspace_root.join("crates/zen-agent-proto/proto/zen_agent/control_plane.proto"),
+    )
+    .expect("control plane proto");
+    let service =
+        std::fs::read_to_string(workspace_root.join("bins/zen-agent-service/src/grpc.rs"))
+            .expect("grpc service source");
+    let client_skill =
+        std::fs::read_to_string(workspace_root.join("crates/zen-agent-client/src/skill.rs"))
+            .expect("client skill source");
+    let chat_session =
+        std::fs::read_to_string(workspace_root.join("crates/zen-agent-client/src/chat_session.rs"))
+            .expect("client chat session source");
+
+    assert!(proto.contains("rpc RecommendSkills(RecommendSkillsRequest)"));
+    assert!(service.contains(".recommend_skills(zen_agent_app::RecommendSkillsRequest"));
+    assert!(client_skill.contains(".recommend_skills(ProtoRecommendSkillsRequest"));
+    assert!(!chat_session.contains("RecommendSkills"));
+    assert!(!chat_session.contains("recommend_skills"));
+
+    let service_method = method_body(&service, "recommend_skills");
+    let client_method = method_body(&client_skill, "recommend_skills");
+    for source in [&service_method, &client_method] {
+        for forbidden in [
+            "evaluate_skill_recommendations",
+            "score_skill_recommendation_text",
+            "list_skill_catalog(ListSkillCatalogRequest",
+            "activate_skill_version",
+            "enable_skill_package",
+            "recommended_count",
+            "selected_count",
+            "correction_count",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "M3 transport contains {forbidden}"
+            );
+        }
+    }
+
+    for surface in ["bins/zen-agent-cli", "bins/zen-agent-tui"] {
+        let matches = collect_rust_source_matches(
+            &workspace_root.join(surface),
+            &["RecommendSkills", "recommend_skills"],
+        );
+        assert!(
+            matches.is_empty(),
+            "M3 UX surface leaked into {surface}: {matches:?}"
+        );
+    }
+}
+#[test]
 fn rust_source_scan_finds_nested_matches_without_external_tools() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/extensions");
 
