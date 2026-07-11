@@ -5,14 +5,14 @@ use std::{
     time::Instant,
 };
 
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{Result, anyhow, ensure};
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::{
-    verify_signed_mcp_registry_index, LocalDependencyPreparationInspector,
-    McpRegistryVerificationStatus,
+    LocalDependencyPreparationInspector, McpRegistryVerificationStatus,
+    verify_signed_mcp_registry_index,
 };
 use zen_agent_domain::{
     CredentialScope, DependencyPreparationDeclaration, DependencyPreparationProposal,
@@ -53,19 +53,19 @@ use crate::{
     build_bootstrap_workspace,
     extensions::{
         catalog_projection::{
-            assemble_skill_catalog_projection, skill_catalog_cache_key, ExplainSkillCatalogRequest,
-            ListSkillCatalogRequest, SkillCatalogCacheLookup, SkillCatalogProjectionAssemblyInput,
-            SkillCatalogProjectionCache,
+            ExplainSkillCatalogRequest, ListSkillCatalogRequest, SkillCatalogCacheLookup,
+            SkillCatalogProjectionAssemblyInput, SkillCatalogProjectionCache,
+            assemble_skill_catalog_projection, skill_catalog_cache_key,
         },
         catalog_snapshot::{SkillCatalogExplainSnapshot, SkillCatalogProjection},
         lifecycle::{
-            build_executable_source_lifecycle_evidence, build_executable_source_lifecycle_snapshot,
-            ensure_recoverable_manifest, overlay_executable_lifecycle_on_sources,
-            ExecutableSourceRollbackEvidenceRequest,
+            ExecutableSourceRollbackEvidenceRequest, build_executable_source_lifecycle_evidence,
+            build_executable_source_lifecycle_snapshot, ensure_recoverable_manifest,
+            overlay_executable_lifecycle_on_sources,
         },
         skill_recommendation::{
-            evaluate_skill_recommendations, validate_recommend_skills_request,
-            RecommendSkillsRequest, SkillRecommendationSnapshot,
+            RecommendSkillsRequest, SkillRecommendationSnapshot, evaluate_skill_recommendations,
+            validate_recommend_skills_request,
         },
         snapshot::{
             ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryApplyRequest,
@@ -80,7 +80,8 @@ use crate::{
             SkillSnapshot,
         },
         workflow::{
-            approve_review_record, build_remote_catalog_entry_operator_snapshot,
+            SkillPackageEvidenceSnapshot, approve_review_record,
+            build_remote_catalog_entry_operator_snapshot,
             build_remote_registry_install_review_record,
             build_remote_registry_install_review_snapshot, build_remote_registry_refresh_snapshot,
             build_remote_registry_source_operator_snapshot, build_remote_registry_staged_proposal,
@@ -89,24 +90,24 @@ use crate::{
             build_skill_package_readiness_snapshot, build_skill_package_state_snapshot,
             build_skill_package_summary_snapshot,
             overlay_skill_package_state_on_executable_sources, reject_review_record,
-            runtime_state_from_snapshot, state_records_by_skill_name, SkillPackageEvidenceSnapshot,
+            runtime_state_from_snapshot, state_records_by_skill_name,
         },
     },
     external_source_trust::{
-        build_external_source_trust_readiness_input, build_trust_readiness_source,
-        ExternalSourceTrustRequirement,
+        ExternalSourceTrustRequirement, build_external_source_trust_readiness_input,
+        build_trust_readiness_source,
     },
     mcp::catalog_projection::{
-        project_snapshot_tools_for_config, resolve_snapshot_projection_conflicts,
-        McpSnapshotRegistryProjection,
+        McpSnapshotRegistryProjection, project_snapshot_tools_for_config,
+        resolve_snapshot_projection_conflicts,
     },
     mcp::catalog_snapshot::{catalog_snapshot_query_for_config, sanitize_mcp_catalog_for_snapshot},
     mcp::operator::{
+        McpOperatorConfigCatalogInput, McpOperatorConfigInput,
         classify_mcp_operator_transport_error, digest_mcp_config, endpoint_summary, error_message,
         is_remote_mcp_transport, mcp_credential_refs, mcp_operator_next_action,
         network_egress_posture, remote_trust_block_reason, runtime_state_for_network,
-        snapshot_for_invalid_mcp_config, tls_policy, McpOperatorConfigCatalogInput,
-        McpOperatorConfigInput,
+        snapshot_for_invalid_mcp_config, tls_policy,
     },
     mcp::{
         diagnostics::McpRuntimeDiagnosticsInput, resource_read::ReadMcpResourceRequest,
@@ -129,25 +130,25 @@ use crate::{
     readiness::{
         snapshot::ReadinessCheckSnapshot,
         workflow::{
-            build_external_source_trust_readiness_check,
+            McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
+            McpStaticReadinessInput, RegistryStaticReadinessInput,
+            RegistryStaticReadinessSourceInput, SkillPackageReadinessCheckInput,
+            SkillReadinessInput, SkillReadinessSkip, build_external_source_trust_readiness_check,
             build_invalid_mcp_server_static_readiness_input,
             build_local_executable_sources_readiness_check,
             build_local_executable_sources_readiness_input,
             build_local_plugin_executable_readiness_check, build_mcp_server_static_readiness_input,
             build_mcp_static_readiness_check, build_registry_static_readiness_check,
             build_skill_executable_readiness_check, build_skill_package_catalog_readiness_check,
-            build_skill_readiness_check, McpServerStaticReadinessConfigInput,
-            McpServerStaticReadinessErrorInput, McpStaticReadinessInput,
-            RegistryStaticReadinessInput, RegistryStaticReadinessSourceInput,
-            SkillPackageReadinessCheckInput, SkillReadinessInput, SkillReadinessSkip,
+            build_skill_readiness_check,
         },
     },
     session::workflow::skill_attachment::{
+        SkillAttachmentDecision, SkillAttachmentPolicy, SkillAttachmentResolution,
         build_skill_runtime_environment, build_skill_runtime_environment_from_tools,
         evaluate_skill_package_attachment, resolve_skill_attachments_with_environment,
-        SkillAttachmentDecision, SkillAttachmentPolicy, SkillAttachmentResolution,
     },
-    session::workflow::skill_context::{load_skill_index_entries, SkillIndexEntry},
+    session::workflow::skill_context::{SkillIndexEntry, load_skill_index_entries},
     shared::time::format_rfc3339,
 };
 
@@ -235,6 +236,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub package_state: Arc<dyn SkillPackageStateStorePort>,
     pub skill_registry: Arc<dyn SkillRegistryStorePort>,
     pub skill_catalog_cache: Arc<SkillCatalogProjectionCache>,
+    pub authoring: Arc<crate::SkillAuthoringService>,
     pub tools: Arc<dyn ToolRegistryPort>,
     pub workspace_root: PathBuf,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
@@ -621,6 +623,24 @@ impl ExtensionService {
         Ok(self.deps.skill_catalog_cache.insert(key, projection))
     }
 
+    pub(crate) async fn create_skill_package(
+        &self,
+        request: crate::CreateSkillPackageRequest,
+    ) -> Result<crate::SkillAuthoringCreateSnapshot, crate::SkillAuthoringCreateError> {
+        self.deps.authoring.create_skill_package(request).await
+    }
+    pub(crate) async fn check_skill_package(
+        &self,
+        request: crate::CheckSkillPackageRequest,
+    ) -> Result<crate::SkillAuthoringCheckSnapshot, crate::SkillAuthoringCheckError> {
+        self.deps.authoring.check_skill_package(request).await
+    }
+    pub(crate) async fn dry_run_skill_package(
+        &self,
+        request: crate::DryRunSkillPackageRequest,
+    ) -> Result<crate::SkillAuthoringDryRunSnapshot, crate::SkillAuthoringDryRunError> {
+        self.deps.authoring.dry_run_skill_package(request).await
+    }
     pub(crate) async fn recommend_skills(
         &self,
         request: RecommendSkillsRequest,

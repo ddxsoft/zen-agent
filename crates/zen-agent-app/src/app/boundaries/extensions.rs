@@ -161,6 +161,24 @@ impl ExtensionsRuntimeBoundary for RuntimeArchitecture {
         RuntimeArchitecture::explain_skill_catalog(self, request).await
     }
 
+    async fn create_skill_package(
+        &self,
+        request: crate::CreateSkillPackageRequest,
+    ) -> anyhow::Result<crate::SkillAuthoringCreateSnapshot> {
+        RuntimeArchitecture::create_skill_package(self, request).await
+    }
+    async fn check_skill_package(
+        &self,
+        request: crate::CheckSkillPackageRequest,
+    ) -> anyhow::Result<crate::SkillAuthoringCheckSnapshot> {
+        RuntimeArchitecture::check_skill_package(self, request).await
+    }
+    async fn dry_run_skill_package(
+        &self,
+        request: crate::DryRunSkillPackageRequest,
+    ) -> anyhow::Result<crate::SkillAuthoringDryRunSnapshot> {
+        RuntimeArchitecture::dry_run_skill_package(self, request).await
+    }
     async fn recommend_skills(
         &self,
         request: RecommendSkillsRequest,

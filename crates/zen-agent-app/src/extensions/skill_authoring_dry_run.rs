@@ -232,6 +232,7 @@ pub async fn dry_run_skill_package_fresh(
 
 fn map_check_error(error: SkillAuthoringCheckError) -> SkillAuthoringDryRunError {
     match error {
+        SkillAuthoringCheckError::Validation(error) => SkillAuthoringDryRunError::Validation(error),
         SkillAuthoringCheckError::NotFound { stable_name, .. } => {
             SkillAuthoringDryRunError::NotFound { stable_name }
         }

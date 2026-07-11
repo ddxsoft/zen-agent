@@ -1,17 +1,17 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use ed25519_dalek::{Signer, SigningKey};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc, Mutex, MutexGuard,
+    atomic::{AtomicUsize, Ordering},
 };
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 use zen_agent_app::{
-    build_bootstrap_workspace, ChannelBindingReviewRequest, ChannelIngressRequest,
-    RuntimeTestBuilder,
+    ChannelBindingReviewRequest, ChannelIngressRequest, RuntimeTestBuilder,
+    build_bootstrap_workspace,
 };
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
@@ -27,28 +27,17 @@ use zen_agent_ports::{
     McpOAuthMetadataRecord, ReductionMetricsStorePort,
 };
 use zen_agent_proto::control::{
-    approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
-    compatibility_control_client::CompatibilityControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
-    learning_intent_control_client::LearningIntentControlClient,
-    memory_evidence_control_client::MemoryEvidenceControlClient,
-    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
-    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient,
-    task_control_client::TaskControlClient, ActivateSkillVersionRequest,
-    ApplyMcpRegistryDraftRequest, BootstrapManagedRuntimeRequest, CancelChildTaskRequest,
-    CancelTaskRequest, CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
-    CreateDelegatedTaskPlanRequest, DisableProfileFactRequest, ExplainProfileFactRequest,
-    ExplainSkillCatalogRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
-    GetAggregatedDiagnosticsRequest, GetCanaryPromotionAssessmentRequest,
-    GetChannelDeliveryWorkerStatusRequest, GetMcpAuthorizationStatusRequest,
-    GetMemoryQualityRequest, GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
-    GetVersionRequest, GetWorkspaceReductionMetricsRequest, HealthCheckRequest,
-    ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    ActivateSkillVersionRequest, ApplyMcpRegistryDraftRequest, BootstrapManagedRuntimeRequest,
+    CancelChildTaskRequest, CancelTaskRequest, CommitMemoryImportanceRequest,
+    CompleteMcpPkceAuthorizationRequest, CreateDelegatedTaskPlanRequest, DisableProfileFactRequest,
+    ExplainProfileFactRequest, ExplainSkillCatalogRequest, ExplainSkillPackageRequest,
+    ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest,
+    GetCanaryPromotionAssessmentRequest, GetChannelDeliveryWorkerStatusRequest,
+    GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
+    GetProviderStatusRequest, GetReadinessRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptRequest, GetTaskDiagnosticsRequest,
+    GetTaskGraphRequest, GetTaskRequest, GetVersionRequest, GetWorkspaceReductionMetricsRequest,
+    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
     InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest, ListCanaryPromotionAssessmentsRequest, ListExtensionsRequest,
@@ -72,6 +61,17 @@ use zen_agent_proto::control::{
     TickChannelDeliveryRequest, TickChannelTransportDeliveryRequest,
     UpsertExternalSourceTrustPolicyRequest, ViewSkillPackageFileRequest,
     WaitForMcpPkceCallbackRequest, WatchSessionEventsRequest, WatchTaskEventsRequest,
+    approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
+    compatibility_control_client::CompatibilityControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    learning_intent_control_client::LearningIntentControlClient,
+    memory_evidence_control_client::MemoryEvidenceControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
+    skill_candidate_control_client::SkillCandidateControlClient,
+    skill_lifecycle_control_client::SkillLifecycleControlClient,
+    task_control_client::TaskControlClient,
 };
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -665,10 +665,12 @@ async fn grpc_external_source_trust_upsert_persists_safe_mcp_policy() -> Result<
         .list_external_source_trust_policies(ListExternalSourceTrustPoliciesRequest {})
         .await?
         .into_inner();
-    assert!(listed
-        .policies
-        .iter()
-        .any(|item| item.source_id == "mcp.docs_http"));
+    assert!(
+        listed
+            .policies
+            .iter()
+            .any(|item| item.source_id == "mcp.docs_http")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -903,13 +905,17 @@ async fn grpc_m3_surfaces_do_not_leak_secret_values() -> Result<()> {
         .into_inner();
     let evidence = updated.evidence.expect("evidence");
 
-    assert!(evidence
-        .credential_refs
-        .contains(&"SKILL_GRPC_TOKEN".to_owned()));
-    assert!(!evidence
-        .credential_refs
-        .iter()
-        .any(|value| value.contains("sk-live-secret")));
+    assert!(
+        evidence
+            .credential_refs
+            .contains(&"SKILL_GRPC_TOKEN".to_owned())
+    );
+    assert!(
+        !evidence
+            .credential_refs
+            .iter()
+            .any(|value| value.contains("sk-live-secret"))
+    );
     assert!(!evidence.manifest_digest.contains("sk-live-secret"));
     assert!(!evidence.tool_metadata_digest.contains("sk-live-secret"));
 
@@ -1102,9 +1108,11 @@ Use workspace evidence before guessing.
         viewable_catalog_entry.availability,
         "skill.catalog.review_needed"
     );
-    assert!(viewable_catalog_entry
-        .reason_codes
-        .contains(&"skill.catalog.no_active_version".to_owned()));
+    assert!(
+        viewable_catalog_entry
+            .reason_codes
+            .contains(&"skill.catalog.no_active_version".to_owned())
+    );
     assert!(catalog.scope.is_some());
     assert!(!catalog.generated_at.is_empty());
 
@@ -1240,27 +1248,35 @@ async fn grpc_list_compatibility_returns_retirement_matrix() -> Result<()> {
         .await?
         .into_inner();
 
-    assert!(reply
-        .entries
-        .iter()
-        .any(|entry| entry.entry_id == "tool.echo_alias" && entry.status == "RETIRED"));
-    assert!(reply
-        .entries
-        .iter()
-        .any(|entry| entry.entry_id == "tool.legacy.echo" && entry.status == "RETAINED_COMPAT"));
+    assert!(
+        reply
+            .entries
+            .iter()
+            .any(|entry| entry.entry_id == "tool.echo_alias" && entry.status == "RETIRED")
+    );
+    assert!(
+        reply
+            .entries
+            .iter()
+            .any(|entry| entry.entry_id == "tool.legacy.echo" && entry.status == "RETAINED_COMPAT")
+    );
     assert!(reply.entries.iter().any(
         |entry| entry.entry_id == "tool.native.fs.read" && entry.status == "SUPPORTED_BASELINE"
     ));
-    assert!(reply
-        .entries
-        .iter()
-        .any(|entry| entry.entry_id == "tool.native.fs.write"
-            && entry.status == "SUPPORTED_BASELINE"));
-    assert!(reply
-        .entries
-        .iter()
-        .any(|entry| entry.entry_id == "tool.native.shell.run"
-            && entry.status == "SUPPORTED_BASELINE"));
+    assert!(
+        reply
+            .entries
+            .iter()
+            .any(|entry| entry.entry_id == "tool.native.fs.write"
+                && entry.status == "SUPPORTED_BASELINE")
+    );
+    assert!(
+        reply
+            .entries
+            .iter()
+            .any(|entry| entry.entry_id == "tool.native.shell.run"
+                && entry.status == "SUPPORTED_BASELINE")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -1309,10 +1325,11 @@ async fn grpc_channel_control_lists_binds_and_tests_channels() -> Result<()> {
         .list_channels(zen_agent_proto::control::ListChannelsRequest {})
         .await?
         .into_inner();
-    assert!(list
-        .channels
-        .iter()
-        .any(|channel| channel.adapter_id == "feishu.default"));
+    assert!(
+        list.channels
+            .iter()
+            .any(|channel| channel.adapter_id == "feishu.default")
+    );
 
     let enabled = client
         .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
@@ -1433,8 +1450,8 @@ async fn channeld_feishu_callback_bridge_uses_service_owned_verification() -> Re
 }
 
 #[tokio::test]
-async fn channeld_feishu_callback_bridge_rejects_oversized_body_without_logging_payload(
-) -> Result<()> {
+async fn channeld_feishu_callback_bridge_rejects_oversized_body_without_logging_payload()
+-> Result<()> {
     let (endpoint, _config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
     let mut client = ChannelControlClient::connect(endpoint).await?;
     let body = vec![b'x'; 256 * 1024 + 1];
@@ -1544,8 +1561,8 @@ async fn grpc_channel_feishu_transport_check_records_latest_evidence() -> Result
 }
 
 #[tokio::test]
-async fn feishu_transport_check_uses_service_owned_transport_without_delivery_side_effects(
-) -> Result<()> {
+async fn feishu_transport_check_uses_service_owned_transport_without_delivery_side_effects()
+-> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) =
         spawn_test_server_with_feishu_transport_check().await?;
     let service = RuntimeTestBuilder::sqlite()
@@ -1663,10 +1680,12 @@ async fn channel_delivery_ticker_is_disabled_by_default() -> Result<()> {
         .await?
         .into_inner();
 
-    assert!(attempts
-        .attempts
-        .iter()
-        .any(|attempt| attempt.state == "QUEUED"));
+    assert!(
+        attempts
+            .attempts
+            .iter()
+            .any(|attempt| attempt.state == "QUEUED")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -2021,10 +2040,12 @@ async fn grpc_channel_delivery_tick_reports_retry_and_degraded_diagnostics() -> 
         )
         .await?
         .into_inner();
-    assert!(attempts
-        .attempts
-        .iter()
-        .any(|attempt| attempt.state == "DEGRADED"));
+    assert!(
+        attempts
+            .attempts
+            .iter()
+            .any(|attempt| attempt.state == "DEGRADED")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -2829,10 +2850,12 @@ async fn grpc_profile_control_lists_explains_disables_and_resets_profile_facts()
         })
         .await?
         .into_inner();
-    assert!(disabled_list
-        .facts
-        .iter()
-        .any(|entry| entry.profile_fact_id == fact.profile_fact_id));
+    assert!(
+        disabled_list
+            .facts
+            .iter()
+            .any(|entry| entry.profile_fact_id == fact.profile_fact_id)
+    );
 
     let reset = profile_client
         .reset_profile_facts(ResetProfileFactsRequest {})
@@ -2897,12 +2920,14 @@ async fn grpc_memory_evidence_control_lists_session_scoped_chunks() -> Result<()
     assert!(chunk.chunk_id.starts_with("mev:"));
     assert_eq!(chunk.lifecycle_state, "ADMITTED");
     assert_eq!(chunk.review_state, "ACCEPTED");
-    assert!(chunk
-        .provenance
-        .as_ref()
-        .expect("provenance")
-        .source_identity
-        .starts_with("tool-output:"));
+    assert!(
+        chunk
+            .provenance
+            .as_ref()
+            .expect("provenance")
+            .source_identity
+            .starts_with("tool-output:")
+    );
     assert_eq!(
         chunk
             .provenance
@@ -2978,10 +3003,12 @@ async fn memory_recall_and_deposition_diagnostics_round_trip() -> Result<()> {
     assert_eq!(recall.adapter_path, "fts");
     assert!(recall.candidate_count >= recall.selected_count);
     assert_eq!(recall.selected_count, 1);
-    assert!(recall
-        .top_result_breakdown
-        .as_deref()
-        .is_some_and(|value| value.contains("title_exact=") && value.contains("path=fts")));
+    assert!(
+        recall
+            .top_result_breakdown
+            .as_deref()
+            .is_some_and(|value| value.contains("title_exact=") && value.contains("path=fts"))
+    );
     let recall_debug = format!("{recall:?}");
     assert!(!recall_debug.contains("Decision: use concise plans"));
     assert!(!recall_debug.contains("raw-grpc-secret"));
@@ -3025,10 +3052,12 @@ async fn memory_recall_and_deposition_diagnostics_round_trip() -> Result<()> {
     assert_eq!(recall_tool.citation_count, 1);
     assert_eq!(recall_tool.adapter_path, "fts");
     assert_eq!(recall_tool.selected_count, 1);
-    assert!(recall_tool
-        .top_result_breakdown
-        .as_deref()
-        .is_some_and(|value| value.contains("path=fts")));
+    assert!(
+        recall_tool
+            .top_result_breakdown
+            .as_deref()
+            .is_some_and(|value| value.contains("path=fts"))
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -3220,10 +3249,12 @@ async fn memory_importance_and_tool_rule_diagnostics_round_trip() -> Result<()> 
         })
         .await?
         .into_inner();
-    assert!(recall
-        .top_result_breakdown
-        .as_deref()
-        .is_some_and(|value| value.contains("importance_boost=8")));
+    assert!(
+        recall
+            .top_result_breakdown
+            .as_deref()
+            .is_some_and(|value| value.contains("importance_boost=8"))
+    );
 
     let diagnostics = DiagnosticsControlClient::connect(endpoint)
         .await?
@@ -3239,9 +3270,11 @@ async fn memory_importance_and_tool_rule_diagnostics_round_trip() -> Result<()> 
     assert!(diagnostics.tool_rule_projection_rendered_chars > 0);
     assert!(!diagnostics.tool_rule_projection_truncated);
     assert_eq!(diagnostics.tool_rule_projection_note, "used_tool_rules");
-    assert!(diagnostics
-        .memory_recall_top_result_breakdown
-        .contains("importance_boost=8"));
+    assert!(
+        diagnostics
+            .memory_recall_top_result_breakdown
+            .contains("importance_boost=8")
+    );
     let debug = format!("{diagnostics:?}");
     assert!(!debug.contains("tool-rule-grpc-secret"));
 
@@ -3680,10 +3713,12 @@ async fn grpc_submit_prompt_applies_selected_skill_context() -> Result<()> {
         reply.applied_skills,
         vec!["skill.safe-execution".to_owned()]
     );
-    assert!(diagnostics
-        .runtime_events
-        .iter()
-        .any(|event| event.event_type == "SkillContextAttached"));
+    assert!(
+        diagnostics
+            .runtime_events
+            .iter()
+            .any(|event| event.event_type == "SkillContextAttached")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -3814,14 +3849,17 @@ async fn grpc_denied_tool_approval_returns_contract_visible_transcript() -> Resu
         .await?
         .into_inner();
 
-    assert!(transcript
-        .items
-        .iter()
-        .any(|item| { item.role == "tool" && item.text.contains("approval_denied") }));
-    assert!(transcript
-        .items
-        .iter()
-        .any(|item| { item.role == "assistant" && item.text.contains("stub-approval-denied:") }));
+    assert!(
+        transcript
+            .items
+            .iter()
+            .any(|item| { item.role == "tool" && item.text.contains("approval_denied") })
+    );
+    assert!(
+        transcript.items.iter().any(|item| {
+            item.role == "assistant" && item.text.contains("stub-approval-denied:")
+        })
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -3830,7 +3868,7 @@ async fn grpc_denied_tool_approval_returns_contract_visible_transcript() -> Resu
 
 #[tokio::test]
 async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
@@ -3879,7 +3917,7 @@ async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Res
 
 #[tokio::test]
 async fn grpc_submit_prompt_streams_tool_activity_for_tool_prompt() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
@@ -4014,9 +4052,9 @@ async fn grpc_interrupt_session_blocks_submit_until_resume() -> Result<()> {
 }
 
 #[tokio::test]
-async fn grpc_reconnect_replays_missed_interrupt_and_resume_events_from_sequence_cursor(
-) -> Result<()> {
-    use tokio::time::{timeout, Duration};
+async fn grpc_reconnect_replays_missed_interrupt_and_resume_events_from_sequence_cursor()
+-> Result<()> {
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut operator = SessionControlClient::connect(endpoint.clone()).await?;
@@ -4074,7 +4112,7 @@ async fn grpc_reconnect_replays_missed_interrupt_and_resume_events_from_sequence
 
 #[tokio::test]
 async fn grpc_reconnect_after_resume_preserves_pending_approval_snapshot() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut operator = SessionControlClient::connect(endpoint.clone()).await?;
@@ -4277,10 +4315,12 @@ async fn task_graph_grpc_create_review_inspect_cancel_and_resume_projection() ->
         .list_task_graphs(ListTaskGraphsRequest { limit: 10 })
         .await?
         .into_inner();
-    assert!(listed
-        .graphs
-        .iter()
-        .any(|graph| graph.inspected_task_id == parent.task_id));
+    assert!(
+        listed
+            .graphs
+            .iter()
+            .any(|graph| graph.inspected_task_id == parent.task_id)
+    );
 
     let canceled = tasks
         .cancel_child_task(CancelChildTaskRequest {
@@ -4313,9 +4353,9 @@ async fn task_graph_grpc_create_review_inspect_cancel_and_resume_projection() ->
 }
 
 #[tokio::test]
-async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_connection(
-) -> Result<()> {
-    use tokio::time::{sleep, Duration};
+async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_connection()
+-> Result<()> {
+    use tokio::time::{Duration, sleep};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
@@ -4368,7 +4408,7 @@ async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_co
 
 #[tokio::test]
 async fn grpc_watch_session_events_streams_background_job_progress() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
@@ -4482,10 +4522,12 @@ async fn grpc_session_diagnostics_returns_budget_and_recent_runtime_events() -> 
         .into_inner();
 
     assert!(reply.budget_usage.is_some());
-    assert!(reply
-        .runtime_events
-        .iter()
-        .any(|event| event.event_type == "ToolCallCompleted"));
+    assert!(
+        reply
+            .runtime_events
+            .iter()
+            .any(|event| event.event_type == "ToolCallCompleted")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -4523,11 +4565,13 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
     let latest_approval = diagnostics.latest_approval.expect("latest approval");
     assert_eq!(latest_approval.sandbox_profile_name, "WORKSPACE_SHELL");
     assert_eq!(latest_approval.command.as_deref(), Some("echo hello"));
-    assert!(!latest_approval
-        .workspace_root
-        .as_deref()
-        .unwrap_or("")
-        .is_empty());
+    assert!(
+        !latest_approval
+            .workspace_root
+            .as_deref()
+            .unwrap_or("")
+            .is_empty()
+    );
     assert!(latest_approval.risk_reason.contains("shell"));
     assert!(latest_approval.pattern_key.contains("native.shell.run"));
     assert_eq!(latest_approval.remembered_decision_state, "NONE");
@@ -4548,9 +4592,11 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
         .await?
         .into_inner();
     assert_eq!(remembered.decisions.len(), 1);
-    assert!(remembered.decisions[0]
-        .pattern_key
-        .contains("native.shell.run"));
+    assert!(
+        remembered.decisions[0]
+            .pattern_key
+            .contains("native.shell.run")
+    );
 
     let revoked = approval_client
         .revoke_remembered_approval(RevokeRememberedApprovalRequest {
@@ -4567,7 +4613,7 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
 
 #[tokio::test]
 async fn grpc_watch_session_events_replays_with_limit_and_cursor_metadata() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
@@ -4614,7 +4660,7 @@ async fn grpc_watch_session_events_replays_with_limit_and_cursor_metadata() -> R
 #[tokio::test]
 async fn grpc_watch_session_events_returns_terminal_marker_for_cursor_beyond_latest() -> Result<()>
 {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
@@ -4645,9 +4691,11 @@ async fn grpc_watch_session_events_returns_terminal_marker_for_cursor_beyond_lat
         terminal.requested_after_sequence_no,
         started.runtime_event_count + 99
     );
-    assert!(terminal
-        .payload_json
-        .contains("requested cursor is beyond latest"));
+    assert!(
+        terminal
+            .payload_json
+            .contains("requested cursor is beyond latest")
+    );
 
     match timeout(Duration::from_millis(250), stream.message()).await {
         Ok(reply) => assert!(reply?.is_none()),
@@ -4660,9 +4708,9 @@ async fn grpc_watch_session_events_returns_terminal_marker_for_cursor_beyond_lat
 }
 
 #[tokio::test]
-async fn grpc_watch_session_events_marks_bounded_replay_then_live_without_duplicate_cursor(
-) -> Result<()> {
-    use tokio::time::{timeout, Duration};
+async fn grpc_watch_session_events_marks_bounded_replay_then_live_without_duplicate_cursor()
+-> Result<()> {
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut operator = SessionControlClient::connect(endpoint.clone()).await?;
@@ -4758,10 +4806,12 @@ async fn grpc_session_diagnostics_reports_streaming_cursor_state() -> Result<()>
 
     assert!(reply.latest_runtime_sequence_no > 1);
     assert!(!reply.latest_streaming_event_type.is_empty());
-    assert!(reply
-        .runtime_events
-        .iter()
-        .any(|event| event.event_type == "AssistantDelta"));
+    assert!(
+        reply
+            .runtime_events
+            .iter()
+            .any(|event| event.event_type == "AssistantDelta")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -4831,9 +4881,11 @@ async fn grpc_session_diagnostics_reports_v0_10_3_effective_units() -> Result<()
     assert!(reply.context_effective_units_after <= reply.context_effective_units_before);
     assert!(!reply.reduction_apply_mode.is_empty());
     assert!(!reply.reduction_apply_mode.contains(raw_prompt_sentinel));
-    assert!(!reply
-        .reduction_apply_degraded_reason
-        .contains(raw_prompt_sentinel));
+    assert!(
+        !reply
+            .reduction_apply_degraded_reason
+            .contains(raw_prompt_sentinel)
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -4893,22 +4945,30 @@ async fn grpc_get_readiness_returns_m3_shell_path_snapshot() -> Result<()> {
 
     let snapshot = reply.snapshot.expect("readiness snapshot");
     assert_eq!(snapshot.side_effects, "none");
-    assert!(snapshot
-        .checks
-        .iter()
-        .any(|check| check.check_id == "shell.path_hardening"));
-    assert!(snapshot
-        .checks
-        .iter()
-        .any(|check| check.check_id == "skills.packages"));
-    assert!(snapshot
-        .checks
-        .iter()
-        .any(|check| check.check_id == "skills.lifecycle"));
-    assert!(snapshot
-        .checks
-        .iter()
-        .any(|check| check.reason_code == "readiness.path.sensitive_path"));
+    assert!(
+        snapshot
+            .checks
+            .iter()
+            .any(|check| check.check_id == "shell.path_hardening")
+    );
+    assert!(
+        snapshot
+            .checks
+            .iter()
+            .any(|check| check.check_id == "skills.packages")
+    );
+    assert!(
+        snapshot
+            .checks
+            .iter()
+            .any(|check| check.check_id == "skills.lifecycle")
+    );
+    assert!(
+        snapshot
+            .checks
+            .iter()
+            .any(|check| check.reason_code == "readiness.path.sensitive_path")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -4942,12 +5002,16 @@ async fn grpc_get_readiness_reports_provider_credential_metadata_without_secret(
         .expect("credential check");
 
     assert_eq!(credential.category, "credential");
-    assert!(credential
-        .evidence_json
-        .contains("provider.openai-compatible.default"));
-    assert!(credential
-        .evidence_json
-        .contains("ZEN_AGENT_TEST_M2_PROVIDER_KEY"));
+    assert!(
+        credential
+            .evidence_json
+            .contains("provider.openai-compatible.default")
+    );
+    assert!(
+        credential
+            .evidence_json
+            .contains("ZEN_AGENT_TEST_M2_PROVIDER_KEY")
+    );
     assert!(credential.evidence_json.contains("redacted"));
     assert!(!credential.evidence_json.contains("sk-m2-grpc-secret"));
     assert!(!serialized.contains("sk-m2-grpc-secret"));
@@ -4981,9 +5045,11 @@ async fn grpc_managed_runtime_bootstrap_is_explicit_and_redacted() -> Result<()>
 
     assert!(reply.evidence_json.contains("\"runtime_kind\":\"node\""));
     assert!(reply.evidence_json.contains("\"side_effects\":\"none\""));
-    assert!(reply
-        .evidence_json
-        .contains("\"state\":\"download_failed\""));
+    assert!(
+        reply
+            .evidence_json
+            .contains("\"state\":\"download_failed\"")
+    );
     assert_eq!(reply.source_policy_state.as_deref(), Some("blocked"));
     assert_eq!(
         reply.source_policy_reason_code.as_deref(),
@@ -5019,18 +5085,24 @@ async fn grpc_managed_runtime_status_is_service_owned_and_records_latest_bootstr
         .await?
         .into_inner();
     assert_eq!(listed.runtimes.len(), 2);
-    assert!(listed
-        .runtimes
-        .iter()
-        .any(|runtime| runtime.runtime_kind == "node"));
-    assert!(listed
-        .runtimes
-        .iter()
-        .any(|runtime| runtime.runtime_kind == "python"));
-    assert!(listed
-        .runtimes
-        .iter()
-        .all(|runtime| runtime.side_effects == "none"));
+    assert!(
+        listed
+            .runtimes
+            .iter()
+            .any(|runtime| runtime.runtime_kind == "node")
+    );
+    assert!(
+        listed
+            .runtimes
+            .iter()
+            .any(|runtime| runtime.runtime_kind == "python")
+    );
+    assert!(
+        listed
+            .runtimes
+            .iter()
+            .all(|runtime| runtime.side_effects == "none")
+    );
     let serialized = format!("{listed:?}");
     assert!(!serialized.contains("sk-m4-provider-fixture"));
     assert!(!serialized.contains("C:\\Users"));
@@ -5045,12 +5117,16 @@ async fn grpc_managed_runtime_status_is_service_owned_and_records_latest_bootstr
         })
         .await?
         .into_inner();
-    assert!(bootstrap
-        .evidence_json
-        .contains("\"side_effects\":\"none\""));
-    assert!(bootstrap
-        .evidence_json
-        .contains("\"state\":\"download_failed\""));
+    assert!(
+        bootstrap
+            .evidence_json
+            .contains("\"side_effects\":\"none\"")
+    );
+    assert!(
+        bootstrap
+            .evidence_json
+            .contains("\"state\":\"download_failed\"")
+    );
     assert_eq!(bootstrap.source_policy_state.as_deref(), Some("blocked"));
     assert_eq!(
         bootstrap.source_policy_reason_code.as_deref(),
@@ -5198,10 +5274,12 @@ async fn grpc_runtime_cache_lifecycle_is_service_owned_and_explicit_cleanup() ->
         .await?
         .into_inner();
     assert_eq!(listed.entries.len(), 2);
-    assert!(listed
-        .entries
-        .iter()
-        .all(|entry| entry.path_label == "managed-cache"));
+    assert!(
+        listed
+            .entries
+            .iter()
+            .all(|entry| entry.path_label == "managed-cache")
+    );
 
     let inspected = runtime
         .inspect_runtime_cache_entry(zen_agent_proto::control::InspectRuntimeCacheEntryRequest {
@@ -5316,7 +5394,7 @@ async fn grpc_session_diagnostics_returns_latest_tool_outcome_contract() -> Resu
 
 #[tokio::test]
 async fn grpc_reconnect_replays_failed_tool_degradation_and_diagnostics() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
@@ -5364,9 +5442,11 @@ async fn grpc_reconnect_replays_failed_tool_degradation_and_diagnostics() -> Res
             && event.payload_json.contains("\"FAILED\"")
             && event.payload_json.contains("tool_failed")
     }));
-    assert!(replayed_events
-        .iter()
-        .all(|event| event.replay_kind == "REPLAY"));
+    assert!(
+        replayed_events
+            .iter()
+            .all(|event| event.replay_kind == "REPLAY")
+    );
 
     let diagnostics = diagnostics_client
         .get_session_diagnostics(GetSessionDiagnosticsRequest {
@@ -5388,7 +5468,7 @@ async fn grpc_reconnect_replays_failed_tool_degradation_and_diagnostics() -> Res
 }
 
 async fn assert_grpc_streaming_runtime_contract_smoke() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
@@ -5544,10 +5624,10 @@ async fn grpc_task_diagnostics_returns_channel_source_evidence() -> Result<()> {
 #[tokio::test]
 async fn grpc_draft_resume_followup_returns_draft_snapshot() -> Result<()> {
     use zen_agent_proto::control::{
+        CreateFollowUpRequest, CreateStewardshipGoalRequest, DraftResumeFollowUpRequest,
+        ManualResumeFollowUpRequest, SetAutonomyLevelRequest,
         autonomy_control_client::AutonomyControlClient,
-        stewardship_control_client::StewardshipControlClient, CreateFollowUpRequest,
-        CreateStewardshipGoalRequest, DraftResumeFollowUpRequest, ManualResumeFollowUpRequest,
-        SetAutonomyLevelRequest,
+        stewardship_control_client::StewardshipControlClient,
     };
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -5903,7 +5983,7 @@ async fn grpc_canary_promotion_assessment_list_is_read_only_projection() -> Resu
 
 #[tokio::test]
 async fn grpc_task_diagnostics_returns_background_job_history_after_reconnect() -> Result<()> {
-    use tokio::time::{sleep, Duration, Instant};
+    use tokio::time::{Duration, Instant, sleep};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;
@@ -5938,10 +6018,12 @@ async fn grpc_task_diagnostics_returns_background_job_history_after_reconnect() 
         sleep(Duration::from_millis(100)).await;
     };
 
-    assert!(reply
-        .background_jobs
-        .iter()
-        .any(|job| job.lifecycle_state == "SUCCEEDED"));
+    assert!(
+        reply
+            .background_jobs
+            .iter()
+            .any(|job| job.lifecycle_state == "SUCCEEDED")
+    );
     assert!(reply.task_events.len() >= 3);
 
     let _ = shutdown_tx.send(());
@@ -6026,7 +6108,7 @@ async fn grpc_cancel_task_cancels_pending_background_job() -> Result<()> {
 
 #[tokio::test]
 async fn grpc_watch_task_events_streams_incremental_task_deltas() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
@@ -6075,7 +6157,7 @@ async fn grpc_watch_task_events_streams_incremental_task_deltas() -> Result<()> 
 
 #[tokio::test]
 async fn grpc_disconnect_then_reconnect_recovers_task_and_background_progress() -> Result<()> {
-    use tokio::time::{sleep, timeout, Duration};
+    use tokio::time::{Duration, sleep, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
@@ -7053,7 +7135,7 @@ async fn spawn_profile_service_with_config(
 }
 
 async fn wait_for_health(endpoint: String) -> Result<()> {
-    use tokio::time::{sleep, Duration};
+    use tokio::time::{Duration, sleep};
 
     for _ in 0..40 {
         if let Ok(mut client) = HealthControlClient::connect(endpoint.clone()).await {
@@ -7481,4 +7563,85 @@ fn channel_stream_config_is_disabled_by_default_and_redaction_safe() -> anyhow::
     assert!(!rendered.contains("app_secret"));
     assert!(!rendered.contains("Bearer "));
     Ok(())
+}
+
+#[tokio::test]
+async fn grpc_skill_authoring_check_and_dry_run_preserve_ordered_typed_fields() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let package_dir = layout.profile_dir.join("skills").join("docs-helper");
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        "---\nname: docs-helper\ndescription: Help with docs.\nversion: 1.0.0\ncategory: writing\n---\nUse this skill for documentation.\n",
+    )?;
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+    let check = client
+        .check_skill_package(zen_agent_proto::control::CheckSkillPackageRequest {
+            workspace_id: "workspace-1".into(),
+            name: "docs-helper".into(),
+        })
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("check snapshot");
+    assert_eq!(check.stable_name, "docs-helper");
+    assert!(check.counts.is_some());
+    let dry = client
+        .dry_run_skill_package(zen_agent_proto::control::DryRunSkillPackageRequest {
+            workspace_id: "workspace-1".into(),
+            name: "docs-helper".into(),
+            fixture_prompt: "do not echo".into(),
+        })
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("dry-run snapshot");
+    assert!(dry.check.is_some());
+    assert!(!dry.rendered_preview.contains("do not echo"));
+    assert_eq!(dry.side_effects, "skill.authoring.side_effects_none");
+    let invalid = client
+        .check_skill_package(zen_agent_proto::control::CheckSkillPackageRequest {
+            workspace_id: "workspace-1".into(),
+            name: "Bad Name".into(),
+        })
+        .await
+        .expect_err("invalid name");
+    assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
+    let missing = client
+        .check_skill_package(zen_agent_proto::control::CheckSkillPackageRequest {
+            workspace_id: "workspace-1".into(),
+            name: "missing-skill".into(),
+        })
+        .await
+        .expect_err("missing package");
+    assert_eq!(missing.code(), tonic::Code::NotFound);
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[test]
+fn grpc_skill_authoring_mapping_does_not_recompute_business_decisions() {
+    let source = include_str!("../src/grpc.rs");
+    for forbidden in [
+        "evaluate_skill_package_attachment",
+        "project_skill_authoring_render",
+        "render_skill_context",
+        "render_available_skill_index",
+        ".sort_by(",
+        "MAX_SKILL_DRY_RUN_RENDERED_BYTES",
+        "estimated_tokens =",
+    ] {
+        let authoring = source
+            .split("async fn create_skill_package")
+            .nth(1)
+            .expect("authoring handlers");
+        assert!(
+            !authoring.contains(forbidden),
+            "gRPC authoring mapping contains {forbidden}"
+        );
+    }
 }

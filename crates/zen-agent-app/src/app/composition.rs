@@ -80,19 +80,19 @@ use crate::{
         },
         workflow::{
             llm_compaction_integration::{
-                apply_llm_compaction_summary, ApplyLlmCompactionInput,
-                ChatModelLlmCompactionSummarizer, OwnedChatModelLlmCompactionSummarizer,
+                ApplyLlmCompactionInput, ChatModelLlmCompactionSummarizer,
+                OwnedChatModelLlmCompactionSummarizer, apply_llm_compaction_summary,
             },
             prompt_execution::PromptExecutionWorkflow,
             replay::SessionPromptContext,
             skill_attachment::{
+                SkillAttachmentPolicySource, SkillAttachmentResolution,
                 build_skill_runtime_environment_from_tools,
-                resolve_skill_attachments_with_environment, SkillAttachmentPolicySource,
-                SkillAttachmentResolution,
+                resolve_skill_attachments_with_environment,
             },
             submit_prompt::{
-                llm_compaction_pressure_gate_allows, resolve_llm_compaction_pressure_state,
-                PromptAssemblyTrace, PromptPressureInput,
+                PromptAssemblyTrace, PromptPressureInput, llm_compaction_pressure_gate_allows,
+                resolve_llm_compaction_pressure_state,
             },
         },
     },
@@ -503,6 +503,12 @@ impl RuntimeServices {
             package_state: handles.skill_package_state.clone(),
             skill_registry: handles.skill_registry.clone(),
             skill_catalog_cache: skill_catalog_cache.clone(),
+            authoring: Arc::new(crate::SkillAuthoringService::new_with_tools(
+                workspace_root.clone(),
+                Arc::new(zen_agent_adapters::FilesystemSkillPackageWriter::default()),
+                handles.extensions.clone(),
+                handles.tool_registry.clone(),
+            )),
             tools: handles.tool_registry.clone(),
             workspace_root: workspace_root.clone(),
             mcp_client: options.mcp_client.clone(),
@@ -2444,6 +2450,36 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn create_skill_package(
+        &self,
+        request: crate::CreateSkillPackageRequest,
+    ) -> anyhow::Result<crate::SkillAuthoringCreateSnapshot> {
+        self.services
+            .extensions
+            .create_skill_package(request)
+            .await
+            .map_err(anyhow::Error::new)
+    }
+    pub(crate) async fn check_skill_package(
+        &self,
+        request: crate::CheckSkillPackageRequest,
+    ) -> anyhow::Result<crate::SkillAuthoringCheckSnapshot> {
+        self.services
+            .extensions
+            .check_skill_package(request)
+            .await
+            .map_err(anyhow::Error::new)
+    }
+    pub(crate) async fn dry_run_skill_package(
+        &self,
+        request: crate::DryRunSkillPackageRequest,
+    ) -> anyhow::Result<crate::SkillAuthoringDryRunSnapshot> {
+        self.services
+            .extensions
+            .dry_run_skill_package(request)
+            .await
+            .map_err(anyhow::Error::new)
+    }
     pub(crate) async fn recommend_skills(
         &self,
         request: RecommendSkillsRequest,

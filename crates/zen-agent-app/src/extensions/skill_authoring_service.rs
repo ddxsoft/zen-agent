@@ -154,9 +154,8 @@ impl SkillAuthoringService {
         &self,
         request: CheckSkillPackageRequest,
     ) -> Result<super::skill_authoring::SkillAuthoringCheckSnapshot, SkillAuthoringCheckError> {
-        let request = validate_check_skill_package_request(request).map_err(|error| {
-            SkillAuthoringCheckError::CatalogReadFailed(format!("invalid request: {error}"))
-        })?;
+        let request = validate_check_skill_package_request(request)
+            .map_err(SkillAuthoringCheckError::Validation)?;
         check_skill_package_fresh(self.catalog.clone(), request).await
     }
 }

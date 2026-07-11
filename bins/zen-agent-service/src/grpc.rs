@@ -11,22 +11,21 @@ use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 use tokio_stream::{
-    wrappers::{ReceiverStream, TcpListenerStream},
     Stream,
+    wrappers::{ReceiverStream, TcpListenerStream},
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
-    load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, CredentialDefinition,
-    FeishuCallbackVerifier, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
-    InMemoryProtectedSecretBackend, LocalCredentialPool, LocalRuntimeBootstrapper,
-    LocalRuntimeCacheLifecycle, LocalRuntimeResolver, McpClientRouter, McpHttpClient,
-    McpHttpServerConfig, McpOAuthHttpClient, McpOAuthProtectedTokenStore,
-    McpPkceLoopbackCallbackListenerFactory, McpRoute, McpServerConfig, McpSseClient,
-    McpSseServerConfig, McpStdioClient, McpStdioServerConfig, OpenAiCompatibleChatModel,
-    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticFeishuCallbackSecretResolver,
-    StubChatModel,
+    AnthropicCompatibleChatModel, CredentialDefinition, FeishuCallbackVerifier,
+    FileRemoteRegistryCatalog, FilesystemSkillCatalog, InMemoryProtectedSecretBackend,
+    LocalCredentialPool, LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle,
+    LocalRuntimeResolver, McpClientRouter, McpHttpClient, McpHttpServerConfig, McpOAuthHttpClient,
+    McpOAuthProtectedTokenStore, McpPkceLoopbackCallbackListenerFactory, McpRoute, McpServerConfig,
+    McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
+    OpenAiCompatibleChatModel, SqliteRuntimeStateStore, StaticCompatibilityCatalog,
+    StaticFeishuCallbackSecretResolver, StubChatModel, load_mcp_server_configs_from_dir,
 };
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
@@ -53,7 +52,7 @@ use zen_agent_domain::{
     SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
 use zen_agent_llm_bridge::{
-    config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
+    config::{ZenAgentProviderStatusInput, provider_status_to_runtime_config},
     model::{TaiyiChatModel, TaiyiChatModelMetadata},
 };
 use zen_agent_ports::{
@@ -62,23 +61,6 @@ use zen_agent_ports::{
     ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
 };
 use zen_agent_proto::control::{
-    approval_control_server::{ApprovalControl, ApprovalControlServer},
-    autonomy_control_server::{AutonomyControl, AutonomyControlServer},
-    channel_control_server::{ChannelControl, ChannelControlServer},
-    compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
-    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
-    extension_control_server::{ExtensionControl, ExtensionControlServer},
-    health_control_server::{HealthControl, HealthControlServer},
-    learning_intent_control_server::{LearningIntentControl, LearningIntentControlServer},
-    memory_evidence_control_server::{MemoryEvidenceControl, MemoryEvidenceControlServer},
-    profile_control_server::{ProfileControl, ProfileControlServer},
-    provider_control_server::{ProviderControl, ProviderControlServer},
-    runtime_control_server::{RuntimeControl, RuntimeControlServer},
-    session_control_server::{SessionControl, SessionControlServer},
-    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
-    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
-    stewardship_control_server::{StewardshipControl, StewardshipControlServer},
-    task_control_server::{TaskControl, TaskControlServer},
     ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApplyMcpRegistryDraftReply, ApplyMcpRegistryDraftRequest, ApplyRuntimeCacheCleanupReply,
@@ -246,6 +228,23 @@ use zen_agent_proto::control::{
     ViewSkillPackageFileRequest, WaitForMcpPkceCallbackRequest, WatchSessionEventsReply,
     WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
+    approval_control_server::{ApprovalControl, ApprovalControlServer},
+    autonomy_control_server::{AutonomyControl, AutonomyControlServer},
+    channel_control_server::{ChannelControl, ChannelControlServer},
+    compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
+    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
+    extension_control_server::{ExtensionControl, ExtensionControlServer},
+    health_control_server::{HealthControl, HealthControlServer},
+    learning_intent_control_server::{LearningIntentControl, LearningIntentControlServer},
+    memory_evidence_control_server::{MemoryEvidenceControl, MemoryEvidenceControlServer},
+    profile_control_server::{ProfileControl, ProfileControlServer},
+    provider_control_server::{ProviderControl, ProviderControlServer},
+    runtime_control_server::{RuntimeControl, RuntimeControlServer},
+    session_control_server::{SessionControl, SessionControlServer},
+    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
+    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
+    stewardship_control_server::{StewardshipControl, StewardshipControlServer},
+    task_control_server::{TaskControl, TaskControlServer},
 };
 
 #[derive(Debug, Clone)]
@@ -1426,6 +1425,75 @@ impl ExtensionControl for ControlPlaneGrpc {
         Ok(tonic::Response::new(
             zen_agent_proto::control::RecommendSkillsReply {
                 snapshot: Some(map_skill_recommendation_snapshot(&snapshot)?),
+            },
+        ))
+    }
+    async fn create_skill_package(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::CreateSkillPackageRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::CreateSkillPackageReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .create_skill_package(zen_agent_app::CreateSkillPackageRequest {
+                workspace_id: request.workspace_id,
+                name: request.name,
+                description: request.description,
+                category: request.category,
+                tags: request.tags,
+            })
+            .await
+            .map_err(map_skill_authoring_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::CreateSkillPackageReply {
+                snapshot: Some(map_skill_authoring_create_snapshot(&snapshot)),
+            },
+        ))
+    }
+
+    async fn check_skill_package(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::CheckSkillPackageRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::CheckSkillPackageReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .check_skill_package(zen_agent_app::CheckSkillPackageRequest {
+                workspace_id: request.workspace_id,
+                name: request.name,
+            })
+            .await
+            .map_err(map_skill_authoring_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::CheckSkillPackageReply {
+                snapshot: Some(map_skill_authoring_check_snapshot(&snapshot)),
+            },
+        ))
+    }
+
+    async fn dry_run_skill_package(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::DryRunSkillPackageRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::DryRunSkillPackageReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .dry_run_skill_package(zen_agent_app::DryRunSkillPackageRequest {
+                workspace_id: request.workspace_id,
+                name: request.name,
+                fixture_prompt: request.fixture_prompt,
+            })
+            .await
+            .map_err(map_skill_authoring_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::DryRunSkillPackageReply {
+                snapshot: Some(map_skill_authoring_dry_run_snapshot(&snapshot)),
             },
         ))
     }
@@ -4591,7 +4659,7 @@ impl TaskControl for ControlPlaneGrpc {
             _ => {
                 return Err(tonic::Status::invalid_argument(
                     "unsupported plan review decision",
-                ))
+                ));
             }
         }
         .map_err(map_task_control_error)?;
@@ -6262,6 +6330,109 @@ fn map_skill_catalog_scope_metadata(
     }
 }
 
+fn map_skill_authoring_issue(
+    issue: &zen_agent_app::SkillAuthoringIssueSnapshot,
+) -> zen_agent_proto::control::SkillAuthoringIssueSnapshot {
+    zen_agent_proto::control::SkillAuthoringIssueSnapshot {
+        severity: issue.severity().as_str().to_owned(),
+        code: issue.code().as_str().to_owned(),
+        source_kind: issue.source_kind().as_str().to_owned(),
+        relative_source_path: issue.relative_source_path().map(str::to_owned),
+        line: issue.line(),
+        column: issue.column(),
+        message: issue.message().to_owned(),
+        next_action: issue.next_action().as_str().to_owned(),
+    }
+}
+fn map_skill_authoring_check_snapshot(
+    snapshot: &zen_agent_app::SkillAuthoringCheckSnapshot,
+) -> zen_agent_proto::control::SkillAuthoringCheckSnapshot {
+    zen_agent_proto::control::SkillAuthoringCheckSnapshot {
+        workspace_id: snapshot.workspace_id().to_owned(),
+        stable_name: snapshot.stable_name().to_owned(),
+        catalog_fingerprint: snapshot.catalog_fingerprint().to_owned(),
+        posture: snapshot.posture().as_str().to_owned(),
+        issues: snapshot
+            .issues()
+            .iter()
+            .map(map_skill_authoring_issue)
+            .collect(),
+        counts: Some(zen_agent_proto::control::SkillAuthoringIssueCounts {
+            errors: snapshot.counts().errors(),
+            warnings: snapshot.counts().warnings(),
+            infos: snapshot.counts().infos(),
+        }),
+        next_action: snapshot.next_action().as_str().to_owned(),
+    }
+}
+fn map_skill_authoring_create_snapshot(
+    snapshot: &zen_agent_app::SkillAuthoringCreateSnapshot,
+) -> zen_agent_proto::control::SkillAuthoringCreateSnapshot {
+    zen_agent_proto::control::SkillAuthoringCreateSnapshot {
+        workspace_id: snapshot.workspace_id().to_owned(),
+        stable_name: snapshot.stable_name().to_owned(),
+        relative_package_path: snapshot.relative_package_path().to_owned(),
+        posture: snapshot.posture().as_str().to_owned(),
+        check: snapshot.check().map(map_skill_authoring_check_snapshot),
+        failure_reason: snapshot
+            .failure_reason()
+            .map(|reason| reason.as_str().to_owned()),
+        next_action: snapshot.next_action().as_str().to_owned(),
+    }
+}
+fn map_skill_authoring_dry_run_snapshot(
+    snapshot: &zen_agent_app::SkillAuthoringDryRunSnapshot,
+) -> zen_agent_proto::control::SkillAuthoringDryRunSnapshot {
+    zen_agent_proto::control::SkillAuthoringDryRunSnapshot {
+        check: Some(map_skill_authoring_check_snapshot(snapshot.check())),
+        simulation_posture: snapshot.simulation_posture().as_str().to_owned(),
+        attachment_reasons: snapshot
+            .attachment_reasons()
+            .iter()
+            .map(|x| x.as_str().to_owned())
+            .collect(),
+        blocks: snapshot
+            .blocks()
+            .iter()
+            .map(
+                |x| zen_agent_proto::control::SkillAuthoringBlockSummarySnapshot {
+                    title: x.title().to_owned(),
+                    estimated_bytes: x.estimated_bytes(),
+                    included: x.included(),
+                    reason: x.reason().map(|reason| reason.as_str().to_owned()),
+                },
+            )
+            .collect(),
+        rendered_preview: snapshot.rendered_preview().to_owned(),
+        rendered_digest: snapshot.rendered_digest().to_owned(),
+        estimated_bytes: snapshot.estimated_bytes(),
+        estimated_tokens: snapshot.estimated_tokens(),
+        limit_bytes: snapshot.limit_bytes(),
+        budget_posture: snapshot.budget_posture().as_str().to_owned(),
+        requirements: snapshot
+            .requirements()
+            .iter()
+            .map(
+                |x| zen_agent_proto::control::SkillAuthoringRequirementSnapshot {
+                    kind: x.kind().as_str().to_owned(),
+                    name: x.name().to_owned(),
+                    available: x.available(),
+                },
+            )
+            .collect(),
+        would_require: snapshot
+            .would_require()
+            .iter()
+            .map(
+                |x| zen_agent_proto::control::SkillAuthoringWouldRequireSnapshot {
+                    kind: x.kind().as_str().to_owned(),
+                    reason: x.reason().as_str().to_owned(),
+                },
+            )
+            .collect(),
+        side_effects: snapshot.side_effects().as_str().to_owned(),
+    }
+}
 fn map_skill_recommendation_snapshot(
     snapshot: &zen_agent_app::SkillRecommendationSnapshot,
 ) -> Result<zen_agent_proto::control::SkillRecommendationSnapshot, tonic::Status> {
@@ -6478,6 +6649,49 @@ fn map_skill_catalog_error(error: anyhow::Error) -> tonic::Status {
     internal_error(error)
 }
 
+fn map_skill_authoring_error(error: anyhow::Error) -> tonic::Status {
+    if let Some(error) = error.downcast_ref::<zen_agent_app::SkillAuthoringCreateError>() {
+        return match error {
+            zen_agent_app::SkillAuthoringCreateError::Validation(error) => {
+                tonic::Status::invalid_argument(error.to_string())
+            }
+            zen_agent_app::SkillAuthoringCreateError::InvalidTarget { stable_name } => {
+                tonic::Status::invalid_argument(format!(
+                    "invalid skill package target: {stable_name}"
+                ))
+            }
+            zen_agent_app::SkillAuthoringCreateError::AlreadyExists { stable_name } => {
+                tonic::Status::already_exists(format!(
+                    "skill package already exists: {stable_name}"
+                ))
+            }
+            _ => tonic::Status::internal("skill authoring operation failed"),
+        };
+    }
+    if let Some(error) = error.downcast_ref::<zen_agent_app::SkillAuthoringCheckError>() {
+        return match error {
+            zen_agent_app::SkillAuthoringCheckError::Validation(error) => {
+                tonic::Status::invalid_argument(error.to_string())
+            }
+            zen_agent_app::SkillAuthoringCheckError::NotFound { stable_name, .. } => {
+                tonic::Status::not_found(format!("skill package not found: {stable_name}"))
+            }
+            _ => tonic::Status::internal("skill authoring operation failed"),
+        };
+    }
+    if let Some(error) = error.downcast_ref::<zen_agent_app::SkillAuthoringDryRunError>() {
+        return match error {
+            zen_agent_app::SkillAuthoringDryRunError::Validation(error) => {
+                tonic::Status::invalid_argument(error.to_string())
+            }
+            zen_agent_app::SkillAuthoringDryRunError::NotFound { stable_name } => {
+                tonic::Status::not_found(format!("skill package not found: {stable_name}"))
+            }
+            _ => tonic::Status::internal("skill authoring operation failed"),
+        };
+    }
+    tonic::Status::internal("skill authoring operation failed")
+}
 fn map_skill_recommendation_error(error: anyhow::Error) -> tonic::Status {
     if let Some(validation) =
         error.downcast_ref::<zen_agent_app::SkillRecommendationValidationError>()
@@ -6556,11 +6770,7 @@ fn map_stewardship_error(error: anyhow::Error) -> tonic::Status {
 }
 
 fn limit_or_default(limit: u32, default: usize) -> usize {
-    if limit == 0 {
-        default
-    } else {
-        limit as usize
-    }
+    if limit == 0 { default } else { limit as usize }
 }
 
 fn optional_non_empty(value: String) -> Option<String> {
@@ -6833,7 +7043,7 @@ fn dependency_declaration_from_values(
         _ => {
             return Err(tonic::Status::invalid_argument(
                 "unsupported dependency manager",
-            ))
+            ));
         }
     };
     Ok(DependencyPreparationDeclaration {

@@ -11,11 +11,13 @@ use zen_agent_ports::{ExtensionCatalogPort, SkillPackageCatalogSourceRevision};
 
 use super::skill_authoring::{
     SkillAuthoringCheckSnapshot, SkillAuthoringIssueInput, SkillAuthoringSnapshotSafetyError,
-    ValidatedCheckSkillPackageRequest, build_skill_authoring_check_snapshot,
+    SkillAuthoringValidationError, ValidatedCheckSkillPackageRequest,
+    build_skill_authoring_check_snapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkillAuthoringCheckError {
+    Validation(SkillAuthoringValidationError),
     NotFound {
         workspace_id: String,
         stable_name: String,
@@ -28,6 +30,7 @@ pub enum SkillAuthoringCheckError {
 impl std::fmt::Display for SkillAuthoringCheckError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Validation(error) => write!(f, "skill authoring request is invalid: {error}"),
             Self::NotFound { stable_name, .. } => {
                 write!(f, "skill package not found: {stable_name}")
             }

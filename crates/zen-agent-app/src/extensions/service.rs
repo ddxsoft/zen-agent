@@ -97,6 +97,18 @@ pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
         &self,
         request: ExplainSkillCatalogRequest,
     ) -> Result<SkillCatalogExplainSnapshot>;
+    async fn create_skill_package(
+        &self,
+        request: crate::CreateSkillPackageRequest,
+    ) -> Result<crate::SkillAuthoringCreateSnapshot>;
+    async fn check_skill_package(
+        &self,
+        request: crate::CheckSkillPackageRequest,
+    ) -> Result<crate::SkillAuthoringCheckSnapshot>;
+    async fn dry_run_skill_package(
+        &self,
+        request: crate::DryRunSkillPackageRequest,
+    ) -> Result<crate::SkillAuthoringDryRunSnapshot>;
     async fn recommend_skills(
         &self,
         request: RecommendSkillsRequest,
@@ -372,6 +384,24 @@ impl<'a> ExtensionsAppService<'a> {
         self.runtime.explain_skill_catalog(request).await
     }
 
+    pub async fn create_skill_package(
+        &self,
+        request: crate::CreateSkillPackageRequest,
+    ) -> Result<crate::SkillAuthoringCreateSnapshot> {
+        self.runtime.create_skill_package(request).await
+    }
+    pub async fn check_skill_package(
+        &self,
+        request: crate::CheckSkillPackageRequest,
+    ) -> Result<crate::SkillAuthoringCheckSnapshot> {
+        self.runtime.check_skill_package(request).await
+    }
+    pub async fn dry_run_skill_package(
+        &self,
+        request: crate::DryRunSkillPackageRequest,
+    ) -> Result<crate::SkillAuthoringDryRunSnapshot> {
+        self.runtime.dry_run_skill_package(request).await
+    }
     pub async fn recommend_skills(
         &self,
         request: RecommendSkillsRequest,
