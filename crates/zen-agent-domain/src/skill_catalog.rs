@@ -70,6 +70,30 @@ string_code!(SkillAuthoringPosture {
     Created => "skill.authoring.created",
     CreatedButValidationFailed => "skill.authoring.created_but_validation_failed",
 });
+string_code!(SkillAuthoringSimulationPosture {
+    Attachable => "skill.authoring.simulation.attachable",
+    SetupNeeded => "skill.authoring.simulation.setup_needed",
+    Blocked => "skill.authoring.simulation.blocked",
+    OverBudget => "skill.authoring.simulation.over_budget",
+});
+string_code!(SkillAuthoringBudgetPosture {
+    WithinLimit => "skill.authoring.budget.within_limit",
+    ExceedsLimit => "skill.authoring.budget.exceeds_limit",
+});
+string_code!(SkillAuthoringRequirementKind {
+    Tool => "skill.authoring.requirement.tool",
+    Toolset => "skill.authoring.requirement.toolset",
+    Environment => "skill.authoring.requirement.environment",
+    Config => "skill.authoring.requirement.config",
+    Executable => "skill.authoring.requirement.executable",
+    Mcp => "skill.authoring.requirement.mcp",
+});
+string_code!(SkillAuthoringWouldRequireKind {
+    Readiness => "skill.authoring.would_require.readiness",
+    Approval => "skill.authoring.would_require.approval",
+    Sandbox => "skill.authoring.would_require.sandbox",
+    Budget => "skill.authoring.would_require.budget",
+});
 string_code!(SkillAuthoringSeverity {
     Error => "skill.authoring.severity.error",
     Warning => "skill.authoring.severity.warning",

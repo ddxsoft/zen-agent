@@ -1,11 +1,16 @@
 use zen_agent_app::{
-    SkillAttachmentDecision, SkillAttachmentPolicy, SkillRuntimeEnvironmentSnapshot,
-    evaluate_skill_package_attachment,
+    SkillAttachmentDecision, SkillAttachmentPolicy, SkillAuthoringBlockSummaryInput,
+    SkillAuthoringRequirementInput, SkillAuthoringWouldRequireInput, SkillIndexEntry,
+    SkillRuntimeEnvironmentSnapshot, build_skill_authoring_check_snapshot,
+    build_skill_authoring_dry_run_snapshot, evaluate_skill_package_attachment,
+    project_skill_authoring_render, render_available_skill_index, render_skill_context,
 };
 use zen_agent_domain::{
-    SkillContextBlock, SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat,
-    SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict,
-    SkillPackageSource, SkillPackageSourceKind,
+    SkillActionReasonCode, SkillAuthoringBudgetPosture, SkillAuthoringRequirementKind,
+    SkillAuthoringSimulationPosture, SkillAuthoringWouldRequireKind, SkillContextBlock,
+    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
+    SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
+    SkillPackageSourceKind, SkillReasonCode,
 };
 
 fn environment() -> SkillRuntimeEnvironmentSnapshot {
@@ -107,4 +112,144 @@ fn shared_attachment_evaluator_preserves_fallback_and_platform_decisions() {
     let mut platform = package("skill.platform");
     platform.conditions.platforms = vec!["linux".to_owned()];
     assert_eq!(skip_reason(platform), "platform_mismatch");
+}
+
+fn clean_check() -> zen_agent_app::SkillAuthoringCheckSnapshot {
+    build_skill_authoring_check_snapshot(
+        "workspace-1".into(),
+        "skill-allowed".into(),
+        "sha256:abc".into(),
+        vec![],
+        SkillActionReasonCode::DryRunSkillPackage,
+    )
+    .unwrap()
+}
+
+#[test]
+fn shared_renderer_matches_production_skill_block_and_index_text() {
+    let blocks = vec![SkillContextBlock::new("Review", "Inspect the API.")];
+    assert_eq!(
+        render_skill_context(&blocks),
+        "\n\nLoaded skill blocks:\n- Review: Inspect the API.\n"
+    );
+    let index = vec![SkillIndexEntry {
+        name: "rust-review".into(),
+        description: "Review Rust APIs safely.".into(),
+        source: "workspace".into(),
+        category: "engineering".into(),
+        scan_verdict: "Allow".into(),
+        readiness_state: "ready".into(),
+        is_attachable: true,
+    }];
+    assert_eq!(
+        render_available_skill_index(&index),
+        "\n\nAvailable local skills:\n- rust-review [source=workspace category=engineering scan=Allow readiness=ready attachable=true]: Review Rust APIs safely.\n"
+    );
+}
+
+#[test]
+fn dry_run_render_projection_reports_bytes_tokens_digest_and_budget_posture() {
+    let projection = project_skill_authoring_render(
+        &[SkillContextBlock::new("Review", "Inspect the API.")],
+        &[],
+    );
+    assert_eq!(
+        projection.estimated_bytes as usize,
+        projection.rendered.len()
+    );
+    assert_eq!(
+        projection.estimated_tokens,
+        (projection.estimated_bytes + 3) / 4
+    );
+    assert_eq!(projection.limit_bytes, 16 * 1024);
+    assert!(projection.digest.starts_with("sha256:"));
+    assert_eq!(
+        projection.budget_posture,
+        SkillAuthoringBudgetPosture::WithinLimit
+    );
+    let over = project_skill_authoring_render(
+        &[SkillContextBlock::new("Large", "x".repeat(16 * 1024))],
+        &[],
+    );
+    assert_eq!(
+        over.budget_posture,
+        SkillAuthoringBudgetPosture::ExceedsLimit
+    );
+}
+
+#[test]
+fn dry_run_snapshot_sorts_blocks_requirements_and_would_require_evidence() {
+    let snapshot = build_skill_authoring_dry_run_snapshot(
+        clean_check(),
+        SkillAuthoringSimulationPosture::SetupNeeded,
+        vec![SkillReasonCode::SetupRequired],
+        vec![
+            SkillAuthoringBlockSummaryInput {
+                title: "Skipped".into(),
+                estimated_bytes: 7,
+                included: false,
+                reason: Some(SkillReasonCode::RequiredToolMissing),
+            },
+            SkillAuthoringBlockSummaryInput {
+                title: "Included".into(),
+                estimated_bytes: 8,
+                included: true,
+                reason: None,
+            },
+        ],
+        "preview".into(),
+        "sha256:def".into(),
+        7,
+        2,
+        16 * 1024,
+        SkillAuthoringBudgetPosture::WithinLimit,
+        vec![
+            SkillAuthoringRequirementInput {
+                kind: SkillAuthoringRequirementKind::Toolset,
+                name: "browser".into(),
+                available: false,
+            },
+            SkillAuthoringRequirementInput {
+                kind: SkillAuthoringRequirementKind::Tool,
+                name: "native.echo".into(),
+                available: true,
+            },
+        ],
+        vec![SkillAuthoringWouldRequireInput {
+            kind: SkillAuthoringWouldRequireKind::Readiness,
+            reason: SkillReasonCode::SetupRequired,
+        }],
+    )
+    .unwrap();
+    assert_eq!(snapshot.blocks()[0].title(), "Included");
+    assert_eq!(snapshot.requirements()[0].name(), "native.echo");
+    assert_eq!(snapshot.would_require().len(), 1);
+    assert_eq!(
+        snapshot.simulation_posture(),
+        &SkillAuthoringSimulationPosture::SetupNeeded
+    );
+}
+
+#[test]
+fn dry_run_snapshot_bounds_preview_and_rejects_secret_or_absolute_path_content() {
+    let build = |preview: String| {
+        build_skill_authoring_dry_run_snapshot(
+            clean_check(),
+            SkillAuthoringSimulationPosture::Attachable,
+            vec![],
+            vec![],
+            preview,
+            "sha256:def".into(),
+            2048,
+            512,
+            16 * 1024,
+            SkillAuthoringBudgetPosture::WithinLimit,
+            vec![],
+            vec![],
+        )
+    };
+    let bounded = build(format!("{}界", "a".repeat(1022))).unwrap();
+    assert!(bounded.rendered_preview().len() <= 1024);
+    assert!(build("api_key=secret".into()).is_err());
+    assert!(build("C:\\workspace\\secret.txt".into()).is_err());
 }

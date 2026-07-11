@@ -247,7 +247,9 @@ pub use skill_candidate::{
 pub use skill_catalog::{
     catalog_reason_from_lifecycle, catalog_reason_from_package_readiness,
     evaluate_skill_availability, SkillActionReasonCode, SkillAuthoringIssueCode,
-    SkillAuthoringPosture, SkillAuthoringSeverity, SkillAuthoringSourceKind, SkillAvailability,
+    SkillAuthoringBudgetPosture, SkillAuthoringPosture, SkillAuthoringRequirementKind,
+    SkillAuthoringSeverity, SkillAuthoringSimulationPosture, SkillAuthoringSourceKind,
+    SkillAuthoringWouldRequireKind, SkillAvailability,
     SkillAvailabilityEvaluation, SkillAvailabilityEvaluationInput, SkillCatalogEntryIdentity,
     SkillReasonCode, SkillRecommendationPosture,
 };

@@ -99,6 +99,8 @@ pub use extensions::skill_attachment_evaluator::{
     derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
 };
 pub use extensions::skill_authoring::{
+    SkillAuthoringBlockSummaryInput, SkillAuthoringBlockSummarySnapshot,
+    SkillAuthoringWouldRequireInput, SkillAuthoringWouldRequireSnapshot,
     CheckSkillPackageRequest, CreateSkillPackageRequest, DryRunSkillPackageRequest,
     MAX_SKILL_AUTHORING_CATEGORY_BYTES, MAX_SKILL_AUTHORING_DESCRIPTION_BYTES,
     MAX_SKILL_AUTHORING_NAME_BYTES, MAX_SKILL_AUTHORING_PROMPT_BYTES,
@@ -116,6 +118,16 @@ pub use extensions::skill_authoring_check::{SkillAuthoringCheckError, check_skil
 pub use extensions::skill_authoring_service::{SkillAuthoringCreateError, SkillAuthoringService};
 pub use extensions::skill_authoring_template::render_skill_package_template;
 pub use zen_agent_domain::SkillAuthoringPosture;
+
+pub use extensions::skill_prompt_renderer::{
+    build_skill_index_entries, project_skill_authoring_render, render_available_skill_index,
+    render_skill_context, SkillAuthoringRenderProjection, SkillIndexEntry,
+    MAX_SKILL_DRY_RUN_RENDERED_BYTES,
+};
+pub use zen_agent_domain::{
+    SkillAuthoringBudgetPosture, SkillAuthoringRequirementKind, SkillAuthoringSimulationPosture,
+    SkillAuthoringWouldRequireKind,
+};
 
 pub use extensions::skill_recommendation::{
     DEFAULT_SKILL_RECOMMENDATION_LIMIT, MAX_SKILL_RECOMMENDATION_LIMIT,

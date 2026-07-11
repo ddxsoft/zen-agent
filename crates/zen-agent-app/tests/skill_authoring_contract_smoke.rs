@@ -1,7 +1,7 @@
 use zen_agent_app::{
-    validate_check_skill_package_request, validate_create_skill_package_request,
-    validate_dry_run_skill_package_request, CheckSkillPackageRequest, CreateSkillPackageRequest,
-    DryRunSkillPackageRequest, SkillAuthoringValidationError,
+    CheckSkillPackageRequest, CreateSkillPackageRequest, DryRunSkillPackageRequest,
+    SkillAuthoringValidationError, validate_check_skill_package_request,
+    validate_create_skill_package_request, validate_dry_run_skill_package_request,
 };
 
 fn create_request() -> CreateSkillPackageRequest {
@@ -134,12 +134,13 @@ fn validation_error_survives_anyhow_boundary_without_raw_input() {
 }
 
 use zen_agent_app::{
-    build_skill_authoring_check_snapshot, build_skill_authoring_dry_run_snapshot,
     SkillAuthoringIssueInput, SkillAuthoringRequirementInput, SkillAuthoringSnapshotSafetyError,
+    build_skill_authoring_check_snapshot, build_skill_authoring_dry_run_snapshot,
 };
 use zen_agent_domain::{
-    SkillActionReasonCode, SkillAuthoringIssueCode, SkillAuthoringPosture, SkillAuthoringSeverity,
-    SkillAuthoringSourceKind, SkillReasonCode,
+    SkillActionReasonCode, SkillAuthoringBudgetPosture, SkillAuthoringIssueCode,
+    SkillAuthoringPosture, SkillAuthoringRequirementKind, SkillAuthoringSeverity,
+    SkillAuthoringSimulationPosture, SkillAuthoringSourceKind, SkillReasonCode,
 };
 
 fn issue(
@@ -212,7 +213,7 @@ fn snapshot_rejects_paths_secrets_and_unsafe_unknown_codes() {
         "../secret.txt",
         "a\\secret.txt",
     ] {
-        let mut x = issue(
+        let x = issue(
             SkillAuthoringSeverity::Error,
             SkillAuthoringIssueCode::MetadataMissing,
             Some(path),
@@ -234,27 +235,31 @@ fn snapshot_rejects_paths_secrets_and_unsafe_unknown_codes() {
         Some("SKILL.md"),
     );
     x.message = "api_key=sk-secret-value".into();
-    assert!(build_skill_authoring_check_snapshot(
-        "workspace-1".into(),
-        "rust-review".into(),
-        "sha256:abc".into(),
-        vec![x],
-        SkillActionReasonCode::FixAuthoringIssues
-    )
-    .is_err());
+    assert!(
+        build_skill_authoring_check_snapshot(
+            "workspace-1".into(),
+            "rust-review".into(),
+            "sha256:abc".into(),
+            vec![x],
+            SkillActionReasonCode::FixAuthoringIssues
+        )
+        .is_err()
+    );
     let x = issue(
         SkillAuthoringSeverity::Error,
         SkillAuthoringIssueCode::Unknown("bad/value".into()),
         Some("SKILL.md"),
     );
-    assert!(build_skill_authoring_check_snapshot(
-        "workspace-1".into(),
-        "rust-review".into(),
-        "sha256:abc".into(),
-        vec![x],
-        SkillActionReasonCode::FixAuthoringIssues
-    )
-    .is_err());
+    assert!(
+        build_skill_authoring_check_snapshot(
+            "workspace-1".into(),
+            "rust-review".into(),
+            "sha256:abc".into(),
+            vec![x],
+            SkillActionReasonCode::FixAuthoringIssues
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -269,15 +274,21 @@ fn dry_run_snapshot_bounds_preview_and_fixes_side_effect_marker() {
     .unwrap();
     let snapshot = build_skill_authoring_dry_run_snapshot(
         check,
+        SkillAuthoringSimulationPosture::Attachable,
+        vec![],
         vec![],
         "界".repeat(500),
         "sha256:def".into(),
         1500,
         375,
+        16 * 1024,
+        SkillAuthoringBudgetPosture::WithinLimit,
         vec![SkillAuthoringRequirementInput {
-            kind: "tool".into(),
+            kind: SkillAuthoringRequirementKind::Tool,
             name: "native.echo".into(),
+            available: true,
         }],
+        vec![],
     )
     .unwrap();
     assert_eq!(
@@ -285,6 +296,47 @@ fn dry_run_snapshot_bounds_preview_and_fixes_side_effect_marker() {
         &SkillReasonCode::AuthoringSideEffectsNone
     );
     assert!(snapshot.rendered_preview().len() <= 1024);
-    assert_eq!(snapshot.requirements()[0].kind(), "tool");
+    assert_eq!(
+        snapshot.requirements()[0].kind(),
+        &SkillAuthoringRequirementKind::Tool
+    );
     assert_eq!(snapshot.requirements()[0].name(), "native.echo");
+}
+
+#[test]
+fn dry_run_snapshot_rejects_secret_like_and_absolute_path_preview_text() {
+    for preview in [
+        "api_key=sk-secret-value",
+        "see C:\\workspace\\secret.txt",
+        "/workspace/secret.txt",
+    ] {
+        let check = build_skill_authoring_check_snapshot(
+            "workspace-1".into(),
+            "rust-review".into(),
+            "sha256:abc".into(),
+            vec![],
+            SkillActionReasonCode::DryRunSkillPackage,
+        )
+        .unwrap();
+        assert_eq!(
+            build_skill_authoring_dry_run_snapshot(
+                check,
+                SkillAuthoringSimulationPosture::Attachable,
+                vec![],
+                vec![],
+                preview.into(),
+                "sha256:def".into(),
+                128,
+                32,
+                16 * 1024,
+                SkillAuthoringBudgetPosture::WithinLimit,
+                vec![],
+                vec![],
+            )
+            .unwrap_err(),
+            SkillAuthoringSnapshotSafetyError {
+                field: "rendered_preview"
+            }
+        );
+    }
 }

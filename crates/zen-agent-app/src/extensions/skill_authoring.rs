@@ -107,10 +107,18 @@ impl std::fmt::Display for SkillAuthoringValidationError {
             Self::InvalidName => f.write_str("skill authoring name is invalid"),
             Self::InvalidDescription => f.write_str("skill authoring description is invalid"),
             Self::InvalidCategory => f.write_str("skill authoring category is invalid"),
-            Self::TooManyTags { actual, maximum } => write!(f, "skill authoring has {actual} tags; maximum is {maximum}"),
+            Self::TooManyTags { actual, maximum } => {
+                write!(f, "skill authoring has {actual} tags; maximum is {maximum}")
+            }
             Self::InvalidTag => f.write_str("skill authoring tag is invalid"),
             Self::EmptyPrompt => f.write_str("skill authoring fixture prompt must not be empty"),
-            Self::PromptTooLarge { actual_bytes, maximum_bytes } => write!(f, "skill authoring fixture prompt is {actual_bytes} bytes; maximum is {maximum_bytes}"),
+            Self::PromptTooLarge {
+                actual_bytes,
+                maximum_bytes,
+            } => write!(
+                f,
+                "skill authoring fixture prompt is {actual_bytes} bytes; maximum is {maximum_bytes}"
+            ),
         }
     }
 }
@@ -223,8 +231,10 @@ pub fn validate_dry_run_skill_package_request(
 }
 
 use zen_agent_domain::{
-    SkillActionReasonCode, SkillAuthoringIssueCode, SkillAuthoringPosture, SkillAuthoringSeverity,
-    SkillAuthoringSourceKind, SkillReasonCode,
+    SkillActionReasonCode, SkillAuthoringBudgetPosture, SkillAuthoringIssueCode,
+    SkillAuthoringPosture, SkillAuthoringRequirementKind, SkillAuthoringSeverity,
+    SkillAuthoringSimulationPosture, SkillAuthoringSourceKind, SkillAuthoringWouldRequireKind,
+    SkillReasonCode,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,9 +249,22 @@ pub struct SkillAuthoringIssueInput {
     pub next_action: SkillActionReasonCode,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringBlockSummaryInput {
+    pub title: String,
+    pub estimated_bytes: u32,
+    pub included: bool,
+    pub reason: Option<SkillReasonCode>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillAuthoringRequirementInput {
-    pub kind: String,
+    pub kind: SkillAuthoringRequirementKind,
     pub name: String,
+    pub available: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringWouldRequireInput {
+    pub kind: SkillAuthoringWouldRequireKind,
+    pub reason: SkillReasonCode,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillAuthoringIssueSnapshot {
@@ -364,35 +387,84 @@ impl SkillAuthoringCreateSnapshot {
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringBlockSummarySnapshot {
+    title: String,
+    estimated_bytes: u32,
+    included: bool,
+    reason: Option<SkillReasonCode>,
+}
+impl SkillAuthoringBlockSummarySnapshot {
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+    pub fn estimated_bytes(&self) -> u32 {
+        self.estimated_bytes
+    }
+    pub fn included(&self) -> bool {
+        self.included
+    }
+    pub fn reason(&self) -> Option<&SkillReasonCode> {
+        self.reason.as_ref()
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillAuthoringRequirementSnapshot {
-    kind: String,
+    kind: SkillAuthoringRequirementKind,
     name: String,
+    available: bool,
 }
 impl SkillAuthoringRequirementSnapshot {
-    pub fn kind(&self) -> &str {
+    pub fn kind(&self) -> &SkillAuthoringRequirementKind {
         &self.kind
     }
     pub fn name(&self) -> &str {
         &self.name
     }
+    pub fn available(&self) -> bool {
+        self.available
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringWouldRequireSnapshot {
+    kind: SkillAuthoringWouldRequireKind,
+    reason: SkillReasonCode,
+}
+impl SkillAuthoringWouldRequireSnapshot {
+    pub fn kind(&self) -> &SkillAuthoringWouldRequireKind {
+        &self.kind
+    }
+    pub fn reason(&self) -> &SkillReasonCode {
+        &self.reason
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillAuthoringDryRunSnapshot {
     check: SkillAuthoringCheckSnapshot,
+    simulation_posture: SkillAuthoringSimulationPosture,
     attachment_reasons: Vec<SkillReasonCode>,
+    blocks: Vec<SkillAuthoringBlockSummarySnapshot>,
     rendered_preview: String,
     rendered_digest: String,
     estimated_bytes: u32,
     estimated_tokens: u32,
+    limit_bytes: u32,
+    budget_posture: SkillAuthoringBudgetPosture,
     requirements: Vec<SkillAuthoringRequirementSnapshot>,
+    would_require: Vec<SkillAuthoringWouldRequireSnapshot>,
     side_effects: SkillReasonCode,
 }
 impl SkillAuthoringDryRunSnapshot {
     pub fn check(&self) -> &SkillAuthoringCheckSnapshot {
         &self.check
     }
+    pub fn simulation_posture(&self) -> &SkillAuthoringSimulationPosture {
+        &self.simulation_posture
+    }
     pub fn attachment_reasons(&self) -> &[SkillReasonCode] {
         &self.attachment_reasons
+    }
+    pub fn blocks(&self) -> &[SkillAuthoringBlockSummarySnapshot] {
+        &self.blocks
     }
     pub fn rendered_preview(&self) -> &str {
         &self.rendered_preview
@@ -406,8 +478,17 @@ impl SkillAuthoringDryRunSnapshot {
     pub fn estimated_tokens(&self) -> u32 {
         self.estimated_tokens
     }
+    pub fn limit_bytes(&self) -> u32 {
+        self.limit_bytes
+    }
+    pub fn budget_posture(&self) -> &SkillAuthoringBudgetPosture {
+        &self.budget_posture
+    }
     pub fn requirements(&self) -> &[SkillAuthoringRequirementSnapshot] {
         &self.requirements
+    }
+    pub fn would_require(&self) -> &[SkillAuthoringWouldRequireSnapshot] {
+        &self.would_require
     }
     pub fn side_effects(&self) -> &SkillReasonCode {
         &self.side_effects
@@ -616,15 +697,21 @@ pub fn build_skill_authoring_create_snapshot(
 }
 pub fn build_skill_authoring_dry_run_snapshot(
     check: SkillAuthoringCheckSnapshot,
+    simulation_posture: SkillAuthoringSimulationPosture,
     attachment_reasons: Vec<SkillReasonCode>,
+    blocks: Vec<SkillAuthoringBlockSummaryInput>,
     rendered_preview: String,
     rendered_digest: String,
     estimated_bytes: u32,
     estimated_tokens: u32,
+    limit_bytes: u32,
+    budget_posture: SkillAuthoringBudgetPosture,
     requirements: Vec<SkillAuthoringRequirementInput>,
+    would_require: Vec<SkillAuthoringWouldRequireInput>,
 ) -> Result<SkillAuthoringDryRunSnapshot, SkillAuthoringSnapshotSafetyError> {
-    for x in &attachment_reasons {
-        validate_code("attachment_reason", x.as_str())?
+    validate_code("simulation_posture", simulation_posture.as_str())?;
+    for reason in &attachment_reasons {
+        validate_code("attachment_reason", reason.as_str())?;
     }
     validate_code("rendered_digest", &rendered_digest)?;
     if !safe_rendered_preview(&rendered_preview) {
@@ -632,23 +719,78 @@ pub fn build_skill_authoring_dry_run_snapshot(
             field: "rendered_preview",
         });
     }
-    let mut output = Vec::new();
-    for x in requirements {
-        validate_code("requirement_kind", &x.kind)?;
-        validate_code("requirement_name", &x.name)?;
-        output.push(SkillAuthoringRequirementSnapshot {
-            kind: x.kind,
-            name: x.name,
-        })
+    let mut block_output = Vec::new();
+    for block in blocks {
+        if block.title.is_empty() || block.title.len() > 256 || contains_secret_like(&block.title) {
+            return Err(SkillAuthoringSnapshotSafetyError {
+                field: "block_title",
+            });
+        }
+        if let Some(reason) = &block.reason {
+            validate_code("block_reason", reason.as_str())?;
+        }
+        block_output.push(SkillAuthoringBlockSummarySnapshot {
+            title: block.title,
+            estimated_bytes: block.estimated_bytes,
+            included: block.included,
+            reason: block.reason,
+        });
     }
+    block_output.sort_by(|a, b| {
+        b.included
+            .cmp(&a.included)
+            .then_with(|| a.title.cmp(&b.title))
+            .then_with(|| {
+                a.reason
+                    .as_ref()
+                    .map(|x| x.as_str())
+                    .cmp(&b.reason.as_ref().map(|x| x.as_str()))
+            })
+    });
+    let mut requirement_output = Vec::new();
+    for item in requirements {
+        validate_code("requirement_kind", item.kind.as_str())?;
+        validate_code("requirement_name", &item.name)?;
+        requirement_output.push(SkillAuthoringRequirementSnapshot {
+            kind: item.kind,
+            name: item.name,
+            available: item.available,
+        });
+    }
+    requirement_output.sort_by(|a, b| {
+        a.kind
+            .as_str()
+            .cmp(b.kind.as_str())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let mut evidence_output = Vec::new();
+    for item in would_require {
+        validate_code("would_require_kind", item.kind.as_str())?;
+        validate_code("would_require_reason", item.reason.as_str())?;
+        evidence_output.push(SkillAuthoringWouldRequireSnapshot {
+            kind: item.kind,
+            reason: item.reason,
+        });
+    }
+    evidence_output.sort_by(|a, b| {
+        a.kind
+            .as_str()
+            .cmp(b.kind.as_str())
+            .then_with(|| a.reason.as_str().cmp(b.reason.as_str()))
+    });
     Ok(SkillAuthoringDryRunSnapshot {
         check,
+        simulation_posture,
         attachment_reasons,
+        blocks: block_output,
         rendered_preview: bounded_preview(rendered_preview),
         rendered_digest,
         estimated_bytes,
         estimated_tokens,
-        requirements: output,
+        limit_bytes,
+        budget_posture,
+        requirements: requirement_output,
+        would_require: evidence_output,
         side_effects: SkillReasonCode::AuthoringSideEffectsNone,
     })
 }
