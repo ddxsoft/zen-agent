@@ -4975,7 +4975,7 @@ async fn v0_13_2_release_closure_freezes_authoring_limits_and_rollback() {
         "docs/operations/2026-07-12-zen-agent-v0.13.2-rollback-boundary.md",
         "docs/plans/v0.13.2/2026-07-11-zen-agent-v0.13.2-m1-implementation-evidence.md",
         "docs/plans/v0.13.2/2026-07-11-zen-agent-v0.13.2-m2-implementation-evidence.md",
-        "docs/plans/v0.13.2/2026-07-12-zen-agent-v0.13.2-m3-implementation-evidence.md",
+        "docs/plans/v0.13.2/2026-07-11-zen-agent-v0.13.2-m3-implementation-evidence.md",
         "docs/plans/v0.13.2/2026-07-12-zen-agent-v0.13.2-m4-implementation-evidence.md",
         "docs/quality/test-coverage-matrix.md",
     ];
