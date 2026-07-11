@@ -6141,3 +6141,47 @@ pub async fn run_watch_task_command(
         .collect::<Vec<_>>()
         .join("\n"))
 }
+pub fn format_skill_authoring_create(snapshot: &client::SkillAuthoringCreateSnapshot) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("posture: {}\n", snapshot.posture.as_str()));
+    if let Some(reason) = &snapshot.failure_reason {
+        out.push_str(&format!("failure_reason: {}\n", reason.as_str()));
+    }
+    out.push_str(&format!("check_counts: errors={} warnings={} infos={}\n", 
+        snapshot.check.counts.errors, snapshot.check.counts.warnings, snapshot.check.counts.infos));
+    out.push_str(&format!("next_action: {}\n", snapshot.next_action.as_str()));
+    out
+}
+
+pub fn format_skill_authoring_check(snapshot: &client::SkillAuthoringCheckSnapshot) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("posture: {}\n", snapshot.posture.as_str()));
+    out.push_str(&format!("check_counts: errors={} warnings={} infos={}\n", 
+        snapshot.counts.errors, snapshot.counts.warnings, snapshot.counts.infos));
+    for issue in &snapshot.issues {
+        out.push_str(&format!("issue: {} [{}] {}\n", issue.code.as_str(), issue.severity.as_str(), issue.message));
+    }
+    out.push_str(&format!("next_action: {}\n", snapshot.next_action.as_str()));
+    out
+}
+
+pub fn format_skill_authoring_dry_run(snapshot: &client::SkillAuthoringDryRunSnapshot) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("simulation_posture: {}\n", snapshot.simulation_posture.as_str()));
+    out.push_str(&format!("rendered_preview: {}\n", snapshot.rendered_preview));
+    out.push_str(&format!("side_effects: {}\n", snapshot.side_effects.as_str()));
+    for req in &snapshot.would_require {
+        out.push_str(&format!("would_require: {} ({})\n", req.kind.as_str(), req.reason.as_str()));
+    }
+    out
+}
+
+pub fn format_skill_authoring_dry_run_json(snapshot: &client::SkillAuthoringDryRunSnapshot) -> anyhow::Result<String> {
+    crate::json_output::format_success(serde_json::json!({
+        "simulation_posture": snapshot.simulation_posture.as_str(),
+        "would_require": snapshot.would_require.iter().map(|r| serde_json::json!({
+            "kind": r.kind.as_str(),
+            "reason": r.reason.as_str(),
+        })).collect::<Vec<_>>(),
+    }))
+}
