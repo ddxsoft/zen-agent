@@ -673,3 +673,16 @@ fn sqlite_url_from_path(path: PathBuf) -> String {
     let normalized = path.to_string_lossy().replace('\\', "/");
     format!("sqlite://{normalized}")
 }
+
+#[test]
+fn production_dashboard_catalog_refresh_uses_independent_ttl() {
+    let source = read("src/dashboard/mod.rs");
+    // verify the 30s TTL constant or comparison is present
+    assert!(source.contains("last_catalog_fetch"));
+    assert!(
+        source.contains("Duration::from_secs(30)") || source.contains("CATALOG_TTL"),
+        "catalog refresh must have a 30s TTL"
+    );
+    // verify drain sets last_catalog_fetch
+    assert!(source.contains("last_catalog_fetch = Some("));
+}

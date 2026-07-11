@@ -908,6 +908,7 @@ pub struct DashboardRefreshState {
     mcp_authorization_in_flight: bool,
     mcp_intent_in_flight: bool,
     diagnostics_in_flight: bool,
+    last_catalog_fetch: Option<std::time::Instant>,
 }
 
 fn stop_chat_watch_task(refresh: &mut DashboardRefreshState) {
@@ -1307,13 +1308,13 @@ fn schedule_dashboard_data_refresh(
         let _ = panels.mark_chat_watch_in_flight(false);
     }
 
+    const CATALOG_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
     if state.active_tab == DashboardTab::Status
         && panels.status_refresh_requested()
         && !refresh.status_in_flight
-        && !refresh.skill_catalog_in_flight
     {
         refresh.status_in_flight = true;
-        refresh.skill_catalog_in_flight = true;
         let _ = panels.mark_status_refresh_attempted();
         let endpoint = state.endpoint.clone();
         let status_tx = tx.clone();
@@ -1323,6 +1324,18 @@ fn schedule_dashboard_data_refresh(
                 .map_err(|err| redact_dashboard_metadata(&err.to_string()));
             let _ = status_tx.send(DashboardDataEvent::Status(result));
         });
+        // Reset TTL so catalog is re-fetched on next scheduled or manual refresh cycle
+        refresh.last_catalog_fetch = None;
+    }
+
+    let catalog_ttl_expired = refresh
+        .last_catalog_fetch
+        .map_or(true, |t| t.elapsed() >= CATALOG_TTL);
+    if state.active_tab == DashboardTab::Status
+        && catalog_ttl_expired
+        && !refresh.skill_catalog_in_flight
+    {
+        refresh.skill_catalog_in_flight = true;
         let endpoint = state.endpoint.clone();
         let catalog_tx = tx.clone();
         tokio::spawn(async move {
@@ -1594,6 +1607,7 @@ pub fn drain_dashboard_data_events(
             }
             DashboardDataEvent::SkillCatalog(Ok(catalog)) => {
                 refresh.skill_catalog_in_flight = false;
+                refresh.last_catalog_fetch = Some(std::time::Instant::now());
                 let skill_count = catalog.entries.len();
                 if panels.set_skill_catalog(catalog) {
                     state.status_line = format!("Skill catalog loaded: {skill_count}");
