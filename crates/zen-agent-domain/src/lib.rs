@@ -248,7 +248,7 @@ pub use skill_catalog::{
     catalog_reason_from_lifecycle, catalog_reason_from_package_readiness,
     evaluate_skill_availability, SkillActionReasonCode, SkillAvailability,
     SkillAvailabilityEvaluation, SkillAvailabilityEvaluationInput, SkillCatalogEntryIdentity,
-    SkillReasonCode,
+    SkillReasonCode, SkillRecommendationPosture,
 };
 pub use skill_lifecycle::{
     SkillFilesystemProvenance, SkillFilesystemProvenanceKind, SkillLifecycleReadinessReasonCode,

@@ -19,13 +19,55 @@ macro_rules! string_code {
 }
 
 string_code!(SkillReasonCode {
-    PackageDisabled => "skill.catalog.package_disabled", ScanBlocked => "skill.catalog.scan_blocked", ScanWarning => "skill.catalog.scan_warning", SetupRequired => "skill.catalog.setup_required", RequiredToolMissing => "skill.catalog.required_tool_missing", RequiredRuntimeMissing => "skill.catalog.required_runtime_missing", LifecycleReviewNeeded => "skill.catalog.lifecycle_review_needed", NoActiveVersion => "skill.catalog.no_active_version", ActiveVersionReady => "skill.catalog.active_version_ready", RollbackAvailable => "skill.catalog.rollback_available", AuthoringDiagnosticsPresent => "skill.catalog.authoring_diagnostics_present", EffectivenessInsufficientData => "skill.catalog.effectiveness_insufficient_data", SourceShadowed => "skill.catalog.source_shadowed",
+    PackageDisabled => "skill.catalog.package_disabled",
+    ScanBlocked => "skill.catalog.scan_blocked",
+    ScanWarning => "skill.catalog.scan_warning",
+    SetupRequired => "skill.catalog.setup_required",
+    RequiredToolMissing => "skill.catalog.required_tool_missing",
+    RequiredRuntimeMissing => "skill.catalog.required_runtime_missing",
+    LifecycleReviewNeeded => "skill.catalog.lifecycle_review_needed",
+    NoActiveVersion => "skill.catalog.no_active_version",
+    ActiveVersionReady => "skill.catalog.active_version_ready",
+    RollbackAvailable => "skill.catalog.rollback_available",
+    AuthoringDiagnosticsPresent => "skill.catalog.authoring_diagnostics_present",
+    EffectivenessInsufficientData => "skill.catalog.effectiveness_insufficient_data",
+    SourceShadowed => "skill.catalog.source_shadowed",
+    RecommendationNameMatched => "skill.recommendation.name_matched",
+    RecommendationTagMatched => "skill.recommendation.tag_matched",
+    RecommendationCategoryMatched => "skill.recommendation.category_matched",
+    RecommendationDescriptionMatched => "skill.recommendation.description_matched",
+    RecommendationEffectivenessPositive => "skill.recommendation.effectiveness_positive",
+    RecommendationEffectivenessNegative => "skill.recommendation.effectiveness_negative",
+    RecommendationAlreadyActive => "skill.recommendation.already_active",
+    RecommendationCatalogEmpty => "skill.recommendation.catalog_empty",
+    RecommendationNoRelevantSkill => "skill.recommendation.no_relevant_skill",
+    RecommendationFallbackSkipped => "skill.recommendation.fallback_skipped",
+    RecommendationUnknownActiveSkill => "skill.recommendation.unknown_active_skill",
+    RecommendationOmittedByLimit => "skill.recommendation.omitted_by_limit",
 });
 string_code!(SkillActionReasonCode {
-    InspectPackage => "skill.catalog.inspect_package", EnablePackage => "skill.catalog.enable_package", CompleteSetup => "skill.catalog.complete_setup", ReviewLifecycle => "skill.catalog.review_lifecycle", InspectDiagnostics => "skill.catalog.inspect_diagnostics", UseActiveVersion => "skill.catalog.use_active_version",
+    InspectPackage => "skill.catalog.inspect_package",
+    EnablePackage => "skill.catalog.enable_package",
+    CompleteSetup => "skill.catalog.complete_setup",
+    ReviewLifecycle => "skill.catalog.review_lifecycle",
+    InspectDiagnostics => "skill.catalog.inspect_diagnostics",
+    UseActiveVersion => "skill.catalog.use_active_version",
+    UseRecommendedSkill => "skill.recommendation.use_skill",
+    KeepActiveSkill => "skill.recommendation.keep_active",
+    NoReliableRecommendation => "skill.recommendation.no_reliable_recommendation",
 });
 string_code!(SkillAvailability {
-    Ready => "skill.catalog.ready", SetupNeeded => "skill.catalog.setup_needed", Blocked => "skill.catalog.blocked", Disabled => "skill.catalog.disabled", ReviewNeeded => "skill.catalog.review_needed",
+    Ready => "skill.catalog.ready",
+    SetupNeeded => "skill.catalog.setup_needed",
+    Blocked => "skill.catalog.blocked",
+    Disabled => "skill.catalog.disabled",
+    ReviewNeeded => "skill.catalog.review_needed",
+});
+string_code!(SkillRecommendationPosture {
+    Recommended => "skill.recommendation.recommended",
+    AlreadyActive => "skill.recommendation.already_active",
+    SetupNeeded => "skill.recommendation.setup_needed",
+    Blocked => "skill.recommendation.blocked",
 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,5 +225,44 @@ pub fn catalog_reason_from_lifecycle(reason: SkillLifecycleReadinessReasonCode) 
         SkillLifecycleReadinessReasonCode::NoActiveVersions => SkillReasonCode::NoActiveVersion,
         SkillLifecycleReadinessReasonCode::RollbackAvailable => SkillReasonCode::RollbackAvailable,
         SkillLifecycleReadinessReasonCode::ReviewNeeded => SkillReasonCode::LifecycleReviewNeeded,
+    }
+}
+#[cfg(test)]
+mod skill_recommendation_codes_tests {
+    use super::{SkillActionReasonCode, SkillReasonCode, SkillRecommendationPosture};
+
+    #[test]
+    fn skill_recommendation_codes_have_stable_strings() {
+        assert_eq!(
+            SkillReasonCode::RecommendationNameMatched.as_str(),
+            "skill.recommendation.name_matched"
+        );
+        assert_eq!(
+            SkillReasonCode::RecommendationFallbackSkipped.as_str(),
+            "skill.recommendation.fallback_skipped"
+        );
+        assert_eq!(
+            SkillActionReasonCode::UseRecommendedSkill.as_str(),
+            "skill.recommendation.use_skill"
+        );
+        assert_eq!(
+            SkillRecommendationPosture::AlreadyActive.as_str(),
+            "skill.recommendation.already_active"
+        );
+    }
+
+    #[test]
+    fn skill_recommendation_codes_preserve_unknown_values() {
+        let reason: SkillReasonCode =
+            serde_json::from_str("\"skill.recommendation.future_reason\"").unwrap();
+        let posture: SkillRecommendationPosture =
+            serde_json::from_str("\"skill.recommendation.future_posture\"").unwrap();
+
+        assert_eq!(reason.as_str(), "skill.recommendation.future_reason");
+        assert_eq!(posture.as_str(), "skill.recommendation.future_posture");
+        assert_eq!(
+            serde_json::to_string(&posture).unwrap(),
+            "\"skill.recommendation.future_posture\""
+        );
     }
 }
