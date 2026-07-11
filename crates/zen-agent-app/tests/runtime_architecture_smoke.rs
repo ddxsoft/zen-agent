@@ -9771,3 +9771,72 @@ fn v0132_m1_authoring_contract_has_no_mutation_execution_or_transport_dependenci
         );
     }
 }
+
+#[test]
+fn v0132_m2_create_check_boundaries_remain_service_owned() {
+    let application_create_check = [
+        app_source("extensions/skill_authoring.rs"),
+        app_source("extensions/skill_authoring_template.rs"),
+        app_source("extensions/skill_authoring_check.rs"),
+        app_source("extensions/skill_authoring_service.rs"),
+    ]
+    .join("\n");
+    let application_check = app_source("extensions/skill_authoring_check.rs");
+    let writer_port = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../zen-agent-ports/src/skill_package_writer.rs"),
+    )
+    .expect("writer port source");
+    let writer_adapter = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../zen-agent-adapters/src/extensions/filesystem_skill_package_writer.rs"),
+    )
+    .expect("writer adapter source");
+
+    for forbidden in [
+        "ToolExecutorPort",
+        "McpClientPort",
+        "reqwest",
+        "Command::",
+        "enable_skill",
+        "activate",
+        "import_candidate",
+        "remove_dir_all",
+    ] {
+        assert!(
+            !application_create_check.contains(forbidden),
+            "M2 application boundary contains {forbidden}"
+        );
+    }
+    for forbidden in ["read_dir", "read_to_string", "std::fs::read"] {
+        assert!(
+            !application_check.contains(forbidden),
+            "fresh check must consume catalog truth, not scan files: {forbidden}"
+        );
+    }
+    for forbidden in [
+        "overwrite",
+        "remove_existing",
+        "update_existing",
+        "rename_existing",
+    ] {
+        assert!(
+            !writer_port.contains(forbidden),
+            "writer port exposes forbidden capability: {forbidden}"
+        );
+    }
+    assert!(writer_adapter.contains("STAGING_PREFIX"));
+    assert!(writer_adapter.contains(".zen-agent-authoring-"));
+    assert!(writer_adapter.contains("remove_dir_all(&self.staging)"));
+    for forbidden_public in [
+        "pub fn cleanup",
+        "pub fn remove",
+        "pub fn overwrite",
+        "pub fn update",
+    ] {
+        assert!(
+            !writer_adapter.contains(forbidden_public),
+            "writer adapter exposes forbidden public API: {forbidden_public}"
+        );
+    }
+}
