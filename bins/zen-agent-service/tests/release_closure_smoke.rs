@@ -4962,3 +4962,41 @@ fn v0_13_1_release_closure_freezes_recommendation_limits_and_rollback() {
         assert!(source.contains(marker), "missing v0.13.1 marker {marker}");
     }
 }
+
+#[tokio::test]
+async fn v0_13_2_release_closure_freezes_authoring_limits_and_rollback() {
+    let files = [
+        "docs/architecture/v0.13/v0.13.2/2026-07-11-zen-agent-v0.13.2-skill-authoring-workflow-design.md",
+        "docs/architecture/v0.13/v0.13.2/2026-07-11-zen-agent-v0.13.2-development-milestones.md",
+        "docs/plans/v0.13.2/2026-07-12-zen-agent-v0.13.2-m4-cli-regression-release-closure-implementation-plan.md",
+        "docs/architecture/v0.13/v0.13.2/2026-07-12-zen-agent-v0.13.2-release-closure.md",
+        "docs/operations/2026-07-12-zen-agent-v0.13.2-release-validation-notes.md",
+        "docs/operations/2026-07-12-zen-agent-v0.13.2-known-limitations.md",
+        "docs/operations/2026-07-12-zen-agent-v0.13.2-rollback-boundary.md",
+        "docs/plans/v0.13.2/2026-07-11-zen-agent-v0.13.2-m1-implementation-evidence.md",
+        "docs/plans/v0.13.2/2026-07-11-zen-agent-v0.13.2-m2-implementation-evidence.md",
+        "docs/plans/v0.13.2/2026-07-12-zen-agent-v0.13.2-m3-implementation-evidence.md",
+        "docs/plans/v0.13.2/2026-07-12-zen-agent-v0.13.2-m4-implementation-evidence.md",
+        "docs/quality/test-coverage-matrix.md",
+    ];
+
+    let mut content = String::new();
+    for file in files {
+        content.push_str(&read_workspace_file(file));
+        content.push('\n');
+    }
+
+    let markers = [
+        "V0.13.2-M1", "V0.13.2-M2", "V0.13.2-M3", "V0.13.2-M4",
+        "CreateSkillPackage", "CheckSkillPackage", "DryRunSkillPackage",
+        "service-owned", "side-effect-free", "typed client", "thin CLI",
+        "No TUI authoring", "No Chat authoring", "No automatic mutation",
+        "No overwrite or update", "No remote templates", "No real dry-run execution",
+        "preserve operator-created packages", "preserve v0.13.0 catalog truth",
+        "preserve v0.13.1 recommendation",
+    ];
+
+    for marker in markers {
+        assert!(content.contains(marker), "Missing marker in v0.13.2 closure documents: {}", marker);
+    }
+}
