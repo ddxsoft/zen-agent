@@ -20,3 +20,6 @@ tempfile = "3"
 uuid.workspace = true
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 zen-agent-service = { path = "../zen-agent-service" }
+
+[features]
+test-helpers = []

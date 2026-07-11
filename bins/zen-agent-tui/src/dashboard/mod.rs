@@ -531,14 +531,14 @@ impl DashboardPanels {
             .is_some()
     }
 
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn chat_session_id_for_test(&mut self) -> Option<String> {
         self.panel_mut(DashboardTab::Chat)
             .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
             .and_then(|panel| panel.session_id().map(str::to_owned))
     }
 
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn append_chat_composer_for_test(&mut self, text: &str) {
         if let Some(chat) = self
             .panel_mut(DashboardTab::Chat)
@@ -562,7 +562,7 @@ impl DashboardPanels {
             .unwrap_or(false)
     }
 
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn queue_chat_submit_for_test(&mut self) -> anyhow::Result<()> {
         let chat = self
             .panel_mut(DashboardTab::Chat)
@@ -584,7 +584,7 @@ impl DashboardPanels {
         Ok(())
     }
 
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn queue_chat_approval_for_test(
         &mut self,
         decision: &str,
@@ -613,17 +613,17 @@ impl DashboardPanels {
         Ok(())
     }
 
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn queue_chat_interrupt_for_test(&mut self) -> anyhow::Result<()> {
         self.set_chat_intent_for_test(chat_tab::ChatIntent::Interrupt)
     }
 
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn queue_chat_resume_for_test(&mut self) -> anyhow::Result<()> {
         self.set_chat_intent_for_test(chat_tab::ChatIntent::Resume)
     }
 
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn queue_chat_cancel_for_test(&mut self, note: String) -> anyhow::Result<()> {
         let chat = self
             .panel_mut(DashboardTab::Chat)
@@ -643,7 +643,7 @@ impl DashboardPanels {
         Ok(())
     }
 
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn set_chat_intent_for_test(&mut self, intent: chat_tab::ChatIntent) -> anyhow::Result<()> {
         let chat = self
             .panel_mut(DashboardTab::Chat)
@@ -653,7 +653,7 @@ impl DashboardPanels {
         Ok(())
     }
 
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn set_channel_intent_for_test(
         &mut self,
         intent: channels_tab::ChannelIntent,
@@ -670,7 +670,7 @@ impl DashboardPanels {
         Ok(())
     }
 
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn set_mcp_intent_for_test(&mut self, intent: mcp_tab::McpIntent) -> anyhow::Result<()> {
         let mcp = self
             .panel_mut(DashboardTab::Mcp)
@@ -866,14 +866,12 @@ fn redact_dashboard_metadata(value: &str) -> String {
     }
 }
 
-#[doc(hidden)]
 #[derive(Debug, Clone)]
 pub struct ChatIntentOutcome {
     pub session_id: String,
     pub snapshot: crate::client::ChatWorkflowSnapshot,
 }
 
-#[doc(hidden)]
 pub enum DashboardDataEvent {
     Status(Result<crate::client::ControlPlaneStatusSnapshot, String>),
     SkillCatalog(Result<crate::client::SkillCatalogProjectionSnapshot, String>),
@@ -894,7 +892,6 @@ pub enum DashboardDataEvent {
     DiagnosticsSnapshot(Result<crate::client::AggregatedDiagnosticsSnapshot, String>),
 }
 
-#[doc(hidden)]
 #[derive(Debug, Default)]
 pub struct DashboardRefreshState {
     status_in_flight: bool,
@@ -1172,7 +1169,7 @@ pub fn is_already_resolved_approval_error(message: &str) -> bool {
     message.contains("approval request already resolved")
 }
 
-#[doc(hidden)]
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn dispatch_pending_chat_intent_for_test(
     endpoint: String,
     state: &mut DashboardState,
@@ -1195,7 +1192,7 @@ pub async fn dispatch_pending_chat_intent_for_test(
     Ok(())
 }
 
-#[doc(hidden)]
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn fetch_channel_review_snapshot_for_test(
     endpoint: String,
 ) -> anyhow::Result<channels_tab::ChannelReviewSnapshot> {
@@ -1204,7 +1201,7 @@ pub async fn fetch_channel_review_snapshot_for_test(
         .map_err(|message| anyhow::anyhow!(message))
 }
 
-#[doc(hidden)]
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn fetch_mcp_servers_for_test(
     endpoint: String,
 ) -> anyhow::Result<Vec<crate::client::McpServerOperatorSnapshot>> {
@@ -1213,7 +1210,7 @@ pub async fn fetch_mcp_servers_for_test(
         .map_err(|message| anyhow::anyhow!(message))
 }
 
-#[doc(hidden)]
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn dispatch_pending_channel_intent_for_test(
     endpoint: String,
     state: &mut DashboardState,
@@ -1230,7 +1227,7 @@ pub async fn dispatch_pending_channel_intent_for_test(
     Ok(())
 }
 
-#[doc(hidden)]
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn dispatch_pending_mcp_intent_for_test(
     endpoint: String,
     state: &mut DashboardState,
@@ -1255,7 +1252,7 @@ pub async fn dispatch_pending_mcp_intent_for_test(
     Ok(())
 }
 
-#[doc(hidden)]
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn watch_chat_until_event_for_test(
     endpoint: String,
     session_id: String,
@@ -1595,7 +1592,6 @@ fn schedule_dashboard_data_refresh(
     }
 }
 
-#[doc(hidden)]
 pub fn drain_dashboard_data_events(
     state: &mut DashboardState,
     panels: &mut DashboardPanels,

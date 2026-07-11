@@ -7,7 +7,7 @@ pub mod ui;
 pub use composer::{ComposerState, DEFAULT_HISTORY_CAPACITY};
 
 use anyhow::{Context, Result};
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::path::PathBuf;
 use tokio::sync::mpsc;
 use tokio::time::Duration;
@@ -44,7 +44,9 @@ pub enum McpDashboardTestAction {
     DisableSelected,
 }
 
+#[cfg(any(test, feature = "test-helpers"))]
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+    use crossterm::event::KeyEventState;
     KeyEvent {
         code,
         modifiers,
@@ -506,6 +508,7 @@ pub async fn run_interactive_chat_script_with_skills_for_test(
     Ok(ui::render_interactive_chat_to_string(&state, width, height))
 }
 
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn run_dashboard_chat_script_for_test(
     endpoint: String,
     session_id: String,
@@ -524,6 +527,7 @@ pub async fn run_dashboard_chat_script_for_test(
     .await
 }
 
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn run_dashboard_chat_script_with_skills_for_test(
     endpoint: String,
     mut session_id: String,
@@ -662,6 +666,7 @@ pub async fn run_dashboard_chat_script_with_skills_for_test(
     ))
 }
 
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn run_dashboard_channels_script_for_test(
     endpoint: String,
     actions: Vec<ChannelDashboardTestAction>,
@@ -784,6 +789,7 @@ pub async fn run_dashboard_channels_script_for_test(
     ))
 }
 
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn run_dashboard_mcp_script_for_test(
     endpoint: String,
     actions: Vec<McpDashboardTestAction>,
