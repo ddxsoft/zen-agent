@@ -4912,3 +4912,53 @@ fn v0_13_0_boundary_audit_keeps_skill_catalog_read_only() {
         );
     }
 }
+
+#[test]
+fn v0_13_1_release_closure_freezes_recommendation_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.13/v0.13.1/2026-07-11-zen-agent-v0.13.1-skill-recommendation-explainability-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.13/v0.13.1/2026-07-11-zen-agent-v0.13.1-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.13/v0.13.1/2026-07-11-zen-agent-v0.13.1-release-closure.md",
+    );
+    let validation = read_workspace_file(
+        "docs/operations/2026-07-11-zen-agent-v0.13.1-release-validation-notes.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-11-zen-agent-v0.13.1-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-11-zen-agent-v0.13.1-rollback-boundary.md");
+    let evidence = read_workspace_file(
+        "docs/plans/v0.13.1/2026-07-11-zen-agent-v0.13.1-m4-implementation-evidence.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let source = format!(
+        "{design}\n{milestones}\n{closure}\n{validation}\n{limitations}\n{rollback}\n{evidence}\n{matrix}"
+    );
+
+    for marker in [
+        "V0.13.1-M1",
+        "V0.13.1-M2",
+        "V0.13.1-M3",
+        "V0.13.1-M4",
+        "RecommendSkills",
+        "service-owned",
+        "deterministic",
+        "read-only",
+        "typed client",
+        "known limitations",
+        "rollback boundary",
+        "No CLI recommendation",
+        "No TUI recommendation",
+        "No Chat recommendation",
+        "No automatic mutation",
+        "No LLM or embedding recommender",
+        "No recommendation feedback writes",
+        "preserve v0.13.0 catalog truth",
+    ] {
+        assert!(source.contains(marker), "missing v0.13.1 marker {marker}");
+    }
+}
