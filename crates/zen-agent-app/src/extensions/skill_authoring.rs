@@ -216,3 +216,345 @@ pub fn validate_dry_run_skill_package_request(
         fixture_prompt,
     })
 }
+
+use zen_agent_domain::{
+    SkillActionReasonCode, SkillAuthoringIssueCode, SkillAuthoringPosture, SkillAuthoringSeverity,
+    SkillAuthoringSourceKind, SkillReasonCode,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringIssueInput {
+    pub severity: SkillAuthoringSeverity,
+    pub code: SkillAuthoringIssueCode,
+    pub source_kind: SkillAuthoringSourceKind,
+    pub relative_source_path: Option<String>,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+    pub message: String,
+    pub next_action: SkillActionReasonCode,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringRequirementInput {
+    pub kind: String,
+    pub name: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringIssueSnapshot {
+    severity: SkillAuthoringSeverity,
+    code: SkillAuthoringIssueCode,
+    source_kind: SkillAuthoringSourceKind,
+    relative_source_path: Option<String>,
+    line: Option<u32>,
+    column: Option<u32>,
+    message: String,
+    next_action: SkillActionReasonCode,
+}
+impl SkillAuthoringIssueSnapshot {
+    pub fn severity(&self) -> &SkillAuthoringSeverity {
+        &self.severity
+    }
+    pub fn code(&self) -> &SkillAuthoringIssueCode {
+        &self.code
+    }
+    pub fn source_kind(&self) -> &SkillAuthoringSourceKind {
+        &self.source_kind
+    }
+    pub fn relative_source_path(&self) -> Option<&str> {
+        self.relative_source_path.as_deref()
+    }
+    pub fn line(&self) -> Option<u32> {
+        self.line
+    }
+    pub fn column(&self) -> Option<u32> {
+        self.column
+    }
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+    pub fn next_action(&self) -> &SkillActionReasonCode {
+        &self.next_action
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringIssueCounts {
+    errors: u32,
+    warnings: u32,
+    infos: u32,
+}
+impl SkillAuthoringIssueCounts {
+    pub fn errors(&self) -> u32 {
+        self.errors
+    }
+    pub fn warnings(&self) -> u32 {
+        self.warnings
+    }
+    pub fn infos(&self) -> u32 {
+        self.infos
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringCheckSnapshot {
+    workspace_id: String,
+    stable_name: String,
+    catalog_fingerprint: String,
+    posture: SkillAuthoringPosture,
+    issues: Vec<SkillAuthoringIssueSnapshot>,
+    counts: SkillAuthoringIssueCounts,
+    next_action: SkillActionReasonCode,
+}
+impl SkillAuthoringCheckSnapshot {
+    pub fn workspace_id(&self) -> &str {
+        &self.workspace_id
+    }
+    pub fn stable_name(&self) -> &str {
+        &self.stable_name
+    }
+    pub fn catalog_fingerprint(&self) -> &str {
+        &self.catalog_fingerprint
+    }
+    pub fn posture(&self) -> &SkillAuthoringPosture {
+        &self.posture
+    }
+    pub fn issues(&self) -> &[SkillAuthoringIssueSnapshot] {
+        &self.issues
+    }
+    pub fn counts(&self) -> &SkillAuthoringIssueCounts {
+        &self.counts
+    }
+    pub fn next_action(&self) -> &SkillActionReasonCode {
+        &self.next_action
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringRequirementSnapshot {
+    kind: String,
+    name: String,
+}
+impl SkillAuthoringRequirementSnapshot {
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringDryRunSnapshot {
+    check: SkillAuthoringCheckSnapshot,
+    attachment_reasons: Vec<SkillReasonCode>,
+    rendered_preview: String,
+    rendered_digest: String,
+    estimated_bytes: u32,
+    estimated_tokens: u32,
+    requirements: Vec<SkillAuthoringRequirementSnapshot>,
+    side_effects: SkillReasonCode,
+}
+impl SkillAuthoringDryRunSnapshot {
+    pub fn check(&self) -> &SkillAuthoringCheckSnapshot {
+        &self.check
+    }
+    pub fn attachment_reasons(&self) -> &[SkillReasonCode] {
+        &self.attachment_reasons
+    }
+    pub fn rendered_preview(&self) -> &str {
+        &self.rendered_preview
+    }
+    pub fn rendered_digest(&self) -> &str {
+        &self.rendered_digest
+    }
+    pub fn estimated_bytes(&self) -> u32 {
+        self.estimated_bytes
+    }
+    pub fn estimated_tokens(&self) -> u32 {
+        self.estimated_tokens
+    }
+    pub fn requirements(&self) -> &[SkillAuthoringRequirementSnapshot] {
+        &self.requirements
+    }
+    pub fn side_effects(&self) -> &SkillReasonCode {
+        &self.side_effects
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringSnapshotSafetyError {
+    pub field: &'static str,
+}
+impl std::fmt::Display for SkillAuthoringSnapshotSafetyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unsafe skill authoring snapshot field: {}", self.field)
+    }
+}
+impl std::error::Error for SkillAuthoringSnapshotSafetyError {}
+
+fn safe_code(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+}
+fn validate_code(
+    field: &'static str,
+    value: &str,
+) -> Result<(), SkillAuthoringSnapshotSafetyError> {
+    if safe_code(value) {
+        Ok(())
+    } else {
+        Err(SkillAuthoringSnapshotSafetyError { field })
+    }
+}
+fn safe_relative_path(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with('/')
+        && !value.contains('\\')
+        && !value.contains(':')
+        && value
+            .split('/')
+            .all(|x| !x.is_empty() && x != "." && x != "..")
+}
+fn safe_message(value: &str) -> bool {
+    if value.is_empty() || value.len() > 256 {
+        return false;
+    }
+    let v = value.to_ascii_lowercase();
+    ![
+        "api_key=",
+        "access_token=",
+        "refresh_token=",
+        "secret=",
+        "bearer ",
+        "sk-",
+    ]
+    .iter()
+    .any(|x| v.contains(x))
+}
+fn severity_rank(value: &SkillAuthoringSeverity) -> u8 {
+    match value {
+        SkillAuthoringSeverity::Error => 0,
+        SkillAuthoringSeverity::Warning => 1,
+        SkillAuthoringSeverity::Info => 2,
+        SkillAuthoringSeverity::Unknown(_) => 3,
+    }
+}
+fn bounded_preview(value: String) -> String {
+    if value.len() <= 1024 {
+        return value;
+    }
+    let mut end = 1021.min(value.len());
+    while !value.is_char_boundary(end) {
+        end -= 1
+    }
+    format!("{}…", &value[..end])
+}
+
+pub fn build_skill_authoring_check_snapshot(
+    workspace_id: String,
+    stable_name: String,
+    catalog_fingerprint: String,
+    issues: Vec<SkillAuthoringIssueInput>,
+    next_action: SkillActionReasonCode,
+) -> Result<SkillAuthoringCheckSnapshot, SkillAuthoringSnapshotSafetyError> {
+    validate_code("workspace_id", &workspace_id)?;
+    validate_code("stable_name", &stable_name)?;
+    validate_code("catalog_fingerprint", &catalog_fingerprint)?;
+    validate_code("next_action", next_action.as_str())?;
+    let mut output = Vec::with_capacity(issues.len());
+    for issue in issues {
+        validate_code("issue_code", issue.code.as_str())?;
+        validate_code("source_kind", issue.source_kind.as_str())?;
+        validate_code("issue_action", issue.next_action.as_str())?;
+        if issue
+            .relative_source_path
+            .as_deref()
+            .is_some_and(|x| !safe_relative_path(x))
+        {
+            return Err(SkillAuthoringSnapshotSafetyError {
+                field: "relative_source_path",
+            });
+        }
+        if !safe_message(&issue.message) {
+            return Err(SkillAuthoringSnapshotSafetyError { field: "message" });
+        }
+        output.push(SkillAuthoringIssueSnapshot {
+            severity: issue.severity,
+            code: issue.code,
+            source_kind: issue.source_kind,
+            relative_source_path: issue.relative_source_path,
+            line: issue.line,
+            column: issue.column,
+            message: issue.message,
+            next_action: issue.next_action,
+        });
+    }
+    output.sort_by(|a, b| {
+        severity_rank(&a.severity)
+            .cmp(&severity_rank(&b.severity))
+            .then_with(|| a.code.as_str().cmp(b.code.as_str()))
+            .then_with(|| a.relative_source_path.cmp(&b.relative_source_path))
+            .then_with(|| a.line.cmp(&b.line))
+            .then_with(|| a.column.cmp(&b.column))
+    });
+    let counts = SkillAuthoringIssueCounts {
+        errors: output
+            .iter()
+            .filter(|x| matches!(x.severity, SkillAuthoringSeverity::Error))
+            .count() as u32,
+        warnings: output
+            .iter()
+            .filter(|x| matches!(x.severity, SkillAuthoringSeverity::Warning))
+            .count() as u32,
+        infos: output
+            .iter()
+            .filter(|x| matches!(x.severity, SkillAuthoringSeverity::Info))
+            .count() as u32,
+    };
+    let posture = if counts.errors > 0 {
+        SkillAuthoringPosture::Blocked
+    } else if counts.warnings > 0 {
+        SkillAuthoringPosture::Warnings
+    } else {
+        SkillAuthoringPosture::Pass
+    };
+    Ok(SkillAuthoringCheckSnapshot {
+        workspace_id,
+        stable_name,
+        catalog_fingerprint,
+        posture,
+        issues: output,
+        counts,
+        next_action,
+    })
+}
+pub fn build_skill_authoring_dry_run_snapshot(
+    check: SkillAuthoringCheckSnapshot,
+    attachment_reasons: Vec<SkillReasonCode>,
+    rendered_preview: String,
+    rendered_digest: String,
+    estimated_bytes: u32,
+    estimated_tokens: u32,
+    requirements: Vec<SkillAuthoringRequirementInput>,
+) -> Result<SkillAuthoringDryRunSnapshot, SkillAuthoringSnapshotSafetyError> {
+    for x in &attachment_reasons {
+        validate_code("attachment_reason", x.as_str())?
+    }
+    validate_code("rendered_digest", &rendered_digest)?;
+    let mut output = Vec::new();
+    for x in requirements {
+        validate_code("requirement_kind", &x.kind)?;
+        validate_code("requirement_name", &x.name)?;
+        output.push(SkillAuthoringRequirementSnapshot {
+            kind: x.kind,
+            name: x.name,
+        })
+    }
+    Ok(SkillAuthoringDryRunSnapshot {
+        check,
+        attachment_reasons,
+        rendered_preview: bounded_preview(rendered_preview),
+        rendered_digest,
+        estimated_bytes,
+        estimated_tokens,
+        requirements: output,
+        side_effects: SkillReasonCode::AuthoringSideEffectsNone,
+    })
+}
