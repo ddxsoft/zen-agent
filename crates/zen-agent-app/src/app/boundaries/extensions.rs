@@ -10,6 +10,7 @@ use crate::{
         catalog_snapshot::{SkillCatalogExplainSnapshot, SkillCatalogProjection},
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         service::ExtensionsRuntimeBoundary,
+        skill_recommendation::{RecommendSkillsRequest, SkillRecommendationSnapshot},
         snapshot::{
             ExtensionsCatalogSnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot,
             McpRegistryApproveRequest, McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest,
@@ -159,6 +160,14 @@ impl ExtensionsRuntimeBoundary for RuntimeArchitecture {
     ) -> anyhow::Result<SkillCatalogExplainSnapshot> {
         RuntimeArchitecture::explain_skill_catalog(self, request).await
     }
+
+    async fn recommend_skills(
+        &self,
+        request: RecommendSkillsRequest,
+    ) -> anyhow::Result<SkillRecommendationSnapshot> {
+        RuntimeArchitecture::recommend_skills(self, request).await
+    }
+
     async fn list_skill_packages(&self) -> anyhow::Result<Vec<SkillPackageSummarySnapshot>> {
         RuntimeArchitecture::list_skill_packages(self).await
     }

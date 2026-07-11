@@ -1,15 +1,30 @@
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, RwLock,
+};
+
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_app::{
     build_skill_catalog_entry_snapshot, build_skill_catalog_projection,
-    evaluate_skill_recommendations, validate_recommend_skills_request, RecommendSkillsRequest,
-    SkillCatalogDiagnosticsSummaryInput, SkillCatalogEffectivenessSummaryInput,
-    SkillCatalogEntryIdentityInput, SkillCatalogEntrySnapshot, SkillCatalogEntrySnapshotInput,
-    SkillCatalogLifecycleSummaryInput, SkillCatalogProjection, SkillCatalogReadinessSummaryInput,
-    SkillCatalogScopeSnapshot, SkillRecommendationValidationError,
+    evaluate_skill_recommendations, validate_recommend_skills_request, ListSkillCatalogRequest,
+    RecommendSkillsRequest, RuntimeTestBuilder, SkillCatalogDiagnosticsSummaryInput,
+    SkillCatalogEffectivenessSummaryInput, SkillCatalogEntryIdentityInput,
+    SkillCatalogEntrySnapshot, SkillCatalogEntrySnapshotInput, SkillCatalogLifecycleSummaryInput,
+    SkillCatalogProjection, SkillCatalogReadinessSummaryInput, SkillCatalogScopeSnapshot,
+    SkillRecommendationValidationError,
 };
 use zen_agent_domain::{
-    SkillActionReasonCode, SkillAvailabilityEvaluationInput, SkillPackageFormat,
+    GatewayDescriptor, PluginDescriptor, SkillActionReasonCode, SkillAuthoringDiagnostics,
+    SkillAvailabilityEvaluationInput, SkillContextBlock, SkillDescriptor,
+    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
+    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
     SkillPackageScanVerdict, SkillPackageSourceKind, SkillReasonCode, SkillRecommendationPosture,
+};
+use zen_agent_ports::{
+    ExtensionCatalogPort, SkillPackageCatalogSourceRevision, SkillPackageExportDescriptor,
+    SkillPackageExportRequest,
 };
 
 #[test]
@@ -442,4 +457,275 @@ fn recommendation_entry(
         human_summary: format!("{display_name} is available."),
     })
     .unwrap()
+}
+
+#[tokio::test]
+async fn application_recommendation_reads_catalog_and_preserves_generation() -> Result<()> {
+    let catalog = RecommendationCountingSkillCatalog::with_packages(
+        "rev-1",
+        vec![recommendation_package(
+            "skill.pdf-reader",
+            "Read and summarize PDF documents.",
+            "documents",
+            vec!["pdf", "summarize"],
+        )],
+    );
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(
+            zen_agent_adapters::StubChatModel,
+            catalog.clone(),
+        )
+        .await?;
+
+    let projection = app
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+        .await?;
+    let snapshot = app
+        .extensions()
+        .recommend_skills(RecommendSkillsRequest {
+            prompt_preview: "summarize this pdf".to_owned(),
+            session_id: Some("opaque-session".to_owned()),
+            active_skill_names: vec![],
+            limit: 5,
+        })
+        .await?;
+
+    assert_eq!(snapshot.catalog_generated_at(), projection.generated_at());
+    assert_eq!(snapshot.catalog_scope(), &projection.scope().to_metadata());
+    assert_eq!(
+        snapshot.entries()[0].identity().stable_name(),
+        "skill.pdf-reader"
+    );
+    assert_eq!(catalog.list_skill_packages_count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn application_recommendation_preserves_m1_empty_no_match_and_unknown_active_semantics(
+) -> Result<()> {
+    let empty_catalog = RecommendationCountingSkillCatalog::with_packages("rev-empty", vec![]);
+    let empty_app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(
+            zen_agent_adapters::StubChatModel,
+            empty_catalog,
+        )
+        .await?;
+    let empty = empty_app
+        .extensions()
+        .recommend_skills(recommendation_request("pdf"))
+        .await?;
+    assert!(empty.entries().is_empty());
+    assert_eq!(
+        empty.reason_codes(),
+        &[SkillReasonCode::RecommendationCatalogEmpty]
+    );
+
+    let catalog = RecommendationCountingSkillCatalog::with_packages(
+        "rev-1",
+        vec![recommendation_package(
+            "skill.pdf-reader",
+            "Read and summarize PDF documents.",
+            "documents",
+            vec!["pdf", "summarize"],
+        )],
+    );
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await?;
+
+    let no_match = app
+        .extensions()
+        .recommend_skills(recommendation_request("unrelated-token"))
+        .await?;
+    assert!(no_match.entries().is_empty());
+    assert!(no_match
+        .reason_codes()
+        .contains(&SkillReasonCode::RecommendationNoRelevantSkill));
+
+    let unknown = app
+        .extensions()
+        .recommend_skills(RecommendSkillsRequest {
+            prompt_preview: "pdf".to_owned(),
+            session_id: None,
+            active_skill_names: vec!["unknown-skill".to_owned()],
+            limit: 5,
+        })
+        .await?;
+    assert_eq!(unknown.unknown_active_skill_names(), &["unknown-skill"]);
+    assert!(unknown
+        .reason_codes()
+        .contains(&SkillReasonCode::RecommendationUnknownActiveSkill));
+    Ok(())
+}
+
+fn recommendation_request(prompt_preview: &str) -> RecommendSkillsRequest {
+    RecommendSkillsRequest {
+        prompt_preview: prompt_preview.to_owned(),
+        session_id: Some("opaque-session".to_owned()),
+        active_skill_names: vec![],
+        limit: 5,
+    }
+}
+
+fn recommendation_package(
+    name: &str,
+    description: &str,
+    category: &str,
+    tags: Vec<&str>,
+) -> SkillPackageDescriptor {
+    SkillPackageDescriptor {
+        metadata: SkillPackageMetadata {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            version: "1.0.0".to_owned(),
+            category: category.to_owned(),
+            tags: tags.into_iter().map(str::to_owned).collect(),
+        },
+        source: zen_agent_domain::SkillPackageSource {
+            kind: SkillPackageSourceKind::Workspace,
+            root_label: "workspace".to_owned(),
+            relative_package_path: Some(format!("skills/{name}")),
+        },
+        format: SkillPackageFormat::DirectorySkillPackage,
+        conditions: SkillPackageConditionSummary::default(),
+        readiness: SkillPackageReadiness::default(),
+        context_blocks: vec![SkillContextBlock::new(name, description)],
+        linked_files: vec![],
+        scan: SkillPackageScanReport {
+            verdict: SkillPackageScanVerdict::Allow,
+            reasons: vec![],
+        },
+        is_attachable: true,
+        may_be_runtime_owner: false,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct RecommendationCountingSkillCatalog {
+    inner: Arc<RecommendationCountingSkillCatalogInner>,
+}
+
+#[derive(Debug)]
+struct RecommendationCountingSkillCatalogInner {
+    revision: RwLock<String>,
+    list_error: RwLock<Option<String>>,
+    packages: RwLock<Vec<SkillPackageDescriptor>>,
+    list_skill_packages_count: AtomicUsize,
+    source_revision_count: AtomicUsize,
+}
+
+impl RecommendationCountingSkillCatalog {
+    fn with_packages(revision: &str, packages: Vec<SkillPackageDescriptor>) -> Self {
+        Self {
+            inner: Arc::new(RecommendationCountingSkillCatalogInner {
+                revision: RwLock::new(revision.to_owned()),
+                list_error: RwLock::new(None),
+                packages: RwLock::new(packages),
+                list_skill_packages_count: AtomicUsize::new(0),
+                source_revision_count: AtomicUsize::new(0),
+            }),
+        }
+    }
+
+    fn set_list_error(&self, message: &str) {
+        *self.inner.list_error.write().expect("list error lock") = Some(message.to_owned());
+    }
+
+    fn list_skill_packages_count(&self) -> usize {
+        self.inner.list_skill_packages_count.load(Ordering::SeqCst)
+    }
+
+    fn source_revision_count(&self) -> usize {
+        self.inner.source_revision_count.load(Ordering::SeqCst)
+    }
+
+    fn revision(&self) -> String {
+        self.inner.revision.read().expect("revision lock").clone()
+    }
+}
+
+#[async_trait]
+impl ExtensionCatalogPort for RecommendationCountingSkillCatalog {
+    async fn list_gateways(&self) -> Result<Vec<GatewayDescriptor>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_gateway(&self, _: &str) -> Result<Option<GatewayDescriptor>> {
+        Ok(None)
+    }
+
+    async fn list_plugins(&self) -> Result<Vec<PluginDescriptor>> {
+        Ok(Vec::new())
+    }
+
+    async fn list_skills(&self) -> Result<Vec<SkillDescriptor>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_skill(&self, _: &str) -> Result<Option<SkillDescriptor>> {
+        Ok(None)
+    }
+
+    async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
+        self.inner
+            .list_skill_packages_count
+            .fetch_add(1, Ordering::SeqCst);
+        if let Some(message) = self
+            .inner
+            .list_error
+            .read()
+            .expect("list error lock")
+            .clone()
+        {
+            return Err(anyhow!(message));
+        }
+        Ok(self.inner.packages.read().expect("packages lock").clone())
+    }
+
+    async fn skill_package_catalog_source_revisions(
+        &self,
+    ) -> Result<Vec<SkillPackageCatalogSourceRevision>> {
+        self.inner
+            .source_revision_count
+            .fetch_add(1, Ordering::SeqCst);
+        Ok(vec![SkillPackageCatalogSourceRevision {
+            source_kind: SkillPackageSourceKind::Workspace,
+            root_label: "workspace".to_owned(),
+            source_fingerprint: self.revision(),
+        }])
+    }
+
+    async fn get_skill_package(&self, skill_name: &str) -> Result<Option<SkillPackageDescriptor>> {
+        Ok(self
+            .inner
+            .packages
+            .read()
+            .expect("packages lock")
+            .iter()
+            .find(|package| package.metadata.name == skill_name)
+            .cloned())
+    }
+
+    async fn list_skill_authoring_diagnostics(&self) -> Result<Vec<SkillAuthoringDiagnostics>> {
+        Ok(Vec::new())
+    }
+
+    async fn view_skill_package_file(
+        &self,
+        _: &str,
+        _: &str,
+        _: u64,
+    ) -> Result<Option<SkillPackageFileViewDescriptor>> {
+        Ok(None)
+    }
+
+    async fn export_skill_package(
+        &self,
+        _: SkillPackageExportRequest,
+    ) -> Result<SkillPackageExportDescriptor> {
+        Err(anyhow!(
+            "export is not supported by recommendation counting catalog"
+        ))
+    }
 }

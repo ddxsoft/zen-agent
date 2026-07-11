@@ -56,6 +56,7 @@ use crate::{
         },
         catalog_snapshot::{SkillCatalogExplainSnapshot, SkillCatalogProjection},
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
+        skill_recommendation::{RecommendSkillsRequest, SkillRecommendationSnapshot},
         snapshot::{
             ExtensionsCatalogSnapshot, RemoteCatalogEntryOperatorSnapshot,
             RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
@@ -2442,6 +2443,14 @@ impl RuntimeArchitecture {
             .explain_skill_catalog(request)
             .await
     }
+
+    pub(crate) async fn recommend_skills(
+        &self,
+        request: RecommendSkillsRequest,
+    ) -> anyhow::Result<SkillRecommendationSnapshot> {
+        self.services.extensions.recommend_skills(request).await
+    }
+
     pub(crate) async fn list_skill_packages(
         &self,
     ) -> anyhow::Result<Vec<SkillPackageSummarySnapshot>> {

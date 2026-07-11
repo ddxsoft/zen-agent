@@ -10,6 +10,7 @@ use crate::{
         catalog_projection::{ExplainSkillCatalogRequest, ListSkillCatalogRequest},
         catalog_snapshot::{SkillCatalogExplainSnapshot, SkillCatalogProjection},
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
+        skill_recommendation::{RecommendSkillsRequest, SkillRecommendationSnapshot},
         snapshot::{
             ExtensionsCatalogSnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot,
             McpRegistryApproveRequest, McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest,
@@ -96,6 +97,10 @@ pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
         &self,
         request: ExplainSkillCatalogRequest,
     ) -> Result<SkillCatalogExplainSnapshot>;
+    async fn recommend_skills(
+        &self,
+        request: RecommendSkillsRequest,
+    ) -> Result<SkillRecommendationSnapshot>;
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>>;
     async fn open_remote_registry_install_review(
         &self,
@@ -366,6 +371,14 @@ impl<'a> ExtensionsAppService<'a> {
     ) -> Result<SkillCatalogExplainSnapshot> {
         self.runtime.explain_skill_catalog(request).await
     }
+
+    pub async fn recommend_skills(
+        &self,
+        request: RecommendSkillsRequest,
+    ) -> Result<SkillRecommendationSnapshot> {
+        self.runtime.recommend_skills(request).await
+    }
+
     pub async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {
         self.runtime.list_skill_packages().await
     }

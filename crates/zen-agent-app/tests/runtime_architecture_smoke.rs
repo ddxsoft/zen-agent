@@ -9530,23 +9530,68 @@ fn extensions_service_owns_catalog_backed_skill_recommendation_use_case() {
 
 fn method_body(source: &str, method: &str) -> String {
     let marker = format!("fn {method}(");
-    let Some(start) = source.find(&marker) else {
-        panic!("method not found: {method}");
-    };
-    let tail = &source[start..];
-    let body_start = tail.find('{').expect("method body start");
-    let mut depth = 0i32;
-    for (index, ch) in tail[body_start..].char_indices() {
-        match ch {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return tail[..body_start + index + 1].to_owned();
+    let mut search_start = 0usize;
+    while let Some(relative_start) = source[search_start..].find(&marker) {
+        let start = search_start + relative_start;
+        let tail = &source[start..];
+        let body_start = tail.find('{').expect("method body start");
+        if tail[..body_start].contains(';') {
+            search_start = start + marker.len();
+            continue;
+        }
+        let mut depth = 0i32;
+        for (index, ch) in tail[body_start..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return tail[..body_start + index + 1].to_owned();
+                    }
                 }
+                _ => {}
             }
-            _ => {}
+        }
+        panic!("method body end not found: {method}");
+    }
+    panic!("method not found: {method}");
+}
+
+#[test]
+fn skill_recommendation_application_path_is_bounded_and_delegating() {
+    let facade = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/extensions/service.rs"),
+    )
+    .expect("extensions facade source");
+    let boundary = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/boundaries/extensions.rs"),
+    )
+    .expect("extensions boundary source");
+    let composition = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/composition.rs"),
+    )
+    .expect("composition source");
+
+    let facade_body = method_body(&facade, "recommend_skills");
+    let boundary_body = method_body(&boundary, "recommend_skills");
+    let composition_body = method_body(&composition, "recommend_skills");
+
+    assert!(facade_body.contains("self.runtime.recommend_skills(request).await"));
+    assert!(boundary_body.contains("RuntimeArchitecture::recommend_skills(self, request).await"));
+    assert!(composition_body.contains("self.services.extensions.recommend_skills(request).await"));
+
+    for body in [&facade_body, &boundary_body, &composition_body] {
+        for forbidden in [
+            "validate_recommend_skills_request",
+            "evaluate_skill_recommendations",
+            "ListSkillCatalogRequest",
+            ".list_skill_catalog(",
+            "refresh: true",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "delegation layer must not contain {forbidden}"
+            );
         }
     }
-    panic!("method body end not found: {method}");
 }
