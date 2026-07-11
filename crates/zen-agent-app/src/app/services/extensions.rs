@@ -63,6 +63,10 @@ use crate::{
             ensure_recoverable_manifest, overlay_executable_lifecycle_on_sources,
             ExecutableSourceRollbackEvidenceRequest,
         },
+        skill_recommendation::{
+            evaluate_skill_recommendations, validate_recommend_skills_request,
+            RecommendSkillsRequest, SkillRecommendationSnapshot,
+        },
         snapshot::{
             ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryApplyRequest,
             McpRegistryApplySnapshot, McpRegistryApproveRequest, McpRegistryCandidateSnapshot,
@@ -615,6 +619,17 @@ impl ExtensionService {
             "skill catalog projection cache miss"
         );
         Ok(self.deps.skill_catalog_cache.insert(key, projection))
+    }
+
+    pub(crate) async fn recommend_skills(
+        &self,
+        request: RecommendSkillsRequest,
+    ) -> Result<SkillRecommendationSnapshot> {
+        let request = validate_recommend_skills_request(request).map_err(anyhow::Error::new)?;
+        let catalog = self
+            .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+            .await?;
+        Ok(evaluate_skill_recommendations(&request, &catalog))
     }
 
     pub(crate) async fn explain_skill_catalog(

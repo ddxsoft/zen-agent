@@ -9491,3 +9491,62 @@ fn skill_recommendation_scorer_remains_pure_and_transport_free() {
         );
     }
 }
+
+#[test]
+fn extensions_service_owns_catalog_backed_skill_recommendation_use_case() {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/services/extensions.rs"),
+    )
+    .expect("extensions service source");
+    let body = method_body(&source, "recommend_skills");
+
+    assert!(body.contains("validate_recommend_skills_request(request)"));
+    assert!(body.contains("ListSkillCatalogRequest { refresh: false }"));
+    assert_eq!(body.matches(".list_skill_catalog(").count(), 1);
+    assert!(body.contains("evaluate_skill_recommendations(&request, &catalog)"));
+
+    for forbidden in [
+        "skill_package_catalog_source_revisions",
+        "list_skill_package_states",
+        "list_skill_registry_entries",
+        "list_active_skill_versions",
+        "load_skill_versions_for_entries",
+        "session",
+        "transcript",
+        "memory",
+        "ChatCompletion",
+        "ToolExecutorPort",
+        "insert(",
+        "update(",
+        "replace(",
+        "refresh: true",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "forbidden recommendation dependency: {forbidden}"
+        );
+    }
+}
+
+fn method_body(source: &str, method: &str) -> String {
+    let marker = format!("fn {method}(");
+    let Some(start) = source.find(&marker) else {
+        panic!("method not found: {method}");
+    };
+    let tail = &source[start..];
+    let body_start = tail.find('{').expect("method body start");
+    let mut depth = 0i32;
+    for (index, ch) in tail[body_start..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return tail[..body_start + index + 1].to_owned();
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("method body end not found: {method}");
+}
