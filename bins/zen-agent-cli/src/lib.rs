@@ -6177,7 +6177,7 @@ pub fn format_skill_authoring_dry_run(snapshot: &client::SkillAuthoringDryRunSna
 }
 
 pub fn format_skill_authoring_dry_run_json(snapshot: &client::SkillAuthoringDryRunSnapshot) -> anyhow::Result<String> {
-    crate::json_output::format_success(serde_json::json!({
+    crate::json_output::success_envelope(serde_json::json!({
         "simulation_posture": snapshot.simulation_posture.as_str(),
         "would_require": snapshot.would_require.iter().map(|r| serde_json::json!({
             "kind": r.kind.as_str(),
