@@ -93,6 +93,12 @@ pub use extensions::catalog_snapshot::{
     SkillCatalogSourceScopeInput,
 };
 pub use extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;
+pub use extensions::skill_recommendation::{
+    score_skill_recommendation_text, validate_recommend_skills_request, RecommendSkillsRequest,
+    SkillRecommendationTextScore, SkillRecommendationValidationError,
+    ValidatedRecommendSkillsRequest, DEFAULT_SKILL_RECOMMENDATION_LIMIT,
+    MAX_SKILL_RECOMMENDATION_LIMIT, MAX_SKILL_RECOMMENDATION_PROMPT_BYTES,
+};
 pub use extensions::snapshot::{
     ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot,
     McpRegistryApproveRequest, McpRegistryCandidateSnapshot, McpRegistryDiscoverRequest,
