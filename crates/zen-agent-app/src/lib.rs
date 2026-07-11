@@ -94,8 +94,10 @@ pub use extensions::catalog_snapshot::{
 };
 pub use extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;
 pub use extensions::skill_recommendation::{
-    score_skill_recommendation_text, validate_recommend_skills_request, RecommendSkillsRequest,
-    SkillRecommendationTextScore, SkillRecommendationValidationError,
+    evaluate_skill_recommendations, score_skill_recommendation_text,
+    skill_effectiveness_adjustment, validate_recommend_skills_request, RecommendSkillsRequest,
+    SkillRecommendationEntrySnapshot, SkillRecommendationOmittedCounts,
+    SkillRecommendationSnapshot, SkillRecommendationTextScore, SkillRecommendationValidationError,
     ValidatedRecommendSkillsRequest, DEFAULT_SKILL_RECOMMENDATION_LIMIT,
     MAX_SKILL_RECOMMENDATION_LIMIT, MAX_SKILL_RECOMMENDATION_PROMPT_BYTES,
 };

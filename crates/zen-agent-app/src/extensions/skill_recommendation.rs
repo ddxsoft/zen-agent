@@ -1,4 +1,11 @@
-use std::collections::BTreeSet;
+use std::{cmp::Ordering, collections::BTreeSet};
+
+use super::catalog_snapshot::{
+    SkillCatalogEntryIdentitySnapshot, SkillCatalogProjection, SkillCatalogScopeMetadata,
+};
+use zen_agent_domain::{
+    SkillActionReasonCode, SkillAvailability, SkillReasonCode, SkillRecommendationPosture,
+};
 
 pub const DEFAULT_SKILL_RECOMMENDATION_LIMIT: u32 = 5;
 pub const MAX_SKILL_RECOMMENDATION_LIMIT: u32 = 20;
@@ -199,4 +206,517 @@ fn query_terms(prompt_preview: &str) -> BTreeSet<String> {
 
 fn contains_non_ascii(value: &str) -> bool {
     !value.is_ascii()
+}
+pub fn skill_effectiveness_adjustment(usage_count: u32, success_count: u32) -> i32 {
+    if usage_count < 5 {
+        0
+    } else if success_count.saturating_mul(100) >= usage_count.saturating_mul(80) {
+        5
+    } else if success_count.saturating_mul(100) <= usage_count.saturating_mul(40) {
+        -5
+    } else {
+        0
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillRecommendationEntrySnapshot {
+    identity: SkillCatalogEntryIdentitySnapshot,
+    display_name: String,
+    description: String,
+    category: String,
+    tags: Vec<String>,
+    relevance_score: u32,
+    effectiveness_adjustment: i32,
+    final_score: u32,
+    posture: SkillRecommendationPosture,
+    reason_codes: Vec<SkillReasonCode>,
+    human_summary: String,
+    availability: SkillAvailability,
+    next_action: SkillActionReasonCode,
+}
+
+impl SkillRecommendationEntrySnapshot {
+    pub fn identity(&self) -> &SkillCatalogEntryIdentitySnapshot {
+        &self.identity
+    }
+
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    pub fn category(&self) -> &str {
+        &self.category
+    }
+
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+
+    pub fn relevance_score(&self) -> u32 {
+        self.relevance_score
+    }
+
+    pub fn effectiveness_adjustment(&self) -> i32 {
+        self.effectiveness_adjustment
+    }
+
+    pub fn final_score(&self) -> u32 {
+        self.final_score
+    }
+
+    pub fn posture(&self) -> &SkillRecommendationPosture {
+        &self.posture
+    }
+
+    pub fn reason_codes(&self) -> &[SkillReasonCode] {
+        &self.reason_codes
+    }
+
+    pub fn human_summary(&self) -> &str {
+        &self.human_summary
+    }
+
+    pub fn availability(&self) -> &SkillAvailability {
+        &self.availability
+    }
+
+    pub fn next_action(&self) -> &SkillActionReasonCode {
+        &self.next_action
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillRecommendationOmittedCounts {
+    recommended: u32,
+    already_active: u32,
+    setup_needed: u32,
+    blocked: u32,
+}
+
+impl SkillRecommendationOmittedCounts {
+    pub fn recommended(&self) -> u32 {
+        self.recommended
+    }
+
+    pub fn already_active(&self) -> u32 {
+        self.already_active
+    }
+
+    pub fn setup_needed(&self) -> u32 {
+        self.setup_needed
+    }
+
+    pub fn blocked(&self) -> u32 {
+        self.blocked
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillRecommendationSnapshot {
+    catalog_scope: SkillCatalogScopeMetadata,
+    catalog_generated_at: time::OffsetDateTime,
+    entries: Vec<SkillRecommendationEntrySnapshot>,
+    matched_count: u32,
+    returned_count: u32,
+    omitted_counts: SkillRecommendationOmittedCounts,
+    reason_codes: Vec<SkillReasonCode>,
+    human_summary: String,
+    next_action: Option<SkillActionReasonCode>,
+    unknown_active_skill_names: Vec<String>,
+    omitted_unknown_active_skill_count: u32,
+}
+
+impl SkillRecommendationSnapshot {
+    pub fn catalog_scope(&self) -> &SkillCatalogScopeMetadata {
+        &self.catalog_scope
+    }
+
+    pub fn catalog_generated_at(&self) -> time::OffsetDateTime {
+        self.catalog_generated_at
+    }
+
+    pub fn entries(&self) -> &[SkillRecommendationEntrySnapshot] {
+        &self.entries
+    }
+
+    pub fn matched_count(&self) -> u32 {
+        self.matched_count
+    }
+
+    pub fn returned_count(&self) -> u32 {
+        self.returned_count
+    }
+
+    pub fn omitted_counts(&self) -> &SkillRecommendationOmittedCounts {
+        &self.omitted_counts
+    }
+
+    pub fn reason_codes(&self) -> &[SkillReasonCode] {
+        &self.reason_codes
+    }
+
+    pub fn human_summary(&self) -> &str {
+        &self.human_summary
+    }
+
+    pub fn next_action(&self) -> Option<&SkillActionReasonCode> {
+        self.next_action.as_ref()
+    }
+
+    pub fn unknown_active_skill_names(&self) -> &[String] {
+        &self.unknown_active_skill_names
+    }
+
+    pub fn omitted_unknown_active_skill_count(&self) -> u32 {
+        self.omitted_unknown_active_skill_count
+    }
+}
+
+pub fn evaluate_skill_recommendations(
+    request: &ValidatedRecommendSkillsRequest,
+    catalog: &SkillCatalogProjection,
+) -> SkillRecommendationSnapshot {
+    let catalog_stable_names = catalog
+        .entries()
+        .iter()
+        .map(|entry| normalize_skill_name(entry.identity().stable_name()))
+        .collect::<BTreeSet<_>>();
+    let unknown_active_names = request
+        .active_skill_names()
+        .iter()
+        .map(|name| normalize_skill_name(name))
+        .filter(|name| !name.is_empty() && !catalog_stable_names.contains(name))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let omitted_unknown_active_skill_count = unknown_active_names.len().saturating_sub(20) as u32;
+    let unknown_active_skill_names = unknown_active_names
+        .into_iter()
+        .take(20)
+        .collect::<Vec<_>>();
+    let active_names = request
+        .active_skill_names()
+        .iter()
+        .map(|name| normalize_skill_name(name))
+        .collect::<BTreeSet<_>>();
+
+    let mut reason_codes = Vec::new();
+    if !unknown_active_skill_names.is_empty() || omitted_unknown_active_skill_count > 0 {
+        reason_codes.push(SkillReasonCode::RecommendationUnknownActiveSkill);
+    }
+
+    let mut entries = catalog
+        .entries()
+        .iter()
+        .filter_map(|entry| {
+            let text_score = score_skill_recommendation_text(
+                request.prompt_preview(),
+                entry.identity().stable_name(),
+                entry.display_name(),
+                entry.category(),
+                entry.tags(),
+                entry.description(),
+            );
+            if text_score.relevance_score == 0 {
+                return None;
+            }
+            let is_active =
+                active_names.contains(&normalize_skill_name(entry.identity().stable_name()));
+            let posture = if is_active {
+                SkillRecommendationPosture::AlreadyActive
+            } else if entry.availability() == &SkillAvailability::Ready && entry.is_attachable() {
+                SkillRecommendationPosture::Recommended
+            } else if entry.availability() == &SkillAvailability::SetupNeeded {
+                SkillRecommendationPosture::SetupNeeded
+            } else {
+                SkillRecommendationPosture::Blocked
+            };
+            let effectiveness_adjustment = skill_effectiveness_adjustment(
+                entry.effectiveness().usage_count(),
+                entry.effectiveness().success_count(),
+            );
+            let final_score =
+                (text_score.relevance_score as i32 + effectiveness_adjustment).clamp(0, 100) as u32;
+            let mut entry_reasons = matched_reason_codes(&text_score);
+            if effectiveness_adjustment > 0 {
+                push_unique(
+                    &mut entry_reasons,
+                    SkillReasonCode::RecommendationEffectivenessPositive,
+                );
+            } else if effectiveness_adjustment < 0 {
+                push_unique(
+                    &mut entry_reasons,
+                    SkillReasonCode::RecommendationEffectivenessNegative,
+                );
+            }
+            if is_active {
+                push_unique(
+                    &mut entry_reasons,
+                    SkillReasonCode::RecommendationAlreadyActive,
+                );
+            }
+            for reason in entry.reason_codes() {
+                push_unique(&mut entry_reasons, reason.clone());
+            }
+            let next_action = match posture {
+                SkillRecommendationPosture::Recommended => {
+                    SkillActionReasonCode::UseRecommendedSkill
+                }
+                SkillRecommendationPosture::AlreadyActive => SkillActionReasonCode::KeepActiveSkill,
+                SkillRecommendationPosture::SetupNeeded | SkillRecommendationPosture::Blocked => {
+                    entry.next_action().clone()
+                }
+                SkillRecommendationPosture::Unknown(_) => entry.next_action().clone(),
+            };
+            Some(SkillRecommendationEntrySnapshot {
+                identity: entry.identity().clone(),
+                display_name: entry.display_name().to_owned(),
+                description: entry.description().to_owned(),
+                category: entry.category().to_owned(),
+                tags: entry.tags().to_vec(),
+                relevance_score: text_score.relevance_score,
+                effectiveness_adjustment,
+                final_score,
+                posture: posture.clone(),
+                reason_codes: entry_reasons.clone(),
+                human_summary: entry_summary(&posture, &text_score, entry_reasons.first()),
+                availability: entry.availability().clone(),
+                next_action,
+            })
+        })
+        .collect::<Vec<_>>();
+
+    entries.sort_by(compare_recommendation_entries);
+    let matched_count = entries.len() as u32;
+    let limit = request.limit() as usize;
+    let omitted_entries = entries.iter().skip(limit).collect::<Vec<_>>();
+    let omitted_counts = omitted_counts_for(&omitted_entries);
+    if !omitted_entries.is_empty() {
+        push_unique(
+            &mut reason_codes,
+            SkillReasonCode::RecommendationOmittedByLimit,
+        );
+    }
+    entries.truncate(limit);
+
+    if catalog.entries().is_empty() {
+        reason_codes = vec![SkillReasonCode::RecommendationCatalogEmpty];
+        return snapshot(
+            catalog,
+            entries,
+            matched_count,
+            omitted_counts,
+            reason_codes,
+            "No skills are available to recommend.".to_owned(),
+            None,
+            unknown_active_skill_names,
+            omitted_unknown_active_skill_count,
+        );
+    }
+
+    if matched_count == 0 {
+        reason_codes.extend([
+            SkillReasonCode::RecommendationNoRelevantSkill,
+            SkillReasonCode::RecommendationFallbackSkipped,
+        ]);
+        return snapshot(
+            catalog,
+            entries,
+            matched_count,
+            omitted_counts,
+            reason_codes,
+            "No reliable skill recommendation is available.".to_owned(),
+            Some(SkillActionReasonCode::NoReliableRecommendation),
+            unknown_active_skill_names,
+            omitted_unknown_active_skill_count,
+        );
+    }
+
+    let human_summary = recommendation_summary(&entries, matched_count);
+    snapshot(
+        catalog,
+        entries,
+        matched_count,
+        omitted_counts,
+        reason_codes,
+        human_summary,
+        None,
+        unknown_active_skill_names,
+        omitted_unknown_active_skill_count,
+    )
+}
+
+fn snapshot(
+    catalog: &SkillCatalogProjection,
+    entries: Vec<SkillRecommendationEntrySnapshot>,
+    matched_count: u32,
+    omitted_counts: SkillRecommendationOmittedCounts,
+    reason_codes: Vec<SkillReasonCode>,
+    human_summary: String,
+    next_action: Option<SkillActionReasonCode>,
+    unknown_active_skill_names: Vec<String>,
+    omitted_unknown_active_skill_count: u32,
+) -> SkillRecommendationSnapshot {
+    SkillRecommendationSnapshot {
+        catalog_scope: catalog.scope().to_metadata(),
+        catalog_generated_at: catalog.generated_at(),
+        returned_count: entries.len() as u32,
+        entries,
+        matched_count,
+        omitted_counts,
+        reason_codes,
+        human_summary,
+        next_action,
+        unknown_active_skill_names,
+        omitted_unknown_active_skill_count,
+    }
+}
+
+fn matched_reason_codes(text_score: &SkillRecommendationTextScore) -> Vec<SkillReasonCode> {
+    let mut reasons = Vec::new();
+    if text_score.name_matched {
+        reasons.push(SkillReasonCode::RecommendationNameMatched);
+    }
+    if text_score.matched_tags > 0 {
+        reasons.push(SkillReasonCode::RecommendationTagMatched);
+    }
+    if text_score.category_matched {
+        reasons.push(SkillReasonCode::RecommendationCategoryMatched);
+    }
+    if text_score.matched_description_terms > 0 {
+        reasons.push(SkillReasonCode::RecommendationDescriptionMatched);
+    }
+    reasons
+}
+
+fn compare_recommendation_entries(
+    left: &SkillRecommendationEntrySnapshot,
+    right: &SkillRecommendationEntrySnapshot,
+) -> Ordering {
+    right
+        .relevance_score
+        .cmp(&left.relevance_score)
+        .then_with(|| posture_rank(&left.posture).cmp(&posture_rank(&right.posture)))
+        .then_with(|| right.final_score.cmp(&left.final_score))
+        .then_with(|| {
+            left.identity
+                .stable_name()
+                .cmp(right.identity.stable_name())
+        })
+        .then_with(|| {
+            source_rank(left.identity.source_kind()).cmp(&source_rank(right.identity.source_kind()))
+        })
+        .then_with(|| left.identity.root_label().cmp(right.identity.root_label()))
+        .then_with(|| {
+            left.identity
+                .relative_package_path()
+                .cmp(&right.identity.relative_package_path())
+        })
+}
+
+fn posture_rank(posture: &SkillRecommendationPosture) -> u8 {
+    match posture {
+        SkillRecommendationPosture::Recommended => 0,
+        SkillRecommendationPosture::AlreadyActive => 1,
+        SkillRecommendationPosture::SetupNeeded => 2,
+        SkillRecommendationPosture::Blocked | SkillRecommendationPosture::Unknown(_) => 3,
+    }
+}
+
+fn source_rank(source_kind: &zen_agent_domain::SkillPackageSourceKind) -> u8 {
+    match source_kind {
+        zen_agent_domain::SkillPackageSourceKind::Workspace => 0,
+        zen_agent_domain::SkillPackageSourceKind::Profile => 1,
+        zen_agent_domain::SkillPackageSourceKind::Static => 2,
+    }
+}
+
+fn omitted_counts_for(
+    omitted_entries: &[&SkillRecommendationEntrySnapshot],
+) -> SkillRecommendationOmittedCounts {
+    let mut counts = SkillRecommendationOmittedCounts::default();
+    for entry in omitted_entries {
+        match entry.posture() {
+            SkillRecommendationPosture::Recommended => counts.recommended += 1,
+            SkillRecommendationPosture::AlreadyActive => counts.already_active += 1,
+            SkillRecommendationPosture::SetupNeeded => counts.setup_needed += 1,
+            SkillRecommendationPosture::Blocked | SkillRecommendationPosture::Unknown(_) => {
+                counts.blocked += 1;
+            }
+        }
+    }
+    counts
+}
+
+fn entry_summary(
+    posture: &SkillRecommendationPosture,
+    text_score: &SkillRecommendationTextScore,
+    first_reason: Option<&SkillReasonCode>,
+) -> String {
+    let match_label = if text_score.name_matched {
+        "name"
+    } else if text_score.matched_tags > 0 {
+        "tag"
+    } else if text_score.category_matched {
+        "category"
+    } else {
+        "description"
+    };
+    match posture {
+        SkillRecommendationPosture::Recommended => {
+            format!("Recommended skill matched by {match_label}.")
+        }
+        SkillRecommendationPosture::AlreadyActive => {
+            format!("Already active skill matched by {match_label}.")
+        }
+        SkillRecommendationPosture::SetupNeeded => {
+            "Matched skill needs setup before use.".to_owned()
+        }
+        SkillRecommendationPosture::Blocked | SkillRecommendationPosture::Unknown(_) => {
+            let reason = first_reason
+                .map(SkillReasonCode::as_str)
+                .unwrap_or("skill.catalog.blocked");
+            format!("Matched skill is blocked: {reason}.")
+        }
+    }
+}
+
+fn recommendation_summary(
+    entries: &[SkillRecommendationEntrySnapshot],
+    matched_count: u32,
+) -> String {
+    let recommended = entries
+        .iter()
+        .filter(|entry| entry.posture() == &SkillRecommendationPosture::Recommended)
+        .count();
+    let active = entries
+        .iter()
+        .filter(|entry| entry.posture() == &SkillRecommendationPosture::AlreadyActive)
+        .count();
+    let setup = entries
+        .iter()
+        .filter(|entry| entry.posture() == &SkillRecommendationPosture::SetupNeeded)
+        .count();
+    let blocked = entries
+        .iter()
+        .filter(|entry| entry.posture() == &SkillRecommendationPosture::Blocked)
+        .count();
+    format!(
+        "Returned {} of {matched_count} matched skills: {recommended} recommended, {active} already active, {setup} setup needed, {blocked} blocked.",
+        entries.len()
+    )
+}
+
+fn normalize_skill_name(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+fn push_unique(reason_codes: &mut Vec<SkillReasonCode>, reason_code: SkillReasonCode) {
+    if !reason_codes.contains(&reason_code) {
+        reason_codes.push(reason_code);
+    }
 }
