@@ -2784,7 +2784,45 @@ async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                     );
                 }
             }
-            _ => unimplemented!(),
+            SkillsCommand::Create { name, description, category, tags, json } => {
+                if json {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skills_create_json_command(endpoint, name, description, category, tags).await?
+                    );
+                } else {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skills_create_command(endpoint, name, description, category, tags).await?
+                    );
+                }
+            }
+            SkillsCommand::Check { name, json } => {
+                if json {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skills_check_json_command(endpoint, name).await?
+                    );
+                } else {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skills_check_command(endpoint, name).await?
+                    );
+                }
+            }
+            SkillsCommand::DryRun { name, prompt, json } => {
+                if json {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skills_dry_run_json_command(endpoint, name, prompt).await?
+                    );
+                } else {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skills_dry_run_command(endpoint, name, prompt).await?
+                    );
+                }
+            }
         },
         Command::SkillPackages { command } => match command {
             SkillPackageCommand::List => {

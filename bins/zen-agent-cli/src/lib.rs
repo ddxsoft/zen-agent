@@ -6185,3 +6185,108 @@ pub fn format_skill_authoring_dry_run_json(snapshot: &client::SkillAuthoringDryR
         })).collect::<Vec<_>>(),
     }))
 }
+pub async fn run_skills_create_command(
+    endpoint: String,
+    name: String,
+    description: String,
+    category: Option<String>,
+    tags: Vec<String>,
+) -> anyhow::Result<String> {
+    let snapshot = client::create_skill_package(
+        endpoint,
+        client::CreateSkillPackageRequest {
+            workspace_id: "default".into(),
+            name,
+            description,
+            category,
+            tags,
+        },
+    )
+    .await?;
+    Ok(format_skill_authoring_create(&snapshot))
+}
+
+pub async fn run_skills_create_json_command(
+    endpoint: String,
+    name: String,
+    description: String,
+    category: Option<String>,
+    tags: Vec<String>,
+) -> anyhow::Result<String> {
+    let snapshot = client::create_skill_package(
+        endpoint,
+        client::CreateSkillPackageRequest {
+            workspace_id: "default".into(),
+            name,
+            description,
+            category,
+            tags,
+        },
+    )
+    .await?;
+    crate::json_output::success_envelope(serde_json::json!(snapshot))
+}
+
+pub async fn run_skills_check_command(
+    endpoint: String,
+    name: String,
+) -> anyhow::Result<String> {
+    let snapshot = client::check_skill_package(
+        endpoint,
+        client::CheckSkillPackageRequest {
+            workspace_id: "default".into(),
+            name,
+        },
+    )
+    .await?;
+    Ok(format_skill_authoring_check(&snapshot))
+}
+
+pub async fn run_skills_check_json_command(
+    endpoint: String,
+    name: String,
+) -> anyhow::Result<String> {
+    let snapshot = client::check_skill_package(
+        endpoint,
+        client::CheckSkillPackageRequest {
+            workspace_id: "default".into(),
+            name,
+        },
+    )
+    .await?;
+    crate::json_output::success_envelope(serde_json::json!(snapshot))
+}
+
+pub async fn run_skills_dry_run_command(
+    endpoint: String,
+    name: String,
+    prompt: String,
+) -> anyhow::Result<String> {
+    let snapshot = client::dry_run_skill_package(
+        endpoint,
+        client::DryRunSkillPackageRequest {
+            workspace_id: "default".into(),
+            name,
+            fixture_prompt: prompt,
+        },
+    )
+    .await?;
+    Ok(format_skill_authoring_dry_run(&snapshot))
+}
+
+pub async fn run_skills_dry_run_json_command(
+    endpoint: String,
+    name: String,
+    prompt: String,
+) -> anyhow::Result<String> {
+    let snapshot = client::dry_run_skill_package(
+        endpoint,
+        client::DryRunSkillPackageRequest {
+            workspace_id: "default".into(),
+            name,
+            fixture_prompt: prompt,
+        },
+    )
+    .await?;
+    format_skill_authoring_dry_run_json(&snapshot)
+}
