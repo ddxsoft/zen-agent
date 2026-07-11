@@ -2,7 +2,8 @@ use anyhow::Result;
 use zen_agent_app::{
     check_skill_package_fresh, render_skill_package_template, validate_check_skill_package_request,
     validate_create_skill_package_request, CheckSkillPackageRequest, CreateSkillPackageRequest,
-    SkillAuthoringCheckError,
+    SkillAuthoringCheckError, SkillAuthoringCreateError, SkillAuthoringPosture,
+    SkillAuthoringService,
 };
 
 #[test]
@@ -402,5 +403,215 @@ fn package(name: &str) -> zen_agent_domain::SkillPackageDescriptor {
         },
         is_attachable: true,
         may_be_runtime_owner: false,
+    }
+}
+#[tokio::test]
+async fn create_validates_plans_writes_then_runs_one_fresh_check() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let writer = std::sync::Arc::new(RecordingWriter::default());
+    let catalog = std::sync::Arc::new(ScriptedCatalog::with_package(package("docs-helper")));
+    let service =
+        SkillAuthoringService::new(temp.path().to_path_buf(), writer.clone(), catalog.clone());
+
+    let snapshot = service
+        .create_skill_package(CreateSkillPackageRequest {
+            workspace_id: "workspace-1".into(),
+            name: "docs-helper".into(),
+            description: "Help with docs.".into(),
+            category: Some("Writing".into()),
+            tags: vec!["docs".into()],
+        })
+        .await?;
+
+    assert_eq!(snapshot.stable_name(), "docs-helper");
+    assert_eq!(snapshot.relative_package_path(), "skills/docs-helper");
+    assert_eq!(snapshot.posture(), &SkillAuthoringPosture::Created);
+    assert!(snapshot.check().is_some());
+    assert_eq!(writer.names(), vec!["docs-helper"]);
+    assert!(String::from_utf8(writer.last_bytes().unwrap())?.contains("version: 0.1.0"));
+    assert_eq!(
+        catalog.calls(),
+        vec![
+            "revisions",
+            "package:docs-helper",
+            "diagnostics:docs-helper"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_maps_existing_target_and_concurrent_writer_conflict_to_already_exists() -> Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    std::fs::create_dir_all(temp.path().join("skills/docs-helper"))?;
+    let service = SkillAuthoringService::new(
+        temp.path().to_path_buf(),
+        std::sync::Arc::new(RecordingWriter::default()),
+        std::sync::Arc::new(ScriptedCatalog::with_package(package("docs-helper"))),
+    );
+    let request = CreateSkillPackageRequest {
+        workspace_id: "workspace-1".into(),
+        name: "docs-helper".into(),
+        description: "Help with docs.".into(),
+        category: None,
+        tags: vec![],
+    };
+    assert_eq!(
+        service
+            .create_skill_package(request.clone())
+            .await
+            .unwrap_err(),
+        SkillAuthoringCreateError::AlreadyExists {
+            stable_name: "docs-helper".to_owned()
+        }
+    );
+
+    let conflict_writer = std::sync::Arc::new(RecordingWriter::already_exists());
+    let conflict_service = SkillAuthoringService::new(
+        temp.path().to_path_buf(),
+        conflict_writer.clone(),
+        std::sync::Arc::new(ScriptedCatalog::with_package(package("docs-helper"))),
+    );
+    std::fs::remove_dir_all(temp.path().join("skills/docs-helper"))?;
+    assert_eq!(
+        conflict_service
+            .create_skill_package(request)
+            .await
+            .unwrap_err(),
+        SkillAuthoringCreateError::AlreadyExists {
+            stable_name: "docs-helper".to_owned()
+        }
+    );
+    assert_eq!(conflict_writer.names(), vec!["docs-helper"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn post_create_check_failure_is_degraded_success_and_preserves_created_package() -> Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let writer = std::sync::Arc::new(RecordingWriter::default());
+    let service = SkillAuthoringService::new(
+        temp.path().to_path_buf(),
+        writer.clone(),
+        std::sync::Arc::new(ScriptedCatalog::default()),
+    );
+
+    let snapshot = service
+        .create_skill_package(CreateSkillPackageRequest {
+            workspace_id: "workspace-1".into(),
+            name: "docs-helper".into(),
+            description: "Help with docs.".into(),
+            category: None,
+            tags: vec![],
+        })
+        .await?;
+
+    assert_eq!(
+        snapshot.posture(),
+        &SkillAuthoringPosture::CreatedButValidationFailed
+    );
+    assert_eq!(snapshot.check(), None);
+    assert_eq!(
+        snapshot.failure_reason(),
+        Some(zen_agent_domain::SkillReasonCode::AuthoringValidationFailed)
+    );
+    assert_eq!(
+        snapshot.next_action(),
+        &zen_agent_domain::SkillActionReasonCode::CheckSkillPackage
+    );
+    assert_eq!(writer.names(), vec!["docs-helper"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn check_is_read_only_and_delegates_to_fresh_catalog_truth() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let writer = std::sync::Arc::new(RecordingWriter::default());
+    let catalog = std::sync::Arc::new(ScriptedCatalog::with_package(package("docs-helper")));
+    let service =
+        SkillAuthoringService::new(temp.path().to_path_buf(), writer.clone(), catalog.clone());
+
+    let snapshot = service
+        .check_skill_package(CheckSkillPackageRequest {
+            workspace_id: "workspace-1".into(),
+            name: "docs-helper".into(),
+        })
+        .await?;
+
+    assert_eq!(snapshot.stable_name(), "docs-helper");
+    assert!(writer.names().is_empty());
+    assert_eq!(
+        catalog.calls(),
+        vec![
+            "revisions",
+            "package:docs-helper",
+            "diagnostics:docs-helper"
+        ]
+    );
+    Ok(())
+}
+
+#[derive(Default)]
+struct RecordingWriter {
+    mode: RecordingWriterMode,
+    calls: std::sync::Mutex<Vec<(String, Vec<u8>)>>,
+}
+
+#[derive(Default)]
+enum RecordingWriterMode {
+    #[default]
+    Success,
+    AlreadyExists,
+}
+
+impl RecordingWriter {
+    fn already_exists() -> Self {
+        Self {
+            mode: RecordingWriterMode::AlreadyExists,
+            calls: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    fn last_bytes(&self) -> Option<Vec<u8>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .last()
+            .map(|(_, bytes)| bytes.clone())
+    }
+}
+
+#[async_trait::async_trait]
+impl zen_agent_ports::SkillPackageWriterPort for RecordingWriter {
+    async fn create_new(
+        &self,
+        request: zen_agent_ports::SkillPackageWriteRequest,
+    ) -> std::result::Result<
+        zen_agent_ports::SkillPackageWriteReceipt,
+        zen_agent_ports::SkillPackageWriteError,
+    > {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((request.name.clone(), request.skill_md));
+        match self.mode {
+            RecordingWriterMode::Success => Ok(zen_agent_ports::SkillPackageWriteReceipt {
+                relative_package_path: format!("skills/{}", request.name),
+            }),
+            RecordingWriterMode::AlreadyExists => {
+                Err(zen_agent_ports::SkillPackageWriteError::AlreadyExists)
+            }
+        }
     }
 }

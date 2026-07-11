@@ -5,6 +5,7 @@ pub mod lifecycle;
 pub mod service;
 pub mod skill_authoring;
 pub mod skill_authoring_check;
+pub mod skill_authoring_service;
 pub mod skill_authoring_template;
 pub mod skill_recommendation;
 pub mod snapshot;

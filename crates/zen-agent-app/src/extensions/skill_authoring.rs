@@ -124,12 +124,17 @@ fn validate_workspace(value: String) -> Result<String, SkillAuthoringValidationE
         Ok(value)
     }
 }
+fn reserved_skill_name(value: &str) -> bool {
+    matches!(value, "." | ".." | "con" | "prn" | "aux" | "nul")
+        || (value.len() == 4
+            && (value.starts_with("com") || value.starts_with("lpt"))
+            && matches!(value.as_bytes()[3], b'1'..=b'9'))
+}
 fn valid_skill_name(value: &str) -> bool {
-    let reserved = [".", "..", "con", "prn", "aux", "nul", "com1", "lpt1"];
     !value.is_empty()
         && value.len() <= MAX_SKILL_AUTHORING_NAME_BYTES
         && value == value.to_ascii_lowercase()
-        && !reserved.contains(&value)
+        && !reserved_skill_name(value)
         && !value.starts_with('-')
         && !value.ends_with('-')
         && !value.contains("--")
@@ -326,6 +331,39 @@ impl SkillAuthoringCheckSnapshot {
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringCreateSnapshot {
+    workspace_id: String,
+    stable_name: String,
+    relative_package_path: String,
+    posture: SkillAuthoringPosture,
+    check: Option<SkillAuthoringCheckSnapshot>,
+    failure_reason: Option<SkillReasonCode>,
+    next_action: SkillActionReasonCode,
+}
+impl SkillAuthoringCreateSnapshot {
+    pub fn workspace_id(&self) -> &str {
+        &self.workspace_id
+    }
+    pub fn stable_name(&self) -> &str {
+        &self.stable_name
+    }
+    pub fn relative_package_path(&self) -> &str {
+        &self.relative_package_path
+    }
+    pub fn posture(&self) -> &SkillAuthoringPosture {
+        &self.posture
+    }
+    pub fn check(&self) -> Option<&SkillAuthoringCheckSnapshot> {
+        self.check.as_ref()
+    }
+    pub fn failure_reason(&self) -> Option<SkillReasonCode> {
+        self.failure_reason.clone()
+    }
+    pub fn next_action(&self) -> &SkillActionReasonCode {
+        &self.next_action
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillAuthoringRequirementSnapshot {
     kind: String,
     name: String,
@@ -412,12 +450,9 @@ fn safe_relative_path(value: &str) -> bool {
             .split('/')
             .all(|x| !x.is_empty() && x != "." && x != "..")
 }
-fn safe_message(value: &str) -> bool {
-    if value.is_empty() || value.len() > 256 {
-        return false;
-    }
+fn contains_secret_like(value: &str) -> bool {
     let v = value.to_ascii_lowercase();
-    ![
+    [
         "api_key=",
         "access_token=",
         "refresh_token=",
@@ -427,6 +462,28 @@ fn safe_message(value: &str) -> bool {
     ]
     .iter()
     .any(|x| v.contains(x))
+}
+fn contains_absolute_path_like(value: &str) -> bool {
+    value.split_whitespace().any(|token| {
+        let token = token
+            .trim_matches(|c: char| matches!(c, ',' | '.' | ';' | ')' | ']' | '}' | '"' | '\''));
+        let bytes = token.as_bytes();
+        token.starts_with('/')
+            || token.starts_with(r"\\")
+            || (bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && matches!(bytes[2], b'\\' | b'/'))
+    })
+}
+fn safe_message(value: &str) -> bool {
+    if value.is_empty() || value.len() > 256 {
+        return false;
+    }
+    !contains_secret_like(value)
+}
+fn safe_rendered_preview(value: &str) -> bool {
+    !contains_secret_like(value) && !contains_absolute_path_like(value)
 }
 fn severity_rank(value: &SkillAuthoringSeverity) -> u8 {
     match value {
@@ -525,6 +582,38 @@ pub fn build_skill_authoring_check_snapshot(
         next_action,
     })
 }
+
+pub fn build_skill_authoring_create_snapshot(
+    workspace_id: String,
+    stable_name: String,
+    relative_package_path: String,
+    posture: SkillAuthoringPosture,
+    check: Option<SkillAuthoringCheckSnapshot>,
+    failure_reason: Option<SkillReasonCode>,
+    next_action: SkillActionReasonCode,
+) -> Result<SkillAuthoringCreateSnapshot, SkillAuthoringSnapshotSafetyError> {
+    validate_code("workspace_id", &workspace_id)?;
+    validate_code("stable_name", &stable_name)?;
+    if !safe_relative_path(&relative_package_path) {
+        return Err(SkillAuthoringSnapshotSafetyError {
+            field: "relative_package_path",
+        });
+    }
+    validate_code("posture", posture.as_str())?;
+    if let Some(reason) = &failure_reason {
+        validate_code("failure_reason", reason.as_str())?;
+    }
+    validate_code("next_action", next_action.as_str())?;
+    Ok(SkillAuthoringCreateSnapshot {
+        workspace_id,
+        stable_name,
+        relative_package_path,
+        posture,
+        check,
+        failure_reason,
+        next_action,
+    })
+}
 pub fn build_skill_authoring_dry_run_snapshot(
     check: SkillAuthoringCheckSnapshot,
     attachment_reasons: Vec<SkillReasonCode>,
@@ -538,6 +627,11 @@ pub fn build_skill_authoring_dry_run_snapshot(
         validate_code("attachment_reason", x.as_str())?
     }
     validate_code("rendered_digest", &rendered_digest)?;
+    if !safe_rendered_preview(&rendered_preview) {
+        return Err(SkillAuthoringSnapshotSafetyError {
+            field: "rendered_preview",
+        });
+    }
     let mut output = Vec::new();
     for x in requirements {
         validate_code("requirement_kind", &x.kind)?;

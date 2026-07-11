@@ -97,9 +97,9 @@ pub use extensions::skill_authoring::{
     build_skill_authoring_check_snapshot, build_skill_authoring_dry_run_snapshot,
     validate_check_skill_package_request, validate_create_skill_package_request,
     validate_dry_run_skill_package_request, CheckSkillPackageRequest, CreateSkillPackageRequest,
-    DryRunSkillPackageRequest, SkillAuthoringCheckSnapshot, SkillAuthoringDryRunSnapshot,
-    SkillAuthoringIssueCounts, SkillAuthoringIssueInput, SkillAuthoringIssueSnapshot,
-    SkillAuthoringRequirementInput, SkillAuthoringRequirementSnapshot,
+    DryRunSkillPackageRequest, SkillAuthoringCheckSnapshot, SkillAuthoringCreateSnapshot,
+    SkillAuthoringDryRunSnapshot, SkillAuthoringIssueCounts, SkillAuthoringIssueInput,
+    SkillAuthoringIssueSnapshot, SkillAuthoringRequirementInput, SkillAuthoringRequirementSnapshot,
     SkillAuthoringSnapshotSafetyError, SkillAuthoringValidationError,
     ValidatedCheckSkillPackageRequest, ValidatedCreateSkillPackageRequest,
     ValidatedDryRunSkillPackageRequest, MAX_SKILL_AUTHORING_CATEGORY_BYTES,
@@ -107,7 +107,9 @@ pub use extensions::skill_authoring::{
     MAX_SKILL_AUTHORING_PROMPT_BYTES, MAX_SKILL_AUTHORING_TAGS, MAX_SKILL_AUTHORING_TAG_BYTES,
 };
 pub use extensions::skill_authoring_check::{check_skill_package_fresh, SkillAuthoringCheckError};
+pub use extensions::skill_authoring_service::{SkillAuthoringCreateError, SkillAuthoringService};
 pub use extensions::skill_authoring_template::render_skill_package_template;
+pub use zen_agent_domain::SkillAuthoringPosture;
 
 pub use extensions::skill_recommendation::{
     evaluate_skill_recommendations, score_skill_recommendation_text,
