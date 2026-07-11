@@ -2420,6 +2420,18 @@ skill_catalog_wire_enum!(SkillCatalogReasonCode {
     AuthoringDiagnosticsPresent => "skill.catalog.authoring_diagnostics_present",
     EffectivenessInsufficientData => "skill.catalog.effectiveness_insufficient_data",
     SourceShadowed => "skill.catalog.source_shadowed",
+    RecommendationNameMatched => "skill.recommendation.name_matched",
+    RecommendationTagMatched => "skill.recommendation.tag_matched",
+    RecommendationCategoryMatched => "skill.recommendation.category_matched",
+    RecommendationDescriptionMatched => "skill.recommendation.description_matched",
+    RecommendationEffectivenessPositive => "skill.recommendation.effectiveness_positive",
+    RecommendationEffectivenessNegative => "skill.recommendation.effectiveness_negative",
+    RecommendationAlreadyActive => "skill.recommendation.already_active",
+    RecommendationCatalogEmpty => "skill.recommendation.catalog_empty",
+    RecommendationNoRelevantSkill => "skill.recommendation.no_relevant_skill",
+    RecommendationFallbackSkipped => "skill.recommendation.fallback_skipped",
+    RecommendationUnknownActiveSkill => "skill.recommendation.unknown_active_skill",
+    RecommendationOmittedByLimit => "skill.recommendation.omitted_by_limit",
 });
 skill_catalog_wire_enum!(SkillCatalogActionCode {
     InspectPackage => "skill.catalog.inspect_package",
@@ -2428,6 +2440,15 @@ skill_catalog_wire_enum!(SkillCatalogActionCode {
     ReviewLifecycle => "skill.catalog.review_lifecycle",
     InspectDiagnostics => "skill.catalog.inspect_diagnostics",
     UseActiveVersion => "skill.catalog.use_active_version",
+    UseRecommendedSkill => "skill.recommendation.use_skill",
+    KeepActiveSkill => "skill.recommendation.keep_active",
+    NoReliableRecommendation => "skill.recommendation.no_reliable_recommendation",
+});
+skill_catalog_wire_enum!(SkillRecommendationPosture {
+    Recommended => "skill.recommendation.recommended",
+    AlreadyActive => "skill.recommendation.already_active",
+    SetupNeeded => "skill.recommendation.setup_needed",
+    Blocked => "skill.recommendation.blocked",
 });
 skill_catalog_wire_enum!(SkillCatalogSourceKind {
     Workspace => "workspace",
@@ -2541,4 +2562,44 @@ pub struct SkillCatalogExplainSnapshot {
     pub scope: SkillCatalogScopeMetadataSnapshot,
     pub generated_at: String,
     pub entry: SkillCatalogEntrySnapshot,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillRecommendationEntrySnapshot {
+    pub identity: SkillCatalogEntryIdentitySnapshot,
+    pub display_name: String,
+    pub description: String,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub relevance_score: u32,
+    pub effectiveness_adjustment: i32,
+    pub final_score: u32,
+    pub posture: SkillRecommendationPosture,
+    pub reason_codes: Vec<SkillCatalogReasonCode>,
+    pub human_summary: String,
+    pub availability: SkillCatalogAvailability,
+    pub next_action: SkillCatalogActionCode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillRecommendationOmittedCountsSnapshot {
+    pub recommended: u32,
+    pub already_active: u32,
+    pub setup_needed: u32,
+    pub blocked: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillRecommendationSnapshot {
+    pub catalog_scope: SkillCatalogScopeMetadataSnapshot,
+    pub catalog_generated_at: String,
+    pub entries: Vec<SkillRecommendationEntrySnapshot>,
+    pub matched_count: u32,
+    pub returned_count: u32,
+    pub omitted_counts: SkillRecommendationOmittedCountsSnapshot,
+    pub reason_codes: Vec<SkillCatalogReasonCode>,
+    pub human_summary: String,
+    pub next_action: Option<SkillCatalogActionCode>,
+    pub unknown_active_skill_names: Vec<String>,
+    pub omitted_unknown_active_skill_count: u32,
 }

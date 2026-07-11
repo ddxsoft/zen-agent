@@ -2259,6 +2259,86 @@ pub(crate) fn map_skill_catalog_explain_snapshot(
     })
 }
 
+fn missing_skill_recommendation_field(field: &str) -> ClientError {
+    ClientError::RpcFailed {
+        code: "MISSING_FIELD".to_owned(),
+        message: format!("{field} missing from skill recommendation response"),
+    }
+}
+
+pub(crate) fn map_skill_recommendation_snapshot(
+    snapshot: zen_agent_proto::control::SkillRecommendationSnapshot,
+) -> Result<SkillRecommendationSnapshot, ClientError> {
+    Ok(SkillRecommendationSnapshot {
+        catalog_scope: map_skill_catalog_scope_metadata(
+            snapshot
+                .catalog_scope
+                .ok_or_else(|| missing_skill_recommendation_field("catalog_scope"))?,
+        ),
+        catalog_generated_at: snapshot.catalog_generated_at,
+        entries: snapshot
+            .entries
+            .into_iter()
+            .map(map_skill_recommendation_entry)
+            .collect::<Result<Vec<_>, _>>()?,
+        matched_count: snapshot.matched_count,
+        returned_count: snapshot.returned_count,
+        omitted_counts: map_skill_recommendation_omitted_counts(
+            snapshot
+                .omitted_counts
+                .ok_or_else(|| missing_skill_recommendation_field("omitted_counts"))?,
+        ),
+        reason_codes: snapshot
+            .reason_codes
+            .into_iter()
+            .map(SkillCatalogReasonCode::from_wire)
+            .collect(),
+        human_summary: snapshot.human_summary,
+        next_action: snapshot.next_action.map(SkillCatalogActionCode::from_wire),
+        unknown_active_skill_names: snapshot.unknown_active_skill_names,
+        omitted_unknown_active_skill_count: snapshot.omitted_unknown_active_skill_count,
+    })
+}
+
+fn map_skill_recommendation_entry(
+    entry: zen_agent_proto::control::SkillRecommendationEntry,
+) -> Result<SkillRecommendationEntrySnapshot, ClientError> {
+    Ok(SkillRecommendationEntrySnapshot {
+        identity: map_skill_catalog_entry_identity(
+            entry
+                .identity
+                .ok_or_else(|| missing_skill_recommendation_field("identity"))?,
+        ),
+        display_name: entry.display_name,
+        description: entry.description,
+        category: entry.category,
+        tags: entry.tags,
+        relevance_score: entry.relevance_score,
+        effectiveness_adjustment: entry.effectiveness_adjustment,
+        final_score: entry.final_score,
+        posture: SkillRecommendationPosture::from_wire(entry.posture),
+        reason_codes: entry
+            .reason_codes
+            .into_iter()
+            .map(SkillCatalogReasonCode::from_wire)
+            .collect(),
+        human_summary: entry.human_summary,
+        availability: SkillCatalogAvailability::from_wire(entry.availability),
+        next_action: SkillCatalogActionCode::from_wire(entry.next_action),
+    })
+}
+
+fn map_skill_recommendation_omitted_counts(
+    counts: zen_agent_proto::control::SkillRecommendationOmittedCounts,
+) -> SkillRecommendationOmittedCountsSnapshot {
+    SkillRecommendationOmittedCountsSnapshot {
+        recommended: counts.recommended,
+        already_active: counts.already_active,
+        setup_needed: counts.setup_needed,
+        blocked: counts.blocked,
+    }
+}
+
 fn map_skill_catalog_scope_metadata(
     scope: zen_agent_proto::control::SkillCatalogScopeMetadata,
 ) -> SkillCatalogScopeMetadataSnapshot {
@@ -2459,6 +2539,172 @@ mod tests {
         }
     }
 
+    fn skill_recommendation_snapshot_fixture(
+    ) -> zen_agent_proto::control::SkillRecommendationSnapshot {
+        zen_agent_proto::control::SkillRecommendationSnapshot {
+            catalog_scope: Some(zen_agent_proto::control::SkillCatalogScopeMetadata {
+                workspace_id: "workspace".to_owned(),
+                source_roots: vec![zen_agent_proto::control::SkillCatalogSourceRootMetadata {
+                    source_kind: "workspace".to_owned(),
+                    root_label: "workspace".to_owned(),
+                }],
+                readiness_revision: "revision".to_owned(),
+            }),
+            catalog_generated_at: "2026-07-11T00:00:00Z".to_owned(),
+            entries: vec![
+                zen_agent_proto::control::SkillRecommendationEntry {
+                    identity: Some(zen_agent_proto::control::SkillCatalogEntryIdentity {
+                        source_kind: "workspace".to_owned(),
+                        root_label: "workspace".to_owned(),
+                        relative_package_path: "skills/pdf".to_owned(),
+                        stable_name: "skill.pdf-reader".to_owned(),
+                    }),
+                    display_name: "PDF Reader".to_owned(),
+                    description: "Read PDF documents.".to_owned(),
+                    category: "documents".to_owned(),
+                    tags: vec!["pdf".to_owned(), "reader".to_owned()],
+                    relevance_score: 55,
+                    effectiveness_adjustment: -3,
+                    final_score: 52,
+                    posture: "skill.recommendation.recommended".to_owned(),
+                    reason_codes: vec![
+                        "skill.recommendation.tag_matched".to_owned(),
+                        "skill.recommendation.future_reason".to_owned(),
+                    ],
+                    human_summary: "PDF Reader matches the requested task.".to_owned(),
+                    availability: "skill.catalog.ready".to_owned(),
+                    next_action: "skill.recommendation.use_skill".to_owned(),
+                },
+                zen_agent_proto::control::SkillRecommendationEntry {
+                    identity: Some(zen_agent_proto::control::SkillCatalogEntryIdentity {
+                        source_kind: "profile".to_owned(),
+                        root_label: "profile".to_owned(),
+                        relative_package_path: "skills/future".to_owned(),
+                        stable_name: "skill.future".to_owned(),
+                    }),
+                    display_name: "Future".to_owned(),
+                    description: "Future skill.".to_owned(),
+                    category: "future".to_owned(),
+                    tags: vec![],
+                    relevance_score: 10,
+                    effectiveness_adjustment: 1,
+                    final_score: 11,
+                    posture: "skill.recommendation.future_posture".to_owned(),
+                    reason_codes: vec!["skill.recommendation.name_matched".to_owned()],
+                    human_summary: "Future skill is included for mapping.".to_owned(),
+                    availability: "skill.catalog.future_availability".to_owned(),
+                    next_action: "skill.recommendation.future_action".to_owned(),
+                },
+            ],
+            matched_count: 2,
+            returned_count: 2,
+            omitted_counts: Some(zen_agent_proto::control::SkillRecommendationOmittedCounts {
+                recommended: 0,
+                already_active: 1,
+                setup_needed: 2,
+                blocked: 3,
+            }),
+            reason_codes: vec![
+                "skill.recommendation.unknown_active_skill".to_owned(),
+                "skill.recommendation.future_snapshot_reason".to_owned(),
+            ],
+            human_summary: "Two relevant skills found.".to_owned(),
+            next_action: Some("skill.recommendation.use_skill".to_owned()),
+            unknown_active_skill_names: vec!["skill.unknown".to_owned()],
+            omitted_unknown_active_skill_count: 4,
+        }
+    }
+
+    #[test]
+    fn skill_recommendation_client_mapping_preserves_known_unknown_and_order() {
+        let mapped = map_skill_recommendation_snapshot(skill_recommendation_snapshot_fixture())
+            .expect("recommendation snapshot");
+
+        assert_eq!(mapped.catalog_scope.workspace_id, "workspace");
+        assert_eq!(mapped.entries.len(), 2);
+        assert_eq!(mapped.entries[0].identity.stable_name, "skill.pdf-reader");
+        assert_eq!(mapped.entries[0].effectiveness_adjustment, -3);
+        assert_eq!(
+            mapped.entries[0].posture,
+            SkillRecommendationPosture::Recommended
+        );
+        assert_eq!(
+            mapped.entries[0].reason_codes,
+            vec![
+                SkillCatalogReasonCode::RecommendationTagMatched,
+                SkillCatalogReasonCode::Unknown("skill.recommendation.future_reason".to_owned()),
+            ]
+        );
+        assert_eq!(
+            mapped.entries[0].availability,
+            SkillCatalogAvailability::Ready
+        );
+        assert_eq!(
+            mapped.entries[0].next_action,
+            SkillCatalogActionCode::UseRecommendedSkill
+        );
+        assert_eq!(
+            mapped.entries[1].posture,
+            SkillRecommendationPosture::Unknown("skill.recommendation.future_posture".to_owned())
+        );
+        assert_eq!(
+            mapped.entries[1].availability,
+            SkillCatalogAvailability::Unknown("skill.catalog.future_availability".to_owned())
+        );
+        assert_eq!(
+            mapped.entries[1].next_action,
+            SkillCatalogActionCode::Unknown("skill.recommendation.future_action".to_owned())
+        );
+        assert_eq!(mapped.omitted_counts.already_active, 1);
+        assert_eq!(
+            mapped.reason_codes,
+            vec![
+                SkillCatalogReasonCode::RecommendationUnknownActiveSkill,
+                SkillCatalogReasonCode::Unknown(
+                    "skill.recommendation.future_snapshot_reason".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(
+            mapped.next_action,
+            Some(SkillCatalogActionCode::UseRecommendedSkill)
+        );
+        assert_eq!(mapped.unknown_active_skill_names, ["skill.unknown"]);
+        assert_eq!(mapped.omitted_unknown_active_skill_count, 4);
+        assert_eq!(
+            serde_json::to_value(&mapped.entries[1].posture).unwrap(),
+            "skill.recommendation.future_posture"
+        );
+    }
+
+    #[test]
+    fn skill_recommendation_client_mapping_rejects_missing_required_messages() {
+        let mut missing_scope = skill_recommendation_snapshot_fixture();
+        missing_scope.catalog_scope = None;
+        assert_missing_recommendation_field(missing_scope, "catalog_scope");
+
+        let mut missing_counts = skill_recommendation_snapshot_fixture();
+        missing_counts.omitted_counts = None;
+        assert_missing_recommendation_field(missing_counts, "omitted_counts");
+
+        let mut missing_identity = skill_recommendation_snapshot_fixture();
+        missing_identity.entries[0].identity = None;
+        assert_missing_recommendation_field(missing_identity, "identity");
+    }
+
+    fn assert_missing_recommendation_field(
+        snapshot: zen_agent_proto::control::SkillRecommendationSnapshot,
+        field: &str,
+    ) {
+        let error = map_skill_recommendation_snapshot(snapshot).unwrap_err();
+        match error {
+            ClientError::RpcFailed { code, message } => {
+                assert_eq!(code, "MISSING_FIELD");
+                assert!(message.contains(field));
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
     #[test]
     fn skill_catalog_client_mapping_preserves_unknown_wire_codes() {
         let mapped = map_skill_catalog_entry_snapshot(skill_catalog_entry_fixture()).unwrap();
