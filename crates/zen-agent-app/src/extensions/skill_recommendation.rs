@@ -63,6 +63,37 @@ pub enum SkillRecommendationValidationError {
     },
 }
 
+impl std::fmt::Display for SkillRecommendationValidationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyPrompt => {
+                formatter.write_str("skill recommendation prompt must not be empty")
+            }
+            Self::PromptTooLarge {
+                actual_bytes,
+                maximum_bytes,
+            } => write!(
+                formatter,
+                "skill recommendation prompt is {actual_bytes} bytes; maximum is {maximum_bytes}"
+            ),
+            Self::InvalidLimit {
+                actual,
+                minimum,
+                maximum,
+            } => write!(
+                formatter,
+                "skill recommendation limit {actual} is outside {minimum}..={maximum}"
+            ),
+            Self::InvalidActiveSkillName { maximum_bytes } => write!(
+                formatter,
+                "active skill name must use [A-Za-z0-9._-] and be at most {maximum_bytes} bytes"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SkillRecommendationValidationError {}
+
 pub fn validate_recommend_skills_request(
     request: RecommendSkillsRequest,
 ) -> Result<ValidatedRecommendSkillsRequest, SkillRecommendationValidationError> {

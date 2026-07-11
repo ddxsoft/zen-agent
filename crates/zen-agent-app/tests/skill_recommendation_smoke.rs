@@ -85,6 +85,23 @@ fn recommendation_request_rejects_privacy_sensitive_active_skill_names() {
         Err(SkillRecommendationValidationError::InvalidActiveSkillName { maximum_bytes: 128 })
     );
 }
+
+#[test]
+fn recommendation_validation_error_survives_anyhow_boundary() {
+    let validation = validate_recommend_skills_request(RecommendSkillsRequest {
+        prompt_preview: "   ".to_owned(),
+        session_id: None,
+        active_skill_names: vec![],
+        limit: 0,
+    })
+    .unwrap_err();
+    let error = anyhow::Error::new(validation);
+
+    assert!(matches!(
+        error.downcast_ref::<SkillRecommendationValidationError>(),
+        Some(SkillRecommendationValidationError::EmptyPrompt)
+    ));
+}
 use zen_agent_app::score_skill_recommendation_text;
 
 #[test]
