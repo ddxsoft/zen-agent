@@ -1405,6 +1405,30 @@ impl ExtensionControl for ControlPlaneGrpc {
             },
         ))
     }
+
+    async fn recommend_skills(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::RecommendSkillsRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::RecommendSkillsReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .recommend_skills(zen_agent_app::RecommendSkillsRequest {
+                prompt_preview: request.prompt_preview,
+                session_id: request.session_id,
+                active_skill_names: request.active_skill_names,
+                limit: request.limit,
+            })
+            .await
+            .map_err(map_skill_recommendation_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::RecommendSkillsReply {
+                snapshot: Some(map_skill_recommendation_snapshot(&snapshot)?),
+            },
+        ))
+    }
     async fn submit_gateway_prompt(
         &self,
         request: tonic::Request<SubmitGatewayPromptRequest>,
@@ -6238,6 +6262,69 @@ fn map_skill_catalog_scope_metadata(
     }
 }
 
+fn map_skill_recommendation_snapshot(
+    snapshot: &zen_agent_app::SkillRecommendationSnapshot,
+) -> Result<zen_agent_proto::control::SkillRecommendationSnapshot, tonic::Status> {
+    Ok(zen_agent_proto::control::SkillRecommendationSnapshot {
+        catalog_scope: Some(map_skill_catalog_scope_metadata(snapshot.catalog_scope())),
+        catalog_generated_at: snapshot
+            .catalog_generated_at()
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|error| {
+                tonic::Status::internal(format!(
+                    "skill recommendation timestamp format failed: {error}"
+                ))
+            })?,
+        entries: snapshot
+            .entries()
+            .iter()
+            .map(map_skill_recommendation_entry)
+            .collect(),
+        matched_count: snapshot.matched_count(),
+        returned_count: snapshot.returned_count(),
+        omitted_counts: Some(zen_agent_proto::control::SkillRecommendationOmittedCounts {
+            recommended: snapshot.omitted_counts().recommended(),
+            already_active: snapshot.omitted_counts().already_active(),
+            setup_needed: snapshot.omitted_counts().setup_needed(),
+            blocked: snapshot.omitted_counts().blocked(),
+        }),
+        reason_codes: snapshot
+            .reason_codes()
+            .iter()
+            .map(|reason| reason.as_str().to_owned())
+            .collect(),
+        human_summary: snapshot.human_summary().to_owned(),
+        next_action: snapshot
+            .next_action()
+            .map(|action| action.as_str().to_owned()),
+        unknown_active_skill_names: snapshot.unknown_active_skill_names().to_vec(),
+        omitted_unknown_active_skill_count: snapshot.omitted_unknown_active_skill_count(),
+    })
+}
+
+fn map_skill_recommendation_entry(
+    entry: &zen_agent_app::SkillRecommendationEntrySnapshot,
+) -> zen_agent_proto::control::SkillRecommendationEntry {
+    zen_agent_proto::control::SkillRecommendationEntry {
+        identity: Some(map_skill_catalog_entry_identity(entry.identity())),
+        display_name: entry.display_name().to_owned(),
+        description: entry.description().to_owned(),
+        category: entry.category().to_owned(),
+        tags: entry.tags().to_vec(),
+        relevance_score: entry.relevance_score(),
+        effectiveness_adjustment: entry.effectiveness_adjustment(),
+        final_score: entry.final_score(),
+        posture: entry.posture().as_str().to_owned(),
+        reason_codes: entry
+            .reason_codes()
+            .iter()
+            .map(|reason| reason.as_str().to_owned())
+            .collect(),
+        human_summary: entry.human_summary().to_owned(),
+        availability: entry.availability().as_str().to_owned(),
+        next_action: entry.next_action().as_str().to_owned(),
+    }
+}
 fn map_skill_catalog_entry(
     entry: &zen_agent_app::SkillCatalogEntrySnapshot,
 ) -> zen_agent_proto::control::SkillCatalogEntry {
@@ -6387,6 +6474,15 @@ fn map_skill_catalog_error(error: anyhow::Error) -> tonic::Status {
     let message = error.to_string();
     if message.starts_with("skill catalog entry not found:") {
         return tonic::Status::not_found(message);
+    }
+    internal_error(error)
+}
+
+fn map_skill_recommendation_error(error: anyhow::Error) -> tonic::Status {
+    if let Some(validation) =
+        error.downcast_ref::<zen_agent_app::SkillRecommendationValidationError>()
+    {
+        return tonic::Status::invalid_argument(validation.to_string());
     }
     internal_error(error)
 }

@@ -60,7 +60,7 @@ use zen_agent_proto::control::{
     ListSkillRegistryEntriesRequest, ListTaskGraphsRequest, ListTasksRequest,
     McpAuthorizationGrantIntent, McpServerAuthorizationStartSnapshot,
     OverrideMemoryImportanceRequest, PollChannelTransportRequest, RecallMemoryOnDemandRequest,
-    RecordCanaryPromotionAssessmentRequest, ReductionMetricsRollupKey,
+    RecommendSkillsRequest, RecordCanaryPromotionAssessmentRequest, ReductionMetricsRollupKey,
     RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
     ResumeParentFromTaskGraphRequest, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
     ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest,
@@ -1137,6 +1137,98 @@ Use workspace evidence before guessing.
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
+}
+
+#[tokio::test]
+async fn grpc_skill_recommendation_maps_snapshot_and_validation_status() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let package_dir = layout.profile_dir.join("skills").join("pdf-reader");
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        "---\nname: skill.pdf-reader\ndescription: Read PDF documents.\nversion: 1.0.0\ncategory: documents\ntags:\n  - pdf\n---\nRead PDF documents.\n",
+    )?;
+
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+
+    let reply = client
+        .recommend_skills(RecommendSkillsRequest {
+            prompt_preview: "pdf".to_owned(),
+            session_id: Some("opaque-session".to_owned()),
+            active_skill_names: vec!["skill.unknown".to_owned()],
+            limit: 5,
+        })
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("recommendation snapshot");
+
+    assert_eq!(reply.entries.len(), 1);
+    assert_eq!(
+        reply.entries[0]
+            .identity
+            .as_ref()
+            .expect("recommendation identity")
+            .stable_name,
+        "skill.pdf-reader"
+    );
+    assert!(reply.entries[0].relevance_score > 0);
+    assert_eq!(reply.returned_count, 1);
+    assert!(reply.catalog_scope.is_some());
+    assert!(!reply.catalog_generated_at.is_empty());
+    assert_eq!(reply.unknown_active_skill_names, ["skill.unknown"]);
+
+    let invalid = client
+        .recommend_skills(RecommendSkillsRequest {
+            prompt_preview: "   ".to_owned(),
+            session_id: None,
+            active_skill_names: vec![],
+            limit: 5,
+        })
+        .await
+        .expect_err("blank prompt must be invalid");
+    assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
+    assert!(!invalid.message().contains("opaque-session"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[test]
+fn grpc_skill_recommendation_is_mapping_only() {
+    let source = include_str!("../src/grpc.rs");
+    let method = source
+        .split("async fn recommend_skills")
+        .nth(1)
+        .expect("recommend_skills method")
+        .split("async fn submit_gateway_prompt")
+        .next()
+        .expect("recommend_skills method body");
+
+    assert_eq!(method.matches(".recommend_skills(").count(), 1);
+    assert!(method.contains("zen_agent_app::RecommendSkillsRequest"));
+    for forbidden in [
+        "validate_recommend_skills_request",
+        "evaluate_skill_recommendations",
+        "score_skill_recommendation_text",
+        "ListSkillCatalogRequest",
+        ".list_skill_catalog(",
+        "refresh: true",
+        "recommended_count",
+        "selected_count",
+        "correction_count",
+        "activate_skill_version",
+        "enable_skill_package",
+    ] {
+        assert!(
+            !method.contains(forbidden),
+            "gRPC recommendation method contains transport-forbidden logic: {forbidden}"
+        );
+    }
 }
 #[tokio::test]
 async fn grpc_list_compatibility_returns_retirement_matrix() -> Result<()> {
