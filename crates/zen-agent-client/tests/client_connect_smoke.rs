@@ -138,6 +138,179 @@ async fn skill_recommendation_client_rejects_missing_top_level_snapshot() {
     }
 }
 
+#[tokio::test]
+async fn skill_authoring_client_preserves_all_three_requests_and_snapshots() {
+    let recording = start_recording_extension_control().await;
+
+    let created = zen_agent_client::create_skill_package(
+        recording.endpoint(),
+        zen_agent_client::CreateSkillPackageRequest {
+            workspace_id: "workspace".to_owned(),
+            name: "demo".to_owned(),
+            description: "Demo skill".to_owned(),
+            category: Some("test".to_owned()),
+            tags: vec!["pdf".to_owned()],
+        },
+    )
+    .await
+    .expect("create response");
+    let checked = zen_agent_client::check_skill_package(
+        recording.endpoint(),
+        zen_agent_client::CheckSkillPackageRequest {
+            workspace_id: "workspace".to_owned(),
+            name: "demo".to_owned(),
+        },
+    )
+    .await
+    .expect("check response");
+    let dry_run = zen_agent_client::dry_run_skill_package(
+        recording.endpoint(),
+        zen_agent_client::DryRunSkillPackageRequest {
+            workspace_id: "workspace".to_owned(),
+            name: "demo".to_owned(),
+            fixture_prompt: "inspect this safely".to_owned(),
+        },
+    )
+    .await
+    .expect("dry-run response");
+
+    assert_eq!(recording.create_requests().len(), 1);
+    assert_eq!(recording.check_requests().len(), 1);
+    assert_eq!(recording.dry_run_requests().len(), 1);
+    assert_eq!(created.stable_name, "skill.demo");
+    assert_eq!(
+        checked.issues[0].code.as_str(),
+        "skill.catalog.scan_warning"
+    );
+    assert_eq!(dry_run.blocks[0].title, "Demo");
+}
+
+#[tokio::test]
+async fn skill_authoring_client_preserves_unknown_codes() {
+    let recording = start_recording_extension_control_with_authoring_replies(
+        CreateSkillPackageReply {
+            snapshot: Some(skill_authoring_create_snapshot_fixture()),
+        },
+        CheckSkillPackageReply {
+            snapshot: Some(skill_authoring_check_snapshot_fixture()),
+        },
+        DryRunSkillPackageReply {
+            snapshot: Some(skill_authoring_dry_run_snapshot_fixture("future.posture")),
+        },
+    )
+    .await;
+    let snapshot = zen_agent_client::dry_run_skill_package(
+        recording.endpoint(),
+        zen_agent_client::DryRunSkillPackageRequest {
+            workspace_id: "workspace".to_owned(),
+            name: "demo".to_owned(),
+            fixture_prompt: "fixture".to_owned(),
+        },
+    )
+    .await
+    .expect("unknown values must round-trip");
+
+    assert_eq!(snapshot.simulation_posture.as_str(), "future.posture");
+    assert_eq!(
+        snapshot.would_require[0].kind.as_str(),
+        "future.would_require"
+    );
+}
+
+#[tokio::test]
+async fn skill_authoring_client_rejects_missing_top_level_and_nested_snapshots() {
+    let missing_top_level = start_recording_extension_control_with_authoring_replies(
+        CreateSkillPackageReply { snapshot: None },
+        CheckSkillPackageReply {
+            snapshot: Some(skill_authoring_check_snapshot_fixture()),
+        },
+        DryRunSkillPackageReply {
+            snapshot: Some(skill_authoring_dry_run_snapshot_fixture(
+                "skill.authoring.simulation.attachable",
+            )),
+        },
+    )
+    .await;
+    let top_level = zen_agent_client::create_skill_package(
+        missing_top_level.endpoint(),
+        zen_agent_client::CreateSkillPackageRequest {
+            workspace_id: "workspace".to_owned(),
+            name: "demo".to_owned(),
+            description: "Demo".to_owned(),
+            category: None,
+            tags: vec![],
+        },
+    )
+    .await
+    .expect_err("missing top-level snapshot must fail");
+    let nested = start_recording_extension_control_with_authoring_replies(
+        CreateSkillPackageReply {
+            snapshot: Some(zen_agent_proto::control::SkillAuthoringCreateSnapshot {
+                check: None,
+                ..skill_authoring_create_snapshot_fixture()
+            }),
+        },
+        CheckSkillPackageReply {
+            snapshot: Some(skill_authoring_check_snapshot_fixture()),
+        },
+        DryRunSkillPackageReply {
+            snapshot: Some(skill_authoring_dry_run_snapshot_fixture(
+                "skill.authoring.simulation.attachable",
+            )),
+        },
+    )
+    .await;
+    let nested_error = zen_agent_client::create_skill_package(
+        nested.endpoint(),
+        zen_agent_client::CreateSkillPackageRequest {
+            workspace_id: "workspace".to_owned(),
+            name: "demo".to_owned(),
+            description: "Demo".to_owned(),
+            category: None,
+            tags: vec![],
+        },
+    )
+    .await
+    .expect_err("missing nested check must fail");
+
+    for error in [top_level, nested_error] {
+        match error {
+            zen_agent_client::ClientError::RpcFailed { code, .. } => {
+                assert_eq!(code, "MISSING_FIELD")
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn skill_authoring_client_preserves_degraded_create_success() {
+    let recording = start_recording_extension_control().await;
+    let snapshot = zen_agent_client::create_skill_package(
+        recording.endpoint(),
+        zen_agent_client::CreateSkillPackageRequest {
+            workspace_id: "workspace".to_owned(),
+            name: "demo".to_owned(),
+            description: "Demo".to_owned(),
+            category: None,
+            tags: vec![],
+        },
+    )
+    .await
+    .expect("degraded create is a successful typed response");
+
+    assert_eq!(
+        snapshot.posture.as_str(),
+        "skill.authoring.created_but_validation_failed"
+    );
+    assert_eq!(
+        snapshot
+            .failure_reason
+            .as_ref()
+            .map(|reason| reason.as_str()),
+        Some("skill.authoring.write_check_degraded")
+    );
+}
 use std::sync::{Arc, Mutex};
 
 use tokio::net::TcpListener;
@@ -146,6 +319,8 @@ use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::Server;
 use zen_agent_proto::control::{
     extension_control_server::{ExtensionControl, ExtensionControlServer},
+    CheckSkillPackageReply, CheckSkillPackageRequest, CreateSkillPackageReply,
+    CreateSkillPackageRequest, DryRunSkillPackageReply, DryRunSkillPackageRequest,
     ExplainSkillCatalogReply, ExplainSkillCatalogRequest, ListSkillCatalogReply,
     ListSkillCatalogRequest, RecommendSkillsReply, RecommendSkillsRequest,
     SkillCatalogDiagnosticsSummary, SkillCatalogEffectivenessSummary, SkillCatalogEntry,
@@ -159,6 +334,12 @@ struct RecordingExtensionControl {
     explain_refresh_values: Arc<Mutex<Vec<bool>>>,
     recommend_requests: Arc<Mutex<Vec<RecommendSkillsRequest>>>,
     recommend_reply: RecommendSkillsReply,
+    create_reply: CreateSkillPackageReply,
+    check_reply: CheckSkillPackageReply,
+    dry_run_reply: DryRunSkillPackageReply,
+    create_requests: Arc<Mutex<Vec<CreateSkillPackageRequest>>>,
+    check_requests: Arc<Mutex<Vec<CheckSkillPackageRequest>>>,
+    dry_run_requests: Arc<Mutex<Vec<DryRunSkillPackageRequest>>>,
 }
 
 #[tonic::async_trait]
@@ -202,6 +383,38 @@ impl ExtensionControl for RecordingExtensionControl {
         Ok(tonic::Response::new(self.recommend_reply.clone()))
     }
 
+    async fn create_skill_package(
+        &self,
+        request: tonic::Request<CreateSkillPackageRequest>,
+    ) -> Result<tonic::Response<CreateSkillPackageReply>, tonic::Status> {
+        self.create_requests
+            .lock()
+            .expect("create requests lock")
+            .push(request.into_inner());
+        Ok(tonic::Response::new(self.create_reply.clone()))
+    }
+
+    async fn check_skill_package(
+        &self,
+        request: tonic::Request<CheckSkillPackageRequest>,
+    ) -> Result<tonic::Response<CheckSkillPackageReply>, tonic::Status> {
+        self.check_requests
+            .lock()
+            .expect("check requests lock")
+            .push(request.into_inner());
+        Ok(tonic::Response::new(self.check_reply.clone()))
+    }
+
+    async fn dry_run_skill_package(
+        &self,
+        request: tonic::Request<DryRunSkillPackageRequest>,
+    ) -> Result<tonic::Response<DryRunSkillPackageReply>, tonic::Status> {
+        self.dry_run_requests
+            .lock()
+            .expect("dry run requests lock")
+            .push(request.into_inner());
+        Ok(tonic::Response::new(self.dry_run_reply.clone()))
+    }
     async fn list_extensions(
         &self,
         _request: tonic::Request<zen_agent_proto::control::ListExtensionsRequest>,
@@ -501,6 +714,9 @@ struct RecordingExtensionControlServer {
     list_refresh_values: Arc<Mutex<Vec<bool>>>,
     explain_refresh_values: Arc<Mutex<Vec<bool>>>,
     recommend_requests: Arc<Mutex<Vec<RecommendSkillsRequest>>>,
+    create_requests: Arc<Mutex<Vec<CreateSkillPackageRequest>>>,
+    check_requests: Arc<Mutex<Vec<CheckSkillPackageRequest>>>,
+    dry_run_requests: Arc<Mutex<Vec<DryRunSkillPackageRequest>>>,
     _task: JoinHandle<()>,
 }
 
@@ -529,6 +745,27 @@ impl RecordingExtensionControlServer {
             .expect("recommend request lock")
             .clone()
     }
+
+    fn create_requests(&self) -> Vec<CreateSkillPackageRequest> {
+        self.create_requests
+            .lock()
+            .expect("create requests lock")
+            .clone()
+    }
+
+    fn check_requests(&self) -> Vec<CheckSkillPackageRequest> {
+        self.check_requests
+            .lock()
+            .expect("check requests lock")
+            .clone()
+    }
+
+    fn dry_run_requests(&self) -> Vec<DryRunSkillPackageRequest> {
+        self.dry_run_requests
+            .lock()
+            .expect("dry run requests lock")
+            .clone()
+    }
 }
 
 async fn start_recording_extension_control() -> RecordingExtensionControlServer {
@@ -541,6 +778,45 @@ async fn start_recording_extension_control() -> RecordingExtensionControlServer 
 async fn start_recording_extension_control_with_recommend_reply(
     recommend_reply: RecommendSkillsReply,
 ) -> RecordingExtensionControlServer {
+    start_recording_extension_control_with_replies(
+        recommend_reply,
+        CreateSkillPackageReply {
+            snapshot: Some(skill_authoring_create_snapshot_fixture()),
+        },
+        CheckSkillPackageReply {
+            snapshot: Some(skill_authoring_check_snapshot_fixture()),
+        },
+        DryRunSkillPackageReply {
+            snapshot: Some(skill_authoring_dry_run_snapshot_fixture(
+                "skill.authoring.simulation.attachable",
+            )),
+        },
+    )
+    .await
+}
+
+async fn start_recording_extension_control_with_authoring_replies(
+    create_reply: CreateSkillPackageReply,
+    check_reply: CheckSkillPackageReply,
+    dry_run_reply: DryRunSkillPackageReply,
+) -> RecordingExtensionControlServer {
+    start_recording_extension_control_with_replies(
+        RecommendSkillsReply {
+            snapshot: Some(skill_recommendation_snapshot_fixture()),
+        },
+        create_reply,
+        check_reply,
+        dry_run_reply,
+    )
+    .await
+}
+
+async fn start_recording_extension_control_with_replies(
+    recommend_reply: RecommendSkillsReply,
+    create_reply: CreateSkillPackageReply,
+    check_reply: CheckSkillPackageReply,
+    dry_run_reply: DryRunSkillPackageReply,
+) -> RecordingExtensionControlServer {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind recording extension control");
@@ -551,11 +827,20 @@ async fn start_recording_extension_control_with_recommend_reply(
     let list_refresh_values = Arc::new(Mutex::new(Vec::new()));
     let explain_refresh_values = Arc::new(Mutex::new(Vec::new()));
     let recommend_requests = Arc::new(Mutex::new(Vec::new()));
+    let create_requests = Arc::new(Mutex::new(Vec::new()));
+    let check_requests = Arc::new(Mutex::new(Vec::new()));
+    let dry_run_requests = Arc::new(Mutex::new(Vec::new()));
     let service = RecordingExtensionControl {
         list_refresh_values: Arc::clone(&list_refresh_values),
         explain_refresh_values: Arc::clone(&explain_refresh_values),
         recommend_requests: Arc::clone(&recommend_requests),
         recommend_reply,
+        create_reply,
+        check_reply,
+        dry_run_reply,
+        create_requests: Arc::clone(&create_requests),
+        check_requests: Arc::clone(&check_requests),
+        dry_run_requests: Arc::clone(&dry_run_requests),
     };
     let task = tokio::spawn(async move {
         Server::builder()
@@ -570,10 +855,89 @@ async fn start_recording_extension_control_with_recommend_reply(
         list_refresh_values,
         explain_refresh_values,
         recommend_requests,
+        create_requests,
+        check_requests,
+        dry_run_requests,
         _task: task,
     }
 }
 
+fn skill_authoring_check_snapshot_fixture() -> zen_agent_proto::control::SkillAuthoringCheckSnapshot
+{
+    zen_agent_proto::control::SkillAuthoringCheckSnapshot {
+        workspace_id: "workspace".to_owned(),
+        stable_name: "skill.demo".to_owned(),
+        catalog_fingerprint: "fingerprint".to_owned(),
+        posture: "skill.authoring.check.warning".to_owned(),
+        issues: vec![zen_agent_proto::control::SkillAuthoringIssueSnapshot {
+            severity: "warning".to_owned(),
+            code: "skill.catalog.scan_warning".to_owned(),
+            source_kind: "package".to_owned(),
+            relative_source_path: Some("SKILL.md".to_owned()),
+            line: None,
+            column: None,
+            message: "warning".to_owned(),
+            next_action: "skill.catalog.inspect_diagnostics".to_owned(),
+        }],
+        counts: Some(zen_agent_proto::control::SkillAuthoringIssueCounts {
+            errors: 0,
+            warnings: 1,
+            infos: 0,
+        }),
+        next_action: "skill.catalog.inspect_diagnostics".to_owned(),
+    }
+}
+
+fn skill_authoring_create_snapshot_fixture(
+) -> zen_agent_proto::control::SkillAuthoringCreateSnapshot {
+    zen_agent_proto::control::SkillAuthoringCreateSnapshot {
+        workspace_id: "workspace".to_owned(),
+        stable_name: "skill.demo".to_owned(),
+        relative_package_path: "skills/demo".to_owned(),
+        posture: "skill.authoring.created_but_validation_failed".to_owned(),
+        check: Some(skill_authoring_check_snapshot_fixture()),
+        failure_reason: Some("skill.authoring.write_check_degraded".to_owned()),
+        next_action: "skill.catalog.inspect_diagnostics".to_owned(),
+    }
+}
+
+fn skill_authoring_dry_run_snapshot_fixture(
+    simulation_posture: &str,
+) -> zen_agent_proto::control::SkillAuthoringDryRunSnapshot {
+    zen_agent_proto::control::SkillAuthoringDryRunSnapshot {
+        check: Some(skill_authoring_check_snapshot_fixture()),
+        simulation_posture: simulation_posture.to_owned(),
+        attachment_reasons: vec!["skill.catalog.active_version_ready".to_owned()],
+        blocks: vec![
+            zen_agent_proto::control::SkillAuthoringBlockSummarySnapshot {
+                title: "Demo".to_owned(),
+                estimated_bytes: 4,
+                included: true,
+                reason: None,
+            },
+        ],
+        rendered_preview: "Demo".to_owned(),
+        rendered_digest: "sha256:demo".to_owned(),
+        estimated_bytes: 4,
+        estimated_tokens: 1,
+        limit_bytes: 16384,
+        budget_posture: "skill.authoring.budget.within_limit".to_owned(),
+        requirements: vec![
+            zen_agent_proto::control::SkillAuthoringRequirementSnapshot {
+                kind: "skill.authoring.requirement.tool".to_owned(),
+                name: "demo.tool".to_owned(),
+                available: true,
+            },
+        ],
+        would_require: vec![
+            zen_agent_proto::control::SkillAuthoringWouldRequireSnapshot {
+                kind: "future.would_require".to_owned(),
+                reason: "skill.catalog.active_version_ready".to_owned(),
+            },
+        ],
+        side_effects: "skill.authoring.side_effects.none".to_owned(),
+    }
+}
 fn skill_catalog_scope_fixture() -> SkillCatalogScopeMetadata {
     SkillCatalogScopeMetadata {
         workspace_id: "workspace".to_owned(),

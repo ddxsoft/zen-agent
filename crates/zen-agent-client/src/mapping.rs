@@ -3003,3 +3003,147 @@ mod tests {
         );
     }
 }
+
+pub(crate) fn missing_skill_authoring_field(field: &str) -> ClientError {
+    ClientError::RpcFailed {
+        code: "MISSING_FIELD".to_owned(),
+        message: format!("{field} missing from skill authoring response"),
+    }
+}
+
+pub(crate) fn map_skill_authoring_create_snapshot(
+    snapshot: zen_agent_proto::control::SkillAuthoringCreateSnapshot,
+) -> Result<SkillAuthoringCreateSnapshot, ClientError> {
+    Ok(SkillAuthoringCreateSnapshot {
+        workspace_id: snapshot.workspace_id,
+        stable_name: snapshot.stable_name,
+        relative_package_path: snapshot.relative_package_path,
+        posture: SkillAuthoringPosture::from_wire(snapshot.posture),
+        check: map_skill_authoring_check_snapshot(
+            snapshot
+                .check
+                .ok_or_else(|| missing_skill_authoring_field("create.check"))?,
+        )?,
+        failure_reason: snapshot
+            .failure_reason
+            .map(SkillAuthoringReasonCode::from_wire),
+        next_action: SkillAuthoringActionCode::from_wire(snapshot.next_action),
+    })
+}
+
+pub(crate) fn map_skill_authoring_check_snapshot(
+    snapshot: zen_agent_proto::control::SkillAuthoringCheckSnapshot,
+) -> Result<SkillAuthoringCheckSnapshot, ClientError> {
+    Ok(SkillAuthoringCheckSnapshot {
+        workspace_id: snapshot.workspace_id,
+        stable_name: snapshot.stable_name,
+        catalog_fingerprint: snapshot.catalog_fingerprint,
+        posture: SkillAuthoringPosture::from_wire(snapshot.posture),
+        issues: snapshot
+            .issues
+            .into_iter()
+            .map(map_skill_authoring_issue_snapshot)
+            .collect(),
+        counts: map_skill_authoring_issue_counts(
+            snapshot
+                .counts
+                .ok_or_else(|| missing_skill_authoring_field("check.counts"))?,
+        ),
+        next_action: SkillAuthoringActionCode::from_wire(snapshot.next_action),
+    })
+}
+
+pub(crate) fn map_skill_authoring_dry_run_snapshot(
+    snapshot: zen_agent_proto::control::SkillAuthoringDryRunSnapshot,
+) -> Result<SkillAuthoringDryRunSnapshot, ClientError> {
+    Ok(SkillAuthoringDryRunSnapshot {
+        check: map_skill_authoring_check_snapshot(
+            snapshot
+                .check
+                .ok_or_else(|| missing_skill_authoring_field("dry_run.check"))?,
+        )?,
+        simulation_posture: SkillAuthoringSimulationPosture::from_wire(snapshot.simulation_posture),
+        attachment_reasons: snapshot
+            .attachment_reasons
+            .into_iter()
+            .map(SkillAuthoringReasonCode::from_wire)
+            .collect(),
+        blocks: snapshot
+            .blocks
+            .into_iter()
+            .map(map_skill_authoring_block_summary_snapshot)
+            .collect(),
+        rendered_preview: snapshot.rendered_preview,
+        rendered_digest: snapshot.rendered_digest,
+        estimated_bytes: snapshot.estimated_bytes,
+        estimated_tokens: snapshot.estimated_tokens,
+        limit_bytes: snapshot.limit_bytes,
+        budget_posture: SkillAuthoringBudgetPosture::from_wire(snapshot.budget_posture),
+        requirements: snapshot
+            .requirements
+            .into_iter()
+            .map(map_skill_authoring_requirement_snapshot)
+            .collect(),
+        would_require: snapshot
+            .would_require
+            .into_iter()
+            .map(map_skill_authoring_would_require_snapshot)
+            .collect(),
+        side_effects: SkillAuthoringReasonCode::from_wire(snapshot.side_effects),
+    })
+}
+
+fn map_skill_authoring_issue_counts(
+    counts: zen_agent_proto::control::SkillAuthoringIssueCounts,
+) -> SkillAuthoringIssueCountsSnapshot {
+    SkillAuthoringIssueCountsSnapshot {
+        errors: counts.errors,
+        warnings: counts.warnings,
+        infos: counts.infos,
+    }
+}
+
+fn map_skill_authoring_issue_snapshot(
+    issue: zen_agent_proto::control::SkillAuthoringIssueSnapshot,
+) -> SkillAuthoringIssueSnapshot {
+    SkillAuthoringIssueSnapshot {
+        severity: SkillAuthoringSeverity::from_wire(issue.severity),
+        code: SkillAuthoringIssueCode::from_wire(issue.code),
+        source_kind: SkillAuthoringSourceKind::from_wire(issue.source_kind),
+        relative_source_path: issue.relative_source_path,
+        line: issue.line,
+        column: issue.column,
+        message: issue.message,
+        next_action: SkillAuthoringActionCode::from_wire(issue.next_action),
+    }
+}
+
+fn map_skill_authoring_block_summary_snapshot(
+    block: zen_agent_proto::control::SkillAuthoringBlockSummarySnapshot,
+) -> SkillAuthoringBlockSummarySnapshot {
+    SkillAuthoringBlockSummarySnapshot {
+        title: block.title,
+        estimated_bytes: block.estimated_bytes,
+        included: block.included,
+        reason: block.reason.map(SkillAuthoringReasonCode::from_wire),
+    }
+}
+
+fn map_skill_authoring_requirement_snapshot(
+    requirement: zen_agent_proto::control::SkillAuthoringRequirementSnapshot,
+) -> SkillAuthoringRequirementSnapshot {
+    SkillAuthoringRequirementSnapshot {
+        kind: SkillAuthoringRequirementKind::from_wire(requirement.kind),
+        name: requirement.name,
+        available: requirement.available,
+    }
+}
+
+fn map_skill_authoring_would_require_snapshot(
+    evidence: zen_agent_proto::control::SkillAuthoringWouldRequireSnapshot,
+) -> SkillAuthoringWouldRequireSnapshot {
+    SkillAuthoringWouldRequireSnapshot {
+        kind: SkillAuthoringWouldRequireKind::from_wire(evidence.kind),
+        reason: SkillAuthoringReasonCode::from_wire(evidence.reason),
+    }
+}

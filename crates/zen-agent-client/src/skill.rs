@@ -451,3 +451,92 @@ pub async fn rollback_skill_registry_entry(
         .into_inner();
     Ok(reply.entry.map(map_skill_registry_entry_snapshot))
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateSkillPackageRequest {
+    pub workspace_id: String,
+    pub name: String,
+    pub description: String,
+    pub category: Option<String>,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckSkillPackageRequest {
+    pub workspace_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DryRunSkillPackageRequest {
+    pub workspace_id: String,
+    pub name: String,
+    pub fixture_prompt: String,
+}
+
+pub async fn create_skill_package(
+    endpoint: String,
+    request: CreateSkillPackageRequest,
+) -> Result<crate::snapshots::SkillAuthoringCreateSnapshot, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let mut extensions = ExtensionControlClient::new(channel);
+    let reply = extensions
+        .create_skill_package(zen_agent_proto::control::CreateSkillPackageRequest {
+            workspace_id: request.workspace_id,
+            name: request.name,
+            description: request.description,
+            category: request.category,
+            tags: request.tags,
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    crate::mapping::map_skill_authoring_create_snapshot(
+        reply
+            .snapshot
+            .ok_or_else(|| crate::mapping::missing_skill_authoring_field("create.snapshot"))?,
+    )
+}
+
+pub async fn check_skill_package(
+    endpoint: String,
+    request: CheckSkillPackageRequest,
+) -> Result<crate::snapshots::SkillAuthoringCheckSnapshot, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let mut extensions = ExtensionControlClient::new(channel);
+    let reply = extensions
+        .check_skill_package(zen_agent_proto::control::CheckSkillPackageRequest {
+            workspace_id: request.workspace_id,
+            name: request.name,
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    crate::mapping::map_skill_authoring_check_snapshot(
+        reply
+            .snapshot
+            .ok_or_else(|| crate::mapping::missing_skill_authoring_field("check.snapshot"))?,
+    )
+}
+
+pub async fn dry_run_skill_package(
+    endpoint: String,
+    request: DryRunSkillPackageRequest,
+) -> Result<crate::snapshots::SkillAuthoringDryRunSnapshot, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let mut extensions = ExtensionControlClient::new(channel);
+    let reply = extensions
+        .dry_run_skill_package(zen_agent_proto::control::DryRunSkillPackageRequest {
+            workspace_id: request.workspace_id,
+            name: request.name,
+            fixture_prompt: request.fixture_prompt,
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    crate::mapping::map_skill_authoring_dry_run_snapshot(
+        reply
+            .snapshot
+            .ok_or_else(|| crate::mapping::missing_skill_authoring_field("dry_run.snapshot"))?,
+    )
+}

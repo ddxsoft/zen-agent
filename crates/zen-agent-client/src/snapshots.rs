@@ -2603,3 +2603,152 @@ pub struct SkillRecommendationSnapshot {
     pub unknown_active_skill_names: Vec<String>,
     pub omitted_unknown_active_skill_count: u32,
 }
+
+skill_catalog_wire_enum!(SkillAuthoringPosture {
+    Pass => "skill.authoring.pass",
+    Warnings => "skill.authoring.warnings",
+    Blocked => "skill.authoring.blocked",
+    Created => "skill.authoring.created",
+    CreatedButValidationFailed => "skill.authoring.created_but_validation_failed",
+});
+skill_catalog_wire_enum!(SkillAuthoringSimulationPosture {
+    Attachable => "skill.authoring.simulation.attachable",
+    SetupNeeded => "skill.authoring.simulation.setup_needed",
+    Blocked => "skill.authoring.simulation.blocked",
+    OverBudget => "skill.authoring.simulation.over_budget",
+});
+skill_catalog_wire_enum!(SkillAuthoringBudgetPosture {
+    WithinLimit => "skill.authoring.budget.within_limit",
+    ExceedsLimit => "skill.authoring.budget.exceeds_limit",
+});
+skill_catalog_wire_enum!(SkillAuthoringRequirementKind {
+    Tool => "skill.authoring.requirement.tool",
+    Toolset => "skill.authoring.requirement.toolset",
+    Environment => "skill.authoring.requirement.environment",
+    Config => "skill.authoring.requirement.config",
+    Executable => "skill.authoring.requirement.executable",
+    Mcp => "skill.authoring.requirement.mcp",
+});
+skill_catalog_wire_enum!(SkillAuthoringWouldRequireKind {
+    Readiness => "skill.authoring.would_require.readiness",
+    Approval => "skill.authoring.would_require.approval",
+    Sandbox => "skill.authoring.would_require.sandbox",
+    Budget => "skill.authoring.would_require.budget",
+});
+skill_catalog_wire_enum!(SkillAuthoringSeverity {
+    Error => "skill.authoring.severity.error",
+    Warning => "skill.authoring.severity.warning",
+    Info => "skill.authoring.severity.info",
+});
+skill_catalog_wire_enum!(SkillAuthoringSourceKind {
+    Request => "skill.authoring.source.request",
+    WorkspacePath => "skill.authoring.source.workspace_path",
+    SkillManifest => "skill.authoring.source.skill_manifest",
+    LinkedFile => "skill.authoring.source.linked_file",
+    Readiness => "skill.authoring.source.readiness",
+    PackageState => "skill.authoring.source.package_state",
+    Simulation => "skill.authoring.source.simulation",
+});
+skill_catalog_wire_enum!(SkillAuthoringIssueCode {
+    InvalidName => "skill.authoring.invalid_name",
+    InvalidDescription => "skill.authoring.invalid_description",
+    InvalidCategory => "skill.authoring.invalid_category",
+    InvalidTag => "skill.authoring.invalid_tag",
+    TooManyTags => "skill.authoring.too_many_tags",
+    EmptyPrompt => "skill.authoring.empty_prompt",
+    PromptTooLarge => "skill.authoring.prompt_too_large",
+    PathRejected => "skill.authoring.path_rejected",
+    MetadataMissing => "skill.authoring.metadata_missing",
+    MetadataNameMismatch => "skill.authoring.metadata_name_mismatch",
+    LinkedFileUnsafe => "skill.authoring.linked_file_unsafe",
+    SecretLikeContent => "skill.authoring.secret_like_content",
+    ScriptPresent => "skill.authoring.script_present",
+    RequiredToolMissing => "skill.authoring.required_tool_missing",
+    RequiredRuntimeMissing => "skill.authoring.required_runtime_missing",
+});
+skill_catalog_wire_enum!(SkillAuthoringReasonCode {
+    ActiveVersionReady => "skill.catalog.active_version_ready",
+    ScanWarning => "skill.catalog.scan_warning",
+    AuthoringDiagnosticsPresent => "skill.catalog.authoring_diagnostics_present",
+    WriteCheckDegraded => "skill.authoring.write_check_degraded",
+    SideEffectsNone => "skill.authoring.side_effects.none",
+});
+skill_catalog_wire_enum!(SkillAuthoringActionCode {
+    CreatePackage => "skill.authoring.create_package",
+    CheckPackage => "skill.authoring.check_package",
+    FixIssues => "skill.authoring.fix_issues",
+    DryRunPackage => "skill.authoring.dry_run_package",
+    InspectDiagnostics => "skill.catalog.inspect_diagnostics",
+});
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillAuthoringIssueCountsSnapshot {
+    pub errors: u32,
+    pub warnings: u32,
+    pub infos: u32,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillAuthoringIssueSnapshot {
+    pub severity: SkillAuthoringSeverity,
+    pub code: SkillAuthoringIssueCode,
+    pub source_kind: SkillAuthoringSourceKind,
+    pub relative_source_path: Option<String>,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+    pub message: String,
+    pub next_action: SkillAuthoringActionCode,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillAuthoringCheckSnapshot {
+    pub workspace_id: String,
+    pub stable_name: String,
+    pub catalog_fingerprint: String,
+    pub posture: SkillAuthoringPosture,
+    pub issues: Vec<SkillAuthoringIssueSnapshot>,
+    pub counts: SkillAuthoringIssueCountsSnapshot,
+    pub next_action: SkillAuthoringActionCode,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillAuthoringCreateSnapshot {
+    pub workspace_id: String,
+    pub stable_name: String,
+    pub relative_package_path: String,
+    pub posture: SkillAuthoringPosture,
+    pub check: SkillAuthoringCheckSnapshot,
+    pub failure_reason: Option<SkillAuthoringReasonCode>,
+    pub next_action: SkillAuthoringActionCode,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillAuthoringBlockSummarySnapshot {
+    pub title: String,
+    pub estimated_bytes: u32,
+    pub included: bool,
+    pub reason: Option<SkillAuthoringReasonCode>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillAuthoringRequirementSnapshot {
+    pub kind: SkillAuthoringRequirementKind,
+    pub name: String,
+    pub available: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillAuthoringWouldRequireSnapshot {
+    pub kind: SkillAuthoringWouldRequireKind,
+    pub reason: SkillAuthoringReasonCode,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillAuthoringDryRunSnapshot {
+    pub check: SkillAuthoringCheckSnapshot,
+    pub simulation_posture: SkillAuthoringSimulationPosture,
+    pub attachment_reasons: Vec<SkillAuthoringReasonCode>,
+    pub blocks: Vec<SkillAuthoringBlockSummarySnapshot>,
+    pub rendered_preview: String,
+    pub rendered_digest: String,
+    pub estimated_bytes: u32,
+    pub estimated_tokens: u32,
+    pub limit_bytes: u32,
+    pub budget_posture: SkillAuthoringBudgetPosture,
+    pub requirements: Vec<SkillAuthoringRequirementSnapshot>,
+    pub would_require: Vec<SkillAuthoringWouldRequireSnapshot>,
+    pub side_effects: SkillAuthoringReasonCode,
+}
