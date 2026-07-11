@@ -10,6 +10,7 @@ async-trait.workspace = true
 base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml.workspace = true
 sha2.workspace = true
 time.workspace = true
 tokio.workspace = true
@@ -26,3 +27,4 @@ zen-agent-ports = { path = "../zen-agent-ports" }
 anyhow.workspace = true
 base64.workspace = true
 ed25519-dalek.workspace = true
+tempfile = "3"

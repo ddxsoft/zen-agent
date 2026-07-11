@@ -106,6 +106,8 @@ pub use extensions::skill_authoring::{
     MAX_SKILL_AUTHORING_DESCRIPTION_BYTES, MAX_SKILL_AUTHORING_NAME_BYTES,
     MAX_SKILL_AUTHORING_PROMPT_BYTES, MAX_SKILL_AUTHORING_TAGS, MAX_SKILL_AUTHORING_TAG_BYTES,
 };
+pub use extensions::skill_authoring_template::render_skill_package_template;
+
 pub use extensions::skill_recommendation::{
     evaluate_skill_recommendations, score_skill_recommendation_text,
     skill_effectiveness_adjustment, validate_recommend_skills_request, RecommendSkillsRequest,
