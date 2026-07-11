@@ -2784,6 +2784,7 @@ async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                     );
                 }
             }
+            _ => unimplemented!(),
         },
         Command::SkillPackages { command } => match command {
             SkillPackageCommand::List => {
