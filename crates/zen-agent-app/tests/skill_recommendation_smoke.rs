@@ -559,6 +559,88 @@ async fn application_recommendation_preserves_m1_empty_no_match_and_unknown_acti
     Ok(())
 }
 
+#[tokio::test]
+async fn application_recommendation_validation_fails_before_catalog_scan() -> Result<()> {
+    let catalog = RecommendationCountingSkillCatalog::with_packages(
+        "rev-1",
+        vec![recommendation_package(
+            "skill.pdf-reader",
+            "Read and summarize PDF documents.",
+            "documents",
+            vec!["pdf"],
+        )],
+    );
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(
+            zen_agent_adapters::StubChatModel,
+            catalog.clone(),
+        )
+        .await?;
+
+    let error = app
+        .extensions()
+        .recommend_skills(recommendation_request("   "))
+        .await
+        .expect_err("blank prompt must fail validation");
+
+    assert_eq!(
+        error.downcast_ref::<SkillRecommendationValidationError>(),
+        Some(&SkillRecommendationValidationError::EmptyPrompt)
+    );
+    assert_eq!(catalog.source_revision_count(), 0);
+    assert_eq!(catalog.list_skill_packages_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn application_recommendation_reuses_cached_catalog_without_second_full_scan() -> Result<()> {
+    let catalog = RecommendationCountingSkillCatalog::with_packages(
+        "rev-1",
+        vec![recommendation_package(
+            "skill.pdf-reader",
+            "Read and summarize PDF documents.",
+            "documents",
+            vec!["pdf"],
+        )],
+    );
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(
+            zen_agent_adapters::StubChatModel,
+            catalog.clone(),
+        )
+        .await?;
+
+    app.extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+        .await?;
+    assert_eq!(catalog.list_skill_packages_count(), 1);
+
+    app.extensions()
+        .recommend_skills(recommendation_request("pdf"))
+        .await?;
+
+    assert_eq!(catalog.list_skill_packages_count(), 1);
+    assert!(catalog.source_revision_count() >= 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn application_recommendation_propagates_catalog_failure() -> Result<()> {
+    let catalog = RecommendationCountingSkillCatalog::with_packages("rev-1", vec![]);
+    catalog.set_list_error("catalog fixture failure");
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await?;
+
+    let error = app
+        .extensions()
+        .recommend_skills(recommendation_request("pdf"))
+        .await
+        .expect_err("catalog failures must propagate");
+
+    assert!(error.to_string().contains("catalog fixture failure"));
+    Ok(())
+}
 fn recommendation_request(prompt_preview: &str) -> RecommendSkillsRequest {
     RecommendSkillsRequest {
         prompt_preview: prompt_preview.to_owned(),

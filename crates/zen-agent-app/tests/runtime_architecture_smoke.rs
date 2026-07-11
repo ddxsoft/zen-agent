@@ -9528,6 +9528,63 @@ fn extensions_service_owns_catalog_backed_skill_recommendation_use_case() {
     }
 }
 
+#[test]
+fn skill_recommendation_m2_does_not_define_transport_client_or_ux_surfaces() {
+    let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("workspace root");
+    let surfaces = [
+        "crates/zen-agent-proto",
+        "bins/zen-agent-service",
+        "crates/zen-agent-client",
+        "bins/zen-agent-cli",
+        "bins/zen-agent-tui",
+    ];
+
+    for surface in surfaces {
+        let output = std::process::Command::new("rg")
+            .args(["-n", "RecommendSkills|recommend_skills"])
+            .arg(workspace_root.join(surface))
+            .output()
+            .expect("rg must execute");
+        assert!(
+            output.status.code() == Some(1),
+            "{surface} unexpectedly exposes recommendation surface: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+#[test]
+fn skill_recommendation_application_source_excludes_llm_tool_session_and_feedback_dependencies() {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/services/extensions.rs"),
+    )
+    .expect("extensions service source");
+    let body = method_body(&source, "recommend_skills");
+
+    for forbidden in [
+        "ChatCompletion",
+        "embedding",
+        "ToolExecutorPort",
+        "submit_prompt",
+        "load_skill_index_entries",
+        "linked_files",
+        "recommended_count",
+        "selected_count",
+        "correction_count",
+        "auto_enable",
+        "activate_skill_version",
+        "disable_skill_package",
+        "enable_skill_package",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "recommendation application source contains forbidden dependency: {forbidden}"
+        );
+    }
+}
 fn method_body(source: &str, method: &str) -> String {
     let marker = format!("fn {method}(");
     let mut search_start = 0usize;
