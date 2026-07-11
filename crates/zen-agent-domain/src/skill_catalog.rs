@@ -44,6 +44,9 @@ string_code!(SkillReasonCode {
     RecommendationFallbackSkipped => "skill.recommendation.fallback_skipped",
     RecommendationUnknownActiveSkill => "skill.recommendation.unknown_active_skill",
     RecommendationOmittedByLimit => "skill.recommendation.omitted_by_limit",
+    AuthoringPathRejected => "skill.authoring.path_rejected",
+    AuthoringValidationFailed => "skill.authoring.validation_failed",
+    AuthoringSideEffectsNone => "skill.authoring.side_effects_none",
 });
 string_code!(SkillActionReasonCode {
     InspectPackage => "skill.catalog.inspect_package",
@@ -55,6 +58,48 @@ string_code!(SkillActionReasonCode {
     UseRecommendedSkill => "skill.recommendation.use_skill",
     KeepActiveSkill => "skill.recommendation.keep_active",
     NoReliableRecommendation => "skill.recommendation.no_reliable_recommendation",
+    CreateSkillPackage => "skill.authoring.create_package",
+    CheckSkillPackage => "skill.authoring.check_package",
+    FixAuthoringIssues => "skill.authoring.fix_issues",
+    DryRunSkillPackage => "skill.authoring.dry_run_package",
+});
+string_code!(SkillAuthoringPosture {
+    Pass => "skill.authoring.pass",
+    Warnings => "skill.authoring.warnings",
+    Blocked => "skill.authoring.blocked",
+    Created => "skill.authoring.created",
+    CreatedButValidationFailed => "skill.authoring.created_but_validation_failed",
+});
+string_code!(SkillAuthoringSeverity {
+    Error => "skill.authoring.severity.error",
+    Warning => "skill.authoring.severity.warning",
+    Info => "skill.authoring.severity.info",
+});
+string_code!(SkillAuthoringSourceKind {
+    Request => "skill.authoring.source.request",
+    WorkspacePath => "skill.authoring.source.workspace_path",
+    SkillManifest => "skill.authoring.source.skill_manifest",
+    LinkedFile => "skill.authoring.source.linked_file",
+    Readiness => "skill.authoring.source.readiness",
+    PackageState => "skill.authoring.source.package_state",
+    Simulation => "skill.authoring.source.simulation",
+});
+string_code!(SkillAuthoringIssueCode {
+    InvalidName => "skill.authoring.invalid_name",
+    InvalidDescription => "skill.authoring.invalid_description",
+    InvalidCategory => "skill.authoring.invalid_category",
+    InvalidTag => "skill.authoring.invalid_tag",
+    TooManyTags => "skill.authoring.too_many_tags",
+    EmptyPrompt => "skill.authoring.empty_prompt",
+    PromptTooLarge => "skill.authoring.prompt_too_large",
+    PathRejected => "skill.authoring.path_rejected",
+    MetadataMissing => "skill.authoring.metadata_missing",
+    MetadataNameMismatch => "skill.authoring.metadata_name_mismatch",
+    LinkedFileUnsafe => "skill.authoring.linked_file_unsafe",
+    SecretLikeContent => "skill.authoring.secret_like_content",
+    ScriptPresent => "skill.authoring.script_present",
+    RequiredToolMissing => "skill.authoring.required_tool_missing",
+    RequiredRuntimeMissing => "skill.authoring.required_runtime_missing",
 });
 string_code!(SkillAvailability {
     Ready => "skill.catalog.ready",
@@ -229,7 +274,11 @@ pub fn catalog_reason_from_lifecycle(reason: SkillLifecycleReadinessReasonCode) 
 }
 #[cfg(test)]
 mod skill_recommendation_codes_tests {
-    use super::{SkillActionReasonCode, SkillReasonCode, SkillRecommendationPosture};
+    use super::{
+        SkillActionReasonCode, SkillAuthoringIssueCode, SkillAuthoringPosture,
+        SkillAuthoringSeverity, SkillAuthoringSourceKind, SkillReasonCode,
+        SkillRecommendationPosture,
+    };
 
     #[test]
     fn skill_recommendation_codes_have_stable_strings() {
@@ -263,6 +312,49 @@ mod skill_recommendation_codes_tests {
         assert_eq!(
             serde_json::to_string(&posture).unwrap(),
             "\"skill.recommendation.future_posture\""
+        );
+    }
+
+    #[test]
+    fn skill_authoring_codes_have_stable_strings() {
+        assert_eq!(SkillAuthoringPosture::Pass.as_str(), "skill.authoring.pass");
+        assert_eq!(
+            SkillAuthoringPosture::CreatedButValidationFailed.as_str(),
+            "skill.authoring.created_but_validation_failed"
+        );
+        assert_eq!(
+            SkillAuthoringSeverity::Error.as_str(),
+            "skill.authoring.severity.error"
+        );
+        assert_eq!(
+            SkillAuthoringSourceKind::SkillManifest.as_str(),
+            "skill.authoring.source.skill_manifest"
+        );
+        assert_eq!(
+            SkillAuthoringIssueCode::InvalidName.as_str(),
+            "skill.authoring.invalid_name"
+        );
+        assert_eq!(
+            SkillReasonCode::AuthoringPathRejected.as_str(),
+            "skill.authoring.path_rejected"
+        );
+        assert_eq!(
+            SkillActionReasonCode::CreateSkillPackage.as_str(),
+            "skill.authoring.create_package"
+        );
+    }
+
+    #[test]
+    fn skill_authoring_codes_preserve_unknown_values() {
+        let posture: SkillAuthoringPosture =
+            serde_json::from_str("\"skill.authoring.future_posture\"").unwrap();
+        let issue: SkillAuthoringIssueCode =
+            serde_json::from_str("\"skill.authoring.future_issue\"").unwrap();
+        assert_eq!(posture.as_str(), "skill.authoring.future_posture");
+        assert_eq!(issue.as_str(), "skill.authoring.future_issue");
+        assert_eq!(
+            serde_json::to_string(&issue).unwrap(),
+            "\"skill.authoring.future_issue\""
         );
     }
 }
