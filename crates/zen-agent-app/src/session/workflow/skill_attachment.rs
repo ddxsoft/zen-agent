@@ -1,20 +1,9 @@
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use zen_agent_domain::{
-    SkillContextBlock, SkillPackageDescriptor, SkillPackageScanVerdict, SkillPackageSourceKind,
-};
 use zen_agent_ports::{
     ExtensionCatalogPort, SkillRegistryStorePort, ToolRegistryPort, ToolSpecQuery,
 };
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct SkillAttachmentPolicy {
-    pub disabled_skill_names: Vec<String>,
-}
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SkillAttachmentPolicySource {
@@ -44,162 +33,17 @@ impl SkillAttachmentPolicySource {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SkillRuntimeEnvironment {
-    pub platform: String,
-    pub available_tools: Vec<String>,
-    pub available_toolsets: Vec<String>,
-    pub configured_environment_variables: Vec<String>,
-    pub configured_config_keys: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ResolvedSkillAttachment {
-    pub skill_name: String,
-    pub blocks: Vec<SkillContextBlock>,
-    pub skill_version_id: Option<String>,
-    pub source: String,
-    pub version: Option<String>,
-    pub provenance: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SkippedSkillAttachment {
-    pub skill_name: String,
-    pub skill_version_id: Option<String>,
-    pub source: String,
-    pub reason_code: String,
-    pub reason: String,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SkillAttachmentResolution {
     pub attached: Vec<ResolvedSkillAttachment>,
     pub skipped: Vec<SkippedSkillAttachment>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SkillAttachmentDecision {
-    Attach(ResolvedSkillAttachment),
-    Skip(SkippedSkillAttachment),
-}
-
-pub(crate) fn evaluate_skill_package_attachment(
-    package: SkillPackageDescriptor,
-    env: &SkillRuntimeEnvironment,
-    policy: &SkillAttachmentPolicy,
-) -> SkillAttachmentDecision {
-    let skill_name = package.metadata.name.clone();
-    let source = package_source_label(&package);
-    let skip = |reason_code: &str, reason: String| {
-        SkillAttachmentDecision::Skip(SkippedSkillAttachment {
-            skill_name: skill_name.clone(),
-            skill_version_id: None,
-            source: source.clone(),
-            reason_code: reason_code.to_owned(),
-            reason,
-        })
-    };
-
-    if contains_name(&policy.disabled_skill_names, &skill_name) {
-        return skip("disabled", "skill package is disabled".to_owned());
-    }
-
-    if !package.is_attachable || package.scan.verdict == SkillPackageScanVerdict::Block {
-        let reason = if package.scan.reasons.is_empty() {
-            "skill package scan verdict blocks attachment".to_owned()
-        } else {
-            format!("blocked scan: {}", package.scan.reasons.join("; "))
-        };
-        return skip("blocked_scan", reason);
-    }
-
-    if !package.conditions.platforms.is_empty()
-        && !contains_name(&package.conditions.platforms, &env.platform)
-    {
-        return skip(
-            "platform_mismatch",
-            format!(
-                "platform `{}` not in required platforms: {}",
-                env.platform,
-                package.conditions.platforms.join(",")
-            ),
-        );
-    }
-
-    let missing_toolsets = missing_names(
-        &package.conditions.requires_toolsets,
-        &env.available_toolsets,
-    );
-    if !missing_toolsets.is_empty() {
-        return skip(
-            "missing_required_toolset",
-            format!("missing required toolsets: {}", missing_toolsets.join(",")),
-        );
-    }
-
-    let missing_tools = missing_names(&package.conditions.requires_tools, &env.available_tools);
-    if !missing_tools.is_empty() {
-        return skip(
-            "missing_required_tool",
-            format!("missing required tools: {}", missing_tools.join(",")),
-        );
-    }
-
-    let fallback_toolsets = present_names(
-        &package.conditions.fallback_for_toolsets,
-        &env.available_toolsets,
-    );
-    if !fallback_toolsets.is_empty() {
-        return skip(
-            "fallback_toolset_available",
-            format!(
-                "fallback skipped because toolsets are available: {}",
-                fallback_toolsets.join(",")
-            ),
-        );
-    }
-
-    let fallback_tools =
-        present_names(&package.conditions.fallback_for_tools, &env.available_tools);
-    if !fallback_tools.is_empty() {
-        return skip(
-            "fallback_tool_available",
-            format!(
-                "fallback skipped because tools are available: {}",
-                fallback_tools.join(",")
-            ),
-        );
-    }
-
-    let missing_env = missing_names(
-        &package.readiness.required_environment_variables,
-        &env.configured_environment_variables,
-    );
-    let missing_config = missing_names(
-        &package.readiness.required_config_keys,
-        &env.configured_config_keys,
-    );
-    if !missing_env.is_empty() || !missing_config.is_empty() {
-        let mut parts = Vec::new();
-        if !missing_env.is_empty() {
-            parts.push(format!("env={}", missing_env.join(",")));
-        }
-        if !missing_config.is_empty() {
-            parts.push(format!("config={}", missing_config.join(",")));
-        }
-        return skip("setup_needed", format!("setup needed: {}", parts.join(" ")));
-    }
-
-    SkillAttachmentDecision::Attach(ResolvedSkillAttachment {
-        skill_name,
-        blocks: package.context_blocks,
-        skill_version_id: None,
-        source,
-        version: Some(package.metadata.version),
-        provenance: package.source.relative_package_path,
-    })
-}
+pub(crate) use crate::extensions::skill_attachment_evaluator::{
+    ResolvedSkillAttachment, SkillAttachmentDecision, SkillAttachmentPolicy,
+    SkillRuntimeEnvironmentSnapshot as SkillRuntimeEnvironment, SkippedSkillAttachment,
+    derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
+};
 
 pub(crate) async fn build_skill_runtime_environment<R, K>(
     tool_registry: &R,
@@ -315,48 +159,6 @@ where
     Ok(resolution)
 }
 
-pub(crate) fn package_source_label(package: &SkillPackageDescriptor) -> String {
-    match package.source.kind {
-        SkillPackageSourceKind::Static => "static",
-        SkillPackageSourceKind::Workspace | SkillPackageSourceKind::Profile => "filesystem",
-    }
-    .to_owned()
-}
-
-pub(crate) fn derive_available_tool_names_and_toolsets(
-    tools: &[zen_agent_domain::ToolSpec],
-) -> (Vec<String>, Vec<String>) {
-    let available_tools = tools
-        .iter()
-        .map(|tool| tool.name.clone())
-        .collect::<Vec<_>>();
-    let mut toolsets = BTreeSet::new();
-    for tool in tools {
-        toolsets.insert(tool.toolset.clone());
-    }
-    (available_tools, toolsets.into_iter().collect())
-}
-
-fn contains_name(names: &[String], target: &str) -> bool {
-    names.iter().any(|name| name.eq_ignore_ascii_case(target))
-}
-
-fn missing_names(required: &[String], available: &[String]) -> Vec<String> {
-    required
-        .iter()
-        .filter(|name| !contains_name(available, name))
-        .cloned()
-        .collect()
-}
-
-fn present_names(required: &[String], available: &[String]) -> Vec<String> {
-    required
-        .iter()
-        .filter(|name| contains_name(available, name))
-        .cloned()
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use zen_agent_domain::{
@@ -367,8 +169,8 @@ mod tests {
     };
 
     use super::{
-        derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
         SkillAttachmentDecision, SkillAttachmentPolicy, SkillRuntimeEnvironment,
+        derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
     };
 
     fn env() -> SkillRuntimeEnvironment {
