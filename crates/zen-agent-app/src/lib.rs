@@ -99,30 +99,32 @@ pub use extensions::skill_attachment_evaluator::{
     derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
 };
 pub use extensions::skill_authoring::{
-    SkillAuthoringBlockSummaryInput, SkillAuthoringBlockSummarySnapshot,
-    SkillAuthoringWouldRequireInput, SkillAuthoringWouldRequireSnapshot,
     CheckSkillPackageRequest, CreateSkillPackageRequest, DryRunSkillPackageRequest,
     MAX_SKILL_AUTHORING_CATEGORY_BYTES, MAX_SKILL_AUTHORING_DESCRIPTION_BYTES,
     MAX_SKILL_AUTHORING_NAME_BYTES, MAX_SKILL_AUTHORING_PROMPT_BYTES,
-    MAX_SKILL_AUTHORING_TAG_BYTES, MAX_SKILL_AUTHORING_TAGS, SkillAuthoringCheckSnapshot,
-    SkillAuthoringCreateSnapshot, SkillAuthoringDryRunSnapshot, SkillAuthoringIssueCounts,
-    SkillAuthoringIssueInput, SkillAuthoringIssueSnapshot, SkillAuthoringRequirementInput,
-    SkillAuthoringRequirementSnapshot, SkillAuthoringSnapshotSafetyError,
-    SkillAuthoringValidationError, ValidatedCheckSkillPackageRequest,
-    ValidatedCreateSkillPackageRequest, ValidatedDryRunSkillPackageRequest,
-    build_skill_authoring_check_snapshot, build_skill_authoring_dry_run_snapshot,
-    validate_check_skill_package_request, validate_create_skill_package_request,
-    validate_dry_run_skill_package_request,
+    MAX_SKILL_AUTHORING_TAG_BYTES, MAX_SKILL_AUTHORING_TAGS, SkillAuthoringBlockSummaryInput,
+    SkillAuthoringBlockSummarySnapshot, SkillAuthoringCheckSnapshot, SkillAuthoringCreateSnapshot,
+    SkillAuthoringDryRunSnapshot, SkillAuthoringIssueCounts, SkillAuthoringIssueInput,
+    SkillAuthoringIssueSnapshot, SkillAuthoringRequirementInput, SkillAuthoringRequirementSnapshot,
+    SkillAuthoringSnapshotSafetyError, SkillAuthoringValidationError,
+    SkillAuthoringWouldRequireInput, SkillAuthoringWouldRequireSnapshot,
+    ValidatedCheckSkillPackageRequest, ValidatedCreateSkillPackageRequest,
+    ValidatedDryRunSkillPackageRequest, build_skill_authoring_check_snapshot,
+    build_skill_authoring_dry_run_snapshot, validate_check_skill_package_request,
+    validate_create_skill_package_request, validate_dry_run_skill_package_request,
 };
 pub use extensions::skill_authoring_check::{SkillAuthoringCheckError, check_skill_package_fresh};
+pub use extensions::skill_authoring_dry_run::{
+    SkillAuthoringDryRunError, dry_run_skill_package_fresh,
+};
 pub use extensions::skill_authoring_service::{SkillAuthoringCreateError, SkillAuthoringService};
 pub use extensions::skill_authoring_template::render_skill_package_template;
 pub use zen_agent_domain::SkillAuthoringPosture;
 
 pub use extensions::skill_prompt_renderer::{
+    MAX_SKILL_DRY_RUN_RENDERED_BYTES, SkillAuthoringRenderProjection, SkillIndexEntry,
     build_skill_index_entries, project_skill_authoring_render, render_available_skill_index,
-    render_skill_context, SkillAuthoringRenderProjection, SkillIndexEntry,
-    MAX_SKILL_DRY_RUN_RENDERED_BYTES,
+    render_skill_context,
 };
 pub use zen_agent_domain::{
     SkillAuthoringBudgetPosture, SkillAuthoringRequirementKind, SkillAuthoringSimulationPosture,

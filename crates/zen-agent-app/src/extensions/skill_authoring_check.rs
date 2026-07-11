@@ -3,14 +3,15 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
     SkillActionReasonCode, SkillAuthoringDiagnosticReasonCode, SkillAuthoringDiagnosticSeverity,
-    SkillAuthoringIssueCode, SkillAuthoringSeverity, SkillAuthoringSourceKind, SkillLinkedFileKind,
-    SkillLinkedFileScanState, SkillPackageDescriptor, SkillPackageScanVerdict,
+    SkillAuthoringDiagnostics, SkillAuthoringIssueCode, SkillAuthoringSeverity,
+    SkillAuthoringSourceKind, SkillLinkedFileKind, SkillLinkedFileScanState,
+    SkillPackageDescriptor, SkillPackageScanVerdict,
 };
 use zen_agent_ports::{ExtensionCatalogPort, SkillPackageCatalogSourceRevision};
 
 use super::skill_authoring::{
-    build_skill_authoring_check_snapshot, SkillAuthoringCheckSnapshot, SkillAuthoringIssueInput,
-    SkillAuthoringSnapshotSafetyError, ValidatedCheckSkillPackageRequest,
+    SkillAuthoringCheckSnapshot, SkillAuthoringIssueInput, SkillAuthoringSnapshotSafetyError,
+    ValidatedCheckSkillPackageRequest, build_skill_authoring_check_snapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,10 +43,16 @@ impl std::fmt::Display for SkillAuthoringCheckError {
 
 impl std::error::Error for SkillAuthoringCheckError {}
 
-pub async fn check_skill_package_fresh(
+pub(crate) struct FreshSkillAuthoringTruth {
+    pub check: SkillAuthoringCheckSnapshot,
+    pub package: SkillPackageDescriptor,
+    pub diagnostics: Option<SkillAuthoringDiagnostics>,
+}
+
+pub(crate) async fn load_skill_authoring_fresh_truth(
     catalog: Arc<dyn ExtensionCatalogPort>,
     request: ValidatedCheckSkillPackageRequest,
-) -> Result<SkillAuthoringCheckSnapshot, SkillAuthoringCheckError> {
+) -> Result<FreshSkillAuthoringTruth, SkillAuthoringCheckError> {
     let revisions = catalog
         .skill_package_catalog_source_revisions()
         .await
@@ -68,12 +75,12 @@ pub async fn check_skill_package_fresh(
     };
 
     let mut issues = issues_from_package(&package, request.name());
-    if let Some(diagnostics) = diagnostics {
-        for issue in diagnostics.issues {
+    if let Some(diagnostics) = &diagnostics {
+        for issue in &diagnostics.issues {
             issues.push(SkillAuthoringIssueInput {
-                severity: map_diagnostic_severity(issue.severity),
-                code: map_diagnostic_reason(issue.reason_code),
-                source_kind: source_kind_for_diagnostic(issue.reason_code),
+                severity: map_diagnostic_severity(issue.severity.clone()),
+                code: map_diagnostic_reason(issue.reason_code.clone()),
+                source_kind: source_kind_for_diagnostic(issue.reason_code.clone()),
                 relative_source_path: safe_relative_source(issue.source.as_deref()),
                 line: None,
                 column: None,
@@ -83,14 +90,28 @@ pub async fn check_skill_package_fresh(
         }
     }
 
-    build_skill_authoring_check_snapshot(
+    let check = build_skill_authoring_check_snapshot(
         request.workspace_id().to_owned(),
         request.name().to_owned(),
         catalog_fingerprint(&revisions),
         issues,
         SkillActionReasonCode::CheckSkillPackage,
     )
-    .map_err(SkillAuthoringCheckError::SnapshotRejected)
+    .map_err(SkillAuthoringCheckError::SnapshotRejected)?;
+    Ok(FreshSkillAuthoringTruth {
+        check,
+        package,
+        diagnostics,
+    })
+}
+
+pub async fn check_skill_package_fresh(
+    catalog: Arc<dyn ExtensionCatalogPort>,
+    request: ValidatedCheckSkillPackageRequest,
+) -> Result<SkillAuthoringCheckSnapshot, SkillAuthoringCheckError> {
+    load_skill_authoring_fresh_truth(catalog, request)
+        .await
+        .map(|truth| truth.check)
 }
 
 fn issues_from_package(

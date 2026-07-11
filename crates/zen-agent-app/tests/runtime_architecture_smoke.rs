@@ -121,8 +121,7 @@ fn session_runtime_m3_domain_bodies_are_forwarders() {
         return;
     }
     let source = runtime_impl_source();
-    let impl_marker =
-        "impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\r\n    SessionRuntimeAppService";
+    let impl_marker = "impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>\r\n    SessionRuntimeAppService";
     let mut impl_sections = source.split(impl_marker).collect::<Vec<_>>();
     if impl_sections.len() < 3 {
         impl_sections = source
@@ -450,7 +449,8 @@ fn stewardship_app_service_uses_runtime_architecture_boundary() {
     );
     assert!(
         stewardship_handoff.contains("impl DraftFollowUpResumeHandoff for RuntimeArchitecture")
-            && stewardship_handoff.contains("impl ScheduledAutomationHandoff for RuntimeArchitecture"),
+            && stewardship_handoff
+                .contains("impl ScheduledAutomationHandoff for RuntimeArchitecture"),
         "RuntimeArchitecture must own stewardship handoff adapters from app/boundaries/stewardship_handoff.rs"
     );
 }
@@ -691,7 +691,8 @@ fn task_app_service_carries_only_task_store_boundary() {
     let task_boundary = app_source("app/boundaries/task.rs");
     assert!(
         task_boundary.contains("impl TaskAppRuntimePort for RuntimeArchitecture")
-            && task_boundary.contains("impl ApprovedToolContinuationRunner for RuntimeArchitecture")
+            && task_boundary
+                .contains("impl ApprovedToolContinuationRunner for RuntimeArchitecture")
             && task_boundary.contains("impl TaskTerminalObserver for RuntimeArchitecture"),
         "RuntimeArchitecture must adapt task runtime and approval handoffs from app/boundaries/task.rs"
     );
@@ -737,7 +738,8 @@ fn diagnostics_reader_glue_does_not_live_on_session_facade() {
     );
     assert!(
         diagnostics_boundary.contains("impl AggregatedDiagnosticsReader for RuntimeArchitecture")
-            && diagnostics_boundary.contains("impl SessionDiagnosticsReader for RuntimeArchitecture"),
+            && diagnostics_boundary
+                .contains("impl SessionDiagnosticsReader for RuntimeArchitecture"),
         "RuntimeArchitecture must own diagnostics reader bridge implementations from app/boundaries/diagnostics.rs"
     );
     let runtime_aggregated_reader_impl = diagnostics_boundary
@@ -746,7 +748,8 @@ fn diagnostics_reader_glue_does_not_live_on_session_facade() {
         .and_then(|tail| tail.split("#[async_trait").next())
         .expect("RuntimeArchitecture AggregatedDiagnosticsReader impl body");
     assert!(
-        runtime_aggregated_reader_impl.contains("RuntimeArchitecture::inspect_aggregated_diagnostics(")
+        runtime_aggregated_reader_impl
+            .contains("RuntimeArchitecture::inspect_aggregated_diagnostics(")
             && runtime_aggregated_reader_impl.contains("AggregatedDiagnosticsRequest")
             && runtime_aggregated_reader_impl.contains("session_id: Some(session_id)"),
         "RuntimeArchitecture aggregated diagnostics reader must delegate session scope through DiagnosticsService"
@@ -880,8 +883,7 @@ fn m4_dependency_direction_does_not_point_back_to_facade() {
         let source = fs::read_to_string(&path).expect("app source should be readable");
         if source.contains("SessionRuntimeAppService") {
             assert!(
-                source.contains("compatibility facade")
-                    || source.contains("Compatibility facade"),
+                source.contains("compatibility facade") || source.contains("Compatibility facade"),
                 "{relative} may reference SessionRuntimeAppService only when explicitly documented as a public compatibility facade"
             );
             assert!(
@@ -1116,8 +1118,7 @@ fn session_runtime_tool_call_listing_uses_runtime_architecture() {
         .expect("list task tool calls body");
 
     assert!(
-        runtime_body_uses_architecture(body)
-            && body.contains(".list_task_tool_calls(task_id)"),
+        runtime_body_uses_architecture(body) && body.contains(".list_task_tool_calls(task_id)"),
         "SessionRuntimeAppService::list_task_tool_calls should delegate through RuntimeArchitecture"
     );
     assert!(
@@ -2677,7 +2678,8 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         "provider usage recording must not construct cost payloads inline"
     );
     assert!(
-        assistant_persist_body.contains("PromptExecutionWorkflow::assistant_turn_completed_payload"),
+        assistant_persist_body
+            .contains("PromptExecutionWorkflow::assistant_turn_completed_payload"),
         "assistant turn persistence must delegate assistant turn completed payload construction to workflow"
     );
     assert!(
@@ -2736,7 +2738,8 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         .and_then(|tail| tail.split("async fn list_memory_evidence").next())
         .expect("memory write diagnostic body");
     assert!(
-        memory_write_body.contains("PromptExecutionWorkflow::memory_write_context_signal_emitted_payload"),
+        memory_write_body
+            .contains("PromptExecutionWorkflow::memory_write_context_signal_emitted_payload"),
         "memory write diagnostic path must delegate context signal payload construction to workflow from MemoryService"
     );
     assert!(
@@ -3030,7 +3033,8 @@ fn prompt_execution_engine_owns_recommended_tool_transition_application() {
 
     assert!(
         composition.contains(".prompt_execution")
-            && composition.contains(".apply_recommended_tool_transition(executor, session_id, outcome)"),
+            && composition
+                .contains(".apply_recommended_tool_transition(executor, session_id, outcome)"),
         "RuntimeArchitecture must route recommended transition application through PromptExecutionEngine"
     );
 }
@@ -3190,9 +3194,11 @@ fn prompt_execution_engine_owns_public_prepared_submit_orchestration() {
         .and_then(|tail| tail.split("async fn execute_prepared_task_submit").next())
         .expect("prompt execution public submit body");
     assert!(
-        execute_submit_body.contains("load_submit_prompt_context(PreparedSubmitPromptContextInput {")
+        execute_submit_body
+            .contains("load_submit_prompt_context(PreparedSubmitPromptContextInput {")
             && execute_submit_body.contains("let prompt_context = prompt_context.prompt_context;")
-            && execute_submit_body.contains("create_submit_prompt_task(&session, prompt_text.clone())"),
+            && execute_submit_body
+                .contains("create_submit_prompt_task(&session, prompt_text.clone())"),
         "PromptExecutionEngine must load submit context through a typed input/outcome before delegating public prompt task creation"
     );
     assert!(
@@ -3567,7 +3573,8 @@ fn session_runtime_model_call_start_adapter_is_not_legacy_named() {
     );
     let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
     assert!(
-        !runtime_model_boundary_source().contains("ModelCallStartService::prepare_model_call_start")
+        !runtime_model_boundary_source()
+            .contains("ModelCallStartService::prepare_model_call_start")
             && model_turn_loop_service.contains("ModelCallStartService::prepare_model_call_start"),
         "model call start orchestration should be owned by ModelTurnLoopService, not boundary forwarding"
     );
@@ -4398,7 +4405,8 @@ fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
         .expect("final assistant outcome branch");
 
     assert!(
-        final_branch.contains("ModelAssistantCompletionService::complete_final_assistant_model_turn"),
+        final_branch
+            .contains("ModelAssistantCompletionService::complete_final_assistant_model_turn"),
         "legacy model loop should delegate final assistant completion to the assistant completion service"
     );
     for forbidden in [
@@ -5245,17 +5253,18 @@ fn approved_tool_continuation_delegates_stub_tool_completion_to_assistant_servic
         "approved tool continuation service should delegate stub-tool completion through its runtime port"
     );
     assert!(
-        !runtime_source.contains(
-            "ModelAssistantCompletionService::complete_final_assistant_model_turn"
-        ) && !runtime_source.contains("FinalAssistantCompletionInput::stub_tool_completion"),
+        !runtime_source
+            .contains("ModelAssistantCompletionService::complete_final_assistant_model_turn")
+            && !runtime_source.contains("FinalAssistantCompletionInput::stub_tool_completion"),
         "approved tool continuation compatibility facade must not own assistant completion service details"
     );
     assert!(
-        runtime_task_boundary_source().contains("impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture")
-            && runtime_task_boundary_source().contains(
-                "ModelAssistantCompletionService::complete_final_assistant_model_turn"
-            )
-            && runtime_task_boundary_source().contains("FinalAssistantCompletionInput::stub_tool_completion"),
+        runtime_task_boundary_source()
+            .contains("impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture")
+            && runtime_task_boundary_source()
+                .contains("ModelAssistantCompletionService::complete_final_assistant_model_turn")
+            && runtime_task_boundary_source()
+                .contains("FinalAssistantCompletionInput::stub_tool_completion"),
         "RuntimeArchitecture approved tool continuation runtime port should use the assistant completion service and stub-tool input constructor"
     );
     assert!(
@@ -5302,7 +5311,8 @@ fn approved_tool_continuation_delegates_model_loop_replay_preparation_to_service
         "approved tool continuation adapter should delegate full continuation through the service"
     );
     assert!(
-        approved_tool_service.contains("ApprovedToolContinuationService::prepare_model_loop_replay"),
+        approved_tool_service
+            .contains("ApprovedToolContinuationService::prepare_model_loop_replay"),
         "approved tool continuation service should delegate model-loop replay preparation through its replay helper"
     );
     assert!(
@@ -7577,8 +7587,9 @@ fn m3_operator_services_use_reader_contracts() {
     assert!(
         contracts.contains("struct SessionDiagnosticsBaseInput")
             && contracts.contains("async fn read_session_diagnostics_base")
-            && (session.contains("impl crate::app::contracts::SessionDiagnosticsReader for SessionService")
-                || session.contains("impl SessionDiagnosticsReader for SessionService")),
+            && (session.contains(
+                "impl crate::app::contracts::SessionDiagnosticsReader for SessionService"
+            ) || session.contains("impl SessionDiagnosticsReader for SessionService")),
         "Session diagnostics base input must be read through SessionService-owned diagnostics reader"
     );
     let task = app_source("app/services/task.rs");
@@ -7668,9 +7679,9 @@ fn m3_operator_services_use_reader_contracts() {
     );
     assert!(
         contracts.contains("async fn inspect_latest_autonomy_decision_kind")
-            && (autonomy
-                .contains("impl crate::app::contracts::AutonomyDiagnosticsReader for AutonomyService")
-                || autonomy.contains("impl AutonomyDiagnosticsReader for AutonomyService")),
+            && (autonomy.contains(
+                "impl crate::app::contracts::AutonomyDiagnosticsReader for AutonomyService"
+            ) || autonomy.contains("impl AutonomyDiagnosticsReader for AutonomyService")),
         "latest autonomy decision diagnostics must be read through AutonomyService-owned diagnostics reader"
     );
     assert!(
@@ -7695,9 +7706,9 @@ fn m3_operator_services_use_reader_contracts() {
             && contracts.contains("async fn inspect_tool_compaction_diagnostics")
             && contracts.contains("struct PromptGuardDiagnostics")
             && contracts.contains("fn inspect_prompt_guard_diagnostics")
-            && (turn
-                .contains("impl crate::app::contracts::PromptContextDiagnosticsReader for TurnService")
-                || turn.contains("impl PromptContextDiagnosticsReader for TurnService")),
+            && (turn.contains(
+                "impl crate::app::contracts::PromptContextDiagnosticsReader for TurnService"
+            ) || turn.contains("impl PromptContextDiagnosticsReader for TurnService")),
         "prompt context diagnostics must be read through TurnService-owned prompt context diagnostics reader"
     );
     assert!(
@@ -7849,8 +7860,9 @@ fn m3_operator_services_use_reader_contracts() {
     assert!(
         contracts.contains("struct AggregatedChannelDiagnosticsInput")
             && contracts.contains("async fn read_aggregated_channel_diagnostics")
-            && (channel.contains("impl crate::app::contracts::ChannelDiagnosticsReader for ChannelService")
-                || channel.contains("impl ChannelDiagnosticsReader for ChannelService")),
+            && (channel.contains(
+                "impl crate::app::contracts::ChannelDiagnosticsReader for ChannelService"
+            ) || channel.contains("impl ChannelDiagnosticsReader for ChannelService")),
         "channel aggregated diagnostics input must be read through ChannelService-owned diagnostics reader"
     );
     assert!(
@@ -8239,7 +8251,8 @@ fn m3_operator_services_use_reader_contracts() {
         "runtime readiness reader must not own skill readiness resolution"
     );
     assert!(
-        !composition.contains("pub(crate) async fn inspect_readiness_skill_readiness_with_resolution"),
+        !composition
+            .contains("pub(crate) async fn inspect_readiness_skill_readiness_with_resolution"),
         "RuntimeArchitecture must not expose skill readiness as a broad architecture method once the skill reader facade owns it"
     );
     assert!(
@@ -9614,9 +9627,11 @@ fn rust_source_scan_finds_nested_matches_without_external_tools() {
 
     let matches = collect_rust_source_matches(&root, &["pub mod skill_recommendation"]);
 
-    assert!(matches
-        .iter()
-        .any(|path| path.ends_with("src/extensions/mod.rs")));
+    assert!(
+        matches
+            .iter()
+            .any(|path| path.ends_with("src/extensions/mod.rs"))
+    );
 }
 #[test]
 fn skill_recommendation_application_source_excludes_llm_tool_session_and_feedback_dependencies() {
@@ -9837,6 +9852,40 @@ fn v0132_m2_create_check_boundaries_remain_service_owned() {
         assert!(
             !writer_adapter.contains(forbidden_public),
             "writer adapter exposes forbidden public API: {forbidden_public}"
+        );
+    }
+}
+
+#[test]
+fn v0132_m3_dry_run_has_no_execution_or_mutation_capability() {
+    let source = [
+        app_source("extensions/skill_authoring_dry_run.rs"),
+        app_source("extensions/skill_authoring_service.rs"),
+    ]
+    .join("\n");
+    let service = app_source("extensions/skill_authoring_service.rs");
+    let body = method_body(&service, "dry_run_skill_package");
+    for forbidden in ["self.writer", "create_new", "SkillPackageWriterPort"] {
+        assert!(
+            !body.contains(forbidden),
+            "dry-run method contains {forbidden}"
+        );
+    }
+    for forbidden in [
+        "ToolExecutorPort",
+        "McpClientPort",
+        "reqwest",
+        "Command::",
+        "spawn(",
+        "bootstrap",
+        "install_dependency",
+        "SkillPackageStateStorePort",
+        "SkillRegistryStorePort",
+        "BudgetLedgerPort",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "dry-run boundary contains {forbidden}"
         );
     }
 }

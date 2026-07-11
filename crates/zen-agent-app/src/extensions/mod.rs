@@ -6,6 +6,7 @@ pub mod service;
 pub mod skill_attachment_evaluator;
 pub mod skill_authoring;
 pub mod skill_authoring_check;
+pub mod skill_authoring_dry_run;
 pub mod skill_authoring_service;
 pub mod skill_authoring_template;
 pub mod skill_prompt_renderer;

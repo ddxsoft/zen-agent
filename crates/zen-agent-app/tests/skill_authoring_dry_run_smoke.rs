@@ -253,3 +253,125 @@ fn dry_run_snapshot_bounds_preview_and_rejects_secret_or_absolute_path_content()
     assert!(build("api_key=secret".into()).is_err());
     assert!(build("C:\\workspace\\secret.txt".into()).is_err());
 }
+
+#[derive(Default)]
+struct DryRunCatalog {
+    calls: std::sync::Mutex<Vec<String>>,
+}
+#[async_trait::async_trait]
+impl zen_agent_ports::ExtensionCatalogPort for DryRunCatalog {
+    async fn list_gateways(&self) -> anyhow::Result<Vec<zen_agent_domain::GatewayDescriptor>> {
+        Ok(vec![])
+    }
+    async fn get_gateway(
+        &self,
+        _: &str,
+    ) -> anyhow::Result<Option<zen_agent_domain::GatewayDescriptor>> {
+        Ok(None)
+    }
+    async fn list_plugins(&self) -> anyhow::Result<Vec<zen_agent_domain::PluginDescriptor>> {
+        Ok(vec![])
+    }
+    async fn list_skills(&self) -> anyhow::Result<Vec<zen_agent_domain::SkillDescriptor>> {
+        Ok(vec![])
+    }
+    async fn get_skill(
+        &self,
+        _: &str,
+    ) -> anyhow::Result<Option<zen_agent_domain::SkillDescriptor>> {
+        Ok(None)
+    }
+    async fn list_skill_packages(&self) -> anyhow::Result<Vec<SkillPackageDescriptor>> {
+        Ok(vec![package("skill-allowed")])
+    }
+    async fn skill_package_catalog_source_revisions(
+        &self,
+    ) -> anyhow::Result<Vec<zen_agent_ports::SkillPackageCatalogSourceRevision>> {
+        self.calls.lock().unwrap().push("revisions".into());
+        Ok(vec![zen_agent_ports::SkillPackageCatalogSourceRevision {
+            source_kind: SkillPackageSourceKind::Workspace,
+            root_label: "workspace".into(),
+            source_fingerprint: "sha256:abc".into(),
+        }])
+    }
+    async fn get_skill_package(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<Option<SkillPackageDescriptor>> {
+        self.calls.lock().unwrap().push(format!("package:{name}"));
+        Ok(Some(package(name)))
+    }
+    async fn get_skill_authoring_diagnostics(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<Option<zen_agent_domain::SkillAuthoringDiagnostics>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("diagnostics:{name}"));
+        Ok(None)
+    }
+    async fn view_skill_package_file(
+        &self,
+        _: &str,
+        _: &str,
+        _: u64,
+    ) -> anyhow::Result<Option<zen_agent_domain::SkillPackageFileViewDescriptor>> {
+        Ok(None)
+    }
+    async fn export_skill_package(
+        &self,
+        _: zen_agent_ports::SkillPackageExportRequest,
+    ) -> anyhow::Result<zen_agent_ports::SkillPackageExportDescriptor> {
+        anyhow::bail!("read only")
+    }
+}
+#[derive(Default)]
+struct DryRunTools {
+    calls: std::sync::atomic::AtomicUsize,
+}
+#[async_trait::async_trait]
+impl zen_agent_ports::ToolRegistryPort for DryRunTools {
+    async fn list_tools(
+        &self,
+        _: zen_agent_ports::ToolSpecQuery,
+    ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(vec![])
+    }
+    async fn get_tool(&self, _: &str) -> anyhow::Result<Option<zen_agent_domain::ToolSpec>> {
+        Ok(None)
+    }
+}
+
+#[tokio::test]
+async fn dry_run_uses_one_fresh_truth_read_and_never_calls_writer() {
+    let catalog = std::sync::Arc::new(DryRunCatalog::default());
+    let tools = std::sync::Arc::new(DryRunTools::default());
+    let request = zen_agent_app::validate_dry_run_skill_package_request(
+        zen_agent_app::DryRunSkillPackageRequest {
+            workspace_id: "workspace-1".into(),
+            name: "skill-allowed".into(),
+            fixture_prompt: "fixture only".into(),
+        },
+    )
+    .unwrap();
+    let snapshot =
+        zen_agent_app::dry_run_skill_package_fresh(catalog.clone(), tools.clone(), request)
+            .await
+            .unwrap();
+    assert_eq!(
+        snapshot.simulation_posture(),
+        &SkillAuthoringSimulationPosture::Attachable
+    );
+    assert_eq!(
+        catalog.calls.lock().unwrap().as_slice(),
+        [
+            "revisions",
+            "package:skill-allowed",
+            "diagnostics:skill-allowed"
+        ]
+    );
+    assert_eq!(tools.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(!snapshot.rendered_preview().contains("fixture only"));
+}

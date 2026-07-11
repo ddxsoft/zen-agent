@@ -5,14 +5,18 @@ use zen_agent_adapters::WorkspaceSkillTargetPolicy;
 use zen_agent_domain::{SkillActionReasonCode, SkillReasonCode};
 use zen_agent_ports::{
     ExtensionCatalogPort, SkillPackageWriteError, SkillPackageWriteRequest, SkillPackageWriterPort,
+    ToolRegistryPort, ToolSpecQuery,
 };
 
 use super::skill_authoring::{
-    build_skill_authoring_create_snapshot, validate_check_skill_package_request,
-    validate_create_skill_package_request, CheckSkillPackageRequest, CreateSkillPackageRequest,
-    SkillAuthoringCreateSnapshot, SkillAuthoringSnapshotSafetyError, SkillAuthoringValidationError,
+    CheckSkillPackageRequest, CreateSkillPackageRequest, DryRunSkillPackageRequest,
+    SkillAuthoringCreateSnapshot, SkillAuthoringDryRunSnapshot, SkillAuthoringSnapshotSafetyError,
+    SkillAuthoringValidationError, build_skill_authoring_create_snapshot,
+    validate_check_skill_package_request, validate_create_skill_package_request,
+    validate_dry_run_skill_package_request,
 };
-use super::skill_authoring_check::{check_skill_package_fresh, SkillAuthoringCheckError};
+use super::skill_authoring_check::{SkillAuthoringCheckError, check_skill_package_fresh};
+use super::skill_authoring_dry_run::{SkillAuthoringDryRunError, dry_run_skill_package_fresh};
 use super::skill_authoring_template::render_skill_package_template;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +55,7 @@ pub struct SkillAuthoringService {
     workspace_root: PathBuf,
     writer: Arc<dyn SkillPackageWriterPort>,
     catalog: Arc<dyn ExtensionCatalogPort>,
+    tools: Arc<dyn ToolRegistryPort>,
 }
 
 impl SkillAuthoringService {
@@ -59,10 +64,25 @@ impl SkillAuthoringService {
         writer: Arc<dyn SkillPackageWriterPort>,
         catalog: Arc<dyn ExtensionCatalogPort>,
     ) -> Self {
+        Self::new_with_tools(
+            workspace_root,
+            writer,
+            catalog,
+            Arc::new(EmptyAuthoringToolRegistry),
+        )
+    }
+
+    pub fn new_with_tools(
+        workspace_root: PathBuf,
+        writer: Arc<dyn SkillPackageWriterPort>,
+        catalog: Arc<dyn ExtensionCatalogPort>,
+        tools: Arc<dyn ToolRegistryPort>,
+    ) -> Self {
         Self {
             workspace_root,
             writer,
             catalog,
+            tools,
         }
     }
 
@@ -122,6 +142,14 @@ impl SkillAuthoringService {
         }
     }
 
+    pub async fn dry_run_skill_package(
+        &self,
+        request: DryRunSkillPackageRequest,
+    ) -> Result<SkillAuthoringDryRunSnapshot, SkillAuthoringDryRunError> {
+        let request = validate_dry_run_skill_package_request(request)
+            .map_err(SkillAuthoringDryRunError::Validation)?;
+        dry_run_skill_package_fresh(self.catalog.clone(), self.tools.clone(), request).await
+    }
     pub async fn check_skill_package(
         &self,
         request: CheckSkillPackageRequest,
@@ -144,5 +172,22 @@ fn map_write_error(error: SkillPackageWriteError, stable_name: &str) -> SkillAut
         SkillPackageWriteError::PublishFailed => SkillAuthoringCreateError::PublishFailed {
             stable_name: stable_name.to_owned(),
         },
+    }
+}
+
+struct EmptyAuthoringToolRegistry;
+#[async_trait::async_trait]
+impl ToolRegistryPort for EmptyAuthoringToolRegistry {
+    async fn list_tools(
+        &self,
+        _query: ToolSpecQuery,
+    ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
+        Ok(vec![])
+    }
+    async fn get_tool(
+        &self,
+        _tool_name: &str,
+    ) -> anyhow::Result<Option<zen_agent_domain::ToolSpec>> {
+        Ok(None)
     }
 }
