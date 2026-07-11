@@ -9,6 +9,7 @@ pub struct WorkspaceSkillTargetPlan {
     skills_root: PathBuf,
     target_path: PathBuf,
     target_exists: bool,
+    skills_root_exists: bool,
 }
 impl WorkspaceSkillTargetPlan {
     pub fn skills_root(&self) -> &Path {
@@ -19,6 +20,9 @@ impl WorkspaceSkillTargetPlan {
     }
     pub fn target_exists(&self) -> bool {
         self.target_exists
+    }
+    pub fn skills_root_exists(&self) -> bool {
+        self.skills_root_exists
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,22 +79,22 @@ impl WorkspaceSkillTargetPolicy {
             .canonicalize()
             .map_err(|_| WorkspaceSkillTargetPolicyError::Io)?;
         let skills_path = workspace.join("skills");
-        let metadata = std::fs::metadata(&skills_path).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                WorkspaceSkillTargetPolicyError::SkillsRootMissing
-            } else {
-                WorkspaceSkillTargetPolicyError::Io
+        let (skills_root, skills_root_exists) = match std::fs::metadata(&skills_path) {
+            Ok(metadata) => {
+                if !metadata.is_dir() {
+                    return Err(WorkspaceSkillTargetPolicyError::SkillsRootNotDirectory);
+                }
+                let canonical = skills_path
+                    .canonicalize()
+                    .map_err(|_| WorkspaceSkillTargetPolicyError::Io)?;
+                if !canonical.starts_with(&workspace) {
+                    return Err(WorkspaceSkillTargetPolicyError::ExistingAncestorEscapesRoot);
+                }
+                (canonical, true)
             }
-        })?;
-        if !metadata.is_dir() {
-            return Err(WorkspaceSkillTargetPolicyError::SkillsRootNotDirectory);
-        }
-        let skills_root = skills_path
-            .canonicalize()
-            .map_err(|_| WorkspaceSkillTargetPolicyError::Io)?;
-        if !skills_root.starts_with(&workspace) {
-            return Err(WorkspaceSkillTargetPolicyError::ExistingAncestorEscapesRoot);
-        }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (skills_path, false),
+            Err(_) => return Err(WorkspaceSkillTargetPolicyError::Io),
+        };
         let target_path = skills_root.join(name);
         let target_exists = std::fs::symlink_metadata(&target_path).is_ok();
         if target_exists {
@@ -100,25 +104,26 @@ impl WorkspaceSkillTargetPolicy {
             if !canonical.starts_with(&skills_root) {
                 return Err(WorkspaceSkillTargetPolicyError::ExistingAncestorEscapesRoot);
             }
-            let metadata =
-                std::fs::metadata(&target_path).map_err(|_| WorkspaceSkillTargetPolicyError::Io)?;
-            if !metadata.is_dir() {
-                return Err(WorkspaceSkillTargetPolicyError::ExistingAncestorNotDirectory);
-            }
         }
         Ok(WorkspaceSkillTargetPlan {
             skills_root,
             target_path,
             target_exists,
+            skills_root_exists,
         })
     }
 }
+fn reserved_name(value: &str) -> bool {
+    matches!(value, "." | ".." | "con" | "prn" | "aux" | "nul")
+        || (value.len() == 4
+            && (value.starts_with("com") || value.starts_with("lpt"))
+            && matches!(value.as_bytes()[3], b'1'..=b'9'))
+}
 fn valid_name(value: &str) -> bool {
-    let reserved = [".", "..", "con", "prn", "aux", "nul", "com1", "lpt1"];
     !value.is_empty()
         && value.len() <= 64
         && value == value.to_ascii_lowercase()
-        && !reserved.contains(&value)
+        && !reserved_name(value)
         && !value.starts_with('-')
         && !value.ends_with('-')
         && !value.contains("--")

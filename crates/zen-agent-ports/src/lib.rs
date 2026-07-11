@@ -43,6 +43,7 @@ mod sandbox_profile;
 mod session_store;
 mod skill_candidate_store;
 mod skill_package_state_store;
+mod skill_package_writer;
 mod skill_registry_store;
 mod stewardship_store;
 mod task_delegation_plan_store;
@@ -173,6 +174,10 @@ pub use sandbox_profile::SandboxProfileCatalogPort;
 pub use session_store::{SessionListQuery, SessionStorePort, SESSION_LIST_LIMIT_MAX};
 pub use skill_candidate_store::SkillCandidateStorePort;
 pub use skill_package_state_store::SkillPackageStateStorePort;
+pub use skill_package_writer::{
+    SkillPackageWriteError, SkillPackageWriteReceipt, SkillPackageWriteRequest,
+    SkillPackageWriterPort,
+};
 pub use skill_registry_store::SkillRegistryStorePort;
 pub use stewardship_store::StewardshipStorePort;
 pub use task_delegation_plan_store::TaskDelegationPlanStorePort;
