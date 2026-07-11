@@ -481,7 +481,7 @@ pub fn draw_status_dashboard_with_catalog(
         .map(|chunk| chunk.join(" | "))
         .collect::<Vec<_>>()
         .join("\n");
-    let skill_catalog_lines = render_skill_catalog_summary_lines(skill_catalog).join("\n");
+    let skill_catalog_lines = render_skill_catalog_summary_lines(skill_catalog, None).join("\n");
     let registry_lines = render_remote_registry_lines(snapshot);
 
     let areas = Layout::vertical([
@@ -545,10 +545,19 @@ pub fn draw_status_dashboard_with_catalog(
 
 pub fn render_skill_catalog_summary_lines(
     catalog: Option<&crate::client::SkillCatalogProjectionSnapshot>,
+    catalog_error: Option<&(String, std::time::Instant)>,
 ) -> Vec<String> {
     let mut lines = vec!["Unified Skills".to_owned()];
     let Some(catalog) = catalog else {
-        lines.push("skill catalog has not been loaded".to_owned());
+        if let Some((message, time)) = catalog_error {
+            lines.push(format!(
+                "skill catalog error ({}s ago): {}",
+                time.elapsed().as_secs(),
+                message
+            ));
+        } else {
+            lines.push("skill catalog has not been loaded".to_owned());
+        }
         return lines;
     };
 

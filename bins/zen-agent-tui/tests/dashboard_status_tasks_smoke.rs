@@ -126,7 +126,7 @@ fn skill_catalog_entry(
 #[test]
 fn status_tab_renders_service_health() {
     let snapshot = status_snapshot();
-    let rendered = render_status_tab_lines(Some(&snapshot), None, true).join("\n");
+    let rendered = render_status_tab_lines(Some(&snapshot), None, true, None).join("\n");
 
     assert!(rendered.contains("Active: Status"));
     assert!(rendered.contains("service: zen-agent-service"));
@@ -144,6 +144,7 @@ fn status_tab_renders_unified_skill_catalog_summary() {
         Some(&status_snapshot()),
         Some(&skill_catalog_projection()),
         true,
+        None,
     )
     .join("\n");
 
@@ -159,14 +160,14 @@ fn status_tab_renders_unified_skill_catalog_summary() {
 
 #[test]
 fn status_tab_catalog_empty_state_is_operator_readable() {
-    let rendered = render_status_tab_lines(Some(&status_snapshot()), None, true).join("\n");
+    let rendered = render_status_tab_lines(Some(&status_snapshot()), None, true, None).join("\n");
 
     assert!(rendered.contains("Unified Skills"));
     assert!(rendered.contains("skill catalog has not been loaded"));
 }
 #[test]
 fn status_tab_empty_state_is_operator_readable() {
-    let rendered = render_status_tab_lines(None, None, true).join("\n");
+    let rendered = render_status_tab_lines(None, None, true, None).join("\n");
 
     assert!(rendered.contains("Active: Status"));
     assert!(rendered.contains("status snapshot has not been loaded"));
@@ -685,4 +686,35 @@ fn production_dashboard_catalog_refresh_uses_independent_ttl() {
     );
     // verify drain sets last_catalog_fetch
     assert!(source.contains("last_catalog_fetch = Some("));
+}
+
+#[test]
+fn status_tab_catalog_error_shows_in_content_area() {
+    // Simulate a catalog error without a snapshot
+    let mut tab = zen_agent_tui::dashboard::status_tab::StatusTab::new(Duration::from_secs(2));
+    tab.set_catalog_error("connection refused".to_owned());
+    // The error must appear in the lines produced by the tab
+    let state = zen_agent_tui::dashboard::DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        zen_agent_tui::dashboard::DashboardTab::Status,
+        None,
+    );
+    let lines = zen_agent_tui::dashboard::DashboardTabPanel::draw_lines(&tab, &state).join("\n");
+    assert!(lines.contains("skill catalog error"));
+    assert!(lines.contains("connection refused"));
+}
+
+#[test]
+fn status_tab_catalog_error_cleared_on_successful_load() {
+    let mut tab = zen_agent_tui::dashboard::status_tab::StatusTab::new(Duration::from_secs(2));
+    tab.set_catalog_error("previous error".to_owned());
+    tab.set_skill_catalog(skill_catalog_projection());
+    let state = zen_agent_tui::dashboard::DashboardState::new(
+        "http://127.0.0.1:50051".to_owned(),
+        zen_agent_tui::dashboard::DashboardTab::Status,
+        None,
+    );
+    let lines = zen_agent_tui::dashboard::DashboardTabPanel::draw_lines(&tab, &state).join("\n");
+    assert!(!lines.contains("previous error"));
+    assert!(lines.contains("skill.demo"));
 }

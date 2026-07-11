@@ -58,6 +58,7 @@ impl StatusRefreshClock {
 pub struct StatusTab {
     snapshot: Option<ControlPlaneStatusSnapshot>,
     skill_catalog: Option<SkillCatalogProjectionSnapshot>,
+    catalog_error: Option<(String, std::time::Instant)>,
     refresh: StatusRefreshClock,
     refresh_requested: bool,
 }
@@ -67,6 +68,7 @@ impl StatusTab {
         Self {
             snapshot: None,
             skill_catalog: None,
+            catalog_error: None,
             refresh: StatusRefreshClock::new(refresh_interval),
             refresh_requested: false,
         }
@@ -78,6 +80,7 @@ impl StatusTab {
         Self {
             snapshot: Some(snapshot),
             skill_catalog: None,
+            catalog_error: None,
             refresh,
             refresh_requested: false,
         }
@@ -91,6 +94,11 @@ impl StatusTab {
 
     pub fn set_skill_catalog(&mut self, catalog: SkillCatalogProjectionSnapshot) {
         self.skill_catalog = Some(catalog);
+        self.catalog_error = None;
+    }
+
+    pub fn set_catalog_error(&mut self, message: String) {
+        self.catalog_error = Some((message, std::time::Instant::now()));
     }
 
     pub fn refresh_requested(&self) -> bool {
@@ -117,6 +125,7 @@ impl DashboardTabPanel for StatusTab {
             self.snapshot.as_ref(),
             self.skill_catalog.as_ref(),
             self.refresh.is_focused(),
+            self.catalog_error.as_ref(),
         )
     }
 
@@ -141,6 +150,7 @@ pub fn render_status_tab_lines(
     snapshot: Option<&ControlPlaneStatusSnapshot>,
     skill_catalog: Option<&SkillCatalogProjectionSnapshot>,
     focused: bool,
+    catalog_error: Option<&(String, std::time::Instant)>,
 ) -> Vec<String> {
     let mut lines = vec![
         "Active: Status".to_owned(),
@@ -165,6 +175,9 @@ pub fn render_status_tab_lines(
         lines.push("status snapshot has not been loaded".to_owned());
     }
 
-    lines.extend(crate::ui::render_skill_catalog_summary_lines(skill_catalog));
+    lines.extend(crate::ui::render_skill_catalog_summary_lines(
+        skill_catalog,
+        catalog_error,
+    ));
     lines
 }

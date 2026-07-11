@@ -206,6 +206,15 @@ impl DashboardPanels {
             .is_some()
     }
 
+    pub fn set_catalog_error(&mut self, message: String) -> bool {
+        self.panel_mut(DashboardTab::Status)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<status_tab::StatusTab>())
+            .map(|panel| {
+                panel.set_catalog_error(message);
+            })
+            .is_some()
+    }
+
     pub fn set_tasks(&mut self, tasks: Vec<crate::client::TaskSnapshot>) -> bool {
         self.panel_mut(DashboardTab::Tasks)
             .and_then(|panel| panel.as_any_mut().downcast_mut::<tasks_tab::TasksTab>())
@@ -1615,6 +1624,7 @@ pub fn drain_dashboard_data_events(
             }
             DashboardDataEvent::SkillCatalog(Err(message)) => {
                 refresh.skill_catalog_in_flight = false;
+                panels.set_catalog_error(message.clone());
                 state.status_line = format!("Skill catalog load failed: {message}");
             }
             DashboardDataEvent::Tasks(Ok(tasks)) => {
