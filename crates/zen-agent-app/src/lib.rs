@@ -93,6 +93,15 @@ pub use extensions::catalog_snapshot::{
     SkillCatalogSourceScopeInput,
 };
 pub use extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;
+pub use extensions::skill_authoring::{
+    validate_check_skill_package_request, validate_create_skill_package_request,
+    validate_dry_run_skill_package_request, CheckSkillPackageRequest, CreateSkillPackageRequest,
+    DryRunSkillPackageRequest, SkillAuthoringValidationError, ValidatedCheckSkillPackageRequest,
+    ValidatedCreateSkillPackageRequest, ValidatedDryRunSkillPackageRequest,
+    MAX_SKILL_AUTHORING_CATEGORY_BYTES, MAX_SKILL_AUTHORING_DESCRIPTION_BYTES,
+    MAX_SKILL_AUTHORING_NAME_BYTES, MAX_SKILL_AUTHORING_PROMPT_BYTES, MAX_SKILL_AUTHORING_TAGS,
+    MAX_SKILL_AUTHORING_TAG_BYTES,
+};
 pub use extensions::skill_recommendation::{
     evaluate_skill_recommendations, score_skill_recommendation_text,
     skill_effectiveness_adjustment, validate_recommend_skills_request, RecommendSkillsRequest,
