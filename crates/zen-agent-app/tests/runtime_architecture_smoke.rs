@@ -9543,19 +9543,30 @@ fn skill_recommendation_m2_does_not_define_transport_client_or_ux_surfaces() {
     ];
 
     for surface in surfaces {
-        let output = std::process::Command::new("rg")
-            .args(["-n", "RecommendSkills|recommend_skills"])
-            .arg(workspace_root.join(surface))
-            .output()
-            .expect("rg must execute");
+        let path = workspace_root.join(surface);
         assert!(
-            output.status.code() == Some(1),
+            path.exists(),
+            "recommendation surface path missing: {surface}"
+        );
+        let matches = collect_rust_source_matches(&path, &["RecommendSkills", "recommend_skills"]);
+        assert!(
+            matches.is_empty(),
             "{surface} unexpectedly exposes recommendation surface: {}",
-            String::from_utf8_lossy(&output.stdout)
+            matches.join(", ")
         );
     }
 }
 
+#[test]
+fn rust_source_scan_finds_nested_matches_without_external_tools() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/extensions");
+
+    let matches = collect_rust_source_matches(&root, &["pub mod skill_recommendation"]);
+
+    assert!(matches
+        .iter()
+        .any(|path| path.ends_with("src/extensions/mod.rs")));
+}
 #[test]
 fn skill_recommendation_application_source_excludes_llm_tool_session_and_feedback_dependencies() {
     let source = std::fs::read_to_string(
@@ -9584,6 +9595,28 @@ fn skill_recommendation_application_source_excludes_llm_tool_session_and_feedbac
             "recommendation application source contains forbidden dependency: {forbidden}"
         );
     }
+}
+fn collect_rust_source_matches(root: &std::path::Path, tokens: &[&str]) -> Vec<String> {
+    let mut matches = Vec::new();
+    let entries = std::fs::read_dir(root)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", root.display()));
+    for entry in entries {
+        let path = entry.expect("source scan entry").path();
+        if path.is_dir() {
+            matches.extend(collect_rust_source_matches(&path, tokens));
+            continue;
+        }
+        if path.extension().and_then(|extension| extension.to_str()) != Some("rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+        if tokens.iter().any(|token| source.contains(token)) {
+            matches.push(path.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    matches.sort();
+    matches
 }
 fn method_body(source: &str, method: &str) -> String {
     let marker = format!("fn {method}(");
