@@ -660,6 +660,47 @@ message SkillRecommendationSnapshot {
 message RecommendSkillsReply {
   SkillRecommendationSnapshot snapshot = 1;
 }
+message CreateSkillPackageRequest {
+  string workspace_id = 1;
+  string name = 2;
+  string description = 3;
+  optional string category = 4;
+  repeated string tags = 5;
+}
+message CheckSkillPackageRequest { string workspace_id = 1; string name = 2; }
+message DryRunSkillPackageRequest { string workspace_id = 1; string name = 2; string fixture_prompt = 3; }
+message SkillAuthoringIssueCounts { uint32 errors = 1; uint32 warnings = 2; uint32 infos = 3; }
+message SkillAuthoringIssueSnapshot {
+  string severity = 1; string code = 2; string source_kind = 3;
+  optional string relative_source_path = 4; optional uint32 line = 5; optional uint32 column = 6;
+  string message = 7; string next_action = 8;
+}
+message SkillAuthoringCheckSnapshot {
+  string workspace_id = 1; string stable_name = 2; string catalog_fingerprint = 3;
+  string posture = 4; repeated SkillAuthoringIssueSnapshot issues = 5;
+  SkillAuthoringIssueCounts counts = 6; string next_action = 7;
+}
+message SkillAuthoringCreateSnapshot {
+  string workspace_id = 1; string stable_name = 2; string relative_package_path = 3;
+  string posture = 4; optional SkillAuthoringCheckSnapshot check = 5;
+  optional string failure_reason = 6; string next_action = 7;
+}
+message SkillAuthoringBlockSummarySnapshot {
+  string title = 1; uint32 estimated_bytes = 2; bool included = 3; optional string reason = 4;
+}
+message SkillAuthoringRequirementSnapshot { string kind = 1; string name = 2; bool available = 3; }
+message SkillAuthoringWouldRequireSnapshot { string kind = 1; string reason = 2; }
+message SkillAuthoringDryRunSnapshot {
+  SkillAuthoringCheckSnapshot check = 1; string simulation_posture = 2;
+  repeated string attachment_reasons = 3; repeated SkillAuthoringBlockSummarySnapshot blocks = 4;
+  string rendered_preview = 5; string rendered_digest = 6; uint32 estimated_bytes = 7;
+  uint32 estimated_tokens = 8; uint32 limit_bytes = 9; string budget_posture = 10;
+  repeated SkillAuthoringRequirementSnapshot requirements = 11;
+  repeated SkillAuthoringWouldRequireSnapshot would_require = 12; string side_effects = 13;
+}
+message CreateSkillPackageReply { SkillAuthoringCreateSnapshot snapshot = 1; }
+message CheckSkillPackageReply { SkillAuthoringCheckSnapshot snapshot = 1; }
+message DryRunSkillPackageReply { SkillAuthoringDryRunSnapshot snapshot = 1; }
 message SubmitGatewayPromptRequest {
   string gateway_name = 1;
   string external_thread_id = 2;
@@ -3586,6 +3627,9 @@ service ExtensionControl {
   rpc ListSkillCatalog(ListSkillCatalogRequest) returns (ListSkillCatalogReply);
   rpc ExplainSkillCatalog(ExplainSkillCatalogRequest) returns (ExplainSkillCatalogReply);
   rpc RecommendSkills(RecommendSkillsRequest) returns (RecommendSkillsReply);
+  rpc CreateSkillPackage(CreateSkillPackageRequest) returns (CreateSkillPackageReply);
+  rpc CheckSkillPackage(CheckSkillPackageRequest) returns (CheckSkillPackageReply);
+  rpc DryRunSkillPackage(DryRunSkillPackageRequest) returns (DryRunSkillPackageReply);
   rpc SubmitGatewayPrompt(SubmitGatewayPromptRequest) returns (SubmitGatewayPromptReply);
   rpc ListMcpServers(ListMcpServersRequest) returns (ListMcpServersReply);
   rpc InspectMcpServer(InspectMcpServerRequest) returns (InspectMcpServerReply);

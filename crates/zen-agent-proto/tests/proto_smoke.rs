@@ -3190,3 +3190,25 @@ fn proto_exposes_list_sessions_contract() {
     assert_eq!(reply.items[0].session_id, item.session_id);
     assert_eq!(reply.items[0].title_summary, "SessionStarted");
 }
+
+#[test]
+fn proto_exposes_v0132_m3_skill_authoring_rpcs_and_snapshots() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    for contract in [
+        "message CreateSkillPackageRequest", "message CheckSkillPackageRequest",
+        "message DryRunSkillPackageRequest", "message SkillAuthoringCreateSnapshot",
+        "message SkillAuthoringCheckSnapshot", "message SkillAuthoringDryRunSnapshot",
+        "rpc CreateSkillPackage(CreateSkillPackageRequest) returns (CreateSkillPackageReply);",
+        "rpc CheckSkillPackage(CheckSkillPackageRequest) returns (CheckSkillPackageReply);",
+        "rpc DryRunSkillPackage(DryRunSkillPackageRequest) returns (DryRunSkillPackageReply);",
+    ] { assert!(proto.contains(contract), "missing {contract}"); }
+}
+
+#[test]
+fn proto_v0132_m3_authoring_codes_are_string_backed() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    for field in ["string posture", "string severity", "string code", "string next_action", "string kind", "string reason"] {
+        assert!(proto.contains(field), "missing string-backed field {field}");
+    }
+    assert!(!proto.contains("enum SkillAuthoring"));
+}
