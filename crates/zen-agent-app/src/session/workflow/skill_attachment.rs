@@ -40,9 +40,9 @@ pub(crate) struct SkillAttachmentResolution {
 }
 
 pub(crate) use crate::extensions::skill_attachment_evaluator::{
+    derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
     ResolvedSkillAttachment, SkillAttachmentDecision, SkillAttachmentPolicy,
     SkillRuntimeEnvironmentSnapshot as SkillRuntimeEnvironment, SkippedSkillAttachment,
-    derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
 };
 
 pub(crate) async fn build_skill_runtime_environment<R, K>(
@@ -169,8 +169,8 @@ mod tests {
     };
 
     use super::{
-        SkillAttachmentDecision, SkillAttachmentPolicy, SkillRuntimeEnvironment,
         derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
+        SkillAttachmentDecision, SkillAttachmentPolicy, SkillRuntimeEnvironment,
     };
 
     fn env() -> SkillRuntimeEnvironment {

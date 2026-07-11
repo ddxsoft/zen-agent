@@ -8,17 +8,17 @@ use zen_agent_domain::{
 use zen_agent_ports::{ExtensionCatalogPort, ToolRegistryPort, ToolSpecQuery};
 
 use super::skill_attachment_evaluator::{
-    SkillAttachmentDecision, SkillAttachmentPolicy, SkillRuntimeEnvironmentSnapshot,
     derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
+    SkillAttachmentDecision, SkillAttachmentPolicy, SkillRuntimeEnvironmentSnapshot,
 };
 use super::skill_authoring::{
+    build_skill_authoring_dry_run_snapshot, validate_check_skill_package_request,
     CheckSkillPackageRequest, SkillAuthoringBlockSummaryInput, SkillAuthoringDryRunSnapshot,
     SkillAuthoringRequirementInput, SkillAuthoringSnapshotSafetyError,
     SkillAuthoringValidationError, SkillAuthoringWouldRequireInput,
-    ValidatedDryRunSkillPackageRequest, build_skill_authoring_dry_run_snapshot,
-    validate_check_skill_package_request,
+    ValidatedDryRunSkillPackageRequest,
 };
-use super::skill_authoring_check::{SkillAuthoringCheckError, load_skill_authoring_fresh_truth};
+use super::skill_authoring_check::{load_skill_authoring_fresh_truth, SkillAuthoringCheckError};
 use super::skill_prompt_renderer::{build_skill_index_entries, project_skill_authoring_render};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

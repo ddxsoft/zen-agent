@@ -1,7 +1,7 @@
 use zen_agent_ports::ExtensionCatalogPort;
 
 pub(crate) use crate::extensions::skill_prompt_renderer::{
-    SkillIndexEntry, build_skill_index_entries, render_available_skill_index, render_skill_context,
+    build_skill_index_entries, render_available_skill_index, render_skill_context, SkillIndexEntry,
 };
 
 pub(crate) async fn load_skill_index_entries<K>(extension_catalog: &K) -> Vec<SkillIndexEntry>

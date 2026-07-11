@@ -11,21 +11,22 @@ use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
-use tokio::time::{Duration, sleep};
+use tokio::time::{sleep, Duration};
 use tokio_stream::{
-    Stream,
     wrappers::{ReceiverStream, TcpListenerStream},
+    Stream,
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
-    AnthropicCompatibleChatModel, CredentialDefinition, FeishuCallbackVerifier,
-    FileRemoteRegistryCatalog, FilesystemSkillCatalog, InMemoryProtectedSecretBackend,
-    LocalCredentialPool, LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle,
-    LocalRuntimeResolver, McpClientRouter, McpHttpClient, McpHttpServerConfig, McpOAuthHttpClient,
-    McpOAuthProtectedTokenStore, McpPkceLoopbackCallbackListenerFactory, McpRoute, McpServerConfig,
-    McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
-    OpenAiCompatibleChatModel, SqliteRuntimeStateStore, StaticCompatibilityCatalog,
-    StaticFeishuCallbackSecretResolver, StubChatModel, load_mcp_server_configs_from_dir,
+    load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, CredentialDefinition,
+    FeishuCallbackVerifier, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
+    InMemoryProtectedSecretBackend, LocalCredentialPool, LocalRuntimeBootstrapper,
+    LocalRuntimeCacheLifecycle, LocalRuntimeResolver, McpClientRouter, McpHttpClient,
+    McpHttpServerConfig, McpOAuthHttpClient, McpOAuthProtectedTokenStore,
+    McpPkceLoopbackCallbackListenerFactory, McpRoute, McpServerConfig, McpSseClient,
+    McpSseServerConfig, McpStdioClient, McpStdioServerConfig, OpenAiCompatibleChatModel,
+    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticFeishuCallbackSecretResolver,
+    StubChatModel,
 };
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
@@ -52,7 +53,7 @@ use zen_agent_domain::{
     SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
 use zen_agent_llm_bridge::{
-    config::{ZenAgentProviderStatusInput, provider_status_to_runtime_config},
+    config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
     model::{TaiyiChatModel, TaiyiChatModelMetadata},
 };
 use zen_agent_ports::{
@@ -61,6 +62,23 @@ use zen_agent_ports::{
     ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
 };
 use zen_agent_proto::control::{
+    approval_control_server::{ApprovalControl, ApprovalControlServer},
+    autonomy_control_server::{AutonomyControl, AutonomyControlServer},
+    channel_control_server::{ChannelControl, ChannelControlServer},
+    compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
+    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
+    extension_control_server::{ExtensionControl, ExtensionControlServer},
+    health_control_server::{HealthControl, HealthControlServer},
+    learning_intent_control_server::{LearningIntentControl, LearningIntentControlServer},
+    memory_evidence_control_server::{MemoryEvidenceControl, MemoryEvidenceControlServer},
+    profile_control_server::{ProfileControl, ProfileControlServer},
+    provider_control_server::{ProviderControl, ProviderControlServer},
+    runtime_control_server::{RuntimeControl, RuntimeControlServer},
+    session_control_server::{SessionControl, SessionControlServer},
+    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
+    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
+    stewardship_control_server::{StewardshipControl, StewardshipControlServer},
+    task_control_server::{TaskControl, TaskControlServer},
     ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApplyMcpRegistryDraftReply, ApplyMcpRegistryDraftRequest, ApplyRuntimeCacheCleanupReply,
@@ -228,23 +246,6 @@ use zen_agent_proto::control::{
     ViewSkillPackageFileRequest, WaitForMcpPkceCallbackRequest, WatchSessionEventsReply,
     WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
-    approval_control_server::{ApprovalControl, ApprovalControlServer},
-    autonomy_control_server::{AutonomyControl, AutonomyControlServer},
-    channel_control_server::{ChannelControl, ChannelControlServer},
-    compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
-    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
-    extension_control_server::{ExtensionControl, ExtensionControlServer},
-    health_control_server::{HealthControl, HealthControlServer},
-    learning_intent_control_server::{LearningIntentControl, LearningIntentControlServer},
-    memory_evidence_control_server::{MemoryEvidenceControl, MemoryEvidenceControlServer},
-    profile_control_server::{ProfileControl, ProfileControlServer},
-    provider_control_server::{ProviderControl, ProviderControlServer},
-    runtime_control_server::{RuntimeControl, RuntimeControlServer},
-    session_control_server::{SessionControl, SessionControlServer},
-    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
-    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
-    stewardship_control_server::{StewardshipControl, StewardshipControlServer},
-    task_control_server::{TaskControl, TaskControlServer},
 };
 
 #[derive(Debug, Clone)]
@@ -6770,7 +6771,11 @@ fn map_stewardship_error(error: anyhow::Error) -> tonic::Status {
 }
 
 fn limit_or_default(limit: u32, default: usize) -> usize {
-    if limit == 0 { default } else { limit as usize }
+    if limit == 0 {
+        default
+    } else {
+        limit as usize
+    }
 }
 
 fn optional_non_empty(value: String) -> Option<String> {

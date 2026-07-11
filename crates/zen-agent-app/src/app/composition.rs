@@ -80,19 +80,19 @@ use crate::{
         },
         workflow::{
             llm_compaction_integration::{
-                ApplyLlmCompactionInput, ChatModelLlmCompactionSummarizer,
-                OwnedChatModelLlmCompactionSummarizer, apply_llm_compaction_summary,
+                apply_llm_compaction_summary, ApplyLlmCompactionInput,
+                ChatModelLlmCompactionSummarizer, OwnedChatModelLlmCompactionSummarizer,
             },
             prompt_execution::PromptExecutionWorkflow,
             replay::SessionPromptContext,
             skill_attachment::{
-                SkillAttachmentPolicySource, SkillAttachmentResolution,
                 build_skill_runtime_environment_from_tools,
-                resolve_skill_attachments_with_environment,
+                resolve_skill_attachments_with_environment, SkillAttachmentPolicySource,
+                SkillAttachmentResolution,
             },
             submit_prompt::{
-                PromptAssemblyTrace, PromptPressureInput, llm_compaction_pressure_gate_allows,
-                resolve_llm_compaction_pressure_state,
+                llm_compaction_pressure_gate_allows, resolve_llm_compaction_pressure_state,
+                PromptAssemblyTrace, PromptPressureInput,
             },
         },
     },

@@ -28,28 +28,28 @@ pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use app::runtime::ZenAgentApp;
 pub use app::runtime_builder::{RuntimeBuilder, RuntimeDependencyConfig};
 pub use app::services::memory::{
+    build_hybrid_recall_gate_decision as build_hybrid_recall_gate_decision_for_test,
     HybridRecallGateDecision, HybridRecallGateInput, HybridRecallTriageEvidenceInput,
     MemoryQualityStoreCounts,
-    build_hybrid_recall_gate_decision as build_hybrid_recall_gate_decision_for_test,
 };
 pub use app::test_support::{
+    build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
+    build_skill_package_catalog_service_for_test, build_sse_mcp_operator_service_for_test,
+    http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test, stdio_mcp_trust_policy_for_test,
     AutonomyAuditWriteFailingTestAppService, FaultInjectingAutonomyStore,
     FaultInjectingMemoryStore, FaultInjectingProfileFactStore, MemoryAwareRecordingApp,
     MemoryAwareZenAgentApp, ProfileRecallFailingTestAppService, ProjectionReadSpyRuntimeEventStore,
     ProjectionReadTestAppService, RecallFailingTestAppService, RuntimeTestBuilder,
     RuntimeTestContext, SkillPackageCatalogService, WriteFailingTestAppService,
-    build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
-    build_skill_package_catalog_service_for_test, build_sse_mcp_operator_service_for_test,
-    http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test, stdio_mcp_trust_policy_for_test,
 };
 pub use app::wiring::{
-    ConfiguredSqliteZenAgentApp, ConfiguredSqliteZenAgentAppWithCatalog, SqliteZenAgentApp,
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,
     build_sqlite_zen_agent_app_with_database_url_and_chat_model,
     build_sqlite_zen_agent_app_with_database_url_workspace_root_and_chat_model,
     build_sqlite_zen_agent_app_with_database_url_workspace_root_chat_model_and_extension_catalog,
     build_sqlite_zen_agent_app_with_session_tool_budget,
-    build_sqlite_zen_agent_app_with_workspace_root,
+    build_sqlite_zen_agent_app_with_workspace_root, ConfiguredSqliteZenAgentApp,
+    ConfiguredSqliteZenAgentAppWithCatalog, SqliteZenAgentApp,
 };
 pub use autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest};
 pub use autonomy::snapshot::{
@@ -69,18 +69,19 @@ pub use channel::snapshot::{
     FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
 };
 pub use channel::workflow::stream::{
-    ChannelStreamSupervisorConfig, ChannelStreamSupervisorInput, ChannelStreamSupervisorOutcome,
-    run_channel_stream_supervisor,
+    run_channel_stream_supervisor, ChannelStreamSupervisorConfig, ChannelStreamSupervisorInput,
+    ChannelStreamSupervisorOutcome,
 };
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
 };
 pub use extensions::catalog_projection::{
-    ExplainSkillCatalogRequest, ListSkillCatalogRequest, SkillCatalogCacheLookup,
-    SkillCatalogProjectionAssemblyInput, SkillCatalogProjectionCache,
-    SkillCatalogProjectionCacheKey, assemble_skill_catalog_projection, skill_catalog_cache_key,
+    assemble_skill_catalog_projection, skill_catalog_cache_key, ExplainSkillCatalogRequest,
+    ListSkillCatalogRequest, SkillCatalogCacheLookup, SkillCatalogProjectionAssemblyInput,
+    SkillCatalogProjectionCache, SkillCatalogProjectionCacheKey,
 };
 pub use extensions::catalog_snapshot::{
+    build_skill_catalog_entry_snapshot, build_skill_catalog_projection, sort_skill_catalog_entries,
     SkillCatalogDiagnosticsSummaryInput, SkillCatalogDiagnosticsSummarySnapshot,
     SkillCatalogEffectivenessSummaryInput, SkillCatalogEffectivenessSummarySnapshot,
     SkillCatalogEntryIdentityInput, SkillCatalogEntryIdentitySnapshot, SkillCatalogEntrySnapshot,
@@ -89,42 +90,41 @@ pub use extensions::catalog_snapshot::{
     SkillCatalogReadinessSummaryInput, SkillCatalogReadinessSummarySnapshot,
     SkillCatalogScopeMetadata, SkillCatalogScopeSnapshot, SkillCatalogSnapshotSafetyError,
     SkillCatalogSourceIdentityInput, SkillCatalogSourceIdentitySnapshot,
-    SkillCatalogSourceScopeInput, build_skill_catalog_entry_snapshot,
-    build_skill_catalog_projection, sort_skill_catalog_entries,
+    SkillCatalogSourceScopeInput,
 };
 pub use extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;
 pub use extensions::skill_attachment_evaluator::{
+    derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
     ResolvedSkillAttachment, SkillAttachmentDecision, SkillAttachmentPolicy,
     SkillRuntimeEnvironmentSnapshot, SkippedSkillAttachment,
-    derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
 };
 pub use extensions::skill_authoring::{
-    CheckSkillPackageRequest, CreateSkillPackageRequest, DryRunSkillPackageRequest,
-    MAX_SKILL_AUTHORING_CATEGORY_BYTES, MAX_SKILL_AUTHORING_DESCRIPTION_BYTES,
-    MAX_SKILL_AUTHORING_NAME_BYTES, MAX_SKILL_AUTHORING_PROMPT_BYTES,
-    MAX_SKILL_AUTHORING_TAG_BYTES, MAX_SKILL_AUTHORING_TAGS, SkillAuthoringBlockSummaryInput,
-    SkillAuthoringBlockSummarySnapshot, SkillAuthoringCheckSnapshot, SkillAuthoringCreateSnapshot,
-    SkillAuthoringDryRunSnapshot, SkillAuthoringIssueCounts, SkillAuthoringIssueInput,
-    SkillAuthoringIssueSnapshot, SkillAuthoringRequirementInput, SkillAuthoringRequirementSnapshot,
+    build_skill_authoring_check_snapshot, build_skill_authoring_dry_run_snapshot,
+    validate_check_skill_package_request, validate_create_skill_package_request,
+    validate_dry_run_skill_package_request, CheckSkillPackageRequest, CreateSkillPackageRequest,
+    DryRunSkillPackageRequest, SkillAuthoringBlockSummaryInput, SkillAuthoringBlockSummarySnapshot,
+    SkillAuthoringCheckSnapshot, SkillAuthoringCreateSnapshot, SkillAuthoringDryRunSnapshot,
+    SkillAuthoringIssueCounts, SkillAuthoringIssueInput, SkillAuthoringIssueSnapshot,
+    SkillAuthoringRequirementInput, SkillAuthoringRequirementSnapshot,
     SkillAuthoringSnapshotSafetyError, SkillAuthoringValidationError,
     SkillAuthoringWouldRequireInput, SkillAuthoringWouldRequireSnapshot,
     ValidatedCheckSkillPackageRequest, ValidatedCreateSkillPackageRequest,
-    ValidatedDryRunSkillPackageRequest, build_skill_authoring_check_snapshot,
-    build_skill_authoring_dry_run_snapshot, validate_check_skill_package_request,
-    validate_create_skill_package_request, validate_dry_run_skill_package_request,
+    ValidatedDryRunSkillPackageRequest, MAX_SKILL_AUTHORING_CATEGORY_BYTES,
+    MAX_SKILL_AUTHORING_DESCRIPTION_BYTES, MAX_SKILL_AUTHORING_NAME_BYTES,
+    MAX_SKILL_AUTHORING_PROMPT_BYTES, MAX_SKILL_AUTHORING_TAGS, MAX_SKILL_AUTHORING_TAG_BYTES,
 };
-pub use extensions::skill_authoring_check::{SkillAuthoringCheckError, check_skill_package_fresh};
+pub use extensions::skill_authoring_check::{check_skill_package_fresh, SkillAuthoringCheckError};
 pub use extensions::skill_authoring_dry_run::{
-    SkillAuthoringDryRunError, dry_run_skill_package_fresh,
+    dry_run_skill_package_fresh, SkillAuthoringDryRunError,
 };
 pub use extensions::skill_authoring_service::{SkillAuthoringCreateError, SkillAuthoringService};
 pub use extensions::skill_authoring_template::render_skill_package_template;
 pub use zen_agent_domain::SkillAuthoringPosture;
 
 pub use extensions::skill_prompt_renderer::{
-    MAX_SKILL_DRY_RUN_RENDERED_BYTES, SkillAuthoringRenderProjection, SkillIndexEntry,
     build_skill_index_entries, project_skill_authoring_render, render_available_skill_index,
-    render_skill_context,
+    render_skill_context, SkillAuthoringRenderProjection, SkillIndexEntry,
+    MAX_SKILL_DRY_RUN_RENDERED_BYTES,
 };
 pub use zen_agent_domain::{
     SkillAuthoringBudgetPosture, SkillAuthoringRequirementKind, SkillAuthoringSimulationPosture,
@@ -132,13 +132,12 @@ pub use zen_agent_domain::{
 };
 
 pub use extensions::skill_recommendation::{
-    DEFAULT_SKILL_RECOMMENDATION_LIMIT, MAX_SKILL_RECOMMENDATION_LIMIT,
-    MAX_SKILL_RECOMMENDATION_PROMPT_BYTES, RecommendSkillsRequest,
+    evaluate_skill_recommendations, score_skill_recommendation_text,
+    skill_effectiveness_adjustment, validate_recommend_skills_request, RecommendSkillsRequest,
     SkillRecommendationEntrySnapshot, SkillRecommendationOmittedCounts,
     SkillRecommendationSnapshot, SkillRecommendationTextScore, SkillRecommendationValidationError,
-    ValidatedRecommendSkillsRequest, evaluate_skill_recommendations,
-    score_skill_recommendation_text, skill_effectiveness_adjustment,
-    validate_recommend_skills_request,
+    ValidatedRecommendSkillsRequest, DEFAULT_SKILL_RECOMMENDATION_LIMIT,
+    MAX_SKILL_RECOMMENDATION_LIMIT, MAX_SKILL_RECOMMENDATION_PROMPT_BYTES,
 };
 pub use extensions::snapshot::{
     ExtensionsCatalogSnapshot, GatewaySnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot,
@@ -150,12 +149,12 @@ pub use extensions::snapshot::{
     SkillPackageReadinessSnapshot, SkillSnapshot,
 };
 pub use external_source_trust::{
-    ExternalSourceTrustPolicySnapshot, ExternalSourceTrustRequirement,
     build_external_source_trust_policy_snapshot, build_trust_readiness_source,
+    ExternalSourceTrustPolicySnapshot, ExternalSourceTrustRequirement,
 };
 pub use hook::{
-    HookAppService, HookDefinitionAppSnapshot, HookDiagnosticsSnapshot,
-    build_hook_definition_snapshot, build_hook_diagnostics_snapshot,
+    build_hook_definition_snapshot, build_hook_diagnostics_snapshot, HookAppService,
+    HookDefinitionAppSnapshot, HookDiagnosticsSnapshot,
 };
 pub use learning::snapshot::{
     ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
@@ -172,7 +171,7 @@ pub use mcp::authorization::{
 pub use mcp::operator::{
     McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
 };
-pub use mcp::resource_read::{ReadMcpResourceRequest, read_mcp_resource};
+pub use mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest};
 pub use mcp::snapshot::{
     McpResourceReadOutcomeSnapshot, McpResourceReadSnapshot, McpRuntimeDiagnosticsSnapshot,
     McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot,
@@ -181,10 +180,10 @@ pub use memory::diagnostics::{
     MemoryDepositionDiagnosticsSnapshot, MemoryRecallToolDiagnosticsSnapshot,
 };
 pub use memory::privacy::{
-    EmbeddingQueryPrivacyDecision, EmbeddingQueryPrivacyInput, MemoryEmbeddingContentPrivacyInput,
-    MemoryEmbeddingContentSourceKind, MemoryEmbeddingPrivacyDecision,
     evaluate_embedding_query_privacy as evaluate_embedding_query_privacy_for_test,
     evaluate_memory_embedding_content_privacy as evaluate_memory_embedding_content_privacy_for_test,
+    EmbeddingQueryPrivacyDecision, EmbeddingQueryPrivacyInput, MemoryEmbeddingContentPrivacyInput,
+    MemoryEmbeddingContentSourceKind, MemoryEmbeddingPrivacyDecision,
 };
 pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use memory::workflow::deposition::MemoryDepositionProposalInput;
@@ -192,47 +191,36 @@ pub use memory::workflow::on_demand_recall::{
     MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
 };
 pub use memory::workflow::retrieval::{
-    HybridRecallPlannerInput, plan_hybrid_memory_recall as plan_hybrid_memory_recall_for_test,
+    plan_hybrid_memory_recall as plan_hybrid_memory_recall_for_test, HybridRecallPlannerInput,
 };
 pub use provider_check::{
-    ProviderCheckRequest, ProviderCheckRunInput, ProviderCheckRunOutput, ProviderCheckRunner,
-    ProviderCheckSnapshot, run_provider_check, snapshot_from_evidence,
+    run_provider_check, snapshot_from_evidence, ProviderCheckRequest, ProviderCheckRunInput,
+    ProviderCheckRunOutput, ProviderCheckRunner, ProviderCheckSnapshot,
 };
-pub use provider_profile::{ProviderProfileSnapshot, build_provider_profile_snapshot};
+pub use provider_profile::{build_provider_profile_snapshot, ProviderProfileSnapshot};
 pub use readiness::dependency_preparation::{
-    DependencyPreparationRunEvidence, create_dependency_preparation_proposal,
-    inspect_dependency_preparation, review_dependency_preparation_proposal,
-    run_dependency_preparation_proposal,
+    create_dependency_preparation_proposal, inspect_dependency_preparation,
+    review_dependency_preparation_proposal, run_dependency_preparation_proposal,
+    DependencyPreparationRunEvidence,
 };
 pub use readiness::managed_runtime_bootstrap::{
-    ManagedRuntimeBootstrapWorkflowInput, ManagedRuntimeBootstrapWorkflowOutput,
-    run_managed_runtime_bootstrap_workflow,
+    run_managed_runtime_bootstrap_workflow, ManagedRuntimeBootstrapWorkflowInput,
+    ManagedRuntimeBootstrapWorkflowOutput,
 };
 pub use readiness::managed_runtime_cache_lifecycle::{
-    ManagedRuntimeCacheCleanupInput, ManagedRuntimeCacheEntryInput,
-    ManagedRuntimeCacheLifecycleInput, apply_managed_runtime_cache_cleanup,
-    create_managed_runtime_cache_prune_proposal, inspect_managed_runtime_cache_entry,
-    list_managed_runtime_cache_entries, verify_managed_runtime_cache_entry,
+    apply_managed_runtime_cache_cleanup, create_managed_runtime_cache_prune_proposal,
+    inspect_managed_runtime_cache_entry, list_managed_runtime_cache_entries,
+    verify_managed_runtime_cache_entry, ManagedRuntimeCacheCleanupInput,
+    ManagedRuntimeCacheEntryInput, ManagedRuntimeCacheLifecycleInput,
 };
 pub use readiness::managed_runtime_status::{
-    ManagedRuntimeLatestBootstrapSummary, ManagedRuntimeStatusInput, ManagedRuntimeStatusSnapshot,
-    list_managed_runtime_statuses,
+    list_managed_runtime_statuses, ManagedRuntimeLatestBootstrapSummary, ManagedRuntimeStatusInput,
+    ManagedRuntimeStatusSnapshot,
 };
 pub use readiness::snapshot::{
     ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot, ReadinessSummarySnapshot,
 };
 pub use readiness::workflow::{
-    BasicReadinessInput, CoderToolPlaceholderReadinessInput, CoderToolReadinessInput,
-    CredentialReadinessInput, CredentialReadinessReferenceInput, ExternalSourceTrustReadinessInput,
-    ExternalSourceTrustReadinessSourceInput, FeishuChannelReadinessInput, HookReadinessInput,
-    LlmCompactionReadinessInput, LocalExecutableSourceReadinessInput,
-    LocalExecutableSourcesReadinessInput, ManagedRuntimeReadinessInput,
-    McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
-    McpServerStaticReadinessInput, McpStaticReadinessInput, PathReadinessInput,
-    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderProfileReadinessInput,
-    ReadinessBuildInput, RegistryStaticReadinessInput, RegistryStaticReadinessSourceInput,
-    ShellReadinessInput, SkillLifecycleReadinessCheckInput, SkillPackageReadinessCheckInput,
-    SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
     build_basic_readiness_snapshot as build_basic_readiness_snapshot_for_test,
     build_coder_mutation_tools_readiness_check as build_coder_mutation_tools_readiness_check_for_test,
     build_credential_readiness_check as build_credential_readiness_check_for_test,
@@ -259,7 +247,18 @@ pub use readiness::workflow::{
     build_skill_package_catalog_readiness_check as build_skill_package_catalog_readiness_check_for_test,
     build_skill_readiness_check as build_skill_readiness_check_for_test,
     build_tool_readiness_check as build_tool_readiness_check_for_test,
-    readiness_check as readiness_check_for_test,
+    readiness_check as readiness_check_for_test, BasicReadinessInput,
+    CoderToolPlaceholderReadinessInput, CoderToolReadinessInput, CredentialReadinessInput,
+    CredentialReadinessReferenceInput, ExternalSourceTrustReadinessInput,
+    ExternalSourceTrustReadinessSourceInput, FeishuChannelReadinessInput, HookReadinessInput,
+    LlmCompactionReadinessInput, LocalExecutableSourceReadinessInput,
+    LocalExecutableSourcesReadinessInput, ManagedRuntimeReadinessInput,
+    McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
+    McpServerStaticReadinessInput, McpStaticReadinessInput, PathReadinessInput,
+    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderProfileReadinessInput,
+    ReadinessBuildInput, RegistryStaticReadinessInput, RegistryStaticReadinessSourceInput,
+    ShellReadinessInput, SkillLifecycleReadinessCheckInput, SkillPackageReadinessCheckInput,
+    SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
 };
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
@@ -267,16 +266,15 @@ pub use service_shell::{
 pub use session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult};
 pub use session::context_service::PromptContextSnapshot;
 pub use session::diagnostics::{
-    LatestCompactionCheckpointDiagnosticsSnapshot, LlmCompactionDiagnosticsSnapshot,
     build_latest_compaction_checkpoint_diagnostics as build_latest_compaction_checkpoint_diagnostics_for_test,
     build_llm_compaction_diagnostics as build_llm_compaction_diagnostics_for_test,
+    LatestCompactionCheckpointDiagnosticsSnapshot, LlmCompactionDiagnosticsSnapshot,
 };
 pub use session::reduction::apply_context_guard_failures_for_test;
 pub use session::reduction::{
-    OptionalLlmToolSummaryTestOutcome, build_reduction_apply_plan_for_test,
-    final_pressure_recheck_for_test, final_pressure_recheck_trace_for_test,
-    guard_linked_pipeline_failure_fixture_for_test, inspect_production_reduction_context_for_test,
-    merge_production_reduction_trace_for_test,
+    build_reduction_apply_plan_for_test, final_pressure_recheck_for_test,
+    final_pressure_recheck_trace_for_test, guard_linked_pipeline_failure_fixture_for_test,
+    inspect_production_reduction_context_for_test, merge_production_reduction_trace_for_test,
     production_reduction_context_from_prompt_trace_for_test,
     production_reduction_stage_order_for_test, reduce_messages_noop_for_test,
     reduce_messages_with_production_context_and_events_for_test,
@@ -286,7 +284,7 @@ pub use session::reduction::{
     reduce_messages_with_transcript_llm_pipeline_for_test, reduce_tool_output_projection_for_test,
     replay_sequence_guard_for_test, run_guard_linked_pipeline_fixture_for_test,
     run_tool_projection_reload_stage_for_test, run_transcript_llm_autocompact_stage_for_test,
-    summarize_tool_output_with_optional_llm_for_test,
+    summarize_tool_output_with_optional_llm_for_test, OptionalLlmToolSummaryTestOutcome,
 };
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, ContextStatsSnapshot, RuntimeEventDeltaSnapshot,
@@ -294,8 +292,6 @@ pub use session::snapshot::{
     SessionTranscriptSnapshot,
 };
 pub use session::workflow::compression::{
-    CompactionSummarizerRequest, CompactionSummarizerResult, CompressionWorkflowDecision,
-    ReactiveRetryCompactionDecision,
     build_microcompact_decision as build_microcompact_decision_for_test,
     build_reactive_retry_compaction_decision as build_reactive_retry_compaction_decision_for_test,
     build_session_memory_checkpoint_decision as build_session_memory_checkpoint_decision_for_test,
@@ -303,31 +299,33 @@ pub use session::workflow::compression::{
     checkpoint_record_from_reactive_retry_decision as checkpoint_record_from_reactive_retry_decision_for_test,
     deterministic_compaction_summary as deterministic_compaction_summary_for_test,
     stub_llm_compaction_summary as stub_llm_compaction_summary_for_test,
+    CompactionSummarizerRequest, CompactionSummarizerResult, CompressionWorkflowDecision,
+    ReactiveRetryCompactionDecision,
 };
 pub use session::workflow::llm_compaction_breaker::{
-    LlmCompactionAttemptDisposition, LlmCompactionAttemptPlan,
     apply_llm_compaction_attempt as apply_llm_compaction_attempt_for_test,
     plan_llm_compaction_attempt as plan_llm_compaction_attempt_for_test,
     run_planned_llm_compaction_attempt as run_planned_llm_compaction_attempt_for_test,
+    LlmCompactionAttemptDisposition, LlmCompactionAttemptPlan,
 };
 pub use session::workflow::llm_compaction_integration::{
-    ApplyLlmCompactionInput, ApplyLlmCompactionOutput, DeterministicCompactionSummarizer,
-    LlmCompactionSummarizer, OwnedChatModelLlmCompactionSummarizer, StubLlmCompactionSummarizer,
-    apply_llm_compaction_summary as apply_llm_compaction_summary_for_test,
+    apply_llm_compaction_summary as apply_llm_compaction_summary_for_test, ApplyLlmCompactionInput,
+    ApplyLlmCompactionOutput, DeterministicCompactionSummarizer, LlmCompactionSummarizer,
+    OwnedChatModelLlmCompactionSummarizer, StubLlmCompactionSummarizer,
 };
 pub use session::workflow::prompt_sanitization::sanitize_context_diagnostic_note_for_test;
 pub use session::workflow::prompt_sections::{
-    PromptSectionSnapshot, compose_projection_sections_for_test,
-    compose_prompt_section_metadata_for_test, compose_prompt_sections_for_test,
-    compose_prompt_source_sections_for_test, render_channel_prompt_evidence,
+    compose_projection_sections_for_test, compose_prompt_section_metadata_for_test,
+    compose_prompt_sections_for_test, compose_prompt_source_sections_for_test,
+    render_channel_prompt_evidence, PromptSectionSnapshot,
 };
-pub use session::workflow::replay::{SessionPromptContext, load_or_rebuild_session_prompt_context};
+pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, SessionPromptContext};
 pub use session::workflow::submit_prompt::{
-    CompressionPromptContext, PromptPressureInput as PromptPressureInputForTest,
     assemble_turn_messages_with_compression_context_for_test,
     build_prompt_pressure_trace_for_messages as build_prompt_pressure_trace_for_messages_for_test,
     llm_compaction_pressure_gate_allows as llm_compaction_pressure_gate_allows_for_test,
     resolve_llm_compaction_pressure_state as resolve_llm_compaction_pressure_state_for_test,
+    CompressionPromptContext, PromptPressureInput as PromptPressureInputForTest,
 };
 pub use zen_agent_domain::McpOperatorOAuthRegistrationSummary;
 
@@ -341,10 +339,11 @@ pub use stewardship::api::{
     PreviewScheduleRequest, RejectScheduleIntentRequest, ResumeRecurringTriggerRequest,
 };
 pub use stewardship::snapshot::{
-    AggregatedDiagnosticsSnapshot, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
-    FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, ParsedScheduleIntent, ScheduleIntentSnapshot,
+    build_scheduled_automation_run_snapshot, AggregatedDiagnosticsSnapshot,
+    DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult, FollowUpTaskSnapshot,
+    GoalMemoryLinkSnapshot, ParsedScheduleIntent, ScheduleIntentSnapshot,
     ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
-    StewardshipGoalSnapshot, WatchTriggerSnapshot, build_scheduled_automation_run_snapshot,
+    StewardshipGoalSnapshot, WatchTriggerSnapshot,
 };
 pub use stewardship::workflow::schedules::{
     build_schedule_run_preview_for_test, compute_next_due_after_for_test,

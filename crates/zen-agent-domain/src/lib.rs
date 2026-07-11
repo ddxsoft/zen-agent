@@ -246,12 +246,12 @@ pub use skill_candidate::{
 };
 pub use skill_catalog::{
     catalog_reason_from_lifecycle, catalog_reason_from_package_readiness,
-    evaluate_skill_availability, SkillActionReasonCode, SkillAuthoringIssueCode,
-    SkillAuthoringBudgetPosture, SkillAuthoringPosture, SkillAuthoringRequirementKind,
+    evaluate_skill_availability, SkillActionReasonCode, SkillAuthoringBudgetPosture,
+    SkillAuthoringIssueCode, SkillAuthoringPosture, SkillAuthoringRequirementKind,
     SkillAuthoringSeverity, SkillAuthoringSimulationPosture, SkillAuthoringSourceKind,
-    SkillAuthoringWouldRequireKind, SkillAvailability,
-    SkillAvailabilityEvaluation, SkillAvailabilityEvaluationInput, SkillCatalogEntryIdentity,
-    SkillReasonCode, SkillRecommendationPosture,
+    SkillAuthoringWouldRequireKind, SkillAvailability, SkillAvailabilityEvaluation,
+    SkillAvailabilityEvaluationInput, SkillCatalogEntryIdentity, SkillReasonCode,
+    SkillRecommendationPosture,
 };
 pub use skill_lifecycle::{
     SkillFilesystemProvenance, SkillFilesystemProvenanceKind, SkillLifecycleReadinessReasonCode,

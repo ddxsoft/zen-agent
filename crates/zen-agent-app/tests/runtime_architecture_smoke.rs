@@ -9627,11 +9627,9 @@ fn rust_source_scan_finds_nested_matches_without_external_tools() {
 
     let matches = collect_rust_source_matches(&root, &["pub mod skill_recommendation"]);
 
-    assert!(
-        matches
-            .iter()
-            .any(|path| path.ends_with("src/extensions/mod.rs"))
-    );
+    assert!(matches
+        .iter()
+        .any(|path| path.ends_with("src/extensions/mod.rs")));
 }
 #[test]
 fn skill_recommendation_application_source_excludes_llm_tool_session_and_feedback_dependencies() {

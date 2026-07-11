@@ -1,7 +1,7 @@
 use zen_agent_app::{
-    CheckSkillPackageRequest, CreateSkillPackageRequest, DryRunSkillPackageRequest,
-    SkillAuthoringValidationError, validate_check_skill_package_request,
-    validate_create_skill_package_request, validate_dry_run_skill_package_request,
+    validate_check_skill_package_request, validate_create_skill_package_request,
+    validate_dry_run_skill_package_request, CheckSkillPackageRequest, CreateSkillPackageRequest,
+    DryRunSkillPackageRequest, SkillAuthoringValidationError,
 };
 
 fn create_request() -> CreateSkillPackageRequest {
@@ -134,8 +134,8 @@ fn validation_error_survives_anyhow_boundary_without_raw_input() {
 }
 
 use zen_agent_app::{
-    SkillAuthoringIssueInput, SkillAuthoringRequirementInput, SkillAuthoringSnapshotSafetyError,
     build_skill_authoring_check_snapshot, build_skill_authoring_dry_run_snapshot,
+    SkillAuthoringIssueInput, SkillAuthoringRequirementInput, SkillAuthoringSnapshotSafetyError,
 };
 use zen_agent_domain::{
     SkillActionReasonCode, SkillAuthoringBudgetPosture, SkillAuthoringIssueCode,
@@ -235,31 +235,27 @@ fn snapshot_rejects_paths_secrets_and_unsafe_unknown_codes() {
         Some("SKILL.md"),
     );
     x.message = "api_key=sk-secret-value".into();
-    assert!(
-        build_skill_authoring_check_snapshot(
-            "workspace-1".into(),
-            "rust-review".into(),
-            "sha256:abc".into(),
-            vec![x],
-            SkillActionReasonCode::FixAuthoringIssues
-        )
-        .is_err()
-    );
+    assert!(build_skill_authoring_check_snapshot(
+        "workspace-1".into(),
+        "rust-review".into(),
+        "sha256:abc".into(),
+        vec![x],
+        SkillActionReasonCode::FixAuthoringIssues
+    )
+    .is_err());
     let x = issue(
         SkillAuthoringSeverity::Error,
         SkillAuthoringIssueCode::Unknown("bad/value".into()),
         Some("SKILL.md"),
     );
-    assert!(
-        build_skill_authoring_check_snapshot(
-            "workspace-1".into(),
-            "rust-review".into(),
-            "sha256:abc".into(),
-            vec![x],
-            SkillActionReasonCode::FixAuthoringIssues
-        )
-        .is_err()
-    );
+    assert!(build_skill_authoring_check_snapshot(
+        "workspace-1".into(),
+        "rust-review".into(),
+        "sha256:abc".into(),
+        vec![x],
+        SkillActionReasonCode::FixAuthoringIssues
+    )
+    .is_err());
 }
 
 #[test]
