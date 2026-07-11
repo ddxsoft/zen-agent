@@ -3,6 +3,7 @@ mod local_plugin_executable_catalog;
 mod local_skill_executable_catalog;
 mod remote_registry_catalog;
 mod static_extension_catalog;
+mod workspace_skill_target_policy;
 
 pub use filesystem_skill_catalog::FilesystemSkillCatalog;
 pub use local_plugin_executable_catalog::local_plugin_executable_tool_spec_from_manifest;
@@ -13,3 +14,7 @@ pub use remote_registry_catalog::{
     McpRegistryVerificationOutcome, McpRegistryVerificationStatus, NormalizedRemoteRegistryIndex,
 };
 pub use static_extension_catalog::StaticExtensionCatalog;
+
+pub use workspace_skill_target_policy::{
+    WorkspaceSkillTargetPlan, WorkspaceSkillTargetPolicy, WorkspaceSkillTargetPolicyError,
+};

@@ -72,7 +72,8 @@ pub use extensions::{
     verify_signed_mcp_registry_index, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
     HttpRemoteRegistryCatalog, McpRegistryIndexAllowlist, McpRegistryVerificationEvidence,
     McpRegistryVerificationOutcome, McpRegistryVerificationStatus, NormalizedRemoteRegistryIndex,
-    StaticExtensionCatalog,
+    StaticExtensionCatalog, WorkspaceSkillTargetPlan, WorkspaceSkillTargetPolicy,
+    WorkspaceSkillTargetPolicyError,
 };
 #[cfg(feature = "full")]
 pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};

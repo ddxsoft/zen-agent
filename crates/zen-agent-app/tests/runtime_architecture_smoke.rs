@@ -9736,3 +9736,38 @@ fn skill_recommendation_application_path_is_bounded_and_delegating() {
         }
     }
 }
+
+#[test]
+fn v0132_m1_authoring_contract_has_no_mutation_execution_or_transport_dependencies() {
+    let authoring = app_source("extensions/skill_authoring.rs");
+    for forbidden in [
+        "std::fs::write",
+        "create_dir",
+        "remove_",
+        "rename(",
+        "ToolExecutorPort",
+        "Command::new",
+        "McpClient",
+        "reqwest",
+        "SkillPackageStateStorePort",
+        "SkillRegistryStorePort",
+        "tonic",
+        "zen_agent_proto",
+    ] {
+        assert!(
+            !authoring.contains(forbidden),
+            "M1 authoring contract must not contain {forbidden}"
+        );
+    }
+    let adapter = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../zen-agent-adapters/src/extensions/workspace_skill_target_policy.rs"),
+    )
+    .unwrap();
+    for forbidden in ["write(", "create_dir", "remove_", "rename(", "OpenOptions"] {
+        assert!(
+            !adapter.contains(forbidden),
+            "M1 path policy must remain read-only: {forbidden}"
+        );
+    }
+}
