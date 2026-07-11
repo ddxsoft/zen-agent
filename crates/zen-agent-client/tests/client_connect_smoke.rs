@@ -110,6 +110,34 @@ async fn skill_recommendation_client_preserves_request_and_snapshot() {
     assert_eq!(snapshot.entries[0].identity.stable_name, "skill.demo");
     assert_eq!(snapshot.catalog_generated_at, "2026-07-11T00:00:00Z");
 }
+
+#[tokio::test]
+async fn skill_recommendation_client_rejects_missing_top_level_snapshot() {
+    let recording = start_recording_extension_control_with_recommend_reply(RecommendSkillsReply {
+        snapshot: None,
+    })
+    .await;
+    let error = zen_agent_client::recommend_skills(
+        recording.endpoint(),
+        zen_agent_client::RecommendSkillsRequest {
+            prompt_preview: "review a pdf".to_owned(),
+            session_id: None,
+            active_skill_names: vec![],
+            limit: 5,
+        },
+    )
+    .await
+    .expect_err("missing snapshot must fail");
+
+    match error {
+        zen_agent_client::ClientError::RpcFailed { code, message } => {
+            assert_eq!(code, "MISSING_FIELD");
+            assert!(message.contains("snapshot"));
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
 use std::sync::{Arc, Mutex};
 
 use tokio::net::TcpListener;
@@ -130,6 +158,7 @@ struct RecordingExtensionControl {
     list_refresh_values: Arc<Mutex<Vec<bool>>>,
     explain_refresh_values: Arc<Mutex<Vec<bool>>>,
     recommend_requests: Arc<Mutex<Vec<RecommendSkillsRequest>>>,
+    recommend_reply: RecommendSkillsReply,
 }
 
 #[tonic::async_trait]
@@ -170,9 +199,7 @@ impl ExtensionControl for RecordingExtensionControl {
             .lock()
             .expect("recommend request lock")
             .push(request.into_inner());
-        Ok(tonic::Response::new(RecommendSkillsReply {
-            snapshot: Some(skill_recommendation_snapshot_fixture()),
-        }))
+        Ok(tonic::Response::new(self.recommend_reply.clone()))
     }
 
     async fn list_extensions(
@@ -505,6 +532,15 @@ impl RecordingExtensionControlServer {
 }
 
 async fn start_recording_extension_control() -> RecordingExtensionControlServer {
+    start_recording_extension_control_with_recommend_reply(RecommendSkillsReply {
+        snapshot: Some(skill_recommendation_snapshot_fixture()),
+    })
+    .await
+}
+
+async fn start_recording_extension_control_with_recommend_reply(
+    recommend_reply: RecommendSkillsReply,
+) -> RecordingExtensionControlServer {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind recording extension control");
@@ -519,6 +555,7 @@ async fn start_recording_extension_control() -> RecordingExtensionControlServer 
         list_refresh_values: Arc::clone(&list_refresh_values),
         explain_refresh_values: Arc::clone(&explain_refresh_values),
         recommend_requests: Arc::clone(&recommend_requests),
+        recommend_reply,
     };
     let task = tokio::spawn(async move {
         Server::builder()
