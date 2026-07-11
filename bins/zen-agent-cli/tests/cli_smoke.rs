@@ -4201,3 +4201,90 @@ fn skill_catalog_entry_fixture() -> zen_agent_cli::client::SkillCatalogEntrySnap
         human_summary: "Demo is ready.".to_owned(),
     }
 }
+
+#[test]
+fn formats_skill_authoring_human_snapshots_without_reordering_or_recomputation() {
+    use zen_agent_cli::client::*;
+    
+    let created = zen_agent_cli::format_skill_authoring_create(&SkillAuthoringCreateSnapshot {
+        workspace_id: "default".into(),
+        stable_name: "skill.test".into(),
+        relative_package_path: "skill.test".into(),
+        posture: SkillAuthoringPosture::Unknown("skill.authoring.created_but_validation_failed".into()),
+        check: SkillAuthoringCheckSnapshot {
+            workspace_id: "default".into(),
+            stable_name: "skill.test".into(),
+            catalog_fingerprint: "sha256:test".into(),
+            posture: SkillAuthoringPosture::Unknown("skill.authoring.check_degraded".into()),
+            issues: vec![],
+            counts: SkillAuthoringIssueCountsSnapshot { errors: 0, warnings: 1, infos: 0 },
+            next_action: SkillAuthoringActionCode::Unknown("none".into()),
+        },
+        failure_reason: Some(SkillAuthoringReasonCode::WriteCheckDegraded),
+        next_action: SkillAuthoringActionCode::Unknown("none".into()),
+    });
+    
+    let checked = zen_agent_cli::format_skill_authoring_check(&SkillAuthoringCheckSnapshot {
+        workspace_id: "default".into(),
+        stable_name: "skill.test".into(),
+        catalog_fingerprint: "sha256:test".into(),
+        posture: SkillAuthoringPosture::Unknown("skill.authoring.check_degraded".into()),
+        issues: vec![
+            SkillAuthoringIssueSnapshot {
+                severity: SkillAuthoringSeverity::Warning,
+                code: SkillAuthoringIssueCode::Unknown("future.issue.first".into()),
+                source_kind: SkillAuthoringSourceKind::Unknown("future.source".into()),
+                relative_source_path: None,
+                line: None,
+                column: None,
+                message: "first issue".into(),
+                next_action: SkillAuthoringActionCode::Unknown("none".into()),
+            },
+            SkillAuthoringIssueSnapshot {
+                severity: SkillAuthoringSeverity::Warning,
+                code: SkillAuthoringIssueCode::Unknown("future.issue.second".into()),
+                source_kind: SkillAuthoringSourceKind::Unknown("future.source".into()),
+                relative_source_path: None,
+                line: None,
+                column: None,
+                message: "second issue".into(),
+                next_action: SkillAuthoringActionCode::Unknown("none".into()),
+            },
+        ],
+        counts: SkillAuthoringIssueCountsSnapshot { errors: 0, warnings: 2, infos: 0 },
+        next_action: SkillAuthoringActionCode::Unknown("none".into()),
+    });
+    
+    let simulated = zen_agent_cli::format_skill_authoring_dry_run(&SkillAuthoringDryRunSnapshot {
+        check: SkillAuthoringCheckSnapshot {
+            workspace_id: "default".into(),
+            stable_name: "skill.test".into(),
+            catalog_fingerprint: "sha256:test".into(),
+            posture: SkillAuthoringPosture::Unknown("skill.authoring.dry_run_success".into()),
+            issues: vec![],
+            counts: SkillAuthoringIssueCountsSnapshot { errors: 0, warnings: 0, infos: 0 },
+            next_action: SkillAuthoringActionCode::Unknown("none".into()),
+        },
+        simulation_posture: SkillAuthoringSimulationPosture::Unknown("future.simulation".into()),
+        attachment_reasons: vec![],
+        blocks: vec![],
+        rendered_preview: "[REDACTED]".into(),
+        rendered_digest: "sha256:test".into(),
+        estimated_bytes: 0,
+        estimated_tokens: 0,
+        limit_bytes: 0,
+        budget_posture: SkillAuthoringBudgetPosture::Unknown("future.budget".into()),
+        requirements: vec![],
+        would_require: vec![],
+        side_effects: SkillAuthoringReasonCode::SideEffectsNone,
+    });
+
+    assert!(created.contains("posture: skill.authoring.created_but_validation_failed"));
+    assert!(created.contains("failure_reason: skill.authoring.write_check_degraded"));
+    assert!(created.contains("check_counts: errors=0 warnings=1 infos=0"));
+    assert!(checked.find("issue: future.issue.first").unwrap()
+        < checked.find("issue: future.issue.second").unwrap());
+    assert!(simulated.contains("simulation_posture: future.simulation"));
+    assert!(simulated.contains("rendered_preview: [REDACTED]"));
+    assert!(simulated.contains("side_effects: skill.authoring.side_effects.none"));
+}

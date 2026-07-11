@@ -336,3 +336,52 @@ fn formats_skill_catalog_json_from_client_snapshot() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn formats_skill_authoring_json_from_typed_snapshot() -> Result<()> {
+    use zen_agent_cli::client::*;
+    
+    let snapshot = SkillAuthoringDryRunSnapshot {
+        check: SkillAuthoringCheckSnapshot {
+            workspace_id: "default".into(),
+            stable_name: "skill.test".into(),
+            catalog_fingerprint: "sha256:test".into(),
+            posture: SkillAuthoringPosture::Unknown("skill.authoring.dry_run_success".into()),
+            issues: vec![],
+            counts: SkillAuthoringIssueCountsSnapshot { errors: 0, warnings: 0, infos: 0 },
+            next_action: SkillAuthoringActionCode::Unknown("none".into()),
+        },
+        simulation_posture: SkillAuthoringSimulationPosture::Unknown("future.simulation".into()),
+        attachment_reasons: vec![],
+        blocks: vec![],
+        rendered_preview: "[REDACTED]".into(),
+        rendered_digest: "sha256:test".into(),
+        estimated_bytes: 0,
+        estimated_tokens: 0,
+        limit_bytes: 0,
+        budget_posture: SkillAuthoringBudgetPosture::Unknown("future.budget".into()),
+        requirements: vec![],
+        would_require: vec![
+            SkillAuthoringWouldRequireSnapshot {
+                kind: SkillAuthoringWouldRequireKind::Unknown("future.requirement.first".into()),
+                reason: SkillAuthoringReasonCode::Unknown("first reason".into()),
+            },
+            SkillAuthoringWouldRequireSnapshot {
+                kind: SkillAuthoringWouldRequireKind::Unknown("future.requirement.second".into()),
+                reason: SkillAuthoringReasonCode::Unknown("second reason".into()),
+            },
+        ],
+        side_effects: SkillAuthoringReasonCode::SideEffectsNone,
+    };
+    
+    let rendered = zen_agent_cli::format_skill_authoring_dry_run_json(&snapshot)?;
+    let value: serde_json::Value = serde_json::from_str(&rendered)?;
+    
+    assert_eq!(value["ok"], true);
+    let data = &value["data"];
+    assert_eq!(data["simulation_posture"], "future.simulation");
+    assert_eq!(data["would_require"][0]["kind"], "future.requirement.first");
+    assert_eq!(data["would_require"][1]["kind"], "future.requirement.second");
+    
+    Ok(())
+}
