@@ -9465,3 +9465,24 @@ fn channel_service_dependency_count_includes_transport_registry() {
     assert!(count_method.contains("&self.deps.transport_registry"));
     assert!(count_method.contains("6"));
 }
+
+#[test]
+fn skill_recommendation_scorer_remains_pure_and_transport_free() {
+    let source = include_str!("../src/extensions/skill_recommendation.rs");
+    assert!(source.contains("pub fn evaluate_skill_recommendations"));
+    for forbidden in [
+        "ExtensionCatalogPort",
+        "SkillRegistryStorePort",
+        "ToolExecutorPort",
+        "ChatCompletion",
+        "tonic::",
+        "std::fs",
+        "tokio::process",
+        "recommend_skills(",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "pure scorer contains forbidden dependency: {forbidden}"
+        );
+    }
+}
