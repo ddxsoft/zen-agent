@@ -9529,18 +9529,12 @@ fn extensions_service_owns_catalog_backed_skill_recommendation_use_case() {
 }
 
 #[test]
-fn skill_recommendation_m2_does_not_define_transport_client_or_ux_surfaces() {
+fn skill_recommendation_m3_keeps_cli_tui_and_chat_surfaces_absent() {
     let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
         .expect("workspace root");
-    let surfaces = [
-        "crates/zen-agent-proto",
-        "bins/zen-agent-service",
-        "crates/zen-agent-client",
-        "bins/zen-agent-cli",
-        "bins/zen-agent-tui",
-    ];
+    let surfaces = ["bins/zen-agent-cli", "bins/zen-agent-tui"];
 
     for surface in surfaces {
         let path = workspace_root.join(surface);

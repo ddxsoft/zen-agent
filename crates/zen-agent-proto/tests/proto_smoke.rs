@@ -161,6 +161,72 @@ fn skill_catalog_proto_constructs_read_only_projection() {
     assert_eq!(explain.skill_name, "skill.demo");
 }
 #[test]
+fn skill_recommendation_proto_constructs_dedicated_request_and_snapshot() {
+    use zen_agent_proto::control::{
+        RecommendSkillsReply, RecommendSkillsRequest, SkillCatalogEntryIdentity,
+        SkillCatalogScopeMetadata, SkillRecommendationEntry, SkillRecommendationOmittedCounts,
+        SkillRecommendationSnapshot,
+    };
+
+    let request = RecommendSkillsRequest {
+        prompt_preview: "review a pdf".to_owned(),
+        session_id: Some("opaque-session".to_owned()),
+        active_skill_names: vec!["skill.active".to_owned()],
+        limit: 5,
+    };
+    assert_eq!(request.session_id.as_deref(), Some("opaque-session"));
+
+    let snapshot = SkillRecommendationSnapshot {
+        catalog_scope: Some(SkillCatalogScopeMetadata {
+            workspace_id: "workspace".to_owned(),
+            source_roots: vec![],
+            readiness_revision: "revision".to_owned(),
+        }),
+        catalog_generated_at: "2026-07-11T00:00:00Z".to_owned(),
+        entries: vec![SkillRecommendationEntry {
+            identity: Some(SkillCatalogEntryIdentity {
+                source_kind: "workspace".to_owned(),
+                root_label: "workspace".to_owned(),
+                relative_package_path: "skills/pdf".to_owned(),
+                stable_name: "skill.pdf-reader".to_owned(),
+            }),
+            display_name: "PDF Reader".to_owned(),
+            description: "Read PDF documents".to_owned(),
+            category: "documents".to_owned(),
+            tags: vec!["pdf".to_owned()],
+            relevance_score: 55,
+            effectiveness_adjustment: 5,
+            final_score: 60,
+            posture: "skill.recommendation.recommended".to_owned(),
+            reason_codes: vec!["skill.recommendation.tag_matched".to_owned()],
+            human_summary: "PDF Reader matches the requested task.".to_owned(),
+            availability: "skill.catalog.ready".to_owned(),
+            next_action: "skill.recommendation.use_skill".to_owned(),
+        }],
+        matched_count: 1,
+        returned_count: 1,
+        omitted_counts: Some(SkillRecommendationOmittedCounts {
+            recommended: 0,
+            already_active: 0,
+            setup_needed: 0,
+            blocked: 0,
+        }),
+        reason_codes: vec![],
+        human_summary: "One relevant skill found.".to_owned(),
+        next_action: Some("skill.recommendation.use_skill".to_owned()),
+        unknown_active_skill_names: vec![],
+        omitted_unknown_active_skill_count: 0,
+    };
+    let reply = RecommendSkillsReply {
+        snapshot: Some(snapshot),
+    };
+    assert_eq!(reply.snapshot.unwrap().entries.len(), 1);
+
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto
+        .contains("rpc RecommendSkills(RecommendSkillsRequest) returns (RecommendSkillsReply);"));
+}
+#[test]
 fn channel_prompt_evidence_snapshot_carries_delivery_target() {
     let evidence = zen_agent_proto::control::ChannelPromptEvidenceSnapshot {
         task_id: "task-1".to_owned(),

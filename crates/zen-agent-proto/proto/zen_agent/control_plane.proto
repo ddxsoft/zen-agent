@@ -613,6 +613,53 @@ message ExplainSkillCatalogReply {
   SkillCatalogScopeMetadata scope = 2;
   string generated_at = 3;
 }
+message RecommendSkillsRequest {
+  string prompt_preview = 1;
+  optional string session_id = 2;
+  repeated string active_skill_names = 3;
+  uint32 limit = 4;
+}
+
+message SkillRecommendationEntry {
+  SkillCatalogEntryIdentity identity = 1;
+  string display_name = 2;
+  string description = 3;
+  string category = 4;
+  repeated string tags = 5;
+  uint32 relevance_score = 6;
+  sint32 effectiveness_adjustment = 7;
+  uint32 final_score = 8;
+  string posture = 9;
+  repeated string reason_codes = 10;
+  string human_summary = 11;
+  string availability = 12;
+  string next_action = 13;
+}
+
+message SkillRecommendationOmittedCounts {
+  uint32 recommended = 1;
+  uint32 already_active = 2;
+  uint32 setup_needed = 3;
+  uint32 blocked = 4;
+}
+
+message SkillRecommendationSnapshot {
+  SkillCatalogScopeMetadata catalog_scope = 1;
+  string catalog_generated_at = 2;
+  repeated SkillRecommendationEntry entries = 3;
+  uint32 matched_count = 4;
+  uint32 returned_count = 5;
+  SkillRecommendationOmittedCounts omitted_counts = 6;
+  repeated string reason_codes = 7;
+  string human_summary = 8;
+  optional string next_action = 9;
+  repeated string unknown_active_skill_names = 10;
+  uint32 omitted_unknown_active_skill_count = 11;
+}
+
+message RecommendSkillsReply {
+  SkillRecommendationSnapshot snapshot = 1;
+}
 message SubmitGatewayPromptRequest {
   string gateway_name = 1;
   string external_thread_id = 2;
@@ -3538,6 +3585,7 @@ service ExtensionControl {
   rpc ExplainSkillPackage(ExplainSkillPackageRequest) returns (ExplainSkillPackageReply);
   rpc ListSkillCatalog(ListSkillCatalogRequest) returns (ListSkillCatalogReply);
   rpc ExplainSkillCatalog(ExplainSkillCatalogRequest) returns (ExplainSkillCatalogReply);
+  rpc RecommendSkills(RecommendSkillsRequest) returns (RecommendSkillsReply);
   rpc SubmitGatewayPrompt(SubmitGatewayPromptRequest) returns (SubmitGatewayPromptReply);
   rpc ListMcpServers(ListMcpServersRequest) returns (ListMcpServersReply);
   rpc InspectMcpServer(InspectMcpServerRequest) returns (InspectMcpServerReply);
