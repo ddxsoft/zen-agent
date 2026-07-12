@@ -255,10 +255,11 @@ pub use skill_catalog::{
     SkillReasonCode, SkillRecommendationPosture,
 };
 pub use skill_effectiveness::{
-    validate_skill_feedback_signal, RecordSkillFeedbackSignalRequest,
-    SkillEffectivenessContractError, SkillEffectivenessFeedbackSnapshot, SkillEffectivenessPosture,
-    SkillEffectivenessSnapshotInput, SkillFeedbackEvidence, SkillFeedbackReasonCount,
-    SkillFeedbackSignalKind, ValidatedSkillFeedbackSignal,
+    attribute_skill_terminal_outcome, validate_skill_feedback_signal,
+    RecordSkillFeedbackSignalRequest, SkillEffectivenessContractError,
+    SkillEffectivenessFeedbackSnapshot, SkillEffectivenessPosture, SkillEffectivenessSnapshotInput,
+    SkillFeedbackEvidence, SkillFeedbackReasonCount, SkillFeedbackSignalKind,
+    SkillOutcomeAttribution, SkillTerminalOutcome, ValidatedSkillFeedbackSignal,
     MAX_SKILL_FEEDBACK_IDEMPOTENCY_KEY_BYTES, MAX_SKILL_FEEDBACK_IDENTIFIER_BYTES,
     MAX_SKILL_FEEDBACK_NEGATIVE_EVIDENCE, MAX_SKILL_FEEDBACK_POSITIVE_EVIDENCE,
     MAX_SKILL_FEEDBACK_REASON_HISTOGRAM,

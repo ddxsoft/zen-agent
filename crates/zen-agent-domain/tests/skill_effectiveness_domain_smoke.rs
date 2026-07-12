@@ -263,3 +263,61 @@ fn snapshot_rejects_counter_overflow() {
         Err(SkillEffectivenessContractError::CounterOverflow)
     );
 }
+
+#[test]
+fn terminal_outcome_is_attributed_only_to_one_attached_skill() {
+    assert_eq!(
+        zen_agent_domain::attribute_skill_terminal_outcome(
+            &["skill.rust-review".to_owned()],
+            zen_agent_domain::SkillTerminalOutcome::Succeeded,
+        ),
+        zen_agent_domain::SkillOutcomeAttribution::Attributed {
+            stable_skill_name: "skill.rust-review".to_owned(),
+            signal_kind: SkillFeedbackSignalKind::TaskSucceeded,
+        },
+    );
+    assert_eq!(
+        zen_agent_domain::attribute_skill_terminal_outcome(
+            &["skill.rust-review".to_owned()],
+            zen_agent_domain::SkillTerminalOutcome::Failed,
+        ),
+        zen_agent_domain::SkillOutcomeAttribution::Attributed {
+            stable_skill_name: "skill.rust-review".to_owned(),
+            signal_kind: SkillFeedbackSignalKind::TaskFailed,
+        },
+    );
+}
+
+#[test]
+fn no_skill_multi_skill_and_non_terminal_outcomes_are_not_attributed() {
+    assert_eq!(
+        zen_agent_domain::attribute_skill_terminal_outcome(
+            &[],
+            zen_agent_domain::SkillTerminalOutcome::Succeeded,
+        ),
+        zen_agent_domain::SkillOutcomeAttribution::NoAttachedSkill,
+    );
+    assert_eq!(
+        zen_agent_domain::attribute_skill_terminal_outcome(
+            &["skill.a".to_owned(), "skill.b".to_owned()],
+            zen_agent_domain::SkillTerminalOutcome::Failed,
+        ),
+        zen_agent_domain::SkillOutcomeAttribution::AmbiguousMultipleSkills { attached_count: 2 },
+    );
+    assert_eq!(
+        zen_agent_domain::attribute_skill_terminal_outcome(
+            &["skill.a".to_owned()],
+            zen_agent_domain::SkillTerminalOutcome::Other("CANCELED".to_owned()),
+        ),
+        zen_agent_domain::SkillOutcomeAttribution::UnsupportedOutcome {
+            raw: "CANCELED".to_owned(),
+        },
+    );
+    assert_eq!(
+        zen_agent_domain::attribute_skill_terminal_outcome(
+            &["bad skill".to_owned()],
+            zen_agent_domain::SkillTerminalOutcome::Succeeded,
+        ),
+        zen_agent_domain::SkillOutcomeAttribution::InvalidAttachedSkillName,
+    );
+}

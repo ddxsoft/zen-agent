@@ -386,3 +386,58 @@ impl SkillEffectivenessFeedbackSnapshot {
         })
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillTerminalOutcome {
+    Succeeded,
+    Failed,
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillOutcomeAttribution {
+    Attributed {
+        stable_skill_name: String,
+        signal_kind: SkillFeedbackSignalKind,
+    },
+    NoAttachedSkill,
+    AmbiguousMultipleSkills {
+        attached_count: usize,
+    },
+    InvalidAttachedSkillName,
+    UnsupportedOutcome {
+        raw: String,
+    },
+}
+
+pub fn attribute_skill_terminal_outcome(
+    attached_skill_names: &[String],
+    outcome: SkillTerminalOutcome,
+) -> SkillOutcomeAttribution {
+    match attached_skill_names {
+        [] => SkillOutcomeAttribution::NoAttachedSkill,
+        [stable_skill_name] => {
+            let stable_skill_name = stable_skill_name.trim().to_ascii_lowercase();
+            if !is_identifier(&stable_skill_name) {
+                return SkillOutcomeAttribution::InvalidAttachedSkillName;
+            }
+
+            match outcome {
+                SkillTerminalOutcome::Succeeded => SkillOutcomeAttribution::Attributed {
+                    stable_skill_name,
+                    signal_kind: SkillFeedbackSignalKind::TaskSucceeded,
+                },
+                SkillTerminalOutcome::Failed => SkillOutcomeAttribution::Attributed {
+                    stable_skill_name,
+                    signal_kind: SkillFeedbackSignalKind::TaskFailed,
+                },
+                SkillTerminalOutcome::Other(raw) => {
+                    SkillOutcomeAttribution::UnsupportedOutcome { raw }
+                }
+            }
+        }
+        names => SkillOutcomeAttribution::AmbiguousMultipleSkills {
+            attached_count: names.len(),
+        },
+    }
+}
