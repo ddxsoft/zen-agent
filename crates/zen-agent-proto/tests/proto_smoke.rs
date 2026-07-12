@@ -117,6 +117,7 @@ fn skill_catalog_proto_constructs_read_only_projection() {
             reason_codes: vec![],
         }),
         effectiveness: Some(SkillCatalogEffectivenessSummary {
+            feedback: None,
             posture: "insufficient_data".to_owned(),
             usage_count: 0,
             success_count: 0,
@@ -184,6 +185,7 @@ fn skill_recommendation_proto_constructs_dedicated_request_and_snapshot() {
         }),
         catalog_generated_at: "2026-07-11T00:00:00Z".to_owned(),
         entries: vec![SkillRecommendationEntry {
+            effectiveness: None,
             identity: Some(SkillCatalogEntryIdentity {
                 source_kind: "workspace".to_owned(),
                 root_label: "workspace".to_owned(),
@@ -241,6 +243,7 @@ fn proto_v0133_m2_constructs_daily_plan_messages() {
         limit: 5,
     };
     let item = SkillDailyActionItem {
+        effectiveness: None,
         stable_name: "skill.pdf".into(),
         display_name: "PDF".into(),
         availability: "future.availability".into(),
@@ -3278,4 +3281,21 @@ fn proto_v0132_m3_authoring_codes_are_string_backed() {
         assert!(proto.contains(field), "missing string-backed field {field}");
     }
     assert!(!proto.contains("enum SkillAuthoring"));
+}
+
+#[test]
+fn proto_exposes_v0134_m4_typed_feedback_contracts() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    for contract in [
+        "message SkillEffectivenessFeedbackSnapshot",
+        "message RecordExplicitSkillFeedbackRequest",
+        "message RecordExplicitSkillFeedbackReply",
+        "message GetSkillEffectivenessFeedbackRequest",
+        "message GetSkillEffectivenessFeedbackReply",
+        "rpc RecordExplicitSkillFeedback(RecordExplicitSkillFeedbackRequest) returns (RecordExplicitSkillFeedbackReply);",
+        "rpc GetSkillEffectivenessFeedback(GetSkillEffectivenessFeedbackRequest) returns (GetSkillEffectivenessFeedbackReply);",
+    ] {
+        assert!(proto.contains(contract), "missing {contract}");
+    }
+    assert!(!proto.contains("rpc RecordSkillFeedbackSignal"));
 }

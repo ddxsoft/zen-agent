@@ -553,12 +553,74 @@ message SkillCatalogReadinessSummary {
   repeated string reason_codes = 4;
 }
 
+message SkillFeedbackReasonCount {
+  string reason_code = 1;
+  uint64 count = 2;
+}
+
+message SkillFeedbackEvidence {
+  string occurred_at = 1;
+  string signal_kind = 2;
+  optional string reason_code = 3;
+  optional string session_id = 4;
+  optional string task_id = 5;
+}
+
+message SkillEffectivenessFeedbackSnapshot {
+  string stable_skill_name = 1;
+  optional string lifecycle_version_id = 2;
+  string generated_at = 3;
+  uint64 sample_count = 4;
+  uint64 recommended_count = 5;
+  uint64 selected_count = 6;
+  uint64 attached_count = 7;
+  repeated SkillFeedbackReasonCount skipped_reason_histogram = 8;
+  uint64 succeeded_outcome_count = 9;
+  uint64 failed_outcome_count = 10;
+  uint64 helpful_count = 11;
+  uint64 unhelpful_count = 12;
+  uint64 needs_review_count = 13;
+  string posture = 14;
+  repeated string reason_codes = 15;
+  string next_action = 16;
+  repeated SkillFeedbackEvidence latest_positive_evidence = 17;
+  repeated SkillFeedbackEvidence latest_negative_evidence = 18;
+}
+
+message RecordExplicitSkillFeedbackRequest {
+  string workspace_id = 1;
+  string request_id = 2;
+  string stable_skill_name = 3;
+  optional string lifecycle_version_id = 4;
+  optional string session_id = 5;
+  optional string task_id = 6;
+  string choice = 7;
+  string occurred_at = 8;
+}
+
+message RecordExplicitSkillFeedbackReply {
+  string status = 1;
+  SkillEffectivenessFeedbackSnapshot stable_snapshot = 2;
+  optional SkillEffectivenessFeedbackSnapshot version_snapshot = 3;
+}
+
+message GetSkillEffectivenessFeedbackRequest {
+  string workspace_id = 1;
+  string stable_skill_name = 2;
+  optional string lifecycle_version_id = 3;
+}
+
+message GetSkillEffectivenessFeedbackReply {
+  SkillEffectivenessFeedbackSnapshot snapshot = 1;
+}
+
 message SkillCatalogEffectivenessSummary {
   string posture = 1;
   uint32 usage_count = 2;
   uint32 success_count = 3;
   uint32 failure_count = 4;
   repeated string reason_codes = 5;
+  SkillEffectivenessFeedbackSnapshot feedback = 6;
 }
 
 message SkillCatalogLifecycleSummary {
@@ -634,6 +696,7 @@ message SkillRecommendationEntry {
   string human_summary = 11;
   string availability = 12;
   string next_action = 13;
+  SkillEffectivenessFeedbackSnapshot effectiveness = 14;
 }
 
 message SkillRecommendationOmittedCounts {
@@ -681,6 +744,7 @@ message SkillDailyActionItem {
   bool requires_confirmation = 9;
   bool is_directly_usable = 10;
   string human_summary = 11;
+  SkillEffectivenessFeedbackSnapshot effectiveness = 12;
 }
 
 message SkillDailyPlanSnapshot {
@@ -3664,6 +3728,8 @@ service ExtensionControl {
   rpc ExplainSkillCatalog(ExplainSkillCatalogRequest) returns (ExplainSkillCatalogReply);
   rpc RecommendSkills(RecommendSkillsRequest) returns (RecommendSkillsReply);
   rpc PreviewSkillDailyPlan(PreviewSkillDailyPlanRequest) returns (PreviewSkillDailyPlanReply);
+  rpc RecordExplicitSkillFeedback(RecordExplicitSkillFeedbackRequest) returns (RecordExplicitSkillFeedbackReply);
+  rpc GetSkillEffectivenessFeedback(GetSkillEffectivenessFeedbackRequest) returns (GetSkillEffectivenessFeedbackReply);
   rpc CreateSkillPackage(CreateSkillPackageRequest) returns (CreateSkillPackageReply);
   rpc CheckSkillPackage(CheckSkillPackageRequest) returns (CheckSkillPackageReply);
   rpc DryRunSkillPackage(DryRunSkillPackageRequest) returns (DryRunSkillPackageReply);
