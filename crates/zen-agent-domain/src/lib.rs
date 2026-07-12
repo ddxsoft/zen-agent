@@ -29,6 +29,7 @@ mod sandbox;
 mod session;
 mod skill_candidate;
 mod skill_catalog;
+mod skill_effectiveness;
 mod skill_lifecycle;
 mod stewardship;
 mod task;
@@ -253,6 +254,7 @@ pub use skill_catalog::{
     SkillAvailabilityEvaluationInput, SkillCatalogEntryIdentity, SkillDailyPlanMode,
     SkillReasonCode, SkillRecommendationPosture,
 };
+pub use skill_effectiveness::{SkillEffectivenessPosture, SkillFeedbackSignalKind};
 pub use skill_lifecycle::{
     SkillFilesystemProvenance, SkillFilesystemProvenanceKind, SkillLifecycleReadinessReasonCode,
     SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
