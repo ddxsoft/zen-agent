@@ -4,12 +4,13 @@ use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use zen_agent_domain::{
     attribute_skill_terminal_outcome, validate_skill_feedback_signal,
-    RecordSkillFeedbackSignalRequest, SkillEffectivenessContractError, SkillFeedbackSignalKind,
-    SkillOutcomeAttribution, SkillReasonCode, SkillTerminalOutcome,
+    RecordSkillFeedbackSignalRequest, SkillEffectivenessContractError,
+    SkillEffectivenessFeedbackSnapshot, SkillFeedbackSignalKind, SkillOutcomeAttribution,
+    SkillReasonCode, SkillTerminalOutcome, MAX_SKILL_FEEDBACK_IDENTIFIER_BYTES,
 };
 use zen_agent_ports::{
-    ApplySkillFeedbackSignalResult, ExtensionCatalogPort, SkillEffectivenessFeedbackStorePort,
-    SkillFeedbackApplyStatus, SkillRegistryStorePort,
+    ApplySkillFeedbackSignalResult, ExtensionCatalogPort, SkillEffectivenessFeedbackQuery,
+    SkillEffectivenessFeedbackStorePort, SkillFeedbackApplyStatus, SkillRegistryStorePort,
 };
 
 pub const SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY: usize = 128;
@@ -205,6 +206,21 @@ pub struct ExplicitSkillFeedbackRequest {
     pub occurred_at: OffsetDateTime,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GetSkillEffectivenessFeedbackRequest {
+    pub workspace_id: String,
+    pub stable_skill_name: String,
+    pub lifecycle_version_id: Option<String>,
+    pub generated_at: OffsetDateTime,
+}
+
+#[derive(Debug)]
+pub enum SkillEffectivenessFeedbackReadError {
+    Validation(SkillEffectivenessContractError),
+    NotFound { stable_skill_name: String },
+    Storage(anyhow::Error),
+}
+
 #[derive(Debug)]
 pub enum ExplicitSkillFeedbackError {
     Validation(SkillEffectivenessContractError),
@@ -256,6 +272,43 @@ impl SkillEffectivenessLearningService {
 
     pub fn diagnostics(&self) -> Vec<SkillFeedbackDiagnostic> {
         self.diagnostics.snapshot()
+    }
+
+    pub async fn get_feedback_summary(
+        &self,
+        request: GetSkillEffectivenessFeedbackRequest,
+    ) -> Result<SkillEffectivenessFeedbackSnapshot, SkillEffectivenessFeedbackReadError> {
+        let workspace_id = normalize_feedback_identifier(
+            request.workspace_id,
+            SkillEffectivenessContractError::InvalidWorkspaceId,
+        )
+        .map_err(SkillEffectivenessFeedbackReadError::Validation)?;
+        let stable_skill_name = normalize_feedback_identifier(
+            request.stable_skill_name,
+            SkillEffectivenessContractError::InvalidStableSkillName,
+        )
+        .map_err(SkillEffectivenessFeedbackReadError::Validation)?;
+        let lifecycle_version_id = request
+            .lifecycle_version_id
+            .map(|value| {
+                normalize_feedback_identifier(
+                    value,
+                    SkillEffectivenessContractError::InvalidLifecycleVersionId,
+                )
+            })
+            .transpose()
+            .map_err(SkillEffectivenessFeedbackReadError::Validation)?;
+
+        self.feedback_store
+            .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+                workspace_id,
+                stable_skill_name: stable_skill_name.clone(),
+                lifecycle_version_id,
+                generated_at: request.generated_at,
+            })
+            .await
+            .map_err(SkillEffectivenessFeedbackReadError::Storage)?
+            .ok_or(SkillEffectivenessFeedbackReadError::NotFound { stable_skill_name })
     }
 
     pub async fn record_recommendation(
@@ -613,4 +666,17 @@ impl SkillEffectivenessLearningService {
                 sequence,
             ));
     }
+}
+
+fn normalize_feedback_identifier(
+    value: String,
+    error: SkillEffectivenessContractError,
+) -> Result<String, SkillEffectivenessContractError> {
+    let normalized = value.trim().to_ascii_lowercase();
+    let valid = !normalized.is_empty()
+        && normalized.len() <= MAX_SKILL_FEEDBACK_IDENTIFIER_BYTES
+        && normalized
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+    valid.then_some(normalized).ok_or(error)
 }

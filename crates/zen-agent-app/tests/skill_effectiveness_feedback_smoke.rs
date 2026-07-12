@@ -7,10 +7,11 @@ use zen_agent_adapters::{SqliteRuntimeStateStore, StaticExtensionCatalog};
 use zen_agent_app::{
     AttachmentDecisionFact, AttributedSkill, AutomaticRecordingDisposition,
     ExplicitSkillFeedbackChoice, ExplicitSkillFeedbackError, ExplicitSkillFeedbackRequest,
-    OutcomeAttributionSkipReason, RecommendationEmittedFact, SelectionSucceededFact,
-    SkillEffectivenessLearningService, SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind,
-    SkillFeedbackDiagnostics, SkillFeedbackFailureCategory, SkillFeedbackOperation,
-    TerminalOutcomeFact, SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
+    GetSkillEffectivenessFeedbackRequest, OutcomeAttributionSkipReason, RecommendationEmittedFact,
+    SelectionSucceededFact, SkillEffectivenessFeedbackReadError, SkillEffectivenessLearningService,
+    SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind, SkillFeedbackDiagnostics,
+    SkillFeedbackFailureCategory, SkillFeedbackOperation, TerminalOutcomeFact,
+    SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
 };
 use zen_agent_domain::{
     SkillActionReasonCode, SkillEffectivenessFeedbackSnapshot, SkillEffectivenessPosture,
@@ -548,4 +549,91 @@ async fn composition_runtime_shares_sqlite_backed_explicit_feedback_recorder() {
         .learning()
         .inspect_skill_feedback_diagnostics()
         .is_empty());
+}
+
+#[derive(Debug)]
+struct QueryFeedbackStore {
+    snapshot: Option<SkillEffectivenessFeedbackSnapshot>,
+    fail: bool,
+}
+
+#[async_trait]
+impl SkillEffectivenessFeedbackStorePort for QueryFeedbackStore {
+    async fn apply_skill_feedback_signal(
+        &self,
+        _signal: ValidatedSkillFeedbackSignal,
+    ) -> Result<ApplySkillFeedbackSignalResult> {
+        Err(anyhow!("query-only feedback store"))
+    }
+
+    async fn get_skill_effectiveness_feedback(
+        &self,
+        _query: SkillEffectivenessFeedbackQuery,
+    ) -> Result<Option<SkillEffectivenessFeedbackSnapshot>> {
+        if self.fail {
+            Err(anyhow!("feedback store unavailable"))
+        } else {
+            Ok(self.snapshot.clone())
+        }
+    }
+}
+
+fn feedback_summary_request(stable_skill_name: &str) -> GetSkillEffectivenessFeedbackRequest {
+    GetSkillEffectivenessFeedbackRequest {
+        workspace_id: "workspace-main".into(),
+        stable_skill_name: stable_skill_name.into(),
+        lifecycle_version_id: None,
+        generated_at: OffsetDateTime::UNIX_EPOCH,
+    }
+}
+
+#[tokio::test]
+async fn feedback_summary_returns_store_owned_snapshot() {
+    let mut snapshot = empty_snapshot("skill.safe-execution", None);
+    snapshot.helpful_count = 1;
+    snapshot.sample_count = 1;
+    let service = SkillEffectivenessLearningService::new(Arc::new(QueryFeedbackStore {
+        snapshot: Some(snapshot),
+        fail: false,
+    }));
+
+    let result = service
+        .get_feedback_summary(feedback_summary_request("skill.safe-execution"))
+        .await
+        .unwrap();
+
+    assert_eq!(result.stable_skill_name, "skill.safe-execution");
+    assert_eq!(result.helpful_count, 1);
+}
+
+#[tokio::test]
+async fn feedback_summary_distinguishes_not_found_validation_and_storage() {
+    let missing_service = SkillEffectivenessLearningService::new(Arc::new(QueryFeedbackStore {
+        snapshot: None,
+        fail: false,
+    }));
+    assert!(matches!(
+        missing_service
+            .get_feedback_summary(feedback_summary_request("skill.missing"))
+            .await,
+        Err(SkillEffectivenessFeedbackReadError::NotFound { .. })
+    ));
+
+    let mut invalid = feedback_summary_request("skill.safe-execution");
+    invalid.workspace_id = "invalid workspace".into();
+    assert!(matches!(
+        missing_service.get_feedback_summary(invalid).await,
+        Err(SkillEffectivenessFeedbackReadError::Validation(_))
+    ));
+
+    let failing_service = SkillEffectivenessLearningService::new(Arc::new(QueryFeedbackStore {
+        snapshot: None,
+        fail: true,
+    }));
+    assert!(matches!(
+        failing_service
+            .get_feedback_summary(feedback_summary_request("skill.safe-execution"))
+            .await,
+        Err(SkillEffectivenessFeedbackReadError::Storage(_))
+    ));
 }

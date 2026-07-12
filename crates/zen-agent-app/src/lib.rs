@@ -137,10 +137,11 @@ pub use extensions::skill_daily_plan_service::{
 pub use learning::skill_effectiveness::{
     AttachmentDecisionFact, AttributedSkill, AutomaticRecordingDisposition,
     ExplicitSkillFeedbackChoice, ExplicitSkillFeedbackError, ExplicitSkillFeedbackRequest,
-    OutcomeAttributionSkipReason, RecommendationEmittedFact, SelectionSucceededFact,
-    SkillEffectivenessLearningService, SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind,
-    SkillFeedbackDiagnostics, SkillFeedbackFailureCategory, SkillFeedbackOperation,
-    TerminalOutcomeFact, SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
+    GetSkillEffectivenessFeedbackRequest, OutcomeAttributionSkipReason, RecommendationEmittedFact,
+    SelectionSucceededFact, SkillEffectivenessFeedbackReadError, SkillEffectivenessLearningService,
+    SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind, SkillFeedbackDiagnostics,
+    SkillFeedbackFailureCategory, SkillFeedbackOperation, TerminalOutcomeFact,
+    SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
 };
 pub use zen_agent_domain::SkillAuthoringPosture;
 
