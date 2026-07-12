@@ -1,6 +1,23 @@
 use zen_agent_domain::{
-    SkillActionReasonCode, SkillEffectivenessPosture, SkillFeedbackSignalKind, SkillReasonCode,
+    validate_skill_feedback_signal, RecordSkillFeedbackSignalRequest, SkillActionReasonCode,
+    SkillEffectivenessContractError, SkillEffectivenessFeedbackSnapshot, SkillEffectivenessPosture,
+    SkillEffectivenessSnapshotInput, SkillFeedbackEvidence, SkillFeedbackReasonCount,
+    SkillFeedbackSignalKind, SkillReasonCode,
 };
+
+fn feedback_request(signal_kind: SkillFeedbackSignalKind) -> RecordSkillFeedbackSignalRequest {
+    RecordSkillFeedbackSignalRequest {
+        workspace_id: " Workspace.Main ".to_owned(),
+        stable_skill_name: " Skill.Rust-Review ".to_owned(),
+        lifecycle_version_id: Some("version-1".to_owned()),
+        session_id: Some("session-1".to_owned()),
+        task_id: Some("task-1".to_owned()),
+        signal_kind,
+        reason_code: None,
+        occurred_at: "2026-07-12T08:00:00Z".to_owned(),
+        idempotency_key: "feedback:session-1:skill.rust-review:1".to_owned(),
+    }
+}
 
 #[test]
 fn effectiveness_signal_and_posture_codes_are_stable_and_unknown_compatible() {
@@ -99,5 +116,150 @@ fn effectiveness_reason_and_action_codes_are_centralized() {
     assert_eq!(
         SkillActionReasonCode::ContinueUsingSkill.as_str(),
         "skill.effectiveness.continue_using"
+    );
+}
+
+#[test]
+fn feedback_request_normalizes_bounded_identifiers() {
+    let validated =
+        validate_skill_feedback_signal(feedback_request(SkillFeedbackSignalKind::OperatorHelpful))
+            .unwrap();
+    assert_eq!(validated.workspace_id(), "workspace.main");
+    assert_eq!(validated.stable_skill_name(), "skill.rust-review");
+    assert_eq!(validated.lifecycle_version_id(), Some("version-1"));
+    assert_eq!(validated.session_id(), Some("session-1"));
+    assert_eq!(validated.task_id(), Some("task-1"));
+    assert_eq!(
+        validated.signal_kind(),
+        &SkillFeedbackSignalKind::OperatorHelpful
+    );
+    assert_eq!(
+        validated.idempotency_key(),
+        "feedback:session-1:skill.rust-review:1"
+    );
+}
+
+#[test]
+fn feedback_request_rejects_invalid_identifiers_and_time() {
+    let mut request = feedback_request(SkillFeedbackSignalKind::Selected);
+    request.workspace_id = "bad workspace".to_owned();
+    assert_eq!(
+        validate_skill_feedback_signal(request),
+        Err(SkillEffectivenessContractError::InvalidWorkspaceId)
+    );
+
+    let mut request = feedback_request(SkillFeedbackSignalKind::Selected);
+    request.occurred_at = "yesterday".to_owned();
+    assert_eq!(
+        validate_skill_feedback_signal(request),
+        Err(SkillEffectivenessContractError::InvalidOccurredAt)
+    );
+}
+
+#[test]
+fn skipped_signal_requires_a_typed_reason() {
+    assert_eq!(
+        validate_skill_feedback_signal(feedback_request(SkillFeedbackSignalKind::Skipped)),
+        Err(SkillEffectivenessContractError::MissingSkipReason),
+    );
+    let mut request = feedback_request(SkillFeedbackSignalKind::Skipped);
+    request.reason_code = Some(SkillReasonCode::SetupRequired);
+    assert!(validate_skill_feedback_signal(request).is_ok());
+}
+
+#[test]
+fn unknown_signal_is_read_compatible_but_not_writable() {
+    assert_eq!(
+        validate_skill_feedback_signal(feedback_request(SkillFeedbackSignalKind::Unknown(
+            "skill.feedback.future".to_owned()
+        ),)),
+        Err(SkillEffectivenessContractError::UnknownSignalKind),
+    );
+}
+
+fn snapshot_input() -> SkillEffectivenessSnapshotInput {
+    SkillEffectivenessSnapshotInput {
+        stable_skill_name: "skill.rust-review".to_owned(),
+        lifecycle_version_id: Some("version-1".to_owned()),
+        generated_at: time::OffsetDateTime::UNIX_EPOCH,
+        recommended_count: 8,
+        selected_count: 7,
+        attached_count: 6,
+        skipped_reason_histogram: vec![SkillFeedbackReasonCount {
+            reason_code: SkillReasonCode::SetupRequired,
+            count: 1,
+        }],
+        succeeded_outcome_count: 2,
+        failed_outcome_count: 1,
+        helpful_count: 1,
+        unhelpful_count: 1,
+        needs_review_count: 1,
+        posture: SkillEffectivenessPosture::NeedsReview,
+        reason_codes: vec![SkillReasonCode::EffectivenessNeedsReview],
+        next_action: SkillActionReasonCode::ReviewSkillEffectiveness,
+        latest_positive_evidence: vec![],
+        latest_negative_evidence: vec![],
+    }
+}
+
+#[test]
+fn snapshot_derives_sample_count() {
+    let snapshot = SkillEffectivenessFeedbackSnapshot::new(snapshot_input()).unwrap();
+    assert_eq!(snapshot.sample_count, 6);
+}
+
+#[test]
+fn snapshot_enforces_histogram_and_evidence_bounds() {
+    let mut input = snapshot_input();
+    input.skipped_reason_histogram = (0..33)
+        .map(|_| SkillFeedbackReasonCount {
+            reason_code: SkillReasonCode::SetupRequired,
+            count: 1,
+        })
+        .collect();
+    assert_eq!(
+        SkillEffectivenessFeedbackSnapshot::new(input),
+        Err(
+            SkillEffectivenessContractError::TooManyReasonHistogramEntries {
+                actual: 33,
+                maximum: 32,
+            }
+        )
+    );
+
+    let evidence = SkillFeedbackEvidence {
+        occurred_at: time::OffsetDateTime::UNIX_EPOCH,
+        signal_kind: SkillFeedbackSignalKind::TaskSucceeded,
+        reason_code: None,
+        session_id: None,
+        task_id: None,
+    };
+    let mut input = snapshot_input();
+    input.latest_positive_evidence = vec![evidence.clone(); 21];
+    assert_eq!(
+        SkillEffectivenessFeedbackSnapshot::new(input),
+        Err(SkillEffectivenessContractError::TooManyPositiveEvidence {
+            actual: 21,
+            maximum: 20,
+        })
+    );
+    let mut input = snapshot_input();
+    input.latest_negative_evidence = vec![evidence; 21];
+    assert_eq!(
+        SkillEffectivenessFeedbackSnapshot::new(input),
+        Err(SkillEffectivenessContractError::TooManyNegativeEvidence {
+            actual: 21,
+            maximum: 20,
+        })
+    );
+}
+
+#[test]
+fn snapshot_rejects_counter_overflow() {
+    let mut input = snapshot_input();
+    input.succeeded_outcome_count = u64::MAX;
+    assert_eq!(
+        SkillEffectivenessFeedbackSnapshot::new(input),
+        Err(SkillEffectivenessContractError::CounterOverflow)
     );
 }
