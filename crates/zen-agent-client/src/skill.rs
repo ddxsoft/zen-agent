@@ -1,17 +1,19 @@
 use crate::error::ClientError;
 use crate::mapping::{
     map_learning_intent_snapshot, map_skill_candidate_snapshot, map_skill_catalog_explain_snapshot,
-    map_skill_catalog_projection_snapshot, map_skill_package_explanation_snapshot,
-    map_skill_package_export_snapshot, map_skill_package_file_view_snapshot,
-    map_skill_package_inspect_snapshot, map_skill_package_state_snapshot,
-    map_skill_package_summary_snapshot, map_skill_recommendation_snapshot,
-    map_skill_registry_entry_snapshot,
+    map_skill_catalog_projection_snapshot, map_skill_daily_plan_snapshot,
+    map_skill_package_explanation_snapshot, map_skill_package_export_snapshot,
+    map_skill_package_file_view_snapshot, map_skill_package_inspect_snapshot,
+    map_skill_package_state_snapshot, map_skill_package_summary_snapshot,
+    map_skill_recommendation_snapshot, map_skill_registry_entry_snapshot,
+    missing_skill_daily_plan_field,
 };
 use crate::snapshots::{
     LearningIntentSnapshot, SkillCandidateSnapshot, SkillCatalogExplainSnapshot,
-    SkillCatalogProjectionSnapshot, SkillPackageExplanationSnapshot, SkillPackageExportSnapshot,
-    SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot, SkillPackageStateSnapshot,
-    SkillPackageSummarySnapshot, SkillRecommendationSnapshot, SkillRegistryEntrySnapshot,
+    SkillCatalogProjectionSnapshot, SkillDailyPlanSnapshot, SkillPackageExplanationSnapshot,
+    SkillPackageExportSnapshot, SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
+    SkillPackageStateSnapshot, SkillPackageSummarySnapshot, SkillRecommendationSnapshot,
+    SkillRegistryEntrySnapshot,
 };
 use zen_agent_proto::control::{
     extension_control_client::ExtensionControlClient,
@@ -22,10 +24,11 @@ use zen_agent_proto::control::{
     ExportSkillPackageRequest, GetSkillCandidateRequest, ImportSkillCandidateRequest,
     ImportSkillPackageRequest, InspectSkillPackageRequest, ListLearningIntentsRequest,
     ListSkillCandidatesRequest, ListSkillCatalogRequest, ListSkillPackagesRequest,
-    ListSkillRegistryEntriesRequest, RecommendSkillsRequest as ProtoRecommendSkillsRequest,
-    RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest, ReviewSkillCandidateRequest,
-    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest, SetSkillPackageStateRequest,
-    ViewSkillPackageFileRequest,
+    ListSkillRegistryEntriesRequest,
+    PreviewSkillDailyPlanRequest as ProtoPreviewSkillDailyPlanRequest,
+    RecommendSkillsRequest as ProtoRecommendSkillsRequest, RetireSkillRegistryEntryRequest,
+    ReviewLearningIntentRequest, ReviewSkillCandidateRequest, RollbackSkillRegistryEntryRequest,
+    RouteLearningIntentRequest, SetSkillPackageStateRequest, ViewSkillPackageFileRequest,
 };
 
 pub async fn list_skill_catalog(
@@ -93,6 +96,38 @@ pub async fn recommend_skills(
         code: "MISSING_FIELD".to_owned(),
         message: "snapshot missing from skill recommendation response".to_owned(),
     })?)
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewSkillDailyPlanRequest {
+    pub workspace_id: String,
+    pub focus_skill_name: Option<String>,
+    pub prompt_preview: Option<String>,
+    pub active_skill_names: Vec<String>,
+    pub limit: u32,
+}
+
+pub async fn preview_skill_daily_plan(
+    endpoint: String,
+    request: PreviewSkillDailyPlanRequest,
+) -> Result<SkillDailyPlanSnapshot, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let mut extensions = ExtensionControlClient::new(channel);
+    let reply = extensions
+        .preview_skill_daily_plan(ProtoPreviewSkillDailyPlanRequest {
+            workspace_id: request.workspace_id,
+            focus_skill_name: request.focus_skill_name,
+            prompt_preview: request.prompt_preview,
+            active_skill_names: request.active_skill_names,
+            limit: request.limit,
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    map_skill_daily_plan_snapshot(
+        reply
+            .snapshot
+            .ok_or_else(|| missing_skill_daily_plan_field("snapshot"))?,
+    )
 }
 pub async fn list_skill_packages(
     endpoint: String,

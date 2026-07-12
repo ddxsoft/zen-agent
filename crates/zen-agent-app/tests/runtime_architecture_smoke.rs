@@ -10029,3 +10029,49 @@ fn v0133_m2_transport_daily_plan_rpc_is_mapping_only() {
         );
     }
 }
+
+#[test]
+fn v0133_m2_client_daily_plan_api_is_typed_and_mapping_only() {
+    let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("workspace root");
+    let client_skill =
+        std::fs::read_to_string(workspace_root.join("crates/zen-agent-client/src/skill.rs"))
+            .expect("client skill source");
+    let client_mapping =
+        std::fs::read_to_string(workspace_root.join("crates/zen-agent-client/src/mapping.rs"))
+            .expect("client mapping source");
+
+    assert!(client_skill.contains("pub async fn preview_skill_daily_plan"));
+    assert!(client_skill.contains("PreviewSkillDailyPlanRequest"));
+    assert!(client_skill.contains(".preview_skill_daily_plan("));
+    assert!(client_mapping.contains("map_skill_daily_plan_snapshot"));
+
+    let client_method = method_body(&client_skill, "preview_skill_daily_plan");
+    let mapper_body = method_body(&client_mapping, "map_skill_daily_plan_snapshot");
+    for source in [&client_method, &mapper_body] {
+        for forbidden in [
+            "list_skill_catalog",
+            "evaluate_skill_recommendations",
+            "score_skill_recommendation_text",
+            ".sort",
+            "sort_by",
+            "Command::",
+            "ToolExecutor",
+            "McpClient",
+            "std::fs",
+            "tokio::fs",
+            "transcript",
+            "enable_skill",
+            "activate_skill",
+            "set_skill_package_state",
+            "create_skill_package",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "daily plan client boundary contains forbidden logic: {forbidden}"
+            );
+        }
+    }
+}

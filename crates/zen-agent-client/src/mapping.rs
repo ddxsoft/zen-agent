@@ -2328,6 +2328,55 @@ fn map_skill_recommendation_entry(
     })
 }
 
+pub(crate) fn missing_skill_daily_plan_field(field: &str) -> ClientError {
+    ClientError::RpcFailed {
+        code: "MISSING_FIELD".to_owned(),
+        message: format!("{field} missing from skill daily plan response"),
+    }
+}
+
+pub(crate) fn map_skill_daily_plan_snapshot(
+    snapshot: zen_agent_proto::control::SkillDailyPlanSnapshot,
+) -> Result<SkillDailyPlanSnapshot, ClientError> {
+    Ok(SkillDailyPlanSnapshot {
+        mode: SkillDailyPlanMode::from_wire(snapshot.mode),
+        catalog_generated_at: snapshot.catalog_generated_at,
+        generated_at: snapshot.generated_at,
+        active_skill_names: snapshot.active_skill_names,
+        items: snapshot
+            .items
+            .into_iter()
+            .map(map_skill_daily_action_item)
+            .collect(),
+        unknown_active_skill_names: snapshot.unknown_active_skill_names,
+        next_action: snapshot.next_action.map(SkillCatalogActionCode::from_wire),
+        human_summary: snapshot.human_summary,
+    })
+}
+
+fn map_skill_daily_action_item(
+    item: zen_agent_proto::control::SkillDailyActionItem,
+) -> SkillDailyActionItemSnapshot {
+    SkillDailyActionItemSnapshot {
+        stable_name: item.stable_name,
+        display_name: item.display_name,
+        availability: SkillCatalogAvailability::from_wire(item.availability),
+        recommendation_posture: item
+            .recommendation_posture
+            .map(SkillRecommendationPosture::from_wire),
+        recommendation_score: item.recommendation_score,
+        reason_codes: item
+            .reason_codes
+            .into_iter()
+            .map(SkillCatalogReasonCode::from_wire)
+            .collect(),
+        next_action: SkillCatalogActionCode::from_wire(item.next_action),
+        command_hint: item.command_hint,
+        requires_confirmation: item.requires_confirmation,
+        is_directly_usable: item.is_directly_usable,
+        human_summary: item.human_summary,
+    }
+}
 fn map_skill_recommendation_omitted_counts(
     counts: zen_agent_proto::control::SkillRecommendationOmittedCounts,
 ) -> SkillRecommendationOmittedCountsSnapshot {
@@ -2704,6 +2753,104 @@ mod tests {
             }
             other => panic!("unexpected error: {other:?}"),
         }
+    }
+    fn skill_daily_plan_snapshot_fixture() -> zen_agent_proto::control::SkillDailyPlanSnapshot {
+        zen_agent_proto::control::SkillDailyPlanSnapshot {
+            mode: "future.mode".to_owned(),
+            catalog_generated_at: "2026-07-12T00:00:00Z".to_owned(),
+            generated_at: "2026-07-12T00:01:00Z".to_owned(),
+            active_skill_names: vec!["skill.z".to_owned(), "skill.a".to_owned()],
+            items: vec![
+                zen_agent_proto::control::SkillDailyActionItem {
+                    stable_name: "skill.z".to_owned(),
+                    display_name: "Zed".to_owned(),
+                    availability: "future.availability".to_owned(),
+                    recommendation_posture: Some("future.posture".to_owned()),
+                    recommendation_score: Some(77),
+                    reason_codes: vec![
+                        "future.reason".to_owned(),
+                        "skill.catalog.no_active_version".to_owned(),
+                    ],
+                    next_action: "future.action".to_owned(),
+                    command_hint: Some("/skill skill.z".to_owned()),
+                    requires_confirmation: true,
+                    is_directly_usable: false,
+                    human_summary: "Use zed carefully.".to_owned(),
+                },
+                zen_agent_proto::control::SkillDailyActionItem {
+                    stable_name: "skill.a".to_owned(),
+                    display_name: "Alpha".to_owned(),
+                    availability: "skill.catalog.ready".to_owned(),
+                    recommendation_posture: None,
+                    recommendation_score: None,
+                    reason_codes: vec!["skill.catalog.active_version_ready".to_owned()],
+                    next_action: "skill.catalog.use_active_version".to_owned(),
+                    command_hint: None,
+                    requires_confirmation: false,
+                    is_directly_usable: true,
+                    human_summary: "Alpha is ready.".to_owned(),
+                },
+            ],
+            unknown_active_skill_names: vec![
+                "skill.unknown.z".to_owned(),
+                "skill.unknown.a".to_owned(),
+            ],
+            next_action: Some("future.snapshot_action".to_owned()),
+            human_summary: "Daily plan summary.".to_owned(),
+        }
+    }
+
+    #[test]
+    fn skill_daily_plan_mapping_preserves_unknown_codes_and_order() {
+        let mapped = map_skill_daily_plan_snapshot(skill_daily_plan_snapshot_fixture()).unwrap();
+
+        assert_eq!(mapped.mode.as_str(), "future.mode");
+        assert_eq!(mapped.catalog_generated_at, "2026-07-12T00:00:00Z");
+        assert_eq!(mapped.generated_at, "2026-07-12T00:01:00Z");
+        assert_eq!(mapped.active_skill_names, ["skill.z", "skill.a"]);
+        assert_eq!(mapped.items[0].stable_name, "skill.z");
+        assert_eq!(mapped.items[1].stable_name, "skill.a");
+        assert_eq!(mapped.items[0].availability.as_str(), "future.availability");
+        assert_eq!(
+            mapped.items[0]
+                .recommendation_posture
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "future.posture"
+        );
+        assert_eq!(mapped.items[0].recommendation_score, Some(77));
+        assert_eq!(mapped.items[0].reason_codes[0].as_str(), "future.reason");
+        assert_eq!(
+            mapped.items[0].reason_codes[1],
+            SkillCatalogReasonCode::NoActiveVersion
+        );
+        assert_eq!(mapped.items[0].next_action.as_str(), "future.action");
+        assert_eq!(
+            mapped.items[0].command_hint.as_deref(),
+            Some("/skill skill.z")
+        );
+        assert!(mapped.items[0].requires_confirmation);
+        assert!(!mapped.items[0].is_directly_usable);
+        assert_eq!(
+            mapped.items[1].availability,
+            SkillCatalogAvailability::Ready
+        );
+        assert_eq!(mapped.items[1].recommendation_posture, None);
+        assert_eq!(
+            mapped.items[1].next_action,
+            SkillCatalogActionCode::UseActiveVersion
+        );
+        assert_eq!(
+            mapped.unknown_active_skill_names,
+            ["skill.unknown.z", "skill.unknown.a"]
+        );
+        assert_eq!(
+            mapped.next_action.as_ref().unwrap().as_str(),
+            "future.snapshot_action"
+        );
+        assert_eq!(mapped.human_summary, "Daily plan summary.");
+        assert_eq!(serde_json::to_value(&mapped.mode).unwrap(), "future.mode");
     }
     #[test]
     fn skill_catalog_client_mapping_preserves_unknown_wire_codes() {

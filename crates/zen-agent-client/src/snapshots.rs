@@ -2443,6 +2443,14 @@ skill_catalog_wire_enum!(SkillCatalogActionCode {
     UseRecommendedSkill => "skill.recommendation.use_skill",
     KeepActiveSkill => "skill.recommendation.keep_active",
     NoReliableRecommendation => "skill.recommendation.no_reliable_recommendation",
+    CreateSkillPackage => "skill.authoring.create_package",
+    CheckSkillPackage => "skill.authoring.check_package",
+    FixAuthoringIssues => "skill.authoring.fix_issues",
+    DryRunSkillPackage => "skill.authoring.dry_run_package",
+});
+skill_catalog_wire_enum!(SkillDailyPlanMode {
+    Focus => "skill.daily_plan.focus",
+    Recommendation => "skill.daily_plan.recommendation",
 });
 skill_catalog_wire_enum!(SkillRecommendationPosture {
     Recommended => "skill.recommendation.recommended",
@@ -2604,6 +2612,32 @@ pub struct SkillRecommendationSnapshot {
     pub omitted_unknown_active_skill_count: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillDailyActionItemSnapshot {
+    pub stable_name: String,
+    pub display_name: String,
+    pub availability: SkillCatalogAvailability,
+    pub recommendation_posture: Option<SkillRecommendationPosture>,
+    pub recommendation_score: Option<u32>,
+    pub reason_codes: Vec<SkillCatalogReasonCode>,
+    pub next_action: SkillCatalogActionCode,
+    pub command_hint: Option<String>,
+    pub requires_confirmation: bool,
+    pub is_directly_usable: bool,
+    pub human_summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillDailyPlanSnapshot {
+    pub mode: SkillDailyPlanMode,
+    pub catalog_generated_at: String,
+    pub generated_at: String,
+    pub active_skill_names: Vec<String>,
+    pub items: Vec<SkillDailyActionItemSnapshot>,
+    pub unknown_active_skill_names: Vec<String>,
+    pub next_action: Option<SkillCatalogActionCode>,
+    pub human_summary: String,
+}
 skill_catalog_wire_enum!(SkillAuthoringPosture {
     Pass => "skill.authoring.pass",
     Warnings => "skill.authoring.warnings",

@@ -139,6 +139,71 @@ async fn skill_recommendation_client_rejects_missing_top_level_snapshot() {
 }
 
 #[tokio::test]
+async fn skill_daily_plan_client_preserves_request_and_snapshot() {
+    let recording = start_recording_extension_control().await;
+    let snapshot = zen_agent_client::preview_skill_daily_plan(
+        recording.endpoint(),
+        zen_agent_client::PreviewSkillDailyPlanRequest {
+            workspace_id: "workspace.default".to_owned(),
+            focus_skill_name: Some("skill.focus".to_owned()),
+            prompt_preview: Some("review a pdf".to_owned()),
+            active_skill_names: vec!["skill.z".to_owned(), "skill.a".to_owned()],
+            limit: 9,
+        },
+    )
+    .await
+    .expect("daily plan response");
+
+    let requests = recording.daily_plan_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].workspace_id, "workspace.default");
+    assert_eq!(requests[0].focus_skill_name.as_deref(), Some("skill.focus"));
+    assert_eq!(requests[0].prompt_preview.as_deref(), Some("review a pdf"));
+    assert_eq!(requests[0].active_skill_names, ["skill.z", "skill.a"]);
+    assert_eq!(requests[0].limit, 9);
+    assert_eq!(snapshot.mode.as_str(), "future.mode");
+    assert_eq!(snapshot.items[0].stable_name, "skill.z");
+    assert_eq!(snapshot.items[1].stable_name, "skill.a");
+    assert_eq!(
+        snapshot.items[0].availability.as_str(),
+        "future.availability"
+    );
+    assert_eq!(snapshot.items[0].next_action.as_str(), "future.action");
+    assert_eq!(
+        snapshot.unknown_active_skill_names,
+        ["skill.unknown.z", "skill.unknown.a"]
+    );
+}
+
+#[tokio::test]
+async fn skill_daily_plan_client_rejects_missing_top_level_snapshot() {
+    let recording =
+        start_recording_extension_control_with_daily_plan_reply(PreviewSkillDailyPlanReply {
+            snapshot: None,
+        })
+        .await;
+    let error = zen_agent_client::preview_skill_daily_plan(
+        recording.endpoint(),
+        zen_agent_client::PreviewSkillDailyPlanRequest {
+            workspace_id: "workspace.default".to_owned(),
+            focus_skill_name: None,
+            prompt_preview: Some("review a pdf".to_owned()),
+            active_skill_names: vec![],
+            limit: 5,
+        },
+    )
+    .await
+    .expect_err("missing snapshot must fail");
+
+    match error {
+        zen_agent_client::ClientError::RpcFailed { code, message } => {
+            assert_eq!(code, "MISSING_FIELD");
+            assert!(message.contains("snapshot"));
+        }
+        other => panic!("expected RpcFailed, got {other:?}"),
+    }
+}
+#[tokio::test]
 async fn skill_authoring_client_preserves_all_three_requests_and_snapshots() {
     let recording = start_recording_extension_control().await;
 
@@ -322,18 +387,21 @@ use zen_agent_proto::control::{
     CheckSkillPackageReply, CheckSkillPackageRequest, CreateSkillPackageReply,
     CreateSkillPackageRequest, DryRunSkillPackageReply, DryRunSkillPackageRequest,
     ExplainSkillCatalogReply, ExplainSkillCatalogRequest, ListSkillCatalogReply,
-    ListSkillCatalogRequest, RecommendSkillsReply, RecommendSkillsRequest,
-    SkillCatalogDiagnosticsSummary, SkillCatalogEffectivenessSummary, SkillCatalogEntry,
-    SkillCatalogEntryIdentity, SkillCatalogLifecycleSummary, SkillCatalogProjectionSnapshot,
-    SkillCatalogReadinessSummary, SkillCatalogScopeMetadata, SkillRecommendationEntry,
-    SkillRecommendationOmittedCounts, SkillRecommendationSnapshot,
+    ListSkillCatalogRequest, PreviewSkillDailyPlanReply, PreviewSkillDailyPlanRequest,
+    RecommendSkillsReply, RecommendSkillsRequest, SkillCatalogDiagnosticsSummary,
+    SkillCatalogEffectivenessSummary, SkillCatalogEntry, SkillCatalogEntryIdentity,
+    SkillCatalogLifecycleSummary, SkillCatalogProjectionSnapshot, SkillCatalogReadinessSummary,
+    SkillCatalogScopeMetadata, SkillDailyActionItem, SkillDailyPlanSnapshot,
+    SkillRecommendationEntry, SkillRecommendationOmittedCounts, SkillRecommendationSnapshot,
 };
 
 struct RecordingExtensionControl {
     list_refresh_values: Arc<Mutex<Vec<bool>>>,
     explain_refresh_values: Arc<Mutex<Vec<bool>>>,
     recommend_requests: Arc<Mutex<Vec<RecommendSkillsRequest>>>,
+    daily_plan_requests: Arc<Mutex<Vec<PreviewSkillDailyPlanRequest>>>,
     recommend_reply: RecommendSkillsReply,
+    daily_plan_reply: PreviewSkillDailyPlanReply,
     create_reply: CreateSkillPackageReply,
     check_reply: CheckSkillPackageReply,
     dry_run_reply: DryRunSkillPackageReply,
@@ -381,6 +449,17 @@ impl ExtensionControl for RecordingExtensionControl {
             .expect("recommend request lock")
             .push(request.into_inner());
         Ok(tonic::Response::new(self.recommend_reply.clone()))
+    }
+
+    async fn preview_skill_daily_plan(
+        &self,
+        request: tonic::Request<PreviewSkillDailyPlanRequest>,
+    ) -> Result<tonic::Response<PreviewSkillDailyPlanReply>, tonic::Status> {
+        self.daily_plan_requests
+            .lock()
+            .expect("daily plan request lock")
+            .push(request.into_inner());
+        Ok(tonic::Response::new(self.daily_plan_reply.clone()))
     }
 
     async fn create_skill_package(
@@ -714,6 +793,7 @@ struct RecordingExtensionControlServer {
     list_refresh_values: Arc<Mutex<Vec<bool>>>,
     explain_refresh_values: Arc<Mutex<Vec<bool>>>,
     recommend_requests: Arc<Mutex<Vec<RecommendSkillsRequest>>>,
+    daily_plan_requests: Arc<Mutex<Vec<PreviewSkillDailyPlanRequest>>>,
     create_requests: Arc<Mutex<Vec<CreateSkillPackageRequest>>>,
     check_requests: Arc<Mutex<Vec<CheckSkillPackageRequest>>>,
     dry_run_requests: Arc<Mutex<Vec<DryRunSkillPackageRequest>>>,
@@ -743,6 +823,13 @@ impl RecordingExtensionControlServer {
         self.recommend_requests
             .lock()
             .expect("recommend request lock")
+            .clone()
+    }
+
+    fn daily_plan_requests(&self) -> Vec<PreviewSkillDailyPlanRequest> {
+        self.daily_plan_requests
+            .lock()
+            .expect("daily plan request lock")
             .clone()
     }
 
@@ -791,6 +878,9 @@ async fn start_recording_extension_control_with_recommend_reply(
                 "skill.authoring.simulation.attachable",
             )),
         },
+        PreviewSkillDailyPlanReply {
+            snapshot: Some(skill_daily_plan_snapshot_fixture()),
+        },
     )
     .await
 }
@@ -807,15 +897,41 @@ async fn start_recording_extension_control_with_authoring_replies(
         create_reply,
         check_reply,
         dry_run_reply,
+        PreviewSkillDailyPlanReply {
+            snapshot: Some(skill_daily_plan_snapshot_fixture()),
+        },
     )
     .await
 }
 
+async fn start_recording_extension_control_with_daily_plan_reply(
+    daily_plan_reply: PreviewSkillDailyPlanReply,
+) -> RecordingExtensionControlServer {
+    start_recording_extension_control_with_replies(
+        RecommendSkillsReply {
+            snapshot: Some(skill_recommendation_snapshot_fixture()),
+        },
+        CreateSkillPackageReply {
+            snapshot: Some(skill_authoring_create_snapshot_fixture()),
+        },
+        CheckSkillPackageReply {
+            snapshot: Some(skill_authoring_check_snapshot_fixture()),
+        },
+        DryRunSkillPackageReply {
+            snapshot: Some(skill_authoring_dry_run_snapshot_fixture(
+                "skill.authoring.simulation.attachable",
+            )),
+        },
+        daily_plan_reply,
+    )
+    .await
+}
 async fn start_recording_extension_control_with_replies(
     recommend_reply: RecommendSkillsReply,
     create_reply: CreateSkillPackageReply,
     check_reply: CheckSkillPackageReply,
     dry_run_reply: DryRunSkillPackageReply,
+    daily_plan_reply: PreviewSkillDailyPlanReply,
 ) -> RecordingExtensionControlServer {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -827,6 +943,7 @@ async fn start_recording_extension_control_with_replies(
     let list_refresh_values = Arc::new(Mutex::new(Vec::new()));
     let explain_refresh_values = Arc::new(Mutex::new(Vec::new()));
     let recommend_requests = Arc::new(Mutex::new(Vec::new()));
+    let daily_plan_requests = Arc::new(Mutex::new(Vec::new()));
     let create_requests = Arc::new(Mutex::new(Vec::new()));
     let check_requests = Arc::new(Mutex::new(Vec::new()));
     let dry_run_requests = Arc::new(Mutex::new(Vec::new()));
@@ -834,7 +951,9 @@ async fn start_recording_extension_control_with_replies(
         list_refresh_values: Arc::clone(&list_refresh_values),
         explain_refresh_values: Arc::clone(&explain_refresh_values),
         recommend_requests: Arc::clone(&recommend_requests),
+        daily_plan_requests: Arc::clone(&daily_plan_requests),
         recommend_reply,
+        daily_plan_reply,
         create_reply,
         check_reply,
         dry_run_reply,
@@ -855,6 +974,7 @@ async fn start_recording_extension_control_with_replies(
         list_refresh_values,
         explain_refresh_values,
         recommend_requests,
+        daily_plan_requests,
         create_requests,
         check_requests,
         dry_run_requests,
@@ -1004,6 +1124,48 @@ fn skill_catalog_projection_fixture() -> SkillCatalogProjectionSnapshot {
     }
 }
 
+fn skill_daily_plan_snapshot_fixture() -> SkillDailyPlanSnapshot {
+    SkillDailyPlanSnapshot {
+        mode: "future.mode".to_owned(),
+        catalog_generated_at: "2026-07-12T00:00:00Z".to_owned(),
+        generated_at: "2026-07-12T00:01:00Z".to_owned(),
+        active_skill_names: vec!["skill.z".to_owned(), "skill.a".to_owned()],
+        items: vec![
+            SkillDailyActionItem {
+                stable_name: "skill.z".to_owned(),
+                display_name: "Zed".to_owned(),
+                availability: "future.availability".to_owned(),
+                recommendation_posture: Some("future.posture".to_owned()),
+                recommendation_score: Some(77),
+                reason_codes: vec!["future.reason".to_owned()],
+                next_action: "future.action".to_owned(),
+                command_hint: Some("/skill skill.z".to_owned()),
+                requires_confirmation: true,
+                is_directly_usable: false,
+                human_summary: "Use zed carefully.".to_owned(),
+            },
+            SkillDailyActionItem {
+                stable_name: "skill.a".to_owned(),
+                display_name: "Alpha".to_owned(),
+                availability: "skill.catalog.ready".to_owned(),
+                recommendation_posture: None,
+                recommendation_score: None,
+                reason_codes: vec!["skill.catalog.active_version_ready".to_owned()],
+                next_action: "skill.catalog.use_active_version".to_owned(),
+                command_hint: None,
+                requires_confirmation: false,
+                is_directly_usable: true,
+                human_summary: "Alpha is ready.".to_owned(),
+            },
+        ],
+        unknown_active_skill_names: vec![
+            "skill.unknown.z".to_owned(),
+            "skill.unknown.a".to_owned(),
+        ],
+        next_action: Some("future.snapshot_action".to_owned()),
+        human_summary: "Daily plan summary.".to_owned(),
+    }
+}
 fn skill_recommendation_snapshot_fixture() -> SkillRecommendationSnapshot {
     SkillRecommendationSnapshot {
         catalog_scope: Some(skill_catalog_scope_fixture()),
