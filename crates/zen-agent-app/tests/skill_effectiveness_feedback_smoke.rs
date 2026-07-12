@@ -4,14 +4,15 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use zen_agent_app::{
-    AttachmentDecisionFact, AutomaticRecordingDisposition, ExplicitSkillFeedbackChoice,
-    RecommendationEmittedFact, SelectionSucceededFact, SkillEffectivenessLearningService,
+    AttachmentDecisionFact, AttributedSkill, AutomaticRecordingDisposition,
+    ExplicitSkillFeedbackChoice, OutcomeAttributionSkipReason, RecommendationEmittedFact,
+    SelectionSucceededFact, SkillEffectivenessLearningService, TerminalOutcomeFact,
     SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind, SkillFeedbackDiagnostics,
     SkillFeedbackFailureCategory, SkillFeedbackOperation, SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
 };
 use zen_agent_domain::{
     SkillActionReasonCode, SkillEffectivenessFeedbackSnapshot, SkillEffectivenessPosture,
-    SkillEffectivenessSnapshotInput, SkillFeedbackSignalKind, SkillReasonCode,
+    SkillEffectivenessSnapshotInput, SkillFeedbackSignalKind, SkillReasonCode, SkillTerminalOutcome,
     ValidatedSkillFeedbackSignal,
 };
 use zen_agent_ports::{
@@ -255,4 +256,101 @@ async fn automatic_store_failure_is_diagnostic_and_non_failing() {
             SkillFeedbackFailureCategory::StoreUnavailable
         )
     );
+}
+
+#[tokio::test]
+async fn attribution_single_skill_preserves_version_for_success_and_failure() {
+    let store = CapturingFeedbackStore::working();
+    let service = SkillEffectivenessLearningService::new(store.clone());
+    for (task_id, outcome) in [
+        ("task-1", SkillTerminalOutcome::Succeeded),
+        ("task-2", SkillTerminalOutcome::Failed),
+    ] {
+        assert_eq!(
+            service
+                .record_terminal_outcome(TerminalOutcomeFact {
+                    workspace_id: "workspace-main".into(),
+                    task_id: task_id.into(),
+                    session_id: Some("session-1".into()),
+                    attached_skills: vec![AttributedSkill {
+                        stable_skill_name: "skill.rust".into(),
+                        lifecycle_version_id: Some("version-1".into()),
+                    }],
+                    outcome,
+                    occurred_at: OffsetDateTime::UNIX_EPOCH,
+                })
+                .await,
+            AutomaticRecordingDisposition::Applied
+        );
+    }
+    let captured = store.captured();
+    assert_eq!(captured[0].signal_kind(), &SkillFeedbackSignalKind::TaskSucceeded);
+    assert_eq!(captured[1].signal_kind(), &SkillFeedbackSignalKind::TaskFailed);
+    assert!(captured
+        .iter()
+        .all(|signal| signal.lifecycle_version_id() == Some("version-1")));
+}
+
+#[tokio::test]
+async fn attribution_non_attributed_outcomes_are_typed_skips_without_store_writes() {
+    let cases = [
+        (
+            Vec::new(),
+            SkillTerminalOutcome::Succeeded,
+            OutcomeAttributionSkipReason::NoAttachedSkill,
+        ),
+        (
+            vec![
+                AttributedSkill {
+                    stable_skill_name: "skill.rust".into(),
+                    lifecycle_version_id: None,
+                },
+                AttributedSkill {
+                    stable_skill_name: "skill.python".into(),
+                    lifecycle_version_id: None,
+                },
+            ],
+            SkillTerminalOutcome::Succeeded,
+            OutcomeAttributionSkipReason::AmbiguousMultipleSkills,
+        ),
+        (
+            vec![AttributedSkill {
+                stable_skill_name: "invalid skill".into(),
+                lifecycle_version_id: None,
+            }],
+            SkillTerminalOutcome::Succeeded,
+            OutcomeAttributionSkipReason::InvalidAttachedSkillName,
+        ),
+        (
+            vec![AttributedSkill {
+                stable_skill_name: "skill.rust".into(),
+                lifecycle_version_id: None,
+            }],
+            SkillTerminalOutcome::Other("cancelled".into()),
+            OutcomeAttributionSkipReason::UnsupportedOutcome,
+        ),
+    ];
+
+    for (index, (attached_skills, outcome, expected_reason)) in cases.into_iter().enumerate() {
+        let store = CapturingFeedbackStore::working();
+        let service = SkillEffectivenessLearningService::new(store.clone());
+        assert_eq!(
+            service
+                .record_terminal_outcome(TerminalOutcomeFact {
+                    workspace_id: "workspace-main".into(),
+                    task_id: format!("task-{index}"),
+                    session_id: Some("session-1".into()),
+                    attached_skills,
+                    outcome,
+                    occurred_at: OffsetDateTime::UNIX_EPOCH,
+                })
+                .await,
+            AutomaticRecordingDisposition::Skipped
+        );
+        assert!(store.captured().is_empty());
+        assert_eq!(
+            service.diagnostics()[0].kind,
+            SkillFeedbackDiagnosticKind::OutcomeAttributionSkipped(expected_reason)
+        );
+    }
 }

@@ -3,8 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    validate_skill_feedback_signal, RecordSkillFeedbackSignalRequest, SkillFeedbackSignalKind,
-    SkillReasonCode,
+    attribute_skill_terminal_outcome, validate_skill_feedback_signal,
+    RecordSkillFeedbackSignalRequest, SkillFeedbackSignalKind, SkillOutcomeAttribution,
+    SkillReasonCode, SkillTerminalOutcome,
 };
 use zen_agent_ports::{SkillEffectivenessFeedbackStorePort, SkillFeedbackApplyStatus};
 
@@ -170,6 +171,22 @@ pub enum AutomaticRecordingDisposition {
     FailedDiagnostically,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttributedSkill {
+    pub stable_skill_name: String,
+    pub lifecycle_version_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalOutcomeFact {
+    pub workspace_id: String,
+    pub task_id: String,
+    pub session_id: Option<String>,
+    pub attached_skills: Vec<AttributedSkill>,
+    pub outcome: SkillTerminalOutcome,
+    pub occurred_at: OffsetDateTime,
+}
+
 #[derive(Debug)]
 pub struct SkillEffectivenessLearningService {
     feedback_store: Arc<dyn SkillEffectivenessFeedbackStorePort>,
@@ -310,6 +327,85 @@ impl SkillEffectivenessLearningService {
         .await
     }
 
+    pub async fn record_terminal_outcome(
+        &self,
+        fact: TerminalOutcomeFact,
+    ) -> AutomaticRecordingDisposition {
+        let stable_names = fact
+            .attached_skills
+            .iter()
+            .map(|skill| skill.stable_skill_name.clone())
+            .collect::<Vec<_>>();
+        match attribute_skill_terminal_outcome(&stable_names, fact.outcome.clone()) {
+            SkillOutcomeAttribution::Attributed {
+                stable_skill_name,
+                signal_kind,
+            } => {
+                let lifecycle_version_id = fact
+                    .attached_skills
+                    .iter()
+                    .find(|skill| {
+                        skill.stable_skill_name.trim().to_ascii_lowercase() == stable_skill_name
+                    })
+                    .and_then(|skill| skill.lifecycle_version_id.clone());
+                let key = format!(
+                    "feedback:outcome:{}:{}",
+                    fact.task_id,
+                    signal_kind.as_str()
+                );
+                self.apply_automatic(
+                    SkillFeedbackOperation::TerminalOutcome,
+                    fact.workspace_id,
+                    stable_skill_name,
+                    lifecycle_version_id,
+                    fact.session_id,
+                    Some(fact.task_id),
+                    signal_kind,
+                    None,
+                    fact.occurred_at,
+                    key,
+                )
+                .await
+            }
+            SkillOutcomeAttribution::NoAttachedSkill => {
+                self.record_attribution_skip(
+                    &fact,
+                    None,
+                    OutcomeAttributionSkipReason::NoAttachedSkill,
+                );
+                AutomaticRecordingDisposition::Skipped
+            }
+            SkillOutcomeAttribution::AmbiguousMultipleSkills { .. } => {
+                self.record_attribution_skip(
+                    &fact,
+                    None,
+                    OutcomeAttributionSkipReason::AmbiguousMultipleSkills,
+                );
+                AutomaticRecordingDisposition::Skipped
+            }
+            SkillOutcomeAttribution::InvalidAttachedSkillName => {
+                self.record_attribution_skip(
+                    &fact,
+                    None,
+                    OutcomeAttributionSkipReason::InvalidAttachedSkillName,
+                );
+                AutomaticRecordingDisposition::Skipped
+            }
+            SkillOutcomeAttribution::UnsupportedOutcome { .. } => {
+                let stable_skill_name = fact
+                    .attached_skills
+                    .first()
+                    .map(|skill| skill.stable_skill_name.clone());
+                self.record_attribution_skip(
+                    &fact,
+                    stable_skill_name,
+                    OutcomeAttributionSkipReason::UnsupportedOutcome,
+                );
+                AutomaticRecordingDisposition::Skipped
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn apply_automatic(
         &self,
@@ -385,5 +481,22 @@ impl SkillEffectivenessLearningService {
             category,
             sequence,
         ));
+    }
+
+    fn record_attribution_skip(
+        &self,
+        fact: &TerminalOutcomeFact,
+        stable_skill_name: Option<String>,
+        reason: OutcomeAttributionSkipReason,
+    ) {
+        let sequence = self.diagnostic_sequence.fetch_add(1, Ordering::Relaxed);
+        self.diagnostics
+            .record(SkillFeedbackDiagnostic::outcome_attribution_skipped(
+                fact.occurred_at,
+                fact.workspace_id.clone(),
+                stable_skill_name,
+                reason,
+                sequence,
+            ));
     }
 }
