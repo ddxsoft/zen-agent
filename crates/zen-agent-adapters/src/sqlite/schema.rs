@@ -941,6 +941,111 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS skill_effectiveness_aggregates (
+            workspace_id TEXT NOT NULL,
+            stable_skill_name TEXT NOT NULL,
+            lifecycle_version_id TEXT NOT NULL DEFAULT '',
+            recommended_count INTEGER NOT NULL DEFAULT 0 CHECK (recommended_count >= 0),
+            selected_count INTEGER NOT NULL DEFAULT 0 CHECK (selected_count >= 0),
+            attached_count INTEGER NOT NULL DEFAULT 0 CHECK (attached_count >= 0),
+            succeeded_outcome_count INTEGER NOT NULL DEFAULT 0 CHECK (succeeded_outcome_count >= 0),
+            failed_outcome_count INTEGER NOT NULL DEFAULT 0 CHECK (failed_outcome_count >= 0),
+            helpful_count INTEGER NOT NULL DEFAULT 0 CHECK (helpful_count >= 0),
+            unhelpful_count INTEGER NOT NULL DEFAULT 0 CHECK (unhelpful_count >= 0),
+            needs_review_count INTEGER NOT NULL DEFAULT 0 CHECK (needs_review_count >= 0),
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (workspace_id, stable_skill_name, lifecycle_version_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS skill_effectiveness_reason_counts (
+            workspace_id TEXT NOT NULL,
+            stable_skill_name TEXT NOT NULL,
+            lifecycle_version_id TEXT NOT NULL DEFAULT '',
+            reason_code TEXT NOT NULL,
+            count INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
+            PRIMARY KEY (workspace_id, stable_skill_name, lifecycle_version_id, reason_code),
+            FOREIGN KEY(workspace_id, stable_skill_name, lifecycle_version_id)
+                REFERENCES skill_effectiveness_aggregates(workspace_id, stable_skill_name, lifecycle_version_id)
+                ON DELETE CASCADE
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS skill_effectiveness_evidence (
+            evidence_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+            workspace_id TEXT NOT NULL,
+            stable_skill_name TEXT NOT NULL,
+            lifecycle_version_id TEXT NOT NULL DEFAULT '',
+            polarity TEXT NOT NULL CHECK (polarity IN ('POSITIVE', 'NEGATIVE')),
+            occurred_at TEXT NOT NULL,
+            signal_kind TEXT NOT NULL,
+            reason_code TEXT,
+            session_id TEXT,
+            task_id TEXT,
+            FOREIGN KEY(workspace_id, stable_skill_name, lifecycle_version_id)
+                REFERENCES skill_effectiveness_aggregates(workspace_id, stable_skill_name, lifecycle_version_id)
+                ON DELETE CASCADE
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_skill_effectiveness_evidence_trim
+        ON skill_effectiveness_evidence(
+            workspace_id,
+            stable_skill_name,
+            lifecycle_version_id,
+            polarity,
+            evidence_sequence DESC
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS skill_effectiveness_idempotency_keys (
+            accepted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+            workspace_id TEXT NOT NULL,
+            stable_skill_name TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            accepted_at TEXT NOT NULL,
+            UNIQUE(workspace_id, stable_skill_name, idempotency_key)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_skill_effectiveness_idempotency_trim
+        ON skill_effectiveness_idempotency_keys(
+            workspace_id,
+            stable_skill_name,
+            accepted_sequence DESC
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS tool_calls (
             tool_call_id TEXT PRIMARY KEY,
             task_id TEXT NOT NULL,
