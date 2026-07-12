@@ -1429,6 +1429,30 @@ impl ExtensionControl for ControlPlaneGrpc {
             },
         ))
     }
+    async fn preview_skill_daily_plan(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::PreviewSkillDailyPlanRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::PreviewSkillDailyPlanReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .preview_skill_daily_plan(zen_agent_app::PreviewSkillDailyPlanRequest {
+                workspace_id: request.workspace_id,
+                focus_skill_name: request.focus_skill_name,
+                prompt_preview: request.prompt_preview,
+                active_skill_names: request.active_skill_names,
+                limit: request.limit,
+            })
+            .await
+            .map_err(map_skill_daily_plan_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::PreviewSkillDailyPlanReply {
+                snapshot: Some(map_skill_daily_plan_snapshot(&snapshot)?),
+            },
+        ))
+    }
     async fn create_skill_package(
         &self,
         request: tonic::Request<zen_agent_proto::control::CreateSkillPackageRequest>,
@@ -6434,6 +6458,64 @@ fn map_skill_authoring_dry_run_snapshot(
         side_effects: snapshot.side_effects().as_str().to_owned(),
     }
 }
+fn map_skill_daily_plan_snapshot(
+    snapshot: &zen_agent_app::SkillDailyPlanSnapshot,
+) -> Result<zen_agent_proto::control::SkillDailyPlanSnapshot, tonic::Status> {
+    Ok(zen_agent_proto::control::SkillDailyPlanSnapshot {
+        mode: snapshot.mode().as_str().to_owned(),
+        catalog_generated_at: snapshot
+            .catalog_generated_at()
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|error| {
+                tonic::Status::internal(format!(
+                    "skill daily plan timestamp format failed: {error}"
+                ))
+            })?,
+        generated_at: snapshot
+            .generated_at()
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|error| {
+                tonic::Status::internal(format!(
+                    "skill daily plan timestamp format failed: {error}"
+                ))
+            })?,
+        active_skill_names: snapshot.active_skill_names().to_vec(),
+        items: snapshot
+            .items()
+            .iter()
+            .map(map_skill_daily_action_item)
+            .collect(),
+        unknown_active_skill_names: snapshot.unknown_active_skill_names().to_vec(),
+        next_action: snapshot
+            .next_action()
+            .map(|action| action.as_str().to_owned()),
+        human_summary: snapshot.human_summary().to_owned(),
+    })
+}
+
+fn map_skill_daily_action_item(
+    item: &zen_agent_app::SkillDailyActionItem,
+) -> zen_agent_proto::control::SkillDailyActionItem {
+    zen_agent_proto::control::SkillDailyActionItem {
+        stable_name: item.stable_name().to_owned(),
+        display_name: item.display_name().to_owned(),
+        availability: item.availability().as_str().to_owned(),
+        recommendation_posture: item
+            .recommendation_posture()
+            .map(|posture| posture.as_str().to_owned()),
+        recommendation_score: item.recommendation_score(),
+        reason_codes: item
+            .reason_codes()
+            .iter()
+            .map(|reason| reason.as_str().to_owned())
+            .collect(),
+        next_action: item.next_action().as_str().to_owned(),
+        command_hint: item.command_hint().map(str::to_owned),
+        requires_confirmation: item.requires_confirmation(),
+        is_directly_usable: item.is_directly_usable(),
+        human_summary: item.human_summary().to_owned(),
+    }
+}
 fn map_skill_recommendation_snapshot(
     snapshot: &zen_agent_app::SkillRecommendationSnapshot,
 ) -> Result<zen_agent_proto::control::SkillRecommendationSnapshot, tonic::Status> {
@@ -6692,6 +6774,22 @@ fn map_skill_authoring_error(error: anyhow::Error) -> tonic::Status {
         };
     }
     tonic::Status::internal("skill authoring operation failed")
+}
+fn map_skill_daily_plan_error(error: anyhow::Error) -> tonic::Status {
+    if let Some(daily_plan_error) = error.downcast_ref::<zen_agent_app::SkillDailyPlanError>() {
+        match daily_plan_error {
+            zen_agent_app::SkillDailyPlanError::Validation(validation) => {
+                return tonic::Status::invalid_argument(validation.to_string());
+            }
+            zen_agent_app::SkillDailyPlanError::SkillNotFound { stable_name } => {
+                return tonic::Status::not_found(format!(
+                    "skill daily plan target not found: {stable_name}"
+                ));
+            }
+            zen_agent_app::SkillDailyPlanError::UnsafeSnapshot { .. } => {}
+        }
+    }
+    internal_error(error)
 }
 fn map_skill_recommendation_error(error: anyhow::Error) -> tonic::Status {
     if let Some(validation) =

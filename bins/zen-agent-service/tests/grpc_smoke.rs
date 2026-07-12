@@ -59,12 +59,12 @@ use zen_agent_proto::control::{
     ListSkillCandidatesRequest, ListSkillCatalogRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListTaskGraphsRequest, ListTasksRequest,
     McpAuthorizationGrantIntent, McpServerAuthorizationStartSnapshot,
-    OverrideMemoryImportanceRequest, PollChannelTransportRequest, RecallMemoryOnDemandRequest,
-    RecommendSkillsRequest, RecordCanaryPromotionAssessmentRequest, ReductionMetricsRollupKey,
-    RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
-    ResumeParentFromTaskGraphRequest, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
-    ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest,
-    RevokeMcpAuthorizationRequest, RevokeRememberedApprovalRequest,
+    OverrideMemoryImportanceRequest, PollChannelTransportRequest, PreviewSkillDailyPlanRequest,
+    RecallMemoryOnDemandRequest, RecommendSkillsRequest, RecordCanaryPromotionAssessmentRequest,
+    ReductionMetricsRollupKey, RefreshRemoteRegistryRequest, ResetProfileFactsRequest,
+    RespondApprovalRequest, ResumeParentFromTaskGraphRequest, ResumeSessionRequest,
+    ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest,
+    ReviewSkillCandidateRequest, RevokeMcpAuthorizationRequest, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
     StartMcpAuthorizationRequest, StartSessionRequest, SubmitChannelIngressRequest,
@@ -1198,6 +1198,142 @@ async fn grpc_skill_recommendation_maps_snapshot_and_validation_status() -> Resu
     Ok(())
 }
 
+#[tokio::test]
+async fn grpc_skill_daily_plan_preserves_focus_snapshot_and_unknown_codes() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let package_dir = layout.profile_dir.join("skills").join("pdf");
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        "---\nname: skill.pdf\ndescription: Read PDF documents.\nversion: 1.0.0\ncategory: documents\ntags:\n  - pdf\n---\nRead PDF documents.\n",
+    )?;
+
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+
+    let reply = client
+        .preview_skill_daily_plan(PreviewSkillDailyPlanRequest {
+            workspace_id: "workspace.default".to_owned(),
+            focus_skill_name: Some("skill.pdf".to_owned()),
+            prompt_preview: None,
+            active_skill_names: vec!["skill.unknown".to_owned()],
+            limit: 5,
+        })
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("daily plan snapshot");
+
+    assert_eq!(reply.mode, "skill.daily_plan.focus");
+    assert_eq!(reply.active_skill_names, ["skill.unknown"]);
+    assert!(reply.unknown_active_skill_names.is_empty());
+    assert!(!reply.catalog_generated_at.is_empty());
+    assert!(!reply.generated_at.is_empty());
+    assert_eq!(reply.items.len(), 1);
+    assert_eq!(reply.items[0].stable_name, "skill.pdf");
+    assert_eq!(reply.items[0].availability, "skill.catalog.review_needed");
+    assert!(reply.items[0]
+        .reason_codes
+        .contains(&"skill.catalog.no_active_version".to_owned()));
+    assert_eq!(reply.items[0].next_action, "skill.catalog.review_lifecycle");
+    assert!(!reply.items[0].is_directly_usable);
+    assert!(reply.items[0]
+        .command_hint
+        .as_deref()
+        .is_some_and(|hint| { hint.contains("skill.pdf") && !hint.contains("skill.unknown") }));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_skill_daily_plan_maps_validation_and_not_found_statuses() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+
+    for request in [
+        PreviewSkillDailyPlanRequest {
+            workspace_id: "workspace.default".to_owned(),
+            focus_skill_name: Some("skill.safe-execution".to_owned()),
+            prompt_preview: Some("safe execution".to_owned()),
+            active_skill_names: vec![],
+            limit: 5,
+        },
+        PreviewSkillDailyPlanRequest {
+            workspace_id: "workspace.default".to_owned(),
+            focus_skill_name: None,
+            prompt_preview: None,
+            active_skill_names: vec![],
+            limit: 5,
+        },
+        PreviewSkillDailyPlanRequest {
+            workspace_id: "workspace.default".to_owned(),
+            focus_skill_name: None,
+            prompt_preview: Some("   ".to_owned()),
+            active_skill_names: vec![],
+            limit: 5,
+        },
+    ] {
+        let status = client
+            .preview_skill_daily_plan(request)
+            .await
+            .expect_err("invalid daily plan request must fail");
+        assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    }
+
+    let missing = client
+        .preview_skill_daily_plan(PreviewSkillDailyPlanRequest {
+            workspace_id: "workspace.default".to_owned(),
+            focus_skill_name: Some("skill.missing".to_owned()),
+            prompt_preview: None,
+            active_skill_names: vec![],
+            limit: 5,
+        })
+        .await
+        .expect_err("missing focus skill must fail");
+    assert_eq!(missing.code(), tonic::Code::NotFound);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+#[test]
+fn grpc_skill_daily_plan_is_mapping_only() {
+    let source = include_str!("../src/grpc.rs");
+    let method = source
+        .split("async fn preview_skill_daily_plan")
+        .nth(1)
+        .expect("preview_skill_daily_plan method")
+        .split("async fn create_skill_package")
+        .next()
+        .expect("preview_skill_daily_plan method body");
+
+    assert_eq!(method.matches(".preview_skill_daily_plan(").count(), 1);
+    assert!(method.contains("zen_agent_app::PreviewSkillDailyPlanRequest"));
+    for forbidden in [
+        "evaluate_skill_recommendations",
+        "score_skill_recommendation_text",
+        "list_skill_catalog",
+        "sort",
+        "Command::",
+        "ToolExecutor",
+        "McpClient",
+        "enable_skill",
+        "activate",
+        "transcript",
+    ] {
+        assert!(
+            !method.contains(forbidden),
+            "gRPC daily plan method contains transport-forbidden logic: {forbidden}"
+        );
+    }
+}
 #[test]
 fn grpc_skill_recommendation_is_mapping_only() {
     let source = include_str!("../src/grpc.rs");

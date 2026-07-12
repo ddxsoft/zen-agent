@@ -9997,3 +9997,35 @@ fn v0133_m2_daily_plan_application_path_is_bounded_and_delegating() {
         }
     }
 }
+
+#[test]
+fn v0133_m2_transport_daily_plan_rpc_is_mapping_only() {
+    let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("workspace root");
+    let service =
+        std::fs::read_to_string(workspace_root.join("bins/zen-agent-service/src/grpc.rs"))
+            .expect("grpc service source");
+    let method = method_body(&service, "preview_skill_daily_plan");
+
+    assert_eq!(method.matches(".preview_skill_daily_plan(").count(), 1);
+    assert!(method.contains("zen_agent_app::PreviewSkillDailyPlanRequest"));
+    for forbidden in [
+        "evaluate_skill_recommendations",
+        "score_skill_recommendation_text",
+        "list_skill_catalog",
+        "sort",
+        "Command::",
+        "ToolExecutor",
+        "McpClient",
+        "enable_skill",
+        "activate",
+        "transcript",
+    ] {
+        assert!(
+            !method.contains(forbidden),
+            "daily plan transport contains forbidden logic: {forbidden}"
+        );
+    }
+}
