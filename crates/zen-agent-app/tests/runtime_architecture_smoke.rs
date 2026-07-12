@@ -10133,3 +10133,38 @@ fn v0133_m2_client_daily_plan_api_is_typed_and_mapping_only() {
         }
     }
 }
+
+#[test]
+fn v0134_m4_typed_feedback_transport_preserves_application_ownership() {
+    let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("workspace root");
+    let proto = std::fs::read_to_string(
+        workspace_root.join("crates/zen-agent-proto/proto/zen_agent/control_plane.proto"),
+    )
+    .expect("control-plane proto");
+    let client = std::fs::read_to_string(
+        workspace_root.join("crates/zen-agent-client/src/skill_effectiveness.rs"),
+    )
+    .expect("skill effectiveness client");
+    let grpc = std::fs::read_to_string(workspace_root.join("bins/zen-agent-service/src/grpc.rs"))
+        .expect("grpc service source");
+    let recommendation = std::fs::read_to_string(
+        workspace_root.join("crates/zen-agent-app/src/extensions/skill_recommendation.rs"),
+    )
+    .expect("recommendation source");
+    let record_handler = method_body(&grpc, "record_explicit_skill_feedback");
+    let get_handler = method_body(&grpc, "get_skill_effectiveness_feedback");
+
+    assert!(!proto.contains("rpc RecordSkillFeedbackSignal"));
+    assert!(proto.contains("rpc RecordExplicitSkillFeedback"));
+    assert!(proto.contains("rpc GetSkillEffectivenessFeedback"));
+    assert!(!client.contains("negative_ratio"));
+    assert!(!client.contains("consider_disable =>"));
+    for handler in [&record_handler, &get_handler] {
+        assert!(!handler.contains("set_skill_package_state("));
+        assert!(!handler.contains("command_hint.parse"));
+    }
+    assert!(recommendation.contains(".clamp(0, 100)"));
+}
