@@ -3,7 +3,10 @@ use std::{collections::BTreeSet, error::Error, fmt};
 use time::OffsetDateTime;
 use zen_agent_domain::{SkillActionReasonCode, SkillDailyPlanMode};
 
-use super::skill_daily_plan_projection::{SkillDailyActionItem, SkillDailyPlanSnapshotSafetyError};
+use super::skill_daily_plan_projection::{
+    validate_code_safe_snapshot_value, validate_summary_text, SkillDailyActionItem,
+    SkillDailyPlanSnapshotSafetyError,
+};
 
 pub const DEFAULT_SKILL_DAILY_PLAN_LIMIT: u32 = 5;
 pub const MAX_SKILL_DAILY_PLAN_LIMIT: u32 = 20;
@@ -262,7 +265,7 @@ pub fn build_focused_skill_daily_plan(
         items: vec![item],
         unknown_active_skill_names: Vec::new(),
         next_action,
-        human_summary,
+        human_summary: validate_summary_text(&human_summary, "human_summary")?,
     })
 }
 pub fn build_recommended_skill_daily_plan(
@@ -286,10 +289,7 @@ pub fn build_recommended_skill_daily_plan(
     let mut validated_unknown_active_skill_names =
         Vec::with_capacity(unknown_active_skill_names.len());
     for name in unknown_active_skill_names {
-        let normalized =
-            normalize_code_safe_name(&name).ok_or(SkillDailyPlanSnapshotSafetyError {
-                field: "unknown_active_skill_names",
-            })?;
+        let normalized = validate_code_safe_snapshot_value(&name, "unknown_active_skill_names")?;
         validated_unknown_active_skill_names.push(normalized);
     }
 
@@ -301,6 +301,6 @@ pub fn build_recommended_skill_daily_plan(
         items,
         unknown_active_skill_names: validated_unknown_active_skill_names,
         next_action,
-        human_summary,
+        human_summary: validate_summary_text(&human_summary, "human_summary")?,
     })
 }

@@ -6,6 +6,9 @@ use zen_agent_domain::{
 
 use super::skill_daily_plan::{normalize_code_safe_name, MAX_SKILL_DAILY_PLAN_NAME_BYTES};
 
+pub const MAX_SKILL_DAILY_PLAN_SUMMARY_BYTES: usize = 512;
+pub const MAX_SKILL_DAILY_PLAN_COMMAND_HINT_BYTES: usize = 256;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillDailyPlanSnapshotSafetyError {
     pub field: &'static str,
@@ -95,17 +98,17 @@ impl SkillDailyActionItem {
 pub fn project_skill_daily_action_item(
     input: SkillDailyActionItemInput,
 ) -> Result<SkillDailyActionItem, SkillDailyPlanSnapshotSafetyError> {
-    let stable_name =
-        normalize_code_safe_name(&input.stable_name).ok_or(SkillDailyPlanSnapshotSafetyError {
-            field: "stable_name",
-        })?;
-    if input.display_name.trim().is_empty()
-        || input.display_name.trim().len() > MAX_SKILL_DAILY_PLAN_NAME_BYTES
-    {
-        return Err(SkillDailyPlanSnapshotSafetyError {
-            field: "display_name",
-        });
+    let stable_name = validate_code_safe_snapshot_value(&input.stable_name, "stable_name")?;
+    let display_name = validate_bounded_safe_text(
+        input.display_name.trim(),
+        MAX_SKILL_DAILY_PLAN_NAME_BYTES,
+        "display_name",
+    )?;
+    for reason in &input.reason_codes {
+        validate_code_safe_snapshot_value(reason.as_str(), "reason_codes")?;
     }
+    validate_code_safe_snapshot_value(input.next_action.as_str(), "next_action")?;
+    let human_summary = validate_summary_text(&input.human_summary, "human_summary")?;
 
     let (command_hint, requires_confirmation, is_directly_usable) = match &input.next_action {
         SkillActionReasonCode::UseRecommendedSkill | SkillActionReasonCode::UseActiveVersion => {
@@ -142,18 +145,113 @@ pub fn project_skill_daily_action_item(
         | SkillActionReasonCode::NoReliableRecommendation
         | SkillActionReasonCode::Unknown(_) => (None, false, false),
     };
+    if command_hint
+        .as_ref()
+        .is_some_and(|hint| hint.len() > MAX_SKILL_DAILY_PLAN_COMMAND_HINT_BYTES)
+    {
+        return Err(SkillDailyPlanSnapshotSafetyError {
+            field: "command_hint",
+        });
+    }
 
     Ok(SkillDailyActionItem {
         stable_name,
-        display_name: input.display_name.trim().to_owned(),
+        display_name,
         availability: input.availability,
         recommendation_posture: input.recommendation_posture,
         recommendation_score: input.recommendation_score,
         reason_codes: input.reason_codes,
         next_action: input.next_action,
-        human_summary: input.human_summary,
+        human_summary,
         command_hint,
         requires_confirmation,
         is_directly_usable,
     })
+}
+
+pub(crate) fn validate_code_safe_snapshot_value(
+    value: &str,
+    field: &'static str,
+) -> Result<String, SkillDailyPlanSnapshotSafetyError> {
+    normalize_code_safe_name(value).ok_or(SkillDailyPlanSnapshotSafetyError { field })
+}
+
+pub(crate) fn validate_summary_text(
+    value: &str,
+    field: &'static str,
+) -> Result<String, SkillDailyPlanSnapshotSafetyError> {
+    validate_safe_text(value, field)?;
+    Ok(truncate_utf8_with_ellipsis(
+        value.trim(),
+        MAX_SKILL_DAILY_PLAN_SUMMARY_BYTES,
+    ))
+}
+
+fn validate_bounded_safe_text(
+    value: &str,
+    maximum_bytes: usize,
+    field: &'static str,
+) -> Result<String, SkillDailyPlanSnapshotSafetyError> {
+    validate_safe_text(value, field)?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.len() > maximum_bytes {
+        return Err(SkillDailyPlanSnapshotSafetyError { field });
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn validate_safe_text(
+    value: &str,
+    field: &'static str,
+) -> Result<(), SkillDailyPlanSnapshotSafetyError> {
+    let lower = value.to_ascii_lowercase();
+    for marker in [
+        "api_key=",
+        "access_token=",
+        "refresh_token=",
+        "secret=",
+        "bearer ",
+        "sk-",
+    ] {
+        if lower.contains(marker) {
+            return Err(SkillDailyPlanSnapshotSafetyError { field });
+        }
+    }
+    if looks_like_absolute_path(value) {
+        return Err(SkillDailyPlanSnapshotSafetyError { field });
+    }
+    Ok(())
+}
+
+fn looks_like_absolute_path(value: &str) -> bool {
+    value.contains("\\\\")
+        || value
+            .split_whitespace()
+            .any(|part| is_drive_absolute(part) || is_unix_absolute(part))
+}
+
+fn is_drive_absolute(part: &str) -> bool {
+    let bytes = part.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+}
+
+fn is_unix_absolute(part: &str) -> bool {
+    part.starts_with('/') && part[1..].contains('/')
+}
+
+fn truncate_utf8_with_ellipsis(value: &str, maximum_bytes: usize) -> String {
+    if value.len() <= maximum_bytes {
+        return value.to_owned();
+    }
+    let ellipsis = "…";
+    let mut end = maximum_bytes.saturating_sub(ellipsis.len());
+    while !value.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    let mut truncated = value[..end].to_owned();
+    truncated.push_str(ellipsis);
+    truncated
 }

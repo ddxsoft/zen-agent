@@ -9887,3 +9887,41 @@ fn v0132_m3_dry_run_has_no_execution_or_mutation_capability() {
         );
     }
 }
+#[test]
+fn v0133_m1_daily_plan_contract_is_pure_and_capability_free() {
+    let source = [
+        app_source("extensions/skill_daily_plan.rs"),
+        app_source("extensions/skill_daily_plan_projection.rs"),
+    ]
+    .join("\n");
+
+    for forbidden in [
+        "std::fs",
+        "tokio",
+        "async fn",
+        "Arc<dyn",
+        "Port",
+        "Store",
+        "reqwest",
+        "Command::",
+        "spawn",
+        "ToolExecutor",
+        "McpClient",
+        "SkillPackageWriter",
+        "catalog_projection_fresh",
+        "recommend_skills",
+        "score_skill_recommendation",
+        "evaluate_skill_availability",
+        "activate",
+        "enable_skill",
+        "import_skill",
+        "rollback",
+        "transcript",
+        "session",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "v0.13.3 M1 daily plan contract contains forbidden token: {forbidden}"
+        );
+    }
+}

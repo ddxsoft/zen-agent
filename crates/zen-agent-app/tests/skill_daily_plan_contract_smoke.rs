@@ -355,3 +355,82 @@ fn projected_recommendation(stable_name: &str, score: u32) -> zen_agent_app::Ski
 fn timestamp(seconds: i64) -> time::OffsetDateTime {
     time::OffsetDateTime::from_unix_timestamp(seconds).unwrap()
 }
+#[test]
+fn daily_plan_snapshot_bounds_utf8_and_rejects_sensitive_text() {
+    let long = "界".repeat(300);
+    let item = project_skill_daily_action_item(SkillDailyActionItemInput {
+        human_summary: long,
+        ..action_input(SkillActionReasonCode::InspectPackage)
+    })
+    .unwrap();
+    assert!(item.human_summary().len() <= 512);
+    assert!(std::str::from_utf8(item.human_summary().as_bytes()).is_ok());
+
+    for unsafe_text in [
+        "api_key=secret",
+        "Bearer secret.token",
+        "C:\\Users\\name\\skill",
+        "/home/name/skill",
+    ] {
+        let result = project_skill_daily_action_item(SkillDailyActionItemInput {
+            human_summary: unsafe_text.into(),
+            ..action_input(SkillActionReasonCode::InspectPackage)
+        });
+        assert!(result.is_err(), "accepted unsafe summary: {unsafe_text}");
+    }
+}
+
+#[test]
+fn daily_plan_snapshot_rejects_unsafe_display_unknown_codes_hints_and_plan_summaries() {
+    let unsafe_display = project_skill_daily_action_item(SkillDailyActionItemInput {
+        display_name: "C:\\Users\\name\\skill".into(),
+        ..action_input(SkillActionReasonCode::InspectPackage)
+    });
+    assert!(unsafe_display.is_err());
+
+    let unsafe_reason = project_skill_daily_action_item(SkillDailyActionItemInput {
+        reason_codes: vec![SkillReasonCode::Unknown("future reason".into())],
+        ..action_input(SkillActionReasonCode::InspectPackage)
+    });
+    assert!(unsafe_reason.is_err());
+
+    let unsafe_action = project_skill_daily_action_item(SkillDailyActionItemInput {
+        next_action: SkillActionReasonCode::Unknown("future action".into()),
+        ..action_input(SkillActionReasonCode::InspectPackage)
+    });
+    assert!(unsafe_action.is_err());
+
+    let long_name = format!("skill.{}", "a".repeat(260));
+    let long_hint = project_skill_daily_action_item(SkillDailyActionItemInput {
+        stable_name: long_name,
+        next_action: SkillActionReasonCode::DryRunSkillPackage,
+        ..action_input(SkillActionReasonCode::InspectPackage)
+    });
+    assert!(long_hint.is_err());
+
+    let item = project_skill_daily_action_item(action_input(SkillActionReasonCode::InspectPackage))
+        .unwrap();
+    let unsafe_plan = build_focused_skill_daily_plan(
+        &validated_focus_request(),
+        timestamp(10),
+        timestamp(11),
+        item,
+        "secret=do-not-leak".into(),
+    );
+    assert!(unsafe_plan.is_err());
+
+    let recommendation = validated_recommendation_request();
+    let too_many = (0..21)
+        .map(|index| projected_recommendation(&format!("skill.{index:02}"), index))
+        .collect();
+    let too_many_result = build_recommended_skill_daily_plan(
+        &recommendation,
+        timestamp(10),
+        timestamp(11),
+        too_many,
+        vec![],
+        Some(SkillActionReasonCode::UseRecommendedSkill),
+        "Too many recommendations.".into(),
+    );
+    assert!(too_many_result.is_err());
+}
