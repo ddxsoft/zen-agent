@@ -92,6 +92,7 @@ pub(crate) struct LearningServiceDeps {
     pub extension_catalog: Arc<dyn ExtensionCatalogPort>,
     pub journal: Arc<dyn RuntimeEventJournal>,
     pub terminal_projection: Arc<dyn LearningTerminalProjectionPort>,
+    pub skill_effectiveness: Arc<crate::SkillEffectivenessLearningService>,
 }
 
 #[derive(Clone)]
@@ -106,6 +107,25 @@ impl LearningService {
 
     pub(crate) const fn service_name(&self) -> &'static str {
         "learning"
+    }
+
+    pub(crate) async fn record_explicit_skill_feedback(
+        &self,
+        request: crate::ExplicitSkillFeedbackRequest,
+    ) -> Result<
+        zen_agent_ports::ApplySkillFeedbackSignalResult,
+        crate::ExplicitSkillFeedbackError,
+    > {
+        self.deps
+            .skill_effectiveness
+            .record_explicit_feedback(request)
+            .await
+    }
+
+    pub(crate) fn inspect_skill_feedback_diagnostics(
+        &self,
+    ) -> Vec<crate::SkillFeedbackDiagnostic> {
+        self.deps.skill_effectiveness.diagnostics()
     }
 
     pub(crate) fn dependency_count(&self) -> usize {

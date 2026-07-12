@@ -1,4 +1,23 @@
 impl RuntimeArchitecture {
+    pub(crate) async fn record_explicit_skill_feedback(
+        &self,
+        request: crate::ExplicitSkillFeedbackRequest,
+    ) -> Result<
+        zen_agent_ports::ApplySkillFeedbackSignalResult,
+        crate::ExplicitSkillFeedbackError,
+    > {
+        self.services
+            .learning
+            .record_explicit_skill_feedback(request)
+            .await
+    }
+
+    pub(crate) fn inspect_skill_feedback_diagnostics(
+        &self,
+    ) -> Vec<crate::SkillFeedbackDiagnostic> {
+        self.services.learning.inspect_skill_feedback_diagnostics()
+    }
+
     pub(crate) async fn get_experience_record_for_task(
         &self,
         task_id: String,

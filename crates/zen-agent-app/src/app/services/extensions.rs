@@ -257,6 +257,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub remote_registry_evidence: Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
     pub remote_registry_review: Option<Arc<dyn RemoteRegistryReviewStorePort>>,
     pub executable_source_lifecycle: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
+    pub skill_effectiveness: Arc<crate::SkillEffectivenessLearningService>,
 }
 
 #[derive(Clone)]

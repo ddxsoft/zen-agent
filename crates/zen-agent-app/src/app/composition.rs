@@ -151,7 +151,8 @@ use zen_agent_ports::{
     PromptGuardPort, PromptGuardRequest, ReductionMetricsStorePort, RemoteRegistryCatalogPort,
     RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
     SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
+    SkillEffectivenessFeedbackStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort,
     TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
     ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
     ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery, WorkspaceReductionPolicyStorePort,
@@ -284,6 +285,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub profiles: Arc<dyn ProfileFactStorePort>,
     pub skill_candidates: Arc<dyn SkillCandidateStorePort>,
     pub skill_registry: Arc<dyn SkillRegistryStorePort>,
+    pub skill_effectiveness_feedback: Arc<dyn SkillEffectivenessFeedbackStorePort>,
     pub skill_package_state: Arc<dyn SkillPackageStateStorePort>,
     pub gateway_bindings: Arc<dyn GatewayBindingStorePort>,
     pub channels: Arc<dyn ChannelStorePort>,
@@ -499,6 +501,13 @@ impl RuntimeServices {
             Duration::from_secs(30),
             256,
         ));
+        let skill_effectiveness = Arc::new(
+            crate::SkillEffectivenessLearningService::with_skill_sources(
+                handles.skill_effectiveness_feedback.clone(),
+                handles.extensions.clone(),
+                handles.skill_registry.clone(),
+            ),
+        );
         let extensions = Arc::new(ExtensionService::new(ExtensionServiceDeps {
             catalog: handles.extensions.clone(),
             package_state: handles.skill_package_state.clone(),
@@ -528,6 +537,7 @@ impl RuntimeServices {
             remote_registry_evidence: options.remote_registry_evidence_store.clone(),
             remote_registry_review: options.remote_registry_review_store.clone(),
             executable_source_lifecycle: options.executable_source_lifecycle_store.clone(),
+            skill_effectiveness: skill_effectiveness.clone(),
         }));
         let learning = Arc::new(LearningService::new(LearningServiceDeps {
             experiences: handles.experiences.clone(),
@@ -542,6 +552,7 @@ impl RuntimeServices {
             extension_catalog: handles.extensions.clone(),
             journal: session.clone(),
             terminal_projection: stewardship.clone(),
+            skill_effectiveness,
         }));
         let side_effects = Arc::new(RuntimeSideEffectBridge::new(RuntimeSideEffectBridgeDeps {
             hook_lifecycle_observer: options.hook_lifecycle_observer.clone(),

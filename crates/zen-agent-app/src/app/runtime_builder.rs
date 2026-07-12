@@ -24,7 +24,8 @@ use zen_agent_ports::{
     PolicyEvaluatorPort, ProfileFactStorePort, ReductionMetricsStorePort,
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
+    SkillEffectivenessFeedbackStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort,
     TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
     ToolCallStorePort, ToolExecutorPort, ToolRegistryPort, WorkspaceReductionPolicyStorePort,
 };
@@ -706,7 +707,7 @@ where
     H: ExperienceRecordStorePort + LearningIntentStorePort + Clone + Send + Sync + 'static,
     I: ProfileFactStorePort + Clone + 'static,
     J: SkillCandidateStorePort + Clone + 'static,
-    L: SkillRegistryStorePort + Clone + 'static,
+    L: SkillRegistryStorePort + SkillEffectivenessFeedbackStorePort + Clone + 'static,
     G: GatewayBindingStorePort + ChannelStorePort + Clone + 'static,
     U: StewardshipStorePort + AutonomyStorePort + Clone + 'static,
 {
@@ -754,6 +755,7 @@ where
             profiles: Arc::new(profile_fact_store.clone()),
             skill_candidates: Arc::new(skill_candidate_store.clone()),
             skill_registry: Arc::new(skill_registry_store.clone()),
+            skill_effectiveness_feedback: Arc::new(skill_registry_store.clone()),
             skill_package_state: skill_package_state_store,
             gateway_bindings: channel_handle.clone(),
             channels: channel_handle,

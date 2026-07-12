@@ -19,6 +19,20 @@ impl<'a> LearningAppService<'a> {
         Self { service }
     }
 
+    pub async fn record_explicit_skill_feedback(
+        &self,
+        request: crate::ExplicitSkillFeedbackRequest,
+    ) -> Result<
+        zen_agent_ports::ApplySkillFeedbackSignalResult,
+        crate::ExplicitSkillFeedbackError,
+    > {
+        self.service.record_explicit_skill_feedback(request).await
+    }
+
+    pub fn inspect_skill_feedback_diagnostics(&self) -> Vec<crate::SkillFeedbackDiagnostic> {
+        self.service.inspect_skill_feedback_diagnostics()
+    }
+
     pub async fn get_experience_record_for_task(
         &self,
         task_id: String,

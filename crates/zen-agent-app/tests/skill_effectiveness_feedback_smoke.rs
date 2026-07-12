@@ -469,3 +469,23 @@ async fn explicit_store_failure_is_returned_without_automatic_diagnostic() {
     ));
     assert!(service.diagnostics().is_empty());
 }
+
+#[tokio::test]
+async fn composition_runtime_shares_sqlite_backed_explicit_feedback_recorder() {
+    let context = zen_agent_app::RuntimeTestBuilder::sqlite().build().await.unwrap();
+    let result = context
+        .app
+        .learning()
+        .record_explicit_skill_feedback(explicit_request(
+            "runtime-request-1",
+            ExplicitSkillFeedbackChoice::Helpful,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(result.status, SkillFeedbackApplyStatus::Applied);
+    assert!(context
+        .app
+        .learning()
+        .inspect_skill_feedback_diagnostics()
+        .is_empty());
+}
