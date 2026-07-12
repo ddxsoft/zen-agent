@@ -191,6 +191,69 @@ impl DashboardPanels {
         ])
     }
 
+    pub fn take_skills_intent(&mut self) -> Option<skills_tab::SkillsIntent> {
+        self.panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .and_then(skills_tab::SkillsTab::take_pending_intent)
+    }
+
+    pub fn set_skills_catalog(
+        &mut self,
+        snapshot: crate::client::SkillCatalogProjectionSnapshot,
+    ) -> bool {
+        self.panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .map(|panel| panel.set_catalog(snapshot))
+            .is_some()
+    }
+
+    pub fn set_skills_catalog_error(&mut self, message: String) -> bool {
+        self.panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .map(|panel| panel.set_catalog_error(message))
+            .is_some()
+    }
+
+    pub fn set_skills_recommendation_plan(
+        &mut self,
+        snapshot: crate::client::SkillDailyPlanSnapshot,
+    ) -> bool {
+        self.panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .map(|panel| panel.set_recommendation_plan(snapshot))
+            .is_some()
+    }
+
+    pub fn set_skills_focus_plan(
+        &mut self,
+        skill_name: String,
+        snapshot: crate::client::SkillDailyPlanSnapshot,
+    ) -> bool {
+        self.panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .map(|panel| panel.set_focus_plan(skill_name, snapshot))
+            .is_some()
+    }
+
+    pub fn set_skills_plan_error(&mut self, skill_name: Option<String>, message: String) -> bool {
+        self.panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .map(|panel| panel.set_plan_error(skill_name, message))
+            .is_some()
+    }
+
+    #[doc(hidden)]
+    pub fn skills_refresh_key_for_test(&mut self) {
+        if let Some(panel) = self
+            .panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+        {
+            panel.handle_key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('r'),
+                crossterm::event::KeyModifiers::NONE,
+            ));
+        }
+    }
     pub fn set_status_snapshot(
         &mut self,
         snapshot: crate::client::ControlPlaneStatusSnapshot,

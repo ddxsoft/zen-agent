@@ -36,3 +36,210 @@ fn operator_panels_mount_skills_without_replacing_existing_tabs() {
         assert!(panels.has_panel_for_test(tab), "missing panel for {tab:?}");
     }
 }
+
+use zen_agent_tui::client::{
+    SkillCatalogActionCode, SkillCatalogAvailability, SkillCatalogDiagnosticsSummarySnapshot,
+    SkillCatalogEffectivenessSummarySnapshot, SkillCatalogEntryIdentitySnapshot,
+    SkillCatalogEntrySnapshot, SkillCatalogLifecycleSummarySnapshot, SkillCatalogPackageFormat,
+    SkillCatalogProjectionSnapshot, SkillCatalogReadinessSummarySnapshot, SkillCatalogScanVerdict,
+    SkillCatalogScopeMetadataSnapshot, SkillCatalogSourceKind, SkillDailyActionItemSnapshot,
+    SkillDailyPlanMode, SkillDailyPlanSnapshot, SkillRecommendationPosture,
+};
+use zen_agent_tui::dashboard::skills_tab::{SkillsIntent, SkillsTab};
+use zen_agent_tui::dashboard::DashboardTabPanel;
+
+fn catalog_entry(name: &str, availability: SkillCatalogAvailability) -> SkillCatalogEntrySnapshot {
+    SkillCatalogEntrySnapshot {
+        identity: SkillCatalogEntryIdentitySnapshot {
+            source_kind: SkillCatalogSourceKind::Workspace,
+            root_label: "workspace".to_owned(),
+            relative_package_path: Some(name.to_owned()),
+            stable_name: name.to_owned(),
+        },
+        display_name: name.to_uppercase(),
+        description: format!("{name} description"),
+        category: "testing".to_owned(),
+        tags: vec!["rust".to_owned()],
+        format: SkillCatalogPackageFormat::DirectorySkillPackage,
+        runtime_state: "ACTIVE".to_owned(),
+        scan_verdict: SkillCatalogScanVerdict::Allow,
+        is_attachable: matches!(availability, SkillCatalogAvailability::Ready),
+        diagnostics: SkillCatalogDiagnosticsSummarySnapshot {
+            posture: "clean".to_owned(),
+            highest_severity: None,
+            reason_codes: vec![],
+            issue_count: 0,
+            source_categories: vec![],
+        },
+        readiness: SkillCatalogReadinessSummarySnapshot {
+            posture: "ready".to_owned(),
+            missing_requirement_kinds: vec![],
+            missing_requirement_names: vec![],
+            reason_codes: vec![],
+        },
+        effectiveness: SkillCatalogEffectivenessSummarySnapshot {
+            posture: "effective".to_owned(),
+            usage_count: 4,
+            success_count: 3,
+            failure_count: 1,
+            reason_codes: vec![],
+        },
+        lifecycle: SkillCatalogLifecycleSummarySnapshot {
+            has_registry_entry: true,
+            has_active_version: true,
+            rollback_available: false,
+            readiness_posture: "ready".to_owned(),
+        },
+        availability,
+        reason_codes: vec![],
+        next_action: SkillCatalogActionCode::UseActiveVersion,
+        shadowed_sources: vec![],
+        human_summary: format!("{name} summary"),
+    }
+}
+
+fn catalog(entries: Vec<SkillCatalogEntrySnapshot>) -> SkillCatalogProjectionSnapshot {
+    SkillCatalogProjectionSnapshot {
+        scope: SkillCatalogScopeMetadataSnapshot {
+            workspace_id: "workspace-1".to_owned(),
+            source_roots: vec![],
+            readiness_revision: "rev-1".to_owned(),
+        },
+        generated_at: "2026-07-12T00:00:00Z".to_owned(),
+        entries,
+    }
+}
+
+fn plan_item(name: &str, usable: bool, command_hint: Option<&str>) -> SkillDailyActionItemSnapshot {
+    SkillDailyActionItemSnapshot {
+        stable_name: name.to_owned(),
+        display_name: name.to_uppercase(),
+        availability: if usable {
+            SkillCatalogAvailability::Ready
+        } else {
+            SkillCatalogAvailability::SetupNeeded
+        },
+        recommendation_posture: Some(if usable {
+            SkillRecommendationPosture::Recommended
+        } else {
+            SkillRecommendationPosture::SetupNeeded
+        }),
+        recommendation_score: Some(88),
+        reason_codes: vec![],
+        next_action: if usable {
+            SkillCatalogActionCode::UseRecommendedSkill
+        } else {
+            SkillCatalogActionCode::CompleteSetup
+        },
+        command_hint: command_hint.map(str::to_owned),
+        requires_confirmation: usable,
+        is_directly_usable: usable,
+        human_summary: format!("{name} plan summary"),
+    }
+}
+
+fn plan(item: SkillDailyActionItemSnapshot) -> SkillDailyPlanSnapshot {
+    SkillDailyPlanSnapshot {
+        mode: SkillDailyPlanMode::Focus,
+        catalog_generated_at: "catalog-at".to_owned(),
+        generated_at: "plan-at".to_owned(),
+        active_skill_names: vec![],
+        items: vec![item],
+        unknown_active_skill_names: vec![],
+        next_action: None,
+        human_summary: "daily plan".to_owned(),
+    }
+}
+
+#[test]
+fn catalog_selection_is_stable_and_detail_uses_typed_plan() {
+    let mut tab = SkillsTab::new();
+    tab.sync_chat_context(
+        Some("session-1".to_owned()),
+        vec![],
+        Some("review Rust".to_owned()),
+    );
+    tab.set_catalog(catalog(vec![
+        catalog_entry("alpha", SkillCatalogAvailability::Ready),
+        catalog_entry("beta", SkillCatalogAvailability::SetupNeeded),
+    ]));
+    tab.select_skill_for_test("beta");
+    tab.set_catalog(catalog(vec![
+        catalog_entry("beta", SkillCatalogAvailability::SetupNeeded),
+        catalog_entry("alpha", SkillCatalogAvailability::Ready),
+    ]));
+    tab.set_focus_plan(
+        "beta".to_owned(),
+        plan(plan_item("beta", false, Some("zen-agent skill setup beta"))),
+    );
+
+    assert_eq!(tab.selected_skill_name(), Some("beta"));
+    let rendered = tab
+        .draw_lines(&DashboardState::new(
+            "endpoint".to_owned(),
+            DashboardTab::Skills,
+            Some("session-1".to_owned()),
+        ))
+        .join("\n");
+    assert!(rendered.contains("setup_needed"));
+    assert!(rendered.contains("diagnostics: clean"));
+    assert!(rendered.contains("readiness: ready"));
+    assert!(rendered.contains("effectiveness: effective"));
+    assert!(rendered.contains("zen-agent skill setup beta [display only]"));
+}
+
+#[test]
+fn skills_rows_show_active_and_server_recommendation_without_local_scoring() {
+    let mut tab = SkillsTab::new();
+    tab.sync_chat_context(Some("session-1".to_owned()), vec!["alpha".to_owned()], None);
+    tab.set_catalog(catalog(vec![catalog_entry(
+        "alpha",
+        SkillCatalogAvailability::Ready,
+    )]));
+    tab.set_recommendation_plan(plan(plan_item("alpha", true, None)));
+    let rendered = tab
+        .draw_lines(&DashboardState::new(
+            "endpoint".to_owned(),
+            DashboardTab::Skills,
+            Some("session-1".to_owned()),
+        ))
+        .join("\n");
+    assert!(rendered.contains("alpha (active)"));
+    assert!(rendered.contains("recommended score=88"));
+}
+
+#[test]
+fn skills_empty_error_and_refresh_intent_are_explicit() {
+    let mut tab = SkillsTab::new();
+    tab.set_catalog(catalog(vec![]));
+    tab.set_catalog_error("tenant_access_token=secret".to_owned());
+    let rendered = tab
+        .draw_lines(&DashboardState::new(
+            "endpoint".to_owned(),
+            DashboardTab::Skills,
+            None,
+        ))
+        .join("\n");
+    assert!(rendered.contains("no skills reported by service"));
+    assert!(rendered.contains("REDACTED"));
+    assert!(!rendered.contains("secret"));
+    tab.handle_key(key(KeyCode::Char('r')));
+    assert_eq!(
+        tab.take_pending_intent(),
+        Some(SkillsIntent::RefreshCatalog { refresh: true })
+    );
+}
+
+#[test]
+fn dashboard_panels_move_typed_skills_snapshots_and_intents() {
+    let mut panels = DashboardPanels::operator_m5(Some("session-1".to_owned()), vec![]);
+    assert!(panels.set_skills_catalog(catalog(vec![catalog_entry(
+        "alpha",
+        SkillCatalogAvailability::Ready
+    )])));
+    panels.skills_refresh_key_for_test();
+    assert_eq!(
+        panels.take_skills_intent(),
+        Some(SkillsIntent::RefreshCatalog { refresh: true })
+    );
+}
