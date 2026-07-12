@@ -660,7 +660,43 @@ message SkillRecommendationSnapshot {
 message RecommendSkillsReply {
   SkillRecommendationSnapshot snapshot = 1;
 }
-message CreateSkillPackageRequest {
+
+message PreviewSkillDailyPlanRequest {
+  string workspace_id = 1;
+  optional string focus_skill_name = 2;
+  optional string prompt_preview = 3;
+  repeated string active_skill_names = 4;
+  uint32 limit = 5;
+}
+
+message SkillDailyActionItem {
+  string stable_name = 1;
+  string display_name = 2;
+  string availability = 3;
+  optional string recommendation_posture = 4;
+  optional uint32 recommendation_score = 5;
+  repeated string reason_codes = 6;
+  string next_action = 7;
+  optional string command_hint = 8;
+  bool requires_confirmation = 9;
+  bool is_directly_usable = 10;
+  string human_summary = 11;
+}
+
+message SkillDailyPlanSnapshot {
+  string mode = 1;
+  string catalog_generated_at = 2;
+  string generated_at = 3;
+  repeated string active_skill_names = 4;
+  repeated SkillDailyActionItem items = 5;
+  repeated string unknown_active_skill_names = 6;
+  optional string next_action = 7;
+  string human_summary = 8;
+}
+
+message PreviewSkillDailyPlanReply {
+  SkillDailyPlanSnapshot snapshot = 1;
+}message CreateSkillPackageRequest {
   string workspace_id = 1;
   string name = 2;
   string description = 3;
@@ -3627,6 +3663,7 @@ service ExtensionControl {
   rpc ListSkillCatalog(ListSkillCatalogRequest) returns (ListSkillCatalogReply);
   rpc ExplainSkillCatalog(ExplainSkillCatalogRequest) returns (ExplainSkillCatalogReply);
   rpc RecommendSkills(RecommendSkillsRequest) returns (RecommendSkillsReply);
+  rpc PreviewSkillDailyPlan(PreviewSkillDailyPlanRequest) returns (PreviewSkillDailyPlanReply);
   rpc CreateSkillPackage(CreateSkillPackageRequest) returns (CreateSkillPackageReply);
   rpc CheckSkillPackage(CheckSkillPackageRequest) returns (CheckSkillPackageReply);
   rpc DryRunSkillPackage(DryRunSkillPackageRequest) returns (DryRunSkillPackageReply);

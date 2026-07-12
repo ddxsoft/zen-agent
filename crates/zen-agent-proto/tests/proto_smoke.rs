@@ -227,6 +227,61 @@ fn skill_recommendation_proto_constructs_dedicated_request_and_snapshot() {
         .contains("rpc RecommendSkills(RecommendSkillsRequest) returns (RecommendSkillsReply);"));
 }
 #[test]
+fn proto_v0133_m2_constructs_daily_plan_messages() {
+    use zen_agent_proto::control::{
+        PreviewSkillDailyPlanReply, PreviewSkillDailyPlanRequest, SkillDailyActionItem,
+        SkillDailyPlanSnapshot,
+    };
+
+    let request = PreviewSkillDailyPlanRequest {
+        workspace_id: "workspace.default".into(),
+        focus_skill_name: Some("skill.pdf".into()),
+        prompt_preview: None,
+        active_skill_names: vec!["skill.chat".into()],
+        limit: 5,
+    };
+    let item = SkillDailyActionItem {
+        stable_name: "skill.pdf".into(),
+        display_name: "PDF".into(),
+        availability: "future.availability".into(),
+        recommendation_posture: Some("future.posture".into()),
+        recommendation_score: Some(77),
+        reason_codes: vec!["future.reason".into()],
+        next_action: "future.action".into(),
+        command_hint: None,
+        requires_confirmation: true,
+        is_directly_usable: false,
+        human_summary: "Inspect before use.".into(),
+    };
+    let snapshot = SkillDailyPlanSnapshot {
+        mode: "future.mode".into(),
+        catalog_generated_at: "2026-07-12T00:00:00Z".into(),
+        generated_at: "2026-07-12T00:00:01Z".into(),
+        active_skill_names: vec!["skill.chat".into()],
+        items: vec![item],
+        unknown_active_skill_names: vec!["skill.unknown".into()],
+        next_action: Some("future.action".into()),
+        human_summary: "One daily plan item.".into(),
+    };
+    let reply = PreviewSkillDailyPlanReply {
+        snapshot: Some(snapshot),
+    };
+
+    assert_eq!(request.focus_skill_name.as_deref(), Some("skill.pdf"));
+    assert_eq!(
+        reply.snapshot.expect("snapshot").items[0].availability,
+        "future.availability"
+    );
+}
+
+#[test]
+fn proto_v0133_m2_declares_exactly_one_daily_plan_rpc() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    let rpc = "rpc PreviewSkillDailyPlan(PreviewSkillDailyPlanRequest) returns (PreviewSkillDailyPlanReply);";
+
+    assert_eq!(proto.matches(rpc).count(), 1);
+}
+#[test]
 fn channel_prompt_evidence_snapshot_carries_delivery_target() {
     let evidence = zen_agent_proto::control::ChannelPromptEvidenceSnapshot {
         task_id: "task-1".to_owned(),
