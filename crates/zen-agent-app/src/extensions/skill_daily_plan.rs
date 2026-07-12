@@ -177,7 +177,7 @@ fn validate_prompt_preview(prompt: &str) -> Result<String, SkillDailyPlanValidat
     Ok(trimmed.to_owned())
 }
 
-fn normalize_code_safe_name(value: &str) -> Option<String> {
+pub(crate) fn normalize_code_safe_name(value: &str) -> Option<String> {
     let normalized = value.trim().to_ascii_lowercase();
     if normalized.is_empty()
         || normalized.len() > MAX_SKILL_DAILY_PLAN_NAME_BYTES

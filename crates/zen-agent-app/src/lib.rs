@@ -126,6 +126,10 @@ pub use extensions::skill_daily_plan::{
     MAX_SKILL_DAILY_PLAN_ACTIVE_NAMES, MAX_SKILL_DAILY_PLAN_LIMIT, MAX_SKILL_DAILY_PLAN_NAME_BYTES,
     MAX_SKILL_DAILY_PLAN_PROMPT_BYTES,
 };
+pub use extensions::skill_daily_plan_projection::{
+    project_skill_daily_action_item, SkillDailyActionItem, SkillDailyActionItemInput,
+    SkillDailyPlanSnapshotSafetyError,
+};
 pub use zen_agent_domain::SkillAuthoringPosture;
 
 pub use extensions::skill_prompt_renderer::{

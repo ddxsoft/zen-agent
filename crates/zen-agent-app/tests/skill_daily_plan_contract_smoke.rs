@@ -1,9 +1,12 @@
 use zen_agent_app::{
-    validate_preview_skill_daily_plan_request, PreviewSkillDailyPlanRequest,
-    SkillDailyPlanValidationError, ValidatedSkillDailyPlanIntent,
+    project_skill_daily_action_item, validate_preview_skill_daily_plan_request,
+    PreviewSkillDailyPlanRequest, SkillDailyActionItemInput, SkillDailyPlanValidationError,
+    ValidatedSkillDailyPlanIntent,
 };
-use zen_agent_domain::SkillDailyPlanMode;
-
+use zen_agent_domain::{
+    SkillActionReasonCode, SkillAvailability, SkillDailyPlanMode, SkillReasonCode,
+    SkillRecommendationPosture,
+};
 #[test]
 fn daily_plan_mode_codes_are_stable_and_unknown_compatible() {
     assert_eq!(SkillDailyPlanMode::Focus.as_str(), "skill.daily_plan.focus");
@@ -139,4 +142,72 @@ fn daily_plan_validation_rejects_ambiguous_unbounded_and_invalid_inputs() {
             maximum: 20,
         })
     );
+}
+#[test]
+fn daily_action_projection_uses_allowlisted_hints_and_confirmation_posture() {
+    let use_item = project_skill_daily_action_item(SkillDailyActionItemInput {
+        stable_name: "skill.demo".into(),
+        display_name: "Demo".into(),
+        availability: SkillAvailability::Ready,
+        recommendation_posture: Some(SkillRecommendationPosture::Recommended),
+        recommendation_score: Some(42),
+        reason_codes: vec![SkillReasonCode::RecommendationTagMatched],
+        next_action: SkillActionReasonCode::UseRecommendedSkill,
+        human_summary: "Demo matches the task.".into(),
+    })
+    .unwrap();
+    assert_eq!(use_item.command_hint(), Some("/skill skill.demo"));
+    assert!(use_item.requires_confirmation());
+    assert!(use_item.is_directly_usable());
+
+    let enable = action_input(SkillActionReasonCode::EnablePackage);
+    let enable = project_skill_daily_action_item(enable).unwrap();
+    assert_eq!(
+        enable.command_hint(),
+        Some("zen skill-packages enable skill.demo")
+    );
+    assert!(enable.requires_confirmation());
+    assert!(!enable.is_directly_usable());
+}
+
+#[test]
+fn daily_action_projection_never_invents_identifiers_or_mutation_chains() {
+    for action in [
+        SkillActionReasonCode::ReviewLifecycle,
+        SkillActionReasonCode::CreateSkillPackage,
+        SkillActionReasonCode::Unknown("future.action".into()),
+    ] {
+        let item = project_skill_daily_action_item(action_input(action)).unwrap();
+        if let Some(hint) = item.command_hint() {
+            let hint = hint.to_ascii_lowercase();
+            for forbidden in [
+                "candidate",
+                "registry-entry",
+                "version",
+                "&&",
+                ";",
+                "import",
+                "activate",
+                "rollback",
+            ] {
+                assert!(
+                    !hint.contains(forbidden),
+                    "hint contained {forbidden}: {hint}"
+                );
+            }
+        }
+    }
+}
+
+fn action_input(next_action: SkillActionReasonCode) -> SkillDailyActionItemInput {
+    SkillDailyActionItemInput {
+        stable_name: "skill.demo".into(),
+        display_name: "Demo".into(),
+        availability: SkillAvailability::Ready,
+        recommendation_posture: Some(SkillRecommendationPosture::Recommended),
+        recommendation_score: Some(10),
+        reason_codes: vec![SkillReasonCode::RecommendationTagMatched],
+        next_action,
+        human_summary: "Demo matches the task.".into(),
+    }
 }
