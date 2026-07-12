@@ -1,7 +1,8 @@
 use zen_agent_app::{
-    build_focused_skill_daily_plan, project_skill_daily_action_item,
-    validate_preview_skill_daily_plan_request, PreviewSkillDailyPlanRequest,
-    SkillDailyActionItemInput, SkillDailyPlanValidationError, ValidatedSkillDailyPlanIntent,
+    build_focused_skill_daily_plan, build_recommended_skill_daily_plan,
+    project_skill_daily_action_item, validate_preview_skill_daily_plan_request,
+    PreviewSkillDailyPlanRequest, SkillDailyActionItemInput, SkillDailyPlanValidationError,
+    ValidatedSkillDailyPlanIntent,
 };
 use zen_agent_domain::{
     SkillActionReasonCode, SkillAvailability, SkillDailyPlanMode, SkillReasonCode,
@@ -272,4 +273,85 @@ fn validated_focus_request() -> zen_agent_app::ValidatedPreviewSkillDailyPlanReq
         limit: 5,
     })
     .unwrap()
+}
+#[test]
+fn recommended_daily_plan_preserves_scores_order_and_unknown_active_names() {
+    let request = validated_recommendation_request();
+    let first = projected_recommendation("skill.z", 11);
+    let second = projected_recommendation("skill.a", 99);
+    let plan = build_recommended_skill_daily_plan(
+        &request,
+        timestamp(10),
+        timestamp(11),
+        vec![first.clone(), second.clone()],
+        vec!["skill.unknown".into()],
+        Some(SkillActionReasonCode::UseRecommendedSkill),
+        "Two recommendations.".into(),
+    )
+    .unwrap();
+    assert_eq!(plan.mode(), &SkillDailyPlanMode::Recommendation);
+    assert_eq!(plan.items(), [first, second]);
+    assert_eq!(plan.items()[0].recommendation_score(), Some(11));
+    assert_eq!(plan.items()[1].recommendation_score(), Some(99));
+    assert_eq!(plan.unknown_active_skill_names(), ["skill.unknown"]);
+}
+
+#[test]
+fn recommended_daily_plan_rejects_focus_intent_and_more_than_twenty_items() {
+    let focus = validated_focus_request();
+    let item = projected_recommendation("skill.demo", 1);
+    let focus_result = build_recommended_skill_daily_plan(
+        &focus,
+        timestamp(10),
+        timestamp(11),
+        vec![item.clone()],
+        vec![],
+        Some(SkillActionReasonCode::UseRecommendedSkill),
+        "One recommendation.".into(),
+    );
+    assert!(focus_result.is_err());
+
+    let recommendation = validated_recommendation_request();
+    let too_many = (0..21)
+        .map(|index| projected_recommendation(&format!("skill.{index:02}"), index))
+        .collect();
+    let too_many_result = build_recommended_skill_daily_plan(
+        &recommendation,
+        timestamp(10),
+        timestamp(11),
+        too_many,
+        vec![],
+        Some(SkillActionReasonCode::UseRecommendedSkill),
+        "Too many recommendations.".into(),
+    );
+    assert!(too_many_result.is_err());
+}
+
+fn validated_recommendation_request() -> zen_agent_app::ValidatedPreviewSkillDailyPlanRequest {
+    validate_preview_skill_daily_plan_request(PreviewSkillDailyPlanRequest {
+        workspace_id: "workspace".into(),
+        focus_skill_name: None,
+        prompt_preview: Some("review this PDF".into()),
+        active_skill_names: vec!["skill.active".into()],
+        limit: 5,
+    })
+    .unwrap()
+}
+
+fn projected_recommendation(stable_name: &str, score: u32) -> zen_agent_app::SkillDailyActionItem {
+    project_skill_daily_action_item(SkillDailyActionItemInput {
+        stable_name: stable_name.into(),
+        display_name: "Demo".into(),
+        availability: SkillAvailability::Ready,
+        recommendation_posture: Some(SkillRecommendationPosture::Recommended),
+        recommendation_score: Some(score),
+        reason_codes: vec![SkillReasonCode::RecommendationTagMatched],
+        next_action: SkillActionReasonCode::UseRecommendedSkill,
+        human_summary: "Demo matches the task.".into(),
+    })
+    .unwrap()
+}
+
+fn timestamp(seconds: i64) -> time::OffsetDateTime {
+    time::OffsetDateTime::from_unix_timestamp(seconds).unwrap()
 }

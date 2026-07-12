@@ -265,3 +265,42 @@ pub fn build_focused_skill_daily_plan(
         human_summary,
     })
 }
+pub fn build_recommended_skill_daily_plan(
+    request: &ValidatedPreviewSkillDailyPlanRequest,
+    catalog_generated_at: OffsetDateTime,
+    generated_at: OffsetDateTime,
+    items: Vec<SkillDailyActionItem>,
+    unknown_active_skill_names: Vec<String>,
+    next_action: Option<SkillActionReasonCode>,
+    human_summary: String,
+) -> Result<SkillDailyPlanSnapshot, SkillDailyPlanSnapshotSafetyError> {
+    if !matches!(
+        request.intent(),
+        ValidatedSkillDailyPlanIntent::Recommendation { .. }
+    ) {
+        return Err(SkillDailyPlanSnapshotSafetyError { field: "intent" });
+    }
+    if items.len() > MAX_SKILL_DAILY_PLAN_LIMIT as usize {
+        return Err(SkillDailyPlanSnapshotSafetyError { field: "items" });
+    }
+    let mut validated_unknown_active_skill_names =
+        Vec::with_capacity(unknown_active_skill_names.len());
+    for name in unknown_active_skill_names {
+        let normalized =
+            normalize_code_safe_name(&name).ok_or(SkillDailyPlanSnapshotSafetyError {
+                field: "unknown_active_skill_names",
+            })?;
+        validated_unknown_active_skill_names.push(normalized);
+    }
+
+    Ok(SkillDailyPlanSnapshot {
+        mode: SkillDailyPlanMode::Recommendation,
+        catalog_generated_at,
+        generated_at,
+        active_skill_names: request.active_skill_names().to_vec(),
+        items,
+        unknown_active_skill_names: validated_unknown_active_skill_names,
+        next_action,
+        human_summary,
+    })
+}
