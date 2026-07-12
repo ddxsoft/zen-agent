@@ -479,3 +479,48 @@ fn effectiveness_counter_overflow_is_rejected() {
         Err(SkillEffectivenessContractError::CounterOverflow)
     );
 }
+
+#[test]
+fn m1_effectiveness_contract_is_pure_and_privacy_bounded() {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/skill_effectiveness.rs"),
+    )
+    .unwrap();
+
+    for forbidden in [
+        "async_trait",
+        "tokio::",
+        "sqlx::",
+        "rusqlite",
+        "std::fs",
+        "tokio::fs",
+        "std::process",
+        "reqwest",
+        "tonic",
+        "SkillEffectivenessFeedbackStorePort",
+        "preview_skill_daily_plan",
+        "recommend_skills(",
+        "disable_skill",
+        "rollback_skill",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "M1 gained forbidden capability: {forbidden}"
+        );
+    }
+
+    for forbidden_field in [
+        "prompt_preview",
+        "transcript",
+        "assistant_response",
+        "tool_output",
+        "operator_note",
+        "feedback_note",
+        "metadata_json",
+    ] {
+        assert!(
+            !source.contains(forbidden_field),
+            "M1 retained forbidden content: {forbidden_field}"
+        );
+    }
+}
