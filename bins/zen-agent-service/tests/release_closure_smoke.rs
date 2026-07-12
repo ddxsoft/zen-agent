@@ -5017,3 +5017,67 @@ async fn v0_13_2_release_closure_freezes_authoring_limits_and_rollback() {
         );
     }
 }
+
+#[test]
+fn v0_13_3_release_closure_links_daily_usage_evidence_limits_and_rollback() {
+    let files = [
+        "docs/architecture/v0.13/v0.13.3/2026-07-12-zen-agent-v0.13.3-daily-usage-ux-design.md",
+        "docs/architecture/v0.13/v0.13.3/2026-07-12-zen-agent-v0.13.3-development-milestones.md",
+        "docs/architecture/v0.13/v0.13.3/2026-07-12-zen-agent-v0.13.3-release-closure.md",
+        "docs/operations/2026-07-12-zen-agent-v0.13.3-release-validation-notes.md",
+        "docs/operations/2026-07-12-zen-agent-v0.13.3-known-limitations.md",
+        "docs/operations/2026-07-12-zen-agent-v0.13.3-rollback-boundary.md",
+        "docs/operations/2026-07-12-zen-agent-v0.13.3-daily-skills-operator-guide.md",
+        "docs/plans/v0.13.3/2026-07-12-zen-agent-v0.13.3-m1-implementation-evidence.md",
+        "docs/plans/v0.13.3/2026-07-12-zen-agent-v0.13.3-m2-implementation-evidence.md",
+        "docs/plans/v0.13.3/2026-07-12-zen-agent-v0.13.3-m3-implementation-evidence.md",
+        "docs/plans/v0.13.3/2026-07-12-zen-agent-v0.13.3-m4-implementation-evidence.md",
+        "docs/plans/v0.13.3/2026-07-12-zen-agent-v0.13.3-m5-implementation-evidence.md",
+        "docs/quality/test-coverage-matrix.md",
+    ];
+    let mut content = String::new();
+    for file in files {
+        content.push_str(&read_workspace_file(file));
+        content.push('\n');
+    }
+
+    for marker in [
+        "V0.13.3-M1", "V0.13.3-M2", "V0.13.3-M3", "V0.13.3-M4", "V0.13.3-M5",
+        "PreviewSkillDailyPlan", "service-owned", "read-only", "explicit confirmation",
+        "display-only", "known limitations", "rollback boundary", "serialized gate deferred",
+        "preserve operator-created packages", "preserve governance state",
+    ] {
+        assert!(content.contains(marker), "missing v0.13.3 marker {marker}");
+    }
+}
+
+#[test]
+fn v0_13_3_boundary_audit_keeps_daily_plans_read_only() {
+    // extensions.rs owns the planner orchestration and delegates to recommend_skills
+    let planner = read_workspace_file("crates/zen-agent-app/src/app/services/extensions.rs");
+    let projection = read_workspace_file("crates/zen-agent-app/src/extensions/skill_daily_plan_projection.rs");
+    let client = read_workspace_file("crates/zen-agent-client/src/skill.rs");
+    let cli = read_workspace_file("bins/zen-agent-cli/src/lib.rs");
+    let chat = read_workspace_file("bins/zen-agent-cli/src/chat_repl.rs");
+    let tui = read_workspace_file("bins/zen-agent-tui/src/dashboard/skills_tab.rs");
+    let dashboard = read_workspace_file("bins/zen-agent-tui/src/dashboard/mod.rs");
+
+    // Planner delegates once to recommendation; client/UI uses typed daily plan RPC
+    assert!(planner.contains("recommend_skills"));
+    assert!(client.contains("preview_skill_daily_plan"));
+    assert!(cli.contains("preview_skill_daily_plan"));
+    assert!(dashboard.contains("preview_skill_daily_plan"));
+
+    for (name, source) in [("projection", projection.as_str()), ("client", client.as_str()),
+        ("cli", cli.as_str()), ("tui", tui.as_str())] {
+        for forbidden in ["std::fs", "tokio::fs", "rusqlite", "sqlx::", "std::process::Command"] {
+            assert!(!source.contains(forbidden), "{name} gained forbidden fallback: {forbidden}");
+        }
+    }
+
+    for source in [&cli, &chat, &tui, &dashboard] {
+        for forbidden in ["ensure_active", "execute_daily_plan", "execute_command_hint"] {
+            assert!(!source.contains(forbidden), "client gained plan execution: {forbidden}");
+        }
+    }
+}
