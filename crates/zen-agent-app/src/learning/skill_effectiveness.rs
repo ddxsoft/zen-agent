@@ -1,6 +1,12 @@
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
+use zen_agent_domain::{
+    validate_skill_feedback_signal, RecordSkillFeedbackSignalRequest, SkillFeedbackSignalKind,
+    SkillReasonCode,
+};
+use zen_agent_ports::{SkillEffectivenessFeedbackStorePort, SkillFeedbackApplyStatus};
 
 pub const SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY: usize = 128;
 
@@ -113,5 +119,271 @@ impl SkillFeedbackDiagnostics {
             .iter()
             .cloned()
             .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecommendationEmittedFact {
+    pub workspace_id: String,
+    pub recommendation_id: String,
+    pub stable_skill_name: String,
+    pub occurred_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionSucceededFact {
+    pub workspace_id: String,
+    pub mutation_id: String,
+    pub stable_skill_name: String,
+    pub lifecycle_version_id: Option<String>,
+    pub occurred_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttachmentDecisionFact {
+    Attached {
+        workspace_id: String,
+        decision_id: String,
+        stable_skill_name: String,
+        lifecycle_version_id: Option<String>,
+        session_id: String,
+        task_id: Option<String>,
+        occurred_at: OffsetDateTime,
+    },
+    Skipped {
+        workspace_id: String,
+        decision_id: String,
+        stable_skill_name: String,
+        lifecycle_version_id: Option<String>,
+        session_id: String,
+        task_id: Option<String>,
+        reason_code: SkillReasonCode,
+        occurred_at: OffsetDateTime,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutomaticRecordingDisposition {
+    Applied,
+    Duplicate,
+    Skipped,
+    FailedDiagnostically,
+}
+
+#[derive(Debug)]
+pub struct SkillEffectivenessLearningService {
+    feedback_store: Arc<dyn SkillEffectivenessFeedbackStorePort>,
+    diagnostics: SkillFeedbackDiagnostics,
+    diagnostic_sequence: AtomicU64,
+}
+
+impl SkillEffectivenessLearningService {
+    pub fn new(feedback_store: Arc<dyn SkillEffectivenessFeedbackStorePort>) -> Self {
+        Self {
+            feedback_store,
+            diagnostics: SkillFeedbackDiagnostics::new(),
+            diagnostic_sequence: AtomicU64::new(0),
+        }
+    }
+
+    pub fn diagnostics(&self) -> Vec<SkillFeedbackDiagnostic> {
+        self.diagnostics.snapshot()
+    }
+
+    pub async fn record_recommendation(
+        &self,
+        fact: RecommendationEmittedFact,
+    ) -> AutomaticRecordingDisposition {
+        let key = format!(
+            "feedback:recommendation:{}:{}",
+            fact.recommendation_id, fact.stable_skill_name
+        );
+        self.apply_automatic(
+            SkillFeedbackOperation::Recommendation,
+            fact.workspace_id,
+            fact.stable_skill_name,
+            None,
+            None,
+            None,
+            SkillFeedbackSignalKind::Recommended,
+            None,
+            fact.occurred_at,
+            key,
+        )
+        .await
+    }
+
+    pub async fn record_selection(
+        &self,
+        fact: SelectionSucceededFact,
+    ) -> AutomaticRecordingDisposition {
+        let key = format!(
+            "feedback:selection:{}:{}",
+            fact.mutation_id, fact.stable_skill_name
+        );
+        self.apply_automatic(
+            SkillFeedbackOperation::Selection,
+            fact.workspace_id,
+            fact.stable_skill_name,
+            fact.lifecycle_version_id,
+            None,
+            None,
+            SkillFeedbackSignalKind::Selected,
+            None,
+            fact.occurred_at,
+            key,
+        )
+        .await
+    }
+
+    pub async fn record_attachment_decision(
+        &self,
+        fact: AttachmentDecisionFact,
+    ) -> AutomaticRecordingDisposition {
+        let (
+            operation,
+            workspace_id,
+            decision_id,
+            stable_skill_name,
+            lifecycle_version_id,
+            session_id,
+            task_id,
+            signal_kind,
+            reason_code,
+            occurred_at,
+        ) = match fact {
+            AttachmentDecisionFact::Attached {
+                workspace_id,
+                decision_id,
+                stable_skill_name,
+                lifecycle_version_id,
+                session_id,
+                task_id,
+                occurred_at,
+            } => (
+                SkillFeedbackOperation::Attachment,
+                workspace_id,
+                decision_id,
+                stable_skill_name,
+                lifecycle_version_id,
+                session_id,
+                task_id,
+                SkillFeedbackSignalKind::Attached,
+                None,
+                occurred_at,
+            ),
+            AttachmentDecisionFact::Skipped {
+                workspace_id,
+                decision_id,
+                stable_skill_name,
+                lifecycle_version_id,
+                session_id,
+                task_id,
+                reason_code,
+                occurred_at,
+            } => (
+                SkillFeedbackOperation::Skip,
+                workspace_id,
+                decision_id,
+                stable_skill_name,
+                lifecycle_version_id,
+                session_id,
+                task_id,
+                SkillFeedbackSignalKind::Skipped,
+                Some(reason_code),
+                occurred_at,
+            ),
+        };
+        let key = format!("feedback:attachment:{decision_id}:{stable_skill_name}");
+        self.apply_automatic(
+            operation,
+            workspace_id,
+            stable_skill_name,
+            lifecycle_version_id,
+            Some(session_id),
+            task_id,
+            signal_kind,
+            reason_code,
+            occurred_at,
+            key,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn apply_automatic(
+        &self,
+        operation: SkillFeedbackOperation,
+        workspace_id: String,
+        stable_skill_name: String,
+        lifecycle_version_id: Option<String>,
+        session_id: Option<String>,
+        task_id: Option<String>,
+        signal_kind: SkillFeedbackSignalKind,
+        reason_code: Option<SkillReasonCode>,
+        occurred_at: OffsetDateTime,
+        idempotency_key: String,
+    ) -> AutomaticRecordingDisposition {
+        let request = RecordSkillFeedbackSignalRequest {
+            workspace_id: workspace_id.clone(),
+            stable_skill_name: stable_skill_name.clone(),
+            lifecycle_version_id,
+            session_id,
+            task_id,
+            signal_kind,
+            reason_code,
+            occurred_at: occurred_at
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default(),
+            idempotency_key,
+        };
+        let signal = match validate_skill_feedback_signal(request) {
+            Ok(signal) => signal,
+            Err(_) => {
+                self.record_failure(
+                    occurred_at,
+                    operation,
+                    workspace_id,
+                    Some(stable_skill_name),
+                    SkillFeedbackFailureCategory::ValidationRejected,
+                );
+                return AutomaticRecordingDisposition::FailedDiagnostically;
+            }
+        };
+        match self.feedback_store.apply_skill_feedback_signal(signal).await {
+            Ok(result) => match result.status {
+                SkillFeedbackApplyStatus::Applied => AutomaticRecordingDisposition::Applied,
+                SkillFeedbackApplyStatus::Duplicate => AutomaticRecordingDisposition::Duplicate,
+            },
+            Err(_) => {
+                self.record_failure(
+                    occurred_at,
+                    operation,
+                    workspace_id,
+                    Some(stable_skill_name),
+                    SkillFeedbackFailureCategory::StoreUnavailable,
+                );
+                AutomaticRecordingDisposition::FailedDiagnostically
+            }
+        }
+    }
+
+    fn record_failure(
+        &self,
+        occurred_at: OffsetDateTime,
+        operation: SkillFeedbackOperation,
+        workspace_id: String,
+        stable_skill_name: Option<String>,
+        category: SkillFeedbackFailureCategory,
+    ) {
+        let sequence = self.diagnostic_sequence.fetch_add(1, Ordering::Relaxed);
+        self.diagnostics.record(SkillFeedbackDiagnostic::recording_failed(
+            occurred_at,
+            operation,
+            workspace_id,
+            stable_skill_name,
+            category,
+            sequence,
+        ));
     }
 }
