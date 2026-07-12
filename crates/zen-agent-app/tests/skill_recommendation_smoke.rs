@@ -18,6 +18,7 @@ use zen_agent_app::{
 use zen_agent_domain::{
     GatewayDescriptor, PluginDescriptor, SkillActionReasonCode, SkillAuthoringDiagnostics,
     SkillAvailabilityEvaluationInput, SkillContextBlock, SkillDescriptor,
+    SkillEffectivenessFeedbackSnapshot, SkillEffectivenessPosture, SkillEffectivenessSnapshotInput,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
     SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
     SkillPackageScanVerdict, SkillPackageSourceKind, SkillReasonCode, SkillRecommendationPosture,
@@ -166,18 +167,65 @@ fn recommendation_text_matching_supports_chinese_substrings() {
 }
 #[test]
 fn effectiveness_adjustment_uses_exact_sample_and_ratio_boundaries() {
-    assert_eq!(zen_agent_app::skill_effectiveness_adjustment(4, 4), 0);
-    assert_eq!(zen_agent_app::skill_effectiveness_adjustment(5, 4), 5);
-    assert_eq!(zen_agent_app::skill_effectiveness_adjustment(5, 2), -5);
-    assert_eq!(zen_agent_app::skill_effectiveness_adjustment(5, 3), 0);
+    assert_eq!(
+        zen_agent_app::skill_effectiveness_adjustment(&effectiveness_snapshot(
+            SkillEffectivenessPosture::InsufficientData
+        )),
+        0
+    );
+    assert_eq!(
+        zen_agent_app::skill_effectiveness_adjustment(&effectiveness_snapshot(
+            SkillEffectivenessPosture::Healthy
+        )),
+        5
+    );
+    assert_eq!(
+        zen_agent_app::skill_effectiveness_adjustment(&effectiveness_snapshot(
+            SkillEffectivenessPosture::NeedsReview
+        )),
+        -5
+    );
+    assert_eq!(
+        zen_agent_app::skill_effectiveness_adjustment(&effectiveness_snapshot(
+            SkillEffectivenessPosture::ConsiderDisable
+        )),
+        -10
+    );
 }
 
 #[test]
-fn effectiveness_adjustment_does_not_saturate_large_counts() {
+fn effectiveness_adjustment_keeps_unknown_posture_neutral() {
     assert_eq!(
-        zen_agent_app::skill_effectiveness_adjustment(u32::MAX, 2_000_000_000),
+        zen_agent_app::skill_effectiveness_adjustment(&effectiveness_snapshot(
+            SkillEffectivenessPosture::Unknown("skill.effectiveness.future".into())
+        )),
         0
     );
+}
+
+fn effectiveness_snapshot(
+    posture: SkillEffectivenessPosture,
+) -> SkillEffectivenessFeedbackSnapshot {
+    SkillEffectivenessFeedbackSnapshot::new(SkillEffectivenessSnapshotInput {
+        stable_skill_name: "rust-review".into(),
+        lifecycle_version_id: None,
+        generated_at: OffsetDateTime::UNIX_EPOCH,
+        recommended_count: 0,
+        selected_count: 0,
+        attached_count: 0,
+        skipped_reason_histogram: Vec::new(),
+        succeeded_outcome_count: 5,
+        failed_outcome_count: 0,
+        helpful_count: 0,
+        unhelpful_count: 0,
+        needs_review_count: 0,
+        posture,
+        reason_codes: Vec::new(),
+        next_action: SkillActionReasonCode::GatherEffectivenessEvidence,
+        latest_positive_evidence: Vec::new(),
+        latest_negative_evidence: Vec::new(),
+    })
+    .unwrap()
 }
 #[test]
 fn evaluator_orders_by_relevance_posture_final_score_and_identity() {
@@ -440,6 +488,13 @@ fn recommendation_entry(
             reason_codes: vec![],
         },
         effectiveness: SkillCatalogEffectivenessSummaryInput {
+            feedback: Some(effectiveness_snapshot(if usage_count < 5 {
+                SkillEffectivenessPosture::InsufficientData
+            } else if success_count.saturating_mul(100) >= usage_count.saturating_mul(80) {
+                SkillEffectivenessPosture::Healthy
+            } else {
+                SkillEffectivenessPosture::NeedsReview
+            })),
             posture: "measured".to_owned(),
             usage_count,
             success_count,

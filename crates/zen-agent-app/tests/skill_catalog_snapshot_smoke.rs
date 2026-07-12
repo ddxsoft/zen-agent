@@ -42,6 +42,7 @@ fn catalog_snapshot_exposes_only_allowlisted_summaries() {
             reason_codes: vec![],
         },
         effectiveness: SkillCatalogEffectivenessSummaryInput {
+            feedback: None,
             posture: "insufficient_data".to_owned(),
             usage_count: 0,
             success_count: 0,
@@ -513,6 +514,7 @@ fn representative_entry_input() -> SkillCatalogEntrySnapshotInput {
             reason_codes: vec![],
         },
         effectiveness: SkillCatalogEffectivenessSummaryInput {
+            feedback: None,
             posture: "insufficient_data".to_owned(),
             usage_count: 0,
             success_count: 0,

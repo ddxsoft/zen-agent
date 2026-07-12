@@ -3,8 +3,8 @@ use std::path::Path;
 use time::OffsetDateTime;
 use zen_agent_domain::{
     evaluate_skill_availability, SkillActionReasonCode, SkillAvailability,
-    SkillAvailabilityEvaluationInput, SkillPackageFormat, SkillPackageScanVerdict,
-    SkillPackageSourceKind, SkillReasonCode,
+    SkillAvailabilityEvaluationInput, SkillEffectivenessFeedbackSnapshot, SkillPackageFormat,
+    SkillPackageScanVerdict, SkillPackageSourceKind, SkillReasonCode,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,6 +202,7 @@ pub struct SkillCatalogReadinessSummaryInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillCatalogEffectivenessSummarySnapshot {
+    feedback: Option<SkillEffectivenessFeedbackSnapshot>,
     posture: String,
     usage_count: u32,
     success_count: u32,
@@ -209,6 +210,9 @@ pub struct SkillCatalogEffectivenessSummarySnapshot {
     reason_codes: Vec<SkillReasonCode>,
 }
 impl SkillCatalogEffectivenessSummarySnapshot {
+    pub fn feedback(&self) -> Option<&SkillEffectivenessFeedbackSnapshot> {
+        self.feedback.as_ref()
+    }
     pub fn posture(&self) -> &str {
         &self.posture
     }
@@ -227,6 +231,7 @@ impl SkillCatalogEffectivenessSummarySnapshot {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCatalogEffectivenessSummaryInput {
+    pub feedback: Option<SkillEffectivenessFeedbackSnapshot>,
     pub posture: String,
     pub usage_count: u32,
     pub success_count: u32,
@@ -404,6 +409,7 @@ pub fn build_skill_catalog_entry_snapshot(
             reason_codes: input.readiness.reason_codes,
         },
         effectiveness: SkillCatalogEffectivenessSummarySnapshot {
+            feedback: input.effectiveness.feedback,
             posture: input.effectiveness.posture,
             usage_count: input.effectiveness.usage_count,
             success_count: input.effectiveness.success_count,

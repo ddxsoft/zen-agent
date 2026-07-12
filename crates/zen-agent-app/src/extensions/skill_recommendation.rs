@@ -263,7 +263,19 @@ fn query_terms(prompt_preview: &str) -> BTreeSet<String> {
 fn contains_non_ascii(value: &str) -> bool {
     !value.is_ascii()
 }
-pub fn skill_effectiveness_adjustment(usage_count: u32, success_count: u32) -> i32 {
+pub fn skill_effectiveness_adjustment(
+    snapshot: &zen_agent_domain::SkillEffectivenessFeedbackSnapshot,
+) -> i32 {
+    match &snapshot.posture {
+        zen_agent_domain::SkillEffectivenessPosture::InsufficientData => 0,
+        zen_agent_domain::SkillEffectivenessPosture::Healthy => 5,
+        zen_agent_domain::SkillEffectivenessPosture::NeedsReview => -5,
+        zen_agent_domain::SkillEffectivenessPosture::ConsiderDisable => -10,
+        zen_agent_domain::SkillEffectivenessPosture::Unknown(_) => 0,
+    }
+}
+
+fn legacy_skill_effectiveness_adjustment(usage_count: u32, success_count: u32) -> i32 {
     if usage_count < 5 {
         return 0;
     }
@@ -495,10 +507,16 @@ pub fn evaluate_skill_recommendations(
             } else {
                 SkillRecommendationPosture::Blocked
             };
-            let effectiveness_adjustment = skill_effectiveness_adjustment(
-                entry.effectiveness().usage_count(),
-                entry.effectiveness().success_count(),
-            );
+            let effectiveness_adjustment = entry
+                .effectiveness()
+                .feedback()
+                .map(skill_effectiveness_adjustment)
+                .unwrap_or_else(|| {
+                    legacy_skill_effectiveness_adjustment(
+                        entry.effectiveness().usage_count(),
+                        entry.effectiveness().success_count(),
+                    )
+                });
             let final_score =
                 (text_score.relevance_score as i32 + effectiveness_adjustment).clamp(0, 100) as u32;
             let mut entry_reasons = matched_reason_codes(&text_score);

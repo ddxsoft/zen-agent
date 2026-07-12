@@ -190,6 +190,7 @@ fn catalog_entry(
             reason_codes: vec![],
         },
         effectiveness: SkillCatalogEffectivenessSummaryInput {
+            feedback: None,
             posture: "measured".to_owned(),
             usage_count: 0,
             success_count: 0,

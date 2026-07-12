@@ -550,6 +550,7 @@ fn effectiveness_summary(
 ) -> SkillCatalogEffectivenessSummaryInput {
     let Some(effectiveness) = effectiveness else {
         return SkillCatalogEffectivenessSummaryInput {
+            feedback: None,
             posture: "insufficient_data".to_owned(),
             usage_count: 0,
             success_count: 0,
@@ -558,6 +559,7 @@ fn effectiveness_summary(
         };
     };
     SkillCatalogEffectivenessSummaryInput {
+        feedback: None,
         posture: if effectiveness.usage_count == 0 {
             "insufficient_data"
         } else {
