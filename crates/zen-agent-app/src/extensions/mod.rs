@@ -11,6 +11,7 @@ pub mod skill_authoring_service;
 pub mod skill_authoring_template;
 pub mod skill_daily_plan;
 pub mod skill_daily_plan_projection;
+pub mod skill_daily_plan_service;
 pub mod skill_prompt_renderer;
 pub mod skill_recommendation;
 pub mod snapshot;

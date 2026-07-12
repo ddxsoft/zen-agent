@@ -131,6 +131,9 @@ pub use extensions::skill_daily_plan_projection::{
     project_skill_daily_action_item, SkillDailyActionItem, SkillDailyActionItemInput,
     SkillDailyPlanSnapshotSafetyError,
 };
+pub use extensions::skill_daily_plan_service::{
+    focused_plan_from_catalog, recommended_plan_from_snapshot, SkillDailyPlanError,
+};
 pub use zen_agent_domain::SkillAuthoringPosture;
 
 pub use extensions::skill_prompt_renderer::{
