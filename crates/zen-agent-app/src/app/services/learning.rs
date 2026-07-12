@@ -125,6 +125,19 @@ impl LearningService {
             .await
     }
 
+    pub(crate) async fn get_skill_effectiveness_feedback(
+        &self,
+        request: crate::GetSkillEffectivenessFeedbackRequest,
+    ) -> Result<
+        zen_agent_domain::SkillEffectivenessFeedbackSnapshot,
+        crate::SkillEffectivenessFeedbackReadError,
+    > {
+        self.deps
+            .skill_effectiveness
+            .get_feedback_summary(request)
+            .await
+    }
+
     pub(crate) fn inspect_skill_feedback_diagnostics(&self) -> Vec<crate::SkillFeedbackDiagnostic> {
         self.deps.skill_effectiveness.diagnostics()
     }

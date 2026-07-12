@@ -1453,6 +1453,96 @@ impl ExtensionControl for ControlPlaneGrpc {
             },
         ))
     }
+    async fn record_explicit_skill_feedback(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::RecordExplicitSkillFeedbackRequest>,
+    ) -> Result<
+        tonic::Response<zen_agent_proto::control::RecordExplicitSkillFeedbackReply>,
+        tonic::Status,
+    > {
+        let request = request.into_inner();
+        let choice = match request.choice.as_str() {
+            "skill.feedback.operator_helpful" => {
+                zen_agent_app::ExplicitSkillFeedbackChoice::Helpful
+            }
+            "skill.feedback.operator_unhelpful" => {
+                zen_agent_app::ExplicitSkillFeedbackChoice::Unhelpful
+            }
+            "skill.feedback.operator_needs_review" => {
+                zen_agent_app::ExplicitSkillFeedbackChoice::NeedsReview
+            }
+            _ => {
+                return Err(tonic::Status::invalid_argument(
+                    "unknown explicit feedback choice",
+                ))
+            }
+        };
+        let occurred_at = OffsetDateTime::parse(
+            &request.occurred_at,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .map_err(|_| tonic::Status::invalid_argument("invalid explicit feedback occurred_at"))?;
+        let result = self
+            .app
+            .learning()
+            .record_explicit_skill_feedback(zen_agent_app::ExplicitSkillFeedbackRequest {
+                workspace_id: request.workspace_id,
+                request_id: request.request_id,
+                stable_skill_name: request.stable_skill_name,
+                lifecycle_version_id: request.lifecycle_version_id,
+                session_id: request.session_id,
+                task_id: request.task_id,
+                choice,
+                occurred_at,
+            })
+            .await
+            .map_err(map_explicit_skill_feedback_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::RecordExplicitSkillFeedbackReply {
+                status: match result.status {
+                    zen_agent_ports::SkillFeedbackApplyStatus::Applied => {
+                        "skill.feedback.applied".to_owned()
+                    }
+                    zen_agent_ports::SkillFeedbackApplyStatus::Duplicate => {
+                        "skill.feedback.duplicate".to_owned()
+                    }
+                },
+                stable_snapshot: Some(map_skill_effectiveness_feedback_snapshot(
+                    &result.stable_snapshot,
+                )),
+                version_snapshot: result
+                    .version_snapshot
+                    .as_ref()
+                    .map(map_skill_effectiveness_feedback_snapshot),
+            },
+        ))
+    }
+
+    async fn get_skill_effectiveness_feedback(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::GetSkillEffectivenessFeedbackRequest>,
+    ) -> Result<
+        tonic::Response<zen_agent_proto::control::GetSkillEffectivenessFeedbackReply>,
+        tonic::Status,
+    > {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .learning()
+            .get_skill_effectiveness_feedback(zen_agent_app::GetSkillEffectivenessFeedbackRequest {
+                workspace_id: request.workspace_id,
+                stable_skill_name: request.stable_skill_name,
+                lifecycle_version_id: request.lifecycle_version_id,
+                generated_at: OffsetDateTime::now_utc(),
+            })
+            .await
+            .map_err(map_skill_effectiveness_read_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::GetSkillEffectivenessFeedbackReply {
+                snapshot: Some(map_skill_effectiveness_feedback_snapshot(&snapshot)),
+            },
+        ))
+    }
     async fn create_skill_package(
         &self,
         request: tonic::Request<zen_agent_proto::control::CreateSkillPackageRequest>,
@@ -6514,6 +6604,9 @@ fn map_skill_daily_action_item(
         requires_confirmation: item.requires_confirmation(),
         is_directly_usable: item.is_directly_usable(),
         human_summary: item.human_summary().to_owned(),
+        effectiveness: item
+            .effectiveness()
+            .map(map_skill_effectiveness_feedback_snapshot),
     }
 }
 fn map_skill_recommendation_snapshot(
@@ -6577,6 +6670,9 @@ fn map_skill_recommendation_entry(
         human_summary: entry.human_summary().to_owned(),
         availability: entry.availability().as_str().to_owned(),
         next_action: entry.next_action().as_str().to_owned(),
+        effectiveness: entry
+            .effectiveness()
+            .map(map_skill_effectiveness_feedback_snapshot),
     }
 }
 fn map_skill_catalog_entry(
@@ -6686,6 +6782,74 @@ fn map_skill_catalog_effectiveness(
             .iter()
             .map(|reason| reason.as_str().to_owned())
             .collect(),
+        feedback: effectiveness
+            .feedback()
+            .map(map_skill_effectiveness_feedback_snapshot),
+    }
+}
+
+fn map_skill_effectiveness_feedback_snapshot(
+    snapshot: &zen_agent_domain::SkillEffectivenessFeedbackSnapshot,
+) -> zen_agent_proto::control::SkillEffectivenessFeedbackSnapshot {
+    zen_agent_proto::control::SkillEffectivenessFeedbackSnapshot {
+        stable_skill_name: snapshot.stable_skill_name.clone(),
+        lifecycle_version_id: snapshot.lifecycle_version_id.clone(),
+        generated_at: snapshot
+            .generated_at
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default(),
+        sample_count: snapshot.sample_count,
+        recommended_count: snapshot.recommended_count,
+        selected_count: snapshot.selected_count,
+        attached_count: snapshot.attached_count,
+        skipped_reason_histogram: snapshot
+            .skipped_reason_histogram
+            .iter()
+            .map(|entry| zen_agent_proto::control::SkillFeedbackReasonCount {
+                reason_code: entry.reason_code.as_str().to_owned(),
+                count: entry.count,
+            })
+            .collect(),
+        succeeded_outcome_count: snapshot.succeeded_outcome_count,
+        failed_outcome_count: snapshot.failed_outcome_count,
+        helpful_count: snapshot.helpful_count,
+        unhelpful_count: snapshot.unhelpful_count,
+        needs_review_count: snapshot.needs_review_count,
+        posture: snapshot.posture.as_str().to_owned(),
+        reason_codes: snapshot
+            .reason_codes
+            .iter()
+            .map(|reason| reason.as_str().to_owned())
+            .collect(),
+        next_action: snapshot.next_action.as_str().to_owned(),
+        latest_positive_evidence: snapshot
+            .latest_positive_evidence
+            .iter()
+            .map(map_skill_feedback_evidence)
+            .collect(),
+        latest_negative_evidence: snapshot
+            .latest_negative_evidence
+            .iter()
+            .map(map_skill_feedback_evidence)
+            .collect(),
+    }
+}
+
+fn map_skill_feedback_evidence(
+    evidence: &zen_agent_domain::SkillFeedbackEvidence,
+) -> zen_agent_proto::control::SkillFeedbackEvidence {
+    zen_agent_proto::control::SkillFeedbackEvidence {
+        occurred_at: evidence
+            .occurred_at
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default(),
+        signal_kind: evidence.signal_kind.as_str().to_owned(),
+        reason_code: evidence
+            .reason_code
+            .as_ref()
+            .map(|reason| reason.as_str().to_owned()),
+        session_id: evidence.session_id.clone(),
+        task_id: evidence.task_id.clone(),
     }
 }
 
@@ -6721,6 +6885,40 @@ fn skill_scan_verdict_wire(verdict: &zen_agent_domain::SkillPackageScanVerdict) 
         zen_agent_domain::SkillPackageScanVerdict::Allow => "allow",
         zen_agent_domain::SkillPackageScanVerdict::Warn => "warn",
         zen_agent_domain::SkillPackageScanVerdict::Block => "block",
+    }
+}
+
+fn map_explicit_skill_feedback_error(
+    error: zen_agent_app::ExplicitSkillFeedbackError,
+) -> tonic::Status {
+    match error {
+        zen_agent_app::ExplicitSkillFeedbackError::Validation(_) => {
+            tonic::Status::invalid_argument("invalid explicit skill feedback request")
+        }
+        zen_agent_app::ExplicitSkillFeedbackError::NotFound { stable_skill_name } => {
+            tonic::Status::not_found(format!("skill not found: {stable_skill_name}"))
+        }
+        zen_agent_app::ExplicitSkillFeedbackError::Storage(_) => {
+            tonic::Status::unavailable("skill feedback storage unavailable")
+        }
+    }
+}
+
+fn map_skill_effectiveness_read_error(
+    error: zen_agent_app::SkillEffectivenessFeedbackReadError,
+) -> tonic::Status {
+    match error {
+        zen_agent_app::SkillEffectivenessFeedbackReadError::Validation(_) => {
+            tonic::Status::invalid_argument("invalid skill effectiveness query")
+        }
+        zen_agent_app::SkillEffectivenessFeedbackReadError::NotFound { stable_skill_name } => {
+            tonic::Status::not_found(format!(
+                "skill effectiveness feedback not found: {stable_skill_name}"
+            ))
+        }
+        zen_agent_app::SkillEffectivenessFeedbackReadError::Storage(_) => {
+            tonic::Status::unavailable("skill feedback storage unavailable")
+        }
     }
 }
 

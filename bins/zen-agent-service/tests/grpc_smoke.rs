@@ -1334,6 +1334,68 @@ fn grpc_skill_daily_plan_is_mapping_only() {
         );
     }
 }
+
+#[tokio::test]
+async fn grpc_skill_effectiveness_records_reads_and_deduplicates_typed_feedback() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+    let request = zen_agent_proto::control::RecordExplicitSkillFeedbackRequest {
+        workspace_id: "default".into(),
+        request_id: "grpc-feedback-1".into(),
+        stable_skill_name: "skill.safe-execution".into(),
+        lifecycle_version_id: None,
+        session_id: None,
+        task_id: None,
+        choice: "skill.feedback.operator_helpful".into(),
+        occurred_at: "2026-07-13T00:00:00Z".into(),
+    };
+
+    let applied = client
+        .record_explicit_skill_feedback(request.clone())
+        .await?
+        .into_inner();
+    assert_eq!(applied.status, "skill.feedback.applied");
+    assert_eq!(applied.stable_snapshot.as_ref().unwrap().helpful_count, 1);
+
+    let duplicate = client
+        .record_explicit_skill_feedback(request)
+        .await?
+        .into_inner();
+    assert_eq!(duplicate.status, "skill.feedback.duplicate");
+    assert_eq!(duplicate.stable_snapshot.as_ref().unwrap().helpful_count, 1);
+
+    let summary = client
+        .get_skill_effectiveness_feedback(
+            zen_agent_proto::control::GetSkillEffectivenessFeedbackRequest {
+                workspace_id: "default".into(),
+                stable_skill_name: "skill.safe-execution".into(),
+                lifecycle_version_id: None,
+            },
+        )
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("feedback summary");
+    assert_eq!(summary.helpful_count, 1);
+
+    let invalid = client
+        .record_explicit_skill_feedback(
+            zen_agent_proto::control::RecordExplicitSkillFeedbackRequest {
+                choice: "skill.feedback.attached".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("internal signal must not be writable");
+    assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
 #[test]
 fn grpc_skill_recommendation_is_mapping_only() {
     let source = include_str!("../src/grpc.rs");
