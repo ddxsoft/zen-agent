@@ -24,6 +24,64 @@ async fn runtime_architecture_registers_all_v0825_services() -> anyhow::Result<(
     Ok(())
 }
 
+#[test]
+fn v0134_skill_effectiveness_application_boundary_is_narrow_and_privacy_safe() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let learning = fs::read_to_string(root.join("learning/skill_effectiveness.rs")).unwrap();
+    let extensions = fs::read_to_string(root.join("app/services/extensions.rs")).unwrap();
+    let service = fs::read_to_string(root.join("app/services/learning.rs")).unwrap();
+    let composition = fs::read_to_string(root.join("app/composition.rs")).unwrap();
+
+    assert!(learning.contains("SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY: usize = 128"));
+    assert_eq!(
+        learning
+            .matches("pub enum ExplicitSkillFeedbackChoice")
+            .count(),
+        1
+    );
+    for forbidden in [
+        "prompt",
+        "transcript",
+        "assistant response",
+        "tool input",
+        "tool output",
+        "free-text",
+        "serde_json::Value",
+        "record_signal",
+        "ingest_event",
+    ] {
+        assert!(
+            !learning.contains(forbidden),
+            "M3 learning retains forbidden field: {forbidden}"
+        );
+    }
+    assert!(extensions.contains("record_recommendation"));
+    assert!(service.contains("record_selection"));
+    assert!(composition.contains("record_attachment_decision"));
+    assert!(!composition.contains("record_signal"));
+}
+
+#[test]
+fn v0134_terminal_attribution_is_single_skill_and_automatic_hooks_are_best_effort() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let learning = fs::read_to_string(root.join("learning/skill_effectiveness.rs")).unwrap();
+    let service = fs::read_to_string(root.join("app/services/learning.rs")).unwrap();
+    let extensions = fs::read_to_string(root.join("app/services/extensions.rs")).unwrap();
+
+    assert!(learning.contains("attribute_skill_terminal_outcome"));
+    assert!(learning.contains("AmbiguousMultipleSkills"));
+    assert!(service.contains("RuntimeEventKind::SkillContextAttached"));
+    assert!(service.contains("record_terminal_outcome"));
+    for owner in [
+        "record_recommendation",
+        "record_selection",
+        "record_terminal_outcome",
+    ] {
+        assert!(extensions.contains(owner) || service.contains(owner));
+    }
+    assert!(!extensions.contains("adjust_recommendation"));
+}
+
 #[tokio::test]
 async fn runtime_coordinator_registers_migrated_session_commands() -> anyhow::Result<()> {
     let service = zen_agent_app::build_sqlite_zen_agent_app().await?;
