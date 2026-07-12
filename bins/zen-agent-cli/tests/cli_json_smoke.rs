@@ -340,7 +340,7 @@ fn formats_skill_catalog_json_from_client_snapshot() -> Result<()> {
 #[test]
 fn formats_skill_authoring_json_from_typed_snapshot() -> Result<()> {
     use zen_agent_cli::client::*;
-    
+
     let snapshot = SkillAuthoringDryRunSnapshot {
         check: SkillAuthoringCheckSnapshot {
             workspace_id: "default".into(),
@@ -348,7 +348,11 @@ fn formats_skill_authoring_json_from_typed_snapshot() -> Result<()> {
             catalog_fingerprint: "sha256:test".into(),
             posture: SkillAuthoringPosture::Unknown("skill.authoring.dry_run_success".into()),
             issues: vec![],
-            counts: SkillAuthoringIssueCountsSnapshot { errors: 0, warnings: 0, infos: 0 },
+            counts: SkillAuthoringIssueCountsSnapshot {
+                errors: 0,
+                warnings: 0,
+                infos: 0,
+            },
             next_action: SkillAuthoringActionCode::Unknown("none".into()),
         },
         simulation_posture: SkillAuthoringSimulationPosture::Unknown("future.simulation".into()),
@@ -373,15 +377,18 @@ fn formats_skill_authoring_json_from_typed_snapshot() -> Result<()> {
         ],
         side_effects: SkillAuthoringReasonCode::SideEffectsNone,
     };
-    
+
     let rendered = zen_agent_cli::format_skill_authoring_dry_run_json(&snapshot)?;
     let value: serde_json::Value = serde_json::from_str(&rendered)?;
-    
+
     assert_eq!(value["ok"], true);
     let data = &value["data"];
     assert_eq!(data["simulation_posture"], "future.simulation");
     assert_eq!(data["would_require"][0]["kind"], "future.requirement.first");
-    assert_eq!(data["would_require"][1]["kind"], "future.requirement.second");
-    
+    assert_eq!(
+        data["would_require"][1]["kind"],
+        "future.requirement.second"
+    );
+
     Ok(())
 }

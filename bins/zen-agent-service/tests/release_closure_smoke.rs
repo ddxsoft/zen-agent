@@ -4987,16 +4987,33 @@ async fn v0_13_2_release_closure_freezes_authoring_limits_and_rollback() {
     }
 
     let markers = [
-        "V0.13.2-M1", "V0.13.2-M2", "V0.13.2-M3", "V0.13.2-M4",
-        "CreateSkillPackage", "CheckSkillPackage", "DryRunSkillPackage",
-        "service-owned", "side-effect-free", "typed client", "thin CLI",
-        "No TUI authoring", "No Chat authoring", "No automatic mutation",
-        "No overwrite or update", "No remote templates", "No real dry-run execution",
-        "preserve operator-created packages", "preserve v0.13.0 catalog truth",
+        "V0.13.2-M1",
+        "V0.13.2-M2",
+        "V0.13.2-M3",
+        "V0.13.2-M4",
+        "CreateSkillPackage",
+        "CheckSkillPackage",
+        "DryRunSkillPackage",
+        "service-owned",
+        "side-effect-free",
+        "typed client",
+        "thin CLI",
+        "No TUI authoring",
+        "No Chat authoring",
+        "No automatic mutation",
+        "No overwrite or update",
+        "No remote templates",
+        "No real dry-run execution",
+        "preserve operator-created packages",
+        "preserve v0.13.0 catalog truth",
         "preserve v0.13.1 recommendation",
     ];
 
     for marker in markers {
-        assert!(content.contains(marker), "Missing marker in v0.13.2 closure documents: {}", marker);
+        assert!(
+            content.contains(marker),
+            "Missing marker in v0.13.2 closure documents: {}",
+            marker
+        );
     }
 }

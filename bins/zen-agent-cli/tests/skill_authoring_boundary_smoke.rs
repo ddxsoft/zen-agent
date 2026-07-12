@@ -1,4 +1,4 @@
-﻿use std::fs;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 fn get_workspace_root() -> PathBuf {
@@ -18,12 +18,21 @@ fn read_cli_src_files() -> String {
 #[test]
 fn v0132_m4_cli_authoring_is_typed_and_has_no_local_authoring_capability() {
     let src = read_cli_src_files();
-    
+
     // Assert required client calls exist
-    assert!(src.contains("client::create_skill_package"), "Missing client::create_skill_package call");
-    assert!(src.contains("client::check_skill_package"), "Missing client::check_skill_package call");
-    assert!(src.contains("client::dry_run_skill_package"), "Missing client::dry_run_skill_package call");
-    
+    assert!(
+        src.contains("client::create_skill_package"),
+        "Missing client::create_skill_package call"
+    );
+    assert!(
+        src.contains("client::check_skill_package"),
+        "Missing client::check_skill_package call"
+    );
+    assert!(
+        src.contains("client::dry_run_skill_package"),
+        "Missing client::dry_run_skill_package call"
+    );
+
     // Forbid local authoring capabilities and heavy dependencies
     let forbidden = [
         "zen_agent_app",
@@ -36,9 +45,13 @@ fn v0132_m4_cli_authoring_is_typed_and_has_no_local_authoring_capability() {
         "McpClientPort",
         "ToolExecutorPort",
     ];
-    
+
     for item in forbidden {
-        assert!(!src.contains(item), "Found forbidden item in CLI authoring boundaries: {}", item);
+        assert!(
+            !src.contains(item),
+            "Found forbidden item in CLI authoring boundaries: {}",
+            item
+        );
     }
 }
 
@@ -47,24 +60,40 @@ fn v0132_m4_keeps_tui_chat_and_power_flags_out_of_authoring() {
     let root = get_workspace_root();
     let main = fs::read_to_string(root.join("bins/zen-agent-cli/src/main.rs")).unwrap();
     let tui = fs::read_to_string(root.join("bins/zen-agent-cli/src/tui.rs")).unwrap_or_default();
-    
+
     // Check main.rs around SkillsCommand definition
     // It should not contain power flags for Create/Check/DryRun
-    let power_flags = ["--force", "--fix", "--execute", "--remote-template", "--overwrite"];
-    
+    let power_flags = [
+        "--force",
+        "--fix",
+        "--execute",
+        "--remote-template",
+        "--overwrite",
+    ];
+
     // Just search the whole CLI for power flags in the skills command variants.
     // They shouldn't be added back.
     let skills_command_enum = &main[main.find("enum SkillsCommand").unwrap()..];
-    let enum_end = skills_command_enum.find("enum SkillPackageCommand").unwrap_or(skills_command_enum.len());
+    let enum_end = skills_command_enum
+        .find("enum SkillPackageCommand")
+        .unwrap_or(skills_command_enum.len());
     let skills_enum = &skills_command_enum[..enum_end];
-    
+
     for flag in power_flags {
         let arg_line = format!("long = \"{}\"", flag.trim_start_matches("--"));
-        assert!(!skills_enum.contains(&arg_line) && !skills_enum.contains(flag), "Found forbidden power flag in SkillsCommand: {}", flag);
+        assert!(
+            !skills_enum.contains(&arg_line) && !skills_enum.contains(flag),
+            "Found forbidden power flag in SkillsCommand: {}",
+            flag
+        );
     }
-    
+
     // TUI shouldn't be making authoring client calls
-    let authoring_calls = ["create_skill_package", "check_skill_package", "dry_run_skill_package"];
+    let authoring_calls = [
+        "create_skill_package",
+        "check_skill_package",
+        "dry_run_skill_package",
+    ];
     for call in authoring_calls {
         assert!(!tui.contains(call), "TUI contains authoring call: {}", call);
     }
