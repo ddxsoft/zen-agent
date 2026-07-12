@@ -236,3 +236,33 @@ fn dashboard_tabs_do_not_own_nested_terminal_loops() {
     );
     assert_eq!(dashboard.matches("event::poll").count(), 1);
 }
+
+#[test]
+fn dashboard_skills_is_typed_read_only_and_governance_hints_are_display_only() {
+    let dashboard = read("src/dashboard/mod.rs");
+    let skills = read("src/dashboard/skills_tab.rs");
+    assert!(dashboard.contains("crate::client::list_skill_catalog"));
+    assert!(dashboard.contains("crate::client::preview_skill_daily_plan"));
+    assert!(dashboard.contains("PreviewSkillDailyPlanRequest"));
+    assert!(!skills.contains("preview_skill_daily_plan"));
+    assert!(!skills.contains("list_skill_catalog("));
+    for forbidden in [
+        "install_skill",
+        "remove_skill",
+        "enable_skill",
+        "disable_skill",
+        "upgrade_skill",
+        "rollback_skill",
+        "set_skill_package_state",
+        "list_skill_packages",
+        "std::fs",
+        "tokio::fs",
+        "std::process::Command",
+    ] {
+        assert!(
+            !skills.contains(forbidden),
+            "SkillsTab contains forbidden capability {forbidden}"
+        );
+    }
+    assert!(skills.contains("[display only]"));
+}
