@@ -1,5 +1,10 @@
 use std::{collections::BTreeSet, error::Error, fmt};
 
+use time::OffsetDateTime;
+use zen_agent_domain::{SkillActionReasonCode, SkillDailyPlanMode};
+
+use super::skill_daily_plan_projection::{SkillDailyActionItem, SkillDailyPlanSnapshotSafetyError};
+
 pub const DEFAULT_SKILL_DAILY_PLAN_LIMIT: u32 = 5;
 pub const MAX_SKILL_DAILY_PLAN_LIMIT: u32 = 20;
 pub const MAX_SKILL_DAILY_PLAN_PROMPT_BYTES: usize = 4096;
@@ -188,4 +193,75 @@ pub(crate) fn normalize_code_safe_name(value: &str) -> Option<String> {
         return None;
     }
     Some(normalized)
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillDailyPlanSnapshot {
+    mode: SkillDailyPlanMode,
+    catalog_generated_at: OffsetDateTime,
+    generated_at: OffsetDateTime,
+    active_skill_names: Vec<String>,
+    items: Vec<SkillDailyActionItem>,
+    unknown_active_skill_names: Vec<String>,
+    next_action: Option<SkillActionReasonCode>,
+    human_summary: String,
+}
+
+impl SkillDailyPlanSnapshot {
+    pub fn mode(&self) -> &SkillDailyPlanMode {
+        &self.mode
+    }
+
+    pub fn catalog_generated_at(&self) -> OffsetDateTime {
+        self.catalog_generated_at
+    }
+
+    pub fn generated_at(&self) -> OffsetDateTime {
+        self.generated_at
+    }
+
+    pub fn active_skill_names(&self) -> &[String] {
+        &self.active_skill_names
+    }
+
+    pub fn items(&self) -> &[SkillDailyActionItem] {
+        &self.items
+    }
+
+    pub fn unknown_active_skill_names(&self) -> &[String] {
+        &self.unknown_active_skill_names
+    }
+
+    pub fn next_action(&self) -> Option<&SkillActionReasonCode> {
+        self.next_action.as_ref()
+    }
+
+    pub fn human_summary(&self) -> &str {
+        &self.human_summary
+    }
+}
+
+pub fn build_focused_skill_daily_plan(
+    request: &ValidatedPreviewSkillDailyPlanRequest,
+    catalog_generated_at: OffsetDateTime,
+    generated_at: OffsetDateTime,
+    item: SkillDailyActionItem,
+    human_summary: String,
+) -> Result<SkillDailyPlanSnapshot, SkillDailyPlanSnapshotSafetyError> {
+    if !matches!(
+        request.intent(),
+        ValidatedSkillDailyPlanIntent::Focus { .. }
+    ) {
+        return Err(SkillDailyPlanSnapshotSafetyError { field: "intent" });
+    }
+    let next_action = Some(item.next_action().clone());
+    Ok(SkillDailyPlanSnapshot {
+        mode: SkillDailyPlanMode::Focus,
+        catalog_generated_at,
+        generated_at,
+        active_skill_names: request.active_skill_names().to_vec(),
+        items: vec![item],
+        unknown_active_skill_names: Vec::new(),
+        next_action,
+        human_summary,
+    })
 }

@@ -1,7 +1,7 @@
 use zen_agent_app::{
-    project_skill_daily_action_item, validate_preview_skill_daily_plan_request,
-    PreviewSkillDailyPlanRequest, SkillDailyActionItemInput, SkillDailyPlanValidationError,
-    ValidatedSkillDailyPlanIntent,
+    build_focused_skill_daily_plan, project_skill_daily_action_item,
+    validate_preview_skill_daily_plan_request, PreviewSkillDailyPlanRequest,
+    SkillDailyActionItemInput, SkillDailyPlanValidationError, ValidatedSkillDailyPlanIntent,
 };
 use zen_agent_domain::{
     SkillActionReasonCode, SkillAvailability, SkillDailyPlanMode, SkillReasonCode,
@@ -210,4 +210,66 @@ fn action_input(next_action: SkillActionReasonCode) -> SkillDailyActionItemInput
         next_action,
         human_summary: "Demo matches the task.".into(),
     }
+}
+#[test]
+fn focused_daily_plan_preserves_catalog_item_and_active_names() {
+    let request = validated_focus_request();
+    let item =
+        project_skill_daily_action_item(action_input(SkillActionReasonCode::InspectDiagnostics))
+            .unwrap();
+    let catalog_time = time::OffsetDateTime::from_unix_timestamp(1_725_000_000).unwrap();
+    let generated_at = time::OffsetDateTime::from_unix_timestamp(1_725_000_001).unwrap();
+    let plan = build_focused_skill_daily_plan(
+        &request,
+        catalog_time,
+        generated_at,
+        item.clone(),
+        "Inspect diagnostics before use.".into(),
+    )
+    .unwrap();
+    assert_eq!(plan.mode(), &SkillDailyPlanMode::Focus);
+    assert_eq!(plan.catalog_generated_at(), catalog_time);
+    assert_eq!(plan.generated_at(), generated_at);
+    assert_eq!(plan.active_skill_names(), ["skill.a", "skill.b"]);
+    assert_eq!(plan.items(), [item]);
+    assert!(plan.unknown_active_skill_names().is_empty());
+    assert_eq!(
+        plan.next_action(),
+        Some(&SkillActionReasonCode::InspectDiagnostics)
+    );
+}
+
+#[test]
+fn focused_daily_plan_rejects_recommendation_intent() {
+    let request = validate_preview_skill_daily_plan_request(PreviewSkillDailyPlanRequest {
+        workspace_id: "workspace".into(),
+        focus_skill_name: None,
+        prompt_preview: Some("review this PDF".into()),
+        active_skill_names: vec![],
+        limit: 5,
+    })
+    .unwrap();
+    let item = project_skill_daily_action_item(action_input(SkillActionReasonCode::InspectPackage))
+        .unwrap();
+
+    let result = build_focused_skill_daily_plan(
+        &request,
+        time::OffsetDateTime::UNIX_EPOCH,
+        time::OffsetDateTime::UNIX_EPOCH,
+        item,
+        "Inspect package.".into(),
+    );
+
+    assert!(result.is_err());
+}
+
+fn validated_focus_request() -> zen_agent_app::ValidatedPreviewSkillDailyPlanRequest {
+    validate_preview_skill_daily_plan_request(PreviewSkillDailyPlanRequest {
+        workspace_id: "workspace".into(),
+        focus_skill_name: Some("skill.demo".into()),
+        prompt_preview: None,
+        active_skill_names: vec!["skill.b".into(), "skill.a".into()],
+        limit: 5,
+    })
+    .unwrap()
 }
