@@ -23,3 +23,22 @@ zen-agent-service = { path = "../zen-agent-service" }
 
 [features]
 test-helpers = []
+
+[[test]]
+name = "dashboard_chat_embed_smoke"
+path = "tests/dashboard_chat_embed_smoke.rs"
+required-features = ["test-helpers"]
+
+[[test]]
+name = "dashboard_channels_mcp_smoke"
+path = "tests/dashboard_channels_mcp_smoke.rs"
+required-features = ["test-helpers"]
+
+[[test]]
+name = "chat_session_sidebar_smoke"
+path = "tests/chat_session_sidebar_smoke.rs"
+required-features = ["test-helpers"]
+[[test]]
+name = "chat_skill_smoke"
+path = "tests/chat_skill_smoke.rs"
+required-features = ["test-helpers"]
