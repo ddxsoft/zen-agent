@@ -72,7 +72,7 @@ pub fn focused_plan_from_catalog(
         .ok_or_else(|| SkillDailyPlanError::SkillNotFound {
             stable_name: stable_name.clone(),
         })?;
-    let item = project_skill_daily_action_item(SkillDailyActionItemInput {
+    let mut item = project_skill_daily_action_item(SkillDailyActionItemInput {
         stable_name: entry.identity().stable_name().to_owned(),
         display_name: entry.display_name().to_owned(),
         availability: entry.availability().clone(),
@@ -82,6 +82,7 @@ pub fn focused_plan_from_catalog(
         next_action: entry.next_action().clone(),
         human_summary: entry.human_summary().to_owned(),
     })?;
+    item.set_effectiveness(entry.effectiveness().feedback().cloned());
 
     build_focused_skill_daily_plan(
         request,
@@ -102,7 +103,7 @@ pub fn recommended_plan_from_snapshot(
         .entries()
         .iter()
         .map(|entry| {
-            project_skill_daily_action_item(SkillDailyActionItemInput {
+            let mut item = project_skill_daily_action_item(SkillDailyActionItemInput {
                 stable_name: entry.identity().stable_name().to_owned(),
                 display_name: entry.display_name().to_owned(),
                 availability: entry.availability().clone(),
@@ -111,7 +112,9 @@ pub fn recommended_plan_from_snapshot(
                 reason_codes: entry.reason_codes().to_vec(),
                 next_action: entry.next_action().clone(),
                 human_summary: entry.human_summary().to_owned(),
-            })
+            })?;
+            item.set_effectiveness(entry.effectiveness().cloned());
+            Ok::<_, SkillDailyPlanSnapshotSafetyError>(item)
         })
         .collect::<Result<Vec<_>, _>>()?;
 

@@ -299,6 +299,7 @@ pub struct SkillRecommendationEntrySnapshot {
     tags: Vec<String>,
     relevance_score: u32,
     effectiveness_adjustment: i32,
+    effectiveness: Option<zen_agent_domain::SkillEffectivenessFeedbackSnapshot>,
     final_score: u32,
     posture: SkillRecommendationPosture,
     reason_codes: Vec<SkillReasonCode>,
@@ -334,6 +335,9 @@ impl SkillRecommendationEntrySnapshot {
 
     pub fn effectiveness_adjustment(&self) -> i32 {
         self.effectiveness_adjustment
+    }
+    pub fn effectiveness(&self) -> Option<&zen_agent_domain::SkillEffectivenessFeedbackSnapshot> {
+        self.effectiveness.as_ref()
     }
 
     pub fn final_score(&self) -> u32 {
@@ -558,6 +562,7 @@ pub fn evaluate_skill_recommendations(
                 tags: entry.tags().to_vec(),
                 relevance_score: text_score.relevance_score,
                 effectiveness_adjustment,
+                effectiveness: entry.effectiveness().feedback().cloned(),
                 final_score,
                 posture: posture.clone(),
                 reason_codes: entry_reasons.clone(),

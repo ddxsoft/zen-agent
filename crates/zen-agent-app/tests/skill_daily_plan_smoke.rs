@@ -19,6 +19,7 @@ use zen_agent_app::{
 use zen_agent_domain::{
     GatewayDescriptor, PluginDescriptor, SkillActionReasonCode, SkillAuthoringDiagnostics,
     SkillAvailability, SkillAvailabilityEvaluationInput, SkillContextBlock, SkillDescriptor,
+    SkillEffectivenessFeedbackSnapshot, SkillEffectivenessPosture, SkillEffectivenessSnapshotInput,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
     SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
     SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillReasonCode,
@@ -46,6 +47,13 @@ fn adapter_focus_projects_exact_catalog_truth() {
     assert_eq!(
         plan.items()[0].next_action(),
         &SkillActionReasonCode::UseActiveVersion
+    );
+    assert_eq!(
+        plan.items()[0]
+            .effectiveness()
+            .expect("effectiveness snapshot")
+            .helpful_count,
+        1
     );
     assert_eq!(
         plan.items()[0].reason_codes(),
@@ -190,7 +198,28 @@ fn catalog_entry(
             reason_codes: vec![],
         },
         effectiveness: SkillCatalogEffectivenessSummaryInput {
-            feedback: None,
+            feedback: Some(
+                SkillEffectivenessFeedbackSnapshot::new(SkillEffectivenessSnapshotInput {
+                    stable_skill_name: stable_name.to_owned(),
+                    lifecycle_version_id: None,
+                    generated_at: OffsetDateTime::UNIX_EPOCH,
+                    recommended_count: 0,
+                    selected_count: 0,
+                    attached_count: 0,
+                    skipped_reason_histogram: Vec::new(),
+                    succeeded_outcome_count: 0,
+                    failed_outcome_count: 0,
+                    helpful_count: 1,
+                    unhelpful_count: 0,
+                    needs_review_count: 0,
+                    posture: SkillEffectivenessPosture::InsufficientData,
+                    reason_codes: Vec::new(),
+                    next_action: SkillActionReasonCode::GatherEffectivenessEvidence,
+                    latest_positive_evidence: Vec::new(),
+                    latest_negative_evidence: Vec::new(),
+                })
+                .unwrap(),
+            ),
             posture: "measured".to_owned(),
             usage_count: 0,
             success_count: 0,

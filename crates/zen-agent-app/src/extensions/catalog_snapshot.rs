@@ -213,6 +213,9 @@ impl SkillCatalogEffectivenessSummarySnapshot {
     pub fn feedback(&self) -> Option<&SkillEffectivenessFeedbackSnapshot> {
         self.feedback.as_ref()
     }
+    pub(crate) fn set_feedback(&mut self, feedback: SkillEffectivenessFeedbackSnapshot) {
+        self.feedback = Some(feedback);
+    }
     pub fn posture(&self) -> &str {
         &self.posture
     }
@@ -324,6 +327,12 @@ impl SkillCatalogEntrySnapshot {
     }
     pub fn effectiveness(&self) -> &SkillCatalogEffectivenessSummarySnapshot {
         &self.effectiveness
+    }
+    pub(crate) fn set_effectiveness_feedback(
+        &mut self,
+        feedback: SkillEffectivenessFeedbackSnapshot,
+    ) {
+        self.effectiveness.set_feedback(feedback);
     }
     pub fn lifecycle(&self) -> &SkillCatalogLifecycleSummarySnapshot {
         &self.lifecycle
@@ -462,6 +471,9 @@ impl SkillCatalogProjection {
     }
     pub fn entries(&self) -> &[SkillCatalogEntrySnapshot] {
         &self.entries
+    }
+    pub(crate) fn entries_mut(&mut self) -> &mut [SkillCatalogEntrySnapshot] {
+        &mut self.entries
     }
     pub fn generated_at(&self) -> OffsetDateTime {
         self.generated_at

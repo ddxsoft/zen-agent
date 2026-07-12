@@ -9,8 +9,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_app::{
     assemble_skill_catalog_projection, skill_catalog_cache_key, ExplainSkillCatalogRequest,
-    ListSkillCatalogRequest, RuntimeTestBuilder, SkillCatalogCacheLookup,
-    SkillCatalogProjectionAssemblyInput, SkillCatalogProjectionCache,
+    ExplicitSkillFeedbackChoice, ExplicitSkillFeedbackRequest, ListSkillCatalogRequest,
+    RuntimeTestBuilder, SkillCatalogCacheLookup, SkillCatalogProjectionAssemblyInput,
+    SkillCatalogProjectionCache,
 };
 use zen_agent_domain::{
     GatewayDescriptor, PluginDescriptor, SkillAuthoringDiagnostics, SkillAvailability,
@@ -35,6 +36,42 @@ fn list_and_explain_requests_keep_refresh_as_read_intent() {
     };
     assert_eq!(explain.skill_name, "skill.alpha");
     assert!(explain.refresh);
+}
+
+#[tokio::test]
+async fn catalog_projection_uses_service_owned_feedback_snapshot() -> Result<()> {
+    let context = RuntimeTestBuilder::sqlite().build().await?;
+    context
+        .app
+        .learning()
+        .record_explicit_skill_feedback(ExplicitSkillFeedbackRequest {
+            workspace_id: "default".into(),
+            request_id: "catalog-feedback-1".into(),
+            stable_skill_name: "skill.safe-execution".into(),
+            lifecycle_version_id: None,
+            session_id: None,
+            task_id: None,
+            choice: ExplicitSkillFeedbackChoice::Helpful,
+            occurred_at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await
+        .expect("explicit feedback accepted");
+
+    let projection = context
+        .app
+        .extensions()
+        .list_skill_catalog(ListSkillCatalogRequest { refresh: true })
+        .await?;
+    let feedback = projection
+        .entries()
+        .iter()
+        .find(|entry| entry.identity().stable_name() == "skill.safe-execution")
+        .and_then(|entry| entry.effectiveness().feedback())
+        .expect("service-owned feedback projection");
+
+    assert_eq!(feedback.helpful_count, 1);
+    assert_eq!(feedback.sample_count, 1);
+    Ok(())
 }
 
 #[test]

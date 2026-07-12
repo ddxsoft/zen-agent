@@ -563,7 +563,7 @@ impl ExtensionService {
                         entry_count = cached.entries().len(),
                         "skill catalog projection cache hit"
                     );
-                    return Ok(cached);
+                    return Ok(self.enrich_skill_catalog_effectiveness(cached).await);
                 }
                 SkillCatalogCacheLookup::Expired => cache_miss_reason = "expired",
                 SkillCatalogCacheLookup::Missing => {}
@@ -590,7 +590,7 @@ impl ExtensionService {
                         entry_count = cached.entries().len(),
                         "skill catalog projection cache hit"
                     );
-                    return Ok(cached);
+                    return Ok(self.enrich_skill_catalog_effectiveness(cached).await);
                 }
                 SkillCatalogCacheLookup::Expired => cache_miss_reason = "expired",
                 SkillCatalogCacheLookup::Missing => {}
@@ -627,7 +627,33 @@ impl ExtensionService {
             build_duration_ms = started.elapsed().as_millis() as u64,
             "skill catalog projection cache miss"
         );
-        Ok(self.deps.skill_catalog_cache.insert(key, projection))
+        let projection = self.deps.skill_catalog_cache.insert(key, projection);
+        Ok(self.enrich_skill_catalog_effectiveness(projection).await)
+    }
+
+    async fn enrich_skill_catalog_effectiveness(
+        &self,
+        mut projection: crate::SkillCatalogProjection,
+    ) -> crate::SkillCatalogProjection {
+        let workspace_id = projection.scope().to_metadata().workspace_id().to_owned();
+        let generated_at = OffsetDateTime::now_utc();
+        for entry in projection.entries_mut() {
+            let request = crate::GetSkillEffectivenessFeedbackRequest {
+                workspace_id: workspace_id.clone(),
+                stable_skill_name: entry.identity().stable_name().to_owned(),
+                lifecycle_version_id: None,
+                generated_at,
+            };
+            if let Ok(feedback) = self
+                .deps
+                .skill_effectiveness
+                .get_feedback_summary(request)
+                .await
+            {
+                entry.set_effectiveness_feedback(feedback);
+            }
+        }
+        projection
     }
 
     pub(crate) async fn create_skill_package(

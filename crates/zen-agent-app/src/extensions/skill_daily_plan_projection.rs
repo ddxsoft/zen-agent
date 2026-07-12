@@ -1,7 +1,8 @@
 use std::{error::Error, fmt};
 
 use zen_agent_domain::{
-    SkillActionReasonCode, SkillAvailability, SkillReasonCode, SkillRecommendationPosture,
+    SkillActionReasonCode, SkillAvailability, SkillEffectivenessFeedbackSnapshot, SkillReasonCode,
+    SkillRecommendationPosture,
 };
 
 use super::skill_daily_plan::{normalize_code_safe_name, MAX_SKILL_DAILY_PLAN_NAME_BYTES};
@@ -41,6 +42,7 @@ pub struct SkillDailyActionItem {
     availability: SkillAvailability,
     recommendation_posture: Option<SkillRecommendationPosture>,
     recommendation_score: Option<u32>,
+    effectiveness: Option<SkillEffectivenessFeedbackSnapshot>,
     reason_codes: Vec<SkillReasonCode>,
     next_action: SkillActionReasonCode,
     human_summary: String,
@@ -68,6 +70,15 @@ impl SkillDailyActionItem {
 
     pub fn recommendation_score(&self) -> Option<u32> {
         self.recommendation_score
+    }
+    pub fn effectiveness(&self) -> Option<&SkillEffectivenessFeedbackSnapshot> {
+        self.effectiveness.as_ref()
+    }
+    pub(crate) fn set_effectiveness(
+        &mut self,
+        effectiveness: Option<SkillEffectivenessFeedbackSnapshot>,
+    ) {
+        self.effectiveness = effectiveness;
     }
 
     pub fn reason_codes(&self) -> &[SkillReasonCode] {
@@ -164,6 +175,7 @@ pub fn project_skill_daily_action_item(
         availability: input.availability,
         recommendation_posture: input.recommendation_posture,
         recommendation_score: input.recommendation_score,
+        effectiveness: None,
         reason_codes: input.reason_codes,
         next_action: input.next_action,
         human_summary,
