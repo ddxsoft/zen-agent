@@ -5,11 +5,13 @@ use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use zen_agent_app::{
     AttachmentDecisionFact, AttributedSkill, AutomaticRecordingDisposition,
-    ExplicitSkillFeedbackChoice, OutcomeAttributionSkipReason, RecommendationEmittedFact,
-    SelectionSucceededFact, SkillEffectivenessLearningService, TerminalOutcomeFact,
+    ExplicitSkillFeedbackChoice, ExplicitSkillFeedbackError, ExplicitSkillFeedbackRequest,
+    OutcomeAttributionSkipReason, RecommendationEmittedFact, SelectionSucceededFact,
+    SkillEffectivenessLearningService, TerminalOutcomeFact,
     SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind, SkillFeedbackDiagnostics,
     SkillFeedbackFailureCategory, SkillFeedbackOperation, SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
 };
+use zen_agent_adapters::{SqliteRuntimeStateStore, StaticExtensionCatalog};
 use zen_agent_domain::{
     SkillActionReasonCode, SkillEffectivenessFeedbackSnapshot, SkillEffectivenessPosture,
     SkillEffectivenessSnapshotInput, SkillFeedbackSignalKind, SkillReasonCode, SkillTerminalOutcome,
@@ -353,4 +355,117 @@ async fn attribution_non_attributed_outcomes_are_typed_skips_without_store_write
             SkillFeedbackDiagnosticKind::OutcomeAttributionSkipped(expected_reason)
         );
     }
+}
+
+async fn explicit_service(
+    feedback_store: Arc<CapturingFeedbackStore>,
+) -> SkillEffectivenessLearningService {
+    let registry = Arc::new(SqliteRuntimeStateStore::connect("sqlite::memory:").await.unwrap());
+    SkillEffectivenessLearningService::with_skill_sources(
+        feedback_store,
+        Arc::new(StaticExtensionCatalog::for_p5_m1()),
+        registry,
+    )
+}
+
+fn explicit_request(
+    request_id: &str,
+    choice: ExplicitSkillFeedbackChoice,
+) -> ExplicitSkillFeedbackRequest {
+    ExplicitSkillFeedbackRequest {
+        workspace_id: "workspace-main".into(),
+        request_id: request_id.into(),
+        stable_skill_name: "skill.safe-execution".into(),
+        lifecycle_version_id: None,
+        session_id: Some("session-1".into()),
+        task_id: Some("task-1".into()),
+        choice,
+        occurred_at: OffsetDateTime::UNIX_EPOCH,
+    }
+}
+
+#[tokio::test]
+async fn explicit_three_choices_are_strict_idempotent_signals() {
+    let store = CapturingFeedbackStore::working();
+    let service = explicit_service(store.clone()).await;
+    for (index, (choice, expected)) in [
+        (
+            ExplicitSkillFeedbackChoice::Helpful,
+            SkillFeedbackSignalKind::OperatorHelpful,
+        ),
+        (
+            ExplicitSkillFeedbackChoice::Unhelpful,
+            SkillFeedbackSignalKind::OperatorUnhelpful,
+        ),
+        (
+            ExplicitSkillFeedbackChoice::NeedsReview,
+            SkillFeedbackSignalKind::OperatorNeedsReview,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let request_id = format!("request-{index}");
+        let result = service
+            .record_explicit_feedback(explicit_request(&request_id, choice))
+            .await
+            .unwrap();
+        assert_eq!(result.status, SkillFeedbackApplyStatus::Applied);
+        let signal = store.captured().last().unwrap().clone();
+        assert_eq!(signal.signal_kind(), &expected);
+        assert_eq!(
+            signal.idempotency_key(),
+            format!("feedback:explicit:{request_id}")
+        );
+    }
+    let request = explicit_request("request-duplicate", ExplicitSkillFeedbackChoice::Helpful);
+    assert_eq!(
+        service
+            .record_explicit_feedback(request.clone())
+            .await
+            .unwrap()
+            .status,
+        SkillFeedbackApplyStatus::Applied
+    );
+    assert_eq!(
+        service
+            .record_explicit_feedback(request)
+            .await
+            .unwrap()
+            .status,
+        SkillFeedbackApplyStatus::Duplicate
+    );
+}
+
+#[tokio::test]
+async fn explicit_unknown_and_invalid_requests_return_strict_errors() {
+    let service = explicit_service(CapturingFeedbackStore::working()).await;
+    let mut unknown = explicit_request("request-unknown", ExplicitSkillFeedbackChoice::Helpful);
+    unknown.stable_skill_name = "skill.unknown".into();
+    assert!(matches!(
+        service.record_explicit_feedback(unknown).await,
+        Err(ExplicitSkillFeedbackError::NotFound { .. })
+    ));
+
+    let mut invalid = explicit_request("invalid request", ExplicitSkillFeedbackChoice::Helpful);
+    invalid.workspace_id = "invalid workspace".into();
+    assert!(matches!(
+        service.record_explicit_feedback(invalid).await,
+        Err(ExplicitSkillFeedbackError::Validation(_))
+    ));
+}
+
+#[tokio::test]
+async fn explicit_store_failure_is_returned_without_automatic_diagnostic() {
+    let service = explicit_service(CapturingFeedbackStore::failing()).await;
+    assert!(matches!(
+        service
+            .record_explicit_feedback(explicit_request(
+                "request-fail",
+                ExplicitSkillFeedbackChoice::NeedsReview,
+            ))
+            .await,
+        Err(ExplicitSkillFeedbackError::Storage(_))
+    ));
+    assert!(service.diagnostics().is_empty());
 }

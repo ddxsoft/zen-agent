@@ -4,10 +4,13 @@ use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use zen_agent_domain::{
     attribute_skill_terminal_outcome, validate_skill_feedback_signal,
-    RecordSkillFeedbackSignalRequest, SkillFeedbackSignalKind, SkillOutcomeAttribution,
-    SkillReasonCode, SkillTerminalOutcome,
+    RecordSkillFeedbackSignalRequest, SkillEffectivenessContractError, SkillFeedbackSignalKind,
+    SkillOutcomeAttribution, SkillReasonCode, SkillTerminalOutcome,
 };
-use zen_agent_ports::{SkillEffectivenessFeedbackStorePort, SkillFeedbackApplyStatus};
+use zen_agent_ports::{
+    ApplySkillFeedbackSignalResult, ExtensionCatalogPort, SkillEffectivenessFeedbackStorePort,
+    SkillFeedbackApplyStatus, SkillRegistryStorePort,
+};
 
 pub const SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY: usize = 128;
 
@@ -187,17 +190,62 @@ pub struct TerminalOutcomeFact {
     pub occurred_at: OffsetDateTime,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExplicitSkillFeedbackRequest {
+    pub workspace_id: String,
+    pub request_id: String,
+    pub stable_skill_name: String,
+    pub lifecycle_version_id: Option<String>,
+    pub session_id: Option<String>,
+    pub task_id: Option<String>,
+    pub choice: ExplicitSkillFeedbackChoice,
+    pub occurred_at: OffsetDateTime,
+}
+
 #[derive(Debug)]
+pub enum ExplicitSkillFeedbackError {
+    Validation(SkillEffectivenessContractError),
+    NotFound { stable_skill_name: String },
+    Storage(anyhow::Error),
+}
+
 pub struct SkillEffectivenessLearningService {
     feedback_store: Arc<dyn SkillEffectivenessFeedbackStorePort>,
+    extension_catalog: Option<Arc<dyn ExtensionCatalogPort>>,
+    skill_registry: Option<Arc<dyn SkillRegistryStorePort>>,
     diagnostics: SkillFeedbackDiagnostics,
     diagnostic_sequence: AtomicU64,
+}
+
+impl std::fmt::Debug for SkillEffectivenessLearningService {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SkillEffectivenessLearningService")
+            .field("diagnostics", &self.diagnostics.snapshot().len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl SkillEffectivenessLearningService {
     pub fn new(feedback_store: Arc<dyn SkillEffectivenessFeedbackStorePort>) -> Self {
         Self {
             feedback_store,
+            extension_catalog: None,
+            skill_registry: None,
+            diagnostics: SkillFeedbackDiagnostics::new(),
+            diagnostic_sequence: AtomicU64::new(0),
+        }
+    }
+
+    pub fn with_skill_sources(
+        feedback_store: Arc<dyn SkillEffectivenessFeedbackStorePort>,
+        extension_catalog: Arc<dyn ExtensionCatalogPort>,
+        skill_registry: Arc<dyn SkillRegistryStorePort>,
+    ) -> Self {
+        Self {
+            feedback_store,
+            extension_catalog: Some(extension_catalog),
+            skill_registry: Some(skill_registry),
             diagnostics: SkillFeedbackDiagnostics::new(),
             diagnostic_sequence: AtomicU64::new(0),
         }
@@ -404,6 +452,68 @@ impl SkillEffectivenessLearningService {
                 AutomaticRecordingDisposition::Skipped
             }
         }
+    }
+
+    pub async fn record_explicit_feedback(
+        &self,
+        request: ExplicitSkillFeedbackRequest,
+    ) -> Result<ApplySkillFeedbackSignalResult, ExplicitSkillFeedbackError> {
+        let signal_kind = match request.choice {
+            ExplicitSkillFeedbackChoice::Helpful => SkillFeedbackSignalKind::OperatorHelpful,
+            ExplicitSkillFeedbackChoice::Unhelpful => SkillFeedbackSignalKind::OperatorUnhelpful,
+            ExplicitSkillFeedbackChoice::NeedsReview => {
+                SkillFeedbackSignalKind::OperatorNeedsReview
+            }
+        };
+        let stable_skill_name = request.stable_skill_name.clone();
+        let signal = validate_skill_feedback_signal(RecordSkillFeedbackSignalRequest {
+            workspace_id: request.workspace_id,
+            stable_skill_name: stable_skill_name.clone(),
+            lifecycle_version_id: request.lifecycle_version_id,
+            session_id: request.session_id,
+            task_id: request.task_id,
+            signal_kind,
+            reason_code: None,
+            occurred_at: request
+                .occurred_at
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default(),
+            idempotency_key: format!("feedback:explicit:{}", request.request_id),
+        })
+        .map_err(ExplicitSkillFeedbackError::Validation)?;
+
+        let extension_catalog = self.extension_catalog.as_ref().ok_or_else(|| {
+            ExplicitSkillFeedbackError::Storage(anyhow::anyhow!(
+                "explicit feedback skill catalog is not configured"
+            ))
+        })?;
+        let skill_registry = self.skill_registry.as_ref().ok_or_else(|| {
+            ExplicitSkillFeedbackError::Storage(anyhow::anyhow!(
+                "explicit feedback skill registry is not configured"
+            ))
+        })?;
+        let catalog_match = extension_catalog
+            .get_skill_package(signal.stable_skill_name())
+            .await
+            .map_err(ExplicitSkillFeedbackError::Storage)?
+            .is_some();
+        let registry_match = if catalog_match {
+            false
+        } else {
+            skill_registry
+                .get_skill_registry_entry_by_stable_name(signal.stable_skill_name())
+                .await
+                .map_err(ExplicitSkillFeedbackError::Storage)?
+                .is_some()
+        };
+        if !catalog_match && !registry_match {
+            return Err(ExplicitSkillFeedbackError::NotFound { stable_skill_name });
+        }
+
+        self.feedback_store
+            .apply_skill_feedback_signal(signal)
+            .await
+            .map_err(ExplicitSkillFeedbackError::Storage)
     }
 
     #[allow(clippy::too_many_arguments)]

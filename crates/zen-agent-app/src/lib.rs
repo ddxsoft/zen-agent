@@ -119,10 +119,11 @@ pub use extensions::skill_authoring_dry_run::{
 };
 pub use learning::skill_effectiveness::{
     AttachmentDecisionFact, AttributedSkill, AutomaticRecordingDisposition,
-    ExplicitSkillFeedbackChoice, OutcomeAttributionSkipReason, RecommendationEmittedFact,
-    SelectionSucceededFact, SkillEffectivenessLearningService, SkillFeedbackDiagnostic,
-    SkillFeedbackDiagnosticKind, SkillFeedbackDiagnostics, SkillFeedbackFailureCategory,
-    SkillFeedbackOperation, TerminalOutcomeFact, SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
+    ExplicitSkillFeedbackChoice, ExplicitSkillFeedbackError, ExplicitSkillFeedbackRequest,
+    OutcomeAttributionSkipReason, RecommendationEmittedFact, SelectionSucceededFact,
+    SkillEffectivenessLearningService, SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind,
+    SkillFeedbackDiagnostics, SkillFeedbackFailureCategory, SkillFeedbackOperation,
+    TerminalOutcomeFact, SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
 };
 pub use extensions::skill_authoring_service::{SkillAuthoringCreateError, SkillAuthoringService};
 pub use extensions::skill_authoring_template::render_skill_package_template;
