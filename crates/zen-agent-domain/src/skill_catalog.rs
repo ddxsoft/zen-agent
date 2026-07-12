@@ -138,6 +138,10 @@ string_code!(SkillRecommendationPosture {
     SetupNeeded => "skill.recommendation.setup_needed",
     Blocked => "skill.recommendation.blocked",
 });
+string_code!(SkillDailyPlanMode {
+    Focus => "skill.daily_plan.focus",
+    Recommendation => "skill.daily_plan.recommendation",
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCatalogEntryIdentity {

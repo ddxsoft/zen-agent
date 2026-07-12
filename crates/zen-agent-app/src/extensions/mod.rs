@@ -9,6 +9,7 @@ pub mod skill_authoring_check;
 pub mod skill_authoring_dry_run;
 pub mod skill_authoring_service;
 pub mod skill_authoring_template;
+pub mod skill_daily_plan;
 pub mod skill_prompt_renderer;
 pub mod skill_recommendation;
 pub mod snapshot;

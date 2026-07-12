@@ -1,0 +1,142 @@
+use zen_agent_app::{
+    validate_preview_skill_daily_plan_request, PreviewSkillDailyPlanRequest,
+    SkillDailyPlanValidationError, ValidatedSkillDailyPlanIntent,
+};
+use zen_agent_domain::SkillDailyPlanMode;
+
+#[test]
+fn daily_plan_mode_codes_are_stable_and_unknown_compatible() {
+    assert_eq!(SkillDailyPlanMode::Focus.as_str(), "skill.daily_plan.focus");
+    assert_eq!(
+        SkillDailyPlanMode::Recommendation.as_str(),
+        "skill.daily_plan.recommendation"
+    );
+    let unknown: SkillDailyPlanMode = serde_json::from_str("\"skill.daily_plan.future\"").unwrap();
+    assert_eq!(unknown.as_str(), "skill.daily_plan.future");
+}
+
+#[test]
+fn daily_plan_validation_accepts_exactly_one_mode_and_normalizes_inputs() {
+    let focus = validate_preview_skill_daily_plan_request(PreviewSkillDailyPlanRequest {
+        workspace_id: " Workspace.Main ".into(),
+        focus_skill_name: Some(" Skill.Demo ".into()),
+        prompt_preview: None,
+        active_skill_names: vec!["Skill.B".into(), "skill.a".into(), "skill.b".into()],
+        limit: 0,
+    })
+    .unwrap();
+    assert_eq!(focus.workspace_id(), "workspace.main");
+    assert_eq!(focus.active_skill_names(), ["skill.a", "skill.b"]);
+    assert_eq!(focus.limit(), 5);
+    assert!(
+        matches!(focus.intent(), ValidatedSkillDailyPlanIntent::Focus { skill_name }
+        if skill_name == "skill.demo")
+    );
+
+    let recommend = validate_preview_skill_daily_plan_request(PreviewSkillDailyPlanRequest {
+        workspace_id: "workspace".into(),
+        focus_skill_name: None,
+        prompt_preview: Some("  review this PDF  ".into()),
+        active_skill_names: vec![],
+        limit: 3,
+    })
+    .unwrap();
+    assert!(
+        matches!(recommend.intent(), ValidatedSkillDailyPlanIntent::Recommendation { prompt_preview }
+        if prompt_preview == "review this PDF")
+    );
+}
+
+#[test]
+fn daily_plan_validation_rejects_ambiguous_unbounded_and_invalid_inputs() {
+    let valid = || PreviewSkillDailyPlanRequest {
+        workspace_id: "workspace".into(),
+        focus_skill_name: Some("skill.demo".into()),
+        prompt_preview: None,
+        active_skill_names: vec![],
+        limit: 5,
+    };
+
+    let mut both = valid();
+    both.prompt_preview = Some("review".into());
+    assert_eq!(
+        validate_preview_skill_daily_plan_request(both),
+        Err(SkillDailyPlanValidationError::AmbiguousMode)
+    );
+
+    let mut neither = valid();
+    neither.focus_skill_name = None;
+    assert_eq!(
+        validate_preview_skill_daily_plan_request(neither),
+        Err(SkillDailyPlanValidationError::MissingMode)
+    );
+
+    let mut invalid_workspace = valid();
+    invalid_workspace.workspace_id = "workspace/main".into();
+    assert_eq!(
+        validate_preview_skill_daily_plan_request(invalid_workspace),
+        Err(SkillDailyPlanValidationError::InvalidWorkspace)
+    );
+
+    let mut invalid_focus = valid();
+    invalid_focus.focus_skill_name = Some("skill demo".into());
+    assert_eq!(
+        validate_preview_skill_daily_plan_request(invalid_focus),
+        Err(SkillDailyPlanValidationError::InvalidFocusSkillName)
+    );
+
+    let empty_prompt = PreviewSkillDailyPlanRequest {
+        workspace_id: "workspace".into(),
+        focus_skill_name: None,
+        prompt_preview: Some("   ".into()),
+        active_skill_names: vec![],
+        limit: 5,
+    };
+    assert_eq!(
+        validate_preview_skill_daily_plan_request(empty_prompt),
+        Err(SkillDailyPlanValidationError::EmptyPrompt)
+    );
+
+    let oversized_prompt = PreviewSkillDailyPlanRequest {
+        workspace_id: "workspace".into(),
+        focus_skill_name: None,
+        prompt_preview: Some("界".repeat(1366)),
+        active_skill_names: vec![],
+        limit: 5,
+    };
+    assert_eq!(
+        validate_preview_skill_daily_plan_request(oversized_prompt),
+        Err(SkillDailyPlanValidationError::PromptTooLarge {
+            actual_bytes: 4098,
+            maximum_bytes: 4096,
+        })
+    );
+
+    let mut too_many_active = valid();
+    too_many_active.active_skill_names = (0..65).map(|index| format!("skill-{index:02}")).collect();
+    assert_eq!(
+        validate_preview_skill_daily_plan_request(too_many_active),
+        Err(SkillDailyPlanValidationError::TooManyActiveSkillNames {
+            actual: 65,
+            maximum: 64,
+        })
+    );
+
+    let mut invalid_active = valid();
+    invalid_active.active_skill_names = vec!["skill demo".into()];
+    assert_eq!(
+        validate_preview_skill_daily_plan_request(invalid_active),
+        Err(SkillDailyPlanValidationError::InvalidActiveSkillName)
+    );
+
+    let mut invalid_limit = valid();
+    invalid_limit.limit = 21;
+    assert_eq!(
+        validate_preview_skill_daily_plan_request(invalid_limit),
+        Err(SkillDailyPlanValidationError::InvalidLimit {
+            actual: 21,
+            minimum: 1,
+            maximum: 20,
+        })
+    );
+}

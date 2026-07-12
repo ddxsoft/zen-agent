@@ -250,8 +250,8 @@ pub use skill_catalog::{
     SkillAuthoringIssueCode, SkillAuthoringPosture, SkillAuthoringRequirementKind,
     SkillAuthoringSeverity, SkillAuthoringSimulationPosture, SkillAuthoringSourceKind,
     SkillAuthoringWouldRequireKind, SkillAvailability, SkillAvailabilityEvaluation,
-    SkillAvailabilityEvaluationInput, SkillCatalogEntryIdentity, SkillReasonCode,
-    SkillRecommendationPosture,
+    SkillAvailabilityEvaluationInput, SkillCatalogEntryIdentity, SkillDailyPlanMode,
+    SkillReasonCode, SkillRecommendationPosture,
 };
 pub use skill_lifecycle::{
     SkillFilesystemProvenance, SkillFilesystemProvenanceKind, SkillLifecycleReadinessReasonCode,

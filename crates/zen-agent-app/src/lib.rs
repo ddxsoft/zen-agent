@@ -119,6 +119,13 @@ pub use extensions::skill_authoring_dry_run::{
 };
 pub use extensions::skill_authoring_service::{SkillAuthoringCreateError, SkillAuthoringService};
 pub use extensions::skill_authoring_template::render_skill_package_template;
+pub use extensions::skill_daily_plan::{
+    validate_preview_skill_daily_plan_request, PreviewSkillDailyPlanRequest,
+    SkillDailyPlanValidationError, ValidatedPreviewSkillDailyPlanRequest,
+    ValidatedSkillDailyPlanIntent, DEFAULT_SKILL_DAILY_PLAN_LIMIT,
+    MAX_SKILL_DAILY_PLAN_ACTIVE_NAMES, MAX_SKILL_DAILY_PLAN_LIMIT, MAX_SKILL_DAILY_PLAN_NAME_BYTES,
+    MAX_SKILL_DAILY_PLAN_PROMPT_BYTES,
+};
 pub use zen_agent_domain::SkillAuthoringPosture;
 
 pub use extensions::skill_prompt_renderer::{
