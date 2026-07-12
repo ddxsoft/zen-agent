@@ -370,7 +370,10 @@ fn daily_plan_snapshot_bounds_utf8_and_rejects_sensitive_text() {
         "api_key=secret",
         "Bearer secret.token",
         "C:\\Users\\name\\skill",
+        "see(C:\\Users\\name\\skill)",
         "/home/name/skill",
+        "path=/home/name/skill",
+        "file:///home/name/skill",
     ] {
         let result = project_skill_daily_action_item(SkillDailyActionItemInput {
             human_summary: unsafe_text.into(),
@@ -433,4 +436,37 @@ fn daily_plan_snapshot_rejects_unsafe_display_unknown_codes_hints_and_plan_summa
         "Too many recommendations.".into(),
     );
     assert!(too_many_result.is_err());
+}
+
+#[test]
+fn recommended_daily_plan_rejects_unsafe_top_level_next_action() {
+    let result = build_recommended_skill_daily_plan(
+        &validated_recommendation_request(),
+        timestamp(10),
+        timestamp(11),
+        vec![projected_recommendation("skill.demo", 1)],
+        vec![],
+        Some(SkillActionReasonCode::Unknown("future action".into())),
+        "One recommendation.".into(),
+    );
+
+    assert_eq!(result.unwrap_err().field, "next_action");
+}
+
+#[test]
+fn recommended_daily_plan_bounds_unknown_active_skill_names() {
+    let too_many_unknown_active = (0..65)
+        .map(|index| format!("skill.unknown-{index:02}"))
+        .collect();
+    let result = build_recommended_skill_daily_plan(
+        &validated_recommendation_request(),
+        timestamp(10),
+        timestamp(11),
+        vec![projected_recommendation("skill.demo", 1)],
+        too_many_unknown_active,
+        Some(SkillActionReasonCode::UseRecommendedSkill),
+        "One recommendation.".into(),
+    );
+
+    assert_eq!(result.unwrap_err().field, "unknown_active_skill_names");
 }

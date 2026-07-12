@@ -286,12 +286,23 @@ pub fn build_recommended_skill_daily_plan(
     if items.len() > MAX_SKILL_DAILY_PLAN_LIMIT as usize {
         return Err(SkillDailyPlanSnapshotSafetyError { field: "items" });
     }
+    if unknown_active_skill_names.len() > MAX_SKILL_DAILY_PLAN_ACTIVE_NAMES {
+        return Err(SkillDailyPlanSnapshotSafetyError {
+            field: "unknown_active_skill_names",
+        });
+    }
     let mut validated_unknown_active_skill_names =
         Vec::with_capacity(unknown_active_skill_names.len());
     for name in unknown_active_skill_names {
         let normalized = validate_code_safe_snapshot_value(&name, "unknown_active_skill_names")?;
         validated_unknown_active_skill_names.push(normalized);
     }
+    let next_action = next_action
+        .map(|action| {
+            validate_code_safe_snapshot_value(action.as_str(), "next_action")?;
+            Ok(action)
+        })
+        .transpose()?;
 
     Ok(SkillDailyPlanSnapshot {
         mode: SkillDailyPlanMode::Recommendation,

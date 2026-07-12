@@ -224,22 +224,24 @@ fn validate_safe_text(
 }
 
 fn looks_like_absolute_path(value: &str) -> bool {
-    value.contains("\\\\")
-        || value
-            .split_whitespace()
-            .any(|part| is_drive_absolute(part) || is_unix_absolute(part))
+    let lower = value.to_ascii_lowercase();
+    let bytes = value.as_bytes();
+    lower.contains("file:///")
+        || value.contains("\\\\")
+        || bytes.windows(3).any(|window| {
+            matches!(window, [drive, b':', separator] if drive.is_ascii_alphabetic() && matches!(separator, b'\\' | b'/'))
+        })
+        || bytes.windows(2).enumerate().any(|(index, window)| {
+            matches!(window, [b'/', next] if next.is_ascii_alphanumeric())
+                && (index == 0 || is_absolute_path_boundary(bytes[index - 1]))
+        })
 }
 
-fn is_drive_absolute(part: &str) -> bool {
-    let bytes = part.as_bytes();
-    bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/')
-}
-
-fn is_unix_absolute(part: &str) -> bool {
-    part.starts_with('/') && part[1..].contains('/')
+fn is_absolute_path_boundary(byte: u8) -> bool {
+    matches!(
+        byte,
+        b' ' | b'\t' | b'\n' | b'\r' | b':' | b'=' | b'(' | b'[' | b'{' | b'\'' | b'"'
+    )
 }
 
 fn truncate_utf8_with_ellipsis(value: &str, maximum_bytes: usize) -> String {
