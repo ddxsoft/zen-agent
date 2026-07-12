@@ -47,11 +47,7 @@ async fn schema_creates_four_feedback_tables_without_private_columns() -> Result
     for table in &feedback_tables {
         let pragma = format!("PRAGMA table_info({table})");
         let columns = sqlx::query(&pragma).fetch_all(&pool).await?;
-        all_column_names.extend(
-            columns
-                .into_iter()
-                .map(|row| row.get::<String, _>("name")),
-        );
+        all_column_names.extend(columns.into_iter().map(|row| row.get::<String, _>("name")));
     }
 
     assert!(!all_column_names.iter().any(|name| matches!(
@@ -66,6 +62,73 @@ async fn schema_creates_four_feedback_tables_without_private_columns() -> Result
             | "note"
             | "metadata_json"
     )));
+    Ok(())
+}
+
+#[tokio::test]
+async fn m2_boundary_excludes_payloads_and_external_surfaces() -> Result<()> {
+    let adapter_source =
+        include_str!("../src/sqlite/skill_effectiveness_feedback_store.rs").to_ascii_lowercase();
+    for forbidden in [
+        "prompt",
+        "transcript",
+        "assistant_response",
+        "tool_output",
+        "metadata_json",
+        "payload_json",
+        "runtime_event",
+        "recommendation",
+        "tonic",
+        "grpc",
+        "governance",
+        "disable_skill",
+        "rollback_skill",
+        "serde_json::value",
+        "usage_count",
+        "successful_usage_count",
+        "failed_usage_count",
+        "operator_correction_count",
+        "latest_outcome",
+        "3000",
+        "6000",
+    ] {
+        assert!(
+            !adapter_source.contains(forbidden),
+            "forbidden token: {forbidden}"
+        );
+    }
+    assert!(adapter_source.contains("evaluate_skill_effectiveness"));
+
+    let db_url = temp_sqlite_database_url("skill-effectiveness-feedback-boundary");
+    let _store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let rows = sqlx::query(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name LIKE 'skill_effectiveness_%'",
+    )
+    .fetch_all(&pool)
+    .await?;
+    for row in rows {
+        let sql = row.get::<String, _>("sql").to_ascii_lowercase();
+        for forbidden in [
+            "prompt",
+            "transcript",
+            "assistant_response",
+            "tool_output",
+            "metadata_json",
+            "payload_json",
+            "input_json",
+            "output_json",
+            "content_json",
+            "secret",
+            "note",
+            "path",
+        ] {
+            assert!(
+                !sql.contains(forbidden),
+                "forbidden schema token: {forbidden}"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -152,7 +215,10 @@ async fn apply_known_version_operator_helpful_updates_stable_and_version_scope()
     assert_eq!(result.stable_snapshot.sample_count, 1);
 
     let version_snapshot = result.version_snapshot.expect("version snapshot");
-    assert_eq!(version_snapshot.lifecycle_version_id.as_deref(), Some("version-1"));
+    assert_eq!(
+        version_snapshot.lifecycle_version_id.as_deref(),
+        Some("version-1")
+    );
     assert_eq!(version_snapshot.helpful_count, 1);
     assert_eq!(version_snapshot.sample_count, 1);
     assert_eq!(version_snapshot.unhelpful_count, 0);
@@ -189,7 +255,10 @@ async fn apply_all_signal_kinds_to_expected_counters_and_skip_reason() -> Result
         (SkillFeedbackSignalKind::Recommended, None),
         (SkillFeedbackSignalKind::Selected, None),
         (SkillFeedbackSignalKind::Attached, None),
-        (SkillFeedbackSignalKind::Skipped, Some(SkillReasonCode::SetupRequired)),
+        (
+            SkillFeedbackSignalKind::Skipped,
+            Some(SkillReasonCode::SetupRequired),
+        ),
         (SkillFeedbackSignalKind::TaskSucceeded, None),
         (SkillFeedbackSignalKind::TaskFailed, None),
         (SkillFeedbackSignalKind::OperatorHelpful, None),
@@ -683,19 +752,17 @@ fn feedback_signal_at(
     session_id: &str,
     task_id: &str,
 ) -> Result<zen_agent_domain::ValidatedSkillFeedbackSignal> {
-    validate_skill_feedback_signal(
-        RecordSkillFeedbackSignalRequest {
-            workspace_id: " Workspace.Main ".to_owned(),
-            stable_skill_name: " Skill.Rust-Review ".to_owned(),
-            lifecycle_version_id: lifecycle_version_id.map(str::to_owned),
-            session_id: Some(session_id.to_owned()),
-            task_id: Some(task_id.to_owned()),
-            signal_kind,
-            reason_code,
-            occurred_at: occurred_at.to_owned(),
-            idempotency_key: format!("feedback:{idempotency_key}"),
-        },
-    )
+    validate_skill_feedback_signal(RecordSkillFeedbackSignalRequest {
+        workspace_id: " Workspace.Main ".to_owned(),
+        stable_skill_name: " Skill.Rust-Review ".to_owned(),
+        lifecycle_version_id: lifecycle_version_id.map(str::to_owned),
+        session_id: Some(session_id.to_owned()),
+        task_id: Some(task_id.to_owned()),
+        signal_kind,
+        reason_code,
+        occurred_at: occurred_at.to_owned(),
+        idempotency_key: format!("feedback:{idempotency_key}"),
+    })
     .map_err(|error| anyhow::anyhow!("{error:?}"))
 }
 

@@ -454,9 +454,25 @@ async fn load_snapshot_from_pool(
     let Some(aggregate) = aggregate else {
         return Ok(None);
     };
-    let reason_rows = load_reason_rows_from_pool(pool, workspace_id, stable_skill_name, lifecycle_version_id).await?;
-    let positive_rows = load_evidence_rows_from_pool(pool, workspace_id, stable_skill_name, lifecycle_version_id, "POSITIVE").await?;
-    let negative_rows = load_evidence_rows_from_pool(pool, workspace_id, stable_skill_name, lifecycle_version_id, "NEGATIVE").await?;
+    let reason_rows =
+        load_reason_rows_from_pool(pool, workspace_id, stable_skill_name, lifecycle_version_id)
+            .await?;
+    let positive_rows = load_evidence_rows_from_pool(
+        pool,
+        workspace_id,
+        stable_skill_name,
+        lifecycle_version_id,
+        "POSITIVE",
+    )
+    .await?;
+    let negative_rows = load_evidence_rows_from_pool(
+        pool,
+        workspace_id,
+        stable_skill_name,
+        lifecycle_version_id,
+        "NEGATIVE",
+    )
+    .await?;
     build_snapshot(
         aggregate,
         reason_rows,
@@ -484,9 +500,24 @@ async fn load_snapshot_in_tx(
     let Some(aggregate) = aggregate else {
         return Ok(None);
     };
-    let reason_rows = load_reason_rows_in_tx(tx, workspace_id, stable_skill_name, lifecycle_version_id).await?;
-    let positive_rows = load_evidence_rows_in_tx(tx, workspace_id, stable_skill_name, lifecycle_version_id, "POSITIVE").await?;
-    let negative_rows = load_evidence_rows_in_tx(tx, workspace_id, stable_skill_name, lifecycle_version_id, "NEGATIVE").await?;
+    let reason_rows =
+        load_reason_rows_in_tx(tx, workspace_id, stable_skill_name, lifecycle_version_id).await?;
+    let positive_rows = load_evidence_rows_in_tx(
+        tx,
+        workspace_id,
+        stable_skill_name,
+        lifecycle_version_id,
+        "POSITIVE",
+    )
+    .await?;
+    let negative_rows = load_evidence_rows_in_tx(
+        tx,
+        workspace_id,
+        stable_skill_name,
+        lifecycle_version_id,
+        "NEGATIVE",
+    )
+    .await?;
     build_snapshot(
         aggregate,
         reason_rows,
@@ -512,9 +543,11 @@ async fn load_reason_rows_from_pool(
     stable_skill_name: &str,
     lifecycle_version_id: &str,
 ) -> Result<Vec<SqliteRow>> {
-    Ok(reason_query(workspace_id, stable_skill_name, lifecycle_version_id)
-        .fetch_all(pool)
-        .await?)
+    Ok(
+        reason_query(workspace_id, stable_skill_name, lifecycle_version_id)
+            .fetch_all(pool)
+            .await?,
+    )
 }
 
 async fn load_reason_rows_in_tx(
@@ -523,9 +556,11 @@ async fn load_reason_rows_in_tx(
     stable_skill_name: &str,
     lifecycle_version_id: &str,
 ) -> Result<Vec<SqliteRow>> {
-    Ok(reason_query(workspace_id, stable_skill_name, lifecycle_version_id)
-        .fetch_all(&mut **tx)
-        .await?)
+    Ok(
+        reason_query(workspace_id, stable_skill_name, lifecycle_version_id)
+            .fetch_all(&mut **tx)
+            .await?,
+    )
 }
 
 fn reason_query<'q>(
@@ -553,9 +588,14 @@ async fn load_evidence_rows_from_pool(
     lifecycle_version_id: &str,
     polarity: &str,
 ) -> Result<Vec<SqliteRow>> {
-    Ok(evidence_query(workspace_id, stable_skill_name, lifecycle_version_id, polarity)
-        .fetch_all(pool)
-        .await?)
+    Ok(evidence_query(
+        workspace_id,
+        stable_skill_name,
+        lifecycle_version_id,
+        polarity,
+    )
+    .fetch_all(pool)
+    .await?)
 }
 
 async fn load_evidence_rows_in_tx(
@@ -565,9 +605,14 @@ async fn load_evidence_rows_in_tx(
     lifecycle_version_id: &str,
     polarity: &str,
 ) -> Result<Vec<SqliteRow>> {
-    Ok(evidence_query(workspace_id, stable_skill_name, lifecycle_version_id, polarity)
-        .fetch_all(&mut **tx)
-        .await?)
+    Ok(evidence_query(
+        workspace_id,
+        stable_skill_name,
+        lifecycle_version_id,
+        polarity,
+    )
+    .fetch_all(&mut **tx)
+    .await?)
 }
 
 fn evidence_query<'q>(
@@ -679,11 +724,19 @@ fn map_evidence_rows(rows: Vec<SqliteRow>) -> Result<Vec<SkillFeedbackEvidence>>
 }
 
 fn parse_signal_kind(value: String) -> Result<SkillFeedbackSignalKind> {
-    serde_json::from_value(serde_json::Value::String(value)).map_err(Into::into)
+    parse_json_string_code(value)
 }
 
 fn parse_reason_code(value: String) -> Result<SkillReasonCode> {
-    serde_json::from_value(serde_json::Value::String(value)).map_err(Into::into)
+    parse_json_string_code(value)
+}
+
+fn parse_json_string_code<T>(value: String) -> Result<T>
+where
+    T: serde::de::DeserializeOwned,
+{
+    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    serde_json::from_str(&format!("\"{escaped}\"")).map_err(Into::into)
 }
 
 fn i64_to_u64(value: i64) -> Result<u64> {
