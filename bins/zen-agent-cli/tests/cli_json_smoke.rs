@@ -262,8 +262,170 @@ async fn skills_binary_list_and_explain_reach_service_catalog() -> Result<()> {
     );
     let explained: serde_json::Value = serde_json::from_slice(&explained.stdout)?;
     assert_eq!(explained["ok"], true);
+    assert_eq!(explained["data"]["scope"]["workspace_id"], "default");
+    assert!(explained["data"]["generated_at"].is_string());
     assert_eq!(
         explained["data"]["entry"]["identity"]["stable_name"],
+        "skill.cli-e2e"
+    );
+
+    support::shutdown_test_server(shutdown_tx, server_task).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_daily_recommend_binary_human_and_json_preserve_service_plan() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+
+    let text_endpoint = endpoint.clone();
+    let text = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
+            .arg("--endpoint")
+            .arg(text_endpoint)
+            .args([
+                "skills",
+                "recommend",
+                "--prompt",
+                "review rust code",
+                "--active-skill",
+                "skill.active",
+                "--limit",
+                "2",
+            ])
+            .output()
+            .expect("run zen skills recommend")
+    })
+    .await?;
+    assert!(
+        text.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(stdout.contains("mode: skill.daily_plan.recommendation"));
+    assert!(
+        stdout.find("skill: skill.cli-e2e").unwrap()
+            < stdout.find("skill: skill.cli-second").unwrap()
+    );
+    assert!(stdout.contains("unknown_active_skill: skill.active"));
+    assert!(stdout.contains("score:"));
+    assert!(stdout.contains("reason: skill.recommendation.description_matched"));
+    assert!(stdout.contains("availability: skill.catalog.review_needed"));
+    assert!(stdout.contains("recommendation_posture: skill.recommendation.blocked"));
+    assert!(
+        stdout.contains("next_action: skill.catalog.review_lifecycle"),
+        "unexpected recommend stdout:\n{stdout}"
+    );
+    assert!(stdout.contains("command_hint: zen skills explain skill.cli-e2e"));
+    assert!(stdout.contains("requires_confirmation: false"));
+
+    let json_endpoint = endpoint.clone();
+    let json = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
+            .arg("--endpoint")
+            .arg(json_endpoint)
+            .args([
+                "skills",
+                "recommend",
+                "--prompt",
+                "review rust code",
+                "--active-skill",
+                "skill.active",
+                "--limit",
+                "2",
+                "--json",
+            ])
+            .output()
+            .expect("run zen skills recommend json")
+    })
+    .await?;
+    assert!(
+        json.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&json.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout)?;
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["data"]["mode"], "skill.daily_plan.recommendation");
+    assert_eq!(value["data"]["active_skill_names"][0], "skill.active");
+    assert_eq!(
+        value["data"]["unknown_active_skill_names"][0],
+        "skill.active"
+    );
+    assert_eq!(value["data"]["items"][0]["stable_name"], "skill.cli-e2e");
+    assert_eq!(value["data"]["items"][1]["stable_name"], "skill.cli-second");
+    assert_eq!(
+        value["data"]["items"][0]["next_action"],
+        "skill.catalog.review_lifecycle"
+    );
+    assert_eq!(
+        value["data"]["items"][0]["command_hint"],
+        "zen skills explain skill.cli-e2e"
+    );
+    assert_eq!(
+        value["data"]["items"][0]["recommendation_posture"],
+        "skill.recommendation.blocked"
+    );
+    assert_eq!(value["data"]["items"][0]["requires_confirmation"], false);
+
+    support::shutdown_test_server(shutdown_tx, server_task).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_daily_explain_binary_includes_focus_plan_without_dropping_entry() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+
+    let text_endpoint = endpoint.clone();
+    let text = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
+            .arg("--endpoint")
+            .arg(text_endpoint)
+            .args(["skills", "explain", "skill.cli-e2e", "--refresh"])
+            .output()
+            .expect("run zen skills explain")
+    })
+    .await?;
+    assert!(
+        text.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(stdout.contains("skill: skill.cli-e2e"));
+    assert!(stdout.contains("description: Review rust code with CLI catalog integration fixture."));
+    assert!(stdout.contains("availability: skill.catalog.review_needed"));
+    assert!(stdout.contains("daily_plan:"));
+    assert!(stdout.contains("mode: skill.daily_plan.focus"));
+    assert!(stdout.contains("command_hint: zen skills explain skill.cli-e2e"));
+
+    let json_endpoint = endpoint.clone();
+    let explained = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
+            .arg("--endpoint")
+            .arg(json_endpoint)
+            .args(["skills", "explain", "skill.cli-e2e", "--refresh", "--json"])
+            .output()
+            .expect("run zen skills explain json")
+    })
+    .await?;
+    assert!(
+        explained.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&explained.stderr)
+    );
+    let explained: serde_json::Value = serde_json::from_slice(&explained.stdout)?;
+    assert_eq!(explained["ok"], true);
+    assert_eq!(
+        explained["data"]["entry"]["identity"]["stable_name"],
+        "skill.cli-e2e"
+    );
+    assert_eq!(
+        explained["data"]["daily_plan"]["mode"],
+        "skill.daily_plan.focus"
+    );
+    assert_eq!(
+        explained["data"]["daily_plan"]["items"][0]["stable_name"],
         "skill.cli-e2e"
     );
 

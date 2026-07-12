@@ -600,6 +600,16 @@ pub(crate) enum SkillsCommand {
         #[arg(long)]
         json: bool,
     },
+    Recommend {
+        #[arg(long, value_parser = parse_non_empty_cli_value)]
+        prompt: String,
+        #[arg(long = "active-skill")]
+        active_skills: Vec<String>,
+        #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..))]
+        limit: u32,
+        #[arg(long)]
+        json: bool,
+    },
     Create {
         name: String,
         #[arg(long)]
@@ -623,6 +633,15 @@ pub(crate) enum SkillsCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+fn parse_non_empty_cli_value(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        Err("value must not be empty".to_owned())
+    } else {
+        Ok(trimmed.to_owned())
+    }
 }
 #[derive(Debug, Subcommand)]
 pub(crate) enum SkillPackageCommand {
@@ -2259,11 +2278,67 @@ mod tests {
     }
 
     #[test]
+    fn parses_skills_recommend_with_repeated_active_skills() {
+        let cli = Cli::try_parse_from([
+            "zen",
+            "skills",
+            "recommend",
+            "--prompt",
+            "review rust code",
+            "--active-skill",
+            "skill.rust",
+            "--active-skill",
+            "skill.git",
+            "--limit",
+            "3",
+            "--json",
+        ])
+        .unwrap();
+
+        assert!(matches!(cli.command, Command::Skills {
+            command: SkillsCommand::Recommend { prompt, active_skills, limit: 3, json: true }
+        } if prompt == "review rust code" && active_skills == ["skill.rust", "skill.git"]));
+    }
+
+    #[test]
+    fn skills_recommend_requires_prompt() {
+        assert!(Cli::try_parse_from(["zen", "skills", "recommend"]).is_err());
+    }
+
+    #[test]
+    fn skills_recommend_rejects_blank_prompt_and_zero_limit() {
+        assert!(Cli::try_parse_from(["zen", "skills", "recommend", "--prompt", "",]).is_err());
+        assert!(Cli::try_parse_from(["zen", "skills", "recommend", "--prompt", "   ",]).is_err());
+        assert!(Cli::try_parse_from([
+            "zen",
+            "skills",
+            "recommend",
+            "--prompt",
+            "review rust",
+            "--limit",
+            "0",
+        ])
+        .is_err());
+    }
+
+    #[test]
     fn parses_skill_authoring_create_check_and_dry_run_commands() {
         let create = Cli::try_parse_from([
-            "zen", "skills", "create", "demo", "--description", "Demo skill",
-            "--category", "ops", "--tag", "daily", "--tag", "safe", "--json",
-        ]).unwrap();
+            "zen",
+            "skills",
+            "create",
+            "demo",
+            "--description",
+            "Demo skill",
+            "--category",
+            "ops",
+            "--tag",
+            "daily",
+            "--tag",
+            "safe",
+            "--json",
+        ])
+        .unwrap();
         assert!(matches!(create.command, Command::Skills {
             command: SkillsCommand::Create { name, description, category: Some(category), tags, json: true }
         } if name == "demo" && description == "Demo skill" && category == "ops"
@@ -2274,7 +2349,16 @@ mod tests {
             command: SkillsCommand::Check { name, json: true }
         } if name == "demo"));
 
-        let dry_run = Cli::try_parse_from(["zen", "skills", "dry-run", "demo", "--prompt", "inspect safely", "--json"]).unwrap();
+        let dry_run = Cli::try_parse_from([
+            "zen",
+            "skills",
+            "dry-run",
+            "demo",
+            "--prompt",
+            "inspect safely",
+            "--json",
+        ])
+        .unwrap();
         assert!(matches!(dry_run.command, Command::Skills {
             command: SkillsCommand::DryRun { name, prompt, json: true }
         } if name == "demo" && prompt == "inspect safely"));
@@ -2284,11 +2368,29 @@ mod tests {
     fn skill_authoring_parser_rejects_missing_inputs_and_power_flags() {
         assert!(Cli::try_parse_from(["zen", "skills", "create", "demo"]).is_err());
         assert!(Cli::try_parse_from(["zen", "skills", "dry-run", "demo"]).is_err());
-        
-        for flag in ["--force", "--fix", "--execute", "--remote-template", "--overwrite"] {
-            assert!(Cli::try_parse_from(["zen", "skills", "create", "demo", "--description", "desc", flag]).is_err());
+
+        for flag in [
+            "--force",
+            "--fix",
+            "--execute",
+            "--remote-template",
+            "--overwrite",
+        ] {
+            assert!(Cli::try_parse_from([
+                "zen",
+                "skills",
+                "create",
+                "demo",
+                "--description",
+                "desc",
+                flag
+            ])
+            .is_err());
             assert!(Cli::try_parse_from(["zen", "skills", "check", "demo", flag]).is_err());
-            assert!(Cli::try_parse_from(["zen", "skills", "dry-run", "demo", "--prompt", "prompt", flag]).is_err());
+            assert!(Cli::try_parse_from([
+                "zen", "skills", "dry-run", "demo", "--prompt", "prompt", flag
+            ])
+            .is_err());
         }
     }
 }
@@ -2784,16 +2886,66 @@ async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                     );
                 }
             }
-            SkillsCommand::Create { name, description, category, tags, json } => {
+            SkillsCommand::Recommend {
+                prompt,
+                active_skills,
+                limit,
+                json,
+            } => {
                 if json {
                     print!(
                         "{}",
-                        zen_agent_cli::run_skills_create_json_command(endpoint, name, description, category, tags).await?
+                        zen_agent_cli::run_skills_recommend_json_command(
+                            endpoint,
+                            prompt,
+                            active_skills,
+                            limit
+                        )
+                        .await?
                     );
                 } else {
                     print!(
                         "{}",
-                        zen_agent_cli::run_skills_create_command(endpoint, name, description, category, tags).await?
+                        zen_agent_cli::run_skills_recommend_command(
+                            endpoint,
+                            prompt,
+                            active_skills,
+                            limit
+                        )
+                        .await?
+                    );
+                }
+            }
+            SkillsCommand::Create {
+                name,
+                description,
+                category,
+                tags,
+                json,
+            } => {
+                if json {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skills_create_json_command(
+                            endpoint,
+                            name,
+                            description,
+                            category,
+                            tags
+                        )
+                        .await?
+                    );
+                } else {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skills_create_command(
+                            endpoint,
+                            name,
+                            description,
+                            category,
+                            tags
+                        )
+                        .await?
                     );
                 }
             }
@@ -2814,7 +2966,8 @@ async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 if json {
                     print!(
                         "{}",
-                        zen_agent_cli::run_skills_dry_run_json_command(endpoint, name, prompt).await?
+                        zen_agent_cli::run_skills_dry_run_json_command(endpoint, name, prompt)
+                            .await?
                     );
                 } else {
                     print!(

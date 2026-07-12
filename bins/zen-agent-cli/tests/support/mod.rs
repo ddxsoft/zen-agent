@@ -16,7 +16,13 @@ pub async fn spawn_test_server() -> Result<(
     std::fs::create_dir_all(&skill_dir)?;
     std::fs::write(
         skill_dir.join("SKILL.md"),
-        "---\nname: skill.cli-e2e\ndescription: CLI catalog integration fixture.\nversion: 1.0.0\ncategory: test\n---\nUse this fixture for CLI integration coverage.\n",
+        "---\nname: skill.cli-e2e\ndescription: Review rust code with CLI catalog integration fixture.\nversion: 1.0.0\ncategory: test\n---\nUse this fixture for CLI integration coverage.\n",
+    )?;
+    let second_skill_dir = layout.profile_dir.join("skills").join("cli-second");
+    std::fs::create_dir_all(&second_skill_dir)?;
+    std::fs::write(
+        second_skill_dir.join("SKILL.md"),
+        "---\nname: skill.cli-second\ndescription: Review rust code with a secondary CLI fixture.\nversion: 1.0.0\ncategory: test\n---\nUse this fixture for CLI recommendation coverage.\n",
     )?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
@@ -35,6 +41,36 @@ pub async fn spawn_test_server() -> Result<(
     });
     let endpoint = profile_endpoint(&layout)?;
     wait_for_service(endpoint.clone()).await?;
+    Ok((endpoint, shutdown_tx, server_task))
+}
+
+pub async fn spawn_test_server_with_active_skill(
+    skill_name: &str,
+) -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let entry = zen_agent_client::import_skill_package(
+        endpoint.clone(),
+        skill_name.to_owned(),
+        "activate CLI integration fixture".to_owned(),
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("fixture skill package was not imported"))?;
+    let version_id = entry
+        .versions
+        .first()
+        .map(|version| version.skill_version_id.clone())
+        .ok_or_else(|| anyhow::anyhow!("fixture skill package has no imported version"))?;
+    zen_agent_client::activate_skill_version(
+        endpoint.clone(),
+        entry.skill_registry_entry_id,
+        version_id,
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("fixture skill version was not activated"))?;
     Ok((endpoint, shutdown_tx, server_task))
 }
 

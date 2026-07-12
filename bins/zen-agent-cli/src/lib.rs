@@ -3577,6 +3577,115 @@ pub fn format_skill_catalog_explain(snapshot: &client::SkillCatalogExplainSnapsh
     )
 }
 
+pub fn format_skill_daily_plan(snapshot: &client::SkillDailyPlanSnapshot) -> String {
+    let mut out = format!(
+        "mode: {}\ncatalog_generated_at: {}\ngenerated_at: {}\nsummary: {}\n",
+        snapshot.mode.as_str(),
+        snapshot.catalog_generated_at,
+        snapshot.generated_at,
+        snapshot.human_summary,
+    );
+    for name in &snapshot.active_skill_names {
+        out.push_str(&format!("active_skill: {name}\n"));
+    }
+    for name in &snapshot.unknown_active_skill_names {
+        out.push_str(&format!("unknown_active_skill: {name}\n"));
+    }
+    for item in &snapshot.items {
+        out.push_str(&format!(
+            "skill: {}\ndisplay_name: {}\navailability: {}\n",
+            item.stable_name,
+            item.display_name,
+            item.availability.as_str(),
+        ));
+        if let Some(posture) = &item.recommendation_posture {
+            out.push_str(&format!("recommendation_posture: {}\n", posture.as_str()));
+        }
+        if let Some(score) = item.recommendation_score {
+            out.push_str(&format!("score: {score}\n"));
+        }
+        for reason in &item.reason_codes {
+            out.push_str(&format!("reason: {}\n", reason.as_str()));
+        }
+        out.push_str(&format!("next_action: {}\n", item.next_action.as_str()));
+        if let Some(hint) = &item.command_hint {
+            out.push_str(&format!("command_hint: {hint}\n"));
+        }
+        out.push_str(&format!(
+            "requires_confirmation: {}\nis_directly_usable: {}\nitem_summary: {}\n",
+            item.requires_confirmation, item.is_directly_usable, item.human_summary,
+        ));
+    }
+    if let Some(next_action) = &snapshot.next_action {
+        out.push_str(&format!("plan_next_action: {}\n", next_action.as_str()));
+    }
+    out
+}
+
+pub fn format_skill_daily_plan_json(
+    snapshot: &client::SkillDailyPlanSnapshot,
+) -> anyhow::Result<String> {
+    crate::json_output::success_envelope(serde_json::to_value(snapshot)?)
+}
+
+async fn request_skill_daily_plan(
+    endpoint: String,
+    focus_skill_name: Option<String>,
+    prompt_preview: Option<String>,
+    active_skill_names: Vec<String>,
+    limit: u32,
+) -> Result<client::SkillDailyPlanSnapshot> {
+    Ok(client::preview_skill_daily_plan(
+        endpoint,
+        client::PreviewSkillDailyPlanRequest {
+            workspace_id: "default".to_owned(),
+            focus_skill_name,
+            prompt_preview,
+            active_skill_names,
+            limit,
+        },
+    )
+    .await?)
+}
+
+pub async fn run_skills_recommend_plan_command(
+    endpoint: String,
+    prompt: String,
+    active_skill_names: Vec<String>,
+    limit: u32,
+) -> Result<client::SkillDailyPlanSnapshot> {
+    request_skill_daily_plan(endpoint, None, Some(prompt), active_skill_names, limit).await
+}
+
+pub async fn run_skills_recommend_command(
+    endpoint: String,
+    prompt: String,
+    active_skill_names: Vec<String>,
+    limit: u32,
+) -> Result<String> {
+    let snapshot =
+        run_skills_recommend_plan_command(endpoint, prompt, active_skill_names, limit).await?;
+    Ok(format_skill_daily_plan(&snapshot))
+}
+
+pub async fn run_skills_recommend_json_command(
+    endpoint: String,
+    prompt: String,
+    active_skill_names: Vec<String>,
+    limit: u32,
+) -> Result<String> {
+    let snapshot =
+        run_skills_recommend_plan_command(endpoint, prompt, active_skill_names, limit).await?;
+    format_skill_daily_plan_json(&snapshot)
+}
+
+pub async fn run_skills_focus_plan_command(
+    endpoint: String,
+    name: String,
+) -> Result<client::SkillDailyPlanSnapshot> {
+    request_skill_daily_plan(endpoint, Some(name), None, Vec::new(), 1).await
+}
+
 pub async fn run_skills_list_command(endpoint: String, refresh: bool) -> Result<String> {
     let snapshot = client::list_skill_catalog(endpoint, refresh).await?;
     Ok(format_skill_catalog_list(&snapshot))
@@ -3587,8 +3696,14 @@ pub async fn run_skills_explain_command(
     skill_name: String,
     refresh: bool,
 ) -> Result<String> {
-    let snapshot = client::explain_skill_catalog(endpoint, skill_name, refresh).await?;
-    Ok(format_skill_catalog_explain(&snapshot))
+    let snapshot =
+        client::explain_skill_catalog(endpoint.clone(), skill_name.clone(), refresh).await?;
+    let daily_plan = run_skills_focus_plan_command(endpoint, skill_name).await?;
+    Ok(format!(
+        "{}daily_plan:\n{}",
+        format_skill_catalog_explain(&snapshot),
+        format_skill_daily_plan(&daily_plan),
+    ))
 }
 
 pub async fn run_skills_list_json_command(endpoint: String, refresh: bool) -> Result<String> {
@@ -3601,8 +3716,15 @@ pub async fn run_skills_explain_json_command(
     skill_name: String,
     refresh: bool,
 ) -> Result<String> {
-    let snapshot = client::explain_skill_catalog(endpoint, skill_name, refresh).await?;
-    json_output::success_envelope(serde_json::to_value(snapshot)?)
+    let snapshot =
+        client::explain_skill_catalog(endpoint.clone(), skill_name.clone(), refresh).await?;
+    let daily_plan = run_skills_focus_plan_command(endpoint, skill_name).await?;
+    json_output::success_envelope(serde_json::json!({
+        "scope": snapshot.scope,
+        "generated_at": snapshot.generated_at,
+        "entry": snapshot.entry,
+        "daily_plan": daily_plan,
+    }))
 }
 pub async fn run_skill_packages_list_command(endpoint: String) -> Result<String> {
     let packages = client::list_skill_packages(endpoint).await?;
@@ -6147,8 +6269,10 @@ pub fn format_skill_authoring_create(snapshot: &client::SkillAuthoringCreateSnap
     if let Some(reason) = &snapshot.failure_reason {
         out.push_str(&format!("failure_reason: {}\n", reason.as_str()));
     }
-    out.push_str(&format!("check_counts: errors={} warnings={} infos={}\n", 
-        snapshot.check.counts.errors, snapshot.check.counts.warnings, snapshot.check.counts.infos));
+    out.push_str(&format!(
+        "check_counts: errors={} warnings={} infos={}\n",
+        snapshot.check.counts.errors, snapshot.check.counts.warnings, snapshot.check.counts.infos
+    ));
     out.push_str(&format!("next_action: {}\n", snapshot.next_action.as_str()));
     out
 }
@@ -6156,10 +6280,17 @@ pub fn format_skill_authoring_create(snapshot: &client::SkillAuthoringCreateSnap
 pub fn format_skill_authoring_check(snapshot: &client::SkillAuthoringCheckSnapshot) -> String {
     let mut out = String::new();
     out.push_str(&format!("posture: {}\n", snapshot.posture.as_str()));
-    out.push_str(&format!("check_counts: errors={} warnings={} infos={}\n", 
-        snapshot.counts.errors, snapshot.counts.warnings, snapshot.counts.infos));
+    out.push_str(&format!(
+        "check_counts: errors={} warnings={} infos={}\n",
+        snapshot.counts.errors, snapshot.counts.warnings, snapshot.counts.infos
+    ));
     for issue in &snapshot.issues {
-        out.push_str(&format!("issue: {} [{}] {}\n", issue.code.as_str(), issue.severity.as_str(), issue.message));
+        out.push_str(&format!(
+            "issue: {} [{}] {}\n",
+            issue.code.as_str(),
+            issue.severity.as_str(),
+            issue.message
+        ));
     }
     out.push_str(&format!("next_action: {}\n", snapshot.next_action.as_str()));
     out
@@ -6167,16 +6298,31 @@ pub fn format_skill_authoring_check(snapshot: &client::SkillAuthoringCheckSnapsh
 
 pub fn format_skill_authoring_dry_run(snapshot: &client::SkillAuthoringDryRunSnapshot) -> String {
     let mut out = String::new();
-    out.push_str(&format!("simulation_posture: {}\n", snapshot.simulation_posture.as_str()));
-    out.push_str(&format!("rendered_preview: {}\n", snapshot.rendered_preview));
-    out.push_str(&format!("side_effects: {}\n", snapshot.side_effects.as_str()));
+    out.push_str(&format!(
+        "simulation_posture: {}\n",
+        snapshot.simulation_posture.as_str()
+    ));
+    out.push_str(&format!(
+        "rendered_preview: {}\n",
+        snapshot.rendered_preview
+    ));
+    out.push_str(&format!(
+        "side_effects: {}\n",
+        snapshot.side_effects.as_str()
+    ));
     for req in &snapshot.would_require {
-        out.push_str(&format!("would_require: {} ({})\n", req.kind.as_str(), req.reason.as_str()));
+        out.push_str(&format!(
+            "would_require: {} ({})\n",
+            req.kind.as_str(),
+            req.reason.as_str()
+        ));
     }
     out
 }
 
-pub fn format_skill_authoring_dry_run_json(snapshot: &client::SkillAuthoringDryRunSnapshot) -> anyhow::Result<String> {
+pub fn format_skill_authoring_dry_run_json(
+    snapshot: &client::SkillAuthoringDryRunSnapshot,
+) -> anyhow::Result<String> {
     crate::json_output::success_envelope(serde_json::json!({
         "simulation_posture": snapshot.simulation_posture.as_str(),
         "would_require": snapshot.would_require.iter().map(|r| serde_json::json!({
@@ -6227,10 +6373,7 @@ pub async fn run_skills_create_json_command(
     crate::json_output::success_envelope(serde_json::json!(snapshot))
 }
 
-pub async fn run_skills_check_command(
-    endpoint: String,
-    name: String,
-) -> anyhow::Result<String> {
+pub async fn run_skills_check_command(endpoint: String, name: String) -> anyhow::Result<String> {
     let snapshot = client::check_skill_package(
         endpoint,
         client::CheckSkillPackageRequest {

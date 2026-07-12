@@ -4304,3 +4304,88 @@ fn formats_skill_authoring_human_snapshots_without_reordering_or_recomputation()
     assert!(simulated.contains("rendered_preview: [REDACTED]"));
     assert!(simulated.contains("side_effects: skill.authoring.side_effects.none"));
 }
+
+#[test]
+fn skill_daily_plan_human_output_preserves_order_and_unknown_codes() {
+    let rendered = zen_agent_cli::format_skill_daily_plan(&daily_plan_fixture());
+
+    assert!(
+        rendered.find("skill: skill.first").unwrap()
+            < rendered.find("skill: skill.second").unwrap()
+    );
+    assert!(rendered.contains("score: 93"));
+    assert!(rendered.contains("availability: skill.catalog.future_availability"));
+    assert!(rendered.contains("reason: skill.catalog.future_reason"));
+    assert!(rendered.contains("next_action: skill.catalog.future_action"));
+    assert!(rendered.contains("command_hint: /skill skill.first"));
+    assert!(rendered.contains("requires_confirmation: true"));
+}
+
+#[test]
+fn skill_daily_plan_json_is_the_typed_snapshot_without_local_reprojection() -> anyhow::Result<()> {
+    let value: serde_json::Value = serde_json::from_str(
+        &zen_agent_cli::format_skill_daily_plan_json(&daily_plan_fixture())?,
+    )?;
+
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["data"]["items"][0]["stable_name"], "skill.first");
+    assert_eq!(
+        value["data"]["items"][1]["next_action"],
+        "skill.catalog.future_action"
+    );
+    Ok(())
+}
+
+fn daily_plan_fixture() -> zen_agent_cli::client::SkillDailyPlanSnapshot {
+    use zen_agent_cli::client::{
+        SkillCatalogActionCode, SkillCatalogAvailability, SkillCatalogReasonCode,
+        SkillDailyActionItemSnapshot, SkillDailyPlanMode, SkillDailyPlanSnapshot,
+        SkillRecommendationPosture,
+    };
+
+    SkillDailyPlanSnapshot {
+        mode: SkillDailyPlanMode::Recommendation,
+        catalog_generated_at: "2026-07-12T00:00:00Z".to_owned(),
+        generated_at: "2026-07-12T01:00:00Z".to_owned(),
+        active_skill_names: vec!["skill.active".to_owned()],
+        items: vec![
+            SkillDailyActionItemSnapshot {
+                stable_name: "skill.first".to_owned(),
+                display_name: "First".to_owned(),
+                availability: SkillCatalogAvailability::Ready,
+                recommendation_posture: Some(SkillRecommendationPosture::Recommended),
+                recommendation_score: Some(93),
+                reason_codes: vec![SkillCatalogReasonCode::RecommendationNameMatched],
+                next_action: SkillCatalogActionCode::UseRecommendedSkill,
+                command_hint: Some("/skill skill.first".to_owned()),
+                requires_confirmation: true,
+                is_directly_usable: true,
+                human_summary: "First skill is recommended.".to_owned(),
+            },
+            SkillDailyActionItemSnapshot {
+                stable_name: "skill.second".to_owned(),
+                display_name: "Second".to_owned(),
+                availability: SkillCatalogAvailability::Unknown(
+                    "skill.catalog.future_availability".to_owned(),
+                ),
+                recommendation_posture: Some(SkillRecommendationPosture::Unknown(
+                    "skill.recommendation.future_posture".to_owned(),
+                )),
+                recommendation_score: None,
+                reason_codes: vec![SkillCatalogReasonCode::Unknown(
+                    "skill.catalog.future_reason".to_owned(),
+                )],
+                next_action: SkillCatalogActionCode::Unknown(
+                    "skill.catalog.future_action".to_owned(),
+                ),
+                command_hint: None,
+                requires_confirmation: false,
+                is_directly_usable: false,
+                human_summary: "Second skill uses future wire values.".to_owned(),
+            },
+        ],
+        unknown_active_skill_names: vec!["skill.unknown".to_owned()],
+        next_action: Some(SkillCatalogActionCode::UseRecommendedSkill),
+        human_summary: "Daily plan ready.".to_owned(),
+    }
+}

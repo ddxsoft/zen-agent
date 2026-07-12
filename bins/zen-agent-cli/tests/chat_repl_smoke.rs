@@ -3,8 +3,9 @@ mod support;
 use std::collections::VecDeque;
 
 use zen_agent_cli::chat_repl::{
-    parse_chat_slash_command, resolve_chat_io_mode, run_chat_command_captured,
-    run_repl_chat_with_reader, ChatCommandArgs, ChatEventModeArg, ChatIoMode, ChatLineReader,
+    bounded_latest_prompt, parse_chat_slash_command, resolve_chat_io_mode,
+    run_chat_command_captured, run_repl_chat_with_reader, run_repl_chat_with_reader_observed,
+    ChatCommandArgs, ChatDailyPlanRequestObservation, ChatEventModeArg, ChatIoMode, ChatLineReader,
     ChatSlashCommand, ChatTerminalState,
 };
 
@@ -152,6 +153,34 @@ fn slash_parser_accepts_required_commands() {
         Some(ChatSlashCommand::Deny(Some("unsafe".to_string())))
     );
     assert_eq!(
+        parse_chat_slash_command("/skills"),
+        Some(ChatSlashCommand::Skills)
+    );
+    assert_eq!(
+        parse_chat_slash_command("/skill recommend"),
+        Some(ChatSlashCommand::SkillRecommend(None))
+    );
+    assert_eq!(
+        parse_chat_slash_command("/skill recommend review rust"),
+        Some(ChatSlashCommand::SkillRecommend(Some(
+            "review rust".to_string()
+        )))
+    );
+    assert_eq!(
+        parse_chat_slash_command("/skill explain skill.rust"),
+        Some(ChatSlashCommand::SkillExplain("skill.rust".to_string()))
+    );
+    assert_eq!(
+        parse_chat_slash_command("/skills extra"),
+        Some(ChatSlashCommand::Unknown("/skills extra".to_string()))
+    );
+    assert_eq!(
+        parse_chat_slash_command("/skill explain skill.rust extra"),
+        Some(ChatSlashCommand::Unknown(
+            "/skill explain skill.rust extra".to_string()
+        ))
+    );
+    assert_eq!(
         parse_chat_slash_command("/skill writer"),
         Some(ChatSlashCommand::Skill("/skill writer".to_string()))
     );
@@ -159,6 +188,16 @@ fn slash_parser_accepts_required_commands() {
         parse_chat_slash_command("/skill -writer"),
         Some(ChatSlashCommand::Skill("/skill -writer".to_string()))
     );
+}
+
+#[test]
+fn chat_slash_latest_prompt_bound_preserves_unicode_scalars() {
+    let prompt = format!("{}tail", "令".repeat(4_097));
+    let bounded = bounded_latest_prompt(&prompt).expect("non-empty prompt");
+
+    assert_eq!(bounded.chars().count(), 4_096);
+    assert!(!bounded.contains('\u{FFFD}'));
+    assert!(bounded.chars().all(|ch| ch == '令'));
 }
 
 #[tokio::test]
@@ -307,6 +346,172 @@ async fn repl_slash_commands_write_status_to_stderr() -> anyhow::Result<()> {
     assert!(!stdout.contains("skills:"));
     assert!(!stdout.contains("no pending approval"));
     assert!(!stdout.contains("unknown command"));
+
+    support::shutdown_test_server(shutdown_tx, server_task).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_daily_recommend_chat_explicit_prompt_does_not_select_until_legacy_directive(
+) -> anyhow::Result<()> {
+    let (endpoint, shutdown_tx, server_task) =
+        support::spawn_test_server_with_active_skill("skill.cli-e2e").await?;
+    let mut reader = VecChatLineReader::from_lines([
+        "stale recent prompt",
+        "/skill recommend review rust code",
+        "/status",
+        "/skill skill.cli-e2e",
+        "/status",
+        "/skill -skill.cli-e2e",
+        "/status",
+        "/quit",
+    ]);
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut requests = Vec::new();
+    let mut observer = |request: &ChatDailyPlanRequestObservation| requests.push(request.clone());
+
+    run_repl_chat_with_reader_observed(
+        endpoint.clone(),
+        ChatCommandArgs {
+            skill_names: vec!["skill.cli-second".to_owned()],
+            ..ChatCommandArgs::default()
+        },
+        &mut reader,
+        &mut stdout,
+        &mut stderr,
+        &mut observer,
+    )
+    .await?;
+    drop(observer);
+
+    let stdout = String::from_utf8(stdout).expect("stdout utf-8");
+    let stderr = String::from_utf8(stderr).expect("stderr utf-8");
+
+    assert!(!stdout.is_empty());
+    assert!(stderr.contains("mode: skill.daily_plan.recommendation"));
+    assert!(stderr.contains("skill: skill.cli-e2e"));
+    assert!(stderr.contains("command_hint: /skill skill.cli-e2e"));
+    assert!(stderr.contains("requires_confirmation: true"));
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].prompt_preview.as_deref(),
+        Some("review rust code")
+    );
+    assert_eq!(requests[0].focus_skill_name, None);
+    assert_eq!(requests[0].active_skill_names, ["skill.cli-second"]);
+    assert_eq!(requests[0].limit, 5);
+    assert!(
+        stderr.find("skills: skill.cli-second").unwrap()
+            < stderr
+                .find("skills: skill.cli-second,skill.cli-e2e")
+                .unwrap()
+    );
+    assert!(stderr.contains("skills: skill.cli-second,skill.cli-e2e"));
+    assert!(
+        stderr.rfind("skills: skill.cli-second").unwrap()
+            > stderr
+                .find("skills: skill.cli-second,skill.cli-e2e")
+                .unwrap()
+    );
+
+    support::shutdown_test_server(shutdown_tx, server_task).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_daily_recommend_chat_recent_prompt_and_no_prompt_paths() -> anyhow::Result<()> {
+    let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+    let recent_prompt = "界".repeat(4_097);
+    let mut reader =
+        VecChatLineReader::from_lines([recent_prompt.as_str(), "/skill recommend", "/quit"]);
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut requests = Vec::new();
+    let mut observer = |request: &ChatDailyPlanRequestObservation| requests.push(request.clone());
+
+    run_repl_chat_with_reader_observed(
+        endpoint.clone(),
+        ChatCommandArgs::default(),
+        &mut reader,
+        &mut stdout,
+        &mut stderr,
+        &mut observer,
+    )
+    .await?;
+    drop(observer);
+    let stderr = String::from_utf8(stderr).expect("stderr utf-8");
+    assert!(stderr.contains("mode: skill.daily_plan.recommendation"));
+    assert_eq!(requests.len(), 1);
+    let observed_prompt = requests[0].prompt_preview.as_ref().unwrap();
+    assert!(observed_prompt.len() <= 4_096);
+    assert!(observed_prompt.chars().all(|ch| ch == '界'));
+
+    let mut reader = VecChatLineReader::from_lines(["/skill recommend", "/quit"]);
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut requests = Vec::new();
+    let mut observer = |request: &ChatDailyPlanRequestObservation| requests.push(request.clone());
+    run_repl_chat_with_reader_observed(
+        endpoint.clone(),
+        ChatCommandArgs::default(),
+        &mut reader,
+        &mut stdout,
+        &mut stderr,
+        &mut observer,
+    )
+    .await?;
+    drop(observer);
+    let stderr = String::from_utf8(stderr).expect("stderr utf-8");
+    assert!(stderr.contains("usage: /skill recommend <prompt>"));
+    assert!(!stderr.contains("mode: skill.daily_plan.recommendation"));
+    assert!(requests.is_empty());
+
+    support::shutdown_test_server(shutdown_tx, server_task).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_daily_chat_skills_and_explain_render_daily_plan() -> anyhow::Result<()> {
+    let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+    let mut reader = VecChatLineReader::from_lines([
+        "review rust code",
+        "/skills",
+        "/skill explain skill.cli-e2e",
+        "/quit",
+    ]);
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut requests = Vec::new();
+    let mut observer = |request: &ChatDailyPlanRequestObservation| requests.push(request.clone());
+
+    run_repl_chat_with_reader_observed(
+        endpoint.clone(),
+        ChatCommandArgs::default(),
+        &mut reader,
+        &mut stdout,
+        &mut stderr,
+        &mut observer,
+    )
+    .await?;
+    drop(observer);
+
+    let stderr = String::from_utf8(stderr).expect("stderr utf-8");
+    assert!(stderr.contains("skills: none"));
+    assert!(stderr.contains("mode: skill.daily_plan.recommendation"));
+    assert!(stderr.contains("mode: skill.daily_plan.focus"));
+    assert!(stderr.contains("skill: skill.cli-e2e"));
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests[0].prompt_preview.as_deref(),
+        Some("review rust code")
+    );
+    assert_eq!(requests[0].focus_skill_name, None);
+    assert_eq!(
+        requests[1].focus_skill_name.as_deref(),
+        Some("skill.cli-e2e")
+    );
+    assert_eq!(requests[1].prompt_preview, None);
 
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())

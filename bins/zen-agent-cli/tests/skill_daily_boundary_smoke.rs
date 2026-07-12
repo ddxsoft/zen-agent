@@ -1,0 +1,95 @@
+const LIB_RS: &str = include_str!("../src/lib.rs");
+const MAIN_RS: &str = include_str!("../src/main.rs");
+const CHAT_REPL_RS: &str = include_str!("../src/chat_repl.rs");
+
+#[test]
+fn daily_plan_helpers_use_typed_client_only() {
+    let helpers = between(
+        LIB_RS,
+        "pub fn format_skill_daily_plan",
+        "pub async fn run_skills_list_command",
+    );
+
+    assert!(helpers.contains("preview_skill_daily_plan"));
+    assert_no_forbidden_daily_capability(helpers);
+}
+
+#[test]
+fn cli_and_chat_daily_discovery_do_not_gain_local_truth_or_execution() {
+    let cli_skills = between(
+        MAIN_RS,
+        "Command::Skills { command } => match command",
+        "Command::SkillPackages",
+    );
+    let chat_slash = between(
+        CHAT_REPL_RS,
+        "async fn handle_slash_command",
+        "async fn respond_to_latest_approval",
+    );
+
+    assert!(cli_skills.contains("run_skills_recommend_command"));
+    assert!(cli_skills.contains("run_skills_recommend_json_command"));
+    assert!(chat_slash.contains("run_skills_recommend_plan_command"));
+    assert!(chat_slash.contains("run_skills_focus_plan_command"));
+    assert_no_forbidden_daily_capability(cli_skills);
+    assert_no_forbidden_daily_capability(chat_slash);
+}
+
+#[test]
+fn chat_active_skill_mutation_stays_in_legacy_skill_arm() {
+    let chat_slash = between(
+        CHAT_REPL_RS,
+        "async fn handle_slash_command",
+        "async fn respond_to_latest_approval",
+    );
+    let legacy_skill_arm = between(
+        chat_slash,
+        "ChatSlashCommand::Skill(raw_directive)",
+        "ChatSlashCommand::Unknown(command)",
+    );
+    let recommend_arm = between(
+        chat_slash,
+        "ChatSlashCommand::SkillRecommend(explicit_prompt)",
+        "ChatSlashCommand::SkillExplain(name)",
+    );
+    let explain_arm = between(
+        chat_slash,
+        "ChatSlashCommand::SkillExplain(name)",
+        "ChatSlashCommand::Skill(raw_directive)",
+    );
+
+    assert!(legacy_skill_arm.contains("apply_directive"));
+    assert!(!recommend_arm.contains("apply_directive"));
+    assert!(!explain_arm.contains("apply_directive"));
+}
+
+fn assert_no_forbidden_daily_capability(source: &str) {
+    for forbidden in [
+        "recommend_skills(",
+        "list_skill_catalog(",
+        "std::fs",
+        "tokio::fs",
+        "read_transcript",
+        "inspect_session",
+        "std::process::Command",
+        "tokio::process::Command",
+        "set_skill_package_state",
+        "activate_skill_version",
+        "import_skill",
+        "rollback_skill",
+        "command_hint.parse",
+        "command_hint.split",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "daily discovery gained forbidden capability: {forbidden}"
+        );
+    }
+}
+
+fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
+    let start_index = source.find(start).expect("start marker should exist");
+    let tail = &source[start_index..];
+    let end_index = tail.find(end).expect("end marker should exist");
+    &tail[..end_index]
+}

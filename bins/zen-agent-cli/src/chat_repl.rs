@@ -11,6 +11,8 @@ use zen_agent_client::chat_session::{
 };
 
 const STREAM_CATCH_UP_TIMEOUT: Duration = Duration::from_secs(30);
+const LATEST_USER_PROMPT_MAX_CHARS: usize = 4_096;
+const DAILY_PLAN_PROMPT_MAX_BYTES: usize = 4_096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ChatEventModeArg {
@@ -114,8 +116,19 @@ pub enum ChatSlashCommand {
     New,
     Approve(Option<String>),
     Deny(Option<String>),
+    Skills,
+    SkillRecommend(Option<String>),
+    SkillExplain(String),
     Skill(String),
     Unknown(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatDailyPlanRequestObservation {
+    pub focus_skill_name: Option<String>,
+    pub prompt_preview: Option<String>,
+    pub active_skill_names: Vec<String>,
+    pub limit: u32,
 }
 
 struct ChatRuntimeState {
@@ -124,6 +137,7 @@ struct ChatRuntimeState {
     active_skills: ActiveSkillSet,
     event_mode: ChatEventMode,
     latest_approval_request_id: Option<String>,
+    latest_user_prompt: Option<String>,
 }
 
 impl ChatRuntimeState {
@@ -146,6 +160,7 @@ impl ChatRuntimeState {
             active_skills: ActiveSkillSet::from_names(args.skill_names.clone()),
             event_mode: args.event_mode.into(),
             latest_approval_request_id: None,
+            latest_user_prompt: None,
         })
     }
 
@@ -203,9 +218,50 @@ pub fn parse_chat_slash_command(line: &str) -> Option<ChatSlashCommand> {
         "/new" => ChatSlashCommand::New,
         "/approve" => ChatSlashCommand::Approve(rest.map(ToOwned::to_owned)),
         "/deny" => ChatSlashCommand::Deny(rest.map(ToOwned::to_owned)),
-        "/skill" => ChatSlashCommand::Skill(trimmed.to_owned()),
+        "/skills" if rest.is_none() => ChatSlashCommand::Skills,
+        "/skills" => ChatSlashCommand::Unknown(trimmed.to_owned()),
+        "/skill" => parse_skill_discovery_command(trimmed, rest),
         other => ChatSlashCommand::Unknown(other.to_string()),
     })
+}
+
+fn parse_skill_discovery_command(trimmed: &str, rest: Option<&str>) -> ChatSlashCommand {
+    let Some(rest) = rest else {
+        return ChatSlashCommand::Skill(trimmed.to_owned());
+    };
+    let mut parts = rest.splitn(2, char::is_whitespace);
+    let subcommand = parts.next().unwrap_or_default();
+    let argument = parts
+        .next()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+
+    match subcommand {
+        "recommend" => ChatSlashCommand::SkillRecommend(argument.map(ToOwned::to_owned)),
+        "explain" => argument
+            .filter(|name| !name.chars().any(char::is_whitespace))
+            .map(|name| ChatSlashCommand::SkillExplain(name.to_owned()))
+            .unwrap_or_else(|| ChatSlashCommand::Unknown(trimmed.to_owned())),
+        _ => ChatSlashCommand::Skill(trimmed.to_owned()),
+    }
+}
+
+pub fn bounded_latest_prompt(prompt: &str) -> Option<String> {
+    let trimmed = prompt.trim();
+    (!trimmed.is_empty()).then(|| trimmed.chars().take(LATEST_USER_PROMPT_MAX_CHARS).collect())
+}
+
+fn bounded_daily_plan_prompt(prompt: &str) -> String {
+    prompt
+        .chars()
+        .scan(0usize, |used_bytes, ch| {
+            let next_bytes = *used_bytes + ch.len_utf8();
+            (next_bytes <= DAILY_PLAN_PROMPT_MAX_BYTES).then(|| {
+                *used_bytes = next_bytes;
+                ch
+            })
+        })
+        .collect()
 }
 
 pub async fn run_chat_command(endpoint: String, args: ChatCommandArgs) -> Result<()> {
@@ -323,6 +379,8 @@ where
         )
         .await
         .context("watch chat session events")?;
+
+    state.latest_user_prompt = bounded_latest_prompt(prompt_text);
 
     let reply = state
         .driver()
@@ -466,6 +524,33 @@ where
     W: AsyncWrite + Unpin,
     E: AsyncWrite + Unpin,
 {
+    let mut ignore_daily_plan_request = |_: &ChatDailyPlanRequestObservation| {};
+    run_repl_chat_with_reader_observed(
+        endpoint,
+        args,
+        reader,
+        stdout,
+        stderr,
+        &mut ignore_daily_plan_request,
+    )
+    .await
+}
+
+#[doc(hidden)]
+pub async fn run_repl_chat_with_reader_observed<R, W, E, O>(
+    endpoint: String,
+    args: ChatCommandArgs,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+    daily_plan_observer: &mut O,
+) -> Result<()>
+where
+    R: ChatLineReader,
+    W: AsyncWrite + Unpin,
+    E: AsyncWrite + Unpin,
+    O: FnMut(&ChatDailyPlanRequestObservation),
+{
     let mut state = ChatRuntimeState::connect(endpoint, &args, stderr).await?;
     stderr.write_all(b"zen chat REPL\n").await?;
     stderr.flush().await?;
@@ -485,7 +570,7 @@ where
         reader.add_history_entry(trimmed)?;
 
         if let Some(command) = parse_chat_slash_command(trimmed) {
-            if handle_slash_command(&mut state, command, stderr).await? {
+            if handle_slash_command(&mut state, command, stderr, daily_plan_observer).await? {
                 break;
             }
             continue;
@@ -499,13 +584,15 @@ where
     Ok(())
 }
 
-async fn handle_slash_command<E>(
+async fn handle_slash_command<E, O>(
     state: &mut ChatRuntimeState,
     command: ChatSlashCommand,
     stderr: &mut E,
+    daily_plan_observer: &mut O,
 ) -> Result<bool>
 where
     E: AsyncWrite + Unpin,
+    O: FnMut(&ChatDailyPlanRequestObservation),
 {
     match command {
         ChatSlashCommand::Quit => Ok(true),
@@ -534,6 +621,7 @@ where
         ChatSlashCommand::New => {
             state.session_id = start_chat_session(&state.endpoint).await?;
             state.latest_approval_request_id = None;
+            state.latest_user_prompt = None;
             stderr
                 .write_all(format!("session {}\n", state.session_id).as_bytes())
                 .await?;
@@ -546,6 +634,81 @@ where
         }
         ChatSlashCommand::Deny(note) => {
             respond_to_latest_approval(state, false, note, stderr).await?;
+            Ok(false)
+        }
+        ChatSlashCommand::Skills => {
+            stderr
+                .write_all(
+                    format!("{}\n", format_skill_status(state.active_skills.as_slice())).as_bytes(),
+                )
+                .await?;
+            if let Some(prompt) = state.latest_user_prompt.clone() {
+                let prompt = bounded_daily_plan_prompt(&prompt);
+                daily_plan_observer(&ChatDailyPlanRequestObservation {
+                    focus_skill_name: None,
+                    prompt_preview: Some(prompt.clone()),
+                    active_skill_names: state.active_skills.to_vec(),
+                    limit: 5,
+                });
+                let snapshot = crate::run_skills_recommend_plan_command(
+                    state.endpoint.clone(),
+                    prompt,
+                    state.active_skills.to_vec(),
+                    5,
+                )
+                .await?;
+                stderr
+                    .write_all(crate::format_skill_daily_plan(&snapshot).as_bytes())
+                    .await?;
+            }
+            stderr.flush().await?;
+            Ok(false)
+        }
+        ChatSlashCommand::SkillRecommend(explicit_prompt) => {
+            let prompt = explicit_prompt
+                .as_deref()
+                .and_then(bounded_latest_prompt)
+                .or_else(|| state.latest_user_prompt.clone());
+            let Some(prompt) = prompt else {
+                stderr
+                    .write_all(b"usage: /skill recommend <prompt>\n")
+                    .await?;
+                stderr.flush().await?;
+                return Ok(false);
+            };
+            let prompt = bounded_daily_plan_prompt(&prompt);
+            daily_plan_observer(&ChatDailyPlanRequestObservation {
+                focus_skill_name: None,
+                prompt_preview: Some(prompt.clone()),
+                active_skill_names: state.active_skills.to_vec(),
+                limit: 5,
+            });
+            let snapshot = crate::run_skills_recommend_plan_command(
+                state.endpoint.clone(),
+                prompt,
+                state.active_skills.to_vec(),
+                5,
+            )
+            .await?;
+            stderr
+                .write_all(crate::format_skill_daily_plan(&snapshot).as_bytes())
+                .await?;
+            stderr.flush().await?;
+            Ok(false)
+        }
+        ChatSlashCommand::SkillExplain(name) => {
+            daily_plan_observer(&ChatDailyPlanRequestObservation {
+                focus_skill_name: Some(name.clone()),
+                prompt_preview: None,
+                active_skill_names: Vec::new(),
+                limit: 1,
+            });
+            let snapshot =
+                crate::run_skills_focus_plan_command(state.endpoint.clone(), name).await?;
+            stderr
+                .write_all(crate::format_skill_daily_plan(&snapshot).as_bytes())
+                .await?;
+            stderr.flush().await?;
             Ok(false)
         }
         ChatSlashCommand::Skill(raw_directive) => {
