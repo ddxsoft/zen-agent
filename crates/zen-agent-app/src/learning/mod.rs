@@ -1,6 +1,7 @@
 pub mod api;
 pub mod diagnostics;
 pub mod service;
+pub mod skill_effectiveness;
 pub mod snapshot;
 
 pub mod workflow {
