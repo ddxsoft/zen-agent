@@ -56,6 +56,7 @@ use crate::{
         },
         catalog_snapshot::{SkillCatalogExplainSnapshot, SkillCatalogProjection},
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
+        skill_daily_plan::{PreviewSkillDailyPlanRequest, SkillDailyPlanSnapshot},
         skill_recommendation::{RecommendSkillsRequest, SkillRecommendationSnapshot},
         snapshot::{
             ExtensionsCatalogSnapshot, RemoteCatalogEntryOperatorSnapshot,
@@ -2479,6 +2480,15 @@ impl RuntimeArchitecture {
             .dry_run_skill_package(request)
             .await
             .map_err(anyhow::Error::new)
+    }
+    pub(crate) async fn preview_skill_daily_plan(
+        &self,
+        request: PreviewSkillDailyPlanRequest,
+    ) -> anyhow::Result<SkillDailyPlanSnapshot> {
+        self.services
+            .extensions
+            .preview_skill_daily_plan(request)
+            .await
     }
     pub(crate) async fn recommend_skills(
         &self,

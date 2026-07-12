@@ -1,19 +1,32 @@
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, RwLock,
+};
+
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_app::{
     build_skill_catalog_entry_snapshot, build_skill_catalog_projection,
     evaluate_skill_recommendations, focused_plan_from_catalog, recommended_plan_from_snapshot,
     validate_preview_skill_daily_plan_request, validate_recommend_skills_request,
-    PreviewSkillDailyPlanRequest, RecommendSkillsRequest, SkillCatalogDiagnosticsSummaryInput,
-    SkillCatalogEffectivenessSummaryInput, SkillCatalogEntryIdentityInput,
-    SkillCatalogEntrySnapshot, SkillCatalogEntrySnapshotInput, SkillCatalogLifecycleSummaryInput,
-    SkillCatalogProjection, SkillCatalogReadinessSummaryInput, SkillCatalogScopeSnapshot,
-    SkillDailyPlanError,
+    PreviewSkillDailyPlanRequest, RecommendSkillsRequest, RuntimeTestBuilder,
+    SkillCatalogDiagnosticsSummaryInput, SkillCatalogEffectivenessSummaryInput,
+    SkillCatalogEntryIdentityInput, SkillCatalogEntrySnapshot, SkillCatalogEntrySnapshotInput,
+    SkillCatalogLifecycleSummaryInput, SkillCatalogProjection, SkillCatalogReadinessSummaryInput,
+    SkillCatalogScopeSnapshot, SkillDailyPlanError,
 };
 use zen_agent_domain::{
-    SkillActionReasonCode, SkillAvailability, SkillAvailabilityEvaluationInput, SkillPackageFormat,
-    SkillPackageScanVerdict, SkillPackageSourceKind, SkillReasonCode,
+    GatewayDescriptor, PluginDescriptor, SkillActionReasonCode, SkillAuthoringDiagnostics,
+    SkillAvailability, SkillAvailabilityEvaluationInput, SkillContextBlock, SkillDescriptor,
+    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
+    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
+    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillReasonCode,
 };
-
+use zen_agent_ports::{
+    ExtensionCatalogPort, SkillPackageCatalogSourceRevision, SkillPackageExportDescriptor,
+    SkillPackageExportRequest,
+};
 #[test]
 fn adapter_focus_projects_exact_catalog_truth() {
     let request = validated_focus_request("skill.pdf");
@@ -198,4 +211,284 @@ fn catalog_entry(
 
 fn timestamp(seconds: i64) -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp(seconds).unwrap()
+}
+
+#[tokio::test]
+async fn plan_focus_reads_catalog_once_without_recommendation() -> Result<()> {
+    let catalog = CountingSkillCatalog::with_packages(vec![package(
+        "skill.pdf",
+        "Read PDF files.",
+        "documents",
+        vec!["pdf"],
+    )]);
+    let app = runtime_with_catalog(catalog.clone()).await?;
+
+    let plan = app
+        .extensions()
+        .preview_skill_daily_plan(focus_request("skill.pdf"))
+        .await?;
+
+    assert_eq!(plan.items()[0].stable_name(), "skill.pdf");
+    assert_eq!(catalog.projection_candidate_count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn plan_recommendation_delegates_once_and_preserves_service_order() -> Result<()> {
+    let catalog = CountingSkillCatalog::with_packages(vec![
+        package(
+            "skill.pdf-z",
+            "Summarize PDF documents.",
+            "documents",
+            vec!["pdf", "summarize"],
+        ),
+        package(
+            "skill.pdf-a",
+            "Read PDF invoices.",
+            "documents",
+            vec!["pdf", "invoice"],
+        ),
+    ]);
+    let app = runtime_with_catalog(catalog.clone()).await?;
+
+    let plan = app
+        .extensions()
+        .preview_skill_daily_plan(recommendation_request("pdf"))
+        .await?;
+
+    assert_eq!(plan.items().len(), 2);
+    assert_eq!(catalog.projection_candidate_count(), 1);
+    assert_eq!(
+        plan.items()
+            .iter()
+            .map(|item| item.stable_name())
+            .collect::<Vec<_>>(),
+        vec!["skill.pdf-a", "skill.pdf-z"]
+    );
+    assert_eq!(plan.items()[0].recommendation_score(), Some(20));
+    Ok(())
+}
+
+#[tokio::test]
+async fn plan_validation_errors_downcast_without_catalog_scan() -> Result<()> {
+    let catalog = CountingSkillCatalog::with_packages(vec![package(
+        "skill.pdf",
+        "Read PDF files.",
+        "documents",
+        vec!["pdf"],
+    )]);
+    let app = runtime_with_catalog(catalog.clone()).await?;
+
+    let error = app
+        .extensions()
+        .preview_skill_daily_plan(PreviewSkillDailyPlanRequest {
+            workspace_id: "workspace".into(),
+            focus_skill_name: Some("skill.pdf".into()),
+            prompt_preview: Some("pdf".into()),
+            active_skill_names: vec![],
+            limit: 5,
+        })
+        .await
+        .expect_err("both modes must be rejected");
+
+    assert!(matches!(
+        error.downcast_ref::<SkillDailyPlanError>(),
+        Some(SkillDailyPlanError::Validation(_))
+    ));
+    assert_eq!(catalog.projection_candidate_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn plan_focus_missing_skill_downcasts_to_typed_not_found() -> Result<()> {
+    let catalog = CountingSkillCatalog::with_packages(vec![]);
+    let app = runtime_with_catalog(catalog).await?;
+
+    let error = app
+        .extensions()
+        .preview_skill_daily_plan(focus_request("skill.missing"))
+        .await
+        .expect_err("missing focus target must be typed");
+
+    assert_eq!(
+        error.downcast_ref::<SkillDailyPlanError>(),
+        Some(&SkillDailyPlanError::SkillNotFound {
+            stable_name: "skill.missing".into()
+        })
+    );
+    Ok(())
+}
+
+fn focus_request(stable_name: &str) -> PreviewSkillDailyPlanRequest {
+    PreviewSkillDailyPlanRequest {
+        workspace_id: "workspace".into(),
+        focus_skill_name: Some(stable_name.into()),
+        prompt_preview: None,
+        active_skill_names: vec![],
+        limit: 5,
+    }
+}
+
+fn recommendation_request(prompt_preview: &str) -> PreviewSkillDailyPlanRequest {
+    PreviewSkillDailyPlanRequest {
+        workspace_id: "workspace".into(),
+        focus_skill_name: None,
+        prompt_preview: Some(prompt_preview.into()),
+        active_skill_names: vec![],
+        limit: 5,
+    }
+}
+
+async fn runtime_with_catalog(catalog: CountingSkillCatalog) -> Result<zen_agent_app::ZenAgentApp> {
+    RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await
+}
+
+fn package(
+    name: &str,
+    description: &str,
+    category: &str,
+    tags: Vec<&str>,
+) -> SkillPackageDescriptor {
+    SkillPackageDescriptor {
+        metadata: SkillPackageMetadata {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            version: "1.0.0".to_owned(),
+            category: category.to_owned(),
+            tags: tags.into_iter().map(str::to_owned).collect(),
+        },
+        source: SkillPackageSource {
+            kind: SkillPackageSourceKind::Workspace,
+            root_label: "workspace".to_owned(),
+            relative_package_path: Some(format!("skills/{name}")),
+        },
+        format: SkillPackageFormat::DirectorySkillPackage,
+        conditions: SkillPackageConditionSummary::default(),
+        readiness: SkillPackageReadiness::default(),
+        context_blocks: vec![SkillContextBlock::new(name, description)],
+        linked_files: vec![],
+        scan: SkillPackageScanReport {
+            verdict: SkillPackageScanVerdict::Allow,
+            reasons: vec![],
+        },
+        is_attachable: true,
+        may_be_runtime_owner: false,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CountingSkillCatalog {
+    inner: Arc<CountingSkillCatalogInner>,
+}
+
+#[derive(Debug)]
+struct CountingSkillCatalogInner {
+    packages: RwLock<Vec<SkillPackageDescriptor>>,
+    projection_candidate_count: AtomicUsize,
+    list_skill_packages_count: AtomicUsize,
+    source_revision_count: AtomicUsize,
+}
+
+impl CountingSkillCatalog {
+    fn with_packages(packages: Vec<SkillPackageDescriptor>) -> Self {
+        Self {
+            inner: Arc::new(CountingSkillCatalogInner {
+                packages: RwLock::new(packages),
+                projection_candidate_count: AtomicUsize::new(0),
+                list_skill_packages_count: AtomicUsize::new(0),
+                source_revision_count: AtomicUsize::new(0),
+            }),
+        }
+    }
+
+    fn projection_candidate_count(&self) -> usize {
+        self.inner.projection_candidate_count.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl ExtensionCatalogPort for CountingSkillCatalog {
+    async fn list_gateways(&self) -> Result<Vec<GatewayDescriptor>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_gateway(&self, _: &str) -> Result<Option<GatewayDescriptor>> {
+        Ok(None)
+    }
+
+    async fn list_plugins(&self) -> Result<Vec<PluginDescriptor>> {
+        Ok(Vec::new())
+    }
+
+    async fn list_skills(&self) -> Result<Vec<SkillDescriptor>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_skill(&self, _: &str) -> Result<Option<SkillDescriptor>> {
+        Ok(None)
+    }
+
+    async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
+        self.inner
+            .list_skill_packages_count
+            .fetch_add(1, Ordering::SeqCst);
+        Ok(self.inner.packages.read().expect("packages lock").clone())
+    }
+
+    async fn list_skill_package_projection_candidates(
+        &self,
+    ) -> Result<Vec<SkillPackageDescriptor>> {
+        self.inner
+            .projection_candidate_count
+            .fetch_add(1, Ordering::SeqCst);
+        Ok(self.inner.packages.read().expect("packages lock").clone())
+    }
+
+    async fn skill_package_catalog_source_revisions(
+        &self,
+    ) -> Result<Vec<SkillPackageCatalogSourceRevision>> {
+        self.inner
+            .source_revision_count
+            .fetch_add(1, Ordering::SeqCst);
+        Ok(vec![SkillPackageCatalogSourceRevision {
+            source_kind: SkillPackageSourceKind::Workspace,
+            root_label: "workspace".to_owned(),
+            source_fingerprint: "rev-1".to_owned(),
+        }])
+    }
+
+    async fn get_skill_package(&self, skill_name: &str) -> Result<Option<SkillPackageDescriptor>> {
+        Ok(self
+            .inner
+            .packages
+            .read()
+            .expect("packages lock")
+            .iter()
+            .find(|package| package.metadata.name == skill_name)
+            .cloned())
+    }
+
+    async fn list_skill_authoring_diagnostics(&self) -> Result<Vec<SkillAuthoringDiagnostics>> {
+        Ok(Vec::new())
+    }
+
+    async fn view_skill_package_file(
+        &self,
+        _: &str,
+        _: &str,
+        _: u64,
+    ) -> Result<Option<SkillPackageFileViewDescriptor>> {
+        Ok(None)
+    }
+
+    async fn export_skill_package(
+        &self,
+        _: SkillPackageExportRequest,
+    ) -> Result<SkillPackageExportDescriptor> {
+        Err(anyhow!(
+            "export is not supported by daily plan test catalog"
+        ))
+    }
 }

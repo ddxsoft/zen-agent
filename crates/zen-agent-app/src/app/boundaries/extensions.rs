@@ -10,6 +10,7 @@ use crate::{
         catalog_snapshot::{SkillCatalogExplainSnapshot, SkillCatalogProjection},
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
         service::ExtensionsRuntimeBoundary,
+        skill_daily_plan::{PreviewSkillDailyPlanRequest, SkillDailyPlanSnapshot},
         skill_recommendation::{RecommendSkillsRequest, SkillRecommendationSnapshot},
         snapshot::{
             ExtensionsCatalogSnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot,
@@ -178,6 +179,12 @@ impl ExtensionsRuntimeBoundary for RuntimeArchitecture {
         request: crate::DryRunSkillPackageRequest,
     ) -> anyhow::Result<crate::SkillAuthoringDryRunSnapshot> {
         RuntimeArchitecture::dry_run_skill_package(self, request).await
+    }
+    async fn preview_skill_daily_plan(
+        &self,
+        request: PreviewSkillDailyPlanRequest,
+    ) -> anyhow::Result<SkillDailyPlanSnapshot> {
+        RuntimeArchitecture::preview_skill_daily_plan(self, request).await
     }
     async fn recommend_skills(
         &self,

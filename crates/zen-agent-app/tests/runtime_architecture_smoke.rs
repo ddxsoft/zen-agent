@@ -9925,3 +9925,75 @@ fn v0133_m1_daily_plan_contract_is_pure_and_capability_free() {
         );
     }
 }
+
+#[test]
+fn v0133_m2_service_owns_daily_plan_orchestration() {
+    let source = app_source("app/services/extensions.rs");
+    let planner_body = method_body(&source, "preview_skill_daily_plan");
+
+    assert_eq!(planner_body.matches(".list_skill_catalog(").count(), 1);
+    assert_eq!(planner_body.matches(".recommend_skills(").count(), 1);
+    assert!(planner_body.contains("validate_preview_skill_daily_plan_request(request)"));
+    assert!(!planner_body.contains("evaluate_skill_recommendations"));
+    assert!(!planner_body.contains("score_skill_recommendation"));
+
+    for forbidden in [
+        "SkillPackageWriter",
+        "SkillPackageStateStorePort",
+        "ToolExecutor",
+        "McpClient",
+        "Command::",
+        "reqwest",
+        "transcript",
+        "session_store",
+    ] {
+        assert!(
+            !planner_body.contains(forbidden),
+            "daily planner orchestration contains forbidden capability: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn v0133_m2_daily_plan_application_path_is_bounded_and_delegating() {
+    let facade = app_source("extensions/service.rs");
+    let boundary = app_source("app/boundaries/extensions.rs");
+    let composition = app_source("app/composition.rs");
+
+    let facade_body = method_body(&facade, "preview_skill_daily_plan");
+    let boundary_body = method_body(&boundary, "preview_skill_daily_plan");
+    let composition_body = method_body(&composition, "preview_skill_daily_plan");
+
+    assert!(facade_body.contains("self.runtime.preview_skill_daily_plan(request).await"));
+    assert!(boundary_body
+        .contains("RuntimeArchitecture::preview_skill_daily_plan(self, request).await"));
+    for required in [
+        "self.services",
+        ".extensions",
+        ".preview_skill_daily_plan(request)",
+        ".await",
+    ] {
+        assert!(
+            composition_body.contains(required),
+            "composition daily plan delegate missing {required}"
+        );
+    }
+
+    for body in [&facade_body, &boundary_body, &composition_body] {
+        for forbidden in [
+            "validate_preview_skill_daily_plan_request",
+            "focused_plan_from_catalog",
+            "recommended_plan_from_snapshot",
+            "ListSkillCatalogRequest",
+            "RecommendSkillsRequest",
+            ".list_skill_catalog(",
+            ".recommend_skills(",
+            "refresh: true",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "daily plan delegation layer must not contain {forbidden}"
+            );
+        }
+    }
+}

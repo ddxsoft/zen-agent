@@ -10,6 +10,7 @@ use crate::{
         catalog_projection::{ExplainSkillCatalogRequest, ListSkillCatalogRequest},
         catalog_snapshot::{SkillCatalogExplainSnapshot, SkillCatalogProjection},
         lifecycle::ExecutableSourceRollbackEvidenceRequest,
+        skill_daily_plan::{PreviewSkillDailyPlanRequest, SkillDailyPlanSnapshot},
         skill_recommendation::{RecommendSkillsRequest, SkillRecommendationSnapshot},
         snapshot::{
             ExtensionsCatalogSnapshot, McpRegistryApplyRequest, McpRegistryApplySnapshot,
@@ -109,6 +110,10 @@ pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
         &self,
         request: crate::DryRunSkillPackageRequest,
     ) -> Result<crate::SkillAuthoringDryRunSnapshot>;
+    async fn preview_skill_daily_plan(
+        &self,
+        request: PreviewSkillDailyPlanRequest,
+    ) -> Result<SkillDailyPlanSnapshot>;
     async fn recommend_skills(
         &self,
         request: RecommendSkillsRequest,
@@ -401,6 +406,12 @@ impl<'a> ExtensionsAppService<'a> {
         request: crate::DryRunSkillPackageRequest,
     ) -> Result<crate::SkillAuthoringDryRunSnapshot> {
         self.runtime.dry_run_skill_package(request).await
+    }
+    pub async fn preview_skill_daily_plan(
+        &self,
+        request: PreviewSkillDailyPlanRequest,
+    ) -> Result<SkillDailyPlanSnapshot> {
+        self.runtime.preview_skill_daily_plan(request).await
     }
     pub async fn recommend_skills(
         &self,

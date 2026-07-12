@@ -63,6 +63,13 @@ use crate::{
             ensure_recoverable_manifest, overlay_executable_lifecycle_on_sources,
             ExecutableSourceRollbackEvidenceRequest,
         },
+        skill_daily_plan::{
+            validate_preview_skill_daily_plan_request, PreviewSkillDailyPlanRequest,
+            SkillDailyPlanSnapshot, ValidatedSkillDailyPlanIntent,
+        },
+        skill_daily_plan_service::{
+            focused_plan_from_catalog, recommended_plan_from_snapshot, SkillDailyPlanError,
+        },
         skill_recommendation::{
             evaluate_skill_recommendations, validate_recommend_skills_request,
             RecommendSkillsRequest, SkillRecommendationSnapshot,
@@ -639,6 +646,37 @@ impl ExtensionService {
         request: crate::DryRunSkillPackageRequest,
     ) -> Result<crate::SkillAuthoringDryRunSnapshot, crate::SkillAuthoringDryRunError> {
         self.deps.authoring.dry_run_skill_package(request).await
+    }
+    pub(crate) async fn preview_skill_daily_plan(
+        &self,
+        request: PreviewSkillDailyPlanRequest,
+    ) -> Result<SkillDailyPlanSnapshot> {
+        let request = validate_preview_skill_daily_plan_request(request)
+            .map_err(SkillDailyPlanError::Validation)
+            .map_err(anyhow::Error::new)?;
+        let generated_at = OffsetDateTime::now_utc();
+
+        match request.intent() {
+            ValidatedSkillDailyPlanIntent::Focus { .. } => {
+                let catalog = self
+                    .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+                    .await?;
+                focused_plan_from_catalog(&request, &catalog, generated_at)
+                    .map_err(anyhow::Error::new)
+            }
+            ValidatedSkillDailyPlanIntent::Recommendation { prompt_preview } => {
+                let recommendation = self
+                    .recommend_skills(RecommendSkillsRequest {
+                        prompt_preview: prompt_preview.clone(),
+                        session_id: None,
+                        active_skill_names: request.active_skill_names().to_vec(),
+                        limit: request.limit(),
+                    })
+                    .await?;
+                recommended_plan_from_snapshot(&request, &recommendation, generated_at)
+                    .map_err(anyhow::Error::new)
+            }
+        }
     }
     pub(crate) async fn recommend_skills(
         &self,
