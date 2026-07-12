@@ -29,6 +29,7 @@ mod runtime_event_store;
 mod schema;
 mod session_store;
 mod skill_candidate_store;
+mod skill_effectiveness_feedback_store;
 mod skill_package_state_store;
 mod skill_registry_store;
 mod stewardship_store;

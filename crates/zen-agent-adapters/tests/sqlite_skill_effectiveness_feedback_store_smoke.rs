@@ -4,10 +4,15 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
-    SkillVersion, SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
+    validate_skill_feedback_signal, RecordSkillFeedbackSignalRequest, SkillContextBlock,
+    SkillFeedbackSignalKind, SkillReasonCode, SkillRegistryEntry, SkillRegistryEntryId,
+    SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness, SkillVersionId,
+    SkillVersionRolloutState,
 };
-use zen_agent_ports::SkillRegistryStorePort;
+use zen_agent_ports::{
+    SkillEffectivenessFeedbackQuery, SkillEffectivenessFeedbackStorePort, SkillFeedbackApplyStatus,
+    SkillRegistryStorePort,
+};
 
 #[tokio::test]
 async fn schema_creates_four_feedback_tables_without_private_columns() -> Result<()> {
@@ -123,8 +128,168 @@ async fn schema_reapplication_preserves_legacy_skill_version_effectiveness() -> 
     Ok(())
 }
 
+#[tokio::test]
+async fn apply_known_version_operator_helpful_updates_stable_and_version_scope() -> Result<()> {
+    let db_url = temp_sqlite_database_url("skill-effectiveness-feedback-known-version");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let generated_at = OffsetDateTime::parse(
+        "2026-07-12T09:00:00Z",
+        &time::format_description::well_known::Rfc3339,
+    )?;
+
+    let result = store
+        .apply_skill_feedback_signal(feedback_signal(
+            SkillFeedbackSignalKind::OperatorHelpful,
+            Some("version-1"),
+            None,
+            "known-version-helpful-1",
+        )?)
+        .await?;
+
+    assert_eq!(result.status, SkillFeedbackApplyStatus::Applied);
+    assert_eq!(result.stable_snapshot.lifecycle_version_id, None);
+    assert_eq!(result.stable_snapshot.helpful_count, 1);
+    assert_eq!(result.stable_snapshot.sample_count, 1);
+
+    let version_snapshot = result.version_snapshot.expect("version snapshot");
+    assert_eq!(version_snapshot.lifecycle_version_id.as_deref(), Some("version-1"));
+    assert_eq!(version_snapshot.helpful_count, 1);
+    assert_eq!(version_snapshot.sample_count, 1);
+    assert_eq!(version_snapshot.unhelpful_count, 0);
+
+    let stable_read = store
+        .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+            workspace_id: "workspace.main".to_owned(),
+            stable_skill_name: "skill.rust-review".to_owned(),
+            lifecycle_version_id: None,
+            generated_at,
+        })
+        .await?
+        .expect("stable snapshot");
+    let version_read = store
+        .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+            workspace_id: "workspace.main".to_owned(),
+            stable_skill_name: "skill.rust-review".to_owned(),
+            lifecycle_version_id: Some("version-1".to_owned()),
+            generated_at,
+        })
+        .await?
+        .expect("version snapshot");
+    assert_eq!(stable_read.helpful_count, 1);
+    assert_eq!(version_read.helpful_count, 1);
+    assert_eq!(stable_read.generated_at, generated_at);
+    Ok(())
+}
+
+#[tokio::test]
+async fn apply_all_signal_kinds_to_expected_counters_and_skip_reason() -> Result<()> {
+    let db_url = temp_sqlite_database_url("skill-effectiveness-feedback-counters");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let cases = [
+        (SkillFeedbackSignalKind::Recommended, None),
+        (SkillFeedbackSignalKind::Selected, None),
+        (SkillFeedbackSignalKind::Attached, None),
+        (SkillFeedbackSignalKind::Skipped, Some(SkillReasonCode::SetupRequired)),
+        (SkillFeedbackSignalKind::TaskSucceeded, None),
+        (SkillFeedbackSignalKind::TaskFailed, None),
+        (SkillFeedbackSignalKind::OperatorHelpful, None),
+        (SkillFeedbackSignalKind::OperatorUnhelpful, None),
+        (SkillFeedbackSignalKind::OperatorNeedsReview, None),
+    ];
+
+    for (index, (kind, reason)) in cases.into_iter().enumerate() {
+        store
+            .apply_skill_feedback_signal(feedback_signal(
+                kind,
+                None,
+                reason,
+                &format!("mapping-{index}"),
+            )?)
+            .await?;
+    }
+
+    let snapshot = store
+        .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+            workspace_id: "workspace.main".to_owned(),
+            stable_skill_name: "skill.rust-review".to_owned(),
+            lifecycle_version_id: None,
+            generated_at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?
+        .expect("stable snapshot");
+
+    assert_eq!(snapshot.recommended_count, 1);
+    assert_eq!(snapshot.selected_count, 1);
+    assert_eq!(snapshot.attached_count, 1);
+    assert_eq!(snapshot.succeeded_outcome_count, 1);
+    assert_eq!(snapshot.failed_outcome_count, 1);
+    assert_eq!(snapshot.helpful_count, 1);
+    assert_eq!(snapshot.unhelpful_count, 1);
+    assert_eq!(snapshot.needs_review_count, 1);
+    assert_eq!(snapshot.sample_count, 5);
+    assert_eq!(snapshot.skipped_reason_histogram.len(), 1);
+    assert_eq!(
+        snapshot.skipped_reason_histogram[0].reason_code,
+        SkillReasonCode::SetupRequired
+    );
+    assert_eq!(snapshot.skipped_reason_histogram[0].count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn apply_stable_only_signal_has_no_version_snapshot_and_absent_read_is_none() -> Result<()> {
+    let db_url = temp_sqlite_database_url("skill-effectiveness-feedback-stable-only");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    assert!(store
+        .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+            workspace_id: "workspace.main".to_owned(),
+            stable_skill_name: "skill.missing".to_owned(),
+            lifecycle_version_id: None,
+            generated_at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?
+        .is_none());
+
+    let result = store
+        .apply_skill_feedback_signal(feedback_signal(
+            SkillFeedbackSignalKind::TaskSucceeded,
+            None,
+            None,
+            "stable-only-succeeded-1",
+        )?)
+        .await?;
+
+    assert_eq!(result.status, SkillFeedbackApplyStatus::Applied);
+    assert!(result.version_snapshot.is_none());
+    assert_eq!(result.stable_snapshot.succeeded_outcome_count, 1);
+    assert_eq!(result.stable_snapshot.failed_outcome_count, 0);
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn feedback_signal(
+    signal_kind: SkillFeedbackSignalKind,
+    lifecycle_version_id: Option<&str>,
+    reason_code: Option<SkillReasonCode>,
+    idempotency_key: &str,
+) -> Result<zen_agent_domain::ValidatedSkillFeedbackSignal> {
+    validate_skill_feedback_signal(
+        RecordSkillFeedbackSignalRequest {
+            workspace_id: " Workspace.Main ".to_owned(),
+            stable_skill_name: " Skill.Rust-Review ".to_owned(),
+            lifecycle_version_id: lifecycle_version_id.map(str::to_owned),
+            session_id: Some("session-1".to_owned()),
+            task_id: Some("task-1".to_owned()),
+            signal_kind,
+            reason_code,
+            occurred_at: "2026-07-12T08:00:00Z".to_owned(),
+            idempotency_key: format!("feedback:{idempotency_key}"),
+        },
+    )
+    .map_err(|error| anyhow::anyhow!("{error:?}"))
 }
