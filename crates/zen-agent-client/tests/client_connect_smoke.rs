@@ -203,6 +203,44 @@ async fn skill_daily_plan_client_rejects_missing_top_level_snapshot() {
         other => panic!("expected RpcFailed, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn skill_effectiveness_client_round_trips_typed_record_and_get_calls() {
+    let recording = start_recording_extension_control().await;
+    let recorded = zen_agent_client::record_explicit_skill_feedback(
+        recording.endpoint(),
+        zen_agent_client::RecordExplicitSkillFeedbackRequest {
+            workspace_id: "workspace".to_owned(),
+            request_id: "request-1".to_owned(),
+            stable_skill_name: "skill.demo".to_owned(),
+            lifecycle_version_id: Some("version-1".to_owned()),
+            session_id: Some("session-1".to_owned()),
+            task_id: Some("task-1".to_owned()),
+            choice: zen_agent_client::ExplicitSkillFeedbackChoice::Helpful,
+            occurred_at: "2026-07-13T12:00:00Z".to_owned(),
+        },
+    )
+    .await
+    .expect("record explicit feedback");
+    let fetched = zen_agent_client::get_skill_effectiveness_feedback(
+        recording.endpoint(),
+        zen_agent_client::GetSkillEffectivenessFeedbackRequest {
+            workspace_id: "workspace".to_owned(),
+            stable_skill_name: "skill.demo".to_owned(),
+            lifecycle_version_id: Some("version-1".to_owned()),
+        },
+    )
+    .await
+    .expect("get effectiveness feedback");
+
+    assert_eq!(recorded.status, "recorded");
+    assert_eq!(recorded.stable_snapshot.helpful_count, 2);
+    assert_eq!(fetched.posture, "skill.feedback.future_posture");
+    assert_eq!(
+        fetched.latest_positive_evidence[0].task_id.as_deref(),
+        Some("task-1")
+    );
+}
 #[tokio::test]
 async fn skill_authoring_client_preserves_all_three_requests_and_snapshots() {
     let recording = start_recording_extension_control().await;
@@ -386,13 +424,15 @@ use zen_agent_proto::control::{
     extension_control_server::{ExtensionControl, ExtensionControlServer},
     CheckSkillPackageReply, CheckSkillPackageRequest, CreateSkillPackageReply,
     CreateSkillPackageRequest, DryRunSkillPackageReply, DryRunSkillPackageRequest,
-    ExplainSkillCatalogReply, ExplainSkillCatalogRequest, ListSkillCatalogReply,
-    ListSkillCatalogRequest, PreviewSkillDailyPlanReply, PreviewSkillDailyPlanRequest,
-    RecommendSkillsReply, RecommendSkillsRequest, SkillCatalogDiagnosticsSummary,
-    SkillCatalogEffectivenessSummary, SkillCatalogEntry, SkillCatalogEntryIdentity,
-    SkillCatalogLifecycleSummary, SkillCatalogProjectionSnapshot, SkillCatalogReadinessSummary,
-    SkillCatalogScopeMetadata, SkillDailyActionItem, SkillDailyPlanSnapshot,
-    SkillRecommendationEntry, SkillRecommendationOmittedCounts, SkillRecommendationSnapshot,
+    ExplainSkillCatalogReply, ExplainSkillCatalogRequest, GetSkillEffectivenessFeedbackReply,
+    GetSkillEffectivenessFeedbackRequest, ListSkillCatalogReply, ListSkillCatalogRequest,
+    PreviewSkillDailyPlanReply, PreviewSkillDailyPlanRequest, RecommendSkillsReply,
+    RecommendSkillsRequest, RecordExplicitSkillFeedbackReply, RecordExplicitSkillFeedbackRequest,
+    SkillCatalogDiagnosticsSummary, SkillCatalogEffectivenessSummary, SkillCatalogEntry,
+    SkillCatalogEntryIdentity, SkillCatalogLifecycleSummary, SkillCatalogProjectionSnapshot,
+    SkillCatalogReadinessSummary, SkillCatalogScopeMetadata, SkillDailyActionItem,
+    SkillDailyPlanSnapshot, SkillRecommendationEntry, SkillRecommendationOmittedCounts,
+    SkillRecommendationSnapshot,
 };
 
 struct RecordingExtensionControl {
@@ -460,6 +500,26 @@ impl ExtensionControl for RecordingExtensionControl {
             .expect("daily plan request lock")
             .push(request.into_inner());
         Ok(tonic::Response::new(self.daily_plan_reply.clone()))
+    }
+
+    async fn record_explicit_skill_feedback(
+        &self,
+        _request: tonic::Request<RecordExplicitSkillFeedbackRequest>,
+    ) -> Result<tonic::Response<RecordExplicitSkillFeedbackReply>, tonic::Status> {
+        Ok(tonic::Response::new(RecordExplicitSkillFeedbackReply {
+            status: "recorded".to_owned(),
+            stable_snapshot: Some(skill_effectiveness_feedback_fixture()),
+            version_snapshot: Some(skill_effectiveness_feedback_fixture()),
+        }))
+    }
+
+    async fn get_skill_effectiveness_feedback(
+        &self,
+        _request: tonic::Request<GetSkillEffectivenessFeedbackRequest>,
+    ) -> Result<tonic::Response<GetSkillEffectivenessFeedbackReply>, tonic::Status> {
+        Ok(tonic::Response::new(GetSkillEffectivenessFeedbackReply {
+            snapshot: Some(skill_effectiveness_feedback_fixture()),
+        }))
     }
 
     async fn create_skill_package(
@@ -1066,6 +1126,36 @@ fn skill_catalog_scope_fixture() -> SkillCatalogScopeMetadata {
     }
 }
 
+fn skill_effectiveness_feedback_fixture(
+) -> zen_agent_proto::control::SkillEffectivenessFeedbackSnapshot {
+    zen_agent_proto::control::SkillEffectivenessFeedbackSnapshot {
+        stable_skill_name: "skill.demo".to_owned(),
+        lifecycle_version_id: Some("version-1".to_owned()),
+        generated_at: "2026-07-13T12:00:00Z".to_owned(),
+        sample_count: 3,
+        recommended_count: 3,
+        selected_count: 2,
+        attached_count: 2,
+        skipped_reason_histogram: Vec::new(),
+        succeeded_outcome_count: 1,
+        failed_outcome_count: 0,
+        helpful_count: 2,
+        unhelpful_count: 0,
+        needs_review_count: 0,
+        posture: "skill.feedback.future_posture".to_owned(),
+        reason_codes: vec!["skill.feedback.future_reason".to_owned()],
+        next_action: "skill.feedback.future_action".to_owned(),
+        latest_positive_evidence: vec![zen_agent_proto::control::SkillFeedbackEvidence {
+            occurred_at: "2026-07-13T11:00:00Z".to_owned(),
+            signal_kind: "skill.feedback.operator_helpful".to_owned(),
+            reason_code: None,
+            session_id: Some("session-1".to_owned()),
+            task_id: Some("task-1".to_owned()),
+        }],
+        latest_negative_evidence: Vec::new(),
+    }
+}
+
 fn skill_catalog_entry_fixture() -> SkillCatalogEntry {
     SkillCatalogEntry {
         identity: Some(SkillCatalogEntryIdentity {
@@ -1101,6 +1191,7 @@ fn skill_catalog_entry_fixture() -> SkillCatalogEntry {
             success_count: 0,
             failure_count: 0,
             reason_codes: Vec::new(),
+            feedback: None,
         }),
         lifecycle: Some(SkillCatalogLifecycleSummary {
             has_registry_entry: true,
@@ -1143,6 +1234,7 @@ fn skill_daily_plan_snapshot_fixture() -> SkillDailyPlanSnapshot {
                 requires_confirmation: true,
                 is_directly_usable: false,
                 human_summary: "Use zed carefully.".to_owned(),
+                effectiveness: None,
             },
             SkillDailyActionItem {
                 stable_name: "skill.a".to_owned(),
@@ -1156,6 +1248,7 @@ fn skill_daily_plan_snapshot_fixture() -> SkillDailyPlanSnapshot {
                 requires_confirmation: false,
                 is_directly_usable: true,
                 human_summary: "Alpha is ready.".to_owned(),
+                effectiveness: None,
             },
         ],
         unknown_active_skill_names: vec![
@@ -1189,6 +1282,7 @@ fn skill_recommendation_snapshot_fixture() -> SkillRecommendationSnapshot {
             human_summary: "Demo matches the requested task.".to_owned(),
             availability: "skill.catalog.ready".to_owned(),
             next_action: "skill.recommendation.use_skill".to_owned(),
+            effectiveness: None,
         }],
         matched_count: 1,
         returned_count: 1,

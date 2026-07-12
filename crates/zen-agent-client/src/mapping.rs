@@ -2315,6 +2315,15 @@ fn map_skill_recommendation_entry(
         tags: entry.tags,
         relevance_score: entry.relevance_score,
         effectiveness_adjustment: entry.effectiveness_adjustment,
+        effectiveness: entry
+            .effectiveness
+            .map(|snapshot| {
+                crate::skill_effectiveness::map_skill_effectiveness_feedback_snapshot(
+                    snapshot,
+                    "skill_recommendation.entries[].effectiveness",
+                )
+            })
+            .transpose()?,
         final_score: entry.final_score,
         posture: SkillRecommendationPosture::from_wire(entry.posture),
         reason_codes: entry
@@ -2347,7 +2356,7 @@ pub(crate) fn map_skill_daily_plan_snapshot(
             .items
             .into_iter()
             .map(map_skill_daily_action_item)
-            .collect(),
+            .collect::<Result<_, _>>()?,
         unknown_active_skill_names: snapshot.unknown_active_skill_names,
         next_action: snapshot.next_action.map(SkillCatalogActionCode::from_wire),
         human_summary: snapshot.human_summary,
@@ -2356,8 +2365,8 @@ pub(crate) fn map_skill_daily_plan_snapshot(
 
 fn map_skill_daily_action_item(
     item: zen_agent_proto::control::SkillDailyActionItem,
-) -> SkillDailyActionItemSnapshot {
-    SkillDailyActionItemSnapshot {
+) -> Result<SkillDailyActionItemSnapshot, ClientError> {
+    Ok(SkillDailyActionItemSnapshot {
         stable_name: item.stable_name,
         display_name: item.display_name,
         availability: SkillCatalogAvailability::from_wire(item.availability),
@@ -2365,6 +2374,15 @@ fn map_skill_daily_action_item(
             .recommendation_posture
             .map(SkillRecommendationPosture::from_wire),
         recommendation_score: item.recommendation_score,
+        effectiveness: item
+            .effectiveness
+            .map(|snapshot| {
+                crate::skill_effectiveness::map_skill_effectiveness_feedback_snapshot(
+                    snapshot,
+                    "skill_daily_plan.items[].effectiveness",
+                )
+            })
+            .transpose()?,
         reason_codes: item
             .reason_codes
             .into_iter()
@@ -2375,7 +2393,7 @@ fn map_skill_daily_action_item(
         requires_confirmation: item.requires_confirmation,
         is_directly_usable: item.is_directly_usable,
         human_summary: item.human_summary,
-    }
+    })
 }
 fn map_skill_recommendation_omitted_counts(
     counts: zen_agent_proto::control::SkillRecommendationOmittedCounts,
@@ -2436,7 +2454,7 @@ pub(crate) fn map_skill_catalog_entry_snapshot(
             entry
                 .effectiveness
                 .ok_or_else(|| missing_skill_catalog_field("effectiveness"))?,
-        ),
+        )?,
         lifecycle: map_skill_catalog_lifecycle(
             entry
                 .lifecycle
@@ -2512,8 +2530,17 @@ fn map_skill_catalog_readiness(
 
 fn map_skill_catalog_effectiveness(
     effectiveness: zen_agent_proto::control::SkillCatalogEffectivenessSummary,
-) -> SkillCatalogEffectivenessSummarySnapshot {
-    SkillCatalogEffectivenessSummarySnapshot {
+) -> Result<SkillCatalogEffectivenessSummarySnapshot, ClientError> {
+    Ok(SkillCatalogEffectivenessSummarySnapshot {
+        feedback: effectiveness
+            .feedback
+            .map(|snapshot| {
+                crate::skill_effectiveness::map_skill_effectiveness_feedback_snapshot(
+                    snapshot,
+                    "skill_catalog.effectiveness.feedback",
+                )
+            })
+            .transpose()?,
         posture: effectiveness.posture,
         usage_count: effectiveness.usage_count,
         success_count: effectiveness.success_count,
@@ -2523,7 +2550,7 @@ fn map_skill_catalog_effectiveness(
             .into_iter()
             .map(SkillCatalogReasonCode::from_wire)
             .collect(),
-    }
+    })
 }
 
 fn map_skill_catalog_lifecycle(
@@ -2573,6 +2600,7 @@ mod tests {
                 success_count: 0,
                 failure_count: 0,
                 reason_codes: vec!["skill.catalog.future_reason".to_owned()],
+                feedback: None,
             }),
             lifecycle: Some(zen_agent_proto::control::SkillCatalogLifecycleSummary {
                 has_registry_entry: true,
@@ -2623,6 +2651,7 @@ mod tests {
                     human_summary: "PDF Reader matches the requested task.".to_owned(),
                     availability: "skill.catalog.ready".to_owned(),
                     next_action: "skill.recommendation.use_skill".to_owned(),
+                    effectiveness: None,
                 },
                 zen_agent_proto::control::SkillRecommendationEntry {
                     identity: Some(zen_agent_proto::control::SkillCatalogEntryIdentity {
@@ -2643,6 +2672,7 @@ mod tests {
                     human_summary: "Future skill is included for mapping.".to_owned(),
                     availability: "skill.catalog.future_availability".to_owned(),
                     next_action: "skill.recommendation.future_action".to_owned(),
+                    effectiveness: None,
                 },
             ],
             matched_count: 2,
@@ -2776,6 +2806,7 @@ mod tests {
                     requires_confirmation: true,
                     is_directly_usable: false,
                     human_summary: "Use zed carefully.".to_owned(),
+                    effectiveness: None,
                 },
                 zen_agent_proto::control::SkillDailyActionItem {
                     stable_name: "skill.a".to_owned(),
@@ -2789,6 +2820,7 @@ mod tests {
                     requires_confirmation: false,
                     is_directly_usable: true,
                     human_summary: "Alpha is ready.".to_owned(),
+                    effectiveness: None,
                 },
             ],
             unknown_active_skill_names: vec![

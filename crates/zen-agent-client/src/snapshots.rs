@@ -2521,6 +2521,7 @@ pub struct SkillCatalogReadinessSummarySnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillCatalogEffectivenessSummarySnapshot {
+    pub feedback: Option<crate::SkillEffectivenessFeedbackSnapshot>,
     pub posture: String,
     pub usage_count: u32,
     pub success_count: u32,
@@ -2581,6 +2582,7 @@ pub struct SkillRecommendationEntrySnapshot {
     pub tags: Vec<String>,
     pub relevance_score: u32,
     pub effectiveness_adjustment: i32,
+    pub effectiveness: Option<crate::SkillEffectivenessFeedbackSnapshot>,
     pub final_score: u32,
     pub posture: SkillRecommendationPosture,
     pub reason_codes: Vec<SkillCatalogReasonCode>,
@@ -2619,6 +2621,7 @@ pub struct SkillDailyActionItemSnapshot {
     pub availability: SkillCatalogAvailability,
     pub recommendation_posture: Option<SkillRecommendationPosture>,
     pub recommendation_score: Option<u32>,
+    pub effectiveness: Option<crate::SkillEffectivenessFeedbackSnapshot>,
     pub reason_codes: Vec<SkillCatalogReasonCode>,
     pub next_action: SkillCatalogActionCode,
     pub command_hint: Option<String>,
