@@ -5,9 +5,9 @@ use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     validate_skill_feedback_signal, RecordSkillFeedbackSignalRequest, SkillContextBlock,
-    SkillFeedbackSignalKind, SkillReasonCode, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness, SkillVersionId,
-    SkillVersionRolloutState,
+    SkillEffectivenessPosture, SkillFeedbackSignalKind, SkillReasonCode, SkillRegistryEntry,
+    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness,
+    SkillVersionId, SkillVersionRolloutState,
 };
 use zen_agent_ports::{
     SkillEffectivenessFeedbackQuery, SkillEffectivenessFeedbackStorePort, SkillFeedbackApplyStatus,
@@ -422,6 +422,232 @@ async fn bounded_replay_window_keeps_recent_1024_and_allows_evicted_replay() -> 
     .await?
     .get("count");
     assert_eq!(ledger_rows, 1024);
+    Ok(())
+}
+
+#[tokio::test]
+async fn snapshot_five_helpful_samples_use_m1_healthy_evaluation() -> Result<()> {
+    let db_url = temp_sqlite_database_url("skill-effectiveness-feedback-snapshot-healthy");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    for index in 0..5 {
+        store
+            .apply_skill_feedback_signal(feedback_signal(
+                SkillFeedbackSignalKind::OperatorHelpful,
+                None,
+                None,
+                &format!("healthy-{index}"),
+            )?)
+            .await?;
+    }
+
+    let snapshot = store
+        .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+            workspace_id: "workspace.main".to_owned(),
+            stable_skill_name: "skill.rust-review".to_owned(),
+            lifecycle_version_id: None,
+            generated_at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?
+        .expect("healthy snapshot");
+
+    assert_eq!(snapshot.helpful_count, 5);
+    assert_eq!(snapshot.sample_count, 5);
+    assert_eq!(snapshot.posture, SkillEffectivenessPosture::Healthy);
+    assert!(snapshot
+        .reason_codes
+        .contains(&SkillReasonCode::EffectivenessHealthy));
+    Ok(())
+}
+
+#[tokio::test]
+async fn snapshot_repeated_setup_and_blocked_skips_feed_m1_guidance() -> Result<()> {
+    let db_url = temp_sqlite_database_url("skill-effectiveness-feedback-snapshot-skips");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    for index in 0..2 {
+        store
+            .apply_skill_feedback_signal(feedback_signal(
+                SkillFeedbackSignalKind::Skipped,
+                None,
+                Some(SkillReasonCode::SetupRequired),
+                &format!("setup-skip-{index}"),
+            )?)
+            .await?;
+        store
+            .apply_skill_feedback_signal(feedback_signal(
+                SkillFeedbackSignalKind::Skipped,
+                None,
+                Some(SkillReasonCode::ScanBlocked),
+                &format!("blocked-skip-{index}"),
+            )?)
+            .await?;
+    }
+
+    let snapshot = store
+        .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+            workspace_id: "workspace.main".to_owned(),
+            stable_skill_name: "skill.rust-review".to_owned(),
+            lifecycle_version_id: None,
+            generated_at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?
+        .expect("skip snapshot");
+
+    assert_eq!(snapshot.sample_count, 0);
+    assert_eq!(snapshot.skipped_reason_histogram.len(), 2);
+    assert!(snapshot
+        .reason_codes
+        .contains(&SkillReasonCode::EffectivenessRepeatedSkip));
+    Ok(())
+}
+
+#[tokio::test]
+async fn snapshot_reopen_preserves_counters_reasons_and_evidence() -> Result<()> {
+    let db_url = temp_sqlite_database_url("skill-effectiveness-feedback-snapshot-reopen");
+    let generated_at = OffsetDateTime::parse(
+        "2026-07-12T10:00:00Z",
+        &time::format_description::well_known::Rfc3339,
+    )?;
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store
+        .apply_skill_feedback_signal(feedback_signal(
+            SkillFeedbackSignalKind::TaskSucceeded,
+            Some("version-1"),
+            None,
+            "restart-positive",
+        )?)
+        .await?;
+    store
+        .apply_skill_feedback_signal(feedback_signal(
+            SkillFeedbackSignalKind::Skipped,
+            Some("version-1"),
+            Some(SkillReasonCode::SetupRequired),
+            "restart-skip",
+        )?)
+        .await?;
+    store
+        .apply_skill_feedback_signal(feedback_signal(
+            SkillFeedbackSignalKind::OperatorUnhelpful,
+            Some("version-1"),
+            None,
+            "restart-negative",
+        )?)
+        .await?;
+
+    let before = store
+        .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+            workspace_id: "workspace.main".to_owned(),
+            stable_skill_name: "skill.rust-review".to_owned(),
+            lifecycle_version_id: Some("version-1".to_owned()),
+            generated_at,
+        })
+        .await?
+        .expect("version snapshot before reopen");
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let after = reopened
+        .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+            workspace_id: "workspace.main".to_owned(),
+            stable_skill_name: "skill.rust-review".to_owned(),
+            lifecycle_version_id: Some("version-1".to_owned()),
+            generated_at,
+        })
+        .await?
+        .expect("version snapshot after reopen");
+
+    assert_eq!(after, before);
+    assert_eq!(after.latest_positive_evidence.len(), 1);
+    assert_eq!(after.latest_negative_evidence.len(), 1);
+    assert_eq!(after.skipped_reason_histogram.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn snapshot_concurrent_unique_writes_count_once_each() -> Result<()> {
+    let db_url = temp_sqlite_database_url("skill-effectiveness-feedback-concurrent-unique");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let mut tasks = Vec::new();
+    for index in 0..32 {
+        let worker = store.clone();
+        tasks.push(tokio::spawn(async move {
+            let result = worker
+                .apply_skill_feedback_signal(feedback_signal(
+                    SkillFeedbackSignalKind::OperatorHelpful,
+                    None,
+                    None,
+                    &format!("concurrent-unique-{index}"),
+                )?)
+                .await?;
+            Ok::<_, anyhow::Error>(result.status)
+        }));
+    }
+
+    let mut applied = 0;
+    for task in tasks {
+        if task.await?? == SkillFeedbackApplyStatus::Applied {
+            applied += 1;
+        }
+    }
+    assert_eq!(applied, 32);
+
+    let snapshot = store
+        .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+            workspace_id: "workspace.main".to_owned(),
+            stable_skill_name: "skill.rust-review".to_owned(),
+            lifecycle_version_id: None,
+            generated_at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?
+        .expect("concurrent unique snapshot");
+    assert_eq!(snapshot.helpful_count, 32);
+    assert_eq!(snapshot.sample_count, 32);
+    Ok(())
+}
+
+#[tokio::test]
+async fn snapshot_concurrent_duplicate_writes_apply_once() -> Result<()> {
+    let db_url = temp_sqlite_database_url("skill-effectiveness-feedback-concurrent-duplicate");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let mut tasks = Vec::new();
+    for _ in 0..32 {
+        let worker = store.clone();
+        tasks.push(tokio::spawn(async move {
+            let result = worker
+                .apply_skill_feedback_signal(feedback_signal(
+                    SkillFeedbackSignalKind::OperatorHelpful,
+                    None,
+                    None,
+                    "concurrent-duplicate",
+                )?)
+                .await?;
+            Ok::<_, anyhow::Error>(result.status)
+        }));
+    }
+
+    let mut applied = 0;
+    let mut duplicates = 0;
+    for task in tasks {
+        match task.await?? {
+            SkillFeedbackApplyStatus::Applied => applied += 1,
+            SkillFeedbackApplyStatus::Duplicate => duplicates += 1,
+        }
+    }
+    assert_eq!(applied, 1);
+    assert_eq!(duplicates, 31);
+
+    let snapshot = store
+        .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+            workspace_id: "workspace.main".to_owned(),
+            stable_skill_name: "skill.rust-review".to_owned(),
+            lifecycle_version_id: None,
+            generated_at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?
+        .expect("concurrent duplicate snapshot");
+    assert_eq!(snapshot.helpful_count, 1);
+    assert_eq!(snapshot.sample_count, 1);
     Ok(())
 }
 
