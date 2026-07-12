@@ -3,24 +3,59 @@ use async_trait::async_trait;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
+use zen_agent_adapters::{SqliteRuntimeStateStore, StaticExtensionCatalog};
 use zen_agent_app::{
     AttachmentDecisionFact, AttributedSkill, AutomaticRecordingDisposition,
     ExplicitSkillFeedbackChoice, ExplicitSkillFeedbackError, ExplicitSkillFeedbackRequest,
     OutcomeAttributionSkipReason, RecommendationEmittedFact, SelectionSucceededFact,
-    SkillEffectivenessLearningService, TerminalOutcomeFact,
-    SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind, SkillFeedbackDiagnostics,
-    SkillFeedbackFailureCategory, SkillFeedbackOperation, SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
+    SkillEffectivenessLearningService, SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind,
+    SkillFeedbackDiagnostics, SkillFeedbackFailureCategory, SkillFeedbackOperation,
+    TerminalOutcomeFact, SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
 };
-use zen_agent_adapters::{SqliteRuntimeStateStore, StaticExtensionCatalog};
 use zen_agent_domain::{
     SkillActionReasonCode, SkillEffectivenessFeedbackSnapshot, SkillEffectivenessPosture,
-    SkillEffectivenessSnapshotInput, SkillFeedbackSignalKind, SkillReasonCode, SkillTerminalOutcome,
-    ValidatedSkillFeedbackSignal,
+    SkillEffectivenessSnapshotInput, SkillFeedbackSignalKind, SkillReasonCode,
+    SkillTerminalOutcome, ValidatedSkillFeedbackSignal,
 };
 use zen_agent_ports::{
     ApplySkillFeedbackSignalResult, SkillEffectivenessFeedbackQuery,
     SkillEffectivenessFeedbackStorePort, SkillFeedbackApplyStatus,
 };
+
+fn app_source(relative: &str) -> String {
+    std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join(relative),
+    )
+    .unwrap()
+}
+
+#[test]
+fn owning_boundary_recommendation_and_selection_record_after_primary_success() {
+    let extensions = app_source("app/services/extensions.rs");
+    let learning = app_source("app/services/learning.rs");
+    assert!(extensions.contains("record_recommendation"));
+    assert!(
+        extensions.find("evaluate_skill_recommendations").unwrap()
+            < extensions.find("record_recommendation").unwrap()
+    );
+    assert!(learning.contains("record_selection"));
+    assert!(
+        learning.find("set_active_skill_version").unwrap()
+            < learning.find("record_selection").unwrap()
+    );
+}
+
+#[test]
+fn owning_boundary_attachment_and_terminal_use_factual_context() {
+    let composition = app_source("app/composition.rs");
+    let learning = app_source("app/services/learning.rs");
+    assert!(composition.contains("AttachmentFeedbackContext"));
+    assert!(composition.contains("record_attachment_decision"));
+    assert!(learning.contains("record_terminal_outcome"));
+    assert!(learning.contains("RuntimeEventKind::SkillContextAttached"));
+}
 
 #[derive(Debug)]
 struct CapturingFeedbackStore {
@@ -176,7 +211,10 @@ async fn automatic_recommendation_is_deterministic_and_stable_only() {
         "feedback:recommendation:recommendation-1:skill.rust"
     );
     assert_eq!(captured[0].lifecycle_version_id(), None);
-    assert_eq!(captured[0].signal_kind(), &SkillFeedbackSignalKind::Recommended);
+    assert_eq!(
+        captured[0].signal_kind(),
+        &SkillFeedbackSignalKind::Recommended
+    );
 }
 
 #[tokio::test]
@@ -227,11 +265,20 @@ async fn automatic_selection_attachment_and_skip_preserve_typed_facts() {
     );
 
     let captured = store.captured();
-    assert_eq!(captured[0].signal_kind(), &SkillFeedbackSignalKind::Selected);
+    assert_eq!(
+        captured[0].signal_kind(),
+        &SkillFeedbackSignalKind::Selected
+    );
     assert_eq!(captured[0].lifecycle_version_id(), Some("version-1"));
-    assert_eq!(captured[1].signal_kind(), &SkillFeedbackSignalKind::Attached);
+    assert_eq!(
+        captured[1].signal_kind(),
+        &SkillFeedbackSignalKind::Attached
+    );
     assert_eq!(captured[2].signal_kind(), &SkillFeedbackSignalKind::Skipped);
-    assert_eq!(captured[2].reason_code(), Some(&SkillReasonCode::SetupRequired));
+    assert_eq!(
+        captured[2].reason_code(),
+        Some(&SkillReasonCode::SetupRequired)
+    );
 }
 
 #[tokio::test]
@@ -286,8 +333,14 @@ async fn attribution_single_skill_preserves_version_for_success_and_failure() {
         );
     }
     let captured = store.captured();
-    assert_eq!(captured[0].signal_kind(), &SkillFeedbackSignalKind::TaskSucceeded);
-    assert_eq!(captured[1].signal_kind(), &SkillFeedbackSignalKind::TaskFailed);
+    assert_eq!(
+        captured[0].signal_kind(),
+        &SkillFeedbackSignalKind::TaskSucceeded
+    );
+    assert_eq!(
+        captured[1].signal_kind(),
+        &SkillFeedbackSignalKind::TaskFailed
+    );
     assert!(captured
         .iter()
         .all(|signal| signal.lifecycle_version_id() == Some("version-1")));
@@ -360,7 +413,11 @@ async fn attribution_non_attributed_outcomes_are_typed_skips_without_store_write
 async fn explicit_service(
     feedback_store: Arc<CapturingFeedbackStore>,
 ) -> SkillEffectivenessLearningService {
-    let registry = Arc::new(SqliteRuntimeStateStore::connect("sqlite::memory:").await.unwrap());
+    let registry = Arc::new(
+        SqliteRuntimeStateStore::connect("sqlite::memory:")
+            .await
+            .unwrap(),
+    );
     SkillEffectivenessLearningService::with_skill_sources(
         feedback_store,
         Arc::new(StaticExtensionCatalog::for_p5_m1()),
@@ -472,7 +529,10 @@ async fn explicit_store_failure_is_returned_without_automatic_diagnostic() {
 
 #[tokio::test]
 async fn composition_runtime_shares_sqlite_backed_explicit_feedback_recorder() {
-    let context = zen_agent_app::RuntimeTestBuilder::sqlite().build().await.unwrap();
+    let context = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build()
+        .await
+        .unwrap();
     let result = context
         .app
         .learning()

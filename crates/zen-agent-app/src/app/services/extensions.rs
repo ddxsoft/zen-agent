@@ -29,7 +29,7 @@ use zen_agent_domain::{
     RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot,
     RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal, RuntimeResolutionEvidence,
     RuntimeResolutionState, SkillAuthoringDiagnostics, SkillPackageRuntimeState,
-    SkillPackageStateRecord, SourceTransport, ToolSpec, WorkspaceId,
+    SkillPackageStateRecord, SkillRecommendationPosture, SourceTransport, ToolSpec, WorkspaceId,
 };
 use zen_agent_ports::{
     ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExtensionCatalogPort,
@@ -687,7 +687,30 @@ impl ExtensionService {
         let catalog = self
             .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
             .await?;
-        Ok(evaluate_skill_recommendations(&request, &catalog))
+        let snapshot = evaluate_skill_recommendations(&request, &catalog);
+        let recommendation_id = format!(
+            "{}:{}:{}",
+            snapshot.catalog_scope().workspace_id(),
+            snapshot.catalog_generated_at().unix_timestamp_nanos(),
+            request.session_id().unwrap_or("service")
+        );
+        for entry in snapshot
+            .entries()
+            .iter()
+            .filter(|entry| entry.posture() == &SkillRecommendationPosture::Recommended)
+        {
+            let _ = self
+                .deps
+                .skill_effectiveness
+                .record_recommendation(crate::RecommendationEmittedFact {
+                    workspace_id: snapshot.catalog_scope().workspace_id().to_owned(),
+                    recommendation_id: recommendation_id.clone(),
+                    stable_skill_name: entry.identity().stable_name().to_owned(),
+                    occurred_at: OffsetDateTime::now_utc(),
+                })
+                .await;
+        }
+        Ok(snapshot)
     }
 
     pub(crate) async fn explain_skill_catalog(

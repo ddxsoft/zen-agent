@@ -152,11 +152,19 @@ use zen_agent_ports::{
     RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
     SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
     SkillEffectivenessFeedbackStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort,
-    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
-    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery, WorkspaceReductionPolicyStorePort,
+    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest,
+    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
+    WorkspaceReductionPolicyStorePort,
 };
+
+#[derive(Debug, Clone)]
+pub(crate) struct AttachmentFeedbackContext {
+    pub decision_id: String,
+    pub session_id: String,
+    pub task_id: Option<String>,
+    pub occurred_at: time::OffsetDateTime,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct McpPkceAuthorizationSecretMaterial {
     pub server_id: String,
@@ -4025,6 +4033,7 @@ impl RuntimeArchitecture {
         &self,
         workspace_id: &str,
         skill_names: &[String],
+        feedback_context: Option<AttachmentFeedbackContext>,
     ) -> anyhow::Result<SkillAttachmentResolution> {
         let mut policy = self.skill_attachment_policy_source.snapshot();
         for disabled in self
@@ -4045,14 +4054,59 @@ impl RuntimeArchitecture {
         let env =
             build_skill_runtime_environment_from_tools(visible_tools, &*self.handles.extensions)
                 .await?;
-        resolve_skill_attachments_with_environment(
+        let resolution = resolve_skill_attachments_with_environment(
             skill_names,
             &*self.handles.extensions,
             &*self.handles.skill_registry,
             policy,
             env,
         )
-        .await
+        .await?;
+        if let Some(context) = feedback_context {
+            for attachment in &resolution.attached {
+                let _ = self
+                    .services
+                    .learning
+                    .skill_effectiveness()
+                    .record_attachment_decision(crate::AttachmentDecisionFact::Attached {
+                        workspace_id: workspace_id.to_owned(),
+                        decision_id: format!("{}:{}", context.decision_id, attachment.skill_name),
+                        stable_skill_name: attachment.skill_name.clone(),
+                        lifecycle_version_id: attachment.skill_version_id.clone(),
+                        session_id: context.session_id.clone(),
+                        task_id: context.task_id.clone(),
+                        occurred_at: context.occurred_at,
+                    })
+                    .await;
+            }
+            for skipped in &resolution.skipped {
+                let reason_code = match skipped.reason_code.as_str() {
+                    "disabled" => zen_agent_domain::SkillReasonCode::PackageDisabled,
+                    "blocked_scan" => zen_agent_domain::SkillReasonCode::ScanBlocked,
+                    "setup_needed" => zen_agent_domain::SkillReasonCode::SetupRequired,
+                    "missing_required_tool" | "missing_required_toolset" => {
+                        zen_agent_domain::SkillReasonCode::RequiredToolMissing
+                    }
+                    _ => zen_agent_domain::SkillReasonCode::RequiredRuntimeMissing,
+                };
+                let _ = self
+                    .services
+                    .learning
+                    .skill_effectiveness()
+                    .record_attachment_decision(crate::AttachmentDecisionFact::Skipped {
+                        workspace_id: workspace_id.to_owned(),
+                        decision_id: format!("{}:{}", context.decision_id, skipped.skill_name),
+                        stable_skill_name: skipped.skill_name.clone(),
+                        lifecycle_version_id: skipped.skill_version_id.clone(),
+                        session_id: context.session_id.clone(),
+                        task_id: context.task_id.clone(),
+                        reason_code,
+                        occurred_at: context.occurred_at,
+                    })
+                    .await;
+            }
+        }
+        Ok(resolution)
     }
 
     async fn apply_optional_llm_compaction_to_prompt_context(

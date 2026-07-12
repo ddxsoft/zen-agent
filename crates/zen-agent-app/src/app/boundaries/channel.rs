@@ -342,7 +342,7 @@ impl ChannelIngressPromptSubmitExecutionPort for RuntimeArchitecture {
         workspace_id: &str,
         skill_names: &[String],
     ) -> anyhow::Result<SkillAttachmentResolution> {
-        self.resolve_skill_attachments(workspace_id, skill_names)
+        self.resolve_skill_attachments(workspace_id, skill_names, None)
             .await
     }
 
@@ -378,7 +378,7 @@ impl GatewayPromptSubmitExecutionPort for RuntimeArchitecture {
         workspace_id: &str,
         skill_names: &[String],
     ) -> anyhow::Result<SkillAttachmentResolution> {
-        self.resolve_skill_attachments(workspace_id, skill_names)
+        self.resolve_skill_attachments(workspace_id, skill_names, None)
             .await
     }
 

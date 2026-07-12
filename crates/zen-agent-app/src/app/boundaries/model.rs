@@ -689,8 +689,17 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         session: &SessionRecord,
         skill_names: &[String],
     ) -> anyhow::Result<SkillAttachmentResolution> {
-        self.resolve_skill_attachments(&session.workspace_id, skill_names)
-            .await
+        self.resolve_skill_attachments(
+            &session.workspace_id,
+            skill_names,
+            Some(crate::app::composition::AttachmentFeedbackContext {
+                decision_id: format!("submit:{}", session.session_id.0),
+                session_id: session.session_id.0.to_string(),
+                task_id: None,
+                occurred_at: time::OffsetDateTime::now_utc(),
+            }),
+        )
+        .await
     }
 
     async fn load_submit_prompt_context(

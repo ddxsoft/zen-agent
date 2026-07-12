@@ -11,8 +11,9 @@ use zen_agent_domain::{
     SessionId, SkillCandidate, SkillCandidateContentBlock, SkillCandidateId,
     SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
     SkillContextAttachedPayload, SkillContextBlock, SkillPackageScanVerdict, SkillRegistryEntry,
-    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId,
-    SkillVersionRolloutState, StewardshipGoalId, TaskId, TaskLifecycleState, TaskRecord,
+    SkillRegistryEntryId, SkillRegistryEntryState, SkillTerminalOutcome, SkillVersion,
+    SkillVersionId, SkillVersionRolloutState, StewardshipGoalId, TaskId, TaskLifecycleState,
+    TaskRecord,
 };
 use zen_agent_ports::{
     ExperienceRecordStorePort, ExtensionCatalogPort, LearningIntentStorePort, ProfileFactStorePort,
@@ -109,22 +110,22 @@ impl LearningService {
         "learning"
     }
 
+    pub(crate) fn skill_effectiveness(&self) -> &crate::SkillEffectivenessLearningService {
+        &self.deps.skill_effectiveness
+    }
+
     pub(crate) async fn record_explicit_skill_feedback(
         &self,
         request: crate::ExplicitSkillFeedbackRequest,
-    ) -> Result<
-        zen_agent_ports::ApplySkillFeedbackSignalResult,
-        crate::ExplicitSkillFeedbackError,
-    > {
+    ) -> Result<zen_agent_ports::ApplySkillFeedbackSignalResult, crate::ExplicitSkillFeedbackError>
+    {
         self.deps
             .skill_effectiveness
             .record_explicit_feedback(request)
             .await
     }
 
-    pub(crate) fn inspect_skill_feedback_diagnostics(
-        &self,
-    ) -> Vec<crate::SkillFeedbackDiagnostic> {
+    pub(crate) fn inspect_skill_feedback_diagnostics(&self) -> Vec<crate::SkillFeedbackDiagnostic> {
         self.deps.skill_effectiveness.diagnostics()
     }
 
@@ -889,6 +890,17 @@ impl LearningService {
             .skill_registry
             .set_active_skill_version(&entry_id, &version_id)
             .await?;
+        let _ = self
+            .deps
+            .skill_effectiveness
+            .record_selection(crate::SelectionSucceededFact {
+                workspace_id: build_bootstrap_workspace().0,
+                mutation_id: format!("{}:{}", entry_id.0, version_id.0),
+                stable_skill_name: entry.stable_name.clone(),
+                lifecycle_version_id: Some(version_id.0.to_string()),
+                occurred_at: OffsetDateTime::now_utc(),
+            })
+            .await;
         self.deps
             .skill_catalog_cache
             .invalidate_workspace(&build_bootstrap_workspace());
@@ -1136,6 +1148,45 @@ impl LearningService {
             .await?;
         let _ = self
             .update_skill_effectiveness_for_terminal_task(task)
+            .await;
+        let attached_skills = runtime_events
+            .iter()
+            .filter(|event| event.event_kind == RuntimeEventKind::SkillContextAttached)
+            .filter_map(|event| {
+                serde_json::from_str::<SkillContextAttachedPayload>(&event.payload_json).ok()
+            })
+            .filter(|payload| payload.task_id == task.task_id.0.to_string())
+            .fold(
+                Vec::<crate::AttributedSkill>::new(),
+                |mut skills, payload| {
+                    if !skills
+                        .iter()
+                        .any(|skill| skill.stable_skill_name == payload.skill_name)
+                    {
+                        skills.push(crate::AttributedSkill {
+                            stable_skill_name: payload.skill_name,
+                            lifecycle_version_id: payload.skill_version_id,
+                        });
+                    }
+                    skills
+                },
+            );
+        let outcome = match &task.lifecycle_state {
+            TaskLifecycleState::Completed => SkillTerminalOutcome::Succeeded,
+            TaskLifecycleState::Failed => SkillTerminalOutcome::Failed,
+            other => SkillTerminalOutcome::Other(other.as_str().to_owned()),
+        };
+        let _ = self
+            .deps
+            .skill_effectiveness
+            .record_terminal_outcome(crate::TerminalOutcomeFact {
+                workspace_id: task.workspace_id.clone(),
+                task_id: task.task_id.0.to_string(),
+                session_id: Some(task.session_id.0.to_string()),
+                attached_skills,
+                outcome,
+                occurred_at: OffsetDateTime::now_utc(),
+            })
             .await;
         Ok(())
     }
