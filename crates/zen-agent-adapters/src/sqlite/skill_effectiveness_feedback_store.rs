@@ -1,20 +1,25 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 use zen_agent_domain::{
     evaluate_skill_effectiveness, SkillEffectivenessEvaluationInput,
-    SkillEffectivenessFeedbackSnapshot, SkillEffectivenessSnapshotInput, SkillFeedbackReasonCount,
-    SkillFeedbackSignalKind, SkillReasonCode, ValidatedSkillFeedbackSignal,
+    SkillEffectivenessFeedbackSnapshot, SkillEffectivenessSnapshotInput, SkillFeedbackEvidence,
+    SkillFeedbackReasonCount, SkillFeedbackSignalKind, SkillReasonCode,
+    ValidatedSkillFeedbackSignal, MAX_SKILL_FEEDBACK_NEGATIVE_EVIDENCE,
+    MAX_SKILL_FEEDBACK_POSITIVE_EVIDENCE, MAX_SKILL_FEEDBACK_REASON_HISTOGRAM,
 };
 use zen_agent_ports::{
     ApplySkillFeedbackSignalResult, SkillEffectivenessFeedbackQuery,
     SkillEffectivenessFeedbackStorePort, SkillFeedbackApplyStatus,
+    SKILL_FEEDBACK_IDEMPOTENCY_WINDOW,
 };
 
-use super::session_store::format_timestamp;
+use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
 
 const STABLE_SCOPE_VERSION_ID: &str = "";
+const OTHER_REASON_CODE: &str = "skill.feedback.reason.other";
 const SQLITE_COUNTER_MAX: i64 = i64::MAX;
 
 #[async_trait]
@@ -75,6 +80,7 @@ impl SkillEffectivenessFeedbackStorePort for SqliteRuntimeStateStore {
         if let Some(version_id) = signal.lifecycle_version_id() {
             apply_signal_to_scope(&mut tx, &signal, version_id).await?;
         }
+        trim_idempotency_keys(&mut tx, &signal).await?;
 
         let stable_snapshot = load_snapshot_in_tx(
             &mut tx,
@@ -153,25 +159,10 @@ async fn apply_signal_to_scope(
     }
 
     if signal.signal_kind() == &SkillFeedbackSignalKind::Skipped {
-        let reason_code = signal
-            .reason_code()
-            .ok_or_else(|| anyhow!("validated skipped feedback missing reason"))?;
-        sqlx::query(
-            r#"
-            INSERT INTO skill_effectiveness_reason_counts (
-                workspace_id, stable_skill_name, lifecycle_version_id, reason_code, count
-            )
-            VALUES (?1, ?2, ?3, ?4, 1)
-            ON CONFLICT(workspace_id, stable_skill_name, lifecycle_version_id, reason_code)
-            DO UPDATE SET count = count + 1
-            "#,
-        )
-        .bind(signal.workspace_id())
-        .bind(signal.stable_skill_name())
-        .bind(lifecycle_version_id)
-        .bind(reason_code.as_str())
-        .execute(&mut **tx)
-        .await?;
+        increment_reason_bucket(tx, signal, lifecycle_version_id).await?;
+    }
+    if let Some(polarity) = evidence_polarity(signal.signal_kind()) {
+        insert_evidence_and_trim(tx, signal, lifecycle_version_id, polarity).await?;
     }
 
     Ok(())
@@ -202,6 +193,221 @@ async fn ensure_aggregate(
     Ok(())
 }
 
+async fn increment_reason_bucket(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    signal: &ValidatedSkillFeedbackSignal,
+    lifecycle_version_id: &str,
+) -> Result<()> {
+    let reason_code = persisted_reason_code(tx, signal, lifecycle_version_id).await?;
+    let inserted = sqlx::query(
+        r#"
+        INSERT INTO skill_effectiveness_reason_counts (
+            workspace_id, stable_skill_name, lifecycle_version_id, reason_code, count
+        )
+        VALUES (?1, ?2, ?3, ?4, 1)
+        ON CONFLICT(workspace_id, stable_skill_name, lifecycle_version_id, reason_code) DO NOTHING
+        "#,
+    )
+    .bind(signal.workspace_id())
+    .bind(signal.stable_skill_name())
+    .bind(lifecycle_version_id)
+    .bind(&reason_code)
+    .execute(&mut **tx)
+    .await?;
+    if inserted.rows_affected() == 1 {
+        return Ok(());
+    }
+
+    let updated = sqlx::query(
+        r#"
+        UPDATE skill_effectiveness_reason_counts
+        SET count = count + 1
+        WHERE workspace_id = ?1
+          AND stable_skill_name = ?2
+          AND lifecycle_version_id = ?3
+          AND reason_code = ?4
+          AND count < ?5
+        "#,
+    )
+    .bind(signal.workspace_id())
+    .bind(signal.stable_skill_name())
+    .bind(lifecycle_version_id)
+    .bind(&reason_code)
+    .bind(SQLITE_COUNTER_MAX)
+    .execute(&mut **tx)
+    .await?;
+    if updated.rows_affected() != 1 {
+        return Err(anyhow!("skill feedback reason counter overflow"));
+    }
+    Ok(())
+}
+
+async fn persisted_reason_code(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    signal: &ValidatedSkillFeedbackSignal,
+    lifecycle_version_id: &str,
+) -> Result<String> {
+    let reason_code = signal
+        .reason_code()
+        .ok_or_else(|| anyhow!("validated skipped feedback missing reason"))?;
+    let reason_code_value = reason_code.as_str();
+    if !matches!(reason_code, SkillReasonCode::Unknown(_)) || reason_code_value == OTHER_REASON_CODE
+    {
+        return Ok(reason_code_value.to_owned());
+    }
+
+    let exact_count: i64 = sqlx::query(
+        r#"
+        SELECT COUNT(*) AS count
+        FROM skill_effectiveness_reason_counts
+        WHERE workspace_id = ?1
+          AND stable_skill_name = ?2
+          AND lifecycle_version_id = ?3
+          AND reason_code = ?4
+        "#,
+    )
+    .bind(signal.workspace_id())
+    .bind(signal.stable_skill_name())
+    .bind(lifecycle_version_id)
+    .bind(reason_code_value)
+    .fetch_one(&mut **tx)
+    .await?
+    .get("count");
+    if exact_count > 0 {
+        return Ok(reason_code_value.to_owned());
+    }
+
+    let other_count: i64 = sqlx::query(
+        r#"
+        SELECT COUNT(*) AS count
+        FROM skill_effectiveness_reason_counts
+        WHERE workspace_id = ?1
+          AND stable_skill_name = ?2
+          AND lifecycle_version_id = ?3
+          AND reason_code = ?4
+        "#,
+    )
+    .bind(signal.workspace_id())
+    .bind(signal.stable_skill_name())
+    .bind(lifecycle_version_id)
+    .bind(OTHER_REASON_CODE)
+    .fetch_one(&mut **tx)
+    .await?
+    .get("count");
+    if other_count > 0 {
+        return Ok(OTHER_REASON_CODE.to_owned());
+    }
+
+    let bucket_count: i64 = sqlx::query(
+        r#"
+        SELECT COUNT(*) AS count
+        FROM skill_effectiveness_reason_counts
+        WHERE workspace_id = ?1
+          AND stable_skill_name = ?2
+          AND lifecycle_version_id = ?3
+        "#,
+    )
+    .bind(signal.workspace_id())
+    .bind(signal.stable_skill_name())
+    .bind(lifecycle_version_id)
+    .fetch_one(&mut **tx)
+    .await?
+    .get("count");
+    if bucket_count >= (MAX_SKILL_FEEDBACK_REASON_HISTOGRAM as i64 - 1) {
+        return Ok(OTHER_REASON_CODE.to_owned());
+    }
+
+    Ok(reason_code_value.to_owned())
+}
+
+async fn insert_evidence_and_trim(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    signal: &ValidatedSkillFeedbackSignal,
+    lifecycle_version_id: &str,
+    polarity: &str,
+) -> Result<()> {
+    let occurred_at = format_timestamp(signal.occurred_at())?;
+    sqlx::query(
+        r#"
+        INSERT INTO skill_effectiveness_evidence (
+            workspace_id, stable_skill_name, lifecycle_version_id, polarity, occurred_at,
+            signal_kind, reason_code, session_id, task_id
+        )
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "#,
+    )
+    .bind(signal.workspace_id())
+    .bind(signal.stable_skill_name())
+    .bind(lifecycle_version_id)
+    .bind(polarity)
+    .bind(&occurred_at)
+    .bind(signal.signal_kind().as_str())
+    .bind(signal.reason_code().map(SkillReasonCode::as_str))
+    .bind(signal.session_id())
+    .bind(signal.task_id())
+    .execute(&mut **tx)
+    .await?;
+
+    let limit = match polarity {
+        "POSITIVE" => MAX_SKILL_FEEDBACK_POSITIVE_EVIDENCE,
+        "NEGATIVE" => MAX_SKILL_FEEDBACK_NEGATIVE_EVIDENCE,
+        _ => return Err(anyhow!("unknown evidence polarity")),
+    };
+    sqlx::query(
+        r#"
+        DELETE FROM skill_effectiveness_evidence
+        WHERE workspace_id = ?1
+          AND stable_skill_name = ?2
+          AND lifecycle_version_id = ?3
+          AND polarity = ?4
+          AND evidence_sequence NOT IN (
+              SELECT evidence_sequence
+              FROM skill_effectiveness_evidence
+              WHERE workspace_id = ?1
+                AND stable_skill_name = ?2
+                AND lifecycle_version_id = ?3
+                AND polarity = ?4
+              ORDER BY occurred_at DESC, evidence_sequence DESC
+              LIMIT ?5
+          )
+        "#,
+    )
+    .bind(signal.workspace_id())
+    .bind(signal.stable_skill_name())
+    .bind(lifecycle_version_id)
+    .bind(polarity)
+    .bind(limit as i64)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn trim_idempotency_keys(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    signal: &ValidatedSkillFeedbackSignal,
+) -> Result<()> {
+    sqlx::query(
+        r#"
+        DELETE FROM skill_effectiveness_idempotency_keys
+        WHERE workspace_id = ?1
+          AND stable_skill_name = ?2
+          AND accepted_sequence NOT IN (
+              SELECT accepted_sequence
+              FROM skill_effectiveness_idempotency_keys
+              WHERE workspace_id = ?1 AND stable_skill_name = ?2
+              ORDER BY accepted_sequence DESC
+              LIMIT ?3
+          )
+        "#,
+    )
+    .bind(signal.workspace_id())
+    .bind(signal.stable_skill_name())
+    .bind(SKILL_FEEDBACK_IDEMPOTENCY_WINDOW as i64)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 fn counter_column_for_signal(signal_kind: &SkillFeedbackSignalKind) -> Option<&'static str> {
     match signal_kind {
         SkillFeedbackSignalKind::Recommended => Some("recommended_count"),
@@ -213,6 +419,22 @@ fn counter_column_for_signal(signal_kind: &SkillFeedbackSignalKind) -> Option<&'
         SkillFeedbackSignalKind::OperatorUnhelpful => Some("unhelpful_count"),
         SkillFeedbackSignalKind::OperatorNeedsReview => Some("needs_review_count"),
         SkillFeedbackSignalKind::Skipped | SkillFeedbackSignalKind::Unknown(_) => None,
+    }
+}
+
+fn evidence_polarity(signal_kind: &SkillFeedbackSignalKind) -> Option<&'static str> {
+    match signal_kind {
+        SkillFeedbackSignalKind::TaskSucceeded | SkillFeedbackSignalKind::OperatorHelpful => {
+            Some("POSITIVE")
+        }
+        SkillFeedbackSignalKind::TaskFailed
+        | SkillFeedbackSignalKind::OperatorUnhelpful
+        | SkillFeedbackSignalKind::OperatorNeedsReview => Some("NEGATIVE"),
+        SkillFeedbackSignalKind::Recommended
+        | SkillFeedbackSignalKind::Selected
+        | SkillFeedbackSignalKind::Attached
+        | SkillFeedbackSignalKind::Skipped
+        | SkillFeedbackSignalKind::Unknown(_) => None,
     }
 }
 
@@ -232,8 +454,18 @@ async fn load_snapshot_from_pool(
     let Some(aggregate) = aggregate else {
         return Ok(None);
     };
-    build_snapshot(pool, aggregate, workspace_id, stable_skill_name, lifecycle_version_id, generated_at)
-        .await
+    let reason_rows = load_reason_rows_from_pool(pool, workspace_id, stable_skill_name, lifecycle_version_id).await?;
+    let positive_rows = load_evidence_rows_from_pool(pool, workspace_id, stable_skill_name, lifecycle_version_id, "POSITIVE").await?;
+    let negative_rows = load_evidence_rows_from_pool(pool, workspace_id, stable_skill_name, lifecycle_version_id, "NEGATIVE").await?;
+    build_snapshot(
+        aggregate,
+        reason_rows,
+        positive_rows,
+        negative_rows,
+        stable_skill_name,
+        lifecycle_version_id,
+        generated_at,
+    )
 }
 
 async fn load_snapshot_in_tx(
@@ -252,8 +484,18 @@ async fn load_snapshot_in_tx(
     let Some(aggregate) = aggregate else {
         return Ok(None);
     };
-    build_snapshot(&mut **tx, aggregate, workspace_id, stable_skill_name, lifecycle_version_id, generated_at)
-        .await
+    let reason_rows = load_reason_rows_in_tx(tx, workspace_id, stable_skill_name, lifecycle_version_id).await?;
+    let positive_rows = load_evidence_rows_in_tx(tx, workspace_id, stable_skill_name, lifecycle_version_id, "POSITIVE").await?;
+    let negative_rows = load_evidence_rows_in_tx(tx, workspace_id, stable_skill_name, lifecycle_version_id, "NEGATIVE").await?;
+    build_snapshot(
+        aggregate,
+        reason_rows,
+        positive_rows,
+        negative_rows,
+        stable_skill_name,
+        lifecycle_version_id,
+        generated_at,
+    )
 }
 
 const AGGREGATE_SELECT_SQL: &str = r#"
@@ -264,18 +506,34 @@ const AGGREGATE_SELECT_SQL: &str = r#"
     WHERE workspace_id = ?1 AND stable_skill_name = ?2 AND lifecycle_version_id = ?3
 "#;
 
-async fn build_snapshot<'e, E>(
-    executor: E,
-    aggregate: sqlx::sqlite::SqliteRow,
+async fn load_reason_rows_from_pool(
+    pool: &sqlx::SqlitePool,
     workspace_id: &str,
     stable_skill_name: &str,
     lifecycle_version_id: &str,
-    generated_at: time::OffsetDateTime,
-) -> Result<Option<SkillEffectivenessFeedbackSnapshot>>
-where
-    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
-{
-    let reason_rows = sqlx::query(
+) -> Result<Vec<SqliteRow>> {
+    Ok(reason_query(workspace_id, stable_skill_name, lifecycle_version_id)
+        .fetch_all(pool)
+        .await?)
+}
+
+async fn load_reason_rows_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    workspace_id: &str,
+    stable_skill_name: &str,
+    lifecycle_version_id: &str,
+) -> Result<Vec<SqliteRow>> {
+    Ok(reason_query(workspace_id, stable_skill_name, lifecycle_version_id)
+        .fetch_all(&mut **tx)
+        .await?)
+}
+
+fn reason_query<'q>(
+    workspace_id: &'q str,
+    stable_skill_name: &'q str,
+    lifecycle_version_id: &'q str,
+) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>> {
+    sqlx::query(
         r#"
         SELECT reason_code, count
         FROM skill_effectiveness_reason_counts
@@ -286,9 +544,64 @@ where
     .bind(workspace_id)
     .bind(stable_skill_name)
     .bind(lifecycle_version_id)
-    .fetch_all(executor)
-    .await?;
+}
 
+async fn load_evidence_rows_from_pool(
+    pool: &sqlx::SqlitePool,
+    workspace_id: &str,
+    stable_skill_name: &str,
+    lifecycle_version_id: &str,
+    polarity: &str,
+) -> Result<Vec<SqliteRow>> {
+    Ok(evidence_query(workspace_id, stable_skill_name, lifecycle_version_id, polarity)
+        .fetch_all(pool)
+        .await?)
+}
+
+async fn load_evidence_rows_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    workspace_id: &str,
+    stable_skill_name: &str,
+    lifecycle_version_id: &str,
+    polarity: &str,
+) -> Result<Vec<SqliteRow>> {
+    Ok(evidence_query(workspace_id, stable_skill_name, lifecycle_version_id, polarity)
+        .fetch_all(&mut **tx)
+        .await?)
+}
+
+fn evidence_query<'q>(
+    workspace_id: &'q str,
+    stable_skill_name: &'q str,
+    lifecycle_version_id: &'q str,
+    polarity: &'q str,
+) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>> {
+    sqlx::query(
+        r#"
+        SELECT occurred_at, signal_kind, reason_code, session_id, task_id
+        FROM skill_effectiveness_evidence
+        WHERE workspace_id = ?1
+          AND stable_skill_name = ?2
+          AND lifecycle_version_id = ?3
+          AND polarity = ?4
+        ORDER BY occurred_at DESC, evidence_sequence DESC
+        "#,
+    )
+    .bind(workspace_id)
+    .bind(stable_skill_name)
+    .bind(lifecycle_version_id)
+    .bind(polarity)
+}
+
+fn build_snapshot(
+    aggregate: SqliteRow,
+    reason_rows: Vec<SqliteRow>,
+    positive_rows: Vec<SqliteRow>,
+    negative_rows: Vec<SqliteRow>,
+    stable_skill_name: &str,
+    lifecycle_version_id: &str,
+    generated_at: time::OffsetDateTime,
+) -> Result<Option<SkillEffectivenessFeedbackSnapshot>> {
     let mut skipped_reason_histogram = Vec::with_capacity(reason_rows.len());
     let mut repeated_setup_or_blocked_skip_count = 0_u64;
     for row in reason_rows {
@@ -340,11 +653,33 @@ where
         posture: evaluation.posture,
         reason_codes: evaluation.reason_codes,
         next_action: evaluation.next_action,
-        latest_positive_evidence: Vec::new(),
-        latest_negative_evidence: Vec::new(),
+        latest_positive_evidence: map_evidence_rows(positive_rows)?,
+        latest_negative_evidence: map_evidence_rows(negative_rows)?,
     })
     .map_err(|error| anyhow!("{error:?}"))?;
     Ok(Some(snapshot))
+}
+
+fn map_evidence_rows(rows: Vec<SqliteRow>) -> Result<Vec<SkillFeedbackEvidence>> {
+    rows.into_iter()
+        .map(|row| {
+            let reason_code = row
+                .get::<Option<String>, _>("reason_code")
+                .map(parse_reason_code)
+                .transpose()?;
+            Ok(SkillFeedbackEvidence {
+                occurred_at: parse_timestamp(row.get::<String, _>("occurred_at").as_str())?,
+                signal_kind: parse_signal_kind(row.get::<String, _>("signal_kind"))?,
+                reason_code,
+                session_id: row.get("session_id"),
+                task_id: row.get("task_id"),
+            })
+        })
+        .collect()
+}
+
+fn parse_signal_kind(value: String) -> Result<SkillFeedbackSignalKind> {
+    serde_json::from_value(serde_json::Value::String(value)).map_err(Into::into)
 }
 
 fn parse_reason_code(value: String) -> Result<SkillReasonCode> {

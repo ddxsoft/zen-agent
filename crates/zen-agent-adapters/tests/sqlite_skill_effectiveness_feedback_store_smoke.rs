@@ -266,6 +266,165 @@ async fn apply_stable_only_signal_has_no_version_snapshot_and_absent_read_is_non
     Ok(())
 }
 
+#[tokio::test]
+async fn bounded_evidence_retains_latest_twenty_per_polarity() -> Result<()> {
+    let db_url = temp_sqlite_database_url("skill-effectiveness-feedback-evidence-bound");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    for index in 0..21 {
+        store
+            .apply_skill_feedback_signal(feedback_signal_at(
+                SkillFeedbackSignalKind::OperatorHelpful,
+                None,
+                None,
+                &format!("positive-{index}"),
+                &format!("2026-07-12T08:{index:02}:00Z"),
+                &format!("session-pos-{index}"),
+                &format!("task-pos-{index}"),
+            )?)
+            .await?;
+        store
+            .apply_skill_feedback_signal(feedback_signal_at(
+                SkillFeedbackSignalKind::OperatorUnhelpful,
+                None,
+                None,
+                &format!("negative-{index}"),
+                &format!("2026-07-12T09:{index:02}:00Z"),
+                &format!("session-neg-{index}"),
+                &format!("task-neg-{index}"),
+            )?)
+            .await?;
+    }
+
+    let snapshot = store
+        .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+            workspace_id: "workspace.main".to_owned(),
+            stable_skill_name: "skill.rust-review".to_owned(),
+            lifecycle_version_id: None,
+            generated_at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?
+        .expect("stable snapshot");
+
+    assert_eq!(snapshot.latest_positive_evidence.len(), 20);
+    assert_eq!(snapshot.latest_negative_evidence.len(), 20);
+    assert_eq!(
+        snapshot.latest_positive_evidence[0].task_id.as_deref(),
+        Some("task-pos-20")
+    );
+    assert_eq!(
+        snapshot.latest_negative_evidence[0].task_id.as_deref(),
+        Some("task-neg-20")
+    );
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    assert_eq!(evidence_row_count(&pool, "POSITIVE").await?, 20);
+    assert_eq!(evidence_row_count(&pool, "NEGATIVE").await?, 20);
+    Ok(())
+}
+
+#[tokio::test]
+async fn bounded_unknown_skip_reasons_overflow_into_other_bucket() -> Result<()> {
+    let db_url = temp_sqlite_database_url("skill-effectiveness-feedback-reason-bound");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    for index in 0..33 {
+        store
+            .apply_skill_feedback_signal(feedback_signal(
+                SkillFeedbackSignalKind::Skipped,
+                None,
+                Some(SkillReasonCode::Unknown(format!(
+                    "skill.feedback.reason.unknown-{index}"
+                ))),
+                &format!("unknown-reason-{index}"),
+            )?)
+            .await?;
+    }
+
+    let snapshot = store
+        .get_skill_effectiveness_feedback(SkillEffectivenessFeedbackQuery {
+            workspace_id: "workspace.main".to_owned(),
+            stable_skill_name: "skill.rust-review".to_owned(),
+            lifecycle_version_id: None,
+            generated_at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?
+        .expect("stable snapshot");
+
+    assert_eq!(snapshot.skipped_reason_histogram.len(), 32);
+    assert!(snapshot.skipped_reason_histogram.iter().any(|bucket| {
+        bucket.reason_code == SkillReasonCode::Unknown("skill.feedback.reason.other".to_owned())
+    }));
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let reason_rows: i64 = sqlx::query(
+        r#"
+        SELECT COUNT(*) AS count
+        FROM skill_effectiveness_reason_counts
+        WHERE workspace_id = 'workspace.main'
+          AND stable_skill_name = 'skill.rust-review'
+          AND lifecycle_version_id = ''
+        "#,
+    )
+    .fetch_one(&pool)
+    .await?
+    .get("count");
+    assert_eq!(reason_rows, 32);
+    Ok(())
+}
+
+#[tokio::test]
+async fn bounded_replay_window_keeps_recent_1024_and_allows_evicted_replay() -> Result<()> {
+    let db_url = temp_sqlite_database_url("skill-effectiveness-feedback-replay-bound");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    for index in 0..1025 {
+        store
+            .apply_skill_feedback_signal(feedback_signal(
+                SkillFeedbackSignalKind::Selected,
+                None,
+                None,
+                &format!("replay-{index}"),
+            )?)
+            .await?;
+    }
+
+    let duplicate = store
+        .apply_skill_feedback_signal(feedback_signal(
+            SkillFeedbackSignalKind::Selected,
+            None,
+            None,
+            "replay-1024",
+        )?)
+        .await?;
+    assert_eq!(duplicate.status, SkillFeedbackApplyStatus::Duplicate);
+
+    let evicted_replay = store
+        .apply_skill_feedback_signal(feedback_signal(
+            SkillFeedbackSignalKind::Selected,
+            None,
+            None,
+            "replay-0",
+        )?)
+        .await?;
+    assert_eq!(evicted_replay.status, SkillFeedbackApplyStatus::Applied);
+    assert_eq!(evicted_replay.stable_snapshot.selected_count, 1026);
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let ledger_rows: i64 = sqlx::query(
+        r#"
+        SELECT COUNT(*) AS count
+        FROM skill_effectiveness_idempotency_keys
+        WHERE workspace_id = 'workspace.main' AND stable_skill_name = 'skill.rust-review'
+        "#,
+    )
+    .fetch_one(&pool)
+    .await?
+    .get("count");
+    assert_eq!(ledger_rows, 1024);
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
@@ -278,18 +437,55 @@ fn feedback_signal(
     reason_code: Option<SkillReasonCode>,
     idempotency_key: &str,
 ) -> Result<zen_agent_domain::ValidatedSkillFeedbackSignal> {
+    feedback_signal_at(
+        signal_kind,
+        lifecycle_version_id,
+        reason_code,
+        idempotency_key,
+        "2026-07-12T08:00:00Z",
+        "session-1",
+        "task-1",
+    )
+}
+
+fn feedback_signal_at(
+    signal_kind: SkillFeedbackSignalKind,
+    lifecycle_version_id: Option<&str>,
+    reason_code: Option<SkillReasonCode>,
+    idempotency_key: &str,
+    occurred_at: &str,
+    session_id: &str,
+    task_id: &str,
+) -> Result<zen_agent_domain::ValidatedSkillFeedbackSignal> {
     validate_skill_feedback_signal(
         RecordSkillFeedbackSignalRequest {
             workspace_id: " Workspace.Main ".to_owned(),
             stable_skill_name: " Skill.Rust-Review ".to_owned(),
             lifecycle_version_id: lifecycle_version_id.map(str::to_owned),
-            session_id: Some("session-1".to_owned()),
-            task_id: Some("task-1".to_owned()),
+            session_id: Some(session_id.to_owned()),
+            task_id: Some(task_id.to_owned()),
             signal_kind,
             reason_code,
-            occurred_at: "2026-07-12T08:00:00Z".to_owned(),
+            occurred_at: occurred_at.to_owned(),
             idempotency_key: format!("feedback:{idempotency_key}"),
         },
     )
     .map_err(|error| anyhow::anyhow!("{error:?}"))
+}
+
+async fn evidence_row_count(pool: &sqlx::SqlitePool, polarity: &str) -> Result<i64> {
+    Ok(sqlx::query(
+        r#"
+        SELECT COUNT(*) AS count
+        FROM skill_effectiveness_evidence
+        WHERE workspace_id = 'workspace.main'
+          AND stable_skill_name = 'skill.rust-review'
+          AND lifecycle_version_id = ''
+          AND polarity = ?1
+        "#,
+    )
+    .bind(polarity)
+    .fetch_one(pool)
+    .await?
+    .get("count"))
 }
