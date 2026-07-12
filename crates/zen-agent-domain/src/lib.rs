@@ -255,8 +255,9 @@ pub use skill_catalog::{
     SkillReasonCode, SkillRecommendationPosture,
 };
 pub use skill_effectiveness::{
-    attribute_skill_terminal_outcome, validate_skill_feedback_signal,
+    attribute_skill_terminal_outcome, evaluate_skill_effectiveness, validate_skill_feedback_signal,
     RecordSkillFeedbackSignalRequest, SkillEffectivenessContractError,
+    SkillEffectivenessEvaluation, SkillEffectivenessEvaluationInput,
     SkillEffectivenessFeedbackSnapshot, SkillEffectivenessPosture, SkillEffectivenessSnapshotInput,
     SkillFeedbackEvidence, SkillFeedbackReasonCount, SkillFeedbackSignalKind,
     SkillOutcomeAttribution, SkillTerminalOutcome, ValidatedSkillFeedbackSignal,

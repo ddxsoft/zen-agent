@@ -441,3 +441,129 @@ pub fn attribute_skill_terminal_outcome(
         },
     }
 }
+
+pub const MIN_SKILL_EFFECTIVENESS_SAMPLES: u64 = 5;
+pub const MIN_SKILL_EFFECTIVENESS_DISABLE_SAMPLES: u64 = 10;
+pub const SKILL_EFFECTIVENESS_REVIEW_NEGATIVE_BPS: u64 = 3_000;
+pub const SKILL_EFFECTIVENESS_DISABLE_NEGATIVE_BPS: u64 = 6_000;
+pub const SKILL_EFFECTIVENESS_NEEDS_REVIEW_COUNT: u64 = 2;
+pub const SKILL_EFFECTIVENESS_UNHELPFUL_DISABLE_COUNT: u64 = 5;
+pub const SKILL_EFFECTIVENESS_NEGATIVE_OUTCOME_COUNT: u64 = 2;
+pub const SKILL_EFFECTIVENESS_REPEATED_SKIP_COUNT: u64 = 3;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SkillEffectivenessEvaluationInput {
+    pub succeeded_outcome_count: u64,
+    pub failed_outcome_count: u64,
+    pub helpful_count: u64,
+    pub unhelpful_count: u64,
+    pub needs_review_count: u64,
+    pub repeated_setup_or_blocked_skip_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillEffectivenessEvaluation {
+    pub sample_count: u64,
+    pub negative_ratio_basis_points: u32,
+    pub posture: SkillEffectivenessPosture,
+    pub reason_codes: Vec<crate::SkillReasonCode>,
+    pub next_action: crate::SkillActionReasonCode,
+}
+
+pub fn evaluate_skill_effectiveness(
+    input: SkillEffectivenessEvaluationInput,
+) -> Result<SkillEffectivenessEvaluation, SkillEffectivenessContractError> {
+    let sample_count = input
+        .succeeded_outcome_count
+        .checked_add(input.failed_outcome_count)
+        .and_then(|value| value.checked_add(input.helpful_count))
+        .and_then(|value| value.checked_add(input.unhelpful_count))
+        .and_then(|value| value.checked_add(input.needs_review_count))
+        .ok_or(SkillEffectivenessContractError::CounterOverflow)?;
+    let negative_count = input
+        .failed_outcome_count
+        .checked_add(input.unhelpful_count)
+        .and_then(|value| value.checked_add(input.needs_review_count))
+        .ok_or(SkillEffectivenessContractError::CounterOverflow)?;
+    let negative_outcome_count = input
+        .failed_outcome_count
+        .checked_add(input.unhelpful_count)
+        .ok_or(SkillEffectivenessContractError::CounterOverflow)?;
+
+    let negative_ratio_basis_points = if sample_count == 0 {
+        0
+    } else {
+        ((u128::from(negative_count) * 10_000) / u128::from(sample_count)) as u32
+    };
+
+    let (posture, next_action, primary_reason) = if sample_count < MIN_SKILL_EFFECTIVENESS_SAMPLES {
+        (
+            SkillEffectivenessPosture::InsufficientData,
+            crate::SkillActionReasonCode::GatherEffectivenessEvidence,
+            crate::SkillReasonCode::EffectivenessInsufficientData,
+        )
+    } else if sample_count >= MIN_SKILL_EFFECTIVENESS_DISABLE_SAMPLES
+        && u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_DISABLE_NEGATIVE_BPS
+    {
+        (
+            SkillEffectivenessPosture::ConsiderDisable,
+            crate::SkillActionReasonCode::ConsiderDisableSkill,
+            crate::SkillReasonCode::EffectivenessConsiderDisable,
+        )
+    } else if input.unhelpful_count >= SKILL_EFFECTIVENESS_UNHELPFUL_DISABLE_COUNT {
+        (
+            SkillEffectivenessPosture::ConsiderDisable,
+            crate::SkillActionReasonCode::ConsiderDisableSkill,
+            crate::SkillReasonCode::EffectivenessConsiderDisable,
+        )
+    } else if input.needs_review_count >= SKILL_EFFECTIVENESS_NEEDS_REVIEW_COUNT
+        && negative_outcome_count >= SKILL_EFFECTIVENESS_NEGATIVE_OUTCOME_COUNT
+    {
+        (
+            SkillEffectivenessPosture::ConsiderDisable,
+            crate::SkillActionReasonCode::ConsiderDisableSkill,
+            crate::SkillReasonCode::EffectivenessConsiderDisable,
+        )
+    } else if u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_REVIEW_NEGATIVE_BPS
+        || input.needs_review_count >= SKILL_EFFECTIVENESS_NEEDS_REVIEW_COUNT
+    {
+        (
+            SkillEffectivenessPosture::NeedsReview,
+            crate::SkillActionReasonCode::ReviewSkillEffectiveness,
+            crate::SkillReasonCode::EffectivenessNeedsReview,
+        )
+    } else {
+        (
+            SkillEffectivenessPosture::Healthy,
+            crate::SkillActionReasonCode::ContinueUsingSkill,
+            crate::SkillReasonCode::EffectivenessHealthy,
+        )
+    };
+
+    let mut reason_codes = vec![primary_reason];
+    let mut append_reason = |reason| {
+        if !reason_codes.contains(&reason) {
+            reason_codes.push(reason);
+        }
+    };
+    if u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_REVIEW_NEGATIVE_BPS {
+        append_reason(crate::SkillReasonCode::EffectivenessNegativeRatioHigh);
+    }
+    if input.unhelpful_count >= SKILL_EFFECTIVENESS_UNHELPFUL_DISABLE_COUNT {
+        append_reason(crate::SkillReasonCode::EffectivenessOperatorUnhelpful);
+    }
+    if input.needs_review_count >= SKILL_EFFECTIVENESS_NEEDS_REVIEW_COUNT {
+        append_reason(crate::SkillReasonCode::EffectivenessOperatorNeedsReview);
+    }
+    if input.repeated_setup_or_blocked_skip_count >= SKILL_EFFECTIVENESS_REPEATED_SKIP_COUNT {
+        append_reason(crate::SkillReasonCode::EffectivenessRepeatedSkip);
+    }
+
+    Ok(SkillEffectivenessEvaluation {
+        sample_count,
+        negative_ratio_basis_points,
+        posture,
+        reason_codes,
+        next_action,
+    })
+}

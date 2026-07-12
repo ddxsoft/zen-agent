@@ -321,3 +321,161 @@ fn no_skill_multi_skill_and_non_terminal_outcomes_are_not_attributed() {
         zen_agent_domain::SkillOutcomeAttribution::InvalidAttachedSkillName,
     );
 }
+
+#[test]
+fn effectiveness_posture_thresholds_are_deterministic() {
+    use zen_agent_domain::{evaluate_skill_effectiveness, SkillEffectivenessEvaluationInput};
+
+    let cases = [
+        (
+            SkillEffectivenessEvaluationInput {
+                succeeded_outcome_count: 4,
+                ..Default::default()
+            },
+            SkillEffectivenessPosture::InsufficientData,
+            SkillActionReasonCode::GatherEffectivenessEvidence,
+        ),
+        (
+            SkillEffectivenessEvaluationInput {
+                succeeded_outcome_count: 5,
+                ..Default::default()
+            },
+            SkillEffectivenessPosture::Healthy,
+            SkillActionReasonCode::ContinueUsingSkill,
+        ),
+        (
+            SkillEffectivenessEvaluationInput {
+                succeeded_outcome_count: 7,
+                failed_outcome_count: 3,
+                ..Default::default()
+            },
+            SkillEffectivenessPosture::NeedsReview,
+            SkillActionReasonCode::ReviewSkillEffectiveness,
+        ),
+        (
+            SkillEffectivenessEvaluationInput {
+                succeeded_outcome_count: 4,
+                failed_outcome_count: 6,
+                ..Default::default()
+            },
+            SkillEffectivenessPosture::ConsiderDisable,
+            SkillActionReasonCode::ConsiderDisableSkill,
+        ),
+        (
+            SkillEffectivenessEvaluationInput {
+                succeeded_outcome_count: 5,
+                unhelpful_count: 5,
+                ..Default::default()
+            },
+            SkillEffectivenessPosture::ConsiderDisable,
+            SkillActionReasonCode::ConsiderDisableSkill,
+        ),
+        (
+            SkillEffectivenessEvaluationInput {
+                succeeded_outcome_count: 3,
+                failed_outcome_count: 2,
+                needs_review_count: 2,
+                ..Default::default()
+            },
+            SkillEffectivenessPosture::ConsiderDisable,
+            SkillActionReasonCode::ConsiderDisableSkill,
+        ),
+    ];
+
+    for (input, posture, next_action) in cases {
+        let result = evaluate_skill_effectiveness(input).unwrap();
+        assert_eq!(result.posture, posture);
+        assert_eq!(result.next_action, next_action);
+    }
+}
+
+#[test]
+fn repeated_skip_is_review_guidance_but_not_an_outcome_sample() {
+    let result = zen_agent_domain::evaluate_skill_effectiveness(
+        zen_agent_domain::SkillEffectivenessEvaluationInput {
+            repeated_setup_or_blocked_skip_count: 3,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(result.sample_count, 0);
+    assert_eq!(result.posture, SkillEffectivenessPosture::InsufficientData);
+    assert!(result
+        .reason_codes
+        .contains(&SkillReasonCode::EffectivenessRepeatedSkip));
+}
+
+#[test]
+fn effectiveness_ratio_boundaries_are_exact() {
+    use zen_agent_domain::{evaluate_skill_effectiveness, SkillEffectivenessEvaluationInput};
+
+    let at_29 = evaluate_skill_effectiveness(SkillEffectivenessEvaluationInput {
+        succeeded_outcome_count: 71,
+        failed_outcome_count: 29,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(at_29.negative_ratio_basis_points, 2_900);
+    assert_eq!(at_29.posture, SkillEffectivenessPosture::Healthy);
+
+    let at_30 = evaluate_skill_effectiveness(SkillEffectivenessEvaluationInput {
+        succeeded_outcome_count: 70,
+        failed_outcome_count: 30,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(at_30.negative_ratio_basis_points, 3_000);
+    assert_eq!(at_30.posture, SkillEffectivenessPosture::NeedsReview);
+
+    let at_59 = evaluate_skill_effectiveness(SkillEffectivenessEvaluationInput {
+        succeeded_outcome_count: 41,
+        failed_outcome_count: 59,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(at_59.negative_ratio_basis_points, 5_900);
+    assert_eq!(at_59.posture, SkillEffectivenessPosture::NeedsReview);
+
+    let at_60 = evaluate_skill_effectiveness(SkillEffectivenessEvaluationInput {
+        succeeded_outcome_count: 40,
+        failed_outcome_count: 60,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(at_60.negative_ratio_basis_points, 6_000);
+    assert_eq!(at_60.posture, SkillEffectivenessPosture::ConsiderDisable);
+}
+
+#[test]
+fn zero_denominator_and_helpful_skip_guidance_are_stable() {
+    let zero = zen_agent_domain::evaluate_skill_effectiveness(Default::default()).unwrap();
+    assert_eq!(zero.negative_ratio_basis_points, 0);
+
+    let result = zen_agent_domain::evaluate_skill_effectiveness(
+        zen_agent_domain::SkillEffectivenessEvaluationInput {
+            helpful_count: 5,
+            repeated_setup_or_blocked_skip_count: 3,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(result.posture, SkillEffectivenessPosture::Healthy);
+    assert!(result
+        .reason_codes
+        .contains(&SkillReasonCode::EffectivenessRepeatedSkip));
+}
+
+#[test]
+fn effectiveness_counter_overflow_is_rejected() {
+    let result = zen_agent_domain::evaluate_skill_effectiveness(
+        zen_agent_domain::SkillEffectivenessEvaluationInput {
+            succeeded_outcome_count: u64::MAX,
+            failed_outcome_count: 1,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        result,
+        Err(SkillEffectivenessContractError::CounterOverflow)
+    );
+}
