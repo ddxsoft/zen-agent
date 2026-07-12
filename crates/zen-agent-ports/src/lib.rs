@@ -42,6 +42,7 @@ mod runtime_resolver;
 mod sandbox_profile;
 mod session_store;
 mod skill_candidate_store;
+mod skill_effectiveness_feedback_store;
 mod skill_package_state_store;
 mod skill_package_writer;
 mod skill_registry_store;
@@ -173,6 +174,10 @@ pub use runtime_resolver::{
 pub use sandbox_profile::SandboxProfileCatalogPort;
 pub use session_store::{SessionListQuery, SessionStorePort, SESSION_LIST_LIMIT_MAX};
 pub use skill_candidate_store::SkillCandidateStorePort;
+pub use skill_effectiveness_feedback_store::{
+    ApplySkillFeedbackSignalResult, SkillEffectivenessFeedbackQuery,
+    SkillEffectivenessFeedbackStorePort, SkillFeedbackApplyStatus, SKILL_FEEDBACK_IDEMPOTENCY_WINDOW,
+};
 pub use skill_package_state_store::SkillPackageStateStorePort;
 pub use skill_package_writer::{
     SkillPackageWriteError, SkillPackageWriteReceipt, SkillPackageWriteRequest,
