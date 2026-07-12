@@ -289,7 +289,31 @@ fn missing_session_or_setup_needed_skill_never_arms_use() {
         plan(plan_item("beta", false, Some("setup beta"))),
     );
     panels.sync_skills_chat_context(None);
+    let _ = panels.take_skills_intent();
     panels.skills_use_key_for_test();
     assert!(panels.skills_confirmation_for_test().is_empty());
     assert!(panels.take_skills_intent().is_none());
+}
+
+#[test]
+fn dashboard_owns_typed_skills_data_pump_and_panel_stays_client_free() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dashboard =
+        std::fs::read_to_string(root.join("src/dashboard/mod.rs")).expect("dashboard source");
+    let skills =
+        std::fs::read_to_string(root.join("src/dashboard/skills_tab.rs")).expect("skills source");
+    for required in [
+        "SkillsCatalog",
+        "SkillsRecommendationPlan",
+        "SkillsFocusPlan",
+        "preview_skill_daily_plan",
+        "PreviewSkillDailyPlanRequest",
+    ] {
+        assert!(
+            dashboard.contains(required),
+            "missing typed pump token {required}"
+        );
+    }
+    assert!(!skills.contains("preview_skill_daily_plan"));
+    assert!(!skills.contains("list_skill_catalog("));
 }

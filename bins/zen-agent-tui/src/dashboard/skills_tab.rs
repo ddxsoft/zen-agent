@@ -107,6 +107,7 @@ impl SkillsTab {
         self.catalog_error = None;
         self.stale = false;
         self.pending_confirmation = None;
+        self.queue_focus_preview();
     }
 
     pub fn set_catalog_error(&mut self, message: String) {
@@ -129,6 +130,7 @@ impl SkillsTab {
             self.focus_plan = Some((skill_name, plan));
             self.pane = SkillsPane::Detail;
             self.plan_error = None;
+            self.queue_recommendation_preview();
         }
     }
 
@@ -231,6 +233,18 @@ impl SkillsTab {
         self.queue_focus_preview();
     }
 
+    fn queue_recommendation_preview(&mut self) {
+        let (Some(catalog), Some(prompt_preview)) =
+            (self.catalog.as_ref(), self.recent_prompt.clone())
+        else {
+            return;
+        };
+        self.pending_intent = Some(SkillsIntent::PreviewRecommendation {
+            workspace_id: catalog.scope.workspace_id.clone(),
+            prompt_preview,
+            active_skill_names: self.active_skill_names.clone(),
+        });
+    }
     fn queue_focus_preview(&mut self) {
         let (Some(catalog), Some(skill_name)) = (self.catalog.as_ref(), self.selected_name.clone())
         else {

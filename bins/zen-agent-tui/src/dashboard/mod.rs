@@ -1024,6 +1024,16 @@ pub struct ChatIntentOutcome {
 pub enum DashboardDataEvent {
     Status(Result<crate::client::ControlPlaneStatusSnapshot, String>),
     SkillCatalog(Result<crate::client::SkillCatalogProjectionSnapshot, String>),
+    SkillsCatalog(Result<crate::client::SkillCatalogProjectionSnapshot, String>),
+    SkillsRecommendationPlan(Result<crate::client::SkillDailyPlanSnapshot, String>),
+    SkillsFocusPlan {
+        skill_name: String,
+        result: Result<crate::client::SkillDailyPlanSnapshot, String>,
+    },
+    SkillsUse {
+        skill_name: String,
+        result: Result<(), String>,
+    },
     Tasks(Result<Vec<crate::client::TaskSnapshot>, String>),
     ChatSnapshot(Result<crate::client::ChatWorkflowSnapshot, String>),
     ChatRuntimeBatch {
@@ -1045,6 +1055,9 @@ pub enum DashboardDataEvent {
 pub struct DashboardRefreshState {
     status_in_flight: bool,
     skill_catalog_in_flight: bool,
+    skills_catalog_in_flight: bool,
+    skills_recommendation_in_flight: bool,
+    skills_focus_in_flight_for: Option<String>,
     tasks_in_flight: bool,
     chat_snapshot_in_flight: bool,
     chat_watch_in_flight: bool,
@@ -1651,6 +1664,75 @@ fn schedule_dashboard_data_refresh(
         }
     }
 
+    if state.active_tab == DashboardTab::Skills {
+        let _ = panels.sync_skills_chat_context(state.session_id.clone());
+        if let Some(intent) = panels.take_skills_intent() {
+            match intent {
+                skills_tab::SkillsIntent::RefreshCatalog {
+                    refresh: force_refresh,
+                } if !refresh.skills_catalog_in_flight => {
+                    refresh.skills_catalog_in_flight = true;
+                    let endpoint = state.endpoint.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let result = crate::client::list_skill_catalog(endpoint, force_refresh)
+                            .await
+                            .map_err(|err| redact_dashboard_metadata(&err.to_string()));
+                        let _ = tx.send(DashboardDataEvent::SkillsCatalog(result));
+                    });
+                }
+                skills_tab::SkillsIntent::PreviewRecommendation {
+                    workspace_id,
+                    prompt_preview,
+                    active_skill_names,
+                } if !refresh.skills_recommendation_in_flight => {
+                    refresh.skills_recommendation_in_flight = true;
+                    let endpoint = state.endpoint.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let request = crate::client::PreviewSkillDailyPlanRequest {
+                            workspace_id,
+                            focus_skill_name: None,
+                            prompt_preview: Some(prompt_preview),
+                            active_skill_names,
+                            limit: 20,
+                        };
+                        let result = crate::client::preview_skill_daily_plan(endpoint, request)
+                            .await
+                            .map_err(|err| redact_dashboard_metadata(&err.to_string()));
+                        let _ = tx.send(DashboardDataEvent::SkillsRecommendationPlan(result));
+                    });
+                }
+                skills_tab::SkillsIntent::PreviewFocus {
+                    workspace_id,
+                    skill_name,
+                    active_skill_names,
+                } if refresh.skills_focus_in_flight_for.is_none() => {
+                    refresh.skills_focus_in_flight_for = Some(skill_name.clone());
+                    let endpoint = state.endpoint.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let request = crate::client::PreviewSkillDailyPlanRequest {
+                            workspace_id,
+                            focus_skill_name: Some(skill_name.clone()),
+                            prompt_preview: None,
+                            active_skill_names,
+                            limit: 1,
+                        };
+                        let result = crate::client::preview_skill_daily_plan(endpoint, request)
+                            .await
+                            .map_err(|err| redact_dashboard_metadata(&err.to_string()));
+                        let _ = tx.send(DashboardDataEvent::SkillsFocusPlan { skill_name, result });
+                    });
+                }
+                skills_tab::SkillsIntent::UseSkill { skill_name } => {
+                    let result = panels.confirm_skills_use(&skill_name);
+                    let _ = tx.send(DashboardDataEvent::SkillsUse { skill_name, result });
+                }
+                _ => {}
+            }
+        }
+    }
     if state.active_tab == DashboardTab::Channels {
         if !refresh.channel_intent_in_flight {
             if let Some(intent) = panels.take_channel_intent() {
@@ -1772,6 +1854,59 @@ pub fn drain_dashboard_data_events(
                 panels.set_catalog_error(message.clone());
                 state.status_line = format!("Skill catalog load failed: {message}");
             }
+            DashboardDataEvent::SkillsCatalog(Ok(catalog)) => {
+                refresh.skills_catalog_in_flight = false;
+                let count = catalog.entries.len();
+                panels.set_skills_catalog(catalog);
+                state.status_line = format!("Skills catalog loaded: {count}");
+            }
+            DashboardDataEvent::SkillsCatalog(Err(message)) => {
+                refresh.skills_catalog_in_flight = false;
+                panels.set_skills_catalog_error(message.clone());
+                state.status_line = format!("Skills catalog failed: {message}");
+            }
+            DashboardDataEvent::SkillsRecommendationPlan(Ok(plan)) => {
+                refresh.skills_recommendation_in_flight = false;
+                panels.set_skills_recommendation_plan(plan);
+                state.status_line = "Skills recommendations loaded".to_owned();
+            }
+            DashboardDataEvent::SkillsRecommendationPlan(Err(message)) => {
+                refresh.skills_recommendation_in_flight = false;
+                panels.set_skills_plan_error(None, message.clone());
+                state.status_line = format!("Skills recommendation failed: {message}");
+            }
+            DashboardDataEvent::SkillsFocusPlan {
+                skill_name,
+                result: Ok(plan),
+            } => {
+                refresh.skills_focus_in_flight_for = None;
+                panels.set_skills_focus_plan(skill_name, plan);
+                state.status_line = "Skill detail loaded".to_owned();
+            }
+            DashboardDataEvent::SkillsFocusPlan {
+                skill_name,
+                result: Err(message),
+            } => {
+                refresh.skills_focus_in_flight_for = None;
+                panels.set_skills_plan_error(Some(skill_name), message.clone());
+                state.status_line = format!("Skill detail failed: {message}");
+            }
+            DashboardDataEvent::SkillsUse {
+                skill_name,
+                result: Ok(()),
+            } => {
+                let _ = panels.sync_skills_chat_context(state.session_id.clone());
+                state.status_line = format!(
+                    "Skill active in current Chat: {}",
+                    redact_dashboard_metadata(&skill_name)
+                );
+            }
+            DashboardDataEvent::SkillsUse {
+                skill_name: _,
+                result: Err(message),
+            } => {
+                state.status_line = format!("Skill use failed: {message}");
+            }
             DashboardDataEvent::Tasks(Ok(tasks)) => {
                 refresh.tasks_in_flight = false;
                 let task_count = tasks.len();
@@ -1842,6 +1977,7 @@ pub fn drain_dashboard_data_events(
                     let _ = panels.mark_chat_watch_in_flight(false);
                 }
                 if panels.set_chat_snapshot(outcome.snapshot) {
+                    let _ = panels.sync_skills_chat_context(state.session_id.clone());
                     state.status_line = format!(
                         "Chat session active: {}",
                         redact_dashboard_metadata(&outcome.session_id)
