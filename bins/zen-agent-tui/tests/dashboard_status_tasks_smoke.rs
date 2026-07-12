@@ -104,6 +104,7 @@ fn skill_catalog_entry(
             reason_codes: vec![],
         },
         effectiveness: zen_agent_tui::client::SkillCatalogEffectivenessSummarySnapshot {
+            feedback: None,
             posture: "insufficient_data".to_owned(),
             usage_count: 0,
             success_count: 0,

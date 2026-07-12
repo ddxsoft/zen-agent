@@ -470,6 +470,7 @@ fn formats_skill_catalog_json_from_client_snapshot() -> Result<()> {
                 reason_codes: vec![],
             },
             effectiveness: zen_agent_cli::client::SkillCatalogEffectivenessSummarySnapshot {
+                feedback: None,
                 posture: "insufficient_data".to_owned(),
                 usage_count: 0,
                 success_count: 0,

@@ -4182,6 +4182,7 @@ fn skill_catalog_entry_fixture() -> zen_agent_cli::client::SkillCatalogEntrySnap
             reason_codes: vec![],
         },
         effectiveness: zen_agent_cli::client::SkillCatalogEffectivenessSummarySnapshot {
+            feedback: None,
             posture: "insufficient_data".to_owned(),
             usage_count: 0,
             success_count: 0,
@@ -4355,6 +4356,7 @@ fn daily_plan_fixture() -> zen_agent_cli::client::SkillDailyPlanSnapshot {
                 availability: SkillCatalogAvailability::Ready,
                 recommendation_posture: Some(SkillRecommendationPosture::Recommended),
                 recommendation_score: Some(93),
+                effectiveness: None,
                 reason_codes: vec![SkillCatalogReasonCode::RecommendationNameMatched],
                 next_action: SkillCatalogActionCode::UseRecommendedSkill,
                 command_hint: Some("/skill skill.first".to_owned()),
@@ -4372,6 +4374,7 @@ fn daily_plan_fixture() -> zen_agent_cli::client::SkillDailyPlanSnapshot {
                     "skill.recommendation.future_posture".to_owned(),
                 )),
                 recommendation_score: None,
+                effectiveness: None,
                 reason_codes: vec![SkillCatalogReasonCode::Unknown(
                     "skill.catalog.future_reason".to_owned(),
                 )],

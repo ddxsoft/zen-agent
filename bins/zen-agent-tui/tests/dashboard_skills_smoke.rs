@@ -78,6 +78,7 @@ fn catalog_entry(name: &str, availability: SkillCatalogAvailability) -> SkillCat
             reason_codes: vec![],
         },
         effectiveness: SkillCatalogEffectivenessSummarySnapshot {
+            feedback: None,
             posture: "effective".to_owned(),
             usage_count: 4,
             success_count: 3,
@@ -125,6 +126,7 @@ fn plan_item(name: &str, usable: bool, command_hint: Option<&str>) -> SkillDaily
             SkillRecommendationPosture::SetupNeeded
         }),
         recommendation_score: Some(88),
+        effectiveness: None,
         reason_codes: vec![],
         next_action: if usable {
             SkillCatalogActionCode::UseRecommendedSkill
