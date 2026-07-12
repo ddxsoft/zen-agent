@@ -22,10 +22,8 @@ impl<'a> LearningAppService<'a> {
     pub async fn record_explicit_skill_feedback(
         &self,
         request: crate::ExplicitSkillFeedbackRequest,
-    ) -> Result<
-        zen_agent_ports::ApplySkillFeedbackSignalResult,
-        crate::ExplicitSkillFeedbackError,
-    > {
+    ) -> Result<zen_agent_ports::ApplySkillFeedbackSignalResult, crate::ExplicitSkillFeedbackError>
+    {
         self.service.record_explicit_skill_feedback(request).await
     }
 

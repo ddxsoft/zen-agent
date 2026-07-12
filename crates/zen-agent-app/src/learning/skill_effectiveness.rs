@@ -109,7 +109,10 @@ impl SkillFeedbackDiagnostics {
     }
 
     pub fn record(&self, diagnostic: SkillFeedbackDiagnostic) {
-        let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         while entries.len() >= SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY {
             entries.pop_front();
         }
@@ -396,11 +399,7 @@ impl SkillEffectivenessLearningService {
                         skill.stable_skill_name.trim().to_ascii_lowercase() == stable_skill_name
                     })
                     .and_then(|skill| skill.lifecycle_version_id.clone());
-                let key = format!(
-                    "feedback:outcome:{}:{}",
-                    fact.task_id,
-                    signal_kind.as_str()
-                );
+                let key = format!("feedback:outcome:{}:{}", fact.task_id, signal_kind.as_str());
                 self.apply_automatic(
                     SkillFeedbackOperation::TerminalOutcome,
                     fact.workspace_id,
@@ -556,7 +555,11 @@ impl SkillEffectivenessLearningService {
                 return AutomaticRecordingDisposition::FailedDiagnostically;
             }
         };
-        match self.feedback_store.apply_skill_feedback_signal(signal).await {
+        match self
+            .feedback_store
+            .apply_skill_feedback_signal(signal)
+            .await
+        {
             Ok(result) => match result.status {
                 SkillFeedbackApplyStatus::Applied => AutomaticRecordingDisposition::Applied,
                 SkillFeedbackApplyStatus::Duplicate => AutomaticRecordingDisposition::Duplicate,
@@ -583,14 +586,15 @@ impl SkillEffectivenessLearningService {
         category: SkillFeedbackFailureCategory,
     ) {
         let sequence = self.diagnostic_sequence.fetch_add(1, Ordering::Relaxed);
-        self.diagnostics.record(SkillFeedbackDiagnostic::recording_failed(
-            occurred_at,
-            operation,
-            workspace_id,
-            stable_skill_name,
-            category,
-            sequence,
-        ));
+        self.diagnostics
+            .record(SkillFeedbackDiagnostic::recording_failed(
+                occurred_at,
+                operation,
+                workspace_id,
+                stable_skill_name,
+                category,
+                sequence,
+            ));
     }
 
     fn record_attribution_skip(

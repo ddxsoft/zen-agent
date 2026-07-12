@@ -117,14 +117,6 @@ pub use extensions::skill_authoring_check::{check_skill_package_fresh, SkillAuth
 pub use extensions::skill_authoring_dry_run::{
     dry_run_skill_package_fresh, SkillAuthoringDryRunError,
 };
-pub use learning::skill_effectiveness::{
-    AttachmentDecisionFact, AttributedSkill, AutomaticRecordingDisposition,
-    ExplicitSkillFeedbackChoice, ExplicitSkillFeedbackError, ExplicitSkillFeedbackRequest,
-    OutcomeAttributionSkipReason, RecommendationEmittedFact, SelectionSucceededFact,
-    SkillEffectivenessLearningService, SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind,
-    SkillFeedbackDiagnostics, SkillFeedbackFailureCategory, SkillFeedbackOperation,
-    TerminalOutcomeFact, SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
-};
 pub use extensions::skill_authoring_service::{SkillAuthoringCreateError, SkillAuthoringService};
 pub use extensions::skill_authoring_template::render_skill_package_template;
 pub use extensions::skill_daily_plan::{
@@ -141,6 +133,14 @@ pub use extensions::skill_daily_plan_projection::{
 };
 pub use extensions::skill_daily_plan_service::{
     focused_plan_from_catalog, recommended_plan_from_snapshot, SkillDailyPlanError,
+};
+pub use learning::skill_effectiveness::{
+    AttachmentDecisionFact, AttributedSkill, AutomaticRecordingDisposition,
+    ExplicitSkillFeedbackChoice, ExplicitSkillFeedbackError, ExplicitSkillFeedbackRequest,
+    OutcomeAttributionSkipReason, RecommendationEmittedFact, SelectionSucceededFact,
+    SkillEffectivenessLearningService, SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind,
+    SkillFeedbackDiagnostics, SkillFeedbackFailureCategory, SkillFeedbackOperation,
+    TerminalOutcomeFact, SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
 };
 pub use zen_agent_domain::SkillAuthoringPosture;
 
