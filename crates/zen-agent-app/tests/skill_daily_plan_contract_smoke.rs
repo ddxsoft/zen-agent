@@ -200,6 +200,21 @@ fn daily_action_projection_never_invents_identifiers_or_mutation_chains() {
     }
 }
 
+#[test]
+fn effectiveness_actions_remain_read_only_in_daily_plan_projection() {
+    for action in [
+        SkillActionReasonCode::GatherEffectivenessEvidence,
+        SkillActionReasonCode::ReviewSkillEffectiveness,
+        SkillActionReasonCode::ConsiderDisableSkill,
+        SkillActionReasonCode::ContinueUsingSkill,
+    ] {
+        let item = project_skill_daily_action_item(action_input(action)).unwrap();
+        assert_eq!(item.command_hint(), None);
+        assert!(!item.requires_confirmation());
+        assert!(!item.is_directly_usable());
+    }
+}
+
 fn action_input(next_action: SkillActionReasonCode) -> SkillDailyActionItemInput {
     SkillDailyActionItemInput {
         stable_name: "skill.demo".into(),

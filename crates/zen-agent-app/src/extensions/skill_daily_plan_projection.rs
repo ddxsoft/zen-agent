@@ -143,6 +143,10 @@ pub fn project_skill_daily_action_item(
         ),
         SkillActionReasonCode::CreateSkillPackage
         | SkillActionReasonCode::NoReliableRecommendation
+        | SkillActionReasonCode::GatherEffectivenessEvidence
+        | SkillActionReasonCode::ReviewSkillEffectiveness
+        | SkillActionReasonCode::ConsiderDisableSkill
+        | SkillActionReasonCode::ContinueUsingSkill
         | SkillActionReasonCode::Unknown(_) => (None, false, false),
     };
     if command_hint
