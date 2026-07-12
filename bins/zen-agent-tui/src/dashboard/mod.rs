@@ -4,6 +4,7 @@ pub mod diagnostics_tab;
 pub mod keys;
 pub mod mcp_tab;
 pub mod session_sidebar;
+pub mod skills_tab;
 pub mod status_tab;
 pub mod tasks_tab;
 
@@ -15,16 +16,18 @@ pub enum DashboardTab {
     Channels,
     Mcp,
     Diagnostics,
+    Skills,
 }
 
 impl DashboardTab {
-    pub const ALL: [DashboardTab; 6] = [
+    pub const ALL: [DashboardTab; 7] = [
         DashboardTab::Status,
         DashboardTab::Tasks,
         DashboardTab::Chat,
         DashboardTab::Channels,
         DashboardTab::Mcp,
         DashboardTab::Diagnostics,
+        DashboardTab::Skills,
     ];
 
     pub fn label(self) -> &'static str {
@@ -35,6 +38,7 @@ impl DashboardTab {
             DashboardTab::Channels => "F4 Channels",
             DashboardTab::Mcp => "F5 MCP",
             DashboardTab::Diagnostics => "F6 Diagnostics",
+            DashboardTab::Skills => "F7 Skills",
         }
     }
 
@@ -46,6 +50,7 @@ impl DashboardTab {
             DashboardTab::Channels => "Channels",
             DashboardTab::Mcp => "MCP",
             DashboardTab::Diagnostics => "Diagnostics",
+            DashboardTab::Skills => "Skills",
         }
     }
 }
@@ -76,7 +81,7 @@ impl DashboardState {
             endpoint,
             session_id,
             help_overlay: false,
-            status_line: "F1-F6 switch tabs | ? help | Ctrl+Q quit".to_owned(),
+            status_line: "F1-F7 switch tabs | ? help | Ctrl+Q quit".to_owned(),
             chat_event_mode: crate::client::ChatEventMode::Stream,
         }
     }
@@ -135,6 +140,7 @@ impl DashboardPanels {
             Box::new(StaticTabPanel::new(DashboardTab::Channels)),
             Box::new(StaticTabPanel::new(DashboardTab::Mcp)),
             Box::new(StaticTabPanel::new(DashboardTab::Diagnostics)),
+            Box::new(skills_tab::SkillsTab::new()),
         ])
     }
 
@@ -148,6 +154,7 @@ impl DashboardPanels {
             Box::new(StaticTabPanel::new(DashboardTab::Channels)),
             Box::new(StaticTabPanel::new(DashboardTab::Mcp)),
             Box::new(StaticTabPanel::new(DashboardTab::Diagnostics)),
+            Box::new(skills_tab::SkillsTab::new()),
         ])
     }
 
@@ -161,6 +168,7 @@ impl DashboardPanels {
             Box::new(channels_tab::ChannelsTab::new()),
             Box::new(mcp_tab::McpTab::new()),
             Box::new(StaticTabPanel::new(DashboardTab::Diagnostics)),
+            Box::new(skills_tab::SkillsTab::new()),
         ])
     }
 
@@ -179,6 +187,7 @@ impl DashboardPanels {
             Box::new(diagnostics_tab::DiagnosticsTab::new(
                 session_id, None, None, 20,
             )),
+            Box::new(skills_tab::SkillsTab::new()),
         ])
     }
 
@@ -680,6 +689,11 @@ impl DashboardPanels {
         Ok(())
     }
 
+    #[doc(hidden)]
+    pub fn has_panel_for_test(&mut self, tab: DashboardTab) -> bool {
+        self.panel_mut(tab).is_some()
+    }
+
     fn panel_mut(&mut self, tab: DashboardTab) -> Option<&mut (dyn DashboardTabPanel + '_)> {
         for panel in &mut self.panels {
             if panel.tab() == tab {
@@ -721,6 +735,7 @@ impl StaticTabPanel {
             DashboardTab::Chat => "V0.12.1-M3",
             DashboardTab::Channels | DashboardTab::Mcp => "V0.12.1-M4",
             DashboardTab::Diagnostics => "V0.12.1-M5",
+            DashboardTab::Skills => "v0.13.3-M4",
         }
     }
 }
@@ -788,7 +803,7 @@ pub fn render_dashboard_with_panels_to_string(
 
     if state.help_overlay {
         lines.push("Dashboard Help".to_owned());
-        lines.push("F1-F6 switch tabs before tab-local keys".to_owned());
+        lines.push("F1-F7 switch tabs before tab-local keys".to_owned());
         lines.push("? toggles this help".to_owned());
         lines.push("Esc closes this help".to_owned());
         lines.push("Esc without overlay does not quit Dashboard".to_owned());
@@ -1923,6 +1938,7 @@ pub enum DashboardTabArg {
     Channels,
     Mcp,
     Diagnostics,
+    Skills,
 }
 
 impl From<DashboardTabArg> for DashboardTab {
@@ -1934,6 +1950,7 @@ impl From<DashboardTabArg> for DashboardTab {
             DashboardTabArg::Channels => DashboardTab::Channels,
             DashboardTabArg::Mcp => DashboardTab::Mcp,
             DashboardTabArg::Diagnostics => DashboardTab::Diagnostics,
+            DashboardTabArg::Skills => DashboardTab::Skills,
         }
     }
 }

@@ -146,7 +146,7 @@ fn help_overlay_renders_global_key_contract() {
 
     let rendered = zen_agent_tui::dashboard::render_dashboard_to_string(&state, 100, 24);
     assert!(rendered.contains("Dashboard Help"));
-    assert!(rendered.contains("F1-F6"));
+    assert!(rendered.contains("F1-F7"));
     assert!(rendered.contains("Esc closes this help"));
     assert!(rendered.contains("Esc without overlay does not quit Dashboard"));
     assert!(rendered.contains("Chat session sidebar: Ctrl+E toggle"));

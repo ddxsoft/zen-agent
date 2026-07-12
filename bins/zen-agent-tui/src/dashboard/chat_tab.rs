@@ -455,7 +455,7 @@ pub fn render_chat_tab_lines(
             "no session selected; launch with --session-id to enable Chat tab ({})",
             session_id.unwrap_or("session_id missing")
         ));
-        lines.push("F1-F6 remain available while Chat waits for a session".to_owned());
+        lines.push("F1-F7 remain available while Chat waits for a session".to_owned());
         return lines;
     };
 

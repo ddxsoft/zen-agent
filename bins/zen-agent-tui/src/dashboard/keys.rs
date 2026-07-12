@@ -9,6 +9,7 @@ pub fn tab_from_function_key(code: KeyCode) -> Option<DashboardTab> {
         KeyCode::F(4) => Some(DashboardTab::Channels),
         KeyCode::F(5) => Some(DashboardTab::Mcp),
         KeyCode::F(6) => Some(DashboardTab::Diagnostics),
+        KeyCode::F(7) => Some(DashboardTab::Skills),
         _ => None,
     }
 }
