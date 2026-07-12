@@ -243,3 +243,53 @@ fn dashboard_panels_move_typed_skills_snapshots_and_intents() {
         Some(SkillsIntent::RefreshCatalog { refresh: true })
     );
 }
+
+#[test]
+fn directly_usable_skill_requires_confirmation_and_updates_chat_once() {
+    let mut panels = DashboardPanels::operator_m5(Some("session-1".to_owned()), vec![]);
+    panels.set_skills_catalog(catalog(vec![catalog_entry(
+        "alpha",
+        SkillCatalogAvailability::Ready,
+    )]));
+    panels.set_skills_focus_plan("alpha".to_owned(), plan(plan_item("alpha", true, None)));
+    panels.sync_skills_chat_context(Some("session-1".to_owned()));
+
+    panels.skills_use_key_for_test();
+    assert_eq!(
+        panels.chat_active_skill_names_for_test(),
+        Vec::<String>::new()
+    );
+    assert!(panels.skills_confirmation_for_test().contains("alpha"));
+
+    panels.skills_use_key_for_test();
+    assert_eq!(
+        panels.take_skills_intent(),
+        Some(SkillsIntent::UseSkill {
+            skill_name: "alpha".to_owned()
+        })
+    );
+    panels.confirm_skills_use("alpha").expect("usable skill");
+    panels.sync_skills_chat_context(Some("session-1".to_owned()));
+    assert_eq!(panels.chat_active_skill_names_for_test(), vec!["alpha"]);
+    panels
+        .confirm_skills_use("alpha")
+        .expect("duplicate is idempotent");
+    assert_eq!(panels.chat_active_skill_names_for_test(), vec!["alpha"]);
+}
+
+#[test]
+fn missing_session_or_setup_needed_skill_never_arms_use() {
+    let mut panels = DashboardPanels::operator_m5(None, vec![]);
+    panels.set_skills_catalog(catalog(vec![catalog_entry(
+        "beta",
+        SkillCatalogAvailability::SetupNeeded,
+    )]));
+    panels.set_skills_focus_plan(
+        "beta".to_owned(),
+        plan(plan_item("beta", false, Some("setup beta"))),
+    );
+    panels.sync_skills_chat_context(None);
+    panels.skills_use_key_for_test();
+    assert!(panels.skills_confirmation_for_test().is_empty());
+    assert!(panels.take_skills_intent().is_none());
+}

@@ -88,7 +88,7 @@ fn chat_tab_without_session_renders_non_blocking_placeholder() {
     assert!(rendered.contains("Active: Chat"));
     assert!(rendered.contains("no session selected"));
     assert!(rendered.contains("launch with --session-id"));
-    assert!(rendered.contains("F1-F6 remain available"));
+    assert!(rendered.contains("F1-F7 remain available"));
     assert!(!rendered.contains("Chat panel will be implemented in V0.12.1-M3"));
 }
 

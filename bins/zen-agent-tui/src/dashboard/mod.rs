@@ -243,6 +243,77 @@ impl DashboardPanels {
     }
 
     #[doc(hidden)]
+    pub fn sync_skills_chat_context(&mut self, session_id: Option<String>) -> bool {
+        let (active_skills, recent_prompt) = self
+            .panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .map(|chat| (chat.active_skill_names(), chat.recent_prompt_preview()))
+            .unwrap_or_default();
+        self.panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .map(|skills| skills.sync_chat_context(session_id, active_skills, recent_prompt))
+            .is_some()
+    }
+
+    pub fn confirm_skills_use(&mut self, skill_name: &str) -> Result<(), String> {
+        if self
+            .chat_active_skill_names_for_test()
+            .iter()
+            .any(|name| name == skill_name)
+        {
+            return Ok(());
+        }
+        let eligible = self
+            .panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .is_some_and(|skills| skills.can_use_skill(skill_name));
+        if !eligible {
+            return Err("skill is not directly usable in the current Chat".to_owned());
+        }
+        let chat = self
+            .panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .ok_or_else(|| "Chat panel missing".to_owned())?;
+        if chat.session_id().is_none() {
+            return Err("Chat session required".to_owned());
+        }
+        chat.add_active_skill(skill_name);
+        let session_id = chat.session_id().map(str::to_owned);
+        self.sync_skills_chat_context(session_id);
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    pub fn chat_active_skill_names_for_test(&mut self) -> Vec<String> {
+        self.panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .map(|chat| chat.active_skill_names())
+            .unwrap_or_default()
+    }
+
+    #[doc(hidden)]
+    pub fn skills_confirmation_for_test(&mut self) -> String {
+        self.panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .and_then(|skills| skills.pending_confirmation())
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[doc(hidden)]
+    pub fn skills_use_key_for_test(&mut self) {
+        if let Some(panel) = self
+            .panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+        {
+            panel.handle_key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('u'),
+                crossterm::event::KeyModifiers::NONE,
+            ));
+        }
+    }
+
+    #[doc(hidden)]
     pub fn skills_refresh_key_for_test(&mut self) {
         if let Some(panel) = self
             .panel_mut(DashboardTab::Skills)

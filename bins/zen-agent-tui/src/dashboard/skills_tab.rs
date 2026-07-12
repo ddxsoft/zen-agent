@@ -143,6 +143,24 @@ impl SkillsTab {
         self.pending_intent.take()
     }
 
+    pub fn can_use_skill(&self, skill_name: &str) -> bool {
+        self.session_id.is_some()
+            && !self
+                .active_skill_names
+                .iter()
+                .any(|name| name == skill_name)
+            && self.focus_plan.as_ref().is_some_and(|(requested, plan)| {
+                requested == skill_name
+                    && plan
+                        .items
+                        .iter()
+                        .any(|item| item.stable_name == skill_name && item.is_directly_usable)
+            })
+    }
+
+    pub fn pending_confirmation(&self) -> Option<&str> {
+        self.pending_confirmation.as_deref()
+    }
     pub fn selected_skill_name(&self) -> Option<&str> {
         self.selected_name.as_deref()
     }
@@ -341,6 +359,11 @@ impl SkillsTab {
         if let Some(error) = &self.plan_error {
             lines.push(format!("daily plan error: {error}"));
         }
+        if let Some(skill_name) = &self.pending_confirmation {
+            lines.push(format!(
+                "confirm: press u again to add {skill_name} to current Chat only"
+            ));
+        }
         if self.session_id.is_none() {
             lines.push("use disabled: create or select a Chat session".to_owned());
         }
@@ -363,6 +386,22 @@ impl DashboardTabPanel for SkillsTab {
             return TabAction::None;
         }
         match key.code {
+            KeyCode::Char('u') => {
+                let Some(skill_name) = self.selected_name.clone() else {
+                    return TabAction::None;
+                };
+                if !self.can_use_skill(&skill_name) {
+                    return TabAction::Status("Skill use disabled".to_owned());
+                }
+                if self.pending_confirmation.as_deref() == Some(skill_name.as_str()) {
+                    self.pending_confirmation = None;
+                    self.pending_intent = Some(SkillsIntent::UseSkill { skill_name });
+                    TabAction::Status("Skills use confirmed".to_owned())
+                } else {
+                    self.pending_confirmation = Some(skill_name.clone());
+                    TabAction::Status(format!("press u again to add {skill_name} to current Chat"))
+                }
+            }
             KeyCode::Char('r') => {
                 self.pending_intent = Some(SkillsIntent::RefreshCatalog { refresh: true });
                 TabAction::Status("Skills refresh requested".to_owned())

@@ -5,6 +5,20 @@ use crossterm::event::KeyEvent;
 use std::time::{Duration, Instant};
 
 const CHAT_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+fn bounded_prompt_preview(prompt: &str) -> Option<String> {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut output = String::new();
+    for ch in trimmed.chars().take(4096) {
+        if output.len() + ch.len_utf8() > 4096 {
+            break;
+        }
+        output.push(ch);
+    }
+    (!output.is_empty()).then_some(output)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatIntent {
@@ -45,6 +59,7 @@ pub struct ChatTab {
     state: Option<ui::InteractiveChatState>,
     focused: bool,
     pending_intent: Option<ChatIntent>,
+    recent_prompt_preview: Option<String>,
     snapshot_loaded: bool,
     watch_in_flight: bool,
     last_snapshot_attempt: Option<Instant>,
@@ -67,6 +82,7 @@ impl ChatTab {
             state: None,
             focused: false,
             pending_intent: None,
+            recent_prompt_preview: None,
             snapshot_loaded: false,
             watch_in_flight: false,
             last_snapshot_attempt: None,
@@ -85,6 +101,7 @@ impl ChatTab {
             state: Some(state),
             focused: false,
             pending_intent: None,
+            recent_prompt_preview: None,
             snapshot_loaded: true,
             watch_in_flight: false,
             last_snapshot_attempt: None,
@@ -112,6 +129,34 @@ impl ChatTab {
         self.state.as_mut()
     }
 
+    pub fn active_skill_names(&self) -> Vec<String> {
+        self.state
+            .as_ref()
+            .map(|state| state.active_skills.to_vec())
+            .unwrap_or_else(|| self.initial_skills.clone())
+    }
+
+    pub fn recent_prompt_preview(&self) -> Option<String> {
+        self.recent_prompt_preview.clone()
+    }
+
+    pub fn add_active_skill(&mut self, skill_name: &str) -> crate::client::SkillDirectiveOutcome {
+        let directive = crate::client::SkillDirective {
+            action: crate::client::SkillDirectiveAction::Add,
+            name: Some(skill_name.to_owned()),
+        };
+        if let Some(state) = self.state.as_mut() {
+            let outcome = state.active_skills.apply_directive(directive);
+            state.refresh_skill_status();
+            self.initial_skills = state.active_skills.to_vec();
+            outcome
+        } else {
+            let mut skills = crate::client::ActiveSkillSet::from_names(self.initial_skills.clone());
+            let outcome = skills.apply_directive(directive);
+            self.initial_skills = skills.to_vec();
+            outcome
+        }
+    }
     pub fn is_focused(&self) -> bool {
         self.focused
     }
@@ -358,6 +403,7 @@ impl DashboardTabPanel for ChatTab {
                         self.refresh_skill_warning();
                         return TabAction::Status(message);
                     }
+                    self.recent_prompt_preview = bounded_prompt_preview(&prompt_text);
                     let driver =
                         crate::client::ChatSessionDriver::new("", state.session_id.clone())
                             .with_active_skills(state.active_skills.to_vec());
