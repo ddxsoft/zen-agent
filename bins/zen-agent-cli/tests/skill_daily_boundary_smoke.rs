@@ -87,6 +87,27 @@ fn assert_no_forbidden_daily_capability(source: &str) {
     }
 }
 
+#[test]
+fn skill_feedback_handlers_keep_service_truth_private_and_non_executing() {
+    let feedback = include_str!("../src/skill_feedback.rs");
+    for forbidden in ["negative_ratio", "0.30", "0.60", "consider_disable =>"] {
+        assert!(!feedback.contains(forbidden));
+    }
+    for forbidden in ["feedback_note", "--note", "--comment", "metadata_json"] {
+        assert!(!feedback.contains(forbidden));
+        assert!(!CHAT_REPL_RS.contains(forbidden));
+    }
+    for forbidden in [
+        "set_skill_package_state(",
+        "command_hint.parse",
+        "std::process::Command",
+    ] {
+        assert!(!feedback.contains(forbidden));
+    }
+    assert!(feedback.contains("fields.remove(\"session_id\")"));
+    assert!(feedback.contains("fields.remove(\"task_id\")"));
+}
+
 fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
     let start_index = source.find(start).expect("start marker should exist");
     let tail = &source[start_index..];

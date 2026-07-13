@@ -131,6 +131,24 @@ pub fn format_skill_effectiveness_feedback_json(
     ))?)
 }
 
+pub fn strip_skill_feedback_evidence_identifiers(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            fields.remove("session_id");
+            fields.remove("task_id");
+            for value in fields.values_mut() {
+                strip_skill_feedback_evidence_identifiers(value);
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                strip_skill_feedback_evidence_identifiers(value);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn build_explicit_skill_feedback_request(
     stable_skill_name: String,
     lifecycle_version_id: Option<String>,

@@ -2,6 +2,24 @@ mod support;
 
 use anyhow::Result;
 
+#[test]
+fn skill_feedback_json_omits_evidence_identifiers() {
+    let mut value = serde_json::json!({
+        "feedback": {
+            "latest_positive_evidence": [{
+                "session_id": "SESSION_ID_MUST_NOT_RENDER",
+                "task_id": "TASK_ID_MUST_NOT_RENDER",
+                "signal_kind": "skill.feedback.operator_helpful"
+            }]
+        }
+    });
+    zen_agent_cli::strip_skill_feedback_evidence_identifiers(&mut value);
+    let rendered = value.to_string();
+    assert!(!rendered.contains("SESSION_ID_MUST_NOT_RENDER"));
+    assert!(!rendered.contains("TASK_ID_MUST_NOT_RENDER"));
+    assert!(rendered.contains("skill.feedback.operator_helpful"));
+}
+
 #[tokio::test]
 async fn status_tasks_transcript_inspect_emit_valid_json() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;

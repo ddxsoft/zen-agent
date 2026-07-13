@@ -266,3 +266,27 @@ fn dashboard_skills_is_typed_read_only_and_governance_hints_are_display_only() {
     }
     assert!(skills.contains("[display only]"));
 }
+
+#[test]
+fn skill_feedback_ui_keeps_service_truth_private_and_non_executing() {
+    let dashboard = read("src/dashboard/mod.rs");
+    let skills = read("src/dashboard/skills_tab.rs");
+    assert!(dashboard.contains("record_explicit_skill_feedback"));
+    assert!(dashboard.contains("session_id: None"));
+    assert!(dashboard.contains("task_id: None"));
+    for forbidden in ["negative_ratio", "0.30", "0.60", "consider_disable =>"] {
+        assert!(!skills.contains(forbidden));
+    }
+    for forbidden in ["feedback_note", "--note", "--comment", "metadata_json"] {
+        assert!(!skills.contains(forbidden));
+    }
+    for forbidden in [
+        "set_skill_package_state(",
+        "command_hint.parse",
+        "std::process::Command",
+    ] {
+        assert!(!skills.contains(forbidden));
+    }
+    assert!(!skills.contains("evidence.session_id"));
+    assert!(!skills.contains("evidence.task_id"));
+}

@@ -3636,7 +3636,9 @@ pub fn format_skill_daily_plan(snapshot: &client::SkillDailyPlanSnapshot) -> Str
 pub fn format_skill_daily_plan_json(
     snapshot: &client::SkillDailyPlanSnapshot,
 ) -> anyhow::Result<String> {
-    crate::json_output::success_envelope(serde_json::to_value(snapshot)?)
+    let mut value = serde_json::to_value(snapshot)?;
+    crate::strip_skill_feedback_evidence_identifiers(&mut value);
+    crate::json_output::success_envelope(value)
 }
 
 async fn request_skill_daily_plan(
@@ -3730,12 +3732,14 @@ pub async fn run_skills_explain_json_command(
     let snapshot =
         client::explain_skill_catalog(endpoint.clone(), skill_name.clone(), refresh).await?;
     let daily_plan = run_skills_focus_plan_command(endpoint, skill_name).await?;
-    json_output::success_envelope(serde_json::json!({
+    let mut value = serde_json::json!({
         "scope": snapshot.scope,
         "generated_at": snapshot.generated_at,
         "entry": snapshot.entry,
         "daily_plan": daily_plan,
-    }))
+    });
+    crate::strip_skill_feedback_evidence_identifiers(&mut value);
+    json_output::success_envelope(value)
 }
 pub async fn run_skill_packages_list_command(endpoint: String) -> Result<String> {
     let packages = client::list_skill_packages(endpoint).await?;
