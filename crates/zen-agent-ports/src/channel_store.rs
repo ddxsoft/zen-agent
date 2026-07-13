@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelId, ChannelIdentityBinding,
     ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
-    ChannelTaskDeliveryLink, ChannelThreadBinding, ChannelThreadBindingId,
+    ChannelPairingPolicy, ChannelTaskDeliveryLink, ChannelThreadBinding, ChannelThreadBindingId,
     ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, EgressEvent, EgressEventId,
     FeishuCallbackEvidence, FeishuCallbackReceipt, FeishuChannelCheckEvidence, FeishuChannelConfig,
     IngressEvent, SessionId, TaskId,
@@ -16,6 +16,11 @@ use crate::ChannelWorkerLeasePort;
 pub trait ChannelStorePort: ChannelWorkerLeasePort + Send + Sync {
     async fn upsert_channel(&self, channel: Channel) -> Result<Channel>;
     async fn get_channel(&self, channel_id: &ChannelId) -> Result<Option<Channel>>;
+    async fn update_channel_pairing_policy(
+        &self,
+        channel_id: &ChannelId,
+        policy: ChannelPairingPolicy,
+    ) -> Result<Option<Channel>>;
     async fn get_channel_by_adapter_id(&self, adapter_id: &str) -> Result<Option<Channel>>;
     async fn list_channels(&self) -> Result<Vec<Channel>>;
     async fn set_channel_enabled(

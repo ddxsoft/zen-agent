@@ -6,13 +6,13 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability,
-    ChannelDeliveryQuotaChargeId, ChannelDeliveryRateWindow, ChannelId, ChannelIngressDiagnostic,
-    ChannelIngressDiagnosticId, ChannelKind, ChannelPairingChallenge, ChannelPairingChallengeId,
-    ChannelPairingState, ChannelRiskClass, ChannelThreadBinding, ChannelTraceId,
-    ChannelTraceRecord, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState, EgressEvent,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
-    SessionRecord,
+    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelBindingDecisionKind,
+    ChannelCapability, ChannelDeliveryQuotaChargeId, ChannelDeliveryRateWindow, ChannelId,
+    ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind, ChannelPairingChallenge,
+    ChannelPairingChallengeId, ChannelPairingPolicy, ChannelPairingState, ChannelRiskClass,
+    ChannelThreadBinding, ChannelTraceId, ChannelTraceRecord, DeliveryAttempt, DeliveryAttemptId,
+    DeliveryAttemptState, EgressEvent, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    SessionId, SessionLifecycleState, SessionRecord,
 };
 use zen_agent_ports::{
     ChannelDeliveryGovernanceStatePort, ChannelPairingAttemptOutcome, ChannelPairingAttemptRequest,
@@ -385,6 +385,104 @@ async fn trace_projection_joins_only_redaction_safe_stage_summaries() -> Result<
     Ok(())
 }
 
+#[tokio::test]
+async fn pairing_policy_decision_and_egress_round_trip() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-v0-11-3-pairing-mapping");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let mut channel = create_trace_test_channel(&store, "feishu.pairing-mapping", now).await?;
+    assert_eq!(channel.pairing_policy, ChannelPairingPolicy::default());
+    channel.pairing_policy = ChannelPairingPolicy {
+        enabled: true,
+        ttl_seconds: 600,
+        max_attempts: 5,
+        code_derivation_key_ref: Some("credential.channel.pairing".to_owned()),
+    };
+    let updated = store
+        .update_channel_pairing_policy(&channel.channel_id, channel.pairing_policy.clone())
+        .await?
+        .expect("channel");
+    assert_eq!(updated.pairing_policy, channel.pairing_policy);
+
+    let trace = store
+        .record_channel_trace(ChannelTraceRecord {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id: channel.channel_id.clone(),
+            external_message_id: "pairing-map-message".to_owned(),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let session = store
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let thread = store
+        .upsert_thread_binding(ChannelThreadBinding::new(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            "pairing-map-thread",
+            session.session_id,
+            "default",
+            now,
+        ))
+        .await?;
+    let decision = ChannelBindingDecision {
+        binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+        channel_trace_id: Some(trace.channel_trace_id.clone()),
+        channel_id: channel.channel_id.clone(),
+        external_user_id: "pairing-map-user".to_owned(),
+        external_thread_id: "pairing-map-thread".to_owned(),
+        identity_binding_id: None,
+        thread_binding_id: Some(thread.thread_binding_id.clone()),
+        decision_kind: ChannelBindingDecisionKind::PairingApproved,
+        reason: "pairing approved".to_owned(),
+        operator_id: "pairing:self-service".to_owned(),
+        created_at: now,
+    };
+    store.record_binding_decision(decision.clone()).await?;
+    assert_eq!(
+        store
+            .get_binding_decision(&decision.binding_decision_id)
+            .await?
+            .expect("decision")
+            .decision_kind,
+        ChannelBindingDecisionKind::PairingApproved
+    );
+
+    let challenge_id = Uuid::new_v4().to_string();
+    let egress = store
+        .record_egress_event(EgressEvent::pairing_template(
+            Uuid::new_v4(),
+            trace.channel_trace_id,
+            channel.channel_id,
+            thread.thread_binding_id,
+            zen_agent_domain::ChannelDeliveryPurpose::PairingChallenge,
+            challenge_id.clone(),
+            "channel_pairing_challenge_v1",
+            now,
+        ))
+        .await?;
+    let loaded = store
+        .get_egress_event(&egress.egress_event_id)
+        .await?
+        .expect("egress");
+    assert_eq!(
+        loaded.delivery_purpose,
+        zen_agent_domain::ChannelDeliveryPurpose::PairingChallenge
+    );
+    assert_eq!(
+        loaded.delivery_reference_id.as_deref(),
+        Some(challenge_id.as_str())
+    );
+    assert_eq!(loaded.body_text, "template:channel_pairing_challenge_v1");
+    Ok(())
+}
 async fn create_pairing_test_challenge(
     store: &SqliteRuntimeStateStore,
     channel: &Channel,

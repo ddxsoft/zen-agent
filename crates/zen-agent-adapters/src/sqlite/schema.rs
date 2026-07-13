@@ -1487,6 +1487,35 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .await?;
     ensure_column(
         pool,
+        "channels",
+        "pairing_enabled",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channels",
+        "pairing_ttl_seconds",
+        "INTEGER NOT NULL DEFAULT 600",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channels",
+        "pairing_max_attempts",
+        "INTEGER NOT NULL DEFAULT 5",
+    )
+    .await?;
+    ensure_column(pool, "channels", "pairing_key_ref", "TEXT").await?;
+    ensure_column(
+        pool,
+        "channel_binding_decisions",
+        "decision_kind_detail",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
         "channel_binding_decisions",
         "channel_trace_id",
         "TEXT",
@@ -2889,6 +2918,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    sqlx::query(
+        r#"
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_egress_delivery_reference_unique
+        ON channel_egress_events(delivery_purpose, delivery_reference_id)
+        WHERE delivery_reference_id IS NOT NULL;
+        "#,
+    )
+    .execute(pool)
+    .await?;
     sqlx::query(
         r#"
         CREATE INDEX IF NOT EXISTS idx_channel_binding_decisions_trace

@@ -5,13 +5,13 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelBindingDecisionKind,
-    ChannelCapability, ChannelDeliveryWorkerLeaseRecord, ChannelId, ChannelIdentityBinding,
-    ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
-    ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState,
-    ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding,
-    ChannelThreadBindingId, ChannelThreadBindingState, ChannelTraceId, DeliveryAttempt,
-    DeliveryAttemptId, DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind,
-    FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackReceipt,
+    ChannelCapability, ChannelDeliveryPurpose, ChannelDeliveryWorkerLeaseRecord, ChannelId,
+    ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
+    ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind, ChannelPairingPolicy,
+    ChannelRiskClass, ChannelState, ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId,
+    ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, ChannelTraceId,
+    DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState, EgressEvent, EgressEventId,
+    EgressEventKind, FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackReceipt,
     FeishuCallbackReceiptId, FeishuChannelCheckEvidence, FeishuChannelConfig,
     FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent,
     IngressEventId, IngressEventKind, SessionId, TaskId,
@@ -33,13 +33,19 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         sqlx::query(
             r#"
             INSERT INTO channels (
-                channel_id, kind, adapter_id, state, risk_class, capabilities_json, created_at, updated_at
+                channel_id, kind, adapter_id, state, risk_class, capabilities_json,
+                pairing_enabled, pairing_ttl_seconds, pairing_max_attempts, pairing_key_ref,
+                created_at, updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
             ON CONFLICT(adapter_id) DO UPDATE SET
                 state = excluded.state,
                 risk_class = excluded.risk_class,
                 capabilities_json = excluded.capabilities_json,
+                pairing_enabled = excluded.pairing_enabled,
+                pairing_ttl_seconds = excluded.pairing_ttl_seconds,
+                pairing_max_attempts = excluded.pairing_max_attempts,
+                pairing_key_ref = excluded.pairing_key_ref,
                 updated_at = excluded.updated_at
             "#,
         )
@@ -49,6 +55,10 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .bind(channel.state.as_str())
         .bind(channel.risk_class.as_str())
         .bind(capabilities_to_json(&channel.capabilities)?)
+        .bind(channel.pairing_policy.enabled)
+        .bind(i64::from(channel.pairing_policy.ttl_seconds))
+        .bind(i64::from(channel.pairing_policy.max_attempts))
+        .bind(channel.pairing_policy.code_derivation_key_ref.clone())
         .bind(format_timestamp(channel.created_at)?)
         .bind(format_timestamp(channel.updated_at)?)
         .execute(&self.pool)
@@ -59,7 +69,9 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     async fn get_channel(&self, channel_id: &ChannelId) -> Result<Option<Channel>> {
         let row = sqlx::query(
             r#"
-            SELECT channel_id, kind, adapter_id, state, risk_class, capabilities_json, created_at, updated_at
+            SELECT channel_id, kind, adapter_id, state, risk_class, capabilities_json,
+                   pairing_enabled, pairing_ttl_seconds, pairing_max_attempts, pairing_key_ref,
+                   created_at, updated_at
             FROM channels
             WHERE channel_id = ?1
             "#,
@@ -70,10 +82,39 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         row.map(map_channel_row).transpose()
     }
 
+    async fn update_channel_pairing_policy(
+        &self,
+        channel_id: &ChannelId,
+        policy: ChannelPairingPolicy,
+    ) -> Result<Option<Channel>> {
+        policy.validate()?;
+        sqlx::query(
+            r#"
+            UPDATE channels
+            SET pairing_enabled = ?2,
+                pairing_ttl_seconds = ?3,
+                pairing_max_attempts = ?4,
+                pairing_key_ref = ?5,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE channel_id = ?1
+            "#,
+        )
+        .bind(channel_id.0.to_string())
+        .bind(policy.enabled)
+        .bind(i64::from(policy.ttl_seconds))
+        .bind(i64::from(policy.max_attempts))
+        .bind(policy.code_derivation_key_ref)
+        .execute(&self.pool)
+        .await?;
+        self.get_channel(channel_id).await
+    }
+
     async fn get_channel_by_adapter_id(&self, adapter_id: &str) -> Result<Option<Channel>> {
         let row = sqlx::query(
             r#"
-            SELECT channel_id, kind, adapter_id, state, risk_class, capabilities_json, created_at, updated_at
+            SELECT channel_id, kind, adapter_id, state, risk_class, capabilities_json,
+                   pairing_enabled, pairing_ttl_seconds, pairing_max_attempts, pairing_key_ref,
+                   created_at, updated_at
             FROM channels
             WHERE adapter_id = ?1
             "#,
@@ -87,7 +128,9 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     async fn list_channels(&self) -> Result<Vec<Channel>> {
         let rows = sqlx::query(
             r#"
-            SELECT channel_id, kind, adapter_id, state, risk_class, capabilities_json, created_at, updated_at
+            SELECT channel_id, kind, adapter_id, state, risk_class, capabilities_json,
+                   pairing_enabled, pairing_ttl_seconds, pairing_max_attempts, pairing_key_ref,
+                   created_at, updated_at
             FROM channels
             ORDER BY adapter_id ASC
             "#,
@@ -499,16 +542,24 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         sqlx::query(
             r#"
             INSERT INTO channel_egress_events (
-                egress_event_id, channel_trace_id, channel_id, thread_binding_id, kind, body_text, created_at
+                egress_event_id, channel_trace_id, channel_id, thread_binding_id, kind,
+                delivery_purpose, delivery_reference_id, body_text, created_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
             "#,
         )
         .bind(event.egress_event_id.0.to_string())
-        .bind(event.channel_trace_id.as_ref().map(|value| value.0.to_string()))
+        .bind(
+            event
+                .channel_trace_id
+                .as_ref()
+                .map(|value| value.0.to_string()),
+        )
         .bind(event.channel_id.0.to_string())
         .bind(event.thread_binding_id.0.to_string())
         .bind(event.kind.as_str())
+        .bind(event.delivery_purpose.as_str())
+        .bind(event.delivery_reference_id.clone())
         .bind(event.body_text.clone())
         .bind(format_timestamp(event.created_at)?)
         .execute(&self.pool)
@@ -522,7 +573,8 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<EgressEvent>> {
         let row = sqlx::query(
             r#"
-            SELECT egress_event_id, channel_trace_id, channel_id, thread_binding_id, kind, body_text, created_at
+            SELECT egress_event_id, channel_trace_id, channel_id, thread_binding_id, kind,
+                   delivery_purpose, delivery_reference_id, body_text, created_at
             FROM channel_egress_events
             WHERE egress_event_id = ?1
             "#,
@@ -724,9 +776,10 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             r#"
             INSERT INTO channel_binding_decisions (
                 binding_decision_id, channel_trace_id, channel_id, external_user_id, external_thread_id,
-                identity_binding_id, thread_binding_id, decision_kind, reason, operator_id, created_at
+                identity_binding_id, thread_binding_id, decision_kind, decision_kind_detail,
+                reason, operator_id, created_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
             "#,
         )
         .bind(decision.binding_decision_id.0.to_string())
@@ -746,7 +799,8 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
                 .as_ref()
                 .map(|value| value.0.to_string()),
         )
-        .bind(decision.decision_kind.as_str())
+        .bind(binding_decision_storage_values(&decision.decision_kind).0)
+        .bind(binding_decision_storage_values(&decision.decision_kind).1)
         .bind(decision.reason.clone())
         .bind(decision.operator_id.clone())
         .bind(format_timestamp(decision.created_at)?)
@@ -762,7 +816,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         let row = sqlx::query(
             r#"
             SELECT binding_decision_id, channel_trace_id, channel_id, external_user_id, external_thread_id,
-                   identity_binding_id, thread_binding_id, decision_kind, reason, operator_id, created_at
+                   identity_binding_id, thread_binding_id, decision_kind, decision_kind_detail, reason, operator_id, created_at
             FROM channel_binding_decisions
             WHERE binding_decision_id = ?1
             "#,
@@ -782,7 +836,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             sqlx::query(
                 r#"
                 SELECT binding_decision_id, channel_trace_id, channel_id, external_user_id, external_thread_id,
-                       identity_binding_id, thread_binding_id, decision_kind, reason, operator_id, created_at
+                       identity_binding_id, thread_binding_id, decision_kind, decision_kind_detail, reason, operator_id, created_at
                 FROM channel_binding_decisions
                 WHERE channel_id = ?1
                 ORDER BY created_at DESC, binding_decision_id DESC
@@ -797,7 +851,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             sqlx::query(
                 r#"
                 SELECT binding_decision_id, channel_trace_id, channel_id, external_user_id, external_thread_id,
-                       identity_binding_id, thread_binding_id, decision_kind, reason, operator_id, created_at
+                       identity_binding_id, thread_binding_id, decision_kind, decision_kind_detail, reason, operator_id, created_at
                 FROM channel_binding_decisions
                 ORDER BY created_at DESC, binding_decision_id DESC
                 LIMIT ?1
@@ -1251,6 +1305,12 @@ fn map_channel_row(row: sqlx::sqlite::SqliteRow) -> Result<Channel> {
         state: parse_channel_state(row.get::<&str, _>("state"))?,
         risk_class: parse_risk_class(row.get::<&str, _>("risk_class"))?,
         capabilities: parse_capabilities(row.get::<&str, _>("capabilities_json"))?,
+        pairing_policy: ChannelPairingPolicy {
+            enabled: row.get::<bool, _>("pairing_enabled"),
+            ttl_seconds: row.get::<i64, _>("pairing_ttl_seconds") as u32,
+            max_attempts: row.get::<i64, _>("pairing_max_attempts") as u32,
+            code_derivation_key_ref: row.get("pairing_key_ref"),
+        },
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
     })
@@ -1317,7 +1377,10 @@ fn map_binding_decision_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelBindi
             Some(value) => Some(ChannelThreadBindingId(Uuid::parse_str(&value)?)),
             None => None,
         },
-        decision_kind: parse_binding_decision_kind(row.get::<&str, _>("decision_kind"))?,
+        decision_kind: match row.get::<Option<&str>, _>("decision_kind_detail") {
+            Some(value) => parse_binding_decision_kind(value)?,
+            None => parse_binding_decision_kind(row.get::<&str, _>("decision_kind"))?,
+        },
         reason: row.get("reason"),
         operator_id: row.get("operator_id"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
@@ -1453,6 +1516,8 @@ fn map_egress_event_row(row: sqlx::sqlite::SqliteRow) -> Result<EgressEvent> {
             row.get::<&str, _>("thread_binding_id"),
         )?),
         kind: parse_egress_kind(row.get::<&str, _>("kind"))?,
+        delivery_purpose: parse_delivery_purpose(row.get::<&str, _>("delivery_purpose"))?,
+        delivery_reference_id: row.get("delivery_reference_id"),
         body_text: row.get("body_text"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     })
@@ -1611,6 +1676,18 @@ fn parse_thread_state(value: &str) -> Result<ChannelThreadBindingState> {
     }
 }
 
+fn binding_decision_storage_values(
+    kind: &ChannelBindingDecisionKind,
+) -> (&'static str, Option<&'static str>) {
+    match kind {
+        ChannelBindingDecisionKind::PairingApproved => ("APPROVED", Some("PAIRING_APPROVED")),
+        ChannelBindingDecisionKind::PairingRejected => ("REJECTED", Some("PAIRING_REJECTED")),
+        ChannelBindingDecisionKind::PairingExpired => ("OBSERVED", Some("PAIRING_EXPIRED")),
+        ChannelBindingDecisionKind::PairingLocked => ("REJECTED", Some("PAIRING_LOCKED")),
+        _ => (kind.as_str(), None),
+    }
+}
+
 fn parse_binding_decision_kind(value: &str) -> Result<ChannelBindingDecisionKind> {
     match value {
         "OBSERVED" => Ok(ChannelBindingDecisionKind::Observed),
@@ -1618,6 +1695,10 @@ fn parse_binding_decision_kind(value: &str) -> Result<ChannelBindingDecisionKind
         "REJECTED" => Ok(ChannelBindingDecisionKind::Rejected),
         "RESET" => Ok(ChannelBindingDecisionKind::Reset),
         "REBOUND" => Ok(ChannelBindingDecisionKind::Rebound),
+        "PAIRING_APPROVED" => Ok(ChannelBindingDecisionKind::PairingApproved),
+        "PAIRING_REJECTED" => Ok(ChannelBindingDecisionKind::PairingRejected),
+        "PAIRING_EXPIRED" => Ok(ChannelBindingDecisionKind::PairingExpired),
+        "PAIRING_LOCKED" => Ok(ChannelBindingDecisionKind::PairingLocked),
         _ => Err(anyhow!("unknown channel binding decision kind: {value}")),
     }
 }
@@ -1626,6 +1707,18 @@ fn parse_ingress_kind(value: &str) -> Result<IngressEventKind> {
     match value {
         "MESSAGE_RECEIVED" => Ok(IngressEventKind::MessageReceived),
         _ => Err(anyhow!("unknown channel ingress event kind: {value}")),
+    }
+}
+
+fn parse_delivery_purpose(value: &str) -> Result<ChannelDeliveryPurpose> {
+    match value {
+        "task_completion_reply" => Ok(ChannelDeliveryPurpose::TaskCompletionReply),
+        "pairing_challenge" => Ok(ChannelDeliveryPurpose::PairingChallenge),
+        "pairing_result" => Ok(ChannelDeliveryPurpose::PairingResult),
+        "control_result" => Ok(ChannelDeliveryPurpose::ControlResult),
+        "scheduled" => Ok(ChannelDeliveryPurpose::Scheduled),
+        "delegated" => Ok(ChannelDeliveryPurpose::Delegated),
+        _ => Err(anyhow!("unknown channel delivery purpose: {value}")),
     }
 }
 
