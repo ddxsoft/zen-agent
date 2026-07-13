@@ -3,8 +3,10 @@ pub mod chat_repl;
 pub mod client;
 pub mod config;
 pub mod json_output;
+pub mod skill_feedback;
 
 pub use call::run_call_command;
+pub use skill_feedback::*;
 
 use anyhow::Result;
 use std::path::PathBuf;

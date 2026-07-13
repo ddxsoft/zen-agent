@@ -4392,3 +4392,58 @@ fn daily_plan_fixture() -> zen_agent_cli::client::SkillDailyPlanSnapshot {
         human_summary: "Daily plan ready.".to_owned(),
     }
 }
+
+#[test]
+fn skill_feedback_output_preserves_service_truth_and_omits_raw_identifiers() {
+    let snapshot = skill_effectiveness_feedback_fixture();
+    let human = zen_agent_cli::format_skill_effectiveness_feedback(&snapshot);
+    let json = zen_agent_cli::format_skill_effectiveness_feedback_json(&snapshot).unwrap();
+
+    for expected in [
+        "sample_count: 9",
+        "helpful_count: 2",
+        "skill.feedback.future_posture",
+        "skill.feedback.future_signal",
+    ] {
+        assert!(human.contains(expected), "missing human field: {expected}");
+    }
+    assert_eq!(json["sample_count"], 9);
+    assert_eq!(json["posture"], "skill.feedback.future_posture");
+    for forbidden in ["SESSION_ID_MUST_NOT_RENDER", "TASK_ID_MUST_NOT_RENDER"] {
+        assert!(!human.contains(forbidden));
+        assert!(!json.to_string().contains(forbidden));
+    }
+}
+
+fn skill_effectiveness_feedback_fixture(
+) -> zen_agent_cli::client::SkillEffectivenessFeedbackSnapshot {
+    zen_agent_cli::client::SkillEffectivenessFeedbackSnapshot {
+        stable_skill_name: "skill.demo".to_owned(),
+        lifecycle_version_id: Some("version-1".to_owned()),
+        generated_at: "2026-07-13T12:00:00Z".to_owned(),
+        sample_count: 9,
+        recommended_count: 8,
+        selected_count: 7,
+        attached_count: 6,
+        skipped_reason_histogram: vec![zen_agent_cli::client::SkillFeedbackReasonCountSnapshot {
+            reason_code: "skill.feedback.future_skip".to_owned(),
+            count: 5,
+        }],
+        succeeded_outcome_count: 4,
+        failed_outcome_count: 3,
+        helpful_count: 2,
+        unhelpful_count: 1,
+        needs_review_count: 1,
+        posture: "skill.feedback.future_posture".to_owned(),
+        reason_codes: vec!["skill.feedback.future_reason".to_owned()],
+        next_action: "skill.feedback.future_action".to_owned(),
+        latest_positive_evidence: vec![zen_agent_cli::client::SkillFeedbackEvidenceSnapshot {
+            occurred_at: "2026-07-13T11:00:00Z".to_owned(),
+            signal_kind: "skill.feedback.future_signal".to_owned(),
+            reason_code: Some("skill.feedback.future_evidence_reason".to_owned()),
+            session_id: Some("SESSION_ID_MUST_NOT_RENDER".to_owned()),
+            task_id: Some("TASK_ID_MUST_NOT_RENDER".to_owned()),
+        }],
+        latest_negative_evidence: Vec::new(),
+    }
+}
