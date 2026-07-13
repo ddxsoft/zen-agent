@@ -3,6 +3,7 @@ mod autonomy_store;
 mod background_job_store;
 mod budget_ledger;
 mod canary_promotion_store;
+mod channel_delivery_governance_store;
 mod channel_pairing_store;
 mod channel_store;
 mod channel_trace_store;

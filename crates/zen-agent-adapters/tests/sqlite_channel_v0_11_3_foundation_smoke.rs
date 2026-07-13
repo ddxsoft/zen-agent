@@ -6,13 +6,16 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    Channel, ChannelCapability, ChannelId, ChannelKind, ChannelPairingChallenge,
-    ChannelPairingChallengeId, ChannelPairingState, ChannelRiskClass, ChannelTraceId,
-    ChannelTraceRecord, DeliveryAttemptState,
+    Channel, ChannelCapability, ChannelDeliveryQuotaChargeId, ChannelDeliveryRateWindow, ChannelId,
+    ChannelKind, ChannelPairingChallenge, ChannelPairingChallengeId, ChannelPairingState,
+    ChannelRiskClass, ChannelThreadBinding, ChannelTraceId, ChannelTraceRecord, DeliveryAttempt,
+    DeliveryAttemptId, DeliveryAttemptState, EgressEvent, SessionId, SessionLifecycleState,
+    SessionRecord,
 };
 use zen_agent_ports::{
-    ChannelPairingAttemptOutcome, ChannelPairingAttemptRequest, ChannelPairingStorePort,
-    ChannelStorePort, ChannelTraceQuery, ChannelTraceStorePort,
+    ChannelDeliveryGovernanceStatePort, ChannelPairingAttemptOutcome, ChannelPairingAttemptRequest,
+    ChannelPairingStorePort, ChannelStorePort, ChannelTraceQuery, ChannelTraceStorePort,
+    RecordChannelDeliveryQuotaChargeRequest, SessionStorePort,
 };
 
 fn temp_sqlite_database_url(name: &str) -> String {
@@ -492,5 +495,182 @@ async fn pairing_concurrent_correct_attempt_consumes_exactly_once() -> Result<()
             .count(),
         1
     );
+    Ok(())
+}
+
+async fn create_governance_delivery_attempt(
+    store: &SqliteRuntimeStateStore,
+    channel: &Channel,
+    suffix: &str,
+    now: OffsetDateTime,
+) -> Result<DeliveryAttemptId> {
+    let session = store
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let thread = store
+        .upsert_thread_binding(ChannelThreadBinding::new(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            format!("governance-thread-{suffix}"),
+            session.session_id,
+            "default",
+            now,
+        ))
+        .await?;
+    let egress = store
+        .record_egress_event(EgressEvent::assistant_response(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            thread.thread_binding_id,
+            "governance fixture",
+            now,
+        ))
+        .await?;
+    let attempt = store
+        .enqueue_delivery_attempt(DeliveryAttempt::queued(
+            Uuid::new_v4(),
+            egress.egress_event_id,
+            now,
+        ))
+        .await?;
+    Ok(attempt.delivery_attempt_id)
+}
+
+#[tokio::test]
+async fn governance_rate_window_upserts_and_reopens_with_checked_counts() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-v0-11-3-governance-rate");
+    let now = OffsetDateTime::now_utc();
+    let first = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = create_trace_test_channel(&first, "feishu.governance-rate", now).await?;
+    let window = ChannelDeliveryRateWindow {
+        workspace_id: "default".to_owned(),
+        channel_id: channel.channel_id.clone(),
+        window_started_at: now,
+        window_ends_at: now + time::Duration::minutes(1),
+        message_count: 1,
+        body_bytes: 32,
+        updated_at: now,
+    };
+    assert_eq!(
+        first
+            .upsert_channel_delivery_rate_window(window.clone())
+            .await?,
+        window
+    );
+    drop(first);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    assert_eq!(
+        reopened
+            .get_channel_delivery_rate_window("default", &channel.channel_id, now)
+            .await?
+            .expect("reopened rate window"),
+        window
+    );
+    let updated = ChannelDeliveryRateWindow {
+        message_count: 2,
+        body_bytes: 64,
+        updated_at: now + time::Duration::seconds(1),
+        ..window
+    };
+    reopened
+        .upsert_channel_delivery_rate_window(updated.clone())
+        .await?;
+    assert_eq!(
+        reopened
+            .get_channel_delivery_rate_window("default", &channel.channel_id, now)
+            .await?
+            .expect("updated rate window"),
+        updated
+    );
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    sqlx::query(
+        "UPDATE channel_delivery_rate_windows SET message_count = -1 WHERE workspace_id = 'default'",
+    )
+    .execute(&pool)
+    .await?;
+    assert!(reopened
+        .get_channel_delivery_rate_window("default", &channel.channel_id, now)
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn governance_quota_charge_is_idempotent_and_usage_window_is_half_open() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-v0-11-3-governance-quota");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = create_trace_test_channel(&store, "feishu.governance-quota", now).await?;
+    let included_attempt =
+        create_governance_delivery_attempt(&store, &channel, "included", now).await?;
+    let excluded_attempt =
+        create_governance_delivery_attempt(&store, &channel, "excluded", now).await?;
+    let window_end = now + time::Duration::minutes(1);
+
+    let included = RecordChannelDeliveryQuotaChargeRequest {
+        quota_charge_id: ChannelDeliveryQuotaChargeId(Uuid::new_v4()),
+        delivery_attempt_id: included_attempt.clone(),
+        workspace_id: "default".to_owned(),
+        channel_id: channel.channel_id.clone(),
+        message_count: 1,
+        body_bytes: 40,
+        created_at: now,
+    };
+    assert!(
+        store
+            .record_channel_delivery_quota_charge_if_absent(included.clone())
+            .await?
+    );
+    assert!(
+        !store
+            .record_channel_delivery_quota_charge_if_absent(
+                RecordChannelDeliveryQuotaChargeRequest {
+                    quota_charge_id: ChannelDeliveryQuotaChargeId(Uuid::new_v4()),
+                    ..included
+                },
+            )
+            .await?
+    );
+    assert!(
+        store
+            .record_channel_delivery_quota_charge_if_absent(
+                RecordChannelDeliveryQuotaChargeRequest {
+                    quota_charge_id: ChannelDeliveryQuotaChargeId(Uuid::new_v4()),
+                    delivery_attempt_id: excluded_attempt,
+                    workspace_id: "default".to_owned(),
+                    channel_id: channel.channel_id.clone(),
+                    message_count: 3,
+                    body_bytes: 120,
+                    created_at: window_end,
+                },
+            )
+            .await?
+    );
+
+    let usage = store
+        .get_channel_delivery_quota_usage("default", &channel.channel_id, now, window_end)
+        .await?;
+    assert_eq!(usage.message_count, 1);
+    assert_eq!(usage.body_bytes, 40);
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    sqlx::query(
+        "UPDATE channel_delivery_quota_charges SET body_bytes = -1 WHERE delivery_attempt_id = ?1",
+    )
+    .bind(included_attempt.0.to_string())
+    .execute(&pool)
+    .await?;
+    assert!(store
+        .get_channel_delivery_quota_usage("default", &channel.channel_id, now, window_end,)
+        .await
+        .is_err());
     Ok(())
 }
