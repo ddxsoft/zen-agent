@@ -80,6 +80,7 @@ async fn schema_adds_v0_11_3_foundation_without_sensitive_columns() -> Result<()
         ("channel_binding_decisions", "channel_trace_id"),
         ("channel_ingress_diagnostics", "channel_trace_id"),
         ("channel_delivery_attempts", "channel_trace_id"),
+        ("channel_delivery_attempts", "provider_message_id_summary"),
         ("channel_delivery_attempts", "governance_decision"),
         ("channel_delivery_attempts", "governance_reason_code"),
         ("channel_delivery_attempts", "next_eligible_at"),
@@ -121,14 +122,16 @@ async fn legacy_channel_schema_migrates_additively_and_preserves_rows() -> Resul
         .await?
         .expect("legacy ingress event");
     assert_eq!(loaded_ingress.external_message_id, "legacy-message");
-    assert_eq!(
-        store.list_delivery_attempts(10).await?[0].state,
-        DeliveryAttemptState::Queued
-    );
+    assert_eq!(loaded_ingress.channel_trace_id, None);
+    let loaded_attempt = &store.list_delivery_attempts(10).await?[0];
+    assert_eq!(loaded_attempt.state, DeliveryAttemptState::Queued);
+    assert_eq!(loaded_attempt.channel_trace_id, None);
+    assert_eq!(loaded_attempt.provider_message_id_summary, None);
 
     let pool = sqlx::SqlitePool::connect(&db_url).await?;
     for column in [
         "channel_trace_id",
+        "provider_message_id_summary",
         "governance_decision",
         "governance_reason_code",
         "next_eligible_at",

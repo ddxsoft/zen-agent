@@ -9,12 +9,12 @@ use zen_agent_domain::{
     ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
     ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState,
     ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding,
-    ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId,
-    DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind, FeishuCallbackEventMode,
-    FeishuCallbackEvidence, FeishuCallbackReceipt, FeishuCallbackReceiptId,
-    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
-    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, IngressEventId,
-    IngressEventKind, SessionId, TaskId,
+    ChannelThreadBindingId, ChannelThreadBindingState, ChannelTraceId, DeliveryAttempt,
+    DeliveryAttemptId, DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind,
+    FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackReceipt,
+    FeishuCallbackReceiptId, FeishuChannelCheckEvidence, FeishuChannelConfig,
+    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent,
+    IngressEventId, IngressEventKind, SessionId, TaskId,
 };
 use zen_agent_ports::{
     ChannelStorePort, ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult,
@@ -340,14 +340,20 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         sqlx::query(
             r#"
             INSERT INTO channel_ingress_events (
-                ingress_event_id, channel_id, kind, external_message_id, external_thread_id,
-                external_user_id, text, attachments_json, created_at
+                ingress_event_id, channel_trace_id, channel_id, kind, external_message_id,
+                external_thread_id, external_user_id, text, attachments_json, created_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
             ON CONFLICT(channel_id, external_message_id) DO NOTHING
             "#,
         )
         .bind(event.ingress_event_id.0.to_string())
+        .bind(
+            event
+                .channel_trace_id
+                .as_ref()
+                .map(|value| value.0.to_string()),
+        )
         .bind(event.channel_id.0.to_string())
         .bind(event.kind.as_str())
         .bind(event.external_message_id.clone())
@@ -368,7 +374,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<IngressEvent>> {
         let row = sqlx::query(
             r#"
-            SELECT ingress_event_id, channel_id, kind, external_message_id, external_thread_id,
+            SELECT ingress_event_id, channel_trace_id, channel_id, kind, external_message_id, external_thread_id,
                    external_user_id, text, attachments_json, created_at
             FROM channel_ingress_events
             WHERE channel_id = ?1 AND external_message_id = ?2
@@ -389,15 +395,16 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         sqlx::query(
             r#"
             INSERT INTO channel_ingress_diagnostics (
-                ingress_diagnostic_id, channel_id, external_message_id, external_thread_id,
+                ingress_diagnostic_id, channel_trace_id, channel_id, external_message_id, external_thread_id,
                 external_user_id, cursor, payload_hash, received_at, normalized_at,
                 duplicate_reason, out_of_order_reason, attachment_skipped_reason,
                 binding_decision_id, degraded_marker, created_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
             "#,
         )
         .bind(diagnostic.ingress_diagnostic_id.0.to_string())
+        .bind(diagnostic.channel_trace_id.as_ref().map(|value| value.0.to_string()))
         .bind(diagnostic.channel_id.0.to_string())
         .bind(diagnostic.external_message_id.clone())
         .bind(diagnostic.external_thread_id.clone())
@@ -429,7 +436,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<ChannelIngressDiagnostic>> {
         let row = sqlx::query(
             r#"
-            SELECT ingress_diagnostic_id, channel_id, external_message_id, external_thread_id,
+            SELECT ingress_diagnostic_id, channel_trace_id, channel_id, external_message_id, external_thread_id,
                    external_user_id, cursor, payload_hash, received_at, normalized_at,
                    duplicate_reason, out_of_order_reason, attachment_skipped_reason,
                    binding_decision_id, degraded_marker, created_at
@@ -454,7 +461,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         let rows = if let Some(channel_id) = channel_id {
             sqlx::query(
                 r#"
-                SELECT ingress_diagnostic_id, channel_id, external_message_id, external_thread_id,
+                SELECT ingress_diagnostic_id, channel_trace_id, channel_id, external_message_id, external_thread_id,
                        external_user_id, cursor, payload_hash, received_at, normalized_at,
                        duplicate_reason, out_of_order_reason, attachment_skipped_reason,
                        binding_decision_id, degraded_marker, created_at
@@ -471,7 +478,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         } else {
             sqlx::query(
                 r#"
-                SELECT ingress_diagnostic_id, channel_id, external_message_id, external_thread_id,
+                SELECT ingress_diagnostic_id, channel_trace_id, channel_id, external_message_id, external_thread_id,
                        external_user_id, cursor, payload_hash, received_at, normalized_at,
                        duplicate_reason, out_of_order_reason, attachment_skipped_reason,
                        binding_decision_id, degraded_marker, created_at
@@ -492,12 +499,13 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         sqlx::query(
             r#"
             INSERT INTO channel_egress_events (
-                egress_event_id, channel_id, thread_binding_id, kind, body_text, created_at
+                egress_event_id, channel_trace_id, channel_id, thread_binding_id, kind, body_text, created_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
             "#,
         )
         .bind(event.egress_event_id.0.to_string())
+        .bind(event.channel_trace_id.as_ref().map(|value| value.0.to_string()))
         .bind(event.channel_id.0.to_string())
         .bind(event.thread_binding_id.0.to_string())
         .bind(event.kind.as_str())
@@ -514,7 +522,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<EgressEvent>> {
         let row = sqlx::query(
             r#"
-            SELECT egress_event_id, channel_id, thread_binding_id, kind, body_text, created_at
+            SELECT egress_event_id, channel_trace_id, channel_id, thread_binding_id, kind, body_text, created_at
             FROM channel_egress_events
             WHERE egress_event_id = ?1
             "#,
@@ -530,13 +538,20 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         sqlx::query(
             r#"
             INSERT INTO channel_delivery_attempts (
-                delivery_attempt_id, egress_event_id, state, details, retry_count, max_attempts,
-                next_attempt_at, last_error, terminal_reason, adapter_payload_hash, created_at, updated_at
+                delivery_attempt_id, channel_trace_id, egress_event_id, state, details, retry_count,
+                max_attempts, next_attempt_at, last_error, terminal_reason, adapter_payload_hash,
+                provider_message_id_summary, created_at, updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
             "#,
         )
         .bind(attempt.delivery_attempt_id.0.to_string())
+        .bind(
+            attempt
+                .channel_trace_id
+                .as_ref()
+                .map(|value| value.0.to_string()),
+        )
         .bind(attempt.egress_event_id.0.to_string())
         .bind(attempt.state.as_str())
         .bind(attempt.details.clone())
@@ -546,6 +561,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .bind(attempt.last_error.clone())
         .bind(attempt.terminal_reason.clone())
         .bind(attempt.adapter_payload_hash.clone())
+        .bind(attempt.provider_message_id_summary.clone())
         .bind(format_timestamp(attempt.created_at)?)
         .bind(format_timestamp(attempt.updated_at)?)
         .execute(&self.pool)
@@ -559,8 +575,9 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<DeliveryAttempt>> {
         let row = sqlx::query(
             r#"
-            SELECT delivery_attempt_id, egress_event_id, state, details, retry_count, max_attempts,
-                   next_attempt_at, last_error, terminal_reason, adapter_payload_hash, created_at, updated_at
+            SELECT delivery_attempt_id, channel_trace_id, egress_event_id, state, details, retry_count,
+                   max_attempts, next_attempt_at, last_error, terminal_reason, adapter_payload_hash,
+                   provider_message_id_summary, created_at, updated_at
             FROM channel_delivery_attempts
             WHERE delivery_attempt_id = ?1
             "#,
@@ -621,19 +638,27 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         sqlx::query(
             r#"
             UPDATE channel_delivery_attempts
-            SET state = ?2,
-                details = ?3,
-                retry_count = ?4,
-                max_attempts = ?5,
-                next_attempt_at = ?6,
-                last_error = ?7,
-                terminal_reason = ?8,
-                adapter_payload_hash = ?9,
-                updated_at = ?10
+            SET channel_trace_id = ?2,
+                state = ?3,
+                details = ?4,
+                retry_count = ?5,
+                max_attempts = ?6,
+                next_attempt_at = ?7,
+                last_error = ?8,
+                terminal_reason = ?9,
+                adapter_payload_hash = ?10,
+                provider_message_id_summary = ?11,
+                updated_at = ?12
             WHERE delivery_attempt_id = ?1
             "#,
         )
         .bind(attempt.delivery_attempt_id.0.to_string())
+        .bind(
+            attempt
+                .channel_trace_id
+                .as_ref()
+                .map(|value| value.0.to_string()),
+        )
         .bind(attempt.state.as_str())
         .bind(attempt.details.clone())
         .bind(i64::from(attempt.retry_count))
@@ -642,6 +667,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .bind(attempt.last_error.clone())
         .bind(attempt.terminal_reason.clone())
         .bind(attempt.adapter_payload_hash.clone())
+        .bind(attempt.provider_message_id_summary.clone())
         .bind(format_timestamp(attempt.updated_at)?)
         .execute(&self.pool)
         .await?;
@@ -651,8 +677,9 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     async fn list_delivery_attempts(&self, limit: usize) -> Result<Vec<DeliveryAttempt>> {
         let rows = sqlx::query(
             r#"
-            SELECT delivery_attempt_id, egress_event_id, state, details, retry_count, max_attempts,
-                   next_attempt_at, last_error, terminal_reason, adapter_payload_hash, created_at, updated_at
+            SELECT delivery_attempt_id, channel_trace_id, egress_event_id, state, details, retry_count,
+                   max_attempts, next_attempt_at, last_error, terminal_reason, adapter_payload_hash,
+                   provider_message_id_summary, created_at, updated_at
             FROM channel_delivery_attempts
             ORDER BY created_at DESC, delivery_attempt_id DESC
             LIMIT ?1
@@ -671,8 +698,9 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     ) -> Result<Vec<DeliveryAttempt>> {
         let rows = sqlx::query(
             r#"
-            SELECT delivery_attempt_id, egress_event_id, state, details, retry_count, max_attempts,
-                   next_attempt_at, last_error, terminal_reason, adapter_payload_hash, created_at, updated_at
+            SELECT delivery_attempt_id, channel_trace_id, egress_event_id, state, details, retry_count,
+                   max_attempts, next_attempt_at, last_error, terminal_reason, adapter_payload_hash,
+                   provider_message_id_summary, created_at, updated_at
             FROM channel_delivery_attempts
             WHERE state = 'QUEUED'
                OR (state = 'RETRY_SCHEDULED' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?1)
@@ -695,13 +723,14 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         sqlx::query(
             r#"
             INSERT INTO channel_binding_decisions (
-                binding_decision_id, channel_id, external_user_id, external_thread_id,
+                binding_decision_id, channel_trace_id, channel_id, external_user_id, external_thread_id,
                 identity_binding_id, thread_binding_id, decision_kind, reason, operator_id, created_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
             "#,
         )
         .bind(decision.binding_decision_id.0.to_string())
+        .bind(decision.channel_trace_id.as_ref().map(|value| value.0.to_string()))
         .bind(decision.channel_id.0.to_string())
         .bind(decision.external_user_id.clone())
         .bind(decision.external_thread_id.clone())
@@ -732,7 +761,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<ChannelBindingDecision>> {
         let row = sqlx::query(
             r#"
-            SELECT binding_decision_id, channel_id, external_user_id, external_thread_id,
+            SELECT binding_decision_id, channel_trace_id, channel_id, external_user_id, external_thread_id,
                    identity_binding_id, thread_binding_id, decision_kind, reason, operator_id, created_at
             FROM channel_binding_decisions
             WHERE binding_decision_id = ?1
@@ -752,7 +781,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         let rows = if let Some(channel_id) = channel_id {
             sqlx::query(
                 r#"
-                SELECT binding_decision_id, channel_id, external_user_id, external_thread_id,
+                SELECT binding_decision_id, channel_trace_id, channel_id, external_user_id, external_thread_id,
                        identity_binding_id, thread_binding_id, decision_kind, reason, operator_id, created_at
                 FROM channel_binding_decisions
                 WHERE channel_id = ?1
@@ -767,7 +796,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         } else {
             sqlx::query(
                 r#"
-                SELECT binding_decision_id, channel_id, external_user_id, external_thread_id,
+                SELECT binding_decision_id, channel_trace_id, channel_id, external_user_id, external_thread_id,
                        identity_binding_id, thread_binding_id, decision_kind, reason, operator_id, created_at
                 FROM channel_binding_decisions
                 ORDER BY created_at DESC, binding_decision_id DESC
@@ -1259,7 +1288,7 @@ fn map_thread_binding_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelThreadB
 fn map_ingress_event_row(row: sqlx::sqlite::SqliteRow) -> Result<IngressEvent> {
     Ok(IngressEvent {
         ingress_event_id: IngressEventId(Uuid::parse_str(row.get::<&str, _>("ingress_event_id"))?),
-        channel_trace_id: None,
+        channel_trace_id: optional_channel_trace_id(&row)?,
         channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
         kind: parse_ingress_kind(row.get::<&str, _>("kind"))?,
         external_message_id: row.get("external_message_id"),
@@ -1276,7 +1305,7 @@ fn map_binding_decision_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelBindi
         binding_decision_id: ChannelBindingDecisionId(Uuid::parse_str(
             row.get::<&str, _>("binding_decision_id"),
         )?),
-        channel_trace_id: None,
+        channel_trace_id: optional_channel_trace_id(&row)?,
         channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
         external_user_id: row.get("external_user_id"),
         external_thread_id: row.get("external_thread_id"),
@@ -1300,7 +1329,7 @@ fn map_ingress_diagnostic_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelIng
         ingress_diagnostic_id: ChannelIngressDiagnosticId(Uuid::parse_str(
             row.get::<&str, _>("ingress_diagnostic_id"),
         )?),
-        channel_trace_id: None,
+        channel_trace_id: optional_channel_trace_id(&row)?,
         channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
         external_message_id: row.get("external_message_id"),
         external_thread_id: row.get("external_thread_id"),
@@ -1325,7 +1354,7 @@ fn map_delivery_attempt_row(row: sqlx::sqlite::SqliteRow) -> Result<DeliveryAtte
         delivery_attempt_id: DeliveryAttemptId(Uuid::parse_str(
             row.get::<&str, _>("delivery_attempt_id"),
         )?),
-        channel_trace_id: None,
+        channel_trace_id: optional_channel_trace_id(&row)?,
         egress_event_id: EgressEventId(Uuid::parse_str(row.get::<&str, _>("egress_event_id"))?),
         state: parse_delivery_state(row.get::<&str, _>("state"))?,
         details: row.get("details"),
@@ -1335,7 +1364,7 @@ fn map_delivery_attempt_row(row: sqlx::sqlite::SqliteRow) -> Result<DeliveryAtte
         last_error: row.get("last_error"),
         terminal_reason: row.get("terminal_reason"),
         adapter_payload_hash: row.get("adapter_payload_hash"),
-        provider_message_id_summary: None,
+        provider_message_id_summary: row.get("provider_message_id_summary"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
     })
@@ -1418,7 +1447,7 @@ fn map_worker_lease_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelDeliveryW
 fn map_egress_event_row(row: sqlx::sqlite::SqliteRow) -> Result<EgressEvent> {
     Ok(EgressEvent {
         egress_event_id: EgressEventId(Uuid::parse_str(row.get::<&str, _>("egress_event_id"))?),
-        channel_trace_id: None,
+        channel_trace_id: optional_channel_trace_id(&row)?,
         channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
         thread_binding_id: ChannelThreadBindingId(Uuid::parse_str(
             row.get::<&str, _>("thread_binding_id"),
@@ -1427,6 +1456,13 @@ fn map_egress_event_row(row: sqlx::sqlite::SqliteRow) -> Result<EgressEvent> {
         body_text: row.get("body_text"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     })
+}
+
+fn optional_channel_trace_id(row: &sqlx::sqlite::SqliteRow) -> Result<Option<ChannelTraceId>> {
+    row.get::<Option<String>, _>("channel_trace_id")
+        .map(|value| Uuid::parse_str(&value).map(ChannelTraceId))
+        .transpose()
+        .map_err(Into::into)
 }
 
 fn map_feishu_channel_config_row(row: sqlx::sqlite::SqliteRow) -> Result<FeishuChannelConfig> {

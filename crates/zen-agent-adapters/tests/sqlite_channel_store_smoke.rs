@@ -6,17 +6,17 @@ use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
     ChannelIdentityBinding, ChannelIdentityBindingState, ChannelIngressDiagnostic,
     ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState,
-    ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding, DeliveryAttempt,
-    DeliveryAttemptId, DeliveryAttemptState, EgressEvent, EgressEventId, FeishuCallbackEventMode,
-    FeishuCallbackEvidence, FeishuCallbackReceipt, FeishuCallbackReceiptId,
-    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
-    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, SessionId,
-    SessionLifecycleState, SessionRecord, TaskId, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
-    CHANNEL_DELIVERY_WORKER_LEASE_NAME,
+    ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding, ChannelTraceId,
+    ChannelTraceRecord, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState, EgressEvent,
+    EgressEventId, FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackReceipt,
+    FeishuCallbackReceiptId, FeishuChannelCheckEvidence, FeishuChannelConfig,
+    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent,
+    SessionId, SessionLifecycleState, SessionRecord, TaskId,
+    CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
 };
 use zen_agent_ports::{
-    ChannelStorePort, ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeasePort,
-    ChannelWorkerLeaseTickRecordRequest, SessionStorePort,
+    ChannelStorePort, ChannelTraceStorePort, ChannelWorkerLeaseAcquireRequest,
+    ChannelWorkerLeasePort, ChannelWorkerLeaseTickRecordRequest, SessionStorePort,
 };
 
 #[tokio::test]
@@ -55,6 +55,16 @@ async fn sqlite_channel_store_persists_channel_bindings_events_and_delivery_acro
         .expect("channel should exist");
     assert_eq!(enabled.state, ChannelState::Enabled);
 
+    let trace = first
+        .record_channel_trace(ChannelTraceRecord {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id: channel.channel_id.clone(),
+            external_message_id: "msg-1".to_owned(),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
     let identity = first
         .upsert_identity_binding(ChannelIdentityBinding::new(
             Uuid::new_v4(),
@@ -78,33 +88,43 @@ async fn sqlite_channel_store_persists_channel_bindings_events_and_delivery_acro
         .await?;
 
     let ingress = first
-        .record_ingress_event(IngressEvent::received_text(
-            Uuid::new_v4(),
-            channel.channel_id.clone(),
-            "msg-1",
-            "thread-1",
-            "feishu-user-1",
-            "hello",
-            now,
-        ))
+        .record_ingress_event(
+            IngressEvent::received_text(
+                Uuid::new_v4(),
+                channel.channel_id.clone(),
+                "msg-1",
+                "thread-1",
+                "feishu-user-1",
+                "hello",
+                now,
+            )
+            .with_channel_trace_id(trace.channel_trace_id.clone()),
+        )
         .await?;
     assert_eq!(ingress.external_message_id, "msg-1");
 
     let egress = first
-        .record_egress_event(EgressEvent::assistant_response(
-            Uuid::new_v4(),
-            channel.channel_id.clone(),
-            thread.thread_binding_id.clone(),
-            "reply",
-            now,
-        ))
+        .record_egress_event(
+            EgressEvent::assistant_response(
+                Uuid::new_v4(),
+                channel.channel_id.clone(),
+                thread.thread_binding_id.clone(),
+                "reply",
+                now,
+            )
+            .with_channel_trace_id(trace.channel_trace_id.clone()),
+        )
         .await?;
-    first
-        .enqueue_delivery_attempt(DeliveryAttempt::queued(
-            Uuid::new_v4(),
-            egress.egress_event_id.clone(),
-            now,
-        ))
+    let attempt = first
+        .enqueue_delivery_attempt(
+            DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now)
+                .with_channel_trace_id(trace.channel_trace_id.clone())
+                .sent_with_provider_summary(
+                    "sha256:payload",
+                    Some("provider:***1234".to_owned()),
+                    now,
+                ),
+        )
         .await?;
     drop(first);
 
@@ -125,13 +145,34 @@ async fn sqlite_channel_store_persists_channel_bindings_events_and_delivery_acro
             .session_id,
         session.session_id
     );
-    assert!(reopened
+    let loaded_ingress = reopened
         .get_ingress_event_by_external_message_id(&channel.channel_id, "msg-1")
         .await?
-        .is_some());
+        .expect("ingress event");
     assert_eq!(
-        reopened.list_delivery_attempts(10).await?[0].state,
-        DeliveryAttemptState::Queued
+        loaded_ingress.channel_trace_id,
+        Some(trace.channel_trace_id.clone())
+    );
+    let loaded_egress = reopened
+        .get_egress_event(&egress.egress_event_id)
+        .await?
+        .expect("egress event");
+    assert_eq!(
+        loaded_egress.channel_trace_id,
+        Some(trace.channel_trace_id.clone())
+    );
+    let loaded_attempt = reopened
+        .get_delivery_attempt(&attempt.delivery_attempt_id)
+        .await?
+        .expect("delivery attempt");
+    assert_eq!(loaded_attempt.state, DeliveryAttemptState::Sent);
+    assert_eq!(
+        loaded_attempt.channel_trace_id,
+        Some(trace.channel_trace_id)
+    );
+    assert_eq!(
+        loaded_attempt.provider_message_id_summary.as_deref(),
+        Some("provider:***1234")
     );
     Ok(())
 }
@@ -438,6 +479,16 @@ async fn sqlite_channel_store_persists_binding_decisions_and_ingress_diagnostics
         ))
         .await?;
 
+    let trace = store
+        .record_channel_trace(ChannelTraceRecord {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id: channel.channel_id.clone(),
+            external_message_id: "msg-review".to_owned(),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
     let identity = store
         .upsert_identity_binding(ChannelIdentityBinding::unbound(
             Uuid::new_v4(),
@@ -450,17 +501,20 @@ async fn sqlite_channel_store_persists_binding_decisions_and_ingress_diagnostics
     assert_eq!(identity.state, ChannelIdentityBindingState::Unbound);
 
     let decision = store
-        .record_binding_decision(ChannelBindingDecision::approved(
-            ChannelBindingDecisionId(Uuid::new_v4()),
-            channel.channel_id.clone(),
-            "user-review",
-            "thread-review",
-            Some(identity.identity_binding_id.clone()),
-            None,
-            "operator approved known teammate",
-            "operator:test",
-            now,
-        ))
+        .record_binding_decision(
+            ChannelBindingDecision::approved(
+                ChannelBindingDecisionId(Uuid::new_v4()),
+                channel.channel_id.clone(),
+                "user-review",
+                "thread-review",
+                Some(identity.identity_binding_id.clone()),
+                None,
+                "operator approved known teammate",
+                "operator:test",
+                now,
+            )
+            .with_channel_trace_id(trace.channel_trace_id.clone()),
+        )
         .await?;
 
     let diagnostic = store
@@ -476,6 +530,7 @@ async fn sqlite_channel_store_persists_binding_decisions_and_ingress_diagnostics
                 now,
                 now,
             )
+            .with_channel_trace_id(trace.channel_trace_id.clone())
             .with_binding_decision_id(decision.binding_decision_id.clone())
             .with_attachment_skipped_reason("unsupported attachment: application/octet-stream"),
         )
@@ -486,19 +541,21 @@ async fn sqlite_channel_store_persists_binding_decisions_and_ingress_diagnostics
         .get_latest_ingress_diagnostic(&channel.channel_id, "msg-review")
         .await?
         .is_some());
+    let decisions = store
+        .list_binding_decisions(Some(&channel.channel_id), 10)
+        .await?;
+    assert_eq!(decisions.len(), 1);
     assert_eq!(
-        store
-            .list_binding_decisions(Some(&channel.channel_id), 10)
-            .await?
-            .len(),
-        1
+        decisions[0].channel_trace_id,
+        Some(trace.channel_trace_id.clone())
     );
+    let diagnostics = store
+        .list_ingress_diagnostics(Some(&channel.channel_id), 10)
+        .await?;
+    assert_eq!(diagnostics.len(), 1);
     assert_eq!(
-        store
-            .list_ingress_diagnostics(Some(&channel.channel_id), 10)
-            .await?
-            .len(),
-        1
+        diagnostics[0].channel_trace_id,
+        Some(trace.channel_trace_id)
     );
     Ok(())
 }

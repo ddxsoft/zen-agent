@@ -1509,6 +1509,13 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     ensure_column(
         pool,
         "channel_delivery_attempts",
+        "provider_message_id_summary",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channel_delivery_attempts",
         "governance_decision",
         "TEXT",
     )
@@ -2868,6 +2875,42 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_channel_traces_channel_created
         ON channel_traces(channel_id, created_at DESC, channel_trace_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_ingress_diagnostics_trace
+        ON channel_ingress_diagnostics(channel_trace_id, normalized_at, ingress_diagnostic_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_binding_decisions_trace
+        ON channel_binding_decisions(channel_trace_id, created_at, binding_decision_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_egress_events_trace
+        ON channel_egress_events(channel_trace_id, created_at, egress_event_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_delivery_attempts_trace
+        ON channel_delivery_attempts(channel_trace_id, created_at, delivery_attempt_id);
         "#,
     )
     .execute(pool)
