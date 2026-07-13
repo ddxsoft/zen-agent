@@ -1,3 +1,4 @@
+mod support;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use zen_agent_cli::doctor::{DoctorBackend, DoctorOptions};
@@ -342,5 +343,80 @@ async fn mcp_partial_failure_warns_and_all_failure_fails() -> anyhow::Result<()>
         zen_agent_cli::doctor::classify_mcp_servers_for_test(Vec::new()).status,
         DoctorCheckStatus::Pass,
     );
+    Ok(())
+}
+fn run_zen(args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
+        .args(args)
+        .output()
+        .expect("run zen")
+}
+
+#[test]
+fn doctor_binary_returns_two_when_service_is_unreachable() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path().join("profile");
+    std::fs::create_dir_all(&profile)?;
+    let output = run_zen(&[
+        "--endpoint",
+        "http://127.0.0.1:1",
+        "--profile-dir",
+        profile.to_str().unwrap(),
+        "doctor",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr.is_empty());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["exit_code"], 2);
+    assert_eq!(value["checks"][0]["name"], "service_probe");
+    assert_eq!(value["checks"][3]["name"], "profile_dir");
+    Ok(())
+}
+
+#[test]
+fn doctor_binary_reports_invalid_config_instead_of_aborting_early() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = LocalProfileLayout::from_profile_dir(temp.path().join("profile"));
+    std::fs::create_dir_all(&layout.profile_dir)?;
+    std::fs::write(&layout.client_config_path, "{not json")?;
+    let output = run_zen(&[
+        "--profile-dir",
+        layout.profile_dir.to_str().unwrap(),
+        "doctor",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["checks"][4]["name"], "client_config");
+    assert_eq!(value["checks"][4]["status"], "fail");
+    Ok(())
+}
+#[tokio::test]
+async fn doctor_binary_passes_with_embedded_service() -> anyhow::Result<()> {
+    let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path().join("profile");
+    std::fs::create_dir_all(&profile)?;
+    let profile_for_command = profile.clone();
+    let endpoint_for_command = endpoint.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
+            .arg("--endpoint")
+            .arg(endpoint_for_command)
+            .arg("--profile-dir")
+            .arg(profile_for_command)
+            .arg("doctor")
+            .arg("--json")
+            .output()
+            .expect("run healthy zen doctor")
+    })
+    .await?;
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["checks"].as_array().map(Vec::len), Some(5));
+    support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())
 }

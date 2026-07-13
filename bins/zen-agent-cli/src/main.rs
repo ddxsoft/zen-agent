@@ -17,6 +17,12 @@ pub(crate) enum Command {
         #[arg(long)]
         json: bool,
     },
+    Doctor {
+        #[arg(long)]
+        json: bool,
+        #[arg(long = "continue")]
+        continue_on_failure: bool,
+    },
     Call {
         #[arg(long)]
         method: String,
@@ -2460,6 +2466,10 @@ mod tests {
         )
         .is_ok());
     }
+    #[test]
+    fn parses_doctor_command() {
+        assert!(Cli::try_parse_from(["zen", "doctor", "--json", "--continue"]).is_ok());
+    }
 }
 
 fn main() -> Result<()> {
@@ -2561,6 +2571,29 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 .await?;
             Ok(())
         }
+        Command::Doctor {
+            json,
+            continue_on_failure,
+        } => {
+            let report = zen_agent_cli::doctor::run_doctor_command(
+                zen_agent_cli::doctor::DoctorOptions {
+                    endpoint,
+                    profile_dir,
+                    continue_on_failure,
+                },
+            )
+            .await;
+            let rendered = if json {
+                zen_agent_cli::doctor::render_doctor_json(&report)?
+            } else {
+                zen_agent_cli::doctor::render_doctor_human(&report)
+            };
+            print!("{rendered}");
+            if report.exit_code != 0 {
+                std::process::exit(report.exit_code);
+            }
+            Ok(())
+        }
         command => {
             let endpoint =
                 zen_agent_cli::config::service_endpoint_with_profile(endpoint, profile_dir)?;
@@ -2579,6 +2612,9 @@ async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             }
         }
         Command::Call { .. } => unreachable!("call command is handled before endpoint resolution"),
+        Command::Doctor { .. } => {
+            unreachable!("doctor is handled before endpoint resolution")
+        }
         Command::StartSession => {
             print!(
                 "{}",
