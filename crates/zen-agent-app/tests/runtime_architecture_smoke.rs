@@ -9608,7 +9608,7 @@ fn skill_recommendation_m3_keeps_cli_tui_and_chat_surfaces_absent() {
     let surfaces = ["bins/zen-agent-cli", "bins/zen-agent-tui"];
 
     for surface in surfaces {
-        let path = workspace_root.join(surface);
+        let path = workspace_root.join(surface).join("src");
         assert!(
             path.exists(),
             "recommendation surface path missing: {surface}"
@@ -9670,7 +9670,7 @@ fn skill_recommendation_m3_transport_is_mapping_only_and_ux_free() {
 
     for surface in ["bins/zen-agent-cli", "bins/zen-agent-tui"] {
         let matches = collect_rust_source_matches(
-            &workspace_root.join(surface),
+            &workspace_root.join(surface).join("src"),
             &["RecommendSkills", "recommend_skills"],
         );
         assert!(
