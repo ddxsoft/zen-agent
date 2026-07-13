@@ -6,10 +6,14 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    Channel, ChannelCapability, ChannelId, ChannelKind, ChannelRiskClass, ChannelTraceId,
+    Channel, ChannelCapability, ChannelId, ChannelKind, ChannelPairingChallenge,
+    ChannelPairingChallengeId, ChannelPairingState, ChannelRiskClass, ChannelTraceId,
     ChannelTraceRecord, DeliveryAttemptState,
 };
-use zen_agent_ports::{ChannelStorePort, ChannelTraceQuery, ChannelTraceStorePort};
+use zen_agent_ports::{
+    ChannelPairingAttemptOutcome, ChannelPairingAttemptRequest, ChannelPairingStorePort,
+    ChannelStorePort, ChannelTraceQuery, ChannelTraceStorePort,
+};
 
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
@@ -230,5 +234,263 @@ async fn trace_list_is_deterministic_and_clamped_to_one_hundred() -> Result<()> 
     assert_eq!(traces.len(), 100);
     assert_eq!(traces[0].external_message_id, "message-104");
     assert_eq!(traces[99].external_message_id, "message-005");
+    Ok(())
+}
+
+async fn create_pairing_test_challenge(
+    store: &SqliteRuntimeStateStore,
+    channel: &Channel,
+    suffix: &str,
+    now: OffsetDateTime,
+    expires_at: OffsetDateTime,
+) -> Result<ChannelPairingChallenge> {
+    let trace = store
+        .record_channel_trace(ChannelTraceRecord {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id: channel.channel_id.clone(),
+            external_message_id: format!("pairing-message-{suffix}"),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    Ok(ChannelPairingChallenge {
+        pairing_challenge_id: ChannelPairingChallengeId(Uuid::new_v4()),
+        channel_trace_id: trace.channel_trace_id,
+        channel_id: channel.channel_id.clone(),
+        external_user_id: format!("pairing-user-{suffix}"),
+        external_thread_id: format!("pairing-thread-{suffix}"),
+        identity_binding_id: None,
+        thread_binding_id: None,
+        code_digest: "hmac-sha256:correct-digest".to_owned(),
+        code_derivation_key_ref: "credential://channel/pairing-key".to_owned(),
+        state: ChannelPairingState::Pending,
+        attempt_count: 0,
+        max_attempts: 5,
+        expires_at,
+        created_at: now,
+        consumed_at: None,
+    })
+}
+
+#[tokio::test]
+async fn pairing_create_reuses_active_challenge_and_persists_only_digest_metadata() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-v0-11-3-pairing-create");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = create_trace_test_channel(&store, "feishu.pairing-create", now).await?;
+    let first = create_pairing_test_challenge(
+        &store,
+        &channel,
+        "reuse",
+        now,
+        now + time::Duration::minutes(10),
+    )
+    .await?;
+    let stored = store
+        .create_or_reuse_pairing_challenge(first.clone())
+        .await?;
+    let second = ChannelPairingChallenge {
+        pairing_challenge_id: ChannelPairingChallengeId(Uuid::new_v4()),
+        code_digest: "hmac-sha256:second-digest".to_owned(),
+        ..first.clone()
+    };
+    let reused = store.create_or_reuse_pairing_challenge(second).await?;
+    assert_eq!(reused.pairing_challenge_id, stored.pairing_challenge_id);
+    assert!(!format!("{reused:?}").contains("correct-digest"));
+    assert!(!format!("{reused:?}").contains("pairing-key"));
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let row = sqlx::query(
+        "SELECT code_digest, code_derivation_key_ref FROM channel_pairing_challenges WHERE pairing_challenge_id = ?1",
+    )
+    .bind(stored.pairing_challenge_id.0.to_string())
+    .fetch_one(&pool)
+    .await?;
+    let digest: String = row.get("code_digest");
+    let key_ref: String = row.get("code_derivation_key_ref");
+    assert!(digest.starts_with("hmac-sha256:"));
+    assert_eq!(key_ref, "credential://channel/pairing-key");
+    assert!(!digest.contains("ABCD2345"));
+    assert!(!key_ref.contains("ABCD2345"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_attempts_consume_lock_expire_and_remain_terminal() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-v0-11-3-pairing-attempts");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = create_trace_test_channel(&store, "feishu.pairing-attempts", now).await?;
+
+    let approve = create_pairing_test_challenge(
+        &store,
+        &channel,
+        "approve",
+        now,
+        now + time::Duration::minutes(10),
+    )
+    .await?;
+    store
+        .create_or_reuse_pairing_challenge(approve.clone())
+        .await?;
+    assert!(matches!(
+        store
+            .apply_pairing_attempt(ChannelPairingAttemptRequest {
+                pairing_challenge_id: approve.pairing_challenge_id.clone(),
+                candidate_code_digest: approve.code_digest.clone(),
+                requested_terminal_state: ChannelPairingState::Approved,
+                now,
+            })
+            .await?,
+        ChannelPairingAttemptOutcome::Consumed(ChannelPairingChallenge {
+            state: ChannelPairingState::Approved,
+            ..
+        })
+    ));
+    assert!(matches!(
+        store
+            .apply_pairing_attempt(ChannelPairingAttemptRequest {
+                pairing_challenge_id: approve.pairing_challenge_id,
+                candidate_code_digest: approve.code_digest,
+                requested_terminal_state: ChannelPairingState::Approved,
+                now,
+            })
+            .await?,
+        ChannelPairingAttemptOutcome::AlreadyConsumed(_)
+    ));
+
+    let reject = create_pairing_test_challenge(
+        &store,
+        &channel,
+        "reject",
+        now,
+        now + time::Duration::minutes(10),
+    )
+    .await?;
+    store
+        .create_or_reuse_pairing_challenge(reject.clone())
+        .await?;
+    assert!(matches!(
+        store
+            .apply_pairing_attempt(ChannelPairingAttemptRequest {
+                pairing_challenge_id: reject.pairing_challenge_id,
+                candidate_code_digest: reject.code_digest,
+                requested_terminal_state: ChannelPairingState::Rejected,
+                now,
+            })
+            .await?,
+        ChannelPairingAttemptOutcome::Consumed(ChannelPairingChallenge {
+            state: ChannelPairingState::Rejected,
+            ..
+        })
+    ));
+
+    let locking = create_pairing_test_challenge(
+        &store,
+        &channel,
+        "locking",
+        now,
+        now + time::Duration::minutes(10),
+    )
+    .await?;
+    store
+        .create_or_reuse_pairing_challenge(locking.clone())
+        .await?;
+    for attempts_remaining in (1..=4).rev() {
+        let outcome = store
+            .apply_pairing_attempt(ChannelPairingAttemptRequest {
+                pairing_challenge_id: locking.pairing_challenge_id.clone(),
+                candidate_code_digest: "hmac-sha256:wrong-digest".to_owned(),
+                requested_terminal_state: ChannelPairingState::Rejected,
+                now,
+            })
+            .await?;
+        assert!(matches!(
+            outcome,
+            ChannelPairingAttemptOutcome::Invalid {
+                attempts_remaining: remaining,
+                ..
+            } if remaining == attempts_remaining
+        ));
+    }
+    assert!(matches!(
+        store
+            .apply_pairing_attempt(ChannelPairingAttemptRequest {
+                pairing_challenge_id: locking.pairing_challenge_id,
+                candidate_code_digest: "hmac-sha256:wrong-digest".to_owned(),
+                requested_terminal_state: ChannelPairingState::Rejected,
+                now,
+            })
+            .await?,
+        ChannelPairingAttemptOutcome::Locked(_)
+    ));
+
+    let expired = create_pairing_test_challenge(
+        &store,
+        &channel,
+        "expired",
+        now - time::Duration::minutes(20),
+        now - time::Duration::minutes(10),
+    )
+    .await?;
+    store
+        .create_or_reuse_pairing_challenge(expired.clone())
+        .await?;
+    assert!(matches!(
+        store
+            .apply_pairing_attempt(ChannelPairingAttemptRequest {
+                pairing_challenge_id: expired.pairing_challenge_id,
+                candidate_code_digest: expired.code_digest,
+                requested_terminal_state: ChannelPairingState::Rejected,
+                now,
+            })
+            .await?,
+        ChannelPairingAttemptOutcome::Expired(_)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_concurrent_correct_attempt_consumes_exactly_once() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-v0-11-3-pairing-concurrency");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = create_trace_test_channel(&store, "feishu.pairing-concurrency", now).await?;
+    let challenge = create_pairing_test_challenge(
+        &store,
+        &channel,
+        "concurrent",
+        now,
+        now + time::Duration::minutes(10),
+    )
+    .await?;
+    store
+        .create_or_reuse_pairing_challenge(challenge.clone())
+        .await?;
+    let request = ChannelPairingAttemptRequest {
+        pairing_challenge_id: challenge.pairing_challenge_id,
+        candidate_code_digest: challenge.code_digest,
+        requested_terminal_state: ChannelPairingState::Approved,
+        now,
+    };
+    let (left, right) = tokio::join!(
+        store.apply_pairing_attempt(request.clone()),
+        store.apply_pairing_attempt(request)
+    );
+    let outcomes = [left?, right?];
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, ChannelPairingAttemptOutcome::Consumed(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, ChannelPairingAttemptOutcome::AlreadyConsumed(_)))
+            .count(),
+        1
+    );
     Ok(())
 }
