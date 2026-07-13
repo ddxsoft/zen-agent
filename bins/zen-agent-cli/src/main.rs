@@ -1,5 +1,5 @@
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 
 #[derive(Debug, Parser)]
 pub(crate) struct Cli {
@@ -633,6 +633,40 @@ pub(crate) enum SkillsCommand {
         #[arg(long)]
         json: bool,
     },
+    FeedbackSummary {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Feedback {
+        name: String,
+        #[command(flatten)]
+        choice: SkillFeedbackChoiceArgs,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+#[group(required = true, multiple = false)]
+pub(crate) struct SkillFeedbackChoiceArgs {
+    #[arg(long)]
+    helpful: bool,
+    #[arg(long)]
+    unhelpful: bool,
+    #[arg(long)]
+    needs_review: bool,
+}
+
+impl SkillFeedbackChoiceArgs {
+    fn choice(&self) -> zen_agent_cli::client::ExplicitSkillFeedbackChoice {
+        match (self.helpful, self.unhelpful, self.needs_review) {
+            (true, false, false) => zen_agent_cli::client::ExplicitSkillFeedbackChoice::Helpful,
+            (false, true, false) => zen_agent_cli::client::ExplicitSkillFeedbackChoice::Unhelpful,
+            (false, false, true) => zen_agent_cli::client::ExplicitSkillFeedbackChoice::NeedsReview,
+            _ => unreachable!("clap enforces exactly one feedback choice"),
+        }
+    }
 }
 
 fn parse_non_empty_cli_value(value: &str) -> Result<String, String> {
@@ -2393,6 +2427,39 @@ mod tests {
             .is_err());
         }
     }
+
+    #[test]
+    fn skill_feedback_command_requires_exactly_one_closed_choice() {
+        for flag in ["--helpful", "--unhelpful", "--needs-review"] {
+            assert!(Cli::try_parse_from(["zen", "skills", "feedback", "skill.demo", flag]).is_ok());
+        }
+        assert!(Cli::try_parse_from(["zen", "skills", "feedback", "skill.demo"]).is_err());
+        assert!(Cli::try_parse_from([
+            "zen",
+            "skills",
+            "feedback",
+            "skill.demo",
+            "--helpful",
+            "--unhelpful",
+        ])
+        .is_err());
+        for forbidden in ["--note", "--comment", "--metadata"] {
+            assert!(Cli::try_parse_from([
+                "zen",
+                "skills",
+                "feedback",
+                "skill.demo",
+                "--helpful",
+                forbidden,
+                "free text",
+            ])
+            .is_err());
+        }
+        assert!(Cli::try_parse_from(
+            ["zen", "skills", "feedback-summary", "skill.demo", "--json",]
+        )
+        .is_ok());
+    }
 }
 
 fn main() -> Result<()> {
@@ -2973,6 +3040,39 @@ async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                     print!(
                         "{}",
                         zen_agent_cli::run_skills_dry_run_command(endpoint, name, prompt).await?
+                    );
+                }
+            }
+            SkillsCommand::FeedbackSummary { name, json } => {
+                if json {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skill_feedback_summary_json_command(endpoint, name)
+                            .await?
+                    );
+                } else {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_skill_feedback_summary_command(endpoint, name).await?
+                    );
+                }
+            }
+            SkillsCommand::Feedback { name, choice, json } => {
+                let request = zen_agent_cli::build_explicit_skill_feedback_request(
+                    name,
+                    None,
+                    choice.choice(),
+                )?;
+                if json {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_record_skill_feedback_json_command(endpoint, request)
+                            .await?
+                    );
+                } else {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_record_skill_feedback_command(endpoint, request).await?
                     );
                 }
             }

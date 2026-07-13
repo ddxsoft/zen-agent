@@ -171,3 +171,49 @@ pub async fn run_record_skill_feedback(
 ) -> Result<RecordExplicitSkillFeedbackSnapshot> {
     Ok(client::record_explicit_skill_feedback(endpoint, request).await?)
 }
+
+pub async fn run_skill_feedback_summary_command(
+    endpoint: String,
+    stable_skill_name: String,
+) -> Result<String> {
+    let snapshot = run_skill_feedback_summary(endpoint, stable_skill_name, None).await?;
+    Ok(format_skill_effectiveness_feedback(&snapshot))
+}
+
+pub async fn run_skill_feedback_summary_json_command(
+    endpoint: String,
+    stable_skill_name: String,
+) -> Result<String> {
+    let snapshot = run_skill_feedback_summary(endpoint, stable_skill_name, None).await?;
+    crate::json_output::success_envelope(format_skill_effectiveness_feedback_json(&snapshot)?)
+}
+
+pub async fn run_record_skill_feedback_command(
+    endpoint: String,
+    request: RecordExplicitSkillFeedbackRequest,
+) -> Result<String> {
+    let reply = run_record_skill_feedback(endpoint, request).await?;
+    let mut out = format!("status: {}\nstable_snapshot:\n", reply.status);
+    out.push_str(&format_skill_effectiveness_feedback(&reply.stable_snapshot));
+    if let Some(version) = &reply.version_snapshot {
+        out.push_str("version_snapshot:\n");
+        out.push_str(&format_skill_effectiveness_feedback(version));
+    }
+    Ok(out)
+}
+
+pub async fn run_record_skill_feedback_json_command(
+    endpoint: String,
+    request: RecordExplicitSkillFeedbackRequest,
+) -> Result<String> {
+    let reply = run_record_skill_feedback(endpoint, request).await?;
+    crate::json_output::success_envelope(serde_json::json!({
+        "status": reply.status,
+        "stable_snapshot": format_skill_effectiveness_feedback_json(&reply.stable_snapshot)?,
+        "version_snapshot": reply
+            .version_snapshot
+            .as_ref()
+            .map(format_skill_effectiveness_feedback_json)
+            .transpose()?,
+    }))
+}
