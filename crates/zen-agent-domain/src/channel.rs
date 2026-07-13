@@ -15,6 +15,12 @@ pub struct ChannelIdentityBindingId(pub Uuid);
 pub struct ChannelThreadBindingId(pub Uuid);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ChannelTraceId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ChannelPairingChallengeId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct IngressEventId(pub Uuid);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -37,6 +43,190 @@ pub struct FeishuChannelConfigId(pub Uuid);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FeishuCallbackReceiptId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelTraceRecord {
+    pub channel_trace_id: ChannelTraceId,
+    pub channel_id: ChannelId,
+    pub external_message_id: String,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl ChannelTraceRecord {
+    pub fn validate(&self) -> Result<()> {
+        ensure_non_empty(
+            "channel trace external message id",
+            &self.external_message_id,
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChannelPairingState {
+    Pending,
+    Approved,
+    Rejected,
+    Expired,
+    Locked,
+}
+
+impl ChannelPairingState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "PENDING",
+            Self::Approved => "APPROVED",
+            Self::Rejected => "REJECTED",
+            Self::Expired => "EXPIRED",
+            Self::Locked => "LOCKED",
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        !matches!(self, Self::Pending)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChannelPairingCode(String);
+
+impl ChannelPairingCode {
+    pub fn parse(value: &str) -> Result<Self> {
+        const ALPHABET: &str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        let value = value.trim();
+        ensure!(
+            value.len() == 8 && value.chars().all(|ch| ALPHABET.contains(ch)),
+            "pairing code must be exactly 8 unambiguous Base32 characters"
+        );
+        Ok(Self(value.to_owned()))
+    }
+
+    pub fn expose_for_verification(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ChannelPairingCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChannelPairingCode([REDACTED])")
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelPairingChallenge {
+    pub pairing_challenge_id: ChannelPairingChallengeId,
+    pub channel_trace_id: ChannelTraceId,
+    pub channel_id: ChannelId,
+    pub external_user_id: String,
+    pub external_thread_id: String,
+    pub identity_binding_id: Option<ChannelIdentityBindingId>,
+    pub thread_binding_id: Option<ChannelThreadBindingId>,
+    pub code_digest: String,
+    pub code_derivation_key_ref: String,
+    pub state: ChannelPairingState,
+    pub attempt_count: u32,
+    pub max_attempts: u32,
+    pub expires_at: OffsetDateTime,
+    pub created_at: OffsetDateTime,
+    pub consumed_at: Option<OffsetDateTime>,
+}
+
+impl ChannelPairingChallenge {
+    pub fn validate(&self) -> Result<()> {
+        ensure_non_empty("channel pairing external user id", &self.external_user_id)?;
+        ensure_non_empty(
+            "channel pairing external thread id",
+            &self.external_thread_id,
+        )?;
+        ensure!(
+            self.code_digest.starts_with("hmac-sha256:")
+                && self.code_digest.len() > "hmac-sha256:".len(),
+            "channel pairing code digest must use hmac-sha256"
+        );
+        ensure_non_empty(
+            "channel pairing code derivation key ref",
+            &self.code_derivation_key_ref,
+        )?;
+        ensure!(
+            self.max_attempts > 0,
+            "channel pairing max attempts must be positive"
+        );
+        ensure!(
+            self.attempt_count <= self.max_attempts,
+            "channel pairing attempt count exceeds maximum"
+        );
+        ensure!(
+            self.expires_at > self.created_at,
+            "channel pairing expiry must follow creation"
+        );
+        if self.state == ChannelPairingState::Pending {
+            ensure!(
+                self.consumed_at.is_none(),
+                "pending channel pairing challenge cannot be consumed"
+            );
+        }
+        if matches!(
+            self.state,
+            ChannelPairingState::Approved | ChannelPairingState::Rejected
+        ) {
+            ensure!(
+                self.consumed_at.is_some(),
+                "approved or rejected channel pairing challenge must be consumed"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Debug for ChannelPairingChallenge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelPairingChallenge")
+            .field("pairing_challenge_id", &self.pairing_challenge_id)
+            .field("channel_trace_id", &self.channel_trace_id)
+            .field("channel_id", &self.channel_id)
+            .field("external_user_id", &self.external_user_id)
+            .field("external_thread_id", &self.external_thread_id)
+            .field("code_digest", &"[REDACTED]")
+            .field("code_derivation_key_ref", &"[REDACTED]")
+            .field("state", &self.state)
+            .field("attempt_count", &self.attempt_count)
+            .field("max_attempts", &self.max_attempts)
+            .field("expires_at", &self.expires_at)
+            .field("created_at", &self.created_at)
+            .field("consumed_at", &self.consumed_at)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelControlIntent {
+    Stop,
+    Status,
+    PairingApprove { code: ChannelPairingCode },
+    PairingReject { code: ChannelPairingCode },
+    Delivery,
+}
+
+pub fn parse_channel_control_intent(text: &str) -> Option<ChannelControlIntent> {
+    let text = text.trim();
+    match text {
+        "#zen stop" => Some(ChannelControlIntent::Stop),
+        "#zen status" => Some(ChannelControlIntent::Status),
+        "#zen delivery" => Some(ChannelControlIntent::Delivery),
+        _ => {
+            let parts = text.split_ascii_whitespace().collect::<Vec<_>>();
+            match parts.as_slice() {
+                ["#zen", "pairing", "approve", code] => ChannelPairingCode::parse(code)
+                    .ok()
+                    .map(|code| ChannelControlIntent::PairingApprove { code }),
+                ["#zen", "pairing", "reject", code] => ChannelPairingCode::parse(code)
+                    .ok()
+                    .map(|code| ChannelControlIntent::PairingReject { code }),
+                _ => None,
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelKind {

@@ -736,3 +736,71 @@ fn feishu_callback_text_event_summary_is_redaction_safe() {
     unsafe_event.tenant_key_summary = "tenant_access_token=secret".to_owned();
     assert!(unsafe_event.validate().is_err());
 }
+
+#[test]
+fn channel_pairing_contract_validates_ttl_attempts_and_redacts_debug() {
+    use zen_agent_domain::{
+        ChannelId, ChannelPairingChallenge, ChannelPairingChallengeId, ChannelPairingState,
+        ChannelTraceId,
+    };
+    let now = OffsetDateTime::now_utc();
+    let challenge = ChannelPairingChallenge {
+        pairing_challenge_id: ChannelPairingChallengeId(Uuid::new_v4()),
+        channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+        channel_id: ChannelId(Uuid::new_v4()),
+        external_user_id: "user-1".to_owned(),
+        external_thread_id: "thread-1".to_owned(),
+        identity_binding_id: None,
+        thread_binding_id: None,
+        code_digest: "hmac-sha256:fixture-digest".to_owned(),
+        code_derivation_key_ref: "credential.channel.pairing".to_owned(),
+        state: ChannelPairingState::Pending,
+        attempt_count: 0,
+        max_attempts: 5,
+        expires_at: now + time::Duration::minutes(10),
+        created_at: now,
+        consumed_at: None,
+    };
+    challenge.validate().unwrap();
+    let debug = format!("{challenge:?}");
+    assert!(!debug.contains("fixture-digest"));
+    assert!(!debug.contains("credential.channel.pairing"));
+
+    let mut invalid = challenge;
+    invalid.max_attempts = 0;
+    assert!(invalid.validate().is_err());
+}
+
+#[test]
+fn channel_control_parser_is_trimmed_exact_and_pairing_code_is_redacted() {
+    use zen_agent_domain::{parse_channel_control_intent, ChannelControlIntent};
+
+    assert_eq!(
+        parse_channel_control_intent("  #zen stop  "),
+        Some(ChannelControlIntent::Stop)
+    );
+    assert_eq!(
+        parse_channel_control_intent("#zen status"),
+        Some(ChannelControlIntent::Status)
+    );
+    assert_eq!(
+        parse_channel_control_intent("#zen delivery"),
+        Some(ChannelControlIntent::Delivery)
+    );
+
+    let approve = parse_channel_control_intent("#zen pairing approve ABCD2345")
+        .expect("valid pairing approve command");
+    assert!(matches!(
+        approve,
+        ChannelControlIntent::PairingApprove { .. }
+    ));
+    assert!(!format!("{approve:?}").contains("ABCD2345"));
+
+    assert_eq!(parse_channel_control_intent("#ZEN stop"), None);
+    assert_eq!(parse_channel_control_intent("#zen stop now"), None);
+    assert_eq!(
+        parse_channel_control_intent("#zen pairing approve ABCD01IO"),
+        None
+    );
+    assert_eq!(parse_channel_control_intent("hello #zen stop"), None);
+}
