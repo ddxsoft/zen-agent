@@ -2,6 +2,7 @@ pub mod call;
 pub mod chat_repl;
 pub mod client;
 pub mod config;
+pub mod doctor;
 pub mod json_output;
 pub mod skill_feedback;
 

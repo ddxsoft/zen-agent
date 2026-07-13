@@ -10,6 +10,7 @@ path = "src/bin/zen.rs"
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
 clap.workspace = true
 rustyline = "14"
 serde.workspace = true
