@@ -15,7 +15,7 @@
 | 终端分屏 | [wezterm-split-pane-tui-guide](2026-06-22-zen-agent-wezterm-split-pane-tui-guide.md) | WezTerm 分屏跑 TUI + CLI 监控 |
 | 安装与配置 | [install-configuration-and-usage-guide](2026-05-05-zen-agent-install-configuration-and-usage-guide.md) | Profile、service.json、优先级（原理仍适用） |
 | 当前 v0.12 操作 | [v0.12-operator-guide](2026-07-07-zen-agent-v0.12-operator-guide.md) | CLI/TUI、Chat、Doctor、补全与排障统一入口 |
-| 当前里程碑 | [v0.12.3 development milestones](../architecture/v0.12/v0.12.3/2026-07-07-zen-agent-v0.12.3-development-milestones.md) | v0.12.3 M1-M5 范围与门禁 |
+| 当前里程碑 | [v0.12.3 development milestones](../architecture/v0.12/v0.12.3/2026-07-07-zen-agent-v0.12.3-development-milestones.md) | v0.12.3 M1-M5 范围与门禁 |`n| M5 收尾证据 | [release validation notes](2026-07-07-zen-agent-v0.12-release-validation-notes.md) / [known limitations](2026-07-07-zen-agent-v0.12-known-limitations.md) / [rollback boundary](2026-07-07-zen-agent-v0.12-rollback-boundary.md) | focused closure complete; serialized gate operator-deferred; not release-ready |
 | 兼容矩阵 | [hermes-compatibility-matrix](2026-05-05-zen-agent-hermes-compatibility-matrix.md) | 历史入口退休与兼容边界 |
 
 ### 按版本查阅 operator guide
