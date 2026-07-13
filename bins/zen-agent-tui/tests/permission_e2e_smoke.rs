@@ -213,3 +213,25 @@ async fn approval_hotkey_without_pending_request_does_not_call_backend() -> Resu
     assert!(recorder.calls().is_empty());
     Ok(())
 }
+
+#[test]
+fn permission_e2e_source_has_no_live_service_dependencies() -> Result<()> {
+    let source = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/permission_e2e_smoke.rs"),
+    )?;
+    let forbidden = [
+        concat!("Tcp", "Listener"),
+        concat!("zen_agent_", "service"),
+        concat!("DATABASE_", "URL"),
+        concat!("OPENAI_", "API_KEY"),
+        concat!("FEISHU_", "APP_SECRET"),
+        concat!("respond_", "approval("),
+    ];
+    for token in forbidden {
+        assert!(
+            !source.contains(token),
+            "permission E2E must not contain live dependency token {token}"
+        );
+    }
+    Ok(())
+}
