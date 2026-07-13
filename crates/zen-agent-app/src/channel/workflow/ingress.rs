@@ -135,6 +135,7 @@ pub async fn submit_channel_ingress(
     ) {
         let decision = ChannelBindingDecision {
             binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+            channel_trace_id: None,
             channel_id: channel.channel_id.clone(),
             external_user_id: request.external_user_id.clone(),
             external_thread_id: request.external_thread_id.clone(),
@@ -202,6 +203,7 @@ pub async fn submit_channel_ingress(
     if !(active_identity && active_thread) {
         let decision = ChannelBindingDecision {
             binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+            channel_trace_id: None,
             channel_id: channel.channel_id.clone(),
             external_user_id: request.external_user_id.clone(),
             external_thread_id: request.external_thread_id.clone(),

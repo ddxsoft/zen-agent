@@ -1319,6 +1319,8 @@ impl ChannelThreadBinding {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelBindingDecision {
     pub binding_decision_id: ChannelBindingDecisionId,
+    #[serde(default)]
+    pub channel_trace_id: Option<ChannelTraceId>,
     pub channel_id: ChannelId,
     pub external_user_id: String,
     pub external_thread_id: String,
@@ -1344,6 +1346,7 @@ impl ChannelBindingDecision {
     ) -> Self {
         Self {
             binding_decision_id,
+            channel_trace_id: None,
             channel_id,
             external_user_id: external_user_id.into(),
             external_thread_id: external_thread_id.into(),
@@ -1354,6 +1357,11 @@ impl ChannelBindingDecision {
             operator_id: operator_id.into(),
             created_at,
         }
+    }
+
+    pub fn with_channel_trace_id(mut self, channel_trace_id: ChannelTraceId) -> Self {
+        self.channel_trace_id = Some(channel_trace_id);
+        self
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -1380,6 +1388,8 @@ impl ChannelBindingDecision {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelIngressDiagnostic {
     pub ingress_diagnostic_id: ChannelIngressDiagnosticId,
+    #[serde(default)]
+    pub channel_trace_id: Option<ChannelTraceId>,
     pub channel_id: ChannelId,
     pub external_message_id: String,
     pub external_thread_id: String,
@@ -1409,6 +1419,7 @@ impl ChannelIngressDiagnostic {
     ) -> Self {
         Self {
             ingress_diagnostic_id,
+            channel_trace_id: None,
             channel_id,
             external_message_id: external_message_id.into(),
             external_thread_id: external_thread_id.into(),
@@ -1423,6 +1434,11 @@ impl ChannelIngressDiagnostic {
             binding_decision_id: None,
             degraded_marker: None,
         }
+    }
+
+    pub fn with_channel_trace_id(mut self, channel_trace_id: ChannelTraceId) -> Self {
+        self.channel_trace_id = Some(channel_trace_id);
+        self
     }
 
     pub fn with_attachment_skipped_reason(mut self, reason: impl Into<String>) -> Self {
@@ -1467,6 +1483,8 @@ impl ChannelIngressDiagnostic {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IngressEvent {
     pub ingress_event_id: IngressEventId,
+    #[serde(default)]
+    pub channel_trace_id: Option<ChannelTraceId>,
     pub channel_id: ChannelId,
     pub kind: IngressEventKind,
     pub external_message_id: String,
@@ -1489,6 +1507,7 @@ impl IngressEvent {
     ) -> Self {
         Self {
             ingress_event_id: IngressEventId(ingress_event_id),
+            channel_trace_id: None,
             channel_id,
             kind: IngressEventKind::MessageReceived,
             external_message_id: external_message_id.into(),
@@ -1498,6 +1517,11 @@ impl IngressEvent {
             attachments_json: "[]".to_owned(),
             created_at: now,
         }
+    }
+
+    pub fn with_channel_trace_id(mut self, channel_trace_id: ChannelTraceId) -> Self {
+        self.channel_trace_id = Some(channel_trace_id);
+        self
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -1521,6 +1545,8 @@ impl IngressEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EgressEvent {
     pub egress_event_id: EgressEventId,
+    #[serde(default)]
+    pub channel_trace_id: Option<ChannelTraceId>,
     pub channel_id: ChannelId,
     pub thread_binding_id: ChannelThreadBindingId,
     pub kind: EgressEventKind,
@@ -1538,12 +1564,18 @@ impl EgressEvent {
     ) -> Self {
         Self {
             egress_event_id: EgressEventId(egress_event_id),
+            channel_trace_id: None,
             channel_id,
             thread_binding_id,
             kind: EgressEventKind::AssistantResponse,
             body_text: body_text.into(),
             created_at: now,
         }
+    }
+
+    pub fn with_channel_trace_id(mut self, channel_trace_id: ChannelTraceId) -> Self {
+        self.channel_trace_id = Some(channel_trace_id);
+        self
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -1558,6 +1590,8 @@ impl EgressEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeliveryAttempt {
     pub delivery_attempt_id: DeliveryAttemptId,
+    #[serde(default)]
+    pub channel_trace_id: Option<ChannelTraceId>,
     pub egress_event_id: EgressEventId,
     pub state: DeliveryAttemptState,
     pub details: String,
@@ -1567,6 +1601,8 @@ pub struct DeliveryAttempt {
     pub last_error: Option<String>,
     pub terminal_reason: Option<String>,
     pub adapter_payload_hash: Option<String>,
+    #[serde(default)]
+    pub provider_message_id_summary: Option<String>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -1579,6 +1615,7 @@ impl DeliveryAttempt {
     ) -> Self {
         Self {
             delivery_attempt_id: DeliveryAttemptId(delivery_attempt_id),
+            channel_trace_id: None,
             egress_event_id,
             state: DeliveryAttemptState::Queued,
             details: String::new(),
@@ -1588,9 +1625,15 @@ impl DeliveryAttempt {
             last_error: None,
             terminal_reason: None,
             adapter_payload_hash: None,
+            provider_message_id_summary: None,
             created_at: now,
             updated_at: now,
         }
+    }
+
+    pub fn with_channel_trace_id(mut self, channel_trace_id: ChannelTraceId) -> Self {
+        self.channel_trace_id = Some(channel_trace_id);
+        self
     }
 
     pub fn in_progress(mut self, now: OffsetDateTime) -> Self {
@@ -1600,12 +1643,22 @@ impl DeliveryAttempt {
         self
     }
 
-    pub fn sent(mut self, adapter_payload_hash: impl Into<String>, now: OffsetDateTime) -> Self {
+    pub fn sent(self, adapter_payload_hash: impl Into<String>, now: OffsetDateTime) -> Self {
+        self.sent_with_provider_summary(adapter_payload_hash, None, now)
+    }
+
+    pub fn sent_with_provider_summary(
+        mut self,
+        adapter_payload_hash: impl Into<String>,
+        provider_message_id_summary: Option<String>,
+        now: OffsetDateTime,
+    ) -> Self {
         self.state = DeliveryAttemptState::Sent;
         self.next_attempt_at = None;
         self.last_error = None;
         self.terminal_reason = None;
         self.adapter_payload_hash = Some(adapter_payload_hash.into());
+        self.provider_message_id_summary = provider_message_id_summary;
         self.updated_at = now;
         self
     }
@@ -1691,6 +1744,14 @@ impl DeliveryAttempt {
                     .map(str::trim)
                     .is_some_and(|value| !value.is_empty()),
                 "sent delivery requires adapter payload hash"
+            );
+        }
+        if let Some(summary) = self.provider_message_id_summary.as_deref() {
+            ensure!(
+                summary.len() <= 128
+                    && !summary.chars().any(char::is_whitespace)
+                    && (summary.starts_with("provider:***") || summary.starts_with("om:***")),
+                "provider message id summary must be bounded and redacted"
             );
         }
         Ok(())

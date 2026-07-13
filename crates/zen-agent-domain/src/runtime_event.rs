@@ -98,6 +98,8 @@ pub struct UserPromptSubmittedPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelPromptEvidenceRecordedPayload {
     pub task_id: String,
+    #[serde(default)]
+    pub channel_trace_id: Option<String>,
     pub adapter_id: String,
     pub channel_kind: String,
     pub risk_class: String,

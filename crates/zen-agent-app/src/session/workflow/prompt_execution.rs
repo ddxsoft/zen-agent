@@ -71,6 +71,7 @@ impl PromptExecutionWorkflow {
     ) -> ChannelPromptEvidenceRecordedPayload {
         ChannelPromptEvidenceRecordedPayload {
             task_id: snapshot.task_id.clone(),
+            channel_trace_id: None,
             adapter_id: snapshot.adapter_id.clone(),
             channel_kind: snapshot.channel_kind.clone(),
             risk_class: snapshot.risk_class.clone(),

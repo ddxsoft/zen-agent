@@ -1259,6 +1259,7 @@ fn map_thread_binding_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelThreadB
 fn map_ingress_event_row(row: sqlx::sqlite::SqliteRow) -> Result<IngressEvent> {
     Ok(IngressEvent {
         ingress_event_id: IngressEventId(Uuid::parse_str(row.get::<&str, _>("ingress_event_id"))?),
+        channel_trace_id: None,
         channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
         kind: parse_ingress_kind(row.get::<&str, _>("kind"))?,
         external_message_id: row.get("external_message_id"),
@@ -1275,6 +1276,7 @@ fn map_binding_decision_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelBindi
         binding_decision_id: ChannelBindingDecisionId(Uuid::parse_str(
             row.get::<&str, _>("binding_decision_id"),
         )?),
+        channel_trace_id: None,
         channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
         external_user_id: row.get("external_user_id"),
         external_thread_id: row.get("external_thread_id"),
@@ -1298,6 +1300,7 @@ fn map_ingress_diagnostic_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelIng
         ingress_diagnostic_id: ChannelIngressDiagnosticId(Uuid::parse_str(
             row.get::<&str, _>("ingress_diagnostic_id"),
         )?),
+        channel_trace_id: None,
         channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
         external_message_id: row.get("external_message_id"),
         external_thread_id: row.get("external_thread_id"),
@@ -1322,6 +1325,7 @@ fn map_delivery_attempt_row(row: sqlx::sqlite::SqliteRow) -> Result<DeliveryAtte
         delivery_attempt_id: DeliveryAttemptId(Uuid::parse_str(
             row.get::<&str, _>("delivery_attempt_id"),
         )?),
+        channel_trace_id: None,
         egress_event_id: EgressEventId(Uuid::parse_str(row.get::<&str, _>("egress_event_id"))?),
         state: parse_delivery_state(row.get::<&str, _>("state"))?,
         details: row.get("details"),
@@ -1331,6 +1335,7 @@ fn map_delivery_attempt_row(row: sqlx::sqlite::SqliteRow) -> Result<DeliveryAtte
         last_error: row.get("last_error"),
         terminal_reason: row.get("terminal_reason"),
         adapter_payload_hash: row.get("adapter_payload_hash"),
+        provider_message_id_summary: None,
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
     })
@@ -1413,6 +1418,7 @@ fn map_worker_lease_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelDeliveryW
 fn map_egress_event_row(row: sqlx::sqlite::SqliteRow) -> Result<EgressEvent> {
     Ok(EgressEvent {
         egress_event_id: EgressEventId(Uuid::parse_str(row.get::<&str, _>("egress_event_id"))?),
+        channel_trace_id: None,
         channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
         thread_binding_id: ChannelThreadBindingId(Uuid::parse_str(
             row.get::<&str, _>("thread_binding_id"),

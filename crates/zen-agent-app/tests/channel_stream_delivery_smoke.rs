@@ -974,6 +974,7 @@ impl FeishuStreamFixture {
     ) -> ChannelPromptEvidenceRecordedPayload {
         ChannelPromptEvidenceRecordedPayload {
             task_id: task_id.0.to_string(),
+            channel_trace_id: None,
             adapter_id: "feishu.default".to_owned(),
             channel_kind: "FEISHU".to_owned(),
             risk_class: "TEAM_COLLABORATION".to_owned(),
@@ -1005,6 +1006,7 @@ impl EmailStreamFixture {
     ) -> ChannelPromptEvidenceRecordedPayload {
         ChannelPromptEvidenceRecordedPayload {
             task_id: task_id.0.to_string(),
+            channel_trace_id: None,
             adapter_id: "email.default".to_owned(),
             channel_kind: "EMAIL".to_owned(),
             risk_class: "ASYNC_PERSONAL".to_owned(),

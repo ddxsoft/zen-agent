@@ -3,12 +3,13 @@ use uuid::Uuid;
 use zen_agent_domain::{
     Channel, ChannelBindingDecisionId, ChannelCapability, ChannelId, ChannelIdentityBinding,
     ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
-    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingState,
-    DeliveryAttempt, DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind,
-    FeishuCallbackEventMode, FeishuCallbackHandlerDisposition, FeishuCallbackNormalizedTextEvent,
-    FeishuCallbackReceipt, FeishuCallbackReceiptId, FeishuChannelCheckEvidence,
-    FeishuChannelConfig, FeishuChannelConfigId, FeishuChannelReadinessState,
-    FeishuChannelReasonCode, IngressEvent, IngressEventKind, SessionId,
+    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
+    ChannelThreadBindingState, ChannelTraceId, DeliveryAttempt, DeliveryAttemptState, EgressEvent,
+    EgressEventId, EgressEventKind, FeishuCallbackEventMode, FeishuCallbackHandlerDisposition,
+    FeishuCallbackNormalizedTextEvent, FeishuCallbackReceipt, FeishuCallbackReceiptId,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, IngressEventKind,
+    SessionId,
 };
 
 #[test]
@@ -188,6 +189,7 @@ fn channel_prompt_evidence_payload_round_trips_source_metadata() {
 
     let payload = ChannelPromptEvidenceRecordedPayload {
         task_id: "task-1".to_owned(),
+        channel_trace_id: None,
         adapter_id: "email.default".to_owned(),
         channel_kind: "EMAIL".to_owned(),
         risk_class: "USER_EXTERNAL".to_owned(),
@@ -884,4 +886,66 @@ fn channel_governance_is_pure_ordered_and_purpose_aware() {
             reason: ChannelDeliveryGovernanceReason::BindingNotActive
         }
     ));
+}
+
+#[test]
+fn channel_audit_records_attach_one_nullable_trace_id() {
+    let now = OffsetDateTime::now_utc();
+    let trace_id = ChannelTraceId(Uuid::new_v4());
+    let channel_id = ChannelId(Uuid::new_v4());
+    let thread_id = ChannelThreadBindingId(Uuid::new_v4());
+
+    let ingress = IngressEvent::received_text(
+        Uuid::new_v4(),
+        channel_id.clone(),
+        "message-1",
+        "thread-1",
+        "user-1",
+        "hello",
+        now,
+    )
+    .with_channel_trace_id(trace_id.clone());
+    assert_eq!(ingress.channel_trace_id, Some(trace_id.clone()));
+
+    let diagnostic = ChannelIngressDiagnostic::new(
+        ChannelIngressDiagnosticId(Uuid::new_v4()),
+        channel_id.clone(),
+        "message-1",
+        "thread-1",
+        "user-1",
+        "cursor-1",
+        "sha256:payload",
+        now,
+        now,
+    )
+    .with_channel_trace_id(trace_id.clone());
+    assert_eq!(diagnostic.channel_trace_id, Some(trace_id.clone()));
+
+    let egress =
+        EgressEvent::assistant_response(Uuid::new_v4(), channel_id, thread_id, "reply", now)
+            .with_channel_trace_id(trace_id.clone());
+    let attempt = DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now)
+        .with_channel_trace_id(trace_id.clone());
+    assert_eq!(egress.channel_trace_id, Some(trace_id.clone()));
+    assert_eq!(attempt.channel_trace_id, Some(trace_id));
+}
+
+#[test]
+fn delivery_attempt_accepts_only_redacted_provider_summary() {
+    let now = OffsetDateTime::now_utc();
+    let attempt = DeliveryAttempt::queued(Uuid::new_v4(), EgressEventId(Uuid::new_v4()), now)
+        .sent_with_provider_summary("sha256:payload", Some("provider:***1234".to_owned()), now);
+    attempt.validate().unwrap();
+    assert_eq!(
+        attempt.provider_message_id_summary.as_deref(),
+        Some("provider:***1234")
+    );
+    assert_eq!(
+        attempt.adapter_payload_hash.as_deref(),
+        Some("sha256:payload")
+    );
+
+    let mut invalid = attempt;
+    invalid.provider_message_id_summary = Some("raw-provider-message-id".to_owned());
+    assert!(invalid.validate().is_err());
 }

@@ -60,6 +60,7 @@ pub async fn reject_channel_binding(
     let decision = channels
         .record_binding_decision(ChannelBindingDecision {
             binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+            channel_trace_id: None,
             channel_id: channel.channel_id,
             external_user_id: request.external_user_id,
             external_thread_id: request.external_thread_id,
@@ -174,6 +175,7 @@ pub async fn reset_channel_identity_binding(
     channels
         .record_binding_decision(ChannelBindingDecision {
             binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+            channel_trace_id: None,
             channel_id: binding.channel_id.clone(),
             external_user_id: binding.external_user_id.clone(),
             external_thread_id: "*".to_owned(),
@@ -213,6 +215,7 @@ pub async fn reset_channel_thread_binding(
     channels
         .record_binding_decision(ChannelBindingDecision {
             binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+            channel_trace_id: None,
             channel_id: binding.channel_id.clone(),
             external_user_id: "*".to_owned(),
             external_thread_id: binding.external_thread_id.clone(),
@@ -252,6 +255,7 @@ pub async fn rebind_channel_thread(
     channels
         .record_binding_decision(ChannelBindingDecision {
             binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+            channel_trace_id: None,
             channel_id: binding.channel_id.clone(),
             external_user_id: "*".to_owned(),
             external_thread_id: binding.external_thread_id.clone(),

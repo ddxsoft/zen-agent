@@ -1268,6 +1268,7 @@ mod tests {
         let task_id = TaskId(Uuid::new_v4());
         let evidence = ChannelPromptEvidenceRecordedPayload {
             task_id: task_id.0.to_string(),
+            channel_trace_id: None,
             adapter_id: "email.default".to_owned(),
             channel_kind: "EMAIL".to_owned(),
             risk_class: "ASYNC_PERSONAL".to_owned(),
@@ -1326,6 +1327,7 @@ mod tests {
         let task_id = TaskId(Uuid::new_v4());
         let evidence = ChannelPromptEvidenceRecordedPayload {
             task_id: task_id.0.to_string(),
+            channel_trace_id: None,
             adapter_id: "email.default".to_owned(),
             channel_kind: "EMAIL".to_owned(),
             risk_class: "ASYNC_PERSONAL".to_owned(),
