@@ -7,7 +7,7 @@ use tokio::sync::oneshot;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_ports::StewardshipStorePort;
 use zen_agent_proto::control::{
-    session_control_client::SessionControlClient, StartSessionRequest, SubmitPromptRequest,
+    StartSessionRequest, SubmitPromptRequest, session_control_client::SessionControlClient,
 };
 
 fn workspace_root() -> PathBuf {
@@ -23,8 +23,8 @@ fn read_workspace_file(relative: &str) -> String {
 }
 
 #[tokio::test]
-async fn local_profile_release_validation_covers_status_extensions_compatibility_and_diagnostics(
-) -> Result<()> {
+async fn local_profile_release_validation_covers_status_extensions_compatibility_and_diagnostics()
+-> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -82,8 +82,8 @@ async fn local_profile_release_validation_covers_status_extensions_compatibility
 }
 
 #[tokio::test]
-async fn local_profile_release_validation_covers_filesystem_skills_and_direct_prompt_injection(
-) -> Result<()> {
+async fn local_profile_release_validation_covers_filesystem_skills_and_direct_prompt_injection()
+-> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -123,8 +123,8 @@ async fn local_profile_release_validation_covers_filesystem_skills_and_direct_pr
 }
 
 #[tokio::test]
-async fn v0_3_release_validation_covers_streaming_context_provider_and_approval_safety(
-) -> Result<()> {
+async fn v0_3_release_validation_covers_streaming_context_provider_and_approval_safety()
+-> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -307,8 +307,8 @@ async fn v0_3_3_release_validation_covers_resilience_diagnostics_and_degradation
 }
 
 #[tokio::test]
-async fn v0_4_release_validation_covers_learning_profile_candidate_and_lifecycle_evidence(
-) -> Result<()> {
+async fn v0_4_release_validation_covers_learning_profile_candidate_and_lifecycle_evidence()
+-> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -591,8 +591,8 @@ async fn v0_5_release_validation_covers_channel_stewardship_and_autonomy_surface
 }
 
 #[tokio::test]
-async fn v0_5_1_release_validation_covers_hardened_channel_delivery_audit_and_triggers(
-) -> Result<()> {
+async fn v0_5_1_release_validation_covers_hardened_channel_delivery_audit_and_triggers()
+-> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -941,8 +941,8 @@ async fn v0_5_2_release_validation_covers_transport_prompt_draft_goal_and_aggreg
 }
 
 #[tokio::test]
-async fn v0_5_3_release_validation_covers_proactive_learning_schedule_automation_and_diagnostics(
-) -> Result<()> {
+async fn v0_5_3_release_validation_covers_proactive_learning_schedule_automation_and_diagnostics()
+-> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -4072,7 +4072,7 @@ async fn spawn_profile_service(
 
 async fn wait_for_serving(endpoint: &str) -> Result<()> {
     use zen_agent_proto::control::{
-        health_control_client::HealthControlClient, HealthCheckRequest,
+        HealthCheckRequest, health_control_client::HealthControlClient,
     };
 
     for _ in 0..40 {
@@ -5042,10 +5042,21 @@ fn v0_13_3_release_closure_links_daily_usage_evidence_limits_and_rollback() {
     }
 
     for marker in [
-        "V0.13.3-M1", "V0.13.3-M2", "V0.13.3-M3", "V0.13.3-M4", "V0.13.3-M5",
-        "PreviewSkillDailyPlan", "service-owned", "read-only", "explicit confirmation",
-        "display-only", "known limitations", "rollback boundary", "serialized gate deferred",
-        "preserve operator-created packages", "preserve governance state",
+        "V0.13.3-M1",
+        "V0.13.3-M2",
+        "V0.13.3-M3",
+        "V0.13.3-M4",
+        "V0.13.3-M5",
+        "PreviewSkillDailyPlan",
+        "service-owned",
+        "read-only",
+        "explicit confirmation",
+        "display-only",
+        "known limitations",
+        "rollback boundary",
+        "serialized gate deferred",
+        "preserve operator-created packages",
+        "preserve governance state",
     ] {
         assert!(content.contains(marker), "missing v0.13.3 marker {marker}");
     }
@@ -5055,7 +5066,8 @@ fn v0_13_3_release_closure_links_daily_usage_evidence_limits_and_rollback() {
 fn v0_13_3_boundary_audit_keeps_daily_plans_read_only() {
     // extensions.rs owns the planner orchestration and delegates to recommend_skills
     let planner = read_workspace_file("crates/zen-agent-app/src/app/services/extensions.rs");
-    let projection = read_workspace_file("crates/zen-agent-app/src/extensions/skill_daily_plan_projection.rs");
+    let projection =
+        read_workspace_file("crates/zen-agent-app/src/extensions/skill_daily_plan_projection.rs");
     let client = read_workspace_file("crates/zen-agent-client/src/skill.rs");
     let cli = read_workspace_file("bins/zen-agent-cli/src/lib.rs");
     let chat = read_workspace_file("bins/zen-agent-cli/src/chat_repl.rs");
@@ -5068,16 +5080,213 @@ fn v0_13_3_boundary_audit_keeps_daily_plans_read_only() {
     assert!(cli.contains("preview_skill_daily_plan"));
     assert!(dashboard.contains("preview_skill_daily_plan"));
 
-    for (name, source) in [("projection", projection.as_str()), ("client", client.as_str()),
-        ("cli", cli.as_str()), ("tui", tui.as_str())] {
-        for forbidden in ["std::fs", "tokio::fs", "rusqlite", "sqlx::", "std::process::Command"] {
-            assert!(!source.contains(forbidden), "{name} gained forbidden fallback: {forbidden}");
+    for (name, source) in [
+        ("projection", projection.as_str()),
+        ("client", client.as_str()),
+        ("cli", cli.as_str()),
+        ("tui", tui.as_str()),
+    ] {
+        for forbidden in [
+            "std::fs",
+            "tokio::fs",
+            "rusqlite",
+            "sqlx::",
+            "std::process::Command",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "{name} gained forbidden fallback: {forbidden}"
+            );
         }
     }
 
     for source in [&cli, &chat, &tui, &dashboard] {
-        for forbidden in ["ensure_active", "execute_daily_plan", "execute_command_hint"] {
-            assert!(!source.contains(forbidden), "client gained plan execution: {forbidden}");
+        for forbidden in [
+            "ensure_active",
+            "execute_daily_plan",
+            "execute_command_hint",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "client gained plan execution: {forbidden}"
+            );
         }
+    }
+}
+
+#[test]
+fn v0_13_4_boundary_audit_freezes_privacy_attribution_and_advisory_governance() {
+    let proto = read_workspace_file("crates/zen-agent-proto/proto/zen_agent/control_plane.proto");
+    let schema = read_workspace_file("crates/zen-agent-adapters/src/sqlite/schema.rs");
+    let store = read_workspace_file(
+        "crates/zen-agent-adapters/src/sqlite/skill_effectiveness_feedback_store.rs",
+    );
+    let application =
+        read_workspace_file("crates/zen-agent-app/src/learning/skill_effectiveness.rs");
+    let recommendation =
+        read_workspace_file("crates/zen-agent-app/src/extensions/skill_recommendation.rs");
+    let grpc = read_workspace_file("bins/zen-agent-service/src/grpc.rs");
+    let client = read_workspace_file("crates/zen-agent-client/src/skill_effectiveness.rs");
+    let cli = read_workspace_file("bins/zen-agent-cli/src/skill_feedback.rs");
+    let chat = read_workspace_file("bins/zen-agent-cli/src/chat_repl.rs");
+    let tui = read_workspace_file("bins/zen-agent-tui/src/dashboard/skills_tab.rs");
+    let data_pump = read_workspace_file("bins/zen-agent-tui/src/dashboard/mod.rs");
+    let schema_feedback = schema
+        .split("CREATE TABLE IF NOT EXISTS skill_effectiveness_aggregates")
+        .nth(1)
+        .and_then(|tail| tail.split("CREATE TABLE IF NOT EXISTS tool_calls").next())
+        .unwrap_or_default();
+    let persisted_contract = format!("{schema_feedback}\n{store}");
+    let proto_feedback_contract = proto
+        .split("message RecordExplicitSkillFeedbackRequest")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("message GetSkillEffectivenessFeedbackRequest")
+                .next()
+        })
+        .unwrap_or_default();
+    for forbidden in [
+        "raw_prompt",
+        "prompt_preview",
+        "transcript",
+        "assistant_response",
+        "model_response",
+        "tool_input",
+        "tool_output",
+        "feedback_note",
+        "free_text",
+        "metadata_json",
+    ] {
+        assert!(
+            !persisted_contract.contains(forbidden),
+            "forbidden persisted field: {forbidden}"
+        );
+        assert!(
+            !proto_feedback_contract.contains(forbidden),
+            "forbidden feedback transport field: {forbidden}"
+        );
+    }
+    for marker in [
+        "skill_effectiveness_aggregates",
+        "skill_effectiveness_evidence",
+        "skill_effectiveness_idempotency_keys",
+        "checked_add",
+    ] {
+        assert!(
+            persisted_contract.contains(marker),
+            "missing bounded storage marker: {marker}"
+        );
+    }
+    assert!(application.contains("attribute_skill_terminal_outcome"));
+    for adjustment in [
+        "InsufficientData => 0",
+        "Healthy => 5",
+        "NeedsReview => -5",
+        "ConsiderDisable => -10",
+    ] {
+        assert!(
+            recommendation.contains(adjustment),
+            "missing adjustment rule: {adjustment}"
+        );
+    }
+    for thin_client in [&grpc, &client, &cli, &chat, &tui, &data_pump] {
+        for forbidden in ["negative_ratio", "0.30", "0.60"] {
+            assert!(
+                !thin_client.contains(forbidden),
+                "client-owned evaluation: {forbidden}"
+            );
+        }
+    }
+    assert!(grpc.contains("record_explicit_skill_feedback"));
+    assert!(grpc.contains("get_skill_effectiveness_feedback"));
+    let feedback_surfaces = format!("{cli}\n{tui}\n{data_pump}");
+    for forbidden in [
+        "set_skill_package_state(",
+        "activate_skill_version(",
+        "rollback_skill_version(",
+        "command_hint.parse",
+        "std::process::Command",
+    ] {
+        assert!(
+            !feedback_surfaces.contains(forbidden),
+            "feedback authority leak: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn v0_13_4_release_closure_links_effectiveness_evidence_limits_and_rollback() {
+    let paths = [
+        "docs/architecture/v0.13/v0.13.4/2026-07-12-zen-agent-v0.13.4-effectiveness-release-closure-design.md",
+        "docs/architecture/v0.13/v0.13.4/2026-07-12-zen-agent-v0.13.4-development-milestones.md",
+        "docs/plans/v0.13.4/2026-07-13-zen-agent-v0.13.4-m5-implementation-evidence.md",
+        "docs/plans/v0.13.4/2026-07-13-zen-agent-v0.13.4-m6-implementation-evidence.md",
+        "docs/architecture/v0.13/v0.13.4/2026-07-13-zen-agent-v0.13.4-release-closure.md",
+        "docs/operations/2026-07-13-zen-agent-v0.13.4-effectiveness-operator-guide.md",
+        "docs/operations/2026-07-13-zen-agent-v0.13.4-release-validation-notes.md",
+        "docs/operations/2026-07-13-zen-agent-v0.13.4-known-limitations.md",
+        "docs/operations/2026-07-13-zen-agent-v0.13.4-rollback-boundary.md",
+        "docs/quality/test-coverage-matrix.md",
+    ];
+    let content = paths
+        .iter()
+        .map(|path| read_workspace_file(path))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for marker in [
+        "V0.13.4-M1",
+        "V0.13.4-M2",
+        "V0.13.4-M3",
+        "V0.13.4-M4",
+        "V0.13.4-M5",
+        "V0.13.4-M6",
+        "helpful",
+        "unhelpful",
+        "needs-review",
+        "service-owned",
+        "bounded evidence",
+        "ambiguous multi-skill",
+        "display-only",
+        "No automatic governance",
+        "No free-text feedback",
+        "No guaranteed improvement",
+        "No perfect attribution",
+        "preserve operator-created packages",
+        "preserve governance state",
+        "preserve historical lifecycle effectiveness",
+        "preserve v0.13.0-v0.13.3 contracts",
+    ] {
+        assert!(content.contains(marker), "missing v0.13.4 marker: {marker}");
+    }
+}
+
+#[test]
+fn v0_13_line_release_closure_preserves_all_local_skill_contracts() {
+    let paths = [
+        "docs/architecture/v0.13/2026-07-10-zen-agent-v0.13-local-skills-daily-platform-design.md",
+        "docs/architecture/v0.13/v0.13.0/2026-07-11-zen-agent-v0.13.0-release-closure.md",
+        "docs/architecture/v0.13/v0.13.1/2026-07-11-zen-agent-v0.13.1-release-closure.md",
+        "docs/architecture/v0.13/v0.13.2/2026-07-12-zen-agent-v0.13.2-release-closure.md",
+        "docs/architecture/v0.13/v0.13.3/2026-07-12-zen-agent-v0.13.3-release-closure.md",
+        "docs/architecture/v0.13/v0.13.4/2026-07-13-zen-agent-v0.13.4-release-closure.md",
+        "docs/architecture/v0.13/2026-07-13-zen-agent-v0.13-release-closure.md",
+        "docs/quality/test-coverage-matrix.md",
+    ];
+    let content = paths
+        .iter()
+        .map(|path| read_workspace_file(path))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for marker in [
+        "v0.13.0 unified catalog",
+        "v0.13.1 deterministic recommendation",
+        "v0.13.2 authoring workflow",
+        "v0.13.3 daily usage UX",
+        "v0.13.4 effectiveness feedback",
+        "local-only",
+        "No remote marketplace",
+        "No arbitrary script execution",
+    ] {
+        assert!(content.contains(marker), "missing v0.13 marker: {marker}");
     }
 }

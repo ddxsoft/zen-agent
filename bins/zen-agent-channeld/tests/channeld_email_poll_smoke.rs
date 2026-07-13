@@ -165,7 +165,7 @@ async fn email_poll_loop_runs_until_shutdown_without_advancing_failed_checkpoint
     };
 
     let outcome =
-        zen_agent_channeld::email_poll::run_email_poll_loop(config, registry, submitter, async {})
+        zen_agent_channeld::email_poll::run_email_poll_loop(config, registry, submitter, std::future::pending())
             .await?;
 
     assert!(!outcome.checkpoint_advanced);

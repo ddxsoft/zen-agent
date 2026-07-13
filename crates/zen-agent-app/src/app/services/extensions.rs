@@ -719,7 +719,7 @@ impl ExtensionService {
             "{}:{}:{}",
             snapshot.catalog_scope().workspace_id(),
             snapshot.catalog_generated_at().unix_timestamp_nanos(),
-            request.session_id().unwrap_or("service")
+            "service"
         );
         for entry in snapshot
             .entries()
