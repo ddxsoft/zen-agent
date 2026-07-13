@@ -57,13 +57,14 @@ pub use autonomy::snapshot::{
     DelegationScopeSnapshot,
 };
 pub use channel::api::{
-    ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
-    FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
-    GatewaySubmitPromptResult,
+    ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult, ChannelPairingAction,
+    ConfigureChannelPairingRequest, FeishuCallbackIngressRequest, FeishuCallbackIngressResult,
+    FeishuTransportCheckRequest, GatewaySubmitPromptResult, SubmitChannelPairingRequest,
 };
+pub use channel::snapshot::build_channel_pairing_snapshot;
 pub use channel::snapshot::{
     ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
-    ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
+    ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelPairingSnapshot,
     ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
     ChannelTraceListItemSnapshot, ChannelTraceSnapshot, ChannelTransportPollSnapshot,
     ChannelTransportTestSnapshot, FeishuProductionConfigSnapshot, FeishuTransportCheckSnapshot,

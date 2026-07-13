@@ -69,3 +69,54 @@ pub struct FeishuTransportCheckRequest {
     pub adapter_id: String,
     pub operator_id: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigureChannelPairingRequest {
+    pub adapter_id: String,
+    pub policy: zen_agent_domain::ChannelPairingPolicy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelPairingAction {
+    Approve,
+    Reject,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct SubmitChannelPairingRequest {
+    pub adapter_id: String,
+    pub external_user_id: String,
+    pub external_thread_id: String,
+    pub code: zen_agent_domain::ChannelPairingCode,
+    pub action: ChannelPairingAction,
+}
+
+impl std::fmt::Debug for SubmitChannelPairingRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SubmitChannelPairingRequest")
+            .field("adapter_id", &self.adapter_id)
+            .field(
+                "external_user_summary",
+                &redacted_pairing_scope_summary("user", &self.external_user_id),
+            )
+            .field(
+                "external_thread_summary",
+                &redacted_pairing_scope_summary("thread", &self.external_thread_id),
+            )
+            .field("code", &"[REDACTED]")
+            .field("action", &self.action)
+            .finish()
+    }
+}
+
+fn redacted_pairing_scope_summary(label: &str, value: &str) -> String {
+    let suffix: String = value
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("{label}:***{suffix}")
+}

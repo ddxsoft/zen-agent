@@ -217,3 +217,64 @@ pub struct ChannelDeliveryWorkerStatusSnapshot {
     pub contention_state: String,
     pub backoff_reason: Option<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ChannelPairingSnapshot {
+    pub pairing_challenge_id: String,
+    pub channel_trace_id: Option<String>,
+    pub adapter_id: String,
+    pub external_user_summary: String,
+    pub external_thread_summary: String,
+    pub state: String,
+    pub attempt_count: u32,
+    pub max_attempts: u32,
+    pub expires_at: String,
+    pub created_at: String,
+    pub consumed_at: Option<String>,
+    pub binding_decision_id: Option<String>,
+    pub egress_event_id: Option<String>,
+    pub delivery_attempt_id: Option<String>,
+}
+
+pub fn build_channel_pairing_snapshot(
+    adapter_id: &str,
+    challenge: &zen_agent_domain::ChannelPairingChallenge,
+    binding_decision_id: Option<&str>,
+    egress_event_id: Option<&str>,
+    delivery_attempt_id: Option<&str>,
+) -> anyhow::Result<ChannelPairingSnapshot> {
+    use time::format_description::well_known::Rfc3339;
+
+    challenge.validate()?;
+    Ok(ChannelPairingSnapshot {
+        pairing_challenge_id: challenge.pairing_challenge_id.0.to_string(),
+        channel_trace_id: Some(challenge.channel_trace_id.0.to_string()),
+        adapter_id: adapter_id.to_owned(),
+        external_user_summary: pairing_scope_summary("user", &challenge.external_user_id),
+        external_thread_summary: pairing_scope_summary("thread", &challenge.external_thread_id),
+        state: challenge.state.as_str().to_owned(),
+        attempt_count: challenge.attempt_count,
+        max_attempts: challenge.max_attempts,
+        expires_at: challenge.expires_at.format(&Rfc3339)?,
+        created_at: challenge.created_at.format(&Rfc3339)?,
+        consumed_at: challenge
+            .consumed_at
+            .map(|value| value.format(&Rfc3339))
+            .transpose()?,
+        binding_decision_id: binding_decision_id.map(str::to_owned),
+        egress_event_id: egress_event_id.map(str::to_owned),
+        delivery_attempt_id: delivery_attempt_id.map(str::to_owned),
+    })
+}
+
+fn pairing_scope_summary(label: &str, value: &str) -> String {
+    let suffix: String = value
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("{label}:***{suffix}")
+}

@@ -4369,6 +4369,7 @@ dependencies = [
  "async-trait",
  "base64",
  "ed25519-dalek",
+ "hmac",
  "serde",
  "serde_json",
  "serde_yaml",
