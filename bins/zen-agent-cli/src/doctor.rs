@@ -245,3 +245,215 @@ pub fn resolve_doctor_endpoint_for_test(
     })
     .endpoint
 }
+fn classify_readiness(snapshot: ReadinessSnapshot) -> DoctorCheckResult {
+    if snapshot.summary.blocked_count > 0 || snapshot.overall_state.eq_ignore_ascii_case("blocked") {
+        let remediation = snapshot
+            .next_actions
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "Run `zen readiness` and resolve blocked checks.".to_owned());
+        DoctorCheckResult::fail(
+            "readiness_summary",
+            format!(
+                "{} readiness checks are blocked",
+                snapshot.summary.blocked_count
+            ),
+            remediation,
+        )
+    } else if snapshot.summary.warning_count > 0 {
+        DoctorCheckResult::warn(
+            "readiness_summary",
+            format!(
+                "{} readiness checks report warnings",
+                snapshot.summary.warning_count
+            ),
+            "Run `zen readiness` for check-level next actions.",
+        )
+    } else {
+        DoctorCheckResult::pass(
+            "readiness_summary",
+            format!(
+                "{} readiness checks are ready",
+                snapshot.summary.ready_count
+            ),
+        )
+    }
+}
+
+fn classify_mcp_servers(servers: Vec<McpServerOperatorSnapshot>) -> DoctorCheckResult {
+    let enabled = servers
+        .into_iter()
+        .filter(|server| server.enabled)
+        .collect::<Vec<_>>();
+    if enabled.is_empty() {
+        return DoctorCheckResult::pass(
+            "mcp_aggregate",
+            "no MCP servers configured or enabled",
+        );
+    }
+    let failed = enabled
+        .iter()
+        .filter(|server| {
+            server
+                .latest_check
+                .as_ref()
+                .is_some_and(|check| !check.runtime_state.eq_ignore_ascii_case("ready"))
+        })
+        .count();
+    if failed == enabled.len() {
+        DoctorCheckResult::fail(
+            "mcp_aggregate",
+            format!("all {failed} enabled MCP servers have failed latest checks"),
+            "Inspect each server with `zen mcp inspect <server-id>`.",
+        )
+    } else if failed > 0 {
+        DoctorCheckResult::warn(
+            "mcp_aggregate",
+            format!(
+                "{failed} of {} enabled MCP servers have failed latest checks",
+                enabled.len()
+            ),
+            "Inspect failed servers with `zen mcp inspect <server-id>`.",
+        )
+    } else {
+        DoctorCheckResult::pass(
+            "mcp_aggregate",
+            format!(
+                "{} enabled MCP servers have no failed latest checks",
+                enabled.len()
+            ),
+        )
+    }
+}
+
+#[doc(hidden)]
+pub fn classify_mcp_servers_for_test(
+    servers: Vec<McpServerOperatorSnapshot>,
+) -> DoctorCheckResult {
+    classify_mcp_servers(servers)
+}
+
+pub struct RealDoctorBackend;
+
+#[async_trait]
+impl DoctorBackend for RealDoctorBackend {
+    async fn probe(&self, endpoint: &str) -> Result<(), ClientError> {
+        zen_agent_client::probe_service(endpoint, std::time::Duration::from_secs(2)).await
+    }
+
+    async fn readiness(&self, endpoint: &str) -> Result<ReadinessSnapshot, ClientError> {
+        zen_agent_client::get_readiness(endpoint.to_owned(), Default::default()).await
+    }
+
+    async fn mcp_servers(
+        &self,
+        endpoint: &str,
+    ) -> Result<Vec<McpServerOperatorSnapshot>, ClientError> {
+        zen_agent_client::list_mcp_servers(endpoint.to_owned()).await
+    }
+}
+
+pub async fn run_doctor_command(options: DoctorOptions) -> DoctorReport {
+    run_doctor_with_backend(options, &RealDoctorBackend).await
+}
+
+pub async fn run_doctor_with_backend<B: DoctorBackend>(
+    options: DoctorOptions,
+    backend: &B,
+) -> DoctorReport {
+    let local = inspect_local_profile(&options);
+    let mut checks = Vec::with_capacity(5);
+
+    let Some(endpoint) = local.endpoint.as_deref() else {
+        checks.push(DoctorCheckResult::skipped(
+            "service_probe",
+            "service endpoint is unavailable because client_config.json is invalid",
+        ));
+        checks.push(DoctorCheckResult::skipped(
+            "readiness_summary",
+            "service probe did not run",
+        ));
+        checks.push(DoctorCheckResult::skipped(
+            "mcp_aggregate",
+            "service probe did not run",
+        ));
+        checks.push(local.profile_check);
+        checks.push(local.config_check);
+        return DoctorReport::from_checks(checks, false);
+    };
+
+    match backend.probe(endpoint).await {
+        Ok(()) => checks.push(DoctorCheckResult::pass(
+            "service_probe",
+            format!("service reachable at {endpoint}"),
+        )),
+        Err(error @ (ClientError::Unreachable { .. } | ClientError::Timeout { .. })) => {
+            checks.push(DoctorCheckResult::fail(
+                "service_probe",
+                zen_agent_client::format_client_error(&error),
+                "Start zen-agent-service and verify `--endpoint` or client_config.json.",
+            ));
+            checks.push(DoctorCheckResult::skipped(
+                "readiness_summary",
+                "service is unreachable",
+            ));
+            checks.push(DoctorCheckResult::skipped(
+                "mcp_aggregate",
+                "service is unreachable",
+            ));
+            checks.push(local.profile_check);
+            checks.push(local.config_check);
+            return DoctorReport::from_checks(checks, true);
+        }
+        Err(error) => {
+            checks.push(DoctorCheckResult::fail(
+                "service_probe",
+                zen_agent_client::format_client_error(&error),
+                "Verify service compatibility and retry the health check.",
+            ));
+            checks.push(DoctorCheckResult::skipped(
+                "readiness_summary",
+                "service probe failed",
+            ));
+            checks.push(DoctorCheckResult::skipped(
+                "mcp_aggregate",
+                "service probe failed",
+            ));
+            checks.push(local.profile_check);
+            checks.push(local.config_check);
+            return DoctorReport::from_checks(checks, false);
+        }
+    }
+
+    let readiness = match backend.readiness(endpoint).await {
+        Ok(snapshot) => classify_readiness(snapshot),
+        Err(error) => DoctorCheckResult::fail(
+            "readiness_summary",
+            zen_agent_client::format_client_error(&error),
+            "Run `zen readiness` after restoring service connectivity.",
+        ),
+    };
+    let stop_remote =
+        readiness.status == DoctorCheckStatus::Fail && !options.continue_on_failure;
+    checks.push(readiness);
+
+    if stop_remote {
+        checks.push(DoctorCheckResult::skipped(
+            "mcp_aggregate",
+            "readiness failed; rerun with --continue to inspect MCP state",
+        ));
+    } else {
+        checks.push(match backend.mcp_servers(endpoint).await {
+            Ok(servers) => classify_mcp_servers(servers),
+            Err(error) => DoctorCheckResult::fail(
+                "mcp_aggregate",
+                zen_agent_client::format_client_error(&error),
+                "Run `zen mcp list` and inspect service diagnostics.",
+            ),
+        });
+    }
+
+    checks.push(local.profile_check);
+    checks.push(local.config_check);
+    DoctorReport::from_checks(checks, false)
+}

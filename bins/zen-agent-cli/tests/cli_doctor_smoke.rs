@@ -1,4 +1,10 @@
-use std::fs;
+use async_trait::async_trait;
+use std::sync::{Arc, Mutex};
+use zen_agent_cli::doctor::{DoctorBackend, DoctorOptions};
+use zen_agent_client::{
+    ClientError, McpServerCheckEvidenceSnapshot, McpServerOperatorSnapshot, ReadinessSnapshot,
+    ReadinessSummarySnapshot,
+};use std::fs;
 use zen_agent_core::LocalProfileLayout;
 use zen_agent_cli::doctor::{
     inspect_local_checks_for_test,
@@ -97,5 +103,244 @@ fn explicit_endpoint_remains_usable_when_client_config_is_invalid() -> anyhow::R
         layout.profile_dir,
     );
     assert_eq!(endpoint.as_deref(), Some("http://127.0.0.1:61234"));
+    Ok(())
+}
+#[derive(Clone)]
+struct ScriptedDoctorBackend {
+    probe: Result<(), ClientError>,
+    readiness: Result<ReadinessSnapshot, ClientError>,
+    mcp: Result<Vec<McpServerOperatorSnapshot>, ClientError>,
+    calls: Arc<Mutex<Vec<&'static str>>>,
+}
+
+#[async_trait]
+impl DoctorBackend for ScriptedDoctorBackend {
+    async fn probe(&self, _endpoint: &str) -> Result<(), ClientError> {
+        self.calls.lock().unwrap().push("probe");
+        self.probe.clone()
+    }
+
+    async fn readiness(&self, _endpoint: &str) -> Result<ReadinessSnapshot, ClientError> {
+        self.calls.lock().unwrap().push("readiness");
+        self.readiness.clone()
+    }
+
+    async fn mcp_servers(
+        &self,
+        _endpoint: &str,
+    ) -> Result<Vec<McpServerOperatorSnapshot>, ClientError> {
+        self.calls.lock().unwrap().push("mcp");
+        self.mcp.clone()
+    }
+}
+
+fn ready_snapshot() -> ReadinessSnapshot {
+    ReadinessSnapshot {
+        snapshot_id: "doctor-ready".to_owned(),
+        generated_at: "2026-07-13T00:00:00Z".to_owned(),
+        workspace_id: "default".to_owned(),
+        session_id: None,
+        overall_state: "ready".to_owned(),
+        checks: Vec::new(),
+        summary: ReadinessSummarySnapshot {
+            ready_count: 1,
+            warning_count: 0,
+            blocked_count: 0,
+        },
+        next_actions: Vec::new(),
+        side_effects: "none".to_owned(),
+    }
+}
+
+fn blocked_snapshot() -> ReadinessSnapshot {
+    ReadinessSnapshot {
+        overall_state: "blocked".to_owned(),
+        summary: ReadinessSummarySnapshot {
+            ready_count: 0,
+            warning_count: 0,
+            blocked_count: 1,
+        },
+        next_actions: vec!["Configure a ready provider profile.".to_owned()],
+        ..ready_snapshot()
+    }
+}
+
+fn mcp_server(server_id: &str, runtime_state: &str) -> McpServerOperatorSnapshot {
+    McpServerOperatorSnapshot {
+        server_id: server_id.to_owned(),
+        display_name: server_id.to_owned(),
+        enabled: true,
+        transport: "stdio".to_owned(),
+        endpoint_summary: "local stdio".to_owned(),
+        network_egress_posture: "none".to_owned(),
+        tls_policy: "not_applicable".to_owned(),
+        runtime_state: runtime_state.to_owned(),
+        reason_code: format!("mcp.check.{runtime_state}"),
+        config_digest: "sha256:fixture".to_owned(),
+        startup_policy: "on_demand".to_owned(),
+        read_only: true,
+        credential_refs: Vec::new(),
+        trust_state: "trusted".to_owned(),
+        allowed_tool_name_prefixes: Vec::new(),
+        allowed_resource_uri_prefixes: Vec::new(),
+        latest_check: Some(McpServerCheckEvidenceSnapshot {
+            evidence_id: format!("evidence-{server_id}"),
+            workspace_id: "default".to_owned(),
+            server_id: server_id.to_owned(),
+            config_digest: "sha256:fixture".to_owned(),
+            runtime_state: runtime_state.to_owned(),
+            reason_code: format!("mcp.check.{runtime_state}"),
+            message: format!("MCP server is {runtime_state}"),
+            credential_refs: Vec::new(),
+            trust_state: "trusted".to_owned(),
+            startup_result: if runtime_state == "ready" {
+                "initialized"
+            } else {
+                "failed"
+            }
+            .to_owned(),
+            timeout_ms: 5_000,
+            tool_count: 0,
+            resource_count: 0,
+            degraded_resource_count: 0,
+            degraded_tool_count: 0,
+            transport: "stdio".to_owned(),
+            endpoint_summary: "local stdio".to_owned(),
+            network_egress_posture: "none".to_owned(),
+            tls_policy: "not_applicable".to_owned(),
+            response_byte_bound: 0,
+            transport_error_category: String::new(),
+            redaction_marker: "redacted".to_owned(),
+            checked_at: "2026-07-13T00:00:00Z".to_owned(),
+            runtime_kind: "system".to_owned(),
+            runtime_source: "path".to_owned(),
+            runtime_resolution_state: runtime_state.to_owned(),
+            runtime_version: String::new(),
+            runtime_path_label: "system-path".to_owned(),
+            runtime_reason_code: format!("runtime.{runtime_state}"),
+        }),
+        next_action: String::new(),
+        runtime_kind: "system".to_owned(),
+        runtime_source: "path".to_owned(),
+        runtime_resolution_state: runtime_state.to_owned(),
+        runtime_version: String::new(),
+        runtime_path_label: "system-path".to_owned(),
+        runtime_reason_code: format!("runtime.{runtime_state}"),
+        authorization_state: None,
+        authorization_reason_code: None,
+        authorization_expiry: None,
+        authorization_redaction_marker: None,
+    }
+}
+
+fn scripted_backend(
+    probe: Result<(), ClientError>,
+    readiness: ReadinessSnapshot,
+    mcp: Vec<McpServerOperatorSnapshot>,
+) -> ScriptedDoctorBackend {
+    ScriptedDoctorBackend {
+        probe,
+        readiness: Ok(readiness),
+        mcp: Ok(mcp),
+        calls: Arc::new(Mutex::new(Vec::new())),
+    }
+}
+
+async fn run_scripted(
+    profile_dir: std::path::PathBuf,
+    continue_on_failure: bool,
+    backend: &ScriptedDoctorBackend,
+) -> zen_agent_cli::doctor::DoctorReport {
+    zen_agent_cli::doctor::run_doctor_with_backend(
+        DoctorOptions {
+            endpoint: Some("http://127.0.0.1:50051".to_owned()),
+            profile_dir: Some(profile_dir),
+            continue_on_failure,
+        },
+        backend,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn doctor_passes_when_service_healthy() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path().join("profile");
+    std::fs::create_dir_all(&profile)?;
+    let backend = scripted_backend(Ok(()), ready_snapshot(), Vec::new());
+    let report = zen_agent_cli::doctor::run_doctor_with_backend(
+        DoctorOptions {
+            endpoint: Some("http://127.0.0.1:50051".to_owned()),
+            profile_dir: Some(profile),
+            continue_on_failure: false,
+        },
+        &backend,
+    )
+    .await;
+    assert!(report.ok);
+    assert_eq!(report.exit_code, 0);
+    assert_eq!(*backend.calls.lock().unwrap(), ["probe", "readiness", "mcp"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn doctor_fails_with_actionable_message_when_unreachable() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path().join("profile");
+    std::fs::create_dir_all(&profile)?;
+    for error in [
+        ClientError::Unreachable {
+            endpoint: "http://127.0.0.1:1".to_owned(),
+        },
+        ClientError::Timeout {
+            endpoint: "http://127.0.0.1:1".to_owned(),
+        },
+    ] {
+        let backend = scripted_backend(Err(error), ready_snapshot(), Vec::new());
+        let report = run_scripted(profile.clone(), false, &backend).await;
+        assert_eq!(report.exit_code, 2);
+        assert_eq!(*backend.calls.lock().unwrap(), ["probe"]);
+        assert_eq!(report.checks[1].status, DoctorCheckStatus::Skipped);
+        assert_eq!(report.checks[2].status, DoctorCheckStatus::Skipped);
+        assert_eq!(report.checks[3].status, DoctorCheckStatus::Pass);
+        assert!(report.checks[0].remediation.is_some());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_failure_stops_mcp_unless_continue_is_set() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path().join("profile");
+    std::fs::create_dir_all(&profile)?;
+    let stopped = scripted_backend(Ok(()), blocked_snapshot(), Vec::new());
+    let stopped_report = run_scripted(profile.clone(), false, &stopped).await;
+    assert_eq!(stopped_report.exit_code, 1);
+    assert_eq!(*stopped.calls.lock().unwrap(), ["probe", "readiness"]);
+    let continued = scripted_backend(Ok(()), blocked_snapshot(), Vec::new());
+    let _ = run_scripted(profile, true, &continued).await;
+    assert_eq!(
+        *continued.calls.lock().unwrap(),
+        ["probe", "readiness", "mcp"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_partial_failure_warns_and_all_failure_fails() -> anyhow::Result<()> {
+    let partial = zen_agent_cli::doctor::classify_mcp_servers_for_test(vec![
+        mcp_server("one", "ready"),
+        mcp_server("two", "blocked"),
+    ]);
+    let all = zen_agent_cli::doctor::classify_mcp_servers_for_test(vec![
+        mcp_server("one", "blocked"),
+        mcp_server("two", "blocked"),
+    ]);
+    assert_eq!(partial.status, DoctorCheckStatus::Warn);
+    assert_eq!(all.status, DoctorCheckStatus::Fail);
+    assert_eq!(
+        zen_agent_cli::doctor::classify_mcp_servers_for_test(Vec::new()).status,
+        DoctorCheckStatus::Pass,
+    );
     Ok(())
 }
