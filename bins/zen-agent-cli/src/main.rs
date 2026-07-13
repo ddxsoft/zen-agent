@@ -2575,14 +2575,13 @@ async fn run_cli(cli: Cli) -> Result<()> {
             json,
             continue_on_failure,
         } => {
-            let report = zen_agent_cli::doctor::run_doctor_command(
-                zen_agent_cli::doctor::DoctorOptions {
+            let report =
+                zen_agent_cli::doctor::run_doctor_command(zen_agent_cli::doctor::DoctorOptions {
                     endpoint,
                     profile_dir,
                     continue_on_failure,
-                },
-            )
-            .await;
+                })
+                .await;
             let rendered = if json {
                 zen_agent_cli::doctor::render_doctor_json(&report)?
             } else {

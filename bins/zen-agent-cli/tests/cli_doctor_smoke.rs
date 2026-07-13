@@ -1,16 +1,17 @@
 mod support;
 use async_trait::async_trait;
+use std::fs;
 use std::sync::{Arc, Mutex};
+use zen_agent_cli::doctor::{
+    inspect_local_checks_for_test, render_doctor_human, render_doctor_json, DoctorCheckResult,
+    DoctorCheckStatus, DoctorReport,
+};
 use zen_agent_cli::doctor::{DoctorBackend, DoctorOptions};
 use zen_agent_client::{
     ClientError, McpServerCheckEvidenceSnapshot, McpServerOperatorSnapshot, ReadinessSnapshot,
     ReadinessSummarySnapshot,
-};use std::fs;
-use zen_agent_core::LocalProfileLayout;
-use zen_agent_cli::doctor::{
-    inspect_local_checks_for_test,
-    render_doctor_human, render_doctor_json, DoctorCheckResult, DoctorCheckStatus, DoctorReport,
 };
+use zen_agent_core::LocalProfileLayout;
 
 fn sample_report() -> DoctorReport {
     DoctorReport::from_checks(
@@ -280,7 +281,10 @@ async fn doctor_passes_when_service_healthy() -> anyhow::Result<()> {
     .await;
     assert!(report.ok);
     assert_eq!(report.exit_code, 0);
-    assert_eq!(*backend.calls.lock().unwrap(), ["probe", "readiness", "mcp"]);
+    assert_eq!(
+        *backend.calls.lock().unwrap(),
+        ["probe", "readiness", "mcp"]
+    );
     Ok(())
 }
 
@@ -425,9 +429,7 @@ fn doctor_output_redacts_secret_bearing_messages() {
     let report = DoctorReport::from_checks(
         vec![DoctorCheckResult::fail(
             "service_probe",
-            zen_agent_client::redact_sensitive(
-                "Bearer SECRET_TOKEN tenant_access_token=TENANT_SECRET app_secret=APP_SECRET",
-            ),
+            "Bearer SECRET_TOKEN tenant_access_token=TENANT_SECRET app_secret=APP_SECRET",
             "Check service configuration.",
         )],
         false,

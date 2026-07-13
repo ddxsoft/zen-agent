@@ -35,12 +35,17 @@ pub struct DoctorCheckResult {
     pub remediation: Option<String>,
 }
 
+fn redact_output_text(value: impl Into<String>) -> String {
+    let value = value.into();
+    zen_agent_client::redact_sensitive(&value)
+}
+
 impl DoctorCheckResult {
     pub fn pass(name: &'static str, message: impl Into<String>) -> Self {
         Self {
             name,
             status: DoctorCheckStatus::Pass,
-            message: message.into(),
+            message: redact_output_text(message),
             remediation: None,
         }
     }
@@ -53,8 +58,8 @@ impl DoctorCheckResult {
         Self {
             name,
             status: DoctorCheckStatus::Warn,
-            message: message.into(),
-            remediation: Some(remediation.into()),
+            message: redact_output_text(message),
+            remediation: Some(redact_output_text(remediation)),
         }
     }
 
@@ -66,8 +71,8 @@ impl DoctorCheckResult {
         Self {
             name,
             status: DoctorCheckStatus::Fail,
-            message: message.into(),
-            remediation: Some(remediation.into()),
+            message: redact_output_text(message),
+            remediation: Some(redact_output_text(remediation)),
         }
     }
 
@@ -75,7 +80,7 @@ impl DoctorCheckResult {
         Self {
             name,
             status: DoctorCheckStatus::Skipped,
-            message: message.into(),
+            message: redact_output_text(message),
             remediation: None,
         }
     }
@@ -246,7 +251,8 @@ pub fn resolve_doctor_endpoint_for_test(
     .endpoint
 }
 fn classify_readiness(snapshot: ReadinessSnapshot) -> DoctorCheckResult {
-    if snapshot.summary.blocked_count > 0 || snapshot.overall_state.eq_ignore_ascii_case("blocked") {
+    if snapshot.summary.blocked_count > 0 || snapshot.overall_state.eq_ignore_ascii_case("blocked")
+    {
         let remediation = snapshot
             .next_actions
             .first()
@@ -286,10 +292,7 @@ fn classify_mcp_servers(servers: Vec<McpServerOperatorSnapshot>) -> DoctorCheckR
         .filter(|server| server.enabled)
         .collect::<Vec<_>>();
     if enabled.is_empty() {
-        return DoctorCheckResult::pass(
-            "mcp_aggregate",
-            "no MCP servers configured or enabled",
-        );
+        return DoctorCheckResult::pass("mcp_aggregate", "no MCP servers configured or enabled");
     }
     let failed = enabled
         .iter()
@@ -327,9 +330,7 @@ fn classify_mcp_servers(servers: Vec<McpServerOperatorSnapshot>) -> DoctorCheckR
 }
 
 #[doc(hidden)]
-pub fn classify_mcp_servers_for_test(
-    servers: Vec<McpServerOperatorSnapshot>,
-) -> DoctorCheckResult {
+pub fn classify_mcp_servers_for_test(servers: Vec<McpServerOperatorSnapshot>) -> DoctorCheckResult {
     classify_mcp_servers(servers)
 }
 
@@ -433,8 +434,7 @@ pub async fn run_doctor_with_backend<B: DoctorBackend>(
             "Run `zen readiness` after restoring service connectivity.",
         ),
     };
-    let stop_remote =
-        readiness.status == DoctorCheckStatus::Fail && !options.continue_on_failure;
+    let stop_remote = readiness.status == DoctorCheckStatus::Fail && !options.continue_on_failure;
     checks.push(readiness);
 
     if stop_remote {
