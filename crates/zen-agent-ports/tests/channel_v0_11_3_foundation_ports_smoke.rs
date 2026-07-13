@@ -2,11 +2,12 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     ChannelDeliveryQuotaChargeId, ChannelId, ChannelPairingChallengeId, ChannelPairingState,
-    ChannelTraceId, DeliveryAttemptId,
+    ChannelTraceId, ChannelTraceRecord, DeliveryAttemptId,
 };
 use zen_agent_ports::{
     ChannelDeliveryGovernanceStatePort, ChannelPairingAttemptRequest, ChannelPairingStorePort,
-    ChannelTraceQuery, ChannelTraceStorePort, RecordChannelDeliveryQuotaChargeRequest,
+    ChannelTraceProjectionRecord, ChannelTraceQuery, ChannelTraceStorePort,
+    RecordChannelDeliveryQuotaChargeRequest,
 };
 
 fn assert_ports(
@@ -56,5 +57,33 @@ fn v0_11_3_foundation_request_shapes_are_stable() {
         created_at: now,
     };
     let _trace_id = ChannelTraceId(Uuid::new_v4());
+    let _projection = ChannelTraceProjectionRecord {
+        trace: ChannelTraceRecord {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id: ChannelId(Uuid::new_v4()),
+            external_message_id: "message-1".to_owned(),
+            created_at: now,
+            updated_at: now,
+        },
+        adapter_id: "email.local".to_owned(),
+        channel_kind: "EMAIL".to_owned(),
+        ingress_disposition: Some("ACCEPTED".to_owned()),
+        binding_decision_kind: None,
+        binding_reason_summary: None,
+        session_id_summary: Some("session:***1234".to_owned()),
+        task_id_summary: Some("task:***5678".to_owned()),
+        command_outcome: None,
+        pairing_outcome: None,
+        egress_event_id: None,
+        delivery_attempt_id: None,
+        delivery_state: None,
+        governance_reason_code: None,
+        provider_message_id_summary: None,
+        adapter_payload_hash: None,
+        ingress_recorded_at: Some(now),
+        binding_decided_at: None,
+        egress_created_at: None,
+        delivery_updated_at: None,
+    };
     let _assert_ports = assert_ports;
 }

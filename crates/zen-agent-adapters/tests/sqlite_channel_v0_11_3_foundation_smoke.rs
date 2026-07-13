@@ -6,16 +6,18 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    Channel, ChannelCapability, ChannelDeliveryQuotaChargeId, ChannelDeliveryRateWindow, ChannelId,
-    ChannelKind, ChannelPairingChallenge, ChannelPairingChallengeId, ChannelPairingState,
-    ChannelRiskClass, ChannelThreadBinding, ChannelTraceId, ChannelTraceRecord, DeliveryAttempt,
-    DeliveryAttemptId, DeliveryAttemptState, EgressEvent, SessionId, SessionLifecycleState,
+    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability,
+    ChannelDeliveryQuotaChargeId, ChannelDeliveryRateWindow, ChannelId, ChannelIngressDiagnostic,
+    ChannelIngressDiagnosticId, ChannelKind, ChannelPairingChallenge, ChannelPairingChallengeId,
+    ChannelPairingState, ChannelRiskClass, ChannelThreadBinding, ChannelTraceId,
+    ChannelTraceRecord, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState, EgressEvent,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
     SessionRecord,
 };
 use zen_agent_ports::{
     ChannelDeliveryGovernanceStatePort, ChannelPairingAttemptOutcome, ChannelPairingAttemptRequest,
     ChannelPairingStorePort, ChannelStorePort, ChannelTraceQuery, ChannelTraceStorePort,
-    RecordChannelDeliveryQuotaChargeRequest, SessionStorePort,
+    RecordChannelDeliveryQuotaChargeRequest, RuntimeEventStorePort, SessionStorePort,
 };
 
 fn temp_sqlite_database_url(name: &str) -> String {
@@ -240,6 +242,146 @@ async fn trace_list_is_deterministic_and_clamped_to_one_hundred() -> Result<()> 
     assert_eq!(traces.len(), 100);
     assert_eq!(traces[0].external_message_id, "message-104");
     assert_eq!(traces[99].external_message_id, "message-005");
+    Ok(())
+}
+
+#[tokio::test]
+async fn trace_projection_joins_only_redaction_safe_stage_summaries() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-v0-11-3-trace-projection");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = create_trace_test_channel(&store, "feishu.trace-projection", now).await?;
+    let trace = store
+        .record_channel_trace(ChannelTraceRecord {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id: channel.channel_id.clone(),
+            external_message_id: "raw-external-message-id".to_owned(),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let session = store
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let thread = store
+        .upsert_thread_binding(ChannelThreadBinding::new(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            "thread-projection",
+            session.session_id.clone(),
+            "default",
+            now,
+        ))
+        .await?;
+    let decision = store
+        .record_binding_decision(
+            ChannelBindingDecision::approved(
+                ChannelBindingDecisionId(Uuid::new_v4()),
+                channel.channel_id.clone(),
+                "user-projection",
+                "thread-projection",
+                None,
+                Some(thread.thread_binding_id.clone()),
+                "raw binding reason fixture",
+                "operator:test",
+                now,
+            )
+            .with_channel_trace_id(trace.channel_trace_id.clone()),
+        )
+        .await?;
+    store
+        .record_ingress_diagnostic(
+            ChannelIngressDiagnostic::new(
+                ChannelIngressDiagnosticId(Uuid::new_v4()),
+                channel.channel_id.clone(),
+                "raw-external-message-id",
+                "thread-projection",
+                "user-projection",
+                "cursor-projection",
+                "sha256:ingress-payload",
+                now,
+                now,
+            )
+            .with_channel_trace_id(trace.channel_trace_id.clone())
+            .with_binding_decision_id(decision.binding_decision_id),
+        )
+        .await?;
+    let task_id = Uuid::new_v4();
+    store
+        .append_event(RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: session.session_id.clone(),
+            sequence_no: 1,
+            event_kind: RuntimeEventKind::ChannelPromptEvidenceRecorded,
+            payload_json: serde_json::json!({
+                "task_id": task_id.to_string(),
+                "channel_trace_id": trace.channel_trace_id.0.to_string(),
+                "prompt_text": "raw prompt fixture"
+            })
+            .to_string(),
+            recorded_at: now,
+        })
+        .await?;
+    let egress = store
+        .record_egress_event(
+            EgressEvent::assistant_response(
+                Uuid::new_v4(),
+                channel.channel_id,
+                thread.thread_binding_id,
+                "raw assistant fixture",
+                now,
+            )
+            .with_channel_trace_id(trace.channel_trace_id.clone()),
+        )
+        .await?;
+    store
+        .enqueue_delivery_attempt(
+            DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id, now)
+                .with_channel_trace_id(trace.channel_trace_id.clone())
+                .sent_with_provider_summary(
+                    "sha256:adapter-payload",
+                    Some("provider:***1234".to_owned()),
+                    now,
+                ),
+        )
+        .await?;
+
+    let projection = store
+        .inspect_channel_trace(&trace.channel_trace_id)
+        .await?
+        .expect("trace projection");
+    assert_eq!(projection.adapter_id, "feishu.trace-projection");
+    assert_eq!(
+        projection.binding_decision_kind.as_deref(),
+        Some("APPROVED")
+    );
+    assert_eq!(
+        projection.binding_reason_summary.as_deref(),
+        Some("binding:approved")
+    );
+    assert!(projection
+        .session_id_summary
+        .as_deref()
+        .is_some_and(|value| value.starts_with("session:***")));
+    assert!(projection
+        .task_id_summary
+        .as_deref()
+        .is_some_and(|value| value.starts_with("task:***")));
+    assert_eq!(projection.delivery_state.as_deref(), Some("SENT"));
+    assert_eq!(
+        projection.provider_message_id_summary.as_deref(),
+        Some("provider:***1234")
+    );
+    let debug = format!("{projection:?}");
+    assert!(!debug.contains("raw binding reason fixture"));
+    assert!(!debug.contains("raw prompt fixture"));
+    assert!(!debug.contains("raw assistant fixture"));
     Ok(())
 }
 

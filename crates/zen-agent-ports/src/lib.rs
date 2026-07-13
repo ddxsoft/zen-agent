@@ -82,7 +82,9 @@ pub use channel_stream_delivery::{
     ChannelStreamDraftRequest, ChannelStreamDraftResult, ChannelStreamFinalizeRequest,
     ChannelStreamUpdateRequest, DraftHandle, CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
 };
-pub use channel_trace_store::{ChannelTraceQuery, ChannelTraceStorePort};
+pub use channel_trace_store::{
+    ChannelTraceProjectionRecord, ChannelTraceQuery, ChannelTraceStorePort,
+};
 pub use channel_transport_registry::{
     ChannelCheckHandle, ChannelInboundHandle, ChannelOutboundHandle, ChannelStreamHandle,
     ChannelTransportRegistryDiagnostic, ChannelTransportRegistryPort,
