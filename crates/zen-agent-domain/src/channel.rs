@@ -30,6 +30,9 @@ pub struct EgressEventId(pub Uuid);
 pub struct DeliveryAttemptId(pub Uuid);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ChannelDeliveryQuotaChargeId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ChannelBindingDecisionId(pub Uuid);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -998,6 +1001,66 @@ pub fn evaluate_channel_delivery_governance(
         };
     }
     Allow
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelDeliveryRateWindow {
+    pub workspace_id: String,
+    pub channel_id: ChannelId,
+    pub window_started_at: OffsetDateTime,
+    pub window_ends_at: OffsetDateTime,
+    pub message_count: u64,
+    pub body_bytes: u64,
+    pub updated_at: OffsetDateTime,
+}
+
+impl ChannelDeliveryRateWindow {
+    pub fn validate(&self) -> Result<()> {
+        ensure_non_empty(
+            "channel delivery rate window workspace id",
+            &self.workspace_id,
+        )?;
+        ensure!(
+            self.message_count > 0,
+            "channel delivery rate window message count must be positive"
+        );
+        ensure!(
+            self.window_ends_at > self.window_started_at,
+            "channel delivery rate window end must follow start"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelDeliveryQuotaCharge {
+    pub quota_charge_id: ChannelDeliveryQuotaChargeId,
+    pub delivery_attempt_id: DeliveryAttemptId,
+    pub workspace_id: String,
+    pub channel_id: ChannelId,
+    pub message_count: u64,
+    pub body_bytes: u64,
+    pub created_at: OffsetDateTime,
+}
+
+impl ChannelDeliveryQuotaCharge {
+    pub fn validate(&self) -> Result<()> {
+        ensure_non_empty(
+            "channel delivery quota charge workspace id",
+            &self.workspace_id,
+        )?;
+        ensure!(
+            self.message_count > 0,
+            "channel delivery quota charge message count must be positive"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelDeliveryQuotaUsage {
+    pub message_count: u64,
+    pub body_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

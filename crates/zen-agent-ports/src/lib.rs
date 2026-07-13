@@ -4,8 +4,11 @@ mod background_job_store;
 mod budget;
 mod canary_promotion_store;
 mod channel_adapter;
+mod channel_delivery_governance;
+mod channel_pairing_store;
 mod channel_store;
 mod channel_stream_delivery;
+mod channel_trace_store;
 mod channel_transport_registry;
 mod channel_worker_lease;
 mod chat_model;
@@ -67,12 +70,19 @@ pub use channel_adapter::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelTransportPort, NormalizedChannelInbound,
     OutboundChannelMessage, TransportPollBatch, TransportSendOutcome, TransportTestResult,
 };
+pub use channel_delivery_governance::{
+    ChannelDeliveryGovernanceStatePort, RecordChannelDeliveryQuotaChargeRequest,
+};
+pub use channel_pairing_store::{
+    ChannelPairingAttemptOutcome, ChannelPairingAttemptRequest, ChannelPairingStorePort,
+};
 pub use channel_store::ChannelStorePort;
 pub use channel_stream_delivery::{
     ChannelStreamAbandonRequest, ChannelStreamCapability, ChannelStreamDeliveryPort,
     ChannelStreamDraftRequest, ChannelStreamDraftResult, ChannelStreamFinalizeRequest,
     ChannelStreamUpdateRequest, DraftHandle, CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
 };
+pub use channel_trace_store::{ChannelTraceQuery, ChannelTraceStorePort};
 pub use channel_transport_registry::{
     ChannelCheckHandle, ChannelInboundHandle, ChannelOutboundHandle, ChannelStreamHandle,
     ChannelTransportRegistryDiagnostic, ChannelTransportRegistryPort,
