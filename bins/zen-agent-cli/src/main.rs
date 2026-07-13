@@ -1,6 +1,10 @@
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 
+mod completions {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/completions.rs"));
+}
+
 #[derive(Debug, Parser)]
 pub(crate) struct Cli {
     #[arg(long)]
@@ -30,6 +34,10 @@ pub(crate) enum Command {
         json: bool,
         #[arg(long = "continue")]
         continue_on_failure: bool,
+    },
+    Completions {
+        #[arg(value_enum)]
+        shell: CompletionShell,
     },
     Call {
         #[arg(long)]
@@ -2515,6 +2523,11 @@ mod tests {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Command::Completions { shell } = &cli.command {
+        let stdout = std::io::stdout();
+        completions::write_completions(*shell, &mut stdout.lock())?;
+        return Ok(());
+    }
     let handle = std::thread::Builder::new()
         .name("zen-cli-runtime".to_owned())
         .stack_size(16 * 1024 * 1024)
@@ -2594,6 +2607,9 @@ async fn run_cli(cli: Cli) -> Result<()> {
     } = cli;
 
     match command {
+        Command::Completions { .. } => {
+            unreachable!("completions are handled synchronously before runtime initialization")
+        }
         Command::Call { method, params } => {
             let endpoint =
                 match zen_agent_cli::config::service_endpoint_with_profile(endpoint, profile_dir) {
@@ -2644,6 +2660,9 @@ async fn run_cli(cli: Cli) -> Result<()> {
 
 async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
     match command {
+        Command::Completions { .. } => {
+            unreachable!("completions are handled synchronously before runtime initialization")
+        }
         Command::Status { json } => {
             if json {
                 print_json_command_result(zen_agent_cli::run_status_json_command(endpoint)).await?;
