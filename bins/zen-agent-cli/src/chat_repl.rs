@@ -119,6 +119,11 @@ pub enum ChatSlashCommand {
     Skills,
     SkillRecommend(Option<String>),
     SkillExplain(String),
+    SkillFeedback {
+        stable_skill_name: String,
+        choice: zen_agent_client::ExplicitSkillFeedbackChoice,
+    },
+    Cancel,
     Skill(String),
     Unknown(String),
 }
@@ -138,6 +143,14 @@ struct ChatRuntimeState {
     event_mode: ChatEventMode,
     latest_approval_request_id: Option<String>,
     latest_user_prompt: Option<String>,
+    pending_skill_feedback: Option<PendingSkillFeedback>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingSkillFeedback {
+    stable_skill_name: String,
+    choice: zen_agent_client::ExplicitSkillFeedbackChoice,
+    request: zen_agent_client::RecordExplicitSkillFeedbackRequest,
 }
 
 impl ChatRuntimeState {
@@ -161,6 +174,7 @@ impl ChatRuntimeState {
             event_mode: args.event_mode.into(),
             latest_approval_request_id: None,
             latest_user_prompt: None,
+            pending_skill_feedback: None,
         })
     }
 
@@ -218,6 +232,7 @@ pub fn parse_chat_slash_command(line: &str) -> Option<ChatSlashCommand> {
         "/new" => ChatSlashCommand::New,
         "/approve" => ChatSlashCommand::Approve(rest.map(ToOwned::to_owned)),
         "/deny" => ChatSlashCommand::Deny(rest.map(ToOwned::to_owned)),
+        "/cancel" if rest.is_none() => ChatSlashCommand::Cancel,
         "/skills" if rest.is_none() => ChatSlashCommand::Skills,
         "/skills" => ChatSlashCommand::Unknown(trimmed.to_owned()),
         "/skill" => parse_skill_discovery_command(trimmed, rest),
@@ -242,7 +257,27 @@ fn parse_skill_discovery_command(trimmed: &str, rest: Option<&str>) -> ChatSlash
             .filter(|name| !name.chars().any(char::is_whitespace))
             .map(|name| ChatSlashCommand::SkillExplain(name.to_owned()))
             .unwrap_or_else(|| ChatSlashCommand::Unknown(trimmed.to_owned())),
+        "feedback" => parse_skill_feedback_command(trimmed, argument),
         _ => ChatSlashCommand::Skill(trimmed.to_owned()),
+    }
+}
+
+fn parse_skill_feedback_command(trimmed: &str, argument: Option<&str>) -> ChatSlashCommand {
+    let parts = argument
+        .map(|value| value.split_whitespace().collect::<Vec<_>>())
+        .unwrap_or_default();
+    if parts.len() != 2 {
+        return ChatSlashCommand::Unknown(trimmed.to_owned());
+    }
+    let choice = match parts[1] {
+        "helpful" => zen_agent_client::ExplicitSkillFeedbackChoice::Helpful,
+        "unhelpful" => zen_agent_client::ExplicitSkillFeedbackChoice::Unhelpful,
+        "needs-review" => zen_agent_client::ExplicitSkillFeedbackChoice::NeedsReview,
+        _ => return ChatSlashCommand::Unknown(trimmed.to_owned()),
+    };
+    ChatSlashCommand::SkillFeedback {
+        stable_skill_name: parts[0].to_owned(),
+        choice,
     }
 }
 
@@ -576,6 +611,7 @@ where
             continue;
         }
 
+        state.pending_skill_feedback = None;
         submit_and_stream_once(&mut state, trimmed, stdout, stderr).await?;
         stdout.write_all(b"\n").await?;
         stdout.flush().await?;
@@ -595,7 +631,10 @@ where
     O: FnMut(&ChatDailyPlanRequestObservation),
 {
     match command {
-        ChatSlashCommand::Quit => Ok(true),
+        ChatSlashCommand::Quit => {
+            state.pending_skill_feedback = None;
+            Ok(true)
+        }
         ChatSlashCommand::Status => {
             stderr
                 .write_all(
@@ -619,6 +658,7 @@ where
             Ok(false)
         }
         ChatSlashCommand::New => {
+            state.pending_skill_feedback = None;
             state.session_id = start_chat_session(&state.endpoint).await?;
             state.latest_approval_request_id = None;
             state.latest_user_prompt = None;
@@ -629,10 +669,12 @@ where
             Ok(false)
         }
         ChatSlashCommand::Approve(note) => {
+            state.pending_skill_feedback = None;
             respond_to_latest_approval(state, true, note, stderr).await?;
             Ok(false)
         }
         ChatSlashCommand::Deny(note) => {
+            state.pending_skill_feedback = None;
             respond_to_latest_approval(state, false, note, stderr).await?;
             Ok(false)
         }
@@ -711,7 +753,77 @@ where
             stderr.flush().await?;
             Ok(false)
         }
+        ChatSlashCommand::SkillFeedback {
+            stable_skill_name,
+            choice,
+        } => {
+            let confirmed = state
+                .pending_skill_feedback
+                .as_ref()
+                .is_some_and(|pending| {
+                    pending.stable_skill_name == stable_skill_name && pending.choice == choice
+                });
+            if !confirmed {
+                let request = crate::build_explicit_skill_feedback_request(
+                    stable_skill_name.clone(),
+                    None,
+                    choice,
+                )?;
+                state.pending_skill_feedback = Some(PendingSkillFeedback {
+                    stable_skill_name: stable_skill_name.clone(),
+                    choice,
+                    request,
+                });
+                stderr
+                    .write_all(
+                        format!(
+                            "confirm skill feedback for {stable_skill_name}: repeat the same command; /cancel to cancel\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await?;
+                stderr.flush().await?;
+                return Ok(false);
+            }
+
+            let pending = state
+                .pending_skill_feedback
+                .take()
+                .expect("confirmed pending feedback");
+            match crate::run_record_skill_feedback(state.endpoint.clone(), pending.request).await {
+                Ok(reply) => {
+                    stderr
+                        .write_all(
+                            format!(
+                                "skill feedback {}\n{}",
+                                reply.status,
+                                crate::format_skill_effectiveness_feedback(&reply.stable_snapshot)
+                            )
+                            .as_bytes(),
+                        )
+                        .await?;
+                }
+                Err(error) => {
+                    stderr
+                        .write_all(format!("skill feedback failed: {error}\n").as_bytes())
+                        .await?;
+                }
+            }
+            stderr.flush().await?;
+            Ok(false)
+        }
+        ChatSlashCommand::Cancel => {
+            let message = if state.pending_skill_feedback.take().is_some() {
+                "skill feedback canceled\n"
+            } else {
+                "nothing to cancel\n"
+            };
+            stderr.write_all(message.as_bytes()).await?;
+            stderr.flush().await?;
+            Ok(false)
+        }
         ChatSlashCommand::Skill(raw_directive) => {
+            state.pending_skill_feedback = None;
             let message = match parse_skill_directive(&raw_directive) {
                 Some(directive) => {
                     let outcome = state.active_skills.apply_directive(directive);

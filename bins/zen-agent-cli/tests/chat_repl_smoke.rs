@@ -191,6 +191,49 @@ fn slash_parser_accepts_required_commands() {
 }
 
 #[test]
+fn parses_skill_feedback_commands_as_closed_typed_choices() {
+    use zen_agent_cli::client::ExplicitSkillFeedbackChoice;
+
+    for (raw, choice) in [
+        (
+            "/skill feedback skill.demo helpful",
+            ExplicitSkillFeedbackChoice::Helpful,
+        ),
+        (
+            "/skill feedback skill.demo unhelpful",
+            ExplicitSkillFeedbackChoice::Unhelpful,
+        ),
+        (
+            "/skill feedback skill.demo needs-review",
+            ExplicitSkillFeedbackChoice::NeedsReview,
+        ),
+    ] {
+        assert_eq!(
+            parse_chat_slash_command(raw),
+            Some(ChatSlashCommand::SkillFeedback {
+                stable_skill_name: "skill.demo".to_owned(),
+                choice,
+            })
+        );
+    }
+    assert_eq!(
+        parse_chat_slash_command("/cancel"),
+        Some(ChatSlashCommand::Cancel)
+    );
+    for malformed in [
+        "/skill feedback",
+        "/skill feedback skill.demo",
+        "/skill feedback skill.demo future",
+        "/skill feedback skill.demo helpful note",
+    ] {
+        assert!(matches!(
+            parse_chat_slash_command(malformed),
+            Some(ChatSlashCommand::Unknown(_))
+        ));
+    }
+}
+
+#[test]
 fn chat_slash_latest_prompt_bound_preserves_unicode_scalars() {
     let prompt = format!("{}tail", "令".repeat(4_097));
     let bounded = bounded_latest_prompt(&prompt).expect("non-empty prompt");
