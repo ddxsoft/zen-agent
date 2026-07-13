@@ -43,3 +43,8 @@ required-features = ["test-helpers"]
 name = "chat_skill_smoke"
 path = "tests/chat_skill_smoke.rs"
 required-features = ["test-helpers"]
+
+[[test]]
+name = "permission_e2e_smoke"
+path = "tests/permission_e2e_smoke.rs"
+required-features = ["test-helpers"]

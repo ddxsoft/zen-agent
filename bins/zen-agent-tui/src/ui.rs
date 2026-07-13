@@ -2088,6 +2088,7 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
         let prefix = if idx == 0 { "composer: " } else { "          " };
         composer_lines.push(format!("{prefix}{line}"));
     }
+    composer_lines.push("keys: Ctrl+A approve | Ctrl+D deny".to_owned());
     composer_lines.push(format!("status: {}", state.status_line));
     let composer_height = (composer_lines.len() as u16 + 2).clamp(4, 8);
 

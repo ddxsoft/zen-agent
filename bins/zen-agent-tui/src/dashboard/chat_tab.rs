@@ -570,8 +570,10 @@ pub fn render_chat_tab_lines(
         let prefix = if idx == 0 { "composer: " } else { "          " };
         lines.push(format!("{prefix}{}", redact_chat_frame_value(line)));
     }
-    lines
-        .push("keys: Enter submit | Alt+Enter newline | Up/Down history | Ctrl+U clear".to_owned());
+    lines.push(
+        "keys: Enter submit | Alt+Enter newline | Up/Down history | Ctrl+U clear | Ctrl+A approve | Ctrl+D deny"
+            .to_owned(),
+    );
     lines.push(format!(
         "status: {}",
         redact_chat_frame_value(&state.status_line)
