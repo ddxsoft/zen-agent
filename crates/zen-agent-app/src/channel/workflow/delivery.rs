@@ -5,8 +5,8 @@ use zen_agent_domain::{
     summarize_channel_delivery_tick_result, ChannelDeliverySource,
     ChannelDeliveryWorkerLeaseRecord, ChannelKind, ChannelState, ChannelTaskDeliveryLink,
     ChannelTaskDeliveryLinkId, ChannelThreadBinding, ChannelThreadBindingId,
-    ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, EgressEvent, EgressEventId,
-    FeishuChannelReasonCode, TaskId, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
+    ChannelThreadBindingState, ChannelTraceId, DeliveryAttempt, DeliveryAttemptId, EgressEvent,
+    EgressEventId, FeishuChannelReasonCode, TaskId, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
     CHANNEL_DELIVERY_WORKER_LEASE_NAME,
 };
 use zen_agent_ports::{
@@ -37,7 +37,7 @@ pub async fn queue_channel_assistant_response(
         return Err(anyhow!("channel thread binding not found for session"));
     };
 
-    queue_channel_assistant_response_for_binding(channels, thread, body_text).await
+    queue_channel_assistant_response_for_binding(channels, thread, body_text, None).await
 }
 
 pub async fn queue_channel_assistant_response_for_thread(
@@ -55,7 +55,7 @@ pub async fn queue_channel_assistant_response_for_thread(
         return Err(anyhow!("channel thread binding not found"));
     };
 
-    queue_channel_assistant_response_for_binding(channels, thread, body_text).await
+    queue_channel_assistant_response_for_binding(channels, thread, body_text, None).await
 }
 
 pub async fn queue_channel_task_completion_delivery(
@@ -72,18 +72,24 @@ pub async fn queue_channel_task_completion_delivery(
     };
     let purpose = CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY;
     if let Some(existing) = channels.get_task_delivery_link(&task_id, purpose).await? {
-        return Ok(Some(QueuedChannelDeliverySnapshot {
-            egress_event_id: existing.egress_event_id.0.to_string(),
-            delivery_attempt_id: existing.delivery_attempt_id.0.to_string(),
-            delivery_state: "LINKED".to_owned(),
-        }));
+        return Ok(Some(linked_delivery_snapshot(channels, existing).await?));
     }
 
     let task_id_summary = format!("task:***{}", &task_id.0.to_string()[28..]);
     let source = ChannelDeliverySource::task_completion_reply(task_id_summary);
     source.validate()?;
+    let trace_id = parse_evidence_trace_id(evidence.channel_trace_id.as_deref())?;
+    let thread_binding_id = ChannelThreadBindingId(Uuid::parse_str(thread_binding_id)?);
+    let Some(thread) = channels
+        .list_thread_bindings(None)
+        .await?
+        .into_iter()
+        .find(|binding| binding.thread_binding_id == thread_binding_id)
+    else {
+        return Err(anyhow!("channel thread binding not found"));
+    };
     let queued =
-        queue_channel_assistant_response_for_thread(channels, thread_binding_id, assistant_text)
+        queue_channel_assistant_response_for_binding(channels, thread, assistant_text, trace_id)
             .await?;
     channels
         .record_task_delivery_link(ChannelTaskDeliveryLink {
@@ -113,11 +119,7 @@ pub async fn record_channel_stream_finalized_delivery(
     };
     let purpose = CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY;
     if let Some(existing) = channels.get_task_delivery_link(&task_id, purpose).await? {
-        return Ok(Some(QueuedChannelDeliverySnapshot {
-            egress_event_id: existing.egress_event_id.0.to_string(),
-            delivery_attempt_id: existing.delivery_attempt_id.0.to_string(),
-            delivery_state: "LINKED".to_owned(),
-        }));
+        return Ok(Some(linked_delivery_snapshot(channels, existing).await?));
     }
 
     let thread_binding_id = ChannelThreadBindingId(Uuid::parse_str(thread_binding_id)?);
@@ -134,20 +136,21 @@ pub async fn record_channel_stream_finalized_delivery(
     ChannelDeliverySource::stream_finalized_reply(task_id_summary).validate()?;
 
     let now = OffsetDateTime::now_utc();
-    let egress = channels
-        .record_egress_event(EgressEvent::assistant_response(
-            Uuid::new_v4(),
-            thread.channel_id,
-            thread.thread_binding_id,
-            assistant_text,
-            now,
-        ))
-        .await?;
+    let trace_id = parse_evidence_trace_id(evidence.channel_trace_id.as_deref())?;
+    let mut egress_record = EgressEvent::assistant_response(
+        Uuid::new_v4(),
+        thread.channel_id,
+        thread.thread_binding_id,
+        assistant_text,
+        now,
+    );
+    egress_record.channel_trace_id = trace_id.clone();
+    let egress = channels.record_egress_event(egress_record).await?;
+    let mut attempt_record =
+        DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now);
+    attempt_record.channel_trace_id = trace_id;
     let attempt = channels
-        .enqueue_delivery_attempt(
-            DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now)
-                .sent(adapter_payload_hash, now),
-        )
+        .enqueue_delivery_attempt(attempt_record.sent(adapter_payload_hash, now))
         .await?;
     channels
         .record_task_delivery_link(ChannelTaskDeliveryLink {
@@ -160,6 +163,10 @@ pub async fn record_channel_stream_finalized_delivery(
         })
         .await?;
     Ok(Some(QueuedChannelDeliverySnapshot {
+        channel_trace_id: attempt
+            .channel_trace_id
+            .as_ref()
+            .map(|trace_id| trace_id.0.to_string()),
         egress_event_id: egress.egress_event_id.0.to_string(),
         delivery_attempt_id: attempt.delivery_attempt_id.0.to_string(),
         delivery_state: attempt.state.as_str().to_owned(),
@@ -188,28 +195,69 @@ async fn queue_channel_assistant_response_for_binding(
     channels: &dyn ChannelStorePort,
     thread: ChannelThreadBinding,
     body_text: String,
+    channel_trace_id: Option<ChannelTraceId>,
 ) -> Result<QueuedChannelDeliverySnapshot> {
     let now = OffsetDateTime::now_utc();
-    let egress = channels
-        .record_egress_event(EgressEvent::assistant_response(
-            Uuid::new_v4(),
-            thread.channel_id,
-            thread.thread_binding_id,
-            body_text,
-            now,
-        ))
-        .await?;
-    let attempt = channels
-        .enqueue_delivery_attempt(DeliveryAttempt::queued(
-            Uuid::new_v4(),
-            egress.egress_event_id.clone(),
-            now,
-        ))
-        .await?;
+    let mut egress_record = EgressEvent::assistant_response(
+        Uuid::new_v4(),
+        thread.channel_id,
+        thread.thread_binding_id,
+        body_text,
+        now,
+    );
+    egress_record.channel_trace_id = channel_trace_id.clone();
+    let egress = channels.record_egress_event(egress_record).await?;
+    let mut attempt_record =
+        DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now);
+    attempt_record.channel_trace_id = channel_trace_id;
+    let attempt = channels.enqueue_delivery_attempt(attempt_record).await?;
     Ok(QueuedChannelDeliverySnapshot {
+        channel_trace_id: attempt
+            .channel_trace_id
+            .as_ref()
+            .map(|trace_id| trace_id.0.to_string()),
         egress_event_id: egress.egress_event_id.0.to_string(),
         delivery_attempt_id: attempt.delivery_attempt_id.0.to_string(),
         delivery_state: attempt.state.as_str().to_owned(),
+    })
+}
+
+async fn linked_delivery_snapshot(
+    channels: &dyn ChannelStorePort,
+    link: ChannelTaskDeliveryLink,
+) -> Result<QueuedChannelDeliverySnapshot> {
+    let attempt = channels
+        .get_delivery_attempt(&link.delivery_attempt_id)
+        .await?;
+    Ok(QueuedChannelDeliverySnapshot {
+        channel_trace_id: attempt
+            .as_ref()
+            .and_then(|attempt| attempt.channel_trace_id.as_ref())
+            .map(|trace_id| trace_id.0.to_string()),
+        egress_event_id: link.egress_event_id.0.to_string(),
+        delivery_attempt_id: link.delivery_attempt_id.0.to_string(),
+        delivery_state: "LINKED".to_owned(),
+    })
+}
+
+fn parse_evidence_trace_id(value: Option<&str>) -> Result<Option<ChannelTraceId>> {
+    value
+        .map(|value| Uuid::parse_str(value).map(ChannelTraceId))
+        .transpose()
+        .map_err(Into::into)
+}
+
+fn summarize_provider_message_id(value: Option<&str>) -> Option<String> {
+    value.filter(|value| !value.is_empty()).map(|value| {
+        let suffix = value
+            .chars()
+            .rev()
+            .take(4)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect::<String>();
+        format!("provider:***{suffix}")
     })
 }
 
@@ -464,13 +512,15 @@ pub async fn tick_channel_transport_delivery(
             ChannelOutboundHandle::ChannelTransport(transport) => {
                 match transport.send_outbound(outbound.clone()).await {
                     Ok(outcome) => {
-                        let payload_hash = compute_payload_hash(&format!(
-                            "{}:{}",
-                            outbound.payload_json,
-                            outcome.provider_message_id.unwrap_or_default()
-                        ));
+                        let payload_hash = compute_payload_hash(&outbound.payload_json);
+                        let provider_summary =
+                            summarize_provider_message_id(outcome.provider_message_id.as_deref());
                         let _ = channels
-                            .update_delivery_attempt(in_progress.sent(payload_hash, now))
+                            .update_delivery_attempt(in_progress.sent_with_provider_summary(
+                                payload_hash,
+                                provider_summary,
+                                now,
+                            ))
                             .await?;
                         result.sent += 1;
                     }
@@ -630,7 +680,11 @@ pub async fn tick_feishu_delivery(
             .await?;
         if send.reason_code == FeishuChannelReasonCode::DeliveryReady {
             let _ = channels
-                .update_delivery_attempt(in_progress.sent(send.adapter_payload_hash, now))
+                .update_delivery_attempt(in_progress.sent_with_provider_summary(
+                    send.adapter_payload_hash,
+                    send.provider_message_id_summary,
+                    now,
+                ))
                 .await?;
             result.sent += 1;
         } else if send.retryable && in_progress.retry_count + 1 < in_progress.max_attempts {

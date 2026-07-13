@@ -171,6 +171,7 @@ pub struct ChannelIngressDiagnosticSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelDeliveryAttemptSnapshot {
     pub delivery_attempt_id: String,
+    pub channel_trace_id: Option<String>,
     pub egress_event_id: String,
     pub thread_binding_id: String,
     pub state: String,
@@ -181,10 +182,12 @@ pub struct ChannelDeliveryAttemptSnapshot {
     pub last_error: String,
     pub terminal_reason: String,
     pub adapter_payload_hash: String,
+    pub provider_message_id_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedChannelDeliverySnapshot {
+    pub channel_trace_id: Option<String>,
     pub egress_event_id: String,
     pub delivery_attempt_id: String,
     pub delivery_state: String,

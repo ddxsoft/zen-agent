@@ -123,6 +123,7 @@ async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_tr
     let attempts = service.channel().list_channel_delivery_attempts(10).await?;
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].state, "QUEUED");
+    assert_eq!(attempts[0].channel_trace_id, result.channel_trace_id);
 
     let task = service
         .task()
@@ -241,6 +242,7 @@ async fn task_completion_queues_channel_delivery_from_prompt_evidence() -> anyho
     let attempts = service.channel().list_channel_delivery_attempts(10).await?;
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].state, "QUEUED");
+    assert_eq!(attempts[0].channel_trace_id, accepted.channel_trace_id);
     Ok(())
 }
 
@@ -836,6 +838,15 @@ async fn email_transport_send_tick_uses_delivery_outbox_lifecycle() -> anyhow::R
     let attempts = service.channel().list_channel_delivery_attempts(10).await?;
     assert_eq!(attempts[0].state, "SENT");
     assert!(!attempts[0].adapter_payload_hash.is_empty());
+    assert_eq!(
+        attempts[0].provider_message_id_summary.as_deref(),
+        Some("provider:***ault")
+    );
+    assert!(!attempts[0]
+        .provider_message_id_summary
+        .as_deref()
+        .unwrap_or_default()
+        .contains("fixture-send-email.default"));
     Ok(())
 }
 

@@ -993,6 +993,10 @@ impl ChannelService {
                 .await?;
             snapshots.push(ChannelDeliveryAttemptSnapshot {
                 delivery_attempt_id: attempt.delivery_attempt_id.0.to_string(),
+                channel_trace_id: attempt
+                    .channel_trace_id
+                    .as_ref()
+                    .map(|trace_id| trace_id.0.to_string()),
                 egress_event_id: attempt.egress_event_id.0.to_string(),
                 thread_binding_id: egress
                     .as_ref()
@@ -1006,6 +1010,7 @@ impl ChannelService {
                 last_error: attempt.last_error.unwrap_or_default(),
                 terminal_reason: attempt.terminal_reason.unwrap_or_default(),
                 adapter_payload_hash: attempt.adapter_payload_hash.unwrap_or_default(),
+                provider_message_id_summary: attempt.provider_message_id_summary,
             });
         }
         Ok(snapshots)
