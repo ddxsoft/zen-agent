@@ -727,8 +727,11 @@ pub enum ChannelBindingDecisionKind {
     Rejected,
     Reset,
     Rebound,
+    PairingApproved,
+    PairingRejected,
+    PairingExpired,
+    PairingLocked,
 }
-
 impl ChannelBindingDecisionKind {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -737,10 +740,13 @@ impl ChannelBindingDecisionKind {
             Self::Rejected => "REJECTED",
             Self::Reset => "RESET",
             Self::Rebound => "REBOUND",
+            Self::PairingApproved => "PAIRING_APPROVED",
+            Self::PairingRejected => "PAIRING_REJECTED",
+            Self::PairingExpired => "PAIRING_EXPIRED",
+            Self::PairingLocked => "PAIRING_LOCKED",
         }
     }
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IngressEventKind {
     MessageReceived,
@@ -804,7 +810,6 @@ pub enum ChannelDeliveryPurpose {
     Scheduled,
     Delegated,
 }
-
 impl ChannelDeliveryPurpose {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -817,7 +822,11 @@ impl ChannelDeliveryPurpose {
         }
     }
 }
-
+impl Default for ChannelDeliveryPurpose {
+    fn default() -> Self {
+        Self::TaskCompletionReply
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelDeliveryGovernanceReason {
     ChannelMissing,
@@ -1144,6 +1153,41 @@ pub fn build_delivery_target(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelPairingPolicy {
+    pub enabled: bool,
+    pub ttl_seconds: u32,
+    pub max_attempts: u32,
+    pub code_derivation_key_ref: Option<String>,
+}
+impl Default for ChannelPairingPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ttl_seconds: 600,
+            max_attempts: 5,
+            code_derivation_key_ref: None,
+        }
+    }
+}
+impl ChannelPairingPolicy {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            (60..=3600).contains(&self.ttl_seconds),
+            "channel pairing ttl must be 60..=3600 seconds"
+        );
+        ensure!(
+            (1..=10).contains(&self.max_attempts),
+            "channel pairing max attempts must be 1..=10"
+        );
+        if self.enabled {
+            let key_ref = self.code_derivation_key_ref.as_deref().unwrap_or_default();
+            ensure_non_empty("channel pairing code derivation key ref", key_ref)?;
+            crate::CredentialReference::new(key_ref.to_owned())?;
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Channel {
     pub channel_id: ChannelId,
     pub kind: ChannelKind,
@@ -1151,10 +1195,11 @@ pub struct Channel {
     pub state: ChannelState,
     pub risk_class: ChannelRiskClass,
     pub capabilities: Vec<ChannelCapability>,
+    #[serde(default)]
+    pub pairing_policy: ChannelPairingPolicy,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
-
 impl Channel {
     pub fn new(
         channel_id: ChannelId,
@@ -1171,11 +1216,11 @@ impl Channel {
             state: ChannelState::Disabled,
             risk_class,
             capabilities,
+            pairing_policy: ChannelPairingPolicy::default(),
             created_at: now,
             updated_at: now,
         }
     }
-
     pub fn validate(&self) -> Result<()> {
         ensure!(
             !self.adapter_id.trim().is_empty(),
@@ -1185,10 +1230,10 @@ impl Channel {
             !self.capabilities.is_empty(),
             "channel capabilities are required"
         );
+        self.pairing_policy.validate()?;
         Ok(())
     }
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelIdentityBinding {
     pub identity_binding_id: ChannelIdentityBindingId,
@@ -1550,10 +1595,13 @@ pub struct EgressEvent {
     pub channel_id: ChannelId,
     pub thread_binding_id: ChannelThreadBindingId,
     pub kind: EgressEventKind,
+    #[serde(default)]
+    pub delivery_purpose: ChannelDeliveryPurpose,
+    #[serde(default)]
+    pub delivery_reference_id: Option<String>,
     pub body_text: String,
     pub created_at: OffsetDateTime,
 }
-
 impl EgressEvent {
     pub fn assistant_response(
         egress_event_id: Uuid,
@@ -1568,25 +1616,73 @@ impl EgressEvent {
             channel_id,
             thread_binding_id,
             kind: EgressEventKind::AssistantResponse,
+            delivery_purpose: ChannelDeliveryPurpose::TaskCompletionReply,
+            delivery_reference_id: None,
             body_text: body_text.into(),
             created_at: now,
         }
     }
-
+    pub fn pairing_template(
+        egress_event_id: Uuid,
+        channel_trace_id: ChannelTraceId,
+        channel_id: ChannelId,
+        thread_binding_id: ChannelThreadBindingId,
+        delivery_purpose: ChannelDeliveryPurpose,
+        delivery_reference_id: impl Into<String>,
+        template_key: &str,
+        now: OffsetDateTime,
+    ) -> Self {
+        Self {
+            egress_event_id: EgressEventId(egress_event_id),
+            channel_trace_id: Some(channel_trace_id),
+            channel_id,
+            thread_binding_id,
+            kind: EgressEventKind::AssistantResponse,
+            delivery_purpose,
+            delivery_reference_id: Some(delivery_reference_id.into()),
+            body_text: format!("template:{template_key}"),
+            created_at: now,
+        }
+    }
     pub fn with_channel_trace_id(mut self, channel_trace_id: ChannelTraceId) -> Self {
         self.channel_trace_id = Some(channel_trace_id);
         self
     }
-
     pub fn validate(&self) -> Result<()> {
         ensure!(
             !self.body_text.trim().is_empty(),
             "egress body text is required"
         );
+        let pairing = matches!(
+            self.delivery_purpose,
+            ChannelDeliveryPurpose::PairingChallenge | ChannelDeliveryPurpose::PairingResult
+        );
+        ensure!(
+            pairing
+                == self
+                    .delivery_reference_id
+                    .as_deref()
+                    .is_some_and(|v| !v.trim().is_empty()),
+            "pairing delivery reference must exist only for pairing purposes"
+        );
+        if pairing {
+            let expected = match self.delivery_purpose {
+                ChannelDeliveryPurpose::PairingChallenge => "template:channel_pairing_challenge_v1",
+                ChannelDeliveryPurpose::PairingResult => "template:channel_pairing_result_v1",
+                _ => unreachable!(),
+            };
+            ensure!(
+                self.body_text == expected,
+                "pairing egress must store fixed template metadata"
+            );
+            ensure!(
+                self.channel_trace_id.is_some(),
+                "pairing egress requires channel trace id"
+            );
+        }
         Ok(())
     }
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeliveryAttempt {
     pub delivery_attempt_id: DeliveryAttemptId,

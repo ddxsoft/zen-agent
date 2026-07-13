@@ -949,3 +949,86 @@ fn delivery_attempt_accepts_only_redacted_provider_summary() {
     invalid.provider_message_id_summary = Some("raw-provider-message-id".to_owned());
     assert!(invalid.validate().is_err());
 }
+
+#[test]
+fn channel_pairing_policy_is_default_off_and_bounded() {
+    use zen_agent_domain::ChannelPairingPolicy;
+    let disabled = ChannelPairingPolicy::default();
+    assert!(!disabled.enabled);
+    assert_eq!(disabled.ttl_seconds, 600);
+    assert_eq!(disabled.max_attempts, 5);
+    assert!(disabled.code_derivation_key_ref.is_none());
+    disabled.validate().unwrap();
+
+    let enabled = ChannelPairingPolicy {
+        enabled: true,
+        ttl_seconds: 600,
+        max_attempts: 5,
+        code_derivation_key_ref: Some("credential.channel.pairing".to_owned()),
+    };
+    enabled.validate().unwrap();
+    for invalid in [
+        ChannelPairingPolicy {
+            ttl_seconds: 59,
+            ..enabled.clone()
+        },
+        ChannelPairingPolicy {
+            ttl_seconds: 3601,
+            ..enabled.clone()
+        },
+        ChannelPairingPolicy {
+            max_attempts: 0,
+            ..enabled.clone()
+        },
+        ChannelPairingPolicy {
+            max_attempts: 11,
+            ..enabled.clone()
+        },
+        ChannelPairingPolicy {
+            code_derivation_key_ref: None,
+            ..enabled
+        },
+    ] {
+        assert!(invalid.validate().is_err());
+    }
+}
+
+#[test]
+fn pairing_decisions_and_egress_references_are_explicit() {
+    use zen_agent_domain::{ChannelBindingDecisionKind, ChannelDeliveryPurpose};
+    assert_eq!(
+        ChannelBindingDecisionKind::PairingApproved.as_str(),
+        "PAIRING_APPROVED"
+    );
+    assert_eq!(
+        ChannelBindingDecisionKind::PairingRejected.as_str(),
+        "PAIRING_REJECTED"
+    );
+    assert_eq!(
+        ChannelBindingDecisionKind::PairingExpired.as_str(),
+        "PAIRING_EXPIRED"
+    );
+    assert_eq!(
+        ChannelBindingDecisionKind::PairingLocked.as_str(),
+        "PAIRING_LOCKED"
+    );
+
+    let now = OffsetDateTime::now_utc();
+    let challenge_id = Uuid::new_v4().to_string();
+    let egress = EgressEvent::pairing_template(
+        Uuid::new_v4(),
+        ChannelTraceId(Uuid::new_v4()),
+        ChannelId(Uuid::new_v4()),
+        ChannelThreadBindingId(Uuid::new_v4()),
+        ChannelDeliveryPurpose::PairingChallenge,
+        challenge_id.clone(),
+        "channel_pairing_challenge_v1",
+        now,
+    );
+    egress.validate().unwrap();
+    assert_eq!(
+        egress.delivery_reference_id.as_deref(),
+        Some(challenge_id.as_str())
+    );
+    assert_eq!(egress.body_text, "template:channel_pairing_challenge_v1");
+}
