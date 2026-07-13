@@ -242,6 +242,24 @@ impl DashboardPanels {
             .is_some()
     }
 
+    pub fn set_skills_feedback_result(
+        &mut self,
+        skill_name: String,
+        snapshot: crate::client::RecordExplicitSkillFeedbackSnapshot,
+    ) -> bool {
+        self.panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .map(|panel| panel.set_feedback_result(skill_name, snapshot))
+            .is_some()
+    }
+
+    pub fn set_skills_feedback_error(&mut self, message: String) -> bool {
+        self.panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .map(|panel| panel.set_feedback_error(message))
+            .is_some()
+    }
+
     #[doc(hidden)]
     pub fn sync_skills_chat_context(&mut self, session_id: Option<String>) -> bool {
         let (active_skills, recent_prompt) = self
@@ -1034,6 +1052,10 @@ pub enum DashboardDataEvent {
         skill_name: String,
         result: Result<(), String>,
     },
+    SkillsFeedback {
+        skill_name: String,
+        result: Result<crate::client::RecordExplicitSkillFeedbackSnapshot, String>,
+    },
     Tasks(Result<Vec<crate::client::TaskSnapshot>, String>),
     ChatSnapshot(Result<crate::client::ChatWorkflowSnapshot, String>),
     ChatRuntimeBatch {
@@ -1058,6 +1080,7 @@ pub struct DashboardRefreshState {
     skills_catalog_in_flight: bool,
     skills_recommendation_in_flight: bool,
     skills_focus_in_flight_for: Option<String>,
+    skills_feedback_in_flight: bool,
     tasks_in_flight: bool,
     chat_snapshot_in_flight: bool,
     chat_watch_in_flight: bool,
@@ -1729,6 +1752,38 @@ fn schedule_dashboard_data_refresh(
                     let result = panels.confirm_skills_use(&skill_name);
                     let _ = tx.send(DashboardDataEvent::SkillsUse { skill_name, result });
                 }
+                skills_tab::SkillsIntent::RecordFeedback(feedback)
+                    if !refresh.skills_feedback_in_flight =>
+                {
+                    refresh.skills_feedback_in_flight = true;
+                    let endpoint = state.endpoint.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let skill_name = feedback.stable_skill_name.clone();
+                        let occurred_at = time::OffsetDateTime::now_utc()
+                            .format(&time::format_description::well_known::Rfc3339)
+                            .map_err(|err| err.to_string());
+                        let result = match occurred_at {
+                            Ok(occurred_at) => crate::client::record_explicit_skill_feedback(
+                                endpoint,
+                                crate::client::RecordExplicitSkillFeedbackRequest {
+                                    workspace_id: feedback.workspace_id,
+                                    request_id: format!("skill-feedback:{}", uuid::Uuid::new_v4()),
+                                    stable_skill_name: feedback.stable_skill_name,
+                                    lifecycle_version_id: feedback.lifecycle_version_id,
+                                    session_id: None,
+                                    task_id: None,
+                                    choice: feedback.choice,
+                                    occurred_at,
+                                },
+                            )
+                            .await
+                            .map_err(|err| redact_dashboard_metadata(&err.to_string())),
+                            Err(message) => Err(message),
+                        };
+                        let _ = tx.send(DashboardDataEvent::SkillsFeedback { skill_name, result });
+                    });
+                }
                 _ => {}
             }
         }
@@ -1906,6 +1961,25 @@ pub fn drain_dashboard_data_events(
                 result: Err(message),
             } => {
                 state.status_line = format!("Skill use failed: {message}");
+            }
+            DashboardDataEvent::SkillsFeedback {
+                skill_name,
+                result: Ok(snapshot),
+            } => {
+                refresh.skills_feedback_in_flight = false;
+                panels.set_skills_feedback_result(skill_name.clone(), snapshot);
+                state.status_line = format!(
+                    "Skill feedback recorded: {}",
+                    redact_dashboard_metadata(&skill_name)
+                );
+            }
+            DashboardDataEvent::SkillsFeedback {
+                skill_name: _,
+                result: Err(message),
+            } => {
+                refresh.skills_feedback_in_flight = false;
+                panels.set_skills_feedback_error(message.clone());
+                state.status_line = format!("Skill feedback failed: {message}");
             }
             DashboardDataEvent::Tasks(Ok(tasks)) => {
                 refresh.tasks_in_flight = false;

@@ -10,14 +10,15 @@ clap.workspace = true
 crossterm.workspace = true
 ratatui.workspace = true
 serde_json.workspace = true
+time.workspace = true
 tokio.workspace = true
 unicode-width.workspace = true
+uuid.workspace = true
 zen-agent-client = { path = "../../crates/zen-agent-client" }
 zen-agent-core = { path = "../../crates/zen-agent-core" }
 
 [dev-dependencies]
 tempfile = "3"
-uuid.workspace = true
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 zen-agent-service = { path = "../zen-agent-service" }
 

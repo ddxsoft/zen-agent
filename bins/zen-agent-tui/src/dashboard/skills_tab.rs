@@ -21,6 +21,15 @@ pub enum SkillsIntent {
     UseSkill {
         skill_name: String,
     },
+    RecordFeedback(PendingFeedbackConfirmation),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingFeedbackConfirmation {
+    pub workspace_id: String,
+    pub stable_skill_name: String,
+    pub lifecycle_version_id: Option<String>,
+    pub choice: crate::client::ExplicitSkillFeedbackChoice,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,11 +47,13 @@ pub struct SkillsTab {
     session_id: Option<String>,
     active_skill_names: Vec<String>,
     recent_prompt: Option<String>,
-    pending_confirmation: Option<String>,
+    pending_use_confirmation: Option<String>,
+    pending_feedback_confirmation: Option<PendingFeedbackConfirmation>,
     pending_intent: Option<SkillsIntent>,
     catalog_loaded: bool,
     catalog_error: Option<String>,
     plan_error: Option<String>,
+    feedback_error: Option<String>,
     stale: bool,
     pane: SkillsPane,
 }
@@ -63,11 +74,13 @@ impl SkillsTab {
             session_id: None,
             active_skill_names: Vec::new(),
             recent_prompt: None,
-            pending_confirmation: None,
+            pending_use_confirmation: None,
+            pending_feedback_confirmation: None,
             pending_intent: None,
             catalog_loaded: false,
             catalog_error: None,
             plan_error: None,
+            feedback_error: None,
             stale: false,
             pane: SkillsPane::List,
         }
@@ -80,7 +93,8 @@ impl SkillsTab {
         recent_prompt: Option<String>,
     ) {
         if self.session_id != session_id {
-            self.pending_confirmation = None;
+            self.pending_use_confirmation = None;
+            self.pending_feedback_confirmation = None;
         }
         self.session_id = session_id;
         self.active_skill_names =
@@ -106,7 +120,8 @@ impl SkillsTab {
         self.catalog_loaded = true;
         self.catalog_error = None;
         self.stale = false;
-        self.pending_confirmation = None;
+        self.pending_use_confirmation = None;
+        self.pending_feedback_confirmation = None;
         self.queue_focus_preview();
     }
 
@@ -141,6 +156,27 @@ impl SkillsTab {
         }
     }
 
+    pub fn set_feedback_result(
+        &mut self,
+        skill_name: String,
+        snapshot: crate::client::RecordExplicitSkillFeedbackSnapshot,
+    ) {
+        if let Some(entry) = self.catalog.as_mut().and_then(|catalog| {
+            catalog
+                .entries
+                .iter_mut()
+                .find(|entry| entry.identity.stable_name == skill_name)
+        }) {
+            entry.effectiveness.feedback = Some(snapshot.stable_snapshot);
+        }
+        self.feedback_error = None;
+        self.pending_intent = Some(SkillsIntent::RefreshCatalog { refresh: true });
+    }
+
+    pub fn set_feedback_error(&mut self, message: String) {
+        self.feedback_error = Some(redact_dashboard_metadata(&message));
+    }
+
     pub fn take_pending_intent(&mut self) -> Option<SkillsIntent> {
         self.pending_intent.take()
     }
@@ -161,7 +197,7 @@ impl SkillsTab {
     }
 
     pub fn pending_confirmation(&self) -> Option<&str> {
-        self.pending_confirmation.as_deref()
+        self.pending_use_confirmation.as_deref()
     }
     pub fn selected_skill_name(&self) -> Option<&str> {
         self.selected_name.as_deref()
@@ -176,7 +212,8 @@ impl SkillsTab {
                 .any(|entry| entry.identity.stable_name == skill_name)
         }) {
             self.selected_name = Some(skill_name.to_owned());
-            self.pending_confirmation = None;
+            self.pending_use_confirmation = None;
+            self.pending_feedback_confirmation = None;
         }
     }
 
@@ -228,7 +265,8 @@ impl SkillsTab {
         let next =
             (current as isize + offset).clamp(0, catalog.entries.len() as isize - 1) as usize;
         self.selected_name = Some(catalog.entries[next].identity.stable_name.clone());
-        self.pending_confirmation = None;
+        self.pending_use_confirmation = None;
+        self.pending_feedback_confirmation = None;
         self.focus_plan = None;
         self.queue_focus_preview();
     }
@@ -257,10 +295,33 @@ impl SkillsTab {
         });
     }
 
+    fn arm_feedback(&mut self, choice: crate::client::ExplicitSkillFeedbackChoice) -> TabAction {
+        let (Some(catalog), Some(entry)) = (self.catalog.as_ref(), self.selected_entry()) else {
+            return TabAction::Status("Skills feedback unavailable".to_owned());
+        };
+        let lifecycle_version_id = entry
+            .effectiveness
+            .feedback
+            .as_ref()
+            .and_then(|feedback| feedback.lifecycle_version_id.clone());
+        let stable_skill_name = entry.identity.stable_name.clone();
+        self.pending_use_confirmation = None;
+        self.pending_feedback_confirmation = Some(PendingFeedbackConfirmation {
+            workspace_id: catalog.scope.workspace_id.clone(),
+            stable_skill_name: stable_skill_name.clone(),
+            lifecycle_version_id,
+            choice,
+        });
+        TabAction::Status(format!(
+            "confirm {} feedback for {stable_skill_name}",
+            feedback_choice_label(choice)
+        ))
+    }
+
     fn render_lines(&self) -> Vec<String> {
         let mut lines = vec![
             "Active: Skills".to_owned(),
-            "keys: Up/Down select | Enter detail | Esc list/cancel | r refresh | u use".to_owned(),
+            "keys: Up/Down select | Enter detail/confirm | Esc list/cancel | r refresh | u use | h/x/n feedback".to_owned(),
         ];
         if let Some(error) = &self.catalog_error {
             lines.push(format!(
@@ -342,6 +403,33 @@ impl SkillsTab {
             entry.effectiveness.success_count,
             entry.effectiveness.usage_count
         ));
+        if let Some(feedback) = &entry.effectiveness.feedback {
+            lines.push(format!("sample_count: {}", feedback.sample_count));
+            lines.push(format!(
+                "funnel: recommended={} selected={} attached={}",
+                feedback.recommended_count, feedback.selected_count, feedback.attached_count
+            ));
+            lines.push(format!(
+                "outcomes: succeeded={} failed={}",
+                feedback.succeeded_outcome_count, feedback.failed_outcome_count
+            ));
+            lines.push(format!(
+                "operator_feedback: helpful={} unhelpful={} needs_review={}",
+                feedback.helpful_count, feedback.unhelpful_count, feedback.needs_review_count
+            ));
+            lines.push(format!("feedback_posture: {}", feedback.posture));
+            for reason in &feedback.skipped_reason_histogram {
+                lines.push(format!(
+                    "skip_reason: {} count={}",
+                    reason.reason_code, reason.count
+                ));
+            }
+            lines.push(format!(
+                "feedback_reasons: {}",
+                feedback.reason_codes.join(",")
+            ));
+            lines.push(format!("feedback_next_action: {}", feedback.next_action));
+        }
         lines.push(format!(
             "reasons: {}",
             entry
@@ -373,9 +461,19 @@ impl SkillsTab {
         if let Some(error) = &self.plan_error {
             lines.push(format!("daily plan error: {error}"));
         }
-        if let Some(skill_name) = &self.pending_confirmation {
+        if let Some(error) = &self.feedback_error {
+            lines.push(format!("feedback error: {error}"));
+        }
+        if let Some(skill_name) = &self.pending_use_confirmation {
             lines.push(format!(
                 "confirm: press u again to add {skill_name} to current Chat only"
+            ));
+        }
+        if let Some(feedback) = &self.pending_feedback_confirmation {
+            lines.push(format!(
+                "confirm feedback: {} for {} | Enter confirm | Esc cancel",
+                feedback_choice_label(feedback.choice),
+                feedback.stable_skill_name
             ));
         }
         if self.session_id.is_none() {
@@ -407,16 +505,18 @@ impl DashboardTabPanel for SkillsTab {
                 if !self.can_use_skill(&skill_name) {
                     return TabAction::Status("Skill use disabled".to_owned());
                 }
-                if self.pending_confirmation.as_deref() == Some(skill_name.as_str()) {
-                    self.pending_confirmation = None;
+                self.pending_feedback_confirmation = None;
+                if self.pending_use_confirmation.as_deref() == Some(skill_name.as_str()) {
+                    self.pending_use_confirmation = None;
                     self.pending_intent = Some(SkillsIntent::UseSkill { skill_name });
                     TabAction::Status("Skills use confirmed".to_owned())
                 } else {
-                    self.pending_confirmation = Some(skill_name.clone());
+                    self.pending_use_confirmation = Some(skill_name.clone());
                     TabAction::Status(format!("press u again to add {skill_name} to current Chat"))
                 }
             }
             KeyCode::Char('r') => {
+                self.pending_feedback_confirmation = None;
                 self.pending_intent = Some(SkillsIntent::RefreshCatalog { refresh: true });
                 TabAction::Status("Skills refresh requested".to_owned())
             }
@@ -428,12 +528,32 @@ impl DashboardTabPanel for SkillsTab {
                 self.select_offset(-1);
                 TabAction::Status("Skills selection changed".to_owned())
             }
+            KeyCode::Char('h') if self.pane == SkillsPane::Detail => {
+                self.arm_feedback(crate::client::ExplicitSkillFeedbackChoice::Helpful)
+            }
+            KeyCode::Char('x') if self.pane == SkillsPane::Detail => {
+                self.arm_feedback(crate::client::ExplicitSkillFeedbackChoice::Unhelpful)
+            }
+            KeyCode::Char('n') if self.pane == SkillsPane::Detail => {
+                self.arm_feedback(crate::client::ExplicitSkillFeedbackChoice::NeedsReview)
+            }
+            KeyCode::Enter if self.pending_feedback_confirmation.is_some() => {
+                let feedback = self
+                    .pending_feedback_confirmation
+                    .take()
+                    .expect("pending feedback confirmation");
+                self.pending_intent = Some(SkillsIntent::RecordFeedback(feedback));
+                TabAction::Status("Skills feedback confirmed".to_owned())
+            }
             KeyCode::Enter if self.selected_name.is_some() => {
                 self.pane = SkillsPane::Detail;
                 self.queue_focus_preview();
                 TabAction::Status("Skills detail opened".to_owned())
             }
-            KeyCode::Esc if self.pending_confirmation.take().is_some() => {
+            KeyCode::Esc if self.pending_feedback_confirmation.take().is_some() => {
+                TabAction::Status("Skills feedback canceled".to_owned())
+            }
+            KeyCode::Esc if self.pending_use_confirmation.take().is_some() => {
                 TabAction::Status("Skills use canceled".to_owned())
             }
             KeyCode::Esc if self.pane == SkillsPane::Detail => {
@@ -448,5 +568,13 @@ impl DashboardTabPanel for SkillsTab {
         if !self.catalog_loaded {
             self.pending_intent = Some(SkillsIntent::RefreshCatalog { refresh: false });
         }
+    }
+}
+
+fn feedback_choice_label(choice: crate::client::ExplicitSkillFeedbackChoice) -> &'static str {
+    match choice {
+        crate::client::ExplicitSkillFeedbackChoice::Helpful => "helpful",
+        crate::client::ExplicitSkillFeedbackChoice::Unhelpful => "unhelpful",
+        crate::client::ExplicitSkillFeedbackChoice::NeedsReview => "needs-review",
     }
 }

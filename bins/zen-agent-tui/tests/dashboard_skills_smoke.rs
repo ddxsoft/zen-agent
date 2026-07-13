@@ -280,6 +280,71 @@ fn directly_usable_skill_requires_confirmation_and_updates_chat_once() {
 }
 
 #[test]
+fn feedback_detail_and_three_choices_require_enter_confirmation() {
+    use zen_agent_tui::client::ExplicitSkillFeedbackChoice;
+
+    let mut entry = catalog_entry("alpha", SkillCatalogAvailability::Ready);
+    entry.effectiveness.feedback = Some(feedback_fixture());
+    let mut tab = SkillsTab::new();
+    tab.set_catalog(catalog(vec![entry]));
+    tab.handle_key(key(KeyCode::Enter));
+    let _ = tab.take_pending_intent();
+    let rendered = tab
+        .draw_lines(&DashboardState::new(
+            "endpoint".to_owned(),
+            DashboardTab::Skills,
+            Some("session-1".to_owned()),
+        ))
+        .join("\n");
+    assert!(rendered.contains("sample_count: 9"));
+    assert!(!rendered.contains("SESSION_ID_MUST_NOT_RENDER"));
+
+    for (key_code, choice) in [
+        (KeyCode::Char('h'), ExplicitSkillFeedbackChoice::Helpful),
+        (KeyCode::Char('x'), ExplicitSkillFeedbackChoice::Unhelpful),
+        (KeyCode::Char('n'), ExplicitSkillFeedbackChoice::NeedsReview),
+    ] {
+        tab.handle_key(key(key_code));
+        assert!(tab.take_pending_intent().is_none());
+        tab.handle_key(key(KeyCode::Enter));
+        assert!(matches!(
+            tab.take_pending_intent(),
+            Some(SkillsIntent::RecordFeedback(ref pending)) if pending.choice == choice
+                && pending.stable_skill_name == "alpha"
+        ));
+    }
+}
+
+fn feedback_fixture() -> zen_agent_tui::client::SkillEffectivenessFeedbackSnapshot {
+    zen_agent_tui::client::SkillEffectivenessFeedbackSnapshot {
+        stable_skill_name: "alpha".to_owned(),
+        lifecycle_version_id: Some("version-1".to_owned()),
+        generated_at: "2026-07-13T12:00:00Z".to_owned(),
+        sample_count: 9,
+        recommended_count: 8,
+        selected_count: 7,
+        attached_count: 6,
+        skipped_reason_histogram: Vec::new(),
+        succeeded_outcome_count: 4,
+        failed_outcome_count: 3,
+        helpful_count: 2,
+        unhelpful_count: 1,
+        needs_review_count: 1,
+        posture: "skill.effectiveness.needs_review".to_owned(),
+        reason_codes: vec!["skill.feedback.future_reason".to_owned()],
+        next_action: "skill.feedback.future_action".to_owned(),
+        latest_positive_evidence: vec![zen_agent_tui::client::SkillFeedbackEvidenceSnapshot {
+            occurred_at: "2026-07-13T11:00:00Z".to_owned(),
+            signal_kind: "skill.feedback.operator_helpful".to_owned(),
+            reason_code: None,
+            session_id: Some("SESSION_ID_MUST_NOT_RENDER".to_owned()),
+            task_id: Some("TASK_ID_MUST_NOT_RENDER".to_owned()),
+        }],
+        latest_negative_evidence: Vec::new(),
+    }
+}
+
+#[test]
 fn missing_session_or_setup_needed_skill_never_arms_use() {
     let mut panels = DashboardPanels::operator_m5(None, vec![]);
     panels.set_skills_catalog(catalog(vec![catalog_entry(
@@ -310,6 +375,10 @@ fn dashboard_owns_typed_skills_data_pump_and_panel_stays_client_free() {
         "SkillsFocusPlan",
         "preview_skill_daily_plan",
         "PreviewSkillDailyPlanRequest",
+        "SkillsFeedback",
+        "record_explicit_skill_feedback",
+        "RecordExplicitSkillFeedbackRequest",
+        "skills_feedback_in_flight",
     ] {
         assert!(
             dashboard.contains(required),

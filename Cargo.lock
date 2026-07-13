@@ -4565,6 +4565,7 @@ dependencies = [
  "ratatui",
  "serde_json",
  "tempfile",
+ "time",
  "tokio",
  "unicode-width 0.2.0",
  "uuid",

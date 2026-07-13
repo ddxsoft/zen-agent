@@ -15,6 +15,7 @@ pub use zen_agent_client::session::{
     fetch_session_snapshot, fetch_session_transcript, interrupt_session, list_sessions,
     resume_session, start_session,
 };
+pub use zen_agent_client::skill_effectiveness::*;
 pub use zen_agent_client::snapshots::*;
 pub use zen_agent_client::task::{
     cancel_child_task_graph, cancel_task, cancel_task_graph, resume_parent_from_task_graph,
