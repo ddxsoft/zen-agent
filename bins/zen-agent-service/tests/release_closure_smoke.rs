@@ -7,7 +7,7 @@ use tokio::sync::oneshot;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_ports::StewardshipStorePort;
 use zen_agent_proto::control::{
-    StartSessionRequest, SubmitPromptRequest, session_control_client::SessionControlClient,
+    session_control_client::SessionControlClient, StartSessionRequest, SubmitPromptRequest,
 };
 
 fn workspace_root() -> PathBuf {
@@ -23,8 +23,8 @@ fn read_workspace_file(relative: &str) -> String {
 }
 
 #[tokio::test]
-async fn local_profile_release_validation_covers_status_extensions_compatibility_and_diagnostics()
--> Result<()> {
+async fn local_profile_release_validation_covers_status_extensions_compatibility_and_diagnostics(
+) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -82,8 +82,8 @@ async fn local_profile_release_validation_covers_status_extensions_compatibility
 }
 
 #[tokio::test]
-async fn local_profile_release_validation_covers_filesystem_skills_and_direct_prompt_injection()
--> Result<()> {
+async fn local_profile_release_validation_covers_filesystem_skills_and_direct_prompt_injection(
+) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -123,8 +123,8 @@ async fn local_profile_release_validation_covers_filesystem_skills_and_direct_pr
 }
 
 #[tokio::test]
-async fn v0_3_release_validation_covers_streaming_context_provider_and_approval_safety()
--> Result<()> {
+async fn v0_3_release_validation_covers_streaming_context_provider_and_approval_safety(
+) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -307,8 +307,8 @@ async fn v0_3_3_release_validation_covers_resilience_diagnostics_and_degradation
 }
 
 #[tokio::test]
-async fn v0_4_release_validation_covers_learning_profile_candidate_and_lifecycle_evidence()
--> Result<()> {
+async fn v0_4_release_validation_covers_learning_profile_candidate_and_lifecycle_evidence(
+) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -591,8 +591,8 @@ async fn v0_5_release_validation_covers_channel_stewardship_and_autonomy_surface
 }
 
 #[tokio::test]
-async fn v0_5_1_release_validation_covers_hardened_channel_delivery_audit_and_triggers()
--> Result<()> {
+async fn v0_5_1_release_validation_covers_hardened_channel_delivery_audit_and_triggers(
+) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -941,8 +941,8 @@ async fn v0_5_2_release_validation_covers_transport_prompt_draft_goal_and_aggreg
 }
 
 #[tokio::test]
-async fn v0_5_3_release_validation_covers_proactive_learning_schedule_automation_and_diagnostics()
--> Result<()> {
+async fn v0_5_3_release_validation_covers_proactive_learning_schedule_automation_and_diagnostics(
+) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -4072,7 +4072,7 @@ async fn spawn_profile_service(
 
 async fn wait_for_serving(endpoint: &str) -> Result<()> {
     use zen_agent_proto::control::{
-        HealthCheckRequest, health_control_client::HealthControlClient,
+        health_control_client::HealthControlClient, HealthCheckRequest,
     };
 
     for _ in 0..40 {
@@ -4809,6 +4809,80 @@ fn v0_12_2_release_closure_links_zen_chat_operator_limits_and_rollback() {
     );
 }
 
+#[test]
+fn v0_12_3_release_closure_links_quality_gates_limits_and_rollback() {
+    let paths = ["docs/architecture/v0.12/v0.12.3/2026-07-07-zen-agent-v0.12.3-quality-doctor-completion-design.md", "docs/architecture/v0.12/v0.12.3/2026-07-07-zen-agent-v0.12.3-development-milestones.md", "docs/plans/v0.12.3/2026-07-07-zen-agent-v0.12.3-m1-implementation-evidence.md", "docs/plans/v0.12.3/2026-07-07-zen-agent-v0.12.3-m2-implementation-evidence.md", "docs/plans/v0.12.3/2026-07-07-zen-agent-v0.12.3-m3-implementation-evidence.md", "docs/plans/v0.12.3/2026-07-07-zen-agent-v0.12.3-m4-docs-consolidation-implementation-plan.md", "docs/plans/v0.12.3/2026-07-07-zen-agent-v0.12.3-m5-implementation-evidence.md", "docs/architecture/v0.12/2026-07-07-zen-agent-v0.12-mainline-release-closure.md", "docs/operations/2026-07-07-zen-agent-v0.12-operator-guide.md", "docs/operations/2026-07-07-zen-agent-v0.12-known-limitations.md", "docs/operations/2026-07-07-zen-agent-v0.12-rollback-boundary.md", "docs/operations/2026-07-07-zen-agent-v0.12-release-validation-notes.md", "docs/quality/test-coverage-matrix.md"];
+    let source = paths
+        .iter()
+        .map(|path| read_workspace_file(path))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for marker in [
+        "V0.12.3-M1",
+        "V0.12.3-M2",
+        "V0.12.3-M3",
+        "V0.12.3-M4",
+        "V0.12.3-M5",
+        "zen doctor",
+        "permission_e2e_smoke",
+        "cli_completions_smoke",
+        "operator-deferred",
+        "not release-ready",
+        "No Web UI",
+        "Node/Ink TUI",
+        "No Hermes full slash",
+        "Rollback",
+        "cargo test -p zen-agent-service --test release_closure_smoke v0_12_3 -q",
+    ] {
+        assert!(source.contains(marker), "missing v0.12.3 marker: {marker}");
+    }
+}
+#[test]
+fn v0_12_3_boundary_audit_keeps_operator_surface_bounded() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.12/2026-07-07-zen-agent-v0.12-mainline-release-closure.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-07-zen-agent-v0.12-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-07-zen-agent-v0.12-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-07-07-zen-agent-v0.12-release-validation-notes.md",
+    );
+    let lower = format!("{closure}\n{limitations}\n{rollback}\n{validation}").to_ascii_lowercase();
+    for required in [
+        "thin client",
+        "service-owned",
+        "read-only",
+        "operator-deferred",
+        "not release-ready",
+        "tenant access token",
+        "app secret",
+        "verification token",
+        "encrypt key",
+        "bearer token",
+        "credential",
+    ] {
+        assert!(
+            lower.contains(required),
+            "missing v0.12.3 boundary {required}"
+        );
+    }
+    for forbidden in [
+        "web ui dashboard is available",
+        "node tui is available",
+        "ink tui is available",
+        "hermes full slash command registry is available",
+        "doctor automatically repairs",
+        "dynamic session-id completion is available",
+        "cargo test -q -j 1.*pass",
+    ] {
+        assert!(
+            !lower.contains(forbidden),
+            "forbidden v0.12.3 claim {forbidden}"
+        );
+    }
+}
 #[test]
 fn v0_13_0_release_closure_links_skill_catalog_tui_limits_and_rollback() {
     let design = read_workspace_file(
