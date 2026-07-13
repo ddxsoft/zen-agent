@@ -432,6 +432,14 @@ async fn stream_draft_update_finalize_records_sent_attempt() -> Result<()> {
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].state, "SENT");
     assert_eq!(attempts[0].thread_binding_id, fixture.thread_binding_id);
+    assert_eq!(
+        attempts[0].channel_trace_id.as_deref(),
+        Some(fixture.channel_trace_id.as_str())
+    );
+    assert_eq!(
+        attempts[0].provider_message_id_summary.as_deref(),
+        Some("om:***raft")
+    );
     Ok(())
 }
 
@@ -964,6 +972,7 @@ struct FeishuStreamFixture {
     stream: Arc<ScriptedStreamDelivery>,
     external_thread_id: String,
     thread_binding_id: String,
+    channel_trace_id: String,
 }
 
 impl FeishuStreamFixture {
@@ -974,7 +983,7 @@ impl FeishuStreamFixture {
     ) -> ChannelPromptEvidenceRecordedPayload {
         ChannelPromptEvidenceRecordedPayload {
             task_id: task_id.0.to_string(),
-            channel_trace_id: None,
+            channel_trace_id: Some(self.channel_trace_id.clone()),
             adapter_id: "feishu.default".to_owned(),
             channel_kind: "FEISHU".to_owned(),
             risk_class: "TEAM_COLLABORATION".to_owned(),
@@ -996,6 +1005,7 @@ struct EmailStreamFixture {
     service: zen_agent_app::ZenAgentApp,
     external_thread_id: String,
     thread_binding_id: String,
+    channel_trace_id: String,
 }
 
 impl EmailStreamFixture {
@@ -1006,7 +1016,7 @@ impl EmailStreamFixture {
     ) -> ChannelPromptEvidenceRecordedPayload {
         ChannelPromptEvidenceRecordedPayload {
             task_id: task_id.0.to_string(),
-            channel_trace_id: None,
+            channel_trace_id: Some(self.channel_trace_id.clone()),
             adapter_id: "email.default".to_owned(),
             channel_kind: "EMAIL".to_owned(),
             risk_class: "ASYNC_PERSONAL".to_owned(),
@@ -1147,6 +1157,21 @@ async fn finish_feishu_stream_fixture_setup(
             .await?;
     }
     let external_thread_id = format!("oc_{name}");
+    let trace_seed = service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: format!("{name}-trace-seed"),
+            external_thread_id: external_thread_id.clone(),
+            external_user_id: "ou_stream_user".to_owned(),
+            text: "trace seed".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+    let channel_trace_id = trace_seed.channel_trace_id.expect("trace seed id");
     service
         .channel()
         .approve_channel_binding(ChannelBindingReviewRequest {
@@ -1173,6 +1198,7 @@ async fn finish_feishu_stream_fixture_setup(
         stream,
         external_thread_id,
         thread_binding_id,
+        channel_trace_id,
     })
 }
 
@@ -1189,6 +1215,21 @@ async fn build_email_stream_fixture(name: &str) -> Result<EmailStreamFixture> {
         .enable_channel_by_adapter_id("email.default")
         .await?;
     let external_thread_id = format!("subject:{name}");
+    let trace_seed = service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: format!("{name}-trace-seed"),
+            external_thread_id: external_thread_id.clone(),
+            external_user_id: "pilot@example.com".to_owned(),
+            text: "trace seed".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+    let channel_trace_id = trace_seed.channel_trace_id.expect("trace seed id");
     service
         .channel()
         .approve_channel_binding(ChannelBindingReviewRequest {
@@ -1214,6 +1255,7 @@ async fn build_email_stream_fixture(name: &str) -> Result<EmailStreamFixture> {
         service,
         external_thread_id,
         thread_binding_id,
+        channel_trace_id,
     })
 }
 

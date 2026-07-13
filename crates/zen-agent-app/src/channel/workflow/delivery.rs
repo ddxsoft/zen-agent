@@ -111,6 +111,25 @@ pub async fn record_channel_stream_finalized_delivery(
     assistant_text: String,
     adapter_payload_hash: String,
 ) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+    record_channel_stream_finalized_delivery_with_provider_summary(
+        channels,
+        task_id,
+        evidence,
+        assistant_text,
+        adapter_payload_hash,
+        None,
+    )
+    .await
+}
+
+pub async fn record_channel_stream_finalized_delivery_with_provider_summary(
+    channels: &dyn ChannelStorePort,
+    task_id: TaskId,
+    evidence: zen_agent_domain::ChannelPromptEvidenceRecordedPayload,
+    assistant_text: String,
+    adapter_payload_hash: String,
+    provider_message_id_summary: Option<String>,
+) -> Result<Option<QueuedChannelDeliverySnapshot>> {
     if assistant_text.trim().is_empty() {
         return Ok(None);
     }
@@ -150,7 +169,11 @@ pub async fn record_channel_stream_finalized_delivery(
         DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now);
     attempt_record.channel_trace_id = trace_id;
     let attempt = channels
-        .enqueue_delivery_attempt(attempt_record.sent(adapter_payload_hash, now))
+        .enqueue_delivery_attempt(attempt_record.sent_with_provider_summary(
+            adapter_payload_hash,
+            provider_message_id_summary,
+            now,
+        ))
         .await?;
     channels
         .record_task_delivery_link(ChannelTaskDeliveryLink {

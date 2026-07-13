@@ -16,7 +16,8 @@ use zen_agent_ports::{
 use crate::channel::snapshot::QueuedChannelDeliverySnapshot;
 
 use super::delivery::{
-    queue_channel_stream_fallback_delivery, record_channel_stream_finalized_delivery,
+    queue_channel_stream_fallback_delivery,
+    record_channel_stream_finalized_delivery_with_provider_summary,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,6 +203,7 @@ impl ChannelStreamSupervisorSession {
             )
             .await;
         };
+        let provider_message_id_summary = draft.provider_message_id_summary.clone();
         if self
             .stream
             .finalize_draft(ChannelStreamFinalizeRequest {
@@ -224,12 +226,13 @@ impl ChannelStreamSupervisorSession {
             )
             .await;
         }
-        let delivery = record_channel_stream_finalized_delivery(
+        let delivery = record_channel_stream_finalized_delivery_with_provider_summary(
             channels,
             self.task_id,
             self.evidence,
             final_text,
             draft.adapter_payload_hash,
+            provider_message_id_summary,
         )
         .await?;
         Ok(ChannelStreamSupervisorOutcome {
