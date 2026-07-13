@@ -420,3 +420,50 @@ async fn doctor_binary_passes_with_embedded_service() -> anyhow::Result<()> {
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())
 }
+#[test]
+fn doctor_output_redacts_secret_bearing_messages() {
+    let report = DoctorReport::from_checks(
+        vec![DoctorCheckResult::fail(
+            "service_probe",
+            zen_agent_client::redact_sensitive(
+                "Bearer SECRET_TOKEN tenant_access_token=TENANT_SECRET app_secret=APP_SECRET",
+            ),
+            "Check service configuration.",
+        )],
+        false,
+    );
+    for rendered in [
+        render_doctor_human(&report),
+        render_doctor_json(&report).unwrap(),
+    ] {
+        assert!(!rendered.contains("SECRET_TOKEN"));
+        assert!(!rendered.contains("TENANT_SECRET"));
+        assert!(!rendered.contains("APP_SECRET"));
+        assert!(rendered.contains("[REDACTED]"));
+    }
+}
+
+#[test]
+fn doctor_production_source_is_read_only() {
+    let source = include_str!("../src/doctor.rs");
+    for forbidden in [
+        "check_mcp_server(",
+        "check_provider_profile(",
+        "set_",
+        "upsert_",
+        "create_",
+        "delete_",
+        "std::process::Command",
+        "fs::write",
+        "create_dir_all",
+        "initialize_workspace_local_profile",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "doctor contains forbidden capability: {forbidden}"
+        );
+    }
+    for required in ["probe_service", "get_readiness", "list_mcp_servers"] {
+        assert!(source.contains(required), "doctor must reuse {required}");
+    }
+}
