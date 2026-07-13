@@ -12,12 +12,13 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    CanaryPromotionStorePort, ChannelStorePort, ChannelTransportRegistryPort, ChatModelPort,
-    ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
-    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
-    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
-    HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
-    McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    CanaryPromotionStorePort, ChannelStorePort, ChannelTraceStorePort,
+    ChannelTransportRegistryPort, ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort,
+    CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
+    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort,
+    HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort,
+    McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
+    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort,
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
@@ -708,12 +709,13 @@ where
     I: ProfileFactStorePort + Clone + 'static,
     J: SkillCandidateStorePort + Clone + 'static,
     L: SkillRegistryStorePort + SkillEffectivenessFeedbackStorePort + Clone + 'static,
-    G: GatewayBindingStorePort + ChannelStorePort + Clone + 'static,
+    G: GatewayBindingStorePort + ChannelStorePort + ChannelTraceStorePort + Clone + 'static,
     U: StewardshipStorePort + AutonomyStorePort + Clone + 'static,
 {
     let memory_handle = Arc::new(memory_store.clone());
     let learning_handle = Arc::new(experience_record_store.clone());
     let channel_handle = Arc::new(gateway_binding_store.clone());
+    let channel_trace_handle = Arc::new(gateway_binding_store.clone());
     let channel_transport_registry = runtime_options
         .channel_transport_registry
         .clone()
@@ -759,6 +761,7 @@ where
             skill_package_state: skill_package_state_store,
             gateway_bindings: channel_handle.clone(),
             channels: channel_handle,
+            channel_traces: channel_trace_handle,
             channel_transport_registry,
             stewardship: stewardship_handle,
             autonomy: Arc::new(autonomy_store.clone()),

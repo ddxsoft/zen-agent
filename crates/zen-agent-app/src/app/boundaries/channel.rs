@@ -19,8 +19,9 @@ use crate::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
             ChannelDeliveryTickResult, ChannelDeliveryWorkerStatusSnapshot,
             ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelSnapshot,
-            ChannelThreadBindingSnapshot, ChannelTransportTestSnapshot,
-            FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
+            ChannelThreadBindingSnapshot, ChannelTraceListItemSnapshot, ChannelTraceSnapshot,
+            ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
+            QueuedChannelDeliverySnapshot,
         },
         workflow::stream::{ChannelStreamSupervisorInput, ChannelStreamSupervisorOutcome},
     },
@@ -54,6 +55,21 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
 
     async fn list_channels(&self) -> anyhow::Result<Vec<ChannelSnapshot>> {
         RuntimeArchitecture::list_channels(self).await
+    }
+
+    async fn inspect_channel_trace(
+        &self,
+        channel_trace_id: &str,
+    ) -> anyhow::Result<ChannelTraceSnapshot> {
+        RuntimeArchitecture::inspect_channel_trace(self, channel_trace_id).await
+    }
+
+    async fn list_channel_traces(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<ChannelTraceListItemSnapshot>> {
+        RuntimeArchitecture::list_channel_traces(self, adapter_id, limit).await
     }
 
     async fn enable_channel_by_adapter_id(

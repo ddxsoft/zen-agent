@@ -47,8 +47,8 @@ use crate::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
         ChannelDeliveryWorkerStatusSnapshot, ChannelIdentityBindingSnapshot,
         ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
-        ChannelThreadBindingSnapshot, ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
-        QueuedChannelDeliverySnapshot,
+        ChannelThreadBindingSnapshot, ChannelTraceListItemSnapshot, ChannelTraceSnapshot,
+        ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
     },
     extensions::{
         catalog_projection::{
@@ -137,13 +137,14 @@ use zen_agent_domain::{
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    CanaryPromotionStorePort, ChannelStorePort, ChannelTransportRegistryPort,
-    ChatModelCapabilityMetadata, ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort,
-    CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
-    GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
-    HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
-    McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    CanaryPromotionStorePort, ChannelStorePort, ChannelTraceStorePort,
+    ChannelTransportRegistryPort, ChatModelCapabilityMetadata, ChatModelPort,
+    ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
+    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
+    ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort, GatewayBindingStorePort,
+    HookLifecycleObservationRequest, HookLifecycleObserverPort, HookRegistryPort,
+    LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
+    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthPkceCallbackSessionPort, McpOAuthTokenStorePort, McpOperatorStorePort,
     McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort,
@@ -301,6 +302,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub skill_package_state: Arc<dyn SkillPackageStateStorePort>,
     pub gateway_bindings: Arc<dyn GatewayBindingStorePort>,
     pub channels: Arc<dyn ChannelStorePort>,
+    pub channel_traces: Arc<dyn ChannelTraceStorePort>,
     pub channel_transport_registry: Arc<dyn ChannelTransportRegistryPort>,
     pub stewardship: Arc<dyn StewardshipStorePort>,
     pub autonomy: Arc<dyn AutonomyStorePort>,
@@ -477,6 +479,7 @@ impl RuntimeServices {
         let channel = Arc::new(ChannelService::new(ChannelServiceDeps {
             gateway_bindings: handles.gateway_bindings.clone(),
             channels: handles.channels.clone(),
+            channel_traces: handles.channel_traces.clone(),
             sessions: session.clone(),
             tasks: task.clone(),
             extension_catalog: handles.extensions.clone(),
@@ -957,6 +960,27 @@ impl RuntimeArchitecture {
 
     pub(crate) async fn list_channels(&self) -> anyhow::Result<Vec<ChannelSnapshot>> {
         self.services.channel.list_channels().await
+    }
+
+    pub(crate) async fn inspect_channel_trace(
+        &self,
+        channel_trace_id: &str,
+    ) -> anyhow::Result<ChannelTraceSnapshot> {
+        self.services
+            .channel
+            .inspect_channel_trace(channel_trace_id)
+            .await
+    }
+
+    pub(crate) async fn list_channel_traces(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<ChannelTraceListItemSnapshot>> {
+        self.services
+            .channel
+            .list_channel_traces(adapter_id, limit)
+            .await
     }
 
     pub(crate) async fn enable_channel_by_adapter_id(

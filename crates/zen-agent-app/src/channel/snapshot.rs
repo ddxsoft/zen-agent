@@ -17,6 +17,43 @@ pub struct ChannelPromptEvidenceSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelTraceSnapshot {
+    pub trace_state: String,
+    pub channel_trace_id: Option<String>,
+    pub adapter_id: Option<String>,
+    pub channel_kind: Option<String>,
+    pub ingress_disposition: Option<String>,
+    pub binding_decision_kind: Option<String>,
+    pub binding_reason_summary: Option<String>,
+    pub session_id_summary: Option<String>,
+    pub task_id_summary: Option<String>,
+    pub command_outcome: Option<String>,
+    pub pairing_outcome: Option<String>,
+    pub egress_event_id: Option<String>,
+    pub delivery_attempt_id: Option<String>,
+    pub delivery_state: Option<String>,
+    pub governance_reason_code: Option<String>,
+    pub provider_message_id_summary: Option<String>,
+    pub adapter_payload_hash: Option<String>,
+    pub created_at: Option<String>,
+    pub ingress_recorded_at: Option<String>,
+    pub binding_decided_at: Option<String>,
+    pub egress_created_at: Option<String>,
+    pub delivery_updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelTraceListItemSnapshot {
+    pub channel_trace_id: String,
+    pub adapter_id: String,
+    pub channel_kind: String,
+    pub ingress_disposition: Option<String>,
+    pub delivery_state: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelTransportTestSnapshot {
     pub adapter_id: String,
     pub status: String,

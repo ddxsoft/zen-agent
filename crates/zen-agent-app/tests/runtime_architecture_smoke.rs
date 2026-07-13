@@ -5838,7 +5838,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("memory".to_owned(), 10),
             ("prompt_context".to_owned(), 5),
             ("learning".to_owned(), 11),
-            ("channel".to_owned(), 6),
+            ("channel".to_owned(), 7),
             ("stewardship".to_owned(), 9),
             ("autonomy".to_owned(), 2),
         ]
@@ -9534,7 +9534,8 @@ fn channel_service_dependency_count_includes_transport_registry() {
         .nth(1)
         .expect("channel dependency_count");
     assert!(count_method.contains("&self.deps.transport_registry"));
-    assert!(count_method.contains("6"));
+    assert!(count_method.contains("&self.deps.channel_traces"));
+    assert!(count_method.contains("7"));
 }
 
 #[test]

@@ -12,8 +12,9 @@ use zen_agent_domain::{
     SessionLifecycleState, TaskId,
 };
 use zen_agent_ports::{
-    ChannelCheckHandle, ChannelInboundHandle, ChannelStorePort, ChannelTransportRegistryPort,
-    ExtensionCatalogPort, FeishuCallbackVerifierPort, GatewayBindingStorePort,
+    ChannelCheckHandle, ChannelInboundHandle, ChannelStorePort, ChannelTraceQuery,
+    ChannelTraceStorePort, ChannelTransportRegistryPort, ExtensionCatalogPort,
+    FeishuCallbackVerifierPort, GatewayBindingStorePort,
 };
 
 use crate::{
@@ -34,15 +35,15 @@ use crate::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
             ChannelDeliveryTickResult, ChannelDeliveryWorkerStatusSnapshot,
             ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelSnapshot,
-            ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot,
-            ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
-            QueuedChannelDeliverySnapshot,
+            ChannelThreadBindingSnapshot, ChannelTraceListItemSnapshot, ChannelTraceSnapshot,
+            ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
+            FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
         },
         workflow::{
             binding as binding_workflow, delivery as delivery_workflow,
             feishu_callback as feishu_callback_workflow,
             feishu_transport_check as feishu_transport_check_workflow, ingress as ingress_workflow,
-            stream as stream_workflow,
+            stream as stream_workflow, trace as trace_workflow,
         },
     },
     session::{api::SubmitPromptResult, workflow::skill_attachment::SkillAttachmentResolution},
@@ -58,6 +59,7 @@ pub(crate) use crate::channel::workflow::ingress::{
 pub(crate) struct ChannelServiceDeps {
     pub gateway_bindings: Arc<dyn GatewayBindingStorePort>,
     pub channels: Arc<dyn ChannelStorePort>,
+    pub channel_traces: Arc<dyn ChannelTraceStorePort>,
     pub sessions: Arc<dyn ChannelSessionResolver>,
     pub tasks: Arc<dyn ChannelTaskReader>,
     pub extension_catalog: Arc<dyn ExtensionCatalogPort>,
@@ -143,12 +145,50 @@ impl ChannelService {
         let _ = (
             &self.deps.gateway_bindings,
             &self.deps.channels,
+            &self.deps.channel_traces,
             &self.deps.sessions,
             &self.deps.tasks,
             &self.deps.extension_catalog,
             &self.deps.transport_registry,
         );
-        6
+        7
+    }
+
+    pub(crate) async fn inspect_channel_trace(
+        &self,
+        channel_trace_id: &str,
+    ) -> Result<ChannelTraceSnapshot> {
+        let channel_trace_id = zen_agent_domain::ChannelTraceId(Uuid::parse_str(channel_trace_id)?);
+        trace_workflow::inspect_channel_trace_snapshot(
+            self.deps.channel_traces.as_ref(),
+            &channel_trace_id,
+        )
+        .await
+    }
+
+    pub(crate) async fn list_channel_traces(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ChannelTraceListItemSnapshot>> {
+        let channel_id = if let Some(adapter_id) = adapter_id {
+            let Some(channel) = self
+                .deps
+                .channels
+                .get_channel_by_adapter_id(adapter_id)
+                .await?
+            else {
+                return Ok(Vec::new());
+            };
+            Some(channel.channel_id)
+        } else {
+            None
+        };
+        trace_workflow::list_channel_trace_snapshots(
+            self.deps.channel_traces.as_ref(),
+            ChannelTraceQuery { channel_id, limit },
+        )
+        .await
     }
 
     pub(crate) async fn submit_gateway_prompt<E>(

@@ -18,8 +18,8 @@ use crate::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
         ChannelDeliveryWorkerStatusSnapshot, ChannelIdentityBindingSnapshot,
         ChannelIngressDiagnosticSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
-        ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
-        QueuedChannelDeliverySnapshot,
+        ChannelTraceListItemSnapshot, ChannelTraceSnapshot, ChannelTransportPollSnapshot,
+        ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
     },
     channel::workflow::{feishu_callback as feishu_callback_workflow, stream as stream_workflow},
 };
@@ -35,6 +35,12 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
     ) -> Result<GatewaySubmitPromptResult>;
     async fn ensure_builtin_channel_seeds(&self) -> Result<Vec<ChannelSnapshot>>;
     async fn list_channels(&self) -> Result<Vec<ChannelSnapshot>>;
+    async fn inspect_channel_trace(&self, channel_trace_id: &str) -> Result<ChannelTraceSnapshot>;
+    async fn list_channel_traces(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ChannelTraceListItemSnapshot>>;
     async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot>;
     async fn disable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot>;
     async fn test_channel_transport(
@@ -217,6 +223,21 @@ impl<'a> ChannelAppService<'a> {
 
     pub async fn list_channels(&self) -> Result<Vec<ChannelSnapshot>> {
         self.runtime.list_channels().await
+    }
+
+    pub async fn inspect_channel_trace(
+        &self,
+        channel_trace_id: &str,
+    ) -> Result<ChannelTraceSnapshot> {
+        self.runtime.inspect_channel_trace(channel_trace_id).await
+    }
+
+    pub async fn list_channel_traces(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ChannelTraceListItemSnapshot>> {
+        self.runtime.list_channel_traces(adapter_id, limit).await
     }
 
     pub async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {

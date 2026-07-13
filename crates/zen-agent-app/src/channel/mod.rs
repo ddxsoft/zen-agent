@@ -10,5 +10,6 @@ pub mod workflow {
     pub mod feishu_transport_check;
     pub mod ingress;
     pub mod stream;
+    pub mod trace;
     pub mod transport_support;
 }
