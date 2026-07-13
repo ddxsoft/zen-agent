@@ -11,6 +11,11 @@ pub mod tasks_tab;
 
 pub use approval::is_already_resolved_approval_error;
 
+use approval::{
+    submit_approval_response, ApprovalResponder, ApprovalResponseRequest,
+    ProductionApprovalResponder,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DashboardTab {
     Status,
@@ -1238,10 +1243,37 @@ async fn execute_mcp_intent(
     fetch_mcp_servers(endpoint).await
 }
 
+async fn execute_approval_intent(
+    intent: chat_tab::ChatIntent,
+    responder: &dyn ApprovalResponder,
+) -> Result<(), String> {
+    let request = match intent {
+        chat_tab::ChatIntent::Approve {
+            approval_request_id,
+            note,
+        } => ApprovalResponseRequest {
+            approval_request_id,
+            decision: "approve".to_owned(),
+            note,
+        },
+        chat_tab::ChatIntent::Deny {
+            approval_request_id,
+            note,
+        } => ApprovalResponseRequest {
+            approval_request_id,
+            decision: "deny".to_owned(),
+            note,
+        },
+        _ => return Err("approval dispatcher received a non-approval intent".to_owned()),
+    };
+    submit_approval_response(responder, request).await
+}
+
 async fn execute_existing_chat_session_intent(
     endpoint: String,
     session_id: String,
     intent: chat_tab::ChatIntent,
+    approval_responder: &dyn ApprovalResponder,
 ) -> Result<(), String> {
     match intent {
         chat_tab::ChatIntent::SubmitPrompt {
@@ -1254,39 +1286,9 @@ async fn execute_existing_chat_session_intent(
                 .await
                 .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
         }
-        chat_tab::ChatIntent::Approve {
-            approval_request_id,
-            note,
-        } => {
-            if let Err(err) = crate::client::respond_approval(
-                endpoint.clone(),
-                approval_request_id,
-                "approve".to_owned(),
-                note,
-            )
-            .await
-            {
-                if !is_already_resolved_approval_error(&err.to_string()) {
-                    return Err(redact_dashboard_metadata(&err.to_string()));
-                }
-            }
-        }
-        chat_tab::ChatIntent::Deny {
-            approval_request_id,
-            note,
-        } => {
-            if let Err(err) = crate::client::respond_approval(
-                endpoint.clone(),
-                approval_request_id,
-                "deny".to_owned(),
-                note,
-            )
-            .await
-            {
-                if !is_already_resolved_approval_error(&err.to_string()) {
-                    return Err(redact_dashboard_metadata(&err.to_string()));
-                }
-            }
+        approval_intent @ (chat_tab::ChatIntent::Approve { .. }
+        | chat_tab::ChatIntent::Deny { .. }) => {
+            execute_approval_intent(approval_intent, approval_responder).await?;
         }
         chat_tab::ChatIntent::Interrupt => {
             crate::client::interrupt_session(endpoint.clone(), session_id.clone())
@@ -1312,10 +1314,11 @@ async fn execute_existing_chat_session_intent(
     Ok(())
 }
 
-async fn execute_chat_intent(
+async fn execute_chat_intent_with_responder(
     endpoint: String,
     current_session_id: Option<String>,
     intent: chat_tab::ChatIntent,
+    approval_responder: &dyn ApprovalResponder,
 ) -> Result<ChatIntentOutcome, String> {
     let mut session_id = current_session_id;
     match intent {
@@ -1338,6 +1341,7 @@ async fn execute_chat_intent(
                 endpoint.clone(),
                 active_session_id.clone(),
                 other,
+                approval_responder,
             )
             .await?;
             session_id = Some(active_session_id);
@@ -1353,6 +1357,25 @@ async fn execute_chat_intent(
     })
 }
 
+async fn execute_chat_intent(
+    endpoint: String,
+    current_session_id: Option<String>,
+    intent: chat_tab::ChatIntent,
+) -> Result<ChatIntentOutcome, String> {
+    let responder = ProductionApprovalResponder::new(endpoint.clone());
+    execute_chat_intent_with_responder(endpoint, current_session_id, intent, &responder).await
+}
+
+#[cfg(any(test, feature = "test-helpers"))]
+pub async fn dispatch_pending_approval_with_responder_for_test(
+    panels: &mut DashboardPanels,
+    responder: &dyn ApprovalResponder,
+) -> Result<(), String> {
+    let Some(intent) = panels.take_chat_intent() else {
+        return Ok(());
+    };
+    execute_approval_intent(intent, responder).await
+}
 #[cfg(any(test, feature = "test-helpers"))]
 pub async fn dispatch_pending_chat_intent_for_test(
     endpoint: String,
