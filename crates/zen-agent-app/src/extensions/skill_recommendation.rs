@@ -275,21 +275,6 @@ pub fn skill_effectiveness_adjustment(
     }
 }
 
-fn legacy_skill_effectiveness_adjustment(usage_count: u32, success_count: u32) -> i32 {
-    if usage_count < 5 {
-        return 0;
-    }
-
-    let success_ratio = success_count as u64 * 100;
-    let usage = usage_count as u64;
-    if success_ratio >= usage * 80 {
-        5
-    } else if success_ratio <= usage * 40 {
-        -5
-    } else {
-        0
-    }
-}
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillRecommendationEntrySnapshot {
     identity: SkillCatalogEntryIdentitySnapshot,
@@ -515,12 +500,7 @@ pub fn evaluate_skill_recommendations(
                 .effectiveness()
                 .feedback()
                 .map(skill_effectiveness_adjustment)
-                .unwrap_or_else(|| {
-                    legacy_skill_effectiveness_adjustment(
-                        entry.effectiveness().usage_count(),
-                        entry.effectiveness().success_count(),
-                    )
-                });
+                .unwrap_or(0);
             let final_score =
                 (text_score.relevance_score as i32 + effectiveness_adjustment).clamp(0, 100) as u32;
             let mut entry_reasons = matched_reason_codes(&text_score);

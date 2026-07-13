@@ -170,6 +170,11 @@ pub(crate) fn map_skill_effectiveness_feedback_snapshot(
                 "{evidence_path}.occurred_at"
             )));
         }
+        if evidence.signal_kind.is_empty() {
+            return Err(missing_skill_effectiveness_field(&format!(
+                "{evidence_path}.signal_kind"
+            )));
+        }
         Ok(SkillFeedbackEvidenceSnapshot {
             occurred_at: evidence.occurred_at,
             signal_kind: evidence.signal_kind,
@@ -312,6 +317,17 @@ mod tests {
         assert_missing_field(
             snapshot,
             "get_skill_effectiveness_feedback.snapshot.latest_positive_evidence[0].occurred_at",
+        );
+    }
+
+    #[test]
+    fn skill_effectiveness_mapping_rejects_missing_evidence_signal_kind() {
+        let mut snapshot = snapshot_fixture();
+        snapshot.latest_positive_evidence[0].signal_kind.clear();
+
+        assert_missing_field(
+            snapshot,
+            "get_skill_effectiveness_feedback.snapshot.latest_positive_evidence[0].signal_kind",
         );
     }
 

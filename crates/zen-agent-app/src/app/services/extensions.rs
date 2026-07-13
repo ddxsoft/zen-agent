@@ -644,13 +644,14 @@ impl ExtensionService {
                 lifecycle_version_id: None,
                 generated_at,
             };
-            if let Ok(feedback) = self
+            match self
                 .deps
                 .skill_effectiveness
                 .get_feedback_summary(request)
                 .await
             {
-                entry.set_effectiveness_feedback(feedback);
+                Ok(feedback) => entry.set_effectiveness_feedback(feedback),
+                Err(_) => entry.set_effectiveness_unavailable(),
             }
         }
         projection

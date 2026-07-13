@@ -216,6 +216,14 @@ impl SkillCatalogEffectivenessSummarySnapshot {
     pub(crate) fn set_feedback(&mut self, feedback: SkillEffectivenessFeedbackSnapshot) {
         self.feedback = Some(feedback);
     }
+    pub(crate) fn set_unavailable(&mut self) {
+        self.feedback = None;
+        self.posture = "insufficient_data".to_owned();
+        self.usage_count = 0;
+        self.success_count = 0;
+        self.failure_count = 0;
+        self.reason_codes = vec![SkillReasonCode::EffectivenessInsufficientData];
+    }
     pub fn posture(&self) -> &str {
         &self.posture
     }
@@ -333,6 +341,9 @@ impl SkillCatalogEntrySnapshot {
         feedback: SkillEffectivenessFeedbackSnapshot,
     ) {
         self.effectiveness.set_feedback(feedback);
+    }
+    pub(crate) fn set_effectiveness_unavailable(&mut self) {
+        self.effectiveness.set_unavailable();
     }
     pub fn lifecycle(&self) -> &SkillCatalogLifecycleSummarySnapshot {
         &self.lifecycle

@@ -203,6 +203,25 @@ fn effectiveness_adjustment_keeps_unknown_posture_neutral() {
     );
 }
 
+#[test]
+fn evaluator_keeps_missing_service_feedback_neutral() {
+    let request = validated_request("rust review", Vec::new(), 5);
+    let projection = build_skill_catalog_projection(
+        recommendation_scope(),
+        vec![recommendation_entry_without_service_feedback(
+            "rust-review",
+            10,
+            10,
+        )],
+        OffsetDateTime::UNIX_EPOCH,
+    );
+
+    let snapshot = evaluate_skill_recommendations(&request, &projection);
+
+    assert_eq!(snapshot.entries()[0].effectiveness_adjustment(), 0);
+    assert_eq!(snapshot.entries()[0].final_score(), 70);
+    assert!(snapshot.entries()[0].effectiveness().is_none());
+}
 fn effectiveness_snapshot(
     posture: SkillEffectivenessPosture,
 ) -> SkillEffectivenessFeedbackSnapshot {
@@ -514,6 +533,59 @@ fn recommendation_entry(
     .unwrap()
 }
 
+fn recommendation_entry_without_service_feedback(
+    stable_name: &str,
+    usage_count: u32,
+    success_count: u32,
+) -> SkillCatalogEntrySnapshot {
+    build_skill_catalog_entry_snapshot(SkillCatalogEntrySnapshotInput {
+        identity: SkillCatalogEntryIdentityInput {
+            source_kind: SkillPackageSourceKind::Workspace,
+            root_label: "workspace-skills".to_owned(),
+            relative_package_path: Some(format!("skills/{stable_name}")),
+            stable_name: stable_name.to_owned(),
+        },
+        display_name: "Rust Review".to_owned(),
+        description: "General purpose helper.".to_owned(),
+        category: "engineering".to_owned(),
+        tags: vec!["rust".to_owned(), "review".to_owned()],
+        format: SkillPackageFormat::DirectorySkillPackage,
+        runtime_state: "enabled".to_owned(),
+        scan_verdict: SkillPackageScanVerdict::Allow,
+        is_attachable: true,
+        diagnostics: SkillCatalogDiagnosticsSummaryInput {
+            posture: "ok".to_owned(),
+            highest_severity: None,
+            reason_codes: vec![],
+            issue_count: 0,
+            source_categories: vec![],
+        },
+        readiness: SkillCatalogReadinessSummaryInput {
+            posture: "ready".to_owned(),
+            missing_requirement_kinds: vec![],
+            missing_requirement_names: vec![],
+            reason_codes: vec![],
+        },
+        effectiveness: SkillCatalogEffectivenessSummaryInput {
+            feedback: None,
+            posture: "measured".to_owned(),
+            usage_count,
+            success_count,
+            failure_count: usage_count.saturating_sub(success_count),
+            reason_codes: vec![],
+        },
+        lifecycle: SkillCatalogLifecycleSummaryInput {
+            has_registry_entry: true,
+            has_active_version: true,
+            rollback_available: false,
+            readiness_posture: "ready".to_owned(),
+        },
+        availability_input: SkillAvailabilityEvaluationInput::default(),
+        shadowed_sources: vec![],
+        human_summary: "Rust Review is available.".to_owned(),
+    })
+    .unwrap()
+}
 #[tokio::test]
 async fn application_recommendation_reads_catalog_and_preserves_generation() -> Result<()> {
     let catalog = RecommendationCountingSkillCatalog::with_packages(
