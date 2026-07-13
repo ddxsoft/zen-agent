@@ -1469,6 +1469,144 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .await?;
 
+    ensure_column(pool, "channel_ingress_events", "channel_trace_id", "TEXT").await?;
+    ensure_column(pool, "channel_egress_events", "channel_trace_id", "TEXT").await?;
+    ensure_column(
+        pool,
+        "channel_egress_events",
+        "delivery_purpose",
+        "TEXT NOT NULL DEFAULT 'task_completion_reply'",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channel_egress_events",
+        "delivery_reference_id",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channel_binding_decisions",
+        "channel_trace_id",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channel_ingress_diagnostics",
+        "channel_trace_id",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channel_delivery_attempts",
+        "channel_trace_id",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channel_delivery_attempts",
+        "governance_decision",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channel_delivery_attempts",
+        "governance_reason_code",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channel_delivery_attempts",
+        "next_eligible_at",
+        "TEXT",
+    )
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS channel_traces (
+            channel_trace_id TEXT PRIMARY KEY,
+            channel_id TEXT NOT NULL,
+            external_message_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
+            UNIQUE(channel_id, external_message_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS channel_pairing_challenges (
+            pairing_challenge_id TEXT PRIMARY KEY,
+            channel_trace_id TEXT NOT NULL,
+            channel_id TEXT NOT NULL,
+            external_user_id TEXT NOT NULL,
+            external_thread_id TEXT NOT NULL,
+            identity_binding_id TEXT,
+            thread_binding_id TEXT,
+            code_digest TEXT NOT NULL,
+            code_derivation_key_ref TEXT NOT NULL,
+            state TEXT NOT NULL,
+            attempt_count INTEGER NOT NULL,
+            max_attempts INTEGER NOT NULL,
+            expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            consumed_at TEXT,
+            FOREIGN KEY(channel_trace_id) REFERENCES channel_traces(channel_trace_id),
+            FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
+            CHECK(state IN ('PENDING','APPROVED','REJECTED','EXPIRED','LOCKED'))
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS channel_delivery_rate_windows (
+            workspace_id TEXT NOT NULL,
+            channel_id TEXT NOT NULL,
+            window_started_at TEXT NOT NULL,
+            window_ends_at TEXT NOT NULL,
+            message_count INTEGER NOT NULL,
+            body_bytes INTEGER NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(workspace_id, channel_id, window_started_at),
+            FOREIGN KEY(channel_id) REFERENCES channels(channel_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS channel_delivery_quota_charges (
+            quota_charge_id TEXT PRIMARY KEY,
+            delivery_attempt_id TEXT NOT NULL UNIQUE,
+            workspace_id TEXT NOT NULL,
+            channel_id TEXT NOT NULL,
+            message_count INTEGER NOT NULL,
+            body_bytes INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
+            FOREIGN KEY(delivery_attempt_id) REFERENCES channel_delivery_attempts(delivery_attempt_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS channel_worker_leases (
@@ -2721,6 +2859,53 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_channel_delivery_state
         ON channel_delivery_attempts(state, created_at DESC, delivery_attempt_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_traces_channel_created
+        ON channel_traces(channel_id, created_at DESC, channel_trace_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_pairing_active
+        ON channel_pairing_challenges(
+            channel_id, external_user_id, external_thread_id, state, expires_at
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_pairing_trace_created
+        ON channel_pairing_challenges(channel_trace_id, created_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_delivery_rate_window_expiry
+        ON channel_delivery_rate_windows(window_ends_at);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_delivery_quota_usage
+        ON channel_delivery_quota_charges(workspace_id, channel_id, created_at);
         "#,
     )
     .execute(pool)
