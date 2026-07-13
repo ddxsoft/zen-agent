@@ -4,6 +4,7 @@ mod background_job_store;
 mod budget_ledger;
 mod canary_promotion_store;
 mod channel_store;
+mod channel_trace_store;
 mod context_guard_store;
 mod context_projection_store;
 mod executable_lifecycle_store;

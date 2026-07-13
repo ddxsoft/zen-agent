@@ -2,9 +2,14 @@ use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::Row;
 use std::str::FromStr;
+use time::OffsetDateTime;
+use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
-use zen_agent_domain::{ChannelId, DeliveryAttemptState};
-use zen_agent_ports::ChannelStorePort;
+use zen_agent_domain::{
+    Channel, ChannelCapability, ChannelId, ChannelKind, ChannelRiskClass, ChannelTraceId,
+    ChannelTraceRecord, DeliveryAttemptState,
+};
+use zen_agent_ports::{ChannelStorePort, ChannelTraceQuery, ChannelTraceStorePort};
 
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
@@ -130,5 +135,100 @@ async fn legacy_channel_schema_migrates_additively_and_preserves_rows() -> Resul
         .fetch_one(&pool)
         .await?;
     assert_eq!(row_count, 1);
+    Ok(())
+}
+
+async fn create_trace_test_channel(
+    store: &SqliteRuntimeStateStore,
+    adapter_id: &str,
+    now: OffsetDateTime,
+) -> Result<Channel> {
+    store
+        .upsert_channel(Channel::new(
+            ChannelId(Uuid::new_v4()),
+            ChannelKind::Feishu,
+            adapter_id,
+            ChannelRiskClass::TeamCollaboration,
+            vec![
+                ChannelCapability::InboundText,
+                ChannelCapability::OutboundText,
+            ],
+            now,
+        ))
+        .await
+}
+
+#[tokio::test]
+async fn trace_record_recovers_first_identity_across_reopen() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-v0-11-3-trace-reopen");
+    let now = OffsetDateTime::now_utc();
+    let first = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = create_trace_test_channel(&first, "feishu.trace-reopen", now).await?;
+    let first_trace = ChannelTraceRecord {
+        channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+        channel_id: channel.channel_id.clone(),
+        external_message_id: "message-1".to_owned(),
+        created_at: now,
+        updated_at: now,
+    };
+    let stored = first.record_channel_trace(first_trace.clone()).await?;
+    assert_eq!(stored, first_trace);
+
+    let duplicate_proposal = ChannelTraceRecord {
+        channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+        updated_at: now + time::Duration::seconds(1),
+        ..first_trace.clone()
+    };
+    let recovered = first.record_channel_trace(duplicate_proposal).await?;
+    assert_eq!(recovered.channel_trace_id, first_trace.channel_trace_id);
+    drop(first);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    assert_eq!(
+        reopened
+            .get_channel_trace(&first_trace.channel_trace_id)
+            .await?
+            .expect("trace by id"),
+        first_trace
+    );
+    assert_eq!(
+        reopened
+            .get_channel_trace_by_ingress_identity(&channel.channel_id, "message-1")
+            .await?
+            .expect("trace by ingress identity")
+            .channel_trace_id,
+        first_trace.channel_trace_id
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn trace_list_is_deterministic_and_clamped_to_one_hundred() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-v0-11-3-trace-list");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = create_trace_test_channel(&store, "feishu.trace-list", now).await?;
+
+    for index in 0..105 {
+        store
+            .record_channel_trace(ChannelTraceRecord {
+                channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+                channel_id: channel.channel_id.clone(),
+                external_message_id: format!("message-{index:03}"),
+                created_at: now + time::Duration::seconds(index),
+                updated_at: now + time::Duration::seconds(index),
+            })
+            .await?;
+    }
+
+    let traces = store
+        .list_channel_traces(ChannelTraceQuery {
+            channel_id: Some(channel.channel_id),
+            limit: usize::MAX,
+        })
+        .await?;
+    assert_eq!(traces.len(), 100);
+    assert_eq!(traces[0].external_message_id, "message-104");
+    assert_eq!(traces[99].external_message_id, "message-005");
     Ok(())
 }
