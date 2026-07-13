@@ -2,6 +2,8 @@ pub mod client;
 pub mod composer;
 pub mod config;
 pub mod dashboard;
+#[cfg(any(test, feature = "test-helpers"))]
+pub mod test_support;
 pub mod ui;
 
 pub use composer::{ComposerState, DEFAULT_HISTORY_CAPACITY};

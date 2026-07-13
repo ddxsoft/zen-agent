@@ -3,8 +3,10 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifi
 use std::fs;
 use std::path::Path;
 use zen_agent_tui::client::RuntimeEventSnapshot;
+use zen_agent_tui::dashboard::approval::ApprovalResponseRequest;
 use zen_agent_tui::dashboard::chat_tab::{render_chat_tab_lines, ChatTab};
 use zen_agent_tui::dashboard::{DashboardPanels, DashboardState, DashboardTab};
+use zen_agent_tui::test_support::approval::RecordingApprovalResponder;
 use zen_agent_tui::ui::{self, InteractiveChatState};
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {

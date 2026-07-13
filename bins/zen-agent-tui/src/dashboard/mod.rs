@@ -1,3 +1,4 @@
+pub mod approval;
 pub mod channels_tab;
 pub mod chat_tab;
 pub mod diagnostics_tab;
@@ -7,6 +8,8 @@ pub mod session_sidebar;
 pub mod skills_tab;
 pub mod status_tab;
 pub mod tasks_tab;
+
+pub use approval::is_already_resolved_approval_error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DashboardTab {
@@ -1348,10 +1351,6 @@ async fn execute_chat_intent(
         session_id,
         snapshot,
     })
-}
-
-pub fn is_already_resolved_approval_error(message: &str) -> bool {
-    message.contains("approval request already resolved")
 }
 
 #[cfg(any(test, feature = "test-helpers"))]
