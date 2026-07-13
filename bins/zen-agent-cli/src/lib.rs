@@ -3535,7 +3535,7 @@ pub fn format_skill_catalog_list(snapshot: &client::SkillCatalogProjectionSnapsh
 
 pub fn format_skill_catalog_explain(snapshot: &client::SkillCatalogExplainSnapshot) -> String {
     let entry = &snapshot.entry;
-    format!(
+    let mut out = format!(
         "skill: {}\ngenerated_at: {}\nworkspace_id: {}\ndisplay_name: {}\ndescription: {}\navailability: {}\nreasons: {}\nnext_action: {}\nsource: {}/{}\nformat: {}\nruntime_state: {}\nscan_verdict: {}\nlifecycle: registry={} active={} rollback={} readiness={}\ndiagnostics: posture={} issues={} severity={}\nreadiness: posture={} missing_kinds={} missing_names={}\neffectiveness: posture={} usage={} success={} failure={}\nsummary: {}\nshadowed_sources: {}\n",
         entry.identity.stable_name,
         snapshot.generated_at,
@@ -3576,7 +3576,12 @@ pub fn format_skill_catalog_explain(snapshot: &client::SkillCatalogExplainSnapsh
             .map(|source| format!("{}/{}", source.source_kind.as_str(), source.root_label))
             .collect::<Vec<_>>()
             .join(","),
-    )
+    );
+    if let Some(feedback) = &entry.effectiveness.feedback {
+        out.push_str("effectiveness_feedback:\n");
+        out.push_str(&crate::format_skill_effectiveness_feedback(feedback));
+    }
+    out
 }
 
 pub fn format_skill_daily_plan(snapshot: &client::SkillDailyPlanSnapshot) -> String {
@@ -3606,12 +3611,16 @@ pub fn format_skill_daily_plan(snapshot: &client::SkillDailyPlanSnapshot) -> Str
         if let Some(score) = item.recommendation_score {
             out.push_str(&format!("score: {score}\n"));
         }
+        if let Some(feedback) = &item.effectiveness {
+            out.push_str("effectiveness_feedback:\n");
+            out.push_str(&crate::format_skill_effectiveness_feedback(feedback));
+        }
         for reason in &item.reason_codes {
             out.push_str(&format!("reason: {}\n", reason.as_str()));
         }
         out.push_str(&format!("next_action: {}\n", item.next_action.as_str()));
         if let Some(hint) = &item.command_hint {
-            out.push_str(&format!("command_hint: {hint}\n"));
+            out.push_str(&format!("command_hint: {hint} [display only]\n"));
         }
         out.push_str(&format!(
             "requires_confirmation: {}\nis_directly_usable: {}\nitem_summary: {}\n",

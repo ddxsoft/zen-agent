@@ -4415,6 +4415,32 @@ fn skill_feedback_output_preserves_service_truth_and_omits_raw_identifiers() {
     }
 }
 
+#[test]
+fn skill_effectiveness_enrichment_uses_service_snapshot_and_display_only_hint() {
+    let mut entry = skill_catalog_entry_fixture();
+    entry.effectiveness.feedback = Some(skill_effectiveness_feedback_fixture());
+    let explain = zen_agent_cli::client::SkillCatalogExplainSnapshot {
+        entry,
+        scope: zen_agent_cli::client::SkillCatalogScopeMetadataSnapshot {
+            workspace_id: "default".to_owned(),
+            source_roots: Vec::new(),
+            readiness_revision: "revision".to_owned(),
+        },
+        generated_at: "2026-07-13T12:00:00Z".to_owned(),
+    };
+    let rendered = zen_agent_cli::format_skill_catalog_explain(&explain);
+    assert!(rendered.contains("effectiveness_feedback:"));
+    assert!(rendered.contains("sample_count: 9"));
+    assert!(!rendered.contains("SESSION_ID_MUST_NOT_RENDER"));
+
+    let mut plan = daily_plan_fixture();
+    plan.items[0].effectiveness = Some(skill_effectiveness_feedback_fixture());
+    let rendered = zen_agent_cli::format_skill_daily_plan(&plan);
+    assert!(rendered.contains("effectiveness_feedback:"));
+    assert!(rendered.contains("command_hint: /skill skill.first [display only]"));
+    assert!(!rendered.contains("TASK_ID_MUST_NOT_RENDER"));
+}
+
 fn skill_effectiveness_feedback_fixture(
 ) -> zen_agent_cli::client::SkillEffectivenessFeedbackSnapshot {
     zen_agent_cli::client::SkillEffectivenessFeedbackSnapshot {
