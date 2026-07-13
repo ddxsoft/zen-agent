@@ -24,6 +24,25 @@ fn successful_stdout(output: Output) -> String {
     String::from_utf8(output.stdout).expect("completion output must be UTF-8")
 }
 
+fn assert_contains_command_contract(shell: &str, script: &str) {
+    for required in ["zen", "doctor", "completions", "mcp", "authorize"] {
+        assert!(
+            script.contains(required),
+            "missing completion token {required}"
+        );
+    }
+    let global_flags = if shell == "fish" {
+        ["-l endpoint", "-l profile-dir"]
+    } else {
+        ["--endpoint", "--profile-dir"]
+    };
+    for required in global_flags {
+        assert!(
+            script.contains(required),
+            "missing completion token {required}"
+        );
+    }
+}
 #[test]
 fn bash_completion_is_non_empty() {
     let script = successful_stdout(generate("bash"));
@@ -58,5 +77,110 @@ fn completion_generation_bypasses_endpoint_and_profile_resolution() -> anyhow::R
         "profile must not be read: {}",
         String::from_utf8_lossy(&invalid_profile.stderr)
     );
+    Ok(())
+}
+
+#[test]
+fn zsh_completion_is_non_empty() {
+    let script = successful_stdout(generate("zsh"));
+    assert!(!script.trim().is_empty());
+    assert!(script.contains("#compdef zen"));
+    assert!(script.contains("doctor"));
+    assert!(script.contains("completions"));
+}
+
+#[test]
+fn fish_completion_is_non_empty() {
+    let script = successful_stdout(generate("fish"));
+    assert!(!script.trim().is_empty());
+    assert!(script.contains("complete -c zen"));
+    assert!(script.contains("doctor"));
+    assert!(script.contains("completions"));
+}
+
+#[test]
+fn powershell_completion_is_non_empty() {
+    let script = successful_stdout(generate("powershell"));
+    assert!(!script.trim().is_empty());
+    assert!(script.contains("Register-ArgumentCompleter"));
+    assert!(script.contains("zen"));
+    assert!(script.contains("doctor"));
+    assert!(script.contains("completions"));
+}
+
+#[test]
+fn completion_output_tracks_global_flags_and_nested_commands() {
+    for shell in ["bash", "zsh", "fish", "powershell"] {
+        let script = successful_stdout(generate(shell));
+        assert_contains_command_contract(shell, &script);
+    }
+}
+
+#[test]
+fn unsupported_or_missing_shell_is_rejected() {
+    for args in [
+        vec!["completions"],
+        vec!["completions", "elvish"],
+        vec!["completions", "nu"],
+        vec!["completions", "unknown"],
+    ] {
+        let output = zen_command()
+            .args(args)
+            .output()
+            .expect("run invalid command");
+        assert!(!output.status.success());
+        assert!(!output.stderr.is_empty());
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn completions_source_and_output_respect_safety_boundary() -> anyhow::Result<()> {
+    let main_source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs"),
+    )?;
+    let completion_branch = main_source
+        .find("if let Command::Completions")
+        .expect("main must contain synchronous completion branch");
+    let runtime_builder = main_source
+        .find("std::thread::Builder::new")
+        .expect("main must contain the CLI runtime builder");
+    assert!(completion_branch < runtime_builder);
+
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/completions.rs"),
+    )?;
+    for forbidden in [
+        "zen_agent_client",
+        "service_endpoint_with_profile",
+        "tokio",
+        "TcpListener",
+        "std::process::Command",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "forbidden dependency {forbidden}"
+        );
+    }
+
+    for shell in ["bash", "zsh", "fish", "powershell"] {
+        let script = successful_stdout(generate(shell));
+        assert!(!script.contains(env!("CARGO_MANIFEST_DIR")));
+        assert!(!script.contains(env!("CARGO_BIN_EXE_zen")));
+        for forbidden in [
+            "tenant_access_token=",
+            "app_secret=",
+            "verification_token=",
+            "encrypt_key=",
+            "Bearer ",
+            "raw_payload",
+            "raw_response",
+        ] {
+            assert!(
+                !script.contains(forbidden),
+                "unsafe output token {forbidden}"
+            );
+        }
+    }
     Ok(())
 }
