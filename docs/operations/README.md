@@ -1,9 +1,9 @@
 # Zen Agent 操作指南
 
-> 当前产品版本：**v0.12.2**（Zen Chat REPL, Non-TTY Fallback, And Release Closure）  
-> 最后更新：2026-07-10
+> 当前产品版本：**v0.12.3**（Doctor, Permission E2E, Shell Completions, And Docs Consolidation）
+> 最后更新：2026-07-13
 
-本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。详细边界以各版本 operator guide / known limitations 为准。
+本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.12 累积操作流程以统一 operator guide 为入口；详细历史边界仍以各子版本 operator guide / known limitations 为准。
 
 ---
 
@@ -14,8 +14,8 @@
 | 快速上手 | [local-self-host-quickstart](2026-05-05-zen-agent-local-self-host-quickstart.md) | 最短安装启动路径 |
 | 终端分屏 | [wezterm-split-pane-tui-guide](2026-06-22-zen-agent-wezterm-split-pane-tui-guide.md) | WezTerm 分屏跑 TUI + CLI 监控 |
 | 安装与配置 | [install-configuration-and-usage-guide](2026-05-05-zen-agent-install-configuration-and-usage-guide.md) | Profile、service.json、优先级（原理仍适用） |
-| 当前版本操作 | [v0.12.2-chat-operator-guide](2026-07-10-zen-agent-v0.12.2-chat-operator-guide.md) | Zen Chat REPL、Non-TTY 回退与发布闭环 |
-| 当前版本限制 | [v0.12.2-known-limitations](2026-07-10-zen-agent-v0.12.2-known-limitations.md) | 明确不做的事项 |
+| 当前 v0.12 操作 | [v0.12-operator-guide](2026-07-07-zen-agent-v0.12-operator-guide.md) | CLI/TUI、Chat、Doctor、补全与排障统一入口 |
+| 当前里程碑 | [v0.12.3 development milestones](../architecture/v0.12/v0.12.3/2026-07-07-zen-agent-v0.12.3-development-milestones.md) | v0.12.3 M1-M5 范围与门禁 |
 | 兼容矩阵 | [hermes-compatibility-matrix](2026-05-05-zen-agent-hermes-compatibility-matrix.md) | 历史入口退休与兼容边界 |
 
 ### 按版本查阅 operator guide
@@ -23,6 +23,8 @@
 | 版本 | 主题 | 文档 |
 | --- | --- | --- |
 | v0.12.2 | Zen Chat REPL、Non-TTY 回退与发布闭环 | [operator-guide](2026-07-10-zen-agent-v0.12.2-chat-operator-guide.md) |
+| v0.12 mainline | CLI/TUI、Chat、Doctor、Shell Completions 与统一排障 | [unified operator guide](2026-07-07-zen-agent-v0.12-operator-guide.md) |
+| v0.12.3 | Doctor、Permission E2E、Shell Completions、Docs Consolidation | [design and milestones](../architecture/v0.12/v0.12.3/2026-07-07-zen-agent-v0.12.3-development-milestones.md) |
 | v0.12.1 | TUI 仪表盘与交互式面板 | [operator-guide](2026-07-09-zen-agent-v0.12.1-tui-dashboard-operator-guide.md) |
 | v0.12.0 | JSON 机器可读输出与只读 `zen call` 调试 | [client-foundation-notes](2026-07-07-zen-agent-v0.12.0-client-foundation-notes.md) |
 | v0.11.2 | 流式输出（Streaming Egress）、原子回退与 Worker 租约 | [operator-guide](2026-07-07-zen-agent-v0.11.2-streaming-egress-operator-guide.md) |
