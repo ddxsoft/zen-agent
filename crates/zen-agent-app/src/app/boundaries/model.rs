@@ -1182,7 +1182,7 @@ fn channel_prompt_evidence_payload_from_diagnostic(
 ) -> ChannelPromptEvidenceRecordedPayload {
     ChannelPromptEvidenceRecordedPayload {
         task_id: evidence.task_id,
-        channel_trace_id: None,
+        channel_trace_id: evidence.channel_trace_id,
         adapter_id: evidence.adapter_id,
         channel_kind: evidence.channel_kind,
         risk_class: evidence.risk_class,

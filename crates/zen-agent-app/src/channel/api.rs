@@ -22,6 +22,7 @@ pub struct ChannelIngressRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelIngressResult {
+    pub channel_trace_id: Option<String>,
     pub session_id: String,
     pub task_id: String,
     pub task_lifecycle_state: String,

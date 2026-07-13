@@ -48,7 +48,7 @@ fn channel_ingress_and_binding_workflow_bodies_are_extracted_from_service() -> a
 }
 
 #[tokio::test]
-async fn unbound_channel_ingress_records_review_and_does_not_create_task() -> anyhow::Result<()> {
+async fn review_needed_ingress_has_channel_trace() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
@@ -77,6 +77,10 @@ async fn unbound_channel_ingress_records_review_and_does_not_create_task() -> an
     assert!(!result.created_session);
     assert!(result.session_id.is_empty());
     assert!(result.task_id.is_empty());
+    let trace_id = result
+        .channel_trace_id
+        .clone()
+        .expect("review ingress channel trace");
 
     let diagnostics = service
         .channel()
@@ -84,6 +88,12 @@ async fn unbound_channel_ingress_records_review_and_does_not_create_task() -> an
         .await?;
     assert_eq!(diagnostics[0].external_message_id, "review-m1");
     assert_eq!(diagnostics[0].binding_state, "REVIEW_NEEDED");
+    assert_eq!(
+        diagnostics[0].channel_trace_id.as_deref(),
+        Some(trace_id.as_str())
+    );
+    let trace = service.channel().inspect_channel_trace(&trace_id).await?;
+    assert_eq!(trace.binding_decision_kind.as_deref(), Some("OBSERVED"));
     assert!(service
         .stewardship()
         .list_ready_follow_ups(10)
@@ -93,7 +103,7 @@ async fn unbound_channel_ingress_records_review_and_does_not_create_task() -> an
 }
 
 #[tokio::test]
-async fn approved_binding_allows_later_ingress_to_create_runtime_task() -> anyhow::Result<()> {
+async fn active_ingress_records_trace_in_prompt_evidence() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
@@ -149,6 +159,21 @@ async fn approved_binding_allows_later_ingress_to_create_runtime_task() -> anyho
 
     assert_eq!(accepted.binding_state, "ACTIVE");
     assert!(!accepted.task_id.is_empty());
+    let trace_id = accepted
+        .channel_trace_id
+        .clone()
+        .expect("active ingress channel trace");
+    let task = service
+        .task()
+        .inspect_task(accepted.task_id.clone(), 0, 50)
+        .await?;
+    assert_eq!(
+        task.channel_prompt_evidence
+            .expect("channel prompt evidence")
+            .channel_trace_id
+            .as_deref(),
+        Some(trace_id.as_str())
+    );
     Ok(())
 }
 
@@ -317,7 +342,7 @@ async fn rebind_channel_thread_moves_later_ingress_to_requested_session() -> any
 }
 
 #[tokio::test]
-async fn duplicate_ingress_records_duplicate_reason_without_duplicate_task() -> anyhow::Result<()> {
+async fn duplicate_ingress_reuses_channel_trace() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
@@ -378,6 +403,7 @@ async fn duplicate_ingress_records_duplicate_reason_without_duplicate_task() -> 
         .await?;
 
     assert_eq!(first.task_id, duplicate.task_id);
+    assert_eq!(duplicate.channel_trace_id, first.channel_trace_id);
     assert!(duplicate.duplicate_ingress);
     assert_eq!(
         duplicate.duplicate_reason.as_deref(),
@@ -386,6 +412,19 @@ async fn duplicate_ingress_records_duplicate_reason_without_duplicate_task() -> 
     let ready = service.stewardship().list_ready_follow_ups(10).await?;
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);
+    assert_eq!(
+        service
+            .channel()
+            .list_channel_traces(Some("email.default"), 100)
+            .await?
+            .len(),
+        1
+    );
+    let diagnostics = service
+        .channel()
+        .list_channel_ingress_diagnostics(Some("email.default"), 10)
+        .await?;
+    assert_eq!(diagnostics[0].channel_trace_id, duplicate.channel_trace_id);
     Ok(())
 }
 

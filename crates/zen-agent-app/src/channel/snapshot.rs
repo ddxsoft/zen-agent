@@ -1,6 +1,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelPromptEvidenceSnapshot {
     pub task_id: String,
+    pub channel_trace_id: Option<String>,
     pub adapter_id: String,
     pub channel_kind: String,
     pub risk_class: String,
@@ -150,6 +151,7 @@ pub struct ChannelBindingDecisionSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelIngressDiagnosticSnapshot {
     pub ingress_diagnostic_id: String,
+    pub channel_trace_id: Option<String>,
     pub adapter_id: String,
     pub external_message_id: String,
     pub external_thread_id: String,
@@ -163,6 +165,7 @@ pub struct ChannelIngressDiagnosticSnapshot {
     pub received_at: String,
     pub normalized_at: String,
     pub binding_decision_id: Option<String>,
+    pub degraded_marker: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

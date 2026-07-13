@@ -50,6 +50,7 @@ impl PromptExecutionWorkflow {
 
         Ok(ChannelPromptEvidenceSnapshot {
             task_id,
+            channel_trace_id: input.channel_trace_id.clone(),
             adapter_id: input.adapter_id.clone(),
             channel_kind: input.channel_kind.clone(),
             risk_class: input.risk_class.clone(),
@@ -71,7 +72,7 @@ impl PromptExecutionWorkflow {
     ) -> ChannelPromptEvidenceRecordedPayload {
         ChannelPromptEvidenceRecordedPayload {
             task_id: snapshot.task_id.clone(),
-            channel_trace_id: None,
+            channel_trace_id: snapshot.channel_trace_id.clone(),
             adapter_id: snapshot.adapter_id.clone(),
             channel_kind: snapshot.channel_kind.clone(),
             risk_class: snapshot.risk_class.clone(),

@@ -67,6 +67,7 @@ pub(crate) fn latest_channel_prompt_evidence(
         }
         Some(ChannelPromptEvidenceSnapshot {
             task_id: payload.task_id,
+            channel_trace_id: payload.channel_trace_id,
             adapter_id: payload.adapter_id,
             channel_kind: payload.channel_kind,
             risk_class: payload.risk_class,

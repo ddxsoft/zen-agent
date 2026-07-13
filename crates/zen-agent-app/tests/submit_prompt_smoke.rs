@@ -1643,6 +1643,7 @@ async fn session_facade_submit_prompt_with_skills_attaches_skill_context_before_
 fn channel_prompt_evidence_block_renders_source_without_changing_plain_prompts() {
     let evidence = zen_agent_app::ChannelPromptEvidenceSnapshot {
         task_id: "task-1".to_owned(),
+        channel_trace_id: Some("00000000-0000-0000-0000-000000000001".to_owned()),
         adapter_id: "email.default".to_owned(),
         channel_kind: "EMAIL".to_owned(),
         risk_class: "USER_EXTERNAL".to_owned(),

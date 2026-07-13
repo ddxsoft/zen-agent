@@ -123,6 +123,28 @@ async fn trace_workflow_degrades_without_blocking_when_anchor_write_fails() {
 }
 
 #[tokio::test]
+async fn ingress_trace_store_failure_returns_degraded_context() {
+    let store = MemoryTraceStore {
+        fail_writes: true,
+        ..MemoryTraceStore::default()
+    };
+
+    let result = create_or_recover_channel_trace(
+        &store,
+        ChannelId(Uuid::new_v4()),
+        "ingress-message-1",
+        OffsetDateTime::now_utc(),
+    )
+    .await;
+
+    assert_eq!(result.channel_trace_id, None);
+    assert_eq!(
+        result.degraded_marker.as_deref(),
+        Some("channel_trace_record_failed")
+    );
+}
+
+#[tokio::test]
 async fn trace_workflow_reports_unknown_full_id_as_unavailable() -> Result<()> {
     let snapshot = inspect_channel_trace_snapshot(
         &MemoryTraceStore::default(),

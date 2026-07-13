@@ -140,6 +140,7 @@ pub(crate) struct GatewayIngressContext {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ChannelPromptEvidenceInput {
+    pub channel_trace_id: Option<String>,
     pub adapter_id: String,
     pub channel_kind: String,
     pub risk_class: String,

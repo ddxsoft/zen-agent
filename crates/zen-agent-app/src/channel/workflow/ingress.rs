@@ -7,7 +7,7 @@ use zen_agent_domain::{
     ChannelIngressDiagnosticId, ChannelState, ChannelThreadBinding, ChannelThreadBindingState,
     IngressEvent, SessionLifecycleState, SessionRecord,
 };
-use zen_agent_ports::ChannelStorePort;
+use zen_agent_ports::{ChannelStorePort, ChannelTraceStorePort};
 
 use crate::{
     app::{
@@ -15,6 +15,7 @@ use crate::{
         core_types::{ChannelPromptEvidenceInput, GatewayIngressContext},
     },
     channel::api::{ChannelIngressRequest, ChannelIngressResult},
+    channel::workflow::trace::{self as trace_workflow, ChannelTraceContext},
     shared::{hashes::compute_channel_payload_hash, time::parse_optional_rfc3339},
 };
 
@@ -40,6 +41,7 @@ pub(crate) enum ChannelIngressWorkflowStep {
 
 pub async fn submit_channel_ingress(
     channels: &dyn ChannelStorePort,
+    traces: &dyn ChannelTraceStorePort,
     sessions: &dyn ChannelSessionResolver,
     tasks: &dyn ChannelTaskReader,
     request: ChannelIngressRequest,
@@ -67,6 +69,14 @@ pub async fn submit_channel_ingress(
     );
     let attachment_skipped_reason = detect_attachment_skipped_reason(&request.attachments_json);
 
+    let trace = trace_workflow::create_or_recover_channel_trace(
+        traces,
+        channel.channel_id.clone(),
+        &request.external_message_id,
+        now,
+    )
+    .await;
+
     let identity_binding = channels
         .get_identity_binding(&channel.channel_id, &request.external_user_id)
         .await?;
@@ -79,8 +89,8 @@ pub async fn submit_channel_ingress(
         .await?
         .is_some()
     {
-        let _ = channels
-            .record_ingress_diagnostic(
+        let diagnostic = channels
+            .record_ingress_diagnostic(attach_trace_to_diagnostic(
                 ChannelIngressDiagnostic::new(
                     ChannelIngressDiagnosticId(Uuid::new_v4()),
                     channel.channel_id.clone(),
@@ -93,7 +103,8 @@ pub async fn submit_channel_ingress(
                     now,
                 )
                 .with_duplicate_reason("external_message_id already recorded"),
-            )
+                &trace,
+            ))
             .await?;
         let (session_id, task_id, task_state) = if let Some(thread) = thread_binding.as_ref() {
             if let Some(task) = tasks
@@ -112,6 +123,7 @@ pub async fn submit_channel_ingress(
             (String::new(), String::new(), String::new())
         };
         return Ok(ChannelIngressWorkflowStep::Complete(ChannelIngressResult {
+            channel_trace_id: trace_id_string(&trace),
             session_id,
             task_id,
             task_lifecycle_state: task_state,
@@ -119,7 +131,7 @@ pub async fn submit_channel_ingress(
             duplicate_ingress: true,
             binding_state: derive_binding_state(identity_binding.as_ref(), thread_binding.as_ref()),
             binding_decision_id: None,
-            ingress_diagnostic_id: None,
+            ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
             duplicate_reason: Some("external_message_id already recorded".to_owned()),
         }));
     }
@@ -133,27 +145,30 @@ pub async fn submit_channel_ingress(
         thread_binding.as_ref().map(|binding| &binding.state),
         Some(ChannelThreadBindingState::Rejected)
     ) {
-        let decision = ChannelBindingDecision {
-            binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
-            channel_trace_id: None,
-            channel_id: channel.channel_id.clone(),
-            external_user_id: request.external_user_id.clone(),
-            external_thread_id: request.external_thread_id.clone(),
-            identity_binding_id: identity_binding
-                .as_ref()
-                .map(|binding| binding.identity_binding_id.clone()),
-            thread_binding_id: thread_binding
-                .as_ref()
-                .map(|binding| binding.thread_binding_id.clone()),
-            decision_kind: ChannelBindingDecisionKind::Rejected,
-            reason: "binding previously rejected".to_owned(),
-            operator_id: "system".to_owned(),
-            created_at: now,
-        };
+        let decision = attach_trace_to_decision(
+            ChannelBindingDecision {
+                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+                channel_trace_id: None,
+                channel_id: channel.channel_id.clone(),
+                external_user_id: request.external_user_id.clone(),
+                external_thread_id: request.external_thread_id.clone(),
+                identity_binding_id: identity_binding
+                    .as_ref()
+                    .map(|binding| binding.identity_binding_id.clone()),
+                thread_binding_id: thread_binding
+                    .as_ref()
+                    .map(|binding| binding.thread_binding_id.clone()),
+                decision_kind: ChannelBindingDecisionKind::Rejected,
+                reason: "binding previously rejected".to_owned(),
+                operator_id: "system".to_owned(),
+                created_at: now,
+            },
+            &trace,
+        );
         channels.record_binding_decision(decision.clone()).await?;
         binding_decision_id = Some(decision.binding_decision_id.0.to_string());
         let diagnostic = channels
-            .record_ingress_diagnostic(
+            .record_ingress_diagnostic(attach_trace_to_diagnostic(
                 ChannelIngressDiagnostic::new(
                     ChannelIngressDiagnosticId(Uuid::new_v4()),
                     channel.channel_id.clone(),
@@ -166,9 +181,11 @@ pub async fn submit_channel_ingress(
                     now,
                 )
                 .with_binding_decision_id(decision.binding_decision_id),
-            )
+                &trace,
+            ))
             .await?;
         return Ok(ChannelIngressWorkflowStep::Complete(ChannelIngressResult {
+            channel_trace_id: trace_id_string(&trace),
             session_id: String::new(),
             task_id: String::new(),
             task_lifecycle_state: String::new(),
@@ -201,21 +218,24 @@ pub async fn submit_channel_ingress(
         Some(ChannelThreadBindingState::Active)
     );
     if !(active_identity && active_thread) {
-        let decision = ChannelBindingDecision {
-            binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
-            channel_trace_id: None,
-            channel_id: channel.channel_id.clone(),
-            external_user_id: request.external_user_id.clone(),
-            external_thread_id: request.external_thread_id.clone(),
-            identity_binding_id: Some(identity_binding.identity_binding_id.clone()),
-            thread_binding_id: thread_binding
-                .as_ref()
-                .map(|binding| binding.thread_binding_id.clone()),
-            decision_kind: ChannelBindingDecisionKind::Observed,
-            reason: "binding review required before runtime task creation".to_owned(),
-            operator_id: "system".to_owned(),
-            created_at: now,
-        };
+        let decision = attach_trace_to_decision(
+            ChannelBindingDecision {
+                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+                channel_trace_id: None,
+                channel_id: channel.channel_id.clone(),
+                external_user_id: request.external_user_id.clone(),
+                external_thread_id: request.external_thread_id.clone(),
+                identity_binding_id: Some(identity_binding.identity_binding_id.clone()),
+                thread_binding_id: thread_binding
+                    .as_ref()
+                    .map(|binding| binding.thread_binding_id.clone()),
+                decision_kind: ChannelBindingDecisionKind::Observed,
+                reason: "binding review required before runtime task creation".to_owned(),
+                operator_id: "system".to_owned(),
+                created_at: now,
+            },
+            &trace,
+        );
         channels.record_binding_decision(decision.clone()).await?;
         let mut diagnostic = ChannelIngressDiagnostic::new(
             ChannelIngressDiagnosticId(Uuid::new_v4()),
@@ -232,8 +252,10 @@ pub async fn submit_channel_ingress(
         if let Some(reason) = attachment_skipped_reason {
             diagnostic = diagnostic.with_attachment_skipped_reason(reason);
         }
+        diagnostic = attach_trace_to_diagnostic(diagnostic, &trace);
         let diagnostic = channels.record_ingress_diagnostic(diagnostic).await?;
         return Ok(ChannelIngressWorkflowStep::Complete(ChannelIngressResult {
+            channel_trace_id: trace_id_string(&trace),
             session_id: String::new(),
             task_id: String::new(),
             task_lifecycle_state: String::new(),
@@ -275,6 +297,7 @@ pub async fn submit_channel_ingress(
         now,
     );
     event.attachments_json = attachments_json;
+    event.channel_trace_id = trace.channel_trace_id.clone();
     let recorded_ingress_event = channels.record_ingress_event(event).await?;
 
     let mut diagnostic = ChannelIngressDiagnostic::new(
@@ -291,6 +314,7 @@ pub async fn submit_channel_ingress(
     if let Some(reason) = attachment_skipped_reason.as_ref() {
         diagnostic = diagnostic.with_attachment_skipped_reason(reason.clone());
     }
+    diagnostic = attach_trace_to_diagnostic(diagnostic, &trace);
     let diagnostic = channels.record_ingress_diagnostic(diagnostic).await?;
     let ingress_diagnostic_id = diagnostic.ingress_diagnostic_id.0.to_string();
     Ok(ChannelIngressWorkflowStep::SubmitPrompt(
@@ -304,6 +328,7 @@ pub async fn submit_channel_ingress(
                 binding_state: "ACTIVE".to_owned(),
             },
             channel_evidence: ChannelPromptEvidenceInput {
+                channel_trace_id: trace_id_string(&trace),
                 adapter_id: adapter_id.clone(),
                 channel_kind: channel.kind.as_str().to_owned(),
                 risk_class: channel.risk_class.as_str().to_owned(),
@@ -326,6 +351,30 @@ pub async fn submit_channel_ingress(
             ingress_diagnostic_id,
         },
     ))
+}
+
+fn attach_trace_to_diagnostic(
+    mut diagnostic: ChannelIngressDiagnostic,
+    trace: &ChannelTraceContext,
+) -> ChannelIngressDiagnostic {
+    diagnostic.channel_trace_id = trace.channel_trace_id.clone();
+    diagnostic.degraded_marker = trace.degraded_marker.clone();
+    diagnostic
+}
+
+fn attach_trace_to_decision(
+    mut decision: ChannelBindingDecision,
+    trace: &ChannelTraceContext,
+) -> ChannelBindingDecision {
+    decision.channel_trace_id = trace.channel_trace_id.clone();
+    decision
+}
+
+fn trace_id_string(trace: &ChannelTraceContext) -> Option<String> {
+    trace
+        .channel_trace_id
+        .as_ref()
+        .map(|trace_id| trace_id.0.to_string())
 }
 
 fn derive_binding_state(
@@ -372,4 +421,38 @@ fn detect_attachment_skipped_reason(attachments_json: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::{ChannelId, ChannelTraceId};
+
+    #[test]
+    fn ingress_trace_failure_marker_is_attached_without_inventing_an_id() {
+        let now = OffsetDateTime::now_utc();
+        let diagnostic = ChannelIngressDiagnostic::new(
+            ChannelIngressDiagnosticId(Uuid::new_v4()),
+            ChannelId(Uuid::new_v4()),
+            "message-1",
+            "thread-1",
+            "user-1",
+            "cursor-1",
+            "hash-1",
+            now,
+            now,
+        );
+        let degraded = ChannelTraceContext {
+            channel_trace_id: None,
+            degraded_marker: Some("channel_trace_record_failed".to_owned()),
+        };
+
+        let attached = attach_trace_to_diagnostic(diagnostic, &degraded);
+
+        assert_eq!(attached.channel_trace_id, None::<ChannelTraceId>);
+        assert_eq!(
+            attached.degraded_marker.as_deref(),
+            Some("channel_trace_record_failed")
+        );
+    }
 }

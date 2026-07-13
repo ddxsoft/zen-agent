@@ -284,6 +284,7 @@ impl ChannelService {
     where
         E: ChannelIngressPromptSubmitExecutionPort + ?Sized,
     {
+        let channel_trace_id = prepared.channel_evidence.channel_trace_id.clone();
         let skill_resolution = executor
             .resolve_channel_ingress_skill_attachments(
                 &prepared.session.workspace_id,
@@ -310,6 +311,7 @@ impl ChannelService {
             .await?;
 
         Ok(ChannelIngressResult {
+            channel_trace_id,
             session_id: result.session_id,
             task_id: result.task_id,
             task_lifecycle_state: result.task_lifecycle_state,
@@ -465,6 +467,7 @@ impl ChannelService {
     ) -> Result<ChannelIngressWorkflowStep> {
         ingress_workflow::submit_channel_ingress(
             self.deps.channels.as_ref(),
+            self.deps.channel_traces.as_ref(),
             self.deps.sessions.as_ref(),
             self.deps.tasks.as_ref(),
             request,
@@ -1245,6 +1248,9 @@ fn build_channel_ingress_diagnostic_snapshot(
 ) -> Result<ChannelIngressDiagnosticSnapshot> {
     Ok(ChannelIngressDiagnosticSnapshot {
         ingress_diagnostic_id: diagnostic.ingress_diagnostic_id.0.to_string(),
+        channel_trace_id: diagnostic
+            .channel_trace_id
+            .map(|trace_id| trace_id.0.to_string()),
         adapter_id,
         external_message_id: diagnostic.external_message_id,
         external_thread_id: diagnostic.external_thread_id,
@@ -1258,6 +1264,7 @@ fn build_channel_ingress_diagnostic_snapshot(
         received_at: format_rfc3339(diagnostic.received_at)?,
         normalized_at: format_rfc3339(diagnostic.normalized_at)?,
         binding_decision_id: diagnostic.binding_decision_id.map(|id| id.0.to_string()),
+        degraded_marker: diagnostic.degraded_marker,
     })
 }
 
