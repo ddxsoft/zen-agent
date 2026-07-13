@@ -804,3 +804,84 @@ fn channel_control_parser_is_trimmed_exact_and_pairing_code_is_redacted() {
     );
     assert_eq!(parse_channel_control_intent("hello #zen stop"), None);
 }
+
+#[test]
+fn channel_delivery_purpose_codes_include_control_pairing_and_automation() {
+    use zen_agent_domain::ChannelDeliveryPurpose;
+    assert_eq!(
+        ChannelDeliveryPurpose::TaskCompletionReply.as_str(),
+        "task_completion_reply"
+    );
+    assert_eq!(
+        ChannelDeliveryPurpose::PairingChallenge.as_str(),
+        "pairing_challenge"
+    );
+    assert_eq!(
+        ChannelDeliveryPurpose::PairingResult.as_str(),
+        "pairing_result"
+    );
+    assert_eq!(
+        ChannelDeliveryPurpose::ControlResult.as_str(),
+        "control_result"
+    );
+    assert_eq!(ChannelDeliveryPurpose::Scheduled.as_str(), "scheduled");
+    assert_eq!(ChannelDeliveryPurpose::Delegated.as_str(), "delegated");
+}
+
+#[test]
+fn channel_governance_is_pure_ordered_and_purpose_aware() {
+    use zen_agent_domain::{
+        evaluate_channel_delivery_governance, ChannelDeliveryGovernanceDecision,
+        ChannelDeliveryGovernanceInput, ChannelDeliveryGovernanceReason,
+        ChannelDeliveryLimitEvidence, ChannelDeliveryPurpose, ChannelThreadBindingState,
+    };
+    let now = OffsetDateTime::now_utc();
+    let allowed_input = || ChannelDeliveryGovernanceInput {
+        channel_exists: true,
+        channel_enabled: true,
+        outbound_capability: true,
+        binding_state: ChannelThreadBindingState::Active,
+        delivery_purpose: ChannelDeliveryPurpose::TaskCompletionReply,
+        pairing_context_valid: false,
+        outbound_enabled: true,
+        credential_ready: true,
+        network_egress_allowed: true,
+        rate: ChannelDeliveryLimitEvidence::allowed(),
+        quota: ChannelDeliveryLimitEvidence::allowed(),
+        scheduler_allowed: true,
+        autonomy_allowed: true,
+        delegation_allowed: true,
+    };
+    let mut input = allowed_input();
+    assert_eq!(
+        evaluate_channel_delivery_governance(&input),
+        ChannelDeliveryGovernanceDecision::Allow
+    );
+
+    input.channel_enabled = false;
+    input.rate = ChannelDeliveryLimitEvidence::blocked(now + time::Duration::minutes(1));
+    assert_eq!(
+        evaluate_channel_delivery_governance(&input),
+        ChannelDeliveryGovernanceDecision::Defer {
+            reason: ChannelDeliveryGovernanceReason::ChannelDisabled,
+            next_eligible_at: None,
+        }
+    );
+
+    input = allowed_input();
+    input.binding_state = ChannelThreadBindingState::ReviewNeeded;
+    input.delivery_purpose = ChannelDeliveryPurpose::PairingChallenge;
+    input.pairing_context_valid = true;
+    assert_eq!(
+        evaluate_channel_delivery_governance(&input),
+        ChannelDeliveryGovernanceDecision::Allow
+    );
+
+    input.delivery_purpose = ChannelDeliveryPurpose::TaskCompletionReply;
+    assert!(matches!(
+        evaluate_channel_delivery_governance(&input),
+        ChannelDeliveryGovernanceDecision::Reject {
+            reason: ChannelDeliveryGovernanceReason::BindingNotActive
+        }
+    ));
+}

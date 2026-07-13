@@ -795,14 +795,209 @@ pub const CHANNEL_DELIVERY_WORKER_LEASE_NAME: &str = "channel_delivery_worker";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelDeliveryPurpose {
     TaskCompletionReply,
+    PairingChallenge,
+    PairingResult,
+    ControlResult,
+    Scheduled,
+    Delegated,
 }
 
 impl ChannelDeliveryPurpose {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::TaskCompletionReply => CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
+            Self::PairingChallenge => "pairing_challenge",
+            Self::PairingResult => "pairing_result",
+            Self::ControlResult => "control_result",
+            Self::Scheduled => "scheduled",
+            Self::Delegated => "delegated",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChannelDeliveryGovernanceReason {
+    ChannelMissing,
+    ChannelDisabled,
+    CapabilityUnsupported,
+    BindingNotActive,
+    PairingContextInvalid,
+    OutboundDisabled,
+    CredentialNotReady,
+    NetworkDenied,
+    RateLimited,
+    QuotaExceeded,
+    SchedulerDenied,
+    AutonomyDenied,
+    DelegationDenied,
+}
+
+impl ChannelDeliveryGovernanceReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ChannelMissing => "channel.delivery.channel_missing",
+            Self::ChannelDisabled => "channel.delivery.channel_disabled",
+            Self::CapabilityUnsupported => "channel.delivery.capability_unsupported",
+            Self::BindingNotActive => "channel.delivery.binding_not_active",
+            Self::PairingContextInvalid => "channel.delivery.pairing_context_invalid",
+            Self::OutboundDisabled => "channel.delivery.outbound_disabled",
+            Self::CredentialNotReady => "channel.delivery.credential_not_ready",
+            Self::NetworkDenied => "channel.delivery.network_denied",
+            Self::RateLimited => "channel.delivery.rate_limited",
+            Self::QuotaExceeded => "channel.delivery.quota_exceeded",
+            Self::SchedulerDenied => "channel.delivery.scheduler_denied",
+            Self::AutonomyDenied => "channel.delivery.autonomy_denied",
+            Self::DelegationDenied => "channel.delivery.delegation_denied",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChannelDeliveryGovernanceDecision {
+    Allow,
+    Defer {
+        reason: ChannelDeliveryGovernanceReason,
+        next_eligible_at: Option<OffsetDateTime>,
+    },
+    Reject {
+        reason: ChannelDeliveryGovernanceReason,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelDeliveryLimitEvidence {
+    pub allowed: bool,
+    pub next_eligible_at: Option<OffsetDateTime>,
+}
+
+impl ChannelDeliveryLimitEvidence {
+    pub fn allowed() -> Self {
+        Self {
+            allowed: true,
+            next_eligible_at: None,
+        }
+    }
+
+    pub fn blocked(next_eligible_at: OffsetDateTime) -> Self {
+        Self {
+            allowed: false,
+            next_eligible_at: Some(next_eligible_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelDeliveryGovernanceInput {
+    pub channel_exists: bool,
+    pub channel_enabled: bool,
+    pub outbound_capability: bool,
+    pub binding_state: ChannelThreadBindingState,
+    pub delivery_purpose: ChannelDeliveryPurpose,
+    pub pairing_context_valid: bool,
+    pub outbound_enabled: bool,
+    pub credential_ready: bool,
+    pub network_egress_allowed: bool,
+    pub rate: ChannelDeliveryLimitEvidence,
+    pub quota: ChannelDeliveryLimitEvidence,
+    pub scheduler_allowed: bool,
+    pub autonomy_allowed: bool,
+    pub delegation_allowed: bool,
+}
+
+pub fn evaluate_channel_delivery_governance(
+    input: &ChannelDeliveryGovernanceInput,
+) -> ChannelDeliveryGovernanceDecision {
+    use ChannelDeliveryGovernanceDecision::{Allow, Defer, Reject};
+    use ChannelDeliveryGovernanceReason::*;
+
+    if !input.channel_exists {
+        return Reject {
+            reason: ChannelMissing,
+        };
+    }
+    if !input.channel_enabled {
+        return Defer {
+            reason: ChannelDisabled,
+            next_eligible_at: None,
+        };
+    }
+    if !input.outbound_capability {
+        return Reject {
+            reason: CapabilityUnsupported,
+        };
+    }
+
+    let pairing_purpose = matches!(
+        input.delivery_purpose,
+        ChannelDeliveryPurpose::PairingChallenge | ChannelDeliveryPurpose::PairingResult
+    );
+    if pairing_purpose {
+        if input.binding_state != ChannelThreadBindingState::ReviewNeeded
+            || !input.pairing_context_valid
+        {
+            return Reject {
+                reason: PairingContextInvalid,
+            };
+        }
+    } else if input.binding_state != ChannelThreadBindingState::Active {
+        return Reject {
+            reason: BindingNotActive,
+        };
+    }
+
+    if !input.outbound_enabled {
+        return Defer {
+            reason: OutboundDisabled,
+            next_eligible_at: None,
+        };
+    }
+    if !input.credential_ready {
+        return Defer {
+            reason: CredentialNotReady,
+            next_eligible_at: None,
+        };
+    }
+    if !input.network_egress_allowed {
+        return Reject {
+            reason: NetworkDenied,
+        };
+    }
+    if !input.rate.allowed {
+        return Defer {
+            reason: RateLimited,
+            next_eligible_at: input.rate.next_eligible_at,
+        };
+    }
+    if !input.quota.allowed {
+        return Defer {
+            reason: QuotaExceeded,
+            next_eligible_at: input.quota.next_eligible_at,
+        };
+    }
+    if matches!(
+        input.delivery_purpose,
+        ChannelDeliveryPurpose::Scheduled | ChannelDeliveryPurpose::Delegated
+    ) && !input.scheduler_allowed
+    {
+        return Reject {
+            reason: SchedulerDenied,
+        };
+    }
+    if matches!(
+        input.delivery_purpose,
+        ChannelDeliveryPurpose::Scheduled | ChannelDeliveryPurpose::Delegated
+    ) && !input.autonomy_allowed
+    {
+        return Reject {
+            reason: AutonomyDenied,
+        };
+    }
+    if input.delivery_purpose == ChannelDeliveryPurpose::Delegated && !input.delegation_allowed {
+        return Reject {
+            reason: DelegationDenied,
+        };
+    }
+    Allow
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
