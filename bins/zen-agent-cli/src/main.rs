@@ -11,6 +11,14 @@ pub(crate) struct Cli {
     command: Command,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum CompletionShell {
+    Bash,
+    Zsh,
+    Fish,
+    #[value(name = "powershell")]
+    PowerShell,
+}
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     Status {
@@ -1284,8 +1292,8 @@ pub(crate) enum MemoryImportanceCommand {
 mod tests {
     use super::{
         AutonomyCommand, AutonomyLevelCommand, ChannelCommand, ChannelResetCommand, Cli, Command,
-        DelegationCommand, ExecutableSourceCommand, LearningIntentCommand, McpCommand,
-        OperatorMemoryCommand, ProfileCommand, RegistryCommand, ScheduleCommand,
+        CompletionShell, DelegationCommand, ExecutableSourceCommand, LearningIntentCommand,
+        McpCommand, OperatorMemoryCommand, ProfileCommand, RegistryCommand, ScheduleCommand,
         ScheduledAutomationCommand, SkillCandidateCommand, SkillLifecycleCommand,
         SkillPackageCommand, SkillsCommand, StewardshipCommand, StewardshipGoalCommand,
         TaskGraphCommand, TaskGraphPlanCommand,
@@ -2465,6 +2473,39 @@ mod tests {
             ["zen", "skills", "feedback-summary", "skill.demo", "--json",]
         )
         .is_ok());
+    }
+    #[test]
+    fn completion_shell_contract_is_exact() {
+        use clap::ValueEnum;
+
+        let supported = [
+            ("bash", CompletionShell::Bash),
+            ("zsh", CompletionShell::Zsh),
+            ("fish", CompletionShell::Fish),
+            ("powershell", CompletionShell::PowerShell),
+        ];
+        for (value, expected) in supported {
+            assert_eq!(CompletionShell::from_str(value, false), Ok(expected));
+        }
+
+        let possible_values = CompletionShell::value_variants()
+            .iter()
+            .filter_map(|shell| shell.to_possible_value())
+            .map(|value| value.get_name().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            possible_values,
+            vec![
+                "bash".to_owned(),
+                "zsh".to_owned(),
+                "fish".to_owned(),
+                "powershell".to_owned(),
+            ]
+        );
+
+        for unsupported in ["elvish", "nu", "unknown"] {
+            assert!(CompletionShell::from_str(unsupported, false).is_err());
+        }
     }
     #[test]
     fn parses_doctor_command() {

@@ -30,6 +30,7 @@ aes = "0.8"
 base64 = "0.22"
 cbc = { version = "0.1", features = ["alloc", "block-padding"] }
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 crossterm = "0.28"
 ed25519-dalek = "2"
 http = "1"

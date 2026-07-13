@@ -12,6 +12,7 @@ path = "src/bin/zen.rs"
 anyhow.workspace = true
 async-trait.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 rustyline = "14"
 serde.workspace = true
 serde_json.workspace = true
