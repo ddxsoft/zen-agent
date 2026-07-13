@@ -94,6 +94,10 @@ async fn review_needed_ingress_has_channel_trace() -> anyhow::Result<()> {
     );
     let trace = service.channel().inspect_channel_trace(&trace_id).await?;
     assert_eq!(trace.binding_decision_kind.as_deref(), Some("OBSERVED"));
+    assert!(trace.session_id_summary.is_none());
+    assert!(trace.task_id_summary.is_none());
+    assert!(trace.egress_event_id.is_none());
+    assert!(trace.delivery_attempt_id.is_none());
     assert!(service
         .stewardship()
         .list_ready_follow_ups(10)
