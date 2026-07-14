@@ -18,6 +18,21 @@ pub struct LatestChannelDeliveryRecord {
     pub delivery_purpose: ChannelDeliveryPurpose,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelControlDeliveryEnqueueRequest {
+    pub channel_trace_id: zen_agent_domain::ChannelTraceId,
+    pub channel_id: ChannelId,
+    pub thread_binding_id: ChannelThreadBindingId,
+    pub body_text: String,
+    pub now: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelControlDeliveryEnqueueOutcome {
+    pub egress_event: EgressEvent,
+    pub delivery_attempt: DeliveryAttempt,
+}
+
 #[async_trait]
 pub trait ChannelStorePort: ChannelWorkerLeasePort + Send + Sync {
     async fn upsert_channel(&self, channel: Channel) -> Result<Channel>;
@@ -115,6 +130,10 @@ pub trait ChannelStorePort: ChannelWorkerLeasePort + Send + Sync {
         &self,
         thread_binding_id: &ChannelThreadBindingId,
     ) -> Result<Option<LatestChannelDeliveryRecord>>;
+    async fn enqueue_control_delivery(
+        &self,
+        request: ChannelControlDeliveryEnqueueRequest,
+    ) -> Result<ChannelControlDeliveryEnqueueOutcome>;
     async fn record_task_delivery_link(
         &self,
         link: ChannelTaskDeliveryLink,

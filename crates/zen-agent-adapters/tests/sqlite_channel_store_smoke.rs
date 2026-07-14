@@ -7,16 +7,18 @@ use zen_agent_domain::{
     ChannelDeliveryPurpose, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingState,
     ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass,
     ChannelState, ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding,
-    ChannelTraceId, ChannelTraceRecord, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState,
-    EgressEvent, EgressEventId, FeishuCallbackEventMode, FeishuCallbackEvidence,
-    FeishuCallbackReceipt, FeishuCallbackReceiptId, FeishuChannelCheckEvidence,
-    FeishuChannelConfig, FeishuChannelConfigId, FeishuChannelReadinessState,
-    FeishuChannelReasonCode, IngressEvent, SessionId, SessionLifecycleState, SessionRecord, TaskId,
+    ChannelThreadBindingId, ChannelThreadBindingState, ChannelTraceId, ChannelTraceRecord,
+    DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState, EgressEvent, EgressEventId,
+    FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackReceipt,
+    FeishuCallbackReceiptId, FeishuChannelCheckEvidence, FeishuChannelConfig,
+    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent,
+    SessionId, SessionLifecycleState, SessionRecord, TaskId,
     CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
 };
 use zen_agent_ports::{
-    ChannelStorePort, ChannelTraceStorePort, ChannelWorkerLeaseAcquireRequest,
-    ChannelWorkerLeasePort, ChannelWorkerLeaseTickRecordRequest, SessionStorePort,
+    ChannelControlDeliveryEnqueueRequest, ChannelStorePort, ChannelTraceStorePort,
+    ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeasePort, ChannelWorkerLeaseTickRecordRequest,
+    SessionStorePort,
 };
 
 #[tokio::test]
@@ -726,6 +728,205 @@ async fn sqlite_channel_store_returns_latest_delivery_for_thread() -> Result<()>
         latest.delivery_purpose,
         ChannelDeliveryPurpose::TaskCompletionReply
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_channel_store_atomic_control_delivery_is_idempotent_and_rolls_back() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-atomic-control-delivery");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = store
+        .upsert_channel(Channel::new(
+            ChannelId(Uuid::new_v4()),
+            ChannelKind::Feishu,
+            "feishu.atomic-control-delivery",
+            ChannelRiskClass::TeamCollaboration,
+            vec![ChannelCapability::OutboundText],
+            now,
+        ))
+        .await?;
+    let session = store
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let thread = store
+        .upsert_thread_binding(ChannelThreadBinding::new(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            "thread-atomic-control",
+            session.session_id,
+            "default",
+            now,
+        ))
+        .await?;
+    let trace = store
+        .record_channel_trace(ChannelTraceRecord {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id: channel.channel_id.clone(),
+            external_message_id: "atomic-control-message".to_owned(),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    let request = ChannelControlDeliveryEnqueueRequest {
+        channel_trace_id: trace.channel_trace_id.clone(),
+        channel_id: channel.channel_id.clone(),
+        thread_binding_id: thread.thread_binding_id.clone(),
+        body_text: "#zen status: binding=ACTIVE session=IDLE task=NONE".to_owned(),
+        now,
+    };
+    let first = store.enqueue_control_delivery(request.clone()).await?;
+    let replay = store.enqueue_control_delivery(request).await?;
+    assert_eq!(
+        first.egress_event.egress_event_id,
+        replay.egress_event.egress_event_id
+    );
+    assert_eq!(
+        first.delivery_attempt.delivery_attempt_id,
+        replay.delivery_attempt.delivery_attempt_id
+    );
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let egress_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM channel_egress_events WHERE delivery_purpose = 'control_result' AND delivery_reference_id = ?1",
+    )
+    .bind(trace.channel_trace_id.0.to_string())
+    .fetch_one(&pool)
+    .await?;
+    let attempt_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM channel_delivery_attempts WHERE egress_event_id = ?1",
+    )
+    .bind(first.egress_event.egress_event_id.0.to_string())
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(egress_count, 1);
+    assert_eq!(attempt_count, 1);
+
+    let failed_trace = store
+        .record_channel_trace(ChannelTraceRecord {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id: channel.channel_id.clone(),
+            external_message_id: "atomic-control-failure".to_owned(),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let trigger_sql = format!(
+        "CREATE TRIGGER reject_control_attempt BEFORE INSERT ON channel_delivery_attempts WHEN NEW.channel_trace_id = '{}' BEGIN SELECT RAISE(ABORT, 'simulated control attempt failure'); END",
+        failed_trace.channel_trace_id.0
+    );
+    sqlx::query(&trigger_sql).execute(&pool).await?;
+
+    let failed = store
+        .enqueue_control_delivery(ChannelControlDeliveryEnqueueRequest {
+            channel_trace_id: failed_trace.channel_trace_id.clone(),
+            channel_id: channel.channel_id,
+            thread_binding_id: thread.thread_binding_id,
+            body_text: "#zen delivery: purpose=NONE state=NONE retry=0 reason=none updated_at=none"
+                .to_owned(),
+            now,
+        })
+        .await;
+    assert!(failed.is_err());
+    let rolled_back_egress: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM channel_egress_events WHERE delivery_purpose = 'control_result' AND delivery_reference_id = ?1",
+    )
+    .bind(failed_trace.channel_trace_id.0.to_string())
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(rolled_back_egress, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_channel_store_atomic_control_delivery_rejects_invalid_thread_scope() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-control-delivery-scope");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let first_channel = store
+        .upsert_channel(Channel::new(
+            ChannelId(Uuid::new_v4()),
+            ChannelKind::Feishu,
+            "feishu.control-scope-first",
+            ChannelRiskClass::TeamCollaboration,
+            vec![ChannelCapability::OutboundText],
+            now,
+        ))
+        .await?;
+    let second_channel = store
+        .upsert_channel(Channel::new(
+            ChannelId(Uuid::new_v4()),
+            ChannelKind::Feishu,
+            "feishu.control-scope-second",
+            ChannelRiskClass::TeamCollaboration,
+            vec![ChannelCapability::OutboundText],
+            now,
+        ))
+        .await?;
+    let session = store
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let thread = store
+        .upsert_thread_binding(ChannelThreadBinding::new(
+            Uuid::new_v4(),
+            first_channel.channel_id.clone(),
+            "thread-control-scope",
+            session.session_id,
+            "default",
+            now,
+        ))
+        .await?;
+    let request = |channel_id: ChannelId, thread_binding_id: ChannelThreadBindingId| {
+        ChannelControlDeliveryEnqueueRequest {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id,
+            thread_binding_id,
+            body_text: "#zen stop: session=INTERRUPTED".to_owned(),
+            now,
+        }
+    };
+    assert!(store
+        .enqueue_control_delivery(request(
+            first_channel.channel_id.clone(),
+            ChannelThreadBindingId(Uuid::new_v4()),
+        ))
+        .await
+        .is_err());
+    assert!(store
+        .enqueue_control_delivery(request(
+            second_channel.channel_id,
+            thread.thread_binding_id.clone(),
+        ))
+        .await
+        .is_err());
+    store
+        .update_thread_binding_state(&thread.thread_binding_id, ChannelThreadBindingState::Closed)
+        .await?;
+    assert!(store
+        .enqueue_control_delivery(request(first_channel.channel_id, thread.thread_binding_id,))
+        .await
+        .is_err());
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let egress_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM channel_egress_events WHERE delivery_purpose = 'control_result'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(egress_count, 0);
     Ok(())
 }
 

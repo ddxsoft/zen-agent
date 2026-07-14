@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Result};
 use async_trait::async_trait;
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -17,8 +17,9 @@ use zen_agent_domain::{
     IngressEventId, IngressEventKind, SessionId, TaskId,
 };
 use zen_agent_ports::{
-    ChannelStorePort, ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult,
-    ChannelWorkerLeasePort, ChannelWorkerLeaseTickRecordRequest, LatestChannelDeliveryRecord,
+    ChannelControlDeliveryEnqueueOutcome, ChannelControlDeliveryEnqueueRequest, ChannelStorePort,
+    ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult, ChannelWorkerLeasePort,
+    ChannelWorkerLeaseTickRecordRequest, LatestChannelDeliveryRecord,
 };
 
 use super::{
@@ -694,6 +695,165 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             })
         })
         .transpose()
+    }
+
+    async fn enqueue_control_delivery(
+        &self,
+        request: ChannelControlDeliveryEnqueueRequest,
+    ) -> Result<ChannelControlDeliveryEnqueueOutcome> {
+        let mut transaction = self.pool.begin().await?;
+        let outcome: Result<ChannelControlDeliveryEnqueueOutcome> = async {
+            let binding = sqlx::query(
+                "SELECT channel_id, state FROM channel_thread_bindings WHERE thread_binding_id = ?1",
+            )
+            .bind(request.thread_binding_id.0.to_string())
+            .fetch_optional(&mut *transaction)
+            .await?
+            .ok_or_else(|| anyhow!("control delivery thread binding not found"))?;
+            ensure!(
+                binding.get::<&str, _>("channel_id") == request.channel_id.0.to_string(),
+                "control delivery thread channel mismatch"
+            );
+            ensure!(
+                binding.get::<&str, _>("state") == "ACTIVE",
+                "control delivery requires active thread binding"
+            );
+            let trace_channel = sqlx::query_scalar::<_, String>(
+                "SELECT channel_id FROM channel_traces WHERE channel_trace_id = ?1",
+            )
+            .bind(request.channel_trace_id.0.to_string())
+            .fetch_optional(&mut *transaction)
+            .await?
+            .ok_or_else(|| anyhow!("control delivery channel trace not found"))?;
+            ensure!(
+                trace_channel == request.channel_id.0.to_string(),
+                "control delivery trace channel mismatch"
+            );
+
+            let replay = sqlx::query(
+                r#"
+                SELECT egress_event_id, channel_trace_id, channel_id, thread_binding_id, kind,
+                       delivery_purpose, delivery_reference_id, body_text, created_at
+                FROM channel_egress_events
+                WHERE delivery_purpose = 'control_result' AND delivery_reference_id = ?1
+                LIMIT 1
+                "#,
+            )
+            .bind(request.channel_trace_id.0.to_string())
+            .fetch_optional(&mut *transaction)
+            .await?;
+            if let Some(row) = replay {
+                let egress_event = map_egress_event_row(row)?;
+                ensure!(
+                    egress_event.channel_id == request.channel_id
+                        && egress_event.thread_binding_id == request.thread_binding_id
+                        && egress_event.channel_trace_id.as_ref()
+                            == Some(&request.channel_trace_id),
+                    "existing control delivery scope mismatch"
+                );
+                ensure!(
+                    egress_event.body_text == request.body_text,
+                    "existing control delivery body mismatch"
+                );
+                let attempt_row = sqlx::query(
+                    r#"
+                    SELECT delivery_attempt_id, channel_trace_id, egress_event_id, state, details,
+                           retry_count, max_attempts, next_attempt_at, last_error, terminal_reason,
+                           adapter_payload_hash, provider_message_id_summary, created_at, updated_at
+                    FROM channel_delivery_attempts
+                    WHERE egress_event_id = ?1
+                    ORDER BY created_at ASC, delivery_attempt_id ASC
+                    LIMIT 1
+                    "#,
+                )
+                .bind(egress_event.egress_event_id.0.to_string())
+                .fetch_one(&mut *transaction)
+                .await?;
+                return Ok(ChannelControlDeliveryEnqueueOutcome {
+                    egress_event,
+                    delivery_attempt: map_delivery_attempt_row(attempt_row)?,
+                });
+            }
+
+            let egress_event = EgressEvent::control_result(
+                Uuid::new_v4(),
+                request.channel_trace_id.clone(),
+                request.channel_id.clone(),
+                request.thread_binding_id.clone(),
+                request.body_text.clone(),
+                request.now,
+            );
+            egress_event.validate()?;
+            sqlx::query(
+                r#"
+                INSERT INTO channel_egress_events (
+                    egress_event_id, channel_trace_id, channel_id, thread_binding_id, kind,
+                    delivery_purpose, delivery_reference_id, body_text, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                "#,
+            )
+            .bind(egress_event.egress_event_id.0.to_string())
+            .bind(request.channel_trace_id.0.to_string())
+            .bind(request.channel_id.0.to_string())
+            .bind(request.thread_binding_id.0.to_string())
+            .bind(egress_event.kind.as_str())
+            .bind(egress_event.delivery_purpose.as_str())
+            .bind(egress_event.delivery_reference_id.clone())
+            .bind(egress_event.body_text.clone())
+            .bind(format_timestamp(request.now)?)
+            .execute(&mut *transaction)
+            .await?;
+
+            let delivery_attempt = DeliveryAttempt::queued(
+                Uuid::new_v4(),
+                egress_event.egress_event_id.clone(),
+                request.now,
+            )
+            .with_channel_trace_id(request.channel_trace_id.clone());
+            delivery_attempt.validate()?;
+            sqlx::query(
+                r#"
+                INSERT INTO channel_delivery_attempts (
+                    delivery_attempt_id, channel_trace_id, egress_event_id, state, details,
+                    retry_count, max_attempts, next_attempt_at, last_error, terminal_reason,
+                    adapter_payload_hash, provider_message_id_summary, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                "#,
+            )
+            .bind(delivery_attempt.delivery_attempt_id.0.to_string())
+            .bind(request.channel_trace_id.0.to_string())
+            .bind(egress_event.egress_event_id.0.to_string())
+            .bind(delivery_attempt.state.as_str())
+            .bind(delivery_attempt.details.clone())
+            .bind(i64::from(delivery_attempt.retry_count))
+            .bind(i64::from(delivery_attempt.max_attempts))
+            .bind(Option::<String>::None)
+            .bind(Option::<String>::None)
+            .bind(Option::<String>::None)
+            .bind(Option::<String>::None)
+            .bind(Option::<String>::None)
+            .bind(format_timestamp(request.now)?)
+            .bind(format_timestamp(request.now)?)
+            .execute(&mut *transaction)
+            .await?;
+
+            Ok(ChannelControlDeliveryEnqueueOutcome {
+                egress_event,
+                delivery_attempt,
+            })
+        }
+        .await;
+
+        match outcome {
+            Ok(outcome) => {
+                transaction.commit().await?;
+                Ok(outcome)
+            }
+            Err(error) => {
+                transaction.rollback().await?;
+                Err(error)
+            }
+        }
     }
 
     async fn record_task_delivery_link(

@@ -6,10 +6,10 @@ use zen_agent_domain::{
     ChannelTraceRecord, DeliveryAttemptId,
 };
 use zen_agent_ports::{
-    ChannelDeliveryGovernanceStatePort, ChannelPairingAttemptRequest,
-    ChannelPairingCompletionRequest, ChannelPairingDeliveryEnqueueRequest, ChannelPairingStorePort,
-    ChannelTraceProjectionRecord, ChannelTraceQuery, ChannelTraceStorePort,
-    RecordChannelDeliveryQuotaChargeRequest,
+    ChannelControlDeliveryEnqueueRequest, ChannelDeliveryGovernanceStatePort,
+    ChannelPairingAttemptRequest, ChannelPairingCompletionRequest,
+    ChannelPairingDeliveryEnqueueRequest, ChannelPairingStorePort, ChannelTraceProjectionRecord,
+    ChannelTraceQuery, ChannelTraceStorePort, RecordChannelDeliveryQuotaChargeRequest,
 };
 
 fn assert_ports(
@@ -73,6 +73,13 @@ fn v0_11_3_foundation_request_shapes_are_stable() {
         now,
     };
     _enqueue.validate().expect("enqueue request");
+    let _control_enqueue = ChannelControlDeliveryEnqueueRequest {
+        channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+        channel_id: ChannelId(Uuid::new_v4()),
+        thread_binding_id: ChannelThreadBindingId(Uuid::new_v4()),
+        body_text: "#zen status: binding=ACTIVE session=IDLE task=NONE".to_owned(),
+        now,
+    };
     let _charge = RecordChannelDeliveryQuotaChargeRequest {
         quota_charge_id: ChannelDeliveryQuotaChargeId(Uuid::new_v4()),
         delivery_attempt_id: DeliveryAttemptId(Uuid::new_v4()),
@@ -112,4 +119,15 @@ fn v0_11_3_foundation_request_shapes_are_stable() {
         delivery_updated_at: None,
     };
     let _assert_ports = assert_ports;
+}
+#[test]
+fn control_delivery_request_shape_is_stable() {
+    let request = ChannelControlDeliveryEnqueueRequest {
+        channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+        channel_id: ChannelId(Uuid::new_v4()),
+        thread_binding_id: ChannelThreadBindingId(Uuid::new_v4()),
+        body_text: "#zen status: binding=ACTIVE session=IDLE task=NONE".to_owned(),
+        now: OffsetDateTime::now_utc(),
+    };
+    assert!(request.body_text.starts_with("#zen status:"));
 }

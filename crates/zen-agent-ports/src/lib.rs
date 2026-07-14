@@ -78,7 +78,10 @@ pub use channel_pairing_store::{
     ChannelPairingCompletionRequest, ChannelPairingDeliveryEnqueueOutcome,
     ChannelPairingDeliveryEnqueueRequest, ChannelPairingStorePort,
 };
-pub use channel_store::{ChannelStorePort, LatestChannelDeliveryRecord};
+pub use channel_store::{
+    ChannelControlDeliveryEnqueueOutcome, ChannelControlDeliveryEnqueueRequest, ChannelStorePort,
+    LatestChannelDeliveryRecord,
+};
 pub use channel_stream_delivery::{
     ChannelStreamAbandonRequest, ChannelStreamCapability, ChannelStreamDeliveryPort,
     ChannelStreamDraftRequest, ChannelStreamDraftResult, ChannelStreamFinalizeRequest,
