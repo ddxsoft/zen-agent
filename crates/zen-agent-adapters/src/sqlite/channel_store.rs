@@ -1647,6 +1647,9 @@ fn map_delivery_attempt_row(row: sqlx::sqlite::SqliteRow) -> Result<DeliveryAtte
         terminal_reason: row.get("terminal_reason"),
         adapter_payload_hash: row.get("adapter_payload_hash"),
         provider_message_id_summary: row.get("provider_message_id_summary"),
+        governance_decision: None,
+        governance_reason_code: None,
+        next_eligible_at: None,
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
     })

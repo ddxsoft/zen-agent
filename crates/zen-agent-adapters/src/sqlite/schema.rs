@@ -1624,6 +1624,32 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS channel_delivery_governance_policies (
+            channel_id TEXT PRIMARY KEY,
+            enforcement_enabled INTEGER NOT NULL,
+            rate_window_seconds INTEGER NOT NULL,
+            rate_max_messages INTEGER NOT NULL,
+            rate_max_body_bytes INTEGER NOT NULL,
+            quota_window_seconds INTEGER NOT NULL,
+            quota_max_messages INTEGER NOT NULL,
+            quota_max_body_bytes INTEGER NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
+            CHECK(enforcement_enabled IN (0, 1)),
+            CHECK(rate_window_seconds >= 0),
+            CHECK(rate_max_messages >= 0),
+            CHECK(rate_max_body_bytes >= 0),
+            CHECK(quota_window_seconds >= 0),
+            CHECK(quota_max_messages >= 0),
+            CHECK(quota_max_body_bytes >= 0)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS channel_delivery_rate_windows (
             workspace_id TEXT NOT NULL,
             channel_id TEXT NOT NULL,

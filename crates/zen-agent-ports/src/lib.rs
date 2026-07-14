@@ -71,6 +71,7 @@ pub use channel_adapter::{
     OutboundChannelMessage, TransportPollBatch, TransportSendOutcome, TransportTestResult,
 };
 pub use channel_delivery_governance::{
+    ChannelDeliveryAdmissionOutcome, ChannelDeliveryAdmissionRequest,
     ChannelDeliveryGovernanceStatePort, RecordChannelDeliveryQuotaChargeRequest,
 };
 pub use channel_pairing_store::{

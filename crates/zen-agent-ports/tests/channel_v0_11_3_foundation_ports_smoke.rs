@@ -1,15 +1,16 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ChannelBindingDecisionId, ChannelDeliveryPurpose, ChannelDeliveryQuotaChargeId, ChannelId,
-    ChannelPairingChallengeId, ChannelPairingState, ChannelThreadBindingId, ChannelTraceId,
-    ChannelTraceRecord, DeliveryAttemptId,
+    ChannelBindingDecisionId, ChannelDeliveryGovernancePolicy, ChannelDeliveryPurpose,
+    ChannelDeliveryQuotaChargeId, ChannelId, ChannelPairingChallengeId, ChannelPairingState,
+    ChannelThreadBindingId, ChannelTraceId, ChannelTraceRecord, DeliveryAttemptId,
 };
 use zen_agent_ports::{
-    ChannelControlDeliveryEnqueueRequest, ChannelDeliveryGovernanceStatePort,
-    ChannelPairingAttemptRequest, ChannelPairingCompletionRequest,
-    ChannelPairingDeliveryEnqueueRequest, ChannelPairingStorePort, ChannelTraceProjectionRecord,
-    ChannelTraceQuery, ChannelTraceStorePort, RecordChannelDeliveryQuotaChargeRequest,
+    ChannelControlDeliveryEnqueueRequest, ChannelDeliveryAdmissionRequest,
+    ChannelDeliveryGovernanceStatePort, ChannelPairingAttemptRequest,
+    ChannelPairingCompletionRequest, ChannelPairingDeliveryEnqueueRequest, ChannelPairingStorePort,
+    ChannelTraceProjectionRecord, ChannelTraceQuery, ChannelTraceStorePort,
+    RecordChannelDeliveryQuotaChargeRequest,
 };
 
 fn assert_ports(
@@ -120,6 +121,29 @@ fn v0_11_3_foundation_request_shapes_are_stable() {
     };
     let _assert_ports = assert_ports;
 }
+#[test]
+fn governance_admission_request_shape_is_stable() {
+    let now = OffsetDateTime::now_utc();
+    let request = ChannelDeliveryAdmissionRequest {
+        delivery_attempt_id: DeliveryAttemptId(Uuid::new_v4()),
+        workspace_id: "default".to_owned(),
+        channel_id: ChannelId(Uuid::new_v4()),
+        body_bytes: 42,
+        now,
+        policy: ChannelDeliveryGovernancePolicy {
+            enforcement_enabled: true,
+            rate_window_seconds: 60,
+            rate_max_messages: 10,
+            rate_max_body_bytes: 1_024,
+            quota_window_seconds: 3_600,
+            quota_max_messages: 100,
+            quota_max_body_bytes: 10_240,
+        },
+    };
+    assert_eq!(request.body_bytes, 42);
+    assert!(request.policy.validate().is_ok());
+}
+
 #[test]
 fn control_delivery_request_shape_is_stable() {
     let request = ChannelControlDeliveryEnqueueRequest {
