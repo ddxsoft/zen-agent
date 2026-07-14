@@ -112,3 +112,84 @@ pub enum SubmitIngressResult {
     Gateway(GatewaySubmitPromptResult),
     Channel(ChannelIngressResult),
 }
+
+fn require_non_blank(value: &str, field: IngressField) -> Result<(), SubmitIngressValidationError> {
+    if value.trim().is_empty() {
+        Err(SubmitIngressValidationError::MissingRequiredField(field))
+    } else {
+        Ok(())
+    }
+}
+
+fn take_required(
+    value: Option<String>,
+    field: IngressField,
+) -> Result<String, SubmitIngressValidationError> {
+    match value {
+        Some(value) if !value.trim().is_empty() => Ok(value),
+        _ => Err(SubmitIngressValidationError::MissingRequiredField(field)),
+    }
+}
+
+fn reject_present(
+    value: &Option<String>,
+    field: IngressField,
+) -> Result<(), SubmitIngressValidationError> {
+    if value.is_some() {
+        Err(SubmitIngressValidationError::ForbiddenField(field))
+    } else {
+        Ok(())
+    }
+}
+
+pub fn validate_submit_ingress_request(
+    request: SubmitIngressRequest,
+) -> Result<ValidatedSubmitIngressRequest, SubmitIngressValidationError> {
+    let SubmitIngressRequest {
+        ingress_kind,
+        adapter_id,
+        external_message_id,
+        external_thread_id,
+        external_user_id,
+        text,
+        attachments_json,
+        skill_names,
+    } = request;
+
+    let ingress_kind = IngressKind::try_from(ingress_kind.as_str())?;
+    require_non_blank(&adapter_id, IngressField::AdapterId)?;
+    require_non_blank(&external_thread_id, IngressField::ExternalThreadId)?;
+    require_non_blank(&text, IngressField::Text)?;
+
+    match ingress_kind {
+        IngressKind::Gateway => {
+            reject_present(&external_message_id, IngressField::ExternalMessageId)?;
+            reject_present(&external_user_id, IngressField::ExternalUserId)?;
+            reject_present(&attachments_json, IngressField::AttachmentsJson)?;
+            Ok(ValidatedSubmitIngressRequest::Gateway(
+                GatewayIngressRequest {
+                    gateway_name: adapter_id,
+                    external_thread_id,
+                    prompt_text: text,
+                    skill_names,
+                },
+            ))
+        }
+        IngressKind::Channel => Ok(ValidatedSubmitIngressRequest::Channel(
+            ChannelIngressRequest {
+                adapter_id,
+                external_message_id: take_required(
+                    external_message_id,
+                    IngressField::ExternalMessageId,
+                )?,
+                external_thread_id,
+                external_user_id: take_required(external_user_id, IngressField::ExternalUserId)?,
+                text,
+                attachments_json: attachments_json.unwrap_or_default(),
+                cursor: None,
+                received_at: None,
+                skill_names,
+            },
+        )),
+    }
+}
