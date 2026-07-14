@@ -11,6 +11,7 @@ pub mod error;
 pub mod events;
 pub mod extension;
 pub mod health;
+pub mod ingress;
 pub mod mapping;
 pub mod mcp;
 pub mod memory;
@@ -46,6 +47,7 @@ pub use error::{format_client_error, redact_sensitive, validate_endpoint, Client
 pub use events::*;
 pub use extension::*;
 pub use health::*;
+pub use ingress::*;
 pub use mcp::*;
 pub use memory::*;
 pub use probe::probe_service;

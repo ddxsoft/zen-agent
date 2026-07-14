@@ -209,3 +209,24 @@ fn autonomy_stewardship_memory_compatibility_reexports() {
     let _: fn(String, String, usize) -> _ = zen_agent_client::list_goal_memory_links;
     let _: fn(String) -> _ = zen_agent_client::list_compatibility;
 }
+#[test]
+fn unified_ingress_client_types_are_public_and_legacy_methods_remain() {
+    let request = zen_agent_client::UnifiedIngressRequest {
+        ingress_kind: zen_agent_client::IngressKind::Channel,
+        adapter_id: "feishu.default".to_owned(),
+        external_message_id: Some("message-1".to_owned()),
+        external_thread_id: "thread-1".to_owned(),
+        external_user_id: Some("user-1".to_owned()),
+        text: "hello".to_owned(),
+        attachments_json: Some("[]".to_owned()),
+        skill_names: vec!["skill.safe-execution".to_owned()],
+    };
+    assert_eq!(request.ingress_kind.as_str(), "channel");
+
+    let _: fn(String, zen_agent_client::UnifiedIngressRequest) -> _ =
+        zen_agent_client::submit_ingress;
+    let _: fn(String, String, String, String, String, String) -> _ =
+        zen_agent_client::submit_channel_ingress;
+    let _: fn(String, String, String, String, Vec<String>) -> _ =
+        zen_agent_client::submit_gateway_prompt;
+}

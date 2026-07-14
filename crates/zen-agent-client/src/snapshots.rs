@@ -1669,6 +1669,46 @@ pub struct ChannelIngressSubmitSnapshot {
     pub duplicate_reason: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IngressKind {
+    Gateway,
+    Channel,
+}
+
+impl IngressKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Gateway => "gateway",
+            Self::Channel => "channel",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnifiedIngressRequest {
+    pub ingress_kind: IngressKind,
+    pub adapter_id: String,
+    pub external_message_id: Option<String>,
+    pub external_thread_id: String,
+    pub external_user_id: Option<String>,
+    pub text: String,
+    pub attachments_json: Option<String>,
+    pub skill_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnifiedIngressResult {
+    Gateway(GatewayPromptSnapshot),
+    Channel(ChannelIngressSubmitSnapshot),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnifiedIngressSnapshot {
+    pub ingress_kind: IngressKind,
+    pub adapter_id: String,
+    pub result: UnifiedIngressResult,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StewardshipGoalSnapshot {
     pub goal_id: String,
