@@ -998,7 +998,9 @@ impl ChannelService {
         input: stream_workflow::ChannelStreamSupervisorInput,
     ) -> Result<stream_workflow::ChannelStreamSupervisorOutcome> {
         stream_workflow::run_channel_stream_supervisor(
-            self.deps.channels.as_ref(),
+            self.deps.channels.clone(),
+            self.deps.delivery_governance.clone(),
+            self.deps.channel_pairings.clone(),
             self.deps.transport_registry.as_ref(),
             input,
         )
@@ -1013,7 +1015,9 @@ impl ChannelService {
         config: stream_workflow::ChannelStreamSupervisorConfig,
     ) -> Result<Option<stream_workflow::ChannelStreamSupervisorSession>> {
         stream_workflow::begin_channel_stream_supervisor(
-            self.deps.channels.as_ref(),
+            self.deps.channels.clone(),
+            self.deps.delivery_governance.clone(),
+            self.deps.channel_pairings.clone(),
             self.deps.transport_registry.as_ref(),
             task_id,
             session_id,

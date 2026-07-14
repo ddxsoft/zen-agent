@@ -1,23 +1,34 @@
 use anyhow::{anyhow, Result};
 use std::sync::Arc;
-use zen_agent_domain::FeishuChannelConfig;
 use zen_agent_domain::{
     AssistantDeltaPayload, AssistantTurnCompletedPayload, ChannelKind,
     ChannelPromptEvidenceRecordedPayload, ChannelState, RuntimeEventKind, RuntimeEventRecord,
     SessionId, TaskId, TaskStateChangedPayload,
 };
+use zen_agent_domain::{
+    Channel, ChannelDeliveryGovernanceDisposition, ChannelThreadBinding, DeliveryAttemptId,
+    EgressEvent, FeishuChannelConfig,
+};
 use zen_agent_ports::ChannelStreamDeliveryPort;
 use zen_agent_ports::{
-    ChannelStorePort, ChannelStreamAbandonRequest, ChannelStreamDraftRequest,
-    ChannelStreamDraftResult, ChannelStreamFinalizeRequest, ChannelStreamHandle,
-    ChannelStreamUpdateRequest, ChannelTransportRegistryPort,
+    ChannelDeliveryGovernanceStatePort, ChannelPairingStorePort, ChannelStorePort,
+    ChannelStreamAbandonRequest, ChannelStreamDraftRequest, ChannelStreamDraftResult,
+    ChannelStreamFinalizeRequest, ChannelStreamHandle, ChannelStreamUpdateRequest,
+    ChannelTransportRegistryPort,
 };
 
-use crate::channel::snapshot::QueuedChannelDeliverySnapshot;
+use crate::channel::{
+    snapshot::QueuedChannelDeliverySnapshot,
+    workflow::governance::{
+        evaluate_and_admit_channel_delivery, ChannelDeliveryGovernanceOutcome,
+        ChannelDeliveryGovernanceRequest,
+    },
+};
 
 use super::delivery::{
-    queue_channel_stream_fallback_delivery,
-    record_channel_stream_finalized_delivery_with_provider_summary,
+    queue_channel_stream_fallback_delivery_with_reservation,
+    record_channel_stream_finalized_delivery_with_reservation,
+    record_channel_stream_governance_outcome,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +82,15 @@ pub struct ChannelStreamSupervisorSession {
     evidence: ChannelPromptEvidenceRecordedPayload,
     config: ChannelStreamSupervisorConfig,
     feishu_config: FeishuChannelConfig,
-    stream: Arc<dyn ChannelStreamDeliveryPort>,
+    channels: Arc<dyn ChannelStorePort>,
+    governance: Arc<dyn ChannelDeliveryGovernanceStatePort>,
+    pairings: Arc<dyn ChannelPairingStorePort>,
+    channel: Channel,
+    thread: ChannelThreadBinding,
+    reservation_id: DeliveryAttemptId,
+    governance_egress: EgressEvent,
+    governance_outcome: Option<ChannelDeliveryGovernanceOutcome>,
+    stream: Option<Arc<dyn ChannelStreamDeliveryPort>>,
     adapter_id: String,
     thread_binding_id: String,
     external_thread_id: String,
@@ -86,7 +105,9 @@ pub struct ChannelStreamSupervisorSession {
 }
 
 pub async fn begin_channel_stream_supervisor(
-    channels: &dyn ChannelStorePort,
+    channels: Arc<dyn ChannelStorePort>,
+    governance: Arc<dyn ChannelDeliveryGovernanceStatePort>,
+    pairings: Arc<dyn ChannelPairingStorePort>,
     registry: &dyn ChannelTransportRegistryPort,
     task_id: TaskId,
     _session_id: SessionId,
@@ -96,16 +117,6 @@ pub async fn begin_channel_stream_supervisor(
     if !config.enabled {
         return Ok(None);
     }
-    let capability = registry.stream_capability(&evidence.adapter_id).await?;
-    if !capability.supported {
-        return Ok(None);
-    }
-    let Some(ChannelStreamHandle::StreamDelivery(stream)) = registry
-        .resolve_stream_transport(&evidence.adapter_id)
-        .await?
-    else {
-        return Ok(None);
-    };
     let Some(thread_binding_id) = evidence.thread_binding_id.clone() else {
         return Ok(None);
     };
@@ -118,21 +129,79 @@ pub async fn begin_channel_stream_supervisor(
     if channel.state != ChannelState::Enabled {
         return Ok(None);
     }
+    let thread_id =
+        zen_agent_domain::ChannelThreadBindingId(uuid::Uuid::parse_str(&thread_binding_id)?);
+    let Some(thread) = channels
+        .list_thread_bindings(Some(&channel.channel_id))
+        .await?
+        .into_iter()
+        .find(|candidate| candidate.thread_binding_id == thread_id)
+    else {
+        return Ok(None);
+    };
     let Some(feishu_config) = channels
         .get_feishu_channel_config_by_adapter_id(&evidence.adapter_id)
         .await?
     else {
         return Ok(None);
     };
+    let reservation_id = DeliveryAttemptId(uuid::Uuid::new_v4());
+    let governance_egress = EgressEvent::assistant_response(
+        uuid::Uuid::new_v4(),
+        channel.channel_id.clone(),
+        thread.thread_binding_id.clone(),
+        "stream_reservation",
+        time::OffsetDateTime::now_utc(),
+    );
+    let initial_outcome = evaluate_and_admit_channel_delivery(
+        channels.as_ref(),
+        pairings.as_ref(),
+        governance.as_ref(),
+        ChannelDeliveryGovernanceRequest {
+            channel: &channel,
+            thread: &thread,
+            egress: &governance_egress,
+            delivery_attempt_id: reservation_id.clone(),
+            body_bytes: 0,
+            now: time::OffsetDateTime::now_utc(),
+        },
+    )
+    .await;
+    let governance_outcome = (initial_outcome.disposition
+        != ChannelDeliveryGovernanceDisposition::Allow)
+        .then_some(initial_outcome);
+    let stream = if governance_outcome.is_none() {
+        let capability = registry.stream_capability(&evidence.adapter_id).await?;
+        if !capability.supported {
+            return Ok(None);
+        }
+        let Some(ChannelStreamHandle::StreamDelivery(stream)) = registry
+            .resolve_stream_transport(&evidence.adapter_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        Some(stream)
+    } else {
+        None
+    };
     Ok(Some(ChannelStreamSupervisorSession {
         task_id,
         adapter_id: evidence.adapter_id.clone(),
         thread_binding_id,
         external_thread_id: evidence.external_thread_id.clone(),
-        receive_id_type: receive_id_type_for_channel_kind(channel.kind),
+        receive_id_type: receive_id_type_for_channel_kind(channel.kind.clone()),
         evidence,
         config,
         feishu_config,
+        channels,
+        governance,
+        pairings,
+        channel,
+        thread,
+        reservation_id,
+        governance_egress,
+        governance_outcome,
         stream,
         draft: None,
         accumulated: String::new(),
@@ -143,14 +212,60 @@ pub async fn begin_channel_stream_supervisor(
         fallback_reason: None,
     }))
 }
-
 impl ChannelStreamSupervisorSession {
+    async fn admit_text(&mut self, text: &str) -> bool {
+        let outcome = evaluate_and_admit_channel_delivery(
+            self.channels.as_ref(),
+            self.pairings.as_ref(),
+            self.governance.as_ref(),
+            ChannelDeliveryGovernanceRequest {
+                channel: &self.channel,
+                thread: &self.thread,
+                egress: &self.governance_egress,
+                delivery_attempt_id: self.reservation_id.clone(),
+                body_bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
+                now: time::OffsetDateTime::now_utc(),
+            },
+        )
+        .await;
+        if outcome.disposition == ChannelDeliveryGovernanceDisposition::Allow {
+            true
+        } else {
+            self.governance_outcome = Some(outcome);
+            false
+        }
+    }
+
+    async fn governance_terminal_outcome(
+        &self,
+        final_text: String,
+    ) -> Result<ChannelStreamSupervisorOutcome> {
+        let outcome = self
+            .governance_outcome
+            .as_ref()
+            .ok_or_else(|| anyhow!("stream governance outcome missing"))?;
+        let mut terminal =
+            stream_governance_terminal_outcome(outcome, self.draft.is_some(), self.update_count);
+        terminal.delivery = record_channel_stream_governance_outcome(
+            self.channels.as_ref(),
+            self.reservation_id.clone(),
+            self.task_id.clone(),
+            self.evidence.clone(),
+            final_text,
+            outcome,
+        )
+        .await?;
+        Ok(terminal)
+    }
     pub async fn push_delta(
         &mut self,
         delta: String,
         recorded_at: time::OffsetDateTime,
     ) -> Result<()> {
-        if delta.trim().is_empty() || self.fallback_reason.is_some() {
+        if delta.trim().is_empty()
+            || self.fallback_reason.is_some()
+            || self.governance_outcome.is_some()
+        {
             return Ok(());
         }
         self.accumulated.push_str(&delta);
@@ -175,9 +290,13 @@ impl ChannelStreamSupervisorSession {
                 update_count: self.update_count,
             });
         }
+        if self.governance_outcome.is_some() || !self.admit_text(&final_text).await {
+            return self.governance_terminal_outcome(final_text).await;
+        }
         if let Some(reason) = self.fallback_reason.clone() {
-            return atomic_fallback(
+            return atomic_fallback_with_reservation(
                 channels,
+                self.reservation_id.clone(),
                 self.task_id,
                 self.evidence,
                 final_text,
@@ -192,8 +311,9 @@ impl ChannelStreamSupervisorSession {
                 .await?;
         }
         let Some(draft) = self.draft.take() else {
-            return atomic_fallback(
+            return atomic_fallback_with_reservation(
                 channels,
+                self.reservation_id.clone(),
                 self.task_id,
                 self.evidence,
                 final_text,
@@ -204,8 +324,10 @@ impl ChannelStreamSupervisorSession {
             .await;
         };
         let provider_message_id_summary = draft.provider_message_id_summary.clone();
-        if self
-            .stream
+        let Some(stream) = self.stream.as_ref() else {
+            return self.governance_terminal_outcome(final_text).await;
+        };
+        if stream
             .finalize_draft(ChannelStreamFinalizeRequest {
                 config: self.feishu_config,
                 handle: draft.handle,
@@ -215,8 +337,9 @@ impl ChannelStreamSupervisorSession {
             .await
             .is_err()
         {
-            return atomic_fallback(
+            return atomic_fallback_with_reservation(
                 channels,
+                self.reservation_id.clone(),
                 self.task_id,
                 self.evidence,
                 final_text,
@@ -226,8 +349,9 @@ impl ChannelStreamSupervisorSession {
             )
             .await;
         }
-        let delivery = record_channel_stream_finalized_delivery_with_provider_summary(
+        let delivery = record_channel_stream_finalized_delivery_with_reservation(
             channels,
+            self.reservation_id.clone(),
             self.task_id,
             self.evidence,
             final_text,
@@ -247,14 +371,15 @@ impl ChannelStreamSupervisorSession {
     pub async fn abandon(mut self) -> Result<ChannelStreamSupervisorOutcome> {
         let draft_created = self.draft.is_some();
         if let Some(draft) = self.draft.take() {
-            let _ = self
-                .stream
-                .abandon_draft(ChannelStreamAbandonRequest {
-                    config: self.feishu_config,
-                    handle: draft.handle,
-                    timeout_ms: self.config.timeout_ms,
-                })
-                .await;
+            if let Some(stream) = self.stream.as_ref() {
+                let _ = stream
+                    .abandon_draft(ChannelStreamAbandonRequest {
+                        config: self.feishu_config,
+                        handle: draft.handle,
+                        timeout_ms: self.config.timeout_ms,
+                    })
+                    .await;
+            }
         }
         Ok(ChannelStreamSupervisorOutcome {
             terminal_state: "stream_abandoned".to_owned(),
@@ -266,7 +391,7 @@ impl ChannelStreamSupervisorSession {
     }
 
     async fn maybe_update(&mut self, recorded_at: time::OffsetDateTime) -> Result<()> {
-        let Some(draft) = self.draft.as_ref() else {
+        let Some(draft_handle) = self.draft.as_ref().map(|draft| draft.handle.clone()) else {
             return Ok(());
         };
         let accumulated_chars = self.accumulated.chars().count();
@@ -279,11 +404,17 @@ impl ChannelStreamSupervisorSession {
         if !(enough_new_chars || interval_elapsed) {
             return Ok(());
         }
-        match self
-            .stream
+        let accumulated = self.accumulated.clone();
+        if !self.admit_text(&accumulated).await {
+            return Ok(());
+        }
+        let Some(stream) = self.stream.as_ref() else {
+            return Ok(());
+        };
+        match stream
             .update_draft(ChannelStreamUpdateRequest {
                 config: self.feishu_config.clone(),
-                handle: draft.handle.clone(),
+                handle: draft_handle,
                 text: self.accumulated.clone(),
                 timeout_ms: self.config.timeout_ms,
             })
@@ -312,8 +443,13 @@ impl ChannelStreamSupervisorSession {
         if self.draft.is_some() {
             return Ok(());
         }
-        match self
-            .stream
+        if !self.admit_text(&text).await {
+            return Ok(());
+        }
+        let Some(stream) = self.stream.as_ref() else {
+            return Ok(());
+        };
+        match stream
             .send_draft(ChannelStreamDraftRequest {
                 adapter_id: self.adapter_id.clone(),
                 config: self.feishu_config.clone(),
@@ -338,7 +474,9 @@ impl ChannelStreamSupervisorSession {
 }
 
 pub async fn run_channel_stream_supervisor(
-    channels: &dyn ChannelStorePort,
+    channels: Arc<dyn ChannelStorePort>,
+    governance: Arc<dyn ChannelDeliveryGovernanceStatePort>,
+    pairings: Arc<dyn ChannelPairingStorePort>,
     registry: &dyn ChannelTransportRegistryPort,
     input: ChannelStreamSupervisorInput,
 ) -> Result<ChannelStreamSupervisorOutcome> {
@@ -354,7 +492,7 @@ pub async fn run_channel_stream_supervisor(
     }
     if !input.config.enabled {
         return atomic_fallback(
-            channels,
+            channels.as_ref(),
             input.task_id,
             input.evidence,
             final_text,
@@ -364,39 +502,6 @@ pub async fn run_channel_stream_supervisor(
         )
         .await;
     }
-
-    let capability = registry
-        .stream_capability(&input.evidence.adapter_id)
-        .await?;
-    if !capability.supported {
-        return atomic_fallback(
-            channels,
-            input.task_id,
-            input.evidence,
-            final_text,
-            capability.reason_code,
-            false,
-            0,
-        )
-        .await;
-    }
-
-    let Some(ChannelStreamHandle::StreamDelivery(stream)) = registry
-        .resolve_stream_transport(&input.evidence.adapter_id)
-        .await?
-    else {
-        return atomic_fallback(
-            channels,
-            input.task_id,
-            input.evidence,
-            final_text,
-            "stream_transport_missing".to_owned(),
-            false,
-            0,
-        )
-        .await;
-    };
-
     let Some(thread_binding_id) = input.evidence.thread_binding_id.clone() else {
         return Ok(ChannelStreamSupervisorOutcome {
             terminal_state: "skipped_missing_thread_binding".to_owned(),
@@ -410,12 +515,96 @@ pub async fn run_channel_stream_supervisor(
         .get_channel_by_adapter_id(&input.evidence.adapter_id)
         .await?
         .ok_or_else(|| anyhow!("channel not found: {}", input.evidence.adapter_id))?;
+    let thread_id =
+        zen_agent_domain::ChannelThreadBindingId(uuid::Uuid::parse_str(&thread_binding_id)?);
+    let Some(thread) = channels
+        .list_thread_bindings(Some(&channel.channel_id))
+        .await?
+        .into_iter()
+        .find(|candidate| candidate.thread_binding_id == thread_id)
+    else {
+        return Ok(ChannelStreamSupervisorOutcome {
+            terminal_state: "skipped_missing_thread_binding".to_owned(),
+            fallback_reason: None,
+            delivery: None,
+            draft_created: false,
+            update_count: 0,
+        });
+    };
+    let reservation_id = DeliveryAttemptId(uuid::Uuid::new_v4());
+    let governance_egress = EgressEvent::assistant_response(
+        uuid::Uuid::new_v4(),
+        channel.channel_id.clone(),
+        thread.thread_binding_id.clone(),
+        "stream_reservation",
+        time::OffsetDateTime::now_utc(),
+    );
+    let governance_outcome = evaluate_and_admit_channel_delivery(
+        channels.as_ref(),
+        pairings.as_ref(),
+        governance.as_ref(),
+        ChannelDeliveryGovernanceRequest {
+            channel: &channel,
+            thread: &thread,
+            egress: &governance_egress,
+            delivery_attempt_id: reservation_id.clone(),
+            body_bytes: u64::try_from(final_text.len())?,
+            now: time::OffsetDateTime::now_utc(),
+        },
+    )
+    .await;
+    if governance_outcome.disposition != ChannelDeliveryGovernanceDisposition::Allow {
+        let mut terminal = stream_governance_terminal_outcome(&governance_outcome, false, 0);
+        terminal.delivery = record_channel_stream_governance_outcome(
+            channels.as_ref(),
+            reservation_id,
+            input.task_id,
+            input.evidence,
+            final_text,
+            &governance_outcome,
+        )
+        .await?;
+        return Ok(terminal);
+    }
+    let capability = registry
+        .stream_capability(&input.evidence.adapter_id)
+        .await?;
+    if !capability.supported {
+        return atomic_fallback_with_reservation(
+            channels.as_ref(),
+            reservation_id.clone(),
+            input.task_id,
+            input.evidence,
+            final_text,
+            capability.reason_code,
+            false,
+            0,
+        )
+        .await;
+    }
+    let Some(ChannelStreamHandle::StreamDelivery(stream)) = registry
+        .resolve_stream_transport(&input.evidence.adapter_id)
+        .await?
+    else {
+        return atomic_fallback_with_reservation(
+            channels.as_ref(),
+            reservation_id.clone(),
+            input.task_id,
+            input.evidence,
+            final_text,
+            "stream_transport_missing".to_owned(),
+            false,
+            0,
+        )
+        .await;
+    };
     let Some(config) = channels
         .get_feishu_channel_config_by_adapter_id(&input.evidence.adapter_id)
         .await?
     else {
-        return atomic_fallback(
-            channels,
+        return atomic_fallback_with_reservation(
+            channels.as_ref(),
+            reservation_id.clone(),
             input.task_id,
             input.evidence,
             final_text,
@@ -425,17 +614,24 @@ pub async fn run_channel_stream_supervisor(
         )
         .await;
     };
-
     let mut session = ChannelStreamSupervisorSession {
         task_id: input.task_id.clone(),
         adapter_id: input.evidence.adapter_id.clone(),
         thread_binding_id,
         external_thread_id: input.evidence.external_thread_id.clone(),
-        receive_id_type: receive_id_type_for_channel_kind(channel.kind),
+        receive_id_type: receive_id_type_for_channel_kind(channel.kind.clone()),
         evidence: input.evidence,
         config: input.config,
         feishu_config: config,
-        stream,
+        channels: channels.clone(),
+        governance,
+        pairings,
+        channel,
+        thread,
+        reservation_id,
+        governance_egress,
+        governance_outcome: None,
+        stream: Some(stream),
         draft: None,
         accumulated: String::new(),
         last_updated_chars: 0,
@@ -458,9 +654,28 @@ pub async fn run_channel_stream_supervisor(
     for delta in deltas {
         session.push_delta(delta.text, delta.recorded_at).await?;
     }
-    session.finalize(channels, final_text).await
+    session.finalize(channels.as_ref(), final_text).await
 }
 
+fn stream_governance_terminal_outcome(
+    outcome: &ChannelDeliveryGovernanceOutcome,
+    draft_created: bool,
+    update_count: usize,
+) -> ChannelStreamSupervisorOutcome {
+    let terminal_state = match outcome.disposition {
+        ChannelDeliveryGovernanceDisposition::Paused => "governance_paused",
+        ChannelDeliveryGovernanceDisposition::Retry => "governance_retry",
+        ChannelDeliveryGovernanceDisposition::DeadLetter => "governance_dead_letter",
+        ChannelDeliveryGovernanceDisposition::Allow => "governance_allow",
+    };
+    ChannelStreamSupervisorOutcome {
+        terminal_state: terminal_state.to_owned(),
+        fallback_reason: outcome.reason_code.clone(),
+        delivery: None,
+        draft_created,
+        update_count,
+    }
+}
 fn assistant_deltas_for_task(
     events: &[RuntimeEventRecord],
     task_id: &TaskId,
@@ -546,8 +761,32 @@ async fn atomic_fallback(
     draft_created: bool,
     update_count: usize,
 ) -> Result<ChannelStreamSupervisorOutcome> {
-    let delivery = queue_channel_stream_fallback_delivery(
+    atomic_fallback_with_reservation(
         channels,
+        DeliveryAttemptId(uuid::Uuid::new_v4()),
+        task_id,
+        evidence,
+        final_text,
+        reason_code,
+        draft_created,
+        update_count,
+    )
+    .await
+}
+
+async fn atomic_fallback_with_reservation(
+    channels: &dyn ChannelStorePort,
+    reservation_id: DeliveryAttemptId,
+    task_id: TaskId,
+    evidence: ChannelPromptEvidenceRecordedPayload,
+    final_text: String,
+    reason_code: String,
+    draft_created: bool,
+    update_count: usize,
+) -> Result<ChannelStreamSupervisorOutcome> {
+    let delivery = queue_channel_stream_fallback_delivery_with_reservation(
+        channels,
+        reservation_id,
         task_id,
         evidence,
         final_text,

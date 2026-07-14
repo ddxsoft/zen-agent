@@ -25,7 +25,7 @@ use crate::{
         },
         workflow::governance::{
             apply_governance_outcome, evaluate_and_admit_channel_delivery,
-            ChannelDeliveryGovernanceRequest,
+            ChannelDeliveryGovernanceOutcome, ChannelDeliveryGovernanceRequest,
         },
     },
     shared::hashes::compute_payload_hash,
@@ -46,7 +46,14 @@ pub async fn queue_channel_assistant_response(
         return Err(anyhow!("channel thread binding not found for session"));
     };
 
-    queue_channel_assistant_response_for_binding(channels, thread, body_text, None).await
+    queue_channel_assistant_response_for_binding(
+        channels,
+        thread,
+        body_text,
+        None,
+        DeliveryAttemptId(Uuid::new_v4()),
+    )
+    .await
 }
 
 pub async fn queue_channel_assistant_response_for_thread(
@@ -64,11 +71,35 @@ pub async fn queue_channel_assistant_response_for_thread(
         return Err(anyhow!("channel thread binding not found"));
     };
 
-    queue_channel_assistant_response_for_binding(channels, thread, body_text, None).await
+    queue_channel_assistant_response_for_binding(
+        channels,
+        thread,
+        body_text,
+        None,
+        DeliveryAttemptId(Uuid::new_v4()),
+    )
+    .await
 }
 
 pub async fn queue_channel_task_completion_delivery(
     channels: &dyn ChannelStorePort,
+    task_id: TaskId,
+    evidence: zen_agent_domain::ChannelPromptEvidenceRecordedPayload,
+    assistant_text: String,
+) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+    queue_channel_task_completion_delivery_with_reservation(
+        channels,
+        DeliveryAttemptId(Uuid::new_v4()),
+        task_id,
+        evidence,
+        assistant_text,
+    )
+    .await
+}
+
+pub(crate) async fn queue_channel_task_completion_delivery_with_reservation(
+    channels: &dyn ChannelStorePort,
+    reservation_id: DeliveryAttemptId,
     task_id: TaskId,
     evidence: zen_agent_domain::ChannelPromptEvidenceRecordedPayload,
     assistant_text: String,
@@ -97,9 +128,14 @@ pub async fn queue_channel_task_completion_delivery(
     else {
         return Err(anyhow!("channel thread binding not found"));
     };
-    let queued =
-        queue_channel_assistant_response_for_binding(channels, thread, assistant_text, trace_id)
-            .await?;
+    let queued = queue_channel_assistant_response_for_binding(
+        channels,
+        thread,
+        assistant_text,
+        trace_id,
+        reservation_id,
+    )
+    .await?;
     channels
         .record_task_delivery_link(ChannelTaskDeliveryLink {
             task_delivery_link_id: ChannelTaskDeliveryLinkId(Uuid::new_v4()),
@@ -133,6 +169,27 @@ pub async fn record_channel_stream_finalized_delivery(
 
 pub async fn record_channel_stream_finalized_delivery_with_provider_summary(
     channels: &dyn ChannelStorePort,
+    task_id: TaskId,
+    evidence: zen_agent_domain::ChannelPromptEvidenceRecordedPayload,
+    assistant_text: String,
+    adapter_payload_hash: String,
+    provider_message_id_summary: Option<String>,
+) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+    record_channel_stream_finalized_delivery_with_reservation(
+        channels,
+        DeliveryAttemptId(Uuid::new_v4()),
+        task_id,
+        evidence,
+        assistant_text,
+        adapter_payload_hash,
+        provider_message_id_summary,
+    )
+    .await
+}
+
+pub(crate) async fn record_channel_stream_finalized_delivery_with_reservation(
+    channels: &dyn ChannelStorePort,
+    reservation_id: DeliveryAttemptId,
     task_id: TaskId,
     evidence: zen_agent_domain::ChannelPromptEvidenceRecordedPayload,
     assistant_text: String,
@@ -175,7 +232,7 @@ pub async fn record_channel_stream_finalized_delivery_with_provider_summary(
     egress_record.channel_trace_id = trace_id.clone();
     let egress = channels.record_egress_event(egress_record).await?;
     let mut attempt_record =
-        DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now);
+        DeliveryAttempt::queued(reservation_id.0, egress.egress_event_id.clone(), now);
     attempt_record.channel_trace_id = trace_id;
     let attempt = channels
         .enqueue_delivery_attempt(attempt_record.sent_with_provider_summary(
@@ -212,6 +269,25 @@ pub async fn queue_channel_stream_fallback_delivery(
     assistant_text: String,
     reason_code: String,
 ) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+    queue_channel_stream_fallback_delivery_with_reservation(
+        channels,
+        DeliveryAttemptId(Uuid::new_v4()),
+        task_id,
+        evidence,
+        assistant_text,
+        reason_code,
+    )
+    .await
+}
+
+pub(crate) async fn queue_channel_stream_fallback_delivery_with_reservation(
+    channels: &dyn ChannelStorePort,
+    reservation_id: DeliveryAttemptId,
+    task_id: TaskId,
+    evidence: zen_agent_domain::ChannelPromptEvidenceRecordedPayload,
+    assistant_text: String,
+    reason_code: String,
+) -> Result<Option<QueuedChannelDeliverySnapshot>> {
     if assistant_text.trim().is_empty() {
         return Ok(None);
     }
@@ -220,14 +296,50 @@ pub async fn queue_channel_stream_fallback_delivery(
         reason_code,
     );
     source.validate()?;
-    queue_channel_task_completion_delivery(channels, task_id, evidence, assistant_text).await
+    queue_channel_task_completion_delivery_with_reservation(
+        channels,
+        reservation_id,
+        task_id,
+        evidence,
+        assistant_text,
+    )
+    .await
 }
 
+pub(crate) async fn record_channel_stream_governance_outcome(
+    channels: &dyn ChannelStorePort,
+    reservation_id: DeliveryAttemptId,
+    task_id: TaskId,
+    evidence: zen_agent_domain::ChannelPromptEvidenceRecordedPayload,
+    assistant_text: String,
+    outcome: &ChannelDeliveryGovernanceOutcome,
+) -> Result<Option<QueuedChannelDeliverySnapshot>> {
+    let Some(mut snapshot) = queue_channel_task_completion_delivery_with_reservation(
+        channels,
+        reservation_id,
+        task_id,
+        evidence,
+        assistant_text,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let attempt_id = DeliveryAttemptId(Uuid::parse_str(&snapshot.delivery_attempt_id)?);
+    let Some(attempt) = channels.get_delivery_attempt(&attempt_id).await? else {
+        return Err(anyhow!("stream governance delivery attempt missing"));
+    };
+    let audited = apply_governance_outcome(attempt, outcome, OffsetDateTime::now_utc());
+    let audited = channels.update_delivery_attempt(audited).await?;
+    snapshot.delivery_state = audited.state.as_str().to_owned();
+    Ok(Some(snapshot))
+}
 async fn queue_channel_assistant_response_for_binding(
     channels: &dyn ChannelStorePort,
     thread: ChannelThreadBinding,
     body_text: String,
     channel_trace_id: Option<ChannelTraceId>,
+    reservation_id: DeliveryAttemptId,
 ) -> Result<QueuedChannelDeliverySnapshot> {
     let now = OffsetDateTime::now_utc();
     let mut egress_record = EgressEvent::assistant_response(
@@ -240,7 +352,7 @@ async fn queue_channel_assistant_response_for_binding(
     egress_record.channel_trace_id = channel_trace_id.clone();
     let egress = channels.record_egress_event(egress_record).await?;
     let mut attempt_record =
-        DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now);
+        DeliveryAttempt::queued(reservation_id.0, egress.egress_event_id.clone(), now);
     attempt_record.channel_trace_id = channel_trace_id;
     let attempt = channels.enqueue_delivery_attempt(attempt_record).await?;
     Ok(QueuedChannelDeliverySnapshot {

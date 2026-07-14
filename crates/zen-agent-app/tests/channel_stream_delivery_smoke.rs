@@ -9,19 +9,101 @@ use zen_agent_app::{
     ChannelStreamSupervisorInput, RuntimeBuilder, RuntimeTestBuilder,
 };
 use zen_agent_domain::{
-    AssistantDeltaPayload, AssistantTurnCompletedPayload, ChannelPromptEvidenceRecordedPayload,
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    FeishuCallbackEventMode, FeishuChannelConfig, FeishuChannelConfigId,
+    AssistantDeltaPayload, AssistantTurnCompletedPayload, ChannelDeliveryGovernancePolicy,
+    ChannelPromptEvidenceRecordedPayload, ChatCompletionOutcome, ChatCompletionRequest,
+    ChatCompletionResult, ChatModelStreamEvent, FeishuCallbackEventMode,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
     FeishuChannelReadinessState, FeishuChannelReasonCode, ModelMessage, RuntimeEventId,
     RuntimeEventKind, RuntimeEventRecord, SessionId, TaskId,
 };
 use zen_agent_ports::{
-    ChannelStreamAbandonRequest, ChannelStreamDeliveryPort, ChannelStreamDraftRequest,
-    ChannelStreamDraftResult, ChannelStreamFinalizeRequest, ChannelStreamUpdateRequest,
-    ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream, DraftHandle,
-    CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
+    ChannelDeliveryGovernanceStatePort, ChannelStorePort, ChannelStreamAbandonRequest,
+    ChannelStreamDeliveryPort, ChannelStreamDraftRequest, ChannelStreamDraftResult,
+    ChannelStreamFinalizeRequest, ChannelStreamUpdateRequest, ChatModelCapabilityMetadata,
+    ChatModelPort, ChatModelStream, DraftHandle, CHANNEL_STREAM_DELIVERY_REDACTION_MARKER,
 };
 
+#[tokio::test]
+async fn governance_body_expansion_blocks_stream_adapter_mutations() -> Result<()> {
+    let name = "stream-governance-expansion";
+    let database_url = temp_sqlite_database_url(name);
+    let stream = Arc::new(ScriptedStreamDelivery::default());
+    let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
+        .with_feishu_stream_for_test(stream.clone());
+    let service = RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url.clone())
+        .with_channel_transport_registry(Arc::new(registry))
+        .build_app()
+        .await?;
+    let fixture =
+        finish_feishu_stream_fixture_setup(name, true, stream.clone(), service, None).await?;
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+    let channel = store
+        .get_channel_by_adapter_id("feishu.default")
+        .await?
+        .expect("feishu channel");
+    store
+        .record_feishu_channel_check_evidence(FeishuChannelCheckEvidence {
+            evidence_id: Uuid::new_v4().to_string(),
+            adapter_id: "feishu.default".to_owned(),
+            state: FeishuChannelReadinessState::Ready,
+            reason_code: FeishuChannelReasonCode::ConfigReady,
+            transport: "http".to_owned(),
+            endpoint_host_summary: "open.feishu.cn".to_owned(),
+            credential_ref_summary: vec!["app secret ref:present".to_owned()],
+            trust_posture: "trusted".to_owned(),
+            network_egress_posture: "allowed".to_owned(),
+            redaction_marker: "secret_redacted".to_owned(),
+            message: None,
+            checked_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    store
+        .upsert_channel_delivery_governance_policy(
+            &channel.channel_id,
+            ChannelDeliveryGovernancePolicy {
+                enforcement_enabled: true,
+                rate_window_seconds: 60,
+                rate_max_messages: 10,
+                rate_max_body_bytes: 1,
+                quota_window_seconds: 3_600,
+                quota_max_messages: 100,
+                quota_max_body_bytes: 10_000,
+            },
+            OffsetDateTime::now_utc(),
+        )
+        .await?;
+    let task_id = TaskId(Uuid::new_v4());
+    let session_id = SessionId(Uuid::new_v4());
+    let outcome = fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id: task_id.clone(),
+            session_id: session_id.clone(),
+            evidence: fixture.channel_prompt_evidence(&task_id, "governance-expansion"),
+            events: vec![
+                assistant_delta_event(session_id.clone(), 1, task_id.clone(), "blocked", false),
+                assistant_completed_event(session_id, 2, "blocked"),
+            ],
+            final_assistant_text: "blocked".to_owned(),
+            config: supervisor_config(true, 1),
+        })
+        .await?;
+
+    assert!(stream.recorded_calls().is_empty());
+    assert_eq!(outcome.terminal_state, "governance_retry");
+    assert!(outcome.delivery.is_some());
+    let attempts = fixture
+        .service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].state, "RETRY_SCHEDULED");
+    assert_eq!(attempts[0].governance_decision.as_deref(), Some("RETRY"));
+    Ok(())
+}
 struct ScriptedStreamDelivery {
     calls: Mutex<Vec<String>>,
     fail_update_after: Mutex<Option<usize>>,
