@@ -30,10 +30,10 @@ use zen_agent_adapters::{
 };
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
-    ChannelIngressRequest, CompatibilityAppService, McpOperatorConfigCatalogInput,
+    ChannelIngressRequest, ChannelPairingAction, CompatibilityAppService, McpOperatorConfigCatalogInput,
     McpOperatorConfigErrorInput, McpOperatorConfigInput, McpOperatorOAuthRegistrationSummary,
     ProviderCheckRequest as AppProviderCheckRequest, ProviderCheckRunInput, ProviderCheckRunOutput,
-    ProviderCheckRunner, ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
+    ProviderCheckRunner, ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder, SubmitChannelPairingRequest,
     ServiceShellAppService, ZenAgentApp,
 };
 use zen_agent_domain::{
@@ -122,7 +122,7 @@ use zen_agent_proto::control::{
     ForwardFeishuCallbackRequest, GetAggregatedDiagnosticsReply, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelReply, GetAutonomyLevelRequest, GetCanaryPromotionAssessmentReply,
     GetCanaryPromotionAssessmentRequest, GetChannelDeliveryWorkerStatusReply,
-    GetChannelDeliveryWorkerStatusRequest, GetFollowUpReply, GetFollowUpRequest,
+    GetChannelDeliveryWorkerStatusRequest, GetChannelBindingStatusReply, GetChannelBindingStatusRequest, GetFollowUpReply, GetFollowUpRequest,
     GetMcpAuthorizationStatusReply, GetMcpAuthorizationStatusRequest, GetMemoryQualityReply,
     GetMemoryQualityRequest, GetProfileFactReply, GetProfileFactRequest, GetProviderStatusReply,
     GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest, GetScheduleIntentReply,
@@ -136,7 +136,7 @@ use zen_agent_proto::control::{
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
     GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
     ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
-    InspectDependencyPreparationReply, InspectDependencyPreparationRequest,
+    InspectChannelTraceReply, InspectChannelTraceRequest, InspectDependencyPreparationReply, InspectDependencyPreparationRequest,
     InspectExecutableSourceLifecycleReply, InspectExecutableSourceLifecycleRequest,
     InspectMcpServerReply, InspectMcpServerRequest, InspectRemoteCatalogEntryReply,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply, InspectRemoteRegistryRequest,
@@ -148,6 +148,7 @@ use zen_agent_proto::control::{
     ListAutonomyAuditEventsReply, ListAutonomyAuditEventsRequest,
     ListCanaryPromotionAssessmentsReply, ListCanaryPromotionAssessmentsRequest,
     ListChannelBindingDecisionsReply, ListChannelBindingDecisionsRequest, ListChannelBindingsReply,
+    ListChannelPairingChallengesReply, ListChannelPairingChallengesRequest, ListChannelTracesReply, ListChannelTracesRequest,
     ListChannelBindingsRequest, ListChannelDeliveryAttemptsReply,
     ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsReply,
     ListChannelIngressDiagnosticsRequest, ListChannelThreadBindingsReply,
@@ -232,7 +233,7 @@ use zen_agent_proto::control::{
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartMcpAuthorizationReply,
     StartMcpAuthorizationRequest, StartSessionReply, StartSessionRequest,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressReply,
-    SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
+    SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPairingCodeReply, SubmitPairingCodeRequest,
     SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
     SwitchProviderProfileReply, SwitchProviderProfileRequest, TaskEventSnapshot,
     TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
@@ -2211,6 +2212,93 @@ impl ChannelControl for ControlPlaneGrpc {
         }))
     }
 
+    async fn submit_pairing_code(
+        &self,
+        request: tonic::Request<SubmitPairingCodeRequest>,
+    ) -> Result<tonic::Response<SubmitPairingCodeReply>, tonic::Status> {
+        let request = request.into_inner();
+        let code = zen_agent_domain::ChannelPairingCode::parse(&request.code).map_err(|error| tonic::Status::invalid_argument(error.to_string()))?;
+        let action = match request.action.trim().to_ascii_uppercase().as_str() {
+            "REJECT" => ChannelPairingAction::Reject,
+            _ => ChannelPairingAction::Approve,
+        };
+        let snapshot = self
+            .app
+            .channel()
+            .submit_channel_pairing(SubmitChannelPairingRequest {
+                adapter_id: request.adapter_id,
+                external_user_id: request.external_user_id,
+                external_thread_id: request.external_thread_id,
+                code,
+                action,
+            })
+            .await
+            .map_err(map_app_service_error)?;
+        Ok(tonic::Response::new(SubmitPairingCodeReply {
+            snapshot: Some(map_channel_pairing_snapshot(snapshot)),
+        }))
+    }
+
+    async fn list_channel_pairing_challenges(
+        &self,
+        request: tonic::Request<ListChannelPairingChallengesRequest>,
+    ) -> Result<tonic::Response<ListChannelPairingChallengesReply>, tonic::Status> {
+        let request = request.into_inner();
+        let challenges = self
+            .app
+            .channel()
+            .list_channel_pairing_challenges(
+                (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
+                if request.limit == 0 { 20 } else { request.limit as usize },
+            )
+            .await
+            .map_err(map_app_service_error)?;
+        Ok(tonic::Response::new(ListChannelPairingChallengesReply {
+            challenges: challenges.into_iter().map(map_channel_pairing_snapshot).collect(),
+        }))
+    }
+
+    async fn get_channel_binding_status(
+        &self,
+        request: tonic::Request<GetChannelBindingStatusRequest>,
+    ) -> Result<tonic::Response<GetChannelBindingStatusReply>, tonic::Status> {
+        let request = request.into_inner();
+        let identities = self.app.channel().list_channel_identity_bindings(
+            (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
+        ).await.map_err(map_app_service_error)?;
+        let threads = self.app.channel().list_channel_thread_bindings(
+            (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
+        ).await.map_err(map_app_service_error)?;
+        let decisions = self.app.channel().list_channel_binding_decisions(
+            (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()), 20,
+        ).await.map_err(map_app_service_error)?;
+        let identity = identities.into_iter().find(|value| value.external_user_id == request.external_user_id);
+        let thread = threads.into_iter().find(|value| value.external_thread_id == request.external_thread_id);
+        let decision = decisions.into_iter().find(|value| value.external_user_id == request.external_user_id && value.external_thread_id == request.external_thread_id);
+        Ok(tonic::Response::new(GetChannelBindingStatusReply {
+            identity_binding: identity.map(map_channel_identity_binding_snapshot),
+            thread_binding: thread.map(map_channel_thread_binding_snapshot),
+            latest_decision: decision.map(map_channel_binding_decision_snapshot),
+        }))
+    }
+
+    async fn inspect_channel_trace(
+        &self,
+        request: tonic::Request<InspectChannelTraceRequest>,
+    ) -> Result<tonic::Response<InspectChannelTraceReply>, tonic::Status> {
+        let id = request.into_inner().channel_trace_id;
+        let snapshot = self.app.channel().inspect_channel_trace(&id).await.map_err(map_app_service_error)?;
+        Ok(tonic::Response::new(InspectChannelTraceReply { snapshot: Some(map_channel_trace_snapshot(snapshot)) }))
+    }
+
+    async fn list_channel_traces(
+        &self,
+        request: tonic::Request<ListChannelTracesRequest>,
+    ) -> Result<tonic::Response<ListChannelTracesReply>, tonic::Status> {
+        let limit = request.into_inner().limit;
+        let traces = self.app.channel().list_channel_traces(None, if limit == 0 { 20 } else { limit as usize }).await.map_err(map_app_service_error)?;
+        Ok(tonic::Response::new(ListChannelTracesReply { traces: traces.into_iter().map(map_channel_trace_list_item_snapshot).collect() }))
+    }
     async fn forward_feishu_callback(
         &self,
         request: tonic::Request<ForwardFeishuCallbackRequest>,
@@ -2509,6 +2597,10 @@ impl ChannelControl for ControlPlaneGrpc {
                     last_error: attempt.last_error,
                     terminal_reason: attempt.terminal_reason,
                     adapter_payload_hash: attempt.adapter_payload_hash,
+                    channel_trace_id: attempt.channel_trace_id,
+                    governance_decision: attempt.governance_decision,
+                    governance_reason_code: attempt.governance_reason_code,
+                    next_eligible_at: attempt.next_eligible_at,
                 })
                 .collect(),
         }))
@@ -7549,6 +7641,95 @@ fn map_session_snapshot(session: zen_agent_app::SessionRuntimeSnapshot) -> GetSe
     }
 }
 
+fn map_channel_identity_binding_snapshot(
+    binding: zen_agent_app::ChannelIdentityBindingSnapshot,
+) -> zen_agent_proto::control::ChannelIdentityBindingSnapshot {
+    zen_agent_proto::control::ChannelIdentityBindingSnapshot {
+        identity_binding_id: binding.identity_binding_id,
+        adapter_id: binding.adapter_id,
+        external_user_id: binding.external_user_id,
+        state: binding.state,
+        workspace_id: binding.workspace_id,
+    }
+}
+
+fn map_channel_thread_binding_snapshot(
+    binding: zen_agent_app::ChannelThreadBindingSnapshot,
+) -> zen_agent_proto::control::ChannelThreadBindingSnapshot {
+    zen_agent_proto::control::ChannelThreadBindingSnapshot {
+        thread_binding_id: binding.thread_binding_id,
+        adapter_id: binding.adapter_id,
+        external_thread_id: binding.external_thread_id,
+        session_id: binding.session_id,
+        state: binding.state,
+    }
+}
+fn map_channel_pairing_snapshot(
+    snapshot: zen_agent_app::ChannelPairingSnapshot,
+) -> zen_agent_proto::control::ChannelPairingChallengeSnapshot {
+    zen_agent_proto::control::ChannelPairingChallengeSnapshot {
+        pairing_challenge_id: snapshot.pairing_challenge_id,
+        channel_trace_id: snapshot.channel_trace_id,
+        adapter_id: snapshot.adapter_id,
+        external_user_summary: snapshot.external_user_summary,
+        external_thread_summary: snapshot.external_thread_summary,
+        state: snapshot.state,
+        attempt_count: snapshot.attempt_count,
+        max_attempts: snapshot.max_attempts,
+        expires_at: snapshot.expires_at,
+        created_at: snapshot.created_at,
+        consumed_at: snapshot.consumed_at,
+        binding_decision_id: snapshot.binding_decision_id,
+        egress_event_id: snapshot.egress_event_id,
+        delivery_attempt_id: snapshot.delivery_attempt_id,
+        disposition: snapshot.disposition,
+        reason_code: snapshot.reason_code,
+        response_queue_failed: snapshot.response_queue_failed,
+    }
+}
+
+fn map_channel_trace_snapshot(
+    snapshot: zen_agent_app::ChannelTraceSnapshot,
+) -> zen_agent_proto::control::ChannelTraceSnapshot {
+    zen_agent_proto::control::ChannelTraceSnapshot {
+        trace_state: snapshot.trace_state,
+        channel_trace_id: snapshot.channel_trace_id,
+        adapter_id: snapshot.adapter_id,
+        channel_kind: snapshot.channel_kind,
+        ingress_disposition: snapshot.ingress_disposition,
+        binding_decision_kind: snapshot.binding_decision_kind,
+        binding_reason_summary: snapshot.binding_reason_summary,
+        session_id_summary: snapshot.session_id_summary,
+        task_id_summary: snapshot.task_id_summary,
+        command_outcome: snapshot.command_outcome,
+        pairing_outcome: snapshot.pairing_outcome,
+        egress_event_id: snapshot.egress_event_id,
+        delivery_attempt_id: snapshot.delivery_attempt_id,
+        delivery_state: snapshot.delivery_state,
+        governance_reason_code: snapshot.governance_reason_code,
+        provider_message_id_summary: snapshot.provider_message_id_summary,
+        adapter_payload_hash: snapshot.adapter_payload_hash,
+        created_at: snapshot.created_at,
+        ingress_recorded_at: snapshot.ingress_recorded_at,
+        binding_decided_at: snapshot.binding_decided_at,
+        egress_created_at: snapshot.egress_created_at,
+        delivery_updated_at: snapshot.delivery_updated_at,
+    }
+}
+
+fn map_channel_trace_list_item_snapshot(
+    snapshot: zen_agent_app::ChannelTraceListItemSnapshot,
+) -> zen_agent_proto::control::ChannelTraceListItemSnapshot {
+    zen_agent_proto::control::ChannelTraceListItemSnapshot {
+        channel_trace_id: snapshot.channel_trace_id,
+        adapter_id: snapshot.adapter_id,
+        channel_kind: snapshot.channel_kind,
+        ingress_disposition: snapshot.ingress_disposition,
+        delivery_state: snapshot.delivery_state,
+        created_at: snapshot.created_at,
+        updated_at: snapshot.updated_at,
+    }
+}
 fn map_channel_snapshot(channel: zen_agent_app::ChannelSnapshot) -> ProtoChannelSnapshot {
     ProtoChannelSnapshot {
         adapter_id: channel.adapter_id,
@@ -7556,6 +7737,10 @@ fn map_channel_snapshot(channel: zen_agent_app::ChannelSnapshot) -> ProtoChannel
         state: channel.state,
         risk_class: channel.risk_class,
         capabilities: channel.capabilities,
+        channel_trace_id: None,
+        governance_decision: None,
+        governance_reason_code: None,
+        next_eligible_at: None,
     }
 }
 
@@ -7571,6 +7756,7 @@ fn map_channel_binding_decision_snapshot(
         reason: decision.reason,
         operator_id: decision.operator_id,
         created_at: decision.created_at,
+        channel_trace_id: None,
     }
 }
 
@@ -7592,6 +7778,7 @@ fn map_channel_ingress_diagnostic_snapshot(
         received_at: diagnostic.received_at,
         normalized_at: diagnostic.normalized_at,
         binding_decision_id: diagnostic.binding_decision_id.unwrap_or_default(),
+        channel_trace_id: diagnostic.channel_trace_id,
     }
 }
 
