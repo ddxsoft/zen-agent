@@ -117,6 +117,8 @@ fn channel_review_snapshot() -> zen_agent_tui::dashboard::channels_tab::ChannelR
             "thread-1",
             "decision-1",
         )],
+        pairings: vec![],
+        traces: vec![],
     }
 }
 
@@ -148,6 +150,8 @@ fn multi_user_channel_review_snapshot(
             diagnostic("feishu.default", "alice", "thread-alice", ""),
             diagnostic("feishu.default", "bob", "thread-bob", ""),
         ],
+        pairings: vec![],
+        traces: vec![],
     }
 }
 

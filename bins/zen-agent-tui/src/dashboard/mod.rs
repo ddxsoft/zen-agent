@@ -1128,13 +1128,19 @@ async fn fetch_channel_review_snapshot(
     let decisions = crate::client::fetch_channel_binding_decisions(endpoint.clone(), None, 24)
         .await
         .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
-    let diagnostics = crate::client::fetch_channel_ingress_diagnostics(endpoint, None, 24)
+    let diagnostics = crate::client::fetch_channel_ingress_diagnostics(endpoint.clone(), None, 24)
         .await
         .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
     Ok(channels_tab::ChannelReviewSnapshot {
         bindings,
         decisions,
         diagnostics,
+        pairings: crate::client::list_channel_pairing_challenges(endpoint.clone(), None, 24)
+            .await
+            .map_err(|err| redact_dashboard_metadata(&err.to_string()))?,
+        traces: crate::client::list_channel_traces(endpoint, 24)
+            .await
+            .map_err(|err| redact_dashboard_metadata(&err.to_string()))?,
     })
 }
 

@@ -13,6 +13,8 @@ pub struct ChannelReviewSnapshot {
     pub bindings: crate::client::ChannelBindingsSnapshot,
     pub decisions: Vec<crate::client::ChannelBindingDecisionSnapshot>,
     pub diagnostics: Vec<crate::client::ChannelIngressDiagnosticSnapshot>,
+    pub pairings: Vec<crate::client::ChannelPairingChallengeSnapshot>,
+    pub traces: Vec<crate::client::ChannelTraceListItemSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -370,6 +372,14 @@ impl DashboardTabPanel for ChannelsTab {
             self.focused,
             &self.filter,
             self.filter_mode,
+            self.snapshot
+                .as_ref()
+                .map(|value| value.pairings.len())
+                .unwrap_or(0),
+            self.snapshot
+                .as_ref()
+                .map(|value| value.traces.len())
+                .unwrap_or(0),
         )
     }
 
@@ -531,10 +541,16 @@ pub fn render_channel_tab_lines(
     focused: bool,
     filter: &str,
     filter_mode: bool,
+    pairing_count: usize,
+    trace_count: usize,
 ) -> Vec<String> {
     let mut lines = vec![
         "Active: Channels".to_owned(),
         format!("watch: {}", if focused { "focused" } else { "paused" }),
+        format!(
+            "pairings={} traces={} (service-owned summaries)",
+            pairing_count, trace_count
+        ),
         "keys: Up/Down select | Enter detail | a approve | r reject | R reset | / filter"
             .to_owned(),
         format!(

@@ -1,5 +1,7 @@
 pub use zen_agent_client::channel::{
-    approve_channel_binding, reject_channel_binding, reset_channel_binding,
+    approve_channel_binding, get_channel_binding_status, inspect_channel_trace,
+    list_channel_pairing_challenges, list_channel_traces, reject_channel_binding,
+    reset_channel_binding,
 };
 pub use zen_agent_client::health::{
     apply_runtime_cache_cleanup, create_dependency_preparation_proposal,
