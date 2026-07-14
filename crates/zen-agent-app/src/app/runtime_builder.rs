@@ -12,7 +12,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    CanaryPromotionStorePort, ChannelStorePort, ChannelTraceStorePort,
+    CanaryPromotionStorePort, ChannelPairingStorePort, ChannelStorePort, ChannelTraceStorePort,
     ChannelTransportRegistryPort, ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort,
     CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
     ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort,
@@ -709,7 +709,12 @@ where
     I: ProfileFactStorePort + Clone + 'static,
     J: SkillCandidateStorePort + Clone + 'static,
     L: SkillRegistryStorePort + SkillEffectivenessFeedbackStorePort + Clone + 'static,
-    G: GatewayBindingStorePort + ChannelStorePort + ChannelTraceStorePort + Clone + 'static,
+    G: GatewayBindingStorePort
+        + ChannelStorePort
+        + ChannelPairingStorePort
+        + ChannelTraceStorePort
+        + Clone
+        + 'static,
     U: StewardshipStorePort + AutonomyStorePort + Clone + 'static,
 {
     let memory_handle = Arc::new(memory_store.clone());
@@ -760,7 +765,8 @@ where
             skill_effectiveness_feedback: Arc::new(skill_registry_store.clone()),
             skill_package_state: skill_package_state_store,
             gateway_bindings: channel_handle.clone(),
-            channels: channel_handle,
+            channels: channel_handle.clone(),
+            channel_pairings: channel_handle,
             channel_traces: channel_trace_handle,
             channel_transport_registry,
             stewardship: stewardship_handle,

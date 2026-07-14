@@ -137,7 +137,7 @@ use zen_agent_domain::{
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    CanaryPromotionStorePort, ChannelStorePort, ChannelTraceStorePort,
+    CanaryPromotionStorePort, ChannelPairingStorePort, ChannelStorePort, ChannelTraceStorePort,
     ChannelTransportRegistryPort, ChatModelCapabilityMetadata, ChatModelPort,
     ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
     ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
@@ -302,6 +302,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub skill_package_state: Arc<dyn SkillPackageStateStorePort>,
     pub gateway_bindings: Arc<dyn GatewayBindingStorePort>,
     pub channels: Arc<dyn ChannelStorePort>,
+    pub channel_pairings: Arc<dyn ChannelPairingStorePort>,
     pub channel_traces: Arc<dyn ChannelTraceStorePort>,
     pub channel_transport_registry: Arc<dyn ChannelTransportRegistryPort>,
     pub stewardship: Arc<dyn StewardshipStorePort>,
@@ -479,7 +480,9 @@ impl RuntimeServices {
         let channel = Arc::new(ChannelService::new(ChannelServiceDeps {
             gateway_bindings: handles.gateway_bindings.clone(),
             channels: handles.channels.clone(),
+            channel_pairings: handles.channel_pairings.clone(),
             channel_traces: handles.channel_traces.clone(),
+            credential_pool: options.credential_pool.clone(),
             sessions: session.clone(),
             tasks: task.clone(),
             extension_catalog: handles.extensions.clone(),

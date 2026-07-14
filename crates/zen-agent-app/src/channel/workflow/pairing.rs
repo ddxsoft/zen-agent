@@ -74,6 +74,217 @@ fn update_length_prefixed(mac: &mut HmacSha256, value: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PairingIssueDisposition {
+    Disabled,
+    Unavailable,
+    Issued,
+    Reused,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PairingIssueResult {
+    pub disposition: PairingIssueDisposition,
+    pub snapshot: Option<crate::channel::snapshot::ChannelPairingSnapshot>,
+}
+
+impl PairingIssueResult {
+    fn without_snapshot(disposition: PairingIssueDisposition) -> Self {
+        Self {
+            disposition,
+            snapshot: None,
+        }
+    }
+}
+
+pub(crate) async fn issue_or_reuse_pairing_challenge(
+    channels: &dyn zen_agent_ports::ChannelStorePort,
+    pairings: &dyn zen_agent_ports::ChannelPairingStorePort,
+    credentials: Option<&dyn zen_agent_ports::CredentialPoolPort>,
+    sessions: &dyn crate::app::contracts::ChannelSessionResolver,
+    channel: &zen_agent_domain::Channel,
+    identity_binding: &zen_agent_domain::ChannelIdentityBinding,
+    existing_thread: Option<&zen_agent_domain::ChannelThreadBinding>,
+    trace: &crate::channel::workflow::trace::ChannelTraceContext,
+    external_thread_id: &str,
+    now: time::OffsetDateTime,
+) -> Result<PairingIssueResult> {
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        ChannelDeliveryPurpose, ChannelIdentityBindingState, ChannelPairingChallenge,
+        ChannelPairingChallengeId, ChannelPairingState, ChannelThreadBinding,
+        ChannelThreadBindingState, CredentialReference,
+    };
+    use zen_agent_ports::{ChannelPairingDeliveryEnqueueRequest, CredentialLookupRequest};
+
+    if !channel.pairing_policy.enabled {
+        return Ok(PairingIssueResult::without_snapshot(
+            PairingIssueDisposition::Disabled,
+        ));
+    }
+    let Some(channel_trace_id) = trace.channel_trace_id.clone() else {
+        return Ok(PairingIssueResult::without_snapshot(
+            PairingIssueDisposition::Unavailable,
+        ));
+    };
+    if trace.degraded_marker.is_some()
+        || identity_binding.state != ChannelIdentityBindingState::ReviewNeeded
+    {
+        return Ok(PairingIssueResult::without_snapshot(
+            PairingIssueDisposition::Unavailable,
+        ));
+    }
+
+    let thread = if let Some(thread) = existing_thread {
+        if thread.state != ChannelThreadBindingState::ReviewNeeded {
+            return Ok(PairingIssueResult::without_snapshot(
+                PairingIssueDisposition::Unavailable,
+            ));
+        }
+        thread.clone()
+    } else {
+        let session = sessions.create_channel_session().await?;
+        channels
+            .upsert_thread_binding(ChannelThreadBinding::review_needed(
+                Uuid::new_v4(),
+                channel.channel_id.clone(),
+                external_thread_id,
+                session.session_id,
+                &identity_binding.workspace_id,
+                now,
+            ))
+            .await?
+    };
+
+    let credentials =
+        credentials.ok_or_else(|| anyhow!("channel pairing credential pool unavailable"))?;
+    let key_ref = channel
+        .pairing_policy
+        .code_derivation_key_ref
+        .as_deref()
+        .ok_or_else(|| anyhow!("channel pairing credential reference missing"))?;
+    let secret = credentials
+        .resolve_secret(CredentialLookupRequest {
+            credential_ref: CredentialReference::new(key_ref.to_owned())?,
+        })
+        .await?;
+    let key = secret.expose().as_bytes();
+
+    if let Some(existing) = pairings
+        .get_active_pairing_challenge(
+            &channel.channel_id,
+            &identity_binding.external_user_id,
+            external_thread_id,
+            now,
+        )
+        .await?
+    {
+        let material = derive_pairing_material(
+            key,
+            &existing.pairing_challenge_id,
+            &channel.channel_id,
+            &identity_binding.external_user_id,
+            external_thread_id,
+        )?;
+        if constant_time_digest_eq(&material.code_digest, &existing.code_digest) {
+            drop(material.code);
+            let queued = pairings
+                .enqueue_pairing_delivery(ChannelPairingDeliveryEnqueueRequest {
+                    pairing_challenge_id: existing.pairing_challenge_id.clone(),
+                    channel_trace_id: existing.channel_trace_id.clone(),
+                    channel_id: channel.channel_id.clone(),
+                    thread_binding_id: thread.thread_binding_id.clone(),
+                    delivery_purpose: ChannelDeliveryPurpose::PairingChallenge,
+                    template_key: "channel_pairing_challenge_v1".to_owned(),
+                    now,
+                })
+                .await?;
+            return Ok(PairingIssueResult {
+                disposition: PairingIssueDisposition::Reused,
+                snapshot: Some(crate::channel::snapshot::build_channel_pairing_snapshot(
+                    &channel.adapter_id,
+                    &existing,
+                    None,
+                    Some(&queued.egress_event.egress_event_id.0.to_string()),
+                    Some(&queued.delivery_attempt.delivery_attempt_id.0.to_string()),
+                )?),
+            });
+        }
+        drop(material.code);
+        pairings
+            .expire_pairing_challenge(&existing.pairing_challenge_id, now)
+            .await?;
+    }
+
+    let proposed_id = ChannelPairingChallengeId(Uuid::new_v4());
+    let material = derive_pairing_material(
+        key,
+        &proposed_id,
+        &channel.channel_id,
+        &identity_binding.external_user_id,
+        external_thread_id,
+    )?;
+    let code_digest = material.code_digest;
+    drop(material.code);
+    let proposed = ChannelPairingChallenge {
+        pairing_challenge_id: proposed_id.clone(),
+        channel_trace_id: channel_trace_id.clone(),
+        channel_id: channel.channel_id.clone(),
+        external_user_id: identity_binding.external_user_id.clone(),
+        external_thread_id: external_thread_id.to_owned(),
+        identity_binding_id: Some(identity_binding.identity_binding_id.clone()),
+        thread_binding_id: Some(thread.thread_binding_id.clone()),
+        code_digest,
+        code_derivation_key_ref: key_ref.to_owned(),
+        state: ChannelPairingState::Pending,
+        attempt_count: 0,
+        max_attempts: channel.pairing_policy.max_attempts,
+        expires_at: now + time::Duration::seconds(i64::from(channel.pairing_policy.ttl_seconds)),
+        created_at: now,
+        consumed_at: None,
+    };
+    let stored = pairings.create_or_reuse_pairing_challenge(proposed).await?;
+    let reused = stored.pairing_challenge_id != proposed_id;
+    let queued = pairings
+        .enqueue_pairing_delivery(ChannelPairingDeliveryEnqueueRequest {
+            pairing_challenge_id: stored.pairing_challenge_id.clone(),
+            channel_trace_id: stored.channel_trace_id.clone(),
+            channel_id: stored.channel_id.clone(),
+            thread_binding_id: thread.thread_binding_id,
+            delivery_purpose: ChannelDeliveryPurpose::PairingChallenge,
+            template_key: "channel_pairing_challenge_v1".to_owned(),
+            now,
+        })
+        .await?;
+    Ok(PairingIssueResult {
+        disposition: if reused {
+            PairingIssueDisposition::Reused
+        } else {
+            PairingIssueDisposition::Issued
+        },
+        snapshot: Some(crate::channel::snapshot::build_channel_pairing_snapshot(
+            &channel.adapter_id,
+            &stored,
+            None,
+            Some(&queued.egress_event.egress_event_id.0.to_string()),
+            Some(&queued.delivery_attempt.delivery_attempt_id.0.to_string()),
+        )?),
+    })
+}
+
+fn constant_time_digest_eq(left: &str, right: &str) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.as_bytes()
+        .iter()
+        .zip(right.as_bytes())
+        .fold(0_u8, |difference, (left, right)| {
+            difference | (left ^ right)
+        })
+        == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

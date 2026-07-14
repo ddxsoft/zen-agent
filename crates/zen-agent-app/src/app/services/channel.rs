@@ -12,9 +12,9 @@ use zen_agent_domain::{
     SessionLifecycleState, TaskId,
 };
 use zen_agent_ports::{
-    ChannelCheckHandle, ChannelInboundHandle, ChannelStorePort, ChannelTraceQuery,
-    ChannelTraceStorePort, ChannelTransportRegistryPort, ExtensionCatalogPort,
-    FeishuCallbackVerifierPort, GatewayBindingStorePort,
+    ChannelCheckHandle, ChannelInboundHandle, ChannelPairingStorePort, ChannelStorePort,
+    ChannelTraceQuery, ChannelTraceStorePort, ChannelTransportRegistryPort, CredentialPoolPort,
+    ExtensionCatalogPort, FeishuCallbackVerifierPort, GatewayBindingStorePort,
 };
 
 use crate::{
@@ -59,7 +59,9 @@ pub(crate) use crate::channel::workflow::ingress::{
 pub(crate) struct ChannelServiceDeps {
     pub gateway_bindings: Arc<dyn GatewayBindingStorePort>,
     pub channels: Arc<dyn ChannelStorePort>,
+    pub channel_pairings: Arc<dyn ChannelPairingStorePort>,
     pub channel_traces: Arc<dyn ChannelTraceStorePort>,
+    pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub sessions: Arc<dyn ChannelSessionResolver>,
     pub tasks: Arc<dyn ChannelTaskReader>,
     pub extension_catalog: Arc<dyn ExtensionCatalogPort>,
@@ -145,13 +147,15 @@ impl ChannelService {
         let _ = (
             &self.deps.gateway_bindings,
             &self.deps.channels,
+            &self.deps.channel_pairings,
             &self.deps.channel_traces,
+            &self.deps.credential_pool,
             &self.deps.sessions,
             &self.deps.tasks,
             &self.deps.extension_catalog,
             &self.deps.transport_registry,
         );
-        7
+        9
     }
 
     pub(crate) async fn inspect_channel_trace(
@@ -467,7 +471,9 @@ impl ChannelService {
     ) -> Result<ChannelIngressWorkflowStep> {
         ingress_workflow::submit_channel_ingress(
             self.deps.channels.as_ref(),
+            self.deps.channel_pairings.as_ref(),
             self.deps.channel_traces.as_ref(),
+            self.deps.credential_pool.as_deref(),
             self.deps.sessions.as_ref(),
             self.deps.tasks.as_ref(),
             request,

@@ -8,7 +8,7 @@ use zen_agent_domain::{
     MemoryDepositionPolicy, ModelMessage, RuntimeResolutionEvidence, RuntimeResolutionSource,
     RuntimeResolutionState, RuntimeSideEffectMode,
 };
-use zen_agent_ports::{ChannelTransportRegistryPort, ChatModelPort};
+use zen_agent_ports::{ChannelTransportRegistryPort, ChatModelPort, CredentialPoolPort};
 
 use crate::{
     app::{
@@ -36,6 +36,7 @@ pub struct RuntimeTestBuilder {
     pub(crate) context_budget_policy: Option<ContextBudgetPolicy>,
     pub(crate) context_reduction_policy: Option<ContextReductionPolicy>,
     pub(crate) channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
+    pub(crate) credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub(crate) faulty_memory_quality_rollup: bool,
     pub(crate) explicit_production_reduction_orchestrator_for_test: bool,
 }
@@ -136,6 +137,11 @@ impl RuntimeTestBuilder {
         self
     }
 
+    pub fn with_credential_pool(mut self, credential_pool: Arc<dyn CredentialPoolPort>) -> Self {
+        self.credential_pool = Some(credential_pool);
+        self
+    }
+
     pub fn with_channel_transport_registry(
         mut self,
         registry: Arc<dyn ChannelTransportRegistryPort>,
@@ -160,6 +166,7 @@ impl RuntimeTestBuilder {
         let context_budget_policy = self.context_budget_policy.clone();
         let context_reduction_policy = self.context_reduction_policy.clone();
         let channel_transport_registry = self.channel_transport_registry.clone();
+        let credential_pool = self.credential_pool.clone();
         if self.explicit_production_reduction_orchestrator_for_test {
             crate::session::reduction::assert_production_orchestrator_constructible_for_test();
         }
@@ -178,6 +185,9 @@ impl RuntimeTestBuilder {
         }
         if let Some(policy) = context_reduction_policy {
             builder = builder.with_context_reduction_policy(policy);
+        }
+        if let Some(pool) = credential_pool {
+            builder = builder.with_credential_pool(pool);
         }
         if let Some(registry) = channel_transport_registry {
             builder = builder.with_channel_transport_registry(registry);
@@ -221,6 +231,7 @@ impl RuntimeTestBuilder {
         let context_budget_policy = self.context_budget_policy.clone();
         let context_reduction_policy = self.context_reduction_policy.clone();
         let channel_transport_registry = self.channel_transport_registry.clone();
+        let credential_pool = self.credential_pool.clone();
         if self.explicit_production_reduction_orchestrator_for_test {
             crate::session::reduction::assert_production_orchestrator_constructible_for_test();
         }
@@ -239,6 +250,9 @@ impl RuntimeTestBuilder {
         }
         if let Some(policy) = context_reduction_policy {
             builder = builder.with_context_reduction_policy(policy);
+        }
+        if let Some(pool) = credential_pool {
+            builder = builder.with_credential_pool(pool);
         }
         if let Some(registry) = channel_transport_registry {
             builder = builder.with_channel_transport_registry(registry);

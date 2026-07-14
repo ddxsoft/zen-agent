@@ -7,7 +7,9 @@ use zen_agent_domain::{
     ChannelIngressDiagnosticId, ChannelState, ChannelThreadBinding, ChannelThreadBindingState,
     IngressEvent, SessionLifecycleState, SessionRecord,
 };
-use zen_agent_ports::{ChannelStorePort, ChannelTraceStorePort};
+use zen_agent_ports::{
+    ChannelPairingStorePort, ChannelStorePort, ChannelTraceStorePort, CredentialPoolPort,
+};
 
 use crate::{
     app::{
@@ -15,7 +17,10 @@ use crate::{
         core_types::{ChannelPromptEvidenceInput, GatewayIngressContext},
     },
     channel::api::{ChannelIngressRequest, ChannelIngressResult},
-    channel::workflow::trace::{self as trace_workflow, ChannelTraceContext},
+    channel::workflow::{
+        pairing as pairing_workflow,
+        trace::{self as trace_workflow, ChannelTraceContext},
+    },
     shared::{hashes::compute_channel_payload_hash, time::parse_optional_rfc3339},
 };
 
@@ -41,7 +46,9 @@ pub(crate) enum ChannelIngressWorkflowStep {
 
 pub async fn submit_channel_ingress(
     channels: &dyn ChannelStorePort,
+    pairings: &dyn ChannelPairingStorePort,
     traces: &dyn ChannelTraceStorePort,
+    credentials: Option<&dyn CredentialPoolPort>,
     sessions: &dyn ChannelSessionResolver,
     tasks: &dyn ChannelTaskReader,
     request: ChannelIngressRequest,
@@ -237,6 +244,30 @@ pub async fn submit_channel_ingress(
             &trace,
         );
         channels.record_binding_decision(decision.clone()).await?;
+        let pairing_degraded_marker = if channel.pairing_policy.enabled {
+            match pairing_workflow::issue_or_reuse_pairing_challenge(
+                channels,
+                pairings,
+                credentials,
+                sessions,
+                &channel,
+                &identity_binding,
+                thread_binding.as_ref(),
+                &trace,
+                &request.external_thread_id,
+                now,
+            )
+            .await
+            {
+                Ok(result) => {
+                    let _ = (result.disposition, result.snapshot);
+                    None
+                }
+                Err(_) => Some("channel_pairing_issue_failed".to_owned()),
+            }
+        } else {
+            None
+        };
         let mut diagnostic = ChannelIngressDiagnostic::new(
             ChannelIngressDiagnosticId(Uuid::new_v4()),
             channel.channel_id.clone(),
@@ -253,6 +284,9 @@ pub async fn submit_channel_ingress(
             diagnostic = diagnostic.with_attachment_skipped_reason(reason);
         }
         diagnostic = attach_trace_to_diagnostic(diagnostic, &trace);
+        if pairing_degraded_marker.is_some() {
+            diagnostic.degraded_marker = pairing_degraded_marker;
+        }
         let diagnostic = channels.record_ingress_diagnostic(diagnostic).await?;
         return Ok(ChannelIngressWorkflowStep::Complete(ChannelIngressResult {
             channel_trace_id: trace_id_string(&trace),
