@@ -197,6 +197,9 @@ pub struct ChannelDeliveryAttemptSnapshot {
     pub terminal_reason: String,
     pub adapter_payload_hash: String,
     pub provider_message_id_summary: Option<String>,
+    pub governance_decision: Option<String>,
+    pub governance_reason_code: Option<String>,
+    pub next_eligible_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

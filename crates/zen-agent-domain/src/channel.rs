@@ -1776,6 +1776,8 @@ pub struct EgressEvent {
     pub delivery_purpose: ChannelDeliveryPurpose,
     #[serde(default)]
     pub delivery_reference_id: Option<String>,
+    #[serde(default)]
+    pub source_evidence: Option<ChannelDeliverySourceEvidence>,
     pub body_text: String,
     pub created_at: OffsetDateTime,
 }
@@ -1795,6 +1797,7 @@ impl EgressEvent {
             kind: EgressEventKind::AssistantResponse,
             delivery_purpose: ChannelDeliveryPurpose::TaskCompletionReply,
             delivery_reference_id: None,
+            source_evidence: None,
             body_text: body_text.into(),
             created_at: now,
         }
@@ -1817,6 +1820,7 @@ impl EgressEvent {
             kind: EgressEventKind::AssistantResponse,
             delivery_purpose,
             delivery_reference_id: Some(delivery_reference_id.into()),
+            source_evidence: None,
             body_text: format!("template:{template_key}"),
             created_at: now,
         }
@@ -1838,6 +1842,7 @@ impl EgressEvent {
             kind: EgressEventKind::AssistantResponse,
             delivery_purpose: ChannelDeliveryPurpose::ControlResult,
             delivery_reference_id: Some(delivery_reference_id),
+            source_evidence: None,
             body_text: body_text.into(),
             created_at: now,
         }
@@ -1846,11 +1851,27 @@ impl EgressEvent {
         self.channel_trace_id = Some(channel_trace_id);
         self
     }
+    pub fn with_source_evidence(mut self, evidence: ChannelDeliverySourceEvidence) -> Self {
+        self.source_evidence = Some(evidence);
+        self
+    }
     pub fn validate(&self) -> Result<()> {
         ensure!(
             !self.body_text.trim().is_empty(),
             "egress body text is required"
         );
+        if let Some(evidence) = self.source_evidence.as_ref() {
+            ensure!(
+                !evidence.workspace_id.trim().is_empty(),
+                "delivery source workspace id is required"
+            );
+            if let Some(reference) = evidence.source_reference_id.as_deref() {
+                ensure!(
+                    !reference.trim().is_empty() && reference.len() <= 256,
+                    "delivery source reference must be non-empty and bounded"
+                );
+            }
+        }
         let pairing = matches!(
             self.delivery_purpose,
             ChannelDeliveryPurpose::PairingChallenge | ChannelDeliveryPurpose::PairingResult

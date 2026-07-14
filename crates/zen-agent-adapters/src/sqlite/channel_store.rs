@@ -5,16 +5,17 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelBindingDecisionKind,
-    ChannelCapability, ChannelDeliveryPurpose, ChannelDeliveryWorkerLeaseRecord, ChannelId,
-    ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
-    ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind, ChannelPairingPolicy,
-    ChannelRiskClass, ChannelState, ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId,
-    ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, ChannelTraceId,
-    DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState, EgressEvent, EgressEventId,
-    EgressEventKind, FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackReceipt,
-    FeishuCallbackReceiptId, FeishuChannelCheckEvidence, FeishuChannelConfig,
-    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent,
-    IngressEventId, IngressEventKind, SessionId, TaskId,
+    ChannelCapability, ChannelDeliveryPurpose, ChannelDeliverySourceEvidence,
+    ChannelDeliveryWorkerLeaseRecord, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
+    ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
+    ChannelPairingPolicy, ChannelRiskClass, ChannelState, ChannelTaskDeliveryLink,
+    ChannelTaskDeliveryLinkId, ChannelThreadBinding, ChannelThreadBindingId,
+    ChannelThreadBindingState, ChannelTraceId, DeliveryAttempt, DeliveryAttemptId,
+    DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind, FeishuCallbackEventMode,
+    FeishuCallbackEvidence, FeishuCallbackReceipt, FeishuCallbackReceiptId,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, IngressEventId,
+    IngressEventKind, SessionId, TaskId,
 };
 use zen_agent_ports::{
     ChannelControlDeliveryEnqueueOutcome, ChannelControlDeliveryEnqueueRequest, ChannelStorePort,
@@ -568,9 +569,10 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             r#"
             INSERT INTO channel_egress_events (
                 egress_event_id, channel_trace_id, channel_id, thread_binding_id, kind,
-                delivery_purpose, delivery_reference_id, body_text, created_at
+                delivery_purpose, delivery_reference_id, source_workspace_id, source_reference_id,
+                scheduler_allowed, autonomy_allowed, delegation_allowed, body_text, created_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
             "#,
         )
         .bind(event.egress_event_id.0.to_string())
@@ -585,6 +587,36 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .bind(event.kind.as_str())
         .bind(event.delivery_purpose.as_str())
         .bind(event.delivery_reference_id.clone())
+        .bind(
+            event
+                .source_evidence
+                .as_ref()
+                .map(|value| value.workspace_id.clone()),
+        )
+        .bind(
+            event
+                .source_evidence
+                .as_ref()
+                .and_then(|value| value.source_reference_id.clone()),
+        )
+        .bind(
+            event
+                .source_evidence
+                .as_ref()
+                .map(|value| i64::from(value.scheduler_allowed)),
+        )
+        .bind(
+            event
+                .source_evidence
+                .as_ref()
+                .map(|value| i64::from(value.autonomy_allowed)),
+        )
+        .bind(
+            event
+                .source_evidence
+                .as_ref()
+                .map(|value| i64::from(value.delegation_allowed)),
+        )
         .bind(event.body_text.clone())
         .bind(format_timestamp(event.created_at)?)
         .execute(&self.pool)
@@ -599,7 +631,9 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         let row = sqlx::query(
             r#"
             SELECT egress_event_id, channel_trace_id, channel_id, thread_binding_id, kind,
-                   delivery_purpose, delivery_reference_id, body_text, created_at
+                   delivery_purpose, delivery_reference_id, source_workspace_id,
+                   source_reference_id, scheduler_allowed, autonomy_allowed, delegation_allowed,
+                   body_text, created_at
             FROM channel_egress_events
             WHERE egress_event_id = ?1
             "#,
@@ -617,9 +651,10 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             INSERT INTO channel_delivery_attempts (
                 delivery_attempt_id, channel_trace_id, egress_event_id, state, details, retry_count,
                 max_attempts, next_attempt_at, last_error, terminal_reason, adapter_payload_hash,
-                provider_message_id_summary, created_at, updated_at
+                provider_message_id_summary, governance_decision, governance_reason_code,
+                next_eligible_at, created_at, updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
             "#,
         )
         .bind(attempt.delivery_attempt_id.0.to_string())
@@ -639,6 +674,9 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .bind(attempt.terminal_reason.clone())
         .bind(attempt.adapter_payload_hash.clone())
         .bind(attempt.provider_message_id_summary.clone())
+        .bind(attempt.governance_decision.clone())
+        .bind(attempt.governance_reason_code.clone())
+        .bind(optional_timestamp(attempt.next_eligible_at)?)
         .bind(format_timestamp(attempt.created_at)?)
         .bind(format_timestamp(attempt.updated_at)?)
         .execute(&self.pool)
@@ -654,7 +692,8 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT delivery_attempt_id, channel_trace_id, egress_event_id, state, details, retry_count,
                    max_attempts, next_attempt_at, last_error, terminal_reason, adapter_payload_hash,
-                   provider_message_id_summary, created_at, updated_at
+                   provider_message_id_summary, governance_decision, governance_reason_code,
+                   next_eligible_at, created_at, updated_at
             FROM channel_delivery_attempts
             WHERE delivery_attempt_id = ?1
             "#,
@@ -674,6 +713,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             SELECT a.delivery_attempt_id, a.channel_trace_id, a.egress_event_id, a.state,
                    a.details, a.retry_count, a.max_attempts, a.next_attempt_at, a.last_error,
                    a.terminal_reason, a.adapter_payload_hash, a.provider_message_id_summary,
+                   a.governance_decision, a.governance_reason_code, a.next_eligible_at,
                    a.created_at, a.updated_at, e.delivery_purpose
             FROM channel_egress_events e
             JOIN channel_delivery_attempts a ON a.egress_event_id = e.egress_event_id
@@ -733,7 +773,9 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             let replay = sqlx::query(
                 r#"
                 SELECT egress_event_id, channel_trace_id, channel_id, thread_binding_id, kind,
-                       delivery_purpose, delivery_reference_id, body_text, created_at
+                       delivery_purpose, delivery_reference_id, source_workspace_id,
+                       source_reference_id, scheduler_allowed, autonomy_allowed, delegation_allowed,
+                       body_text, created_at
                 FROM channel_egress_events
                 WHERE delivery_purpose = 'control_result' AND delivery_reference_id = ?1
                 LIMIT 1
@@ -759,7 +801,8 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
                     r#"
                     SELECT delivery_attempt_id, channel_trace_id, egress_event_id, state, details,
                            retry_count, max_attempts, next_attempt_at, last_error, terminal_reason,
-                           adapter_payload_hash, provider_message_id_summary, created_at, updated_at
+                           adapter_payload_hash, provider_message_id_summary, governance_decision,
+                           governance_reason_code, next_eligible_at, created_at, updated_at
                     FROM channel_delivery_attempts
                     WHERE egress_event_id = ?1
                     ORDER BY created_at ASC, delivery_attempt_id ASC
@@ -916,7 +959,10 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
                 terminal_reason = ?9,
                 adapter_payload_hash = ?10,
                 provider_message_id_summary = ?11,
-                updated_at = ?12
+                governance_decision = ?12,
+                governance_reason_code = ?13,
+                next_eligible_at = ?14,
+                updated_at = ?15
             WHERE delivery_attempt_id = ?1
             "#,
         )
@@ -936,6 +982,9 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .bind(attempt.terminal_reason.clone())
         .bind(attempt.adapter_payload_hash.clone())
         .bind(attempt.provider_message_id_summary.clone())
+        .bind(attempt.governance_decision.clone())
+        .bind(attempt.governance_reason_code.clone())
+        .bind(optional_timestamp(attempt.next_eligible_at)?)
         .bind(format_timestamp(attempt.updated_at)?)
         .execute(&self.pool)
         .await?;
@@ -947,7 +996,8 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT delivery_attempt_id, channel_trace_id, egress_event_id, state, details, retry_count,
                    max_attempts, next_attempt_at, last_error, terminal_reason, adapter_payload_hash,
-                   provider_message_id_summary, created_at, updated_at
+                   provider_message_id_summary, governance_decision, governance_reason_code,
+                   next_eligible_at, created_at, updated_at
             FROM channel_delivery_attempts
             ORDER BY created_at DESC, delivery_attempt_id DESC
             LIMIT ?1
@@ -968,7 +1018,8 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT delivery_attempt_id, channel_trace_id, egress_event_id, state, details, retry_count,
                    max_attempts, next_attempt_at, last_error, terminal_reason, adapter_payload_hash,
-                   provider_message_id_summary, created_at, updated_at
+                   provider_message_id_summary, governance_decision, governance_reason_code,
+                   next_eligible_at, created_at, updated_at
             FROM channel_delivery_attempts
             WHERE state = 'QUEUED'
                OR (state = 'RETRY_SCHEDULED' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?1)
@@ -1647,9 +1698,9 @@ fn map_delivery_attempt_row(row: sqlx::sqlite::SqliteRow) -> Result<DeliveryAtte
         terminal_reason: row.get("terminal_reason"),
         adapter_payload_hash: row.get("adapter_payload_hash"),
         provider_message_id_summary: row.get("provider_message_id_summary"),
-        governance_decision: None,
-        governance_reason_code: None,
-        next_eligible_at: None,
+        governance_decision: row.get("governance_decision"),
+        governance_reason_code: row.get("governance_reason_code"),
+        next_eligible_at: parse_optional_timestamp(row.get("next_eligible_at"))?,
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
     })
@@ -1740,6 +1791,21 @@ fn map_egress_event_row(row: sqlx::sqlite::SqliteRow) -> Result<EgressEvent> {
         kind: parse_egress_kind(row.get::<&str, _>("kind"))?,
         delivery_purpose: parse_delivery_purpose(row.get::<&str, _>("delivery_purpose"))?,
         delivery_reference_id: row.get("delivery_reference_id"),
+        source_evidence: row
+            .get::<Option<String>, _>("source_workspace_id")
+            .map(|workspace_id| ChannelDeliverySourceEvidence {
+                workspace_id,
+                source_reference_id: row.get("source_reference_id"),
+                scheduler_allowed: row
+                    .get::<Option<i64>, _>("scheduler_allowed")
+                    .is_some_and(|value| value != 0),
+                autonomy_allowed: row
+                    .get::<Option<i64>, _>("autonomy_allowed")
+                    .is_some_and(|value| value != 0),
+                delegation_allowed: row
+                    .get::<Option<i64>, _>("delegation_allowed")
+                    .is_some_and(|value| value != 0),
+            }),
         body_text: row.get("body_text"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     })

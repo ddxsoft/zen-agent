@@ -1067,6 +1067,9 @@ impl ChannelService {
                 terminal_reason: attempt.terminal_reason.unwrap_or_default(),
                 adapter_payload_hash: attempt.adapter_payload_hash.unwrap_or_default(),
                 provider_message_id_summary: attempt.provider_message_id_summary,
+                governance_decision: attempt.governance_decision,
+                governance_reason_code: attempt.governance_reason_code,
+                next_eligible_at: attempt.next_eligible_at.map(format_rfc3339).transpose()?,
             });
         }
         Ok(snapshots)

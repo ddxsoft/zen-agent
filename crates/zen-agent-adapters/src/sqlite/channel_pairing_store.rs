@@ -704,7 +704,8 @@ async fn select_pairing_delivery(
         r#"
         SELECT delivery_attempt_id, channel_trace_id, egress_event_id, state, details,
                retry_count, max_attempts, next_attempt_at, last_error, terminal_reason,
-               adapter_payload_hash, provider_message_id_summary, created_at, updated_at
+               adapter_payload_hash, provider_message_id_summary, governance_decision,
+               governance_reason_code, next_eligible_at, created_at, updated_at
         FROM channel_delivery_attempts
         WHERE egress_event_id = ?1
         ORDER BY created_at ASC, delivery_attempt_id ASC
@@ -849,6 +850,7 @@ fn map_pairing_egress_row(row: SqliteRow) -> Result<EgressEvent> {
         },
         delivery_purpose: parse_delivery_purpose(row.get::<&str, _>("delivery_purpose"))?,
         delivery_reference_id: row.get("delivery_reference_id"),
+        source_evidence: None,
         body_text: row.get("body_text"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     })
@@ -883,9 +885,9 @@ fn map_pairing_delivery_attempt_row(row: SqliteRow) -> Result<DeliveryAttempt> {
         terminal_reason: row.get("terminal_reason"),
         adapter_payload_hash: row.get("adapter_payload_hash"),
         provider_message_id_summary: row.get("provider_message_id_summary"),
-        governance_decision: None,
-        governance_reason_code: None,
-        next_eligible_at: None,
+        governance_decision: row.get("governance_decision"),
+        governance_reason_code: row.get("governance_reason_code"),
+        next_eligible_at: parse_optional_timestamp(row.get("next_eligible_at"))?,
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
     })

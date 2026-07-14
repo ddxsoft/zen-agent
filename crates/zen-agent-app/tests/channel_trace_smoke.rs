@@ -4,12 +4,21 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use time::OffsetDateTime;
 use uuid::Uuid;
+use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_app::{
     create_or_recover_channel_trace, inspect_channel_trace_snapshot, ChannelBindingReviewRequest,
     ChannelIngressRequest,
 };
-use zen_agent_domain::{ChannelId, ChannelTraceId, ChannelTraceRecord};
-use zen_agent_ports::{ChannelTraceProjectionRecord, ChannelTraceQuery, ChannelTraceStorePort};
+use zen_agent_domain::{
+    Channel, ChannelCapability, ChannelDeliveryGovernanceDisposition,
+    ChannelDeliveryGovernanceReason, ChannelId, ChannelKind, ChannelRiskClass,
+    ChannelThreadBinding, ChannelTraceId, ChannelTraceRecord, DeliveryAttempt, EgressEvent,
+    SessionId, SessionLifecycleState, SessionRecord,
+};
+use zen_agent_ports::{
+    ChannelStorePort, ChannelTraceProjectionRecord, ChannelTraceQuery, ChannelTraceStorePort,
+    SessionStorePort,
+};
 
 #[derive(Default)]
 struct MemoryTraceStore {
@@ -174,6 +183,103 @@ async fn runtime_channel_service_exposes_trace_inspect_and_bounded_list() -> Res
     assert_eq!(snapshot.channel_trace_id, None);
     assert!(app.channel().list_channel_traces(None, 0).await?.is_empty());
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn governance_delivery_snapshot_exposes_only_bounded_audit_fields() -> Result<()> {
+    let mut path = std::env::temp_dir();
+    path.push(format!(
+        "zen-agent-governance-trace-{}.sqlite3",
+        Uuid::new_v4()
+    ));
+    let db_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url.clone())
+        .build_app()
+        .await?;
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = OffsetDateTime::now_utc();
+    let session = store
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let channel = store
+        .upsert_channel(Channel::new(
+            ChannelId(Uuid::new_v4()),
+            ChannelKind::Email,
+            "email.governance-trace",
+            ChannelRiskClass::AsyncPersonal,
+            vec![ChannelCapability::OutboundText],
+            now,
+        ))
+        .await?;
+    let trace = store
+        .record_channel_trace(ChannelTraceRecord {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id: channel.channel_id.clone(),
+            external_message_id: "stable-message-reference".to_owned(),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let thread = store
+        .upsert_thread_binding(ChannelThreadBinding::new(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            "stable-thread-reference",
+            session.session_id,
+            "default",
+            now,
+        ))
+        .await?;
+    let egress = store
+        .record_egress_event(
+            EgressEvent::assistant_response(
+                Uuid::new_v4(),
+                channel.channel_id,
+                thread.thread_binding_id,
+                "private response fixture",
+                now,
+            )
+            .with_channel_trace_id(trace.channel_trace_id.clone()),
+        )
+        .await?;
+    store
+        .enqueue_delivery_attempt(
+            DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id, now)
+                .with_channel_trace_id(trace.channel_trace_id.clone())
+                .governance_deferred(
+                    ChannelDeliveryGovernanceDisposition::Retry,
+                    ChannelDeliveryGovernanceReason::RateLimited,
+                    now + time::Duration::minutes(1),
+                    now,
+                ),
+        )
+        .await?;
+
+    let snapshot = &app.channel().list_channel_delivery_attempts(1).await?[0];
+    assert_eq!(snapshot.governance_decision.as_deref(), Some("RETRY"));
+    assert_eq!(
+        snapshot.governance_reason_code.as_deref(),
+        Some("channel.delivery.rate_limited")
+    );
+    assert!(snapshot.next_eligible_at.is_some());
+    let trace_snapshot = app
+        .channel()
+        .inspect_channel_trace(&trace.channel_trace_id.0.to_string())
+        .await?;
+    assert_eq!(
+        trace_snapshot.governance_reason_code.as_deref(),
+        Some("channel.delivery.rate_limited")
+    );
+    let rendered = format!("{snapshot:?}{trace_snapshot:?}");
+    assert!(!rendered.contains("private response fixture"));
     Ok(())
 }
 

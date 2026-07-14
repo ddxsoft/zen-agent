@@ -1485,6 +1485,23 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         "TEXT",
     )
     .await?;
+    ensure_column(pool, "channel_egress_events", "source_workspace_id", "TEXT").await?;
+    ensure_column(pool, "channel_egress_events", "source_reference_id", "TEXT").await?;
+    ensure_column(
+        pool,
+        "channel_egress_events",
+        "scheduler_allowed",
+        "INTEGER",
+    )
+    .await?;
+    ensure_column(pool, "channel_egress_events", "autonomy_allowed", "INTEGER").await?;
+    ensure_column(
+        pool,
+        "channel_egress_events",
+        "delegation_allowed",
+        "INTEGER",
+    )
+    .await?;
     ensure_column(
         pool,
         "channels",

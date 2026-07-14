@@ -4,7 +4,8 @@ use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability,
-    ChannelDeliveryPurpose, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingState,
+    ChannelDeliveryGovernanceDisposition, ChannelDeliveryGovernanceReason, ChannelDeliveryPurpose,
+    ChannelDeliverySourceEvidence, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingState,
     ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass,
     ChannelState, ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding,
     ChannelThreadBindingId, ChannelThreadBindingState, ChannelTraceId, ChannelTraceRecord,
@@ -1041,6 +1042,117 @@ async fn sqlite_channel_store_persists_delivery_retry_diagnostics() -> Result<()
         .get_egress_event(&egress.egress_event_id)
         .await?
         .is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn governance_audit_and_source_evidence_round_trip_without_sensitive_payloads() -> Result<()>
+{
+    let db_url = temp_sqlite_database_url("channel-governance-audit");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = store
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let channel = store
+        .upsert_channel(Channel::new(
+            ChannelId(Uuid::new_v4()),
+            ChannelKind::Email,
+            "email.governance-audit",
+            ChannelRiskClass::AsyncPersonal,
+            vec![ChannelCapability::OutboundText],
+            now,
+        ))
+        .await?;
+    let thread = store
+        .upsert_thread_binding(ChannelThreadBinding::new(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            "subject:governance-audit",
+            session.session_id,
+            "default",
+            now,
+        ))
+        .await?;
+    let mut proposed = EgressEvent::assistant_response(
+        Uuid::new_v4(),
+        channel.channel_id,
+        thread.thread_binding_id,
+        "scheduled output remains in the established body column",
+        now,
+    );
+    proposed.delivery_purpose = ChannelDeliveryPurpose::Scheduled;
+    proposed.source_evidence = Some(ChannelDeliverySourceEvidence {
+        workspace_id: "default".to_owned(),
+        source_reference_id: Some("schedule:nightly-summary".to_owned()),
+        scheduler_allowed: true,
+        autonomy_allowed: true,
+        delegation_allowed: false,
+    });
+    let egress = store.record_egress_event(proposed.clone()).await?;
+    assert_eq!(
+        store.get_egress_event(&egress.egress_event_id).await?,
+        Some(proposed)
+    );
+
+    let next = now + time::Duration::minutes(1);
+    let mut allow = DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now);
+    allow.governance_decision = Some("ALLOW".to_owned());
+    let retry = DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now)
+        .governance_deferred(
+            ChannelDeliveryGovernanceDisposition::Retry,
+            ChannelDeliveryGovernanceReason::RateLimited,
+            next,
+            now,
+        );
+    let paused = DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now)
+        .governance_deferred(
+            ChannelDeliveryGovernanceDisposition::Paused,
+            ChannelDeliveryGovernanceReason::OutboundDisabled,
+            next,
+            now,
+        );
+    let dead_letter = DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id, now)
+        .governance_rejected(ChannelDeliveryGovernanceReason::BindingNotActive, now);
+    for expected in [allow, retry, paused, dead_letter] {
+        let stored = store.enqueue_delivery_attempt(expected.clone()).await?;
+        let loaded = store
+            .get_delivery_attempt(&stored.delivery_attempt_id)
+            .await?
+            .expect("governance attempt");
+        assert_eq!(loaded.governance_decision, expected.governance_decision);
+        assert_eq!(
+            loaded.governance_reason_code,
+            expected.governance_reason_code
+        );
+        assert_eq!(loaded.next_eligible_at, expected.next_eligible_at);
+    }
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let audit: String = sqlx::query_scalar(
+        "SELECT COALESCE(group_concat(COALESCE(source_workspace_id, '') || COALESCE(source_reference_id, '') || COALESCE(scheduler_allowed, '') || COALESCE(autonomy_allowed, '') || COALESCE(delegation_allowed, '')), '') FROM channel_egress_events",
+    )
+    .fetch_one(&pool)
+    .await?;
+    for forbidden in [
+        "prompt",
+        "response",
+        "provider-payload",
+        "secret",
+        "pairing-code",
+        "effectiveness",
+    ] {
+        assert!(
+            !audit.contains(forbidden),
+            "source audit leaked {forbidden}"
+        );
+    }
     Ok(())
 }
 
