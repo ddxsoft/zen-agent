@@ -1969,6 +1969,59 @@ async fn channeld_email_unified_ingress_matches_legacy_channel_rpc() -> Result<(
     Ok(())
 }
 #[tokio::test]
+async fn channeld_unified_ingress_runtime_error_is_classified_and_redacted() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut official = zen_agent_channeld::client::ChanneldServiceClient::connect(
+        &zen_agent_channeld::config::ServiceBridgeConfig {
+            grpc_endpoint: endpoint,
+            connect_timeout_ms: 1_000,
+            request_timeout_ms: 2_000,
+        },
+    )
+    .await?;
+
+    let error = official
+        .submit_ingress(zen_agent_client::UnifiedIngressRequest {
+            ingress_kind: zen_agent_client::IngressKind::Channel,
+            adapter_id: "email.disabled".to_owned(),
+            external_message_id: Some("email-m4-runtime-error".to_owned()),
+            external_thread_id: "email-thread-m4-runtime-error".to_owned(),
+            external_user_id: Some("email-user-m4@example.test".to_owned()),
+            text: "Bearer runtime-secret-must-not-leak".to_owned(),
+            attachments_json: Some(r#"[{"secret":"raw-attachment"}]"#.to_owned()),
+            skill_names: vec![],
+        })
+        .await
+        .expect_err("disabled adapter should return a SubmitIngress runtime error");
+
+    let error_chain = format!("{error:#}");
+    assert!(error_chain.contains("channeld service bridge submit_ingress failed"));
+    let summary = zen_agent_channeld::client::classify_bridge_error(&error);
+    assert!(!summary.retryable);
+    assert_eq!(summary.reason_code, "channeld.service.failed");
+    assert_eq!(
+        summary.redaction_marker,
+        "redacted:channeld-service-bridge:v1"
+    );
+    let rendered = format!("{summary:?}{error_chain}");
+    for forbidden in [
+        "runtime-secret-must-not-leak",
+        "raw-attachment",
+        "email-user-m4@example.test",
+        "Bearer ",
+        "tenant_access_token",
+    ] {
+        assert!(
+            !rendered.contains(forbidden),
+            "runtime error leaked {forbidden}"
+        );
+    }
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+#[tokio::test]
 async fn grpc_channel_feishu_transport_check_records_latest_evidence() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) =
         spawn_test_server_without_background_scheduler().await?;
