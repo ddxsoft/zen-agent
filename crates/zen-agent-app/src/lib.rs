@@ -67,6 +67,7 @@ pub use channel::ingress_facade::{
     SubmitIngressRequest, SubmitIngressResult, SubmitIngressValidationError,
     ValidatedSubmitIngressRequest,
 };
+pub use channel::service::SubmitIngressError;
 pub use channel::snapshot::build_channel_pairing_snapshot;
 pub use channel::snapshot::{
     ChannelBindingDecisionSnapshot, ChannelControlSnapshot, ChannelDeliveryAttemptSnapshot,

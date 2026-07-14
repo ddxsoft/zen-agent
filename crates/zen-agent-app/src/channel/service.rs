@@ -1,3 +1,5 @@
+use std::fmt;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use time::Duration;
@@ -15,6 +17,10 @@ use crate::{
         ConfigureChannelPairingRequest, FeishuCallbackIngressRequest, FeishuCallbackIngressResult,
         FeishuTransportCheckRequest, GatewaySubmitPromptResult, SubmitChannelPairingRequest,
     },
+    channel::ingress_facade::{
+        validate_submit_ingress_request, SubmitIngressRequest, SubmitIngressResult,
+        SubmitIngressValidationError, ValidatedSubmitIngressRequest,
+    },
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
         ChannelDeliveryWorkerStatusSnapshot, ChannelIdentityBindingSnapshot,
@@ -25,6 +31,30 @@ use crate::{
     },
     channel::workflow::{feishu_callback as feishu_callback_workflow, stream as stream_workflow},
 };
+
+#[derive(Debug)]
+pub enum SubmitIngressError {
+    Validation(SubmitIngressValidationError),
+    Delegated(anyhow::Error),
+}
+
+impl fmt::Display for SubmitIngressError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Validation(error) => error.fmt(formatter),
+            Self::Delegated(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for SubmitIngressError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Validation(error) => Some(error),
+            Self::Delegated(error) => Some(error.as_ref()),
+        }
+    }
+}
 
 #[async_trait]
 pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
@@ -232,6 +262,31 @@ impl<'a> ChannelAppService<'a> {
         Self {
             runtime,
             prompt_submit_runner,
+        }
+    }
+
+    pub async fn submit_ingress(
+        &self,
+        request: SubmitIngressRequest,
+    ) -> std::result::Result<SubmitIngressResult, SubmitIngressError> {
+        let request =
+            validate_submit_ingress_request(request).map_err(SubmitIngressError::Validation)?;
+        match request {
+            ValidatedSubmitIngressRequest::Gateway(request) => self
+                .submit_gateway_prompt(
+                    request.gateway_name,
+                    request.external_thread_id,
+                    request.prompt_text,
+                    request.skill_names,
+                )
+                .await
+                .map(SubmitIngressResult::Gateway)
+                .map_err(SubmitIngressError::Delegated),
+            ValidatedSubmitIngressRequest::Channel(request) => self
+                .submit_channel_ingress(request)
+                .await
+                .map(SubmitIngressResult::Channel)
+                .map_err(SubmitIngressError::Delegated),
         }
     }
 

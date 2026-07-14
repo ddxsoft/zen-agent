@@ -10172,3 +10172,36 @@ fn v0134_m4_typed_feedback_transport_preserves_application_ownership() {
     }
     assert!(recommendation.contains(".clamp(0, 100)"));
 }
+
+#[test]
+fn unified_ingress_facade_only_validates_delegates_and_wraps() {
+    let service = app_source("channel/service.rs");
+    let body = service
+        .split("pub async fn submit_ingress(")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn submit_gateway_prompt(").next())
+        .expect("ChannelAppService::submit_ingress body");
+    let compact: String = body.split_whitespace().collect();
+
+    assert!(compact.contains("validate_submit_ingress_request"));
+    assert_eq!(compact.matches("self.submit_gateway_prompt(").count(), 1);
+    assert_eq!(compact.matches("self.submit_channel_ingress(").count(), 1);
+    assert!(compact.contains("SubmitIngressResult::Gateway"));
+    assert!(compact.contains("SubmitIngressResult::Channel"));
+    for forbidden in [
+        "self.runtime",
+        "gateway_bindings",
+        "channel_traces",
+        "session_store",
+        "task_store",
+        "extension_catalog",
+        "get_gateway",
+        "get_channel_by_adapter_id",
+        "execute_channel_ingress_prompt_submit",
+    ] {
+        assert!(
+            !compact.contains(forbidden),
+            "unified ingress facade must not own workflow dependency {forbidden}"
+        );
+    }
+}
