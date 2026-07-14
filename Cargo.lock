@@ -4559,6 +4559,7 @@ dependencies = [
  "zen-agent-channel-composition",
  "zen-agent-channeld",
  "zen-agent-cli",
+ "zen-agent-client",
  "zen-agent-core",
  "zen-agent-domain",
  "zen-agent-llm-bridge",

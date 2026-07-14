@@ -1647,6 +1647,62 @@ fn grpc_unified_ingress_is_transport_mapping_only() {
     }
 }
 #[tokio::test]
+async fn shared_client_unified_ingress_round_trips_both_route_results() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    let gateway = zen_agent_client::submit_ingress(
+        endpoint.clone(),
+        zen_agent_client::UnifiedIngressRequest {
+            ingress_kind: zen_agent_client::IngressKind::Gateway,
+            adapter_id: "gateway.loopback".to_owned(),
+            external_message_id: None,
+            external_thread_id: "shared-client-gateway".to_owned(),
+            external_user_id: None,
+            text: "hello through shared client".to_owned(),
+            attachments_json: None,
+            skill_names: vec!["skill.safe-execution".to_owned()],
+        },
+    )
+    .await?;
+    let zen_agent_client::UnifiedIngressResult::Gateway(gateway) = gateway.result else {
+        panic!("expected gateway result");
+    };
+    assert!(gateway.created_session);
+    assert_eq!(gateway.applied_skills, ["skill.safe-execution"]);
+
+    let mut channels = ChannelControlClient::connect(endpoint.clone()).await?;
+    channels
+        .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
+            adapter_id: "email.default".to_owned(),
+            enabled: true,
+        })
+        .await?;
+    let channel = zen_agent_client::submit_ingress(
+        endpoint.clone(),
+        zen_agent_client::UnifiedIngressRequest {
+            ingress_kind: zen_agent_client::IngressKind::Channel,
+            adapter_id: "email.default".to_owned(),
+            external_message_id: Some("shared-client-message".to_owned()),
+            external_thread_id: "shared-client-thread".to_owned(),
+            external_user_id: Some("shared-client-user@example.test".to_owned()),
+            text: "hello channel through shared client".to_owned(),
+            attachments_json: Some("[]".to_owned()),
+            skill_names: vec![],
+        },
+    )
+    .await?;
+    let zen_agent_client::UnifiedIngressResult::Channel(channel) = channel.result else {
+        panic!("expected channel result");
+    };
+    assert_eq!(channel.binding_state, "REVIEW_NEEDED");
+    assert!(!channel.ingress_diagnostic_id.is_empty());
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_gateway_submit_reuses_session_binding() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut extensions = ExtensionControlClient::connect(endpoint.clone()).await?;
