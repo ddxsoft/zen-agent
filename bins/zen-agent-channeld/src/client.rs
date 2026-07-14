@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use std::time::Duration;
 use tonic::transport::{Channel, Endpoint};
+use zen_agent_client::{UnifiedIngressRequest, UnifiedIngressSnapshot};
 use zen_agent_proto::control::{
     channel_control_client::ChannelControlClient, ForwardFeishuCallbackReply,
     ForwardFeishuCallbackRequest, SubmitChannelIngressReply, SubmitChannelIngressRequest,
@@ -53,6 +54,19 @@ impl ChanneldServiceClient {
         .context("channeld service bridge request timed out")?
         .context("channeld service bridge forward_feishu_callback failed")?;
         Ok(response.into_inner())
+    }
+
+    pub async fn submit_ingress(
+        &mut self,
+        request: UnifiedIngressRequest,
+    ) -> Result<UnifiedIngressSnapshot> {
+        tokio::time::timeout(
+            self.request_timeout,
+            zen_agent_client::submit_ingress_with_client(&mut self.inner, request),
+        )
+        .await
+        .context("channeld service bridge request timed out")?
+        .context("channeld service bridge submit_ingress failed")
     }
 
     pub async fn submit_channel_ingress(

@@ -230,3 +230,10 @@ fn unified_ingress_client_types_are_public_and_legacy_methods_remain() {
     let _: fn(String, String, String, String, Vec<String>) -> _ =
         zen_agent_client::submit_gateway_prompt;
 }
+
+#[test]
+fn connected_unified_ingress_helper_is_public() {
+    let _ = zen_agent_client::submit_ingress_with_client;
+    let _ = zen_agent_client::submit_ingress;
+    let _ = zen_agent_client::submit_channel_ingress;
+}

@@ -4421,6 +4421,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "zen-agent-channel-composition",
+ "zen-agent-client",
  "zen-agent-core",
  "zen-agent-ports",
  "zen-agent-proto",

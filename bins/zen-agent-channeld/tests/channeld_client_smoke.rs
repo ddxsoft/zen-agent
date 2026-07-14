@@ -71,3 +71,15 @@ async fn forward_request_builder_carries_exact_allowlisted_feishu_headers() -> a
     assert_eq!(request.adapter_id, "feishu.default");
     Ok(())
 }
+
+#[test]
+fn channeld_client_source_keeps_legacy_and_adds_typed_unified_ingress() {
+    let source = include_str!("../src/client.rs");
+    assert!(source.contains("pub async fn submit_ingress("));
+    assert!(source.contains("UnifiedIngressRequest"));
+    assert!(source.contains("UnifiedIngressSnapshot"));
+    assert!(source.contains("submit_ingress_with_client"));
+    assert!(source.contains("pub async fn submit_channel_ingress("));
+    assert!(source.contains("pub async fn forward_feishu_callback("));
+    assert_eq!(source.matches("submit_ingress_with_client").count(), 1);
+}

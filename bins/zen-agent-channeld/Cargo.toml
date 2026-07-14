@@ -23,6 +23,7 @@ tower.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 zen-agent-channel-composition = { path = "../../crates/zen-agent-channel-composition" }
+zen-agent-client = { path = "../../crates/zen-agent-client" }
 zen-agent-ports = { path = "../../crates/zen-agent-ports" }
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 

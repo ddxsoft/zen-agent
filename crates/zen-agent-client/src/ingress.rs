@@ -12,6 +12,13 @@ pub async fn submit_ingress(
 ) -> Result<UnifiedIngressSnapshot, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut client = ChannelControlClient::new(channel);
+    submit_ingress_with_client(&mut client, request).await
+}
+
+pub async fn submit_ingress_with_client(
+    client: &mut ChannelControlClient<tonic::transport::Channel>,
+    request: UnifiedIngressRequest,
+) -> Result<UnifiedIngressSnapshot, ClientError> {
     let reply = client
         .submit_ingress(to_proto_request(request))
         .await
