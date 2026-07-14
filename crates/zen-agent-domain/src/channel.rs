@@ -262,8 +262,7 @@ impl ChannelControlOutcome {
             reason_code: reason_code.into(),
             response_text: response_text.into(),
         };
-        ensure_non_empty("channel control reason code", &outcome.reason_code)?;
-        ensure_redaction_safe_summary("channel control reason code", &outcome.reason_code)?;
+        ensure_control_reason_code(&outcome.reason_code)?;
         ensure_control_response_text(&outcome.response_text)?;
         Ok(outcome)
     }
@@ -2103,6 +2102,22 @@ fn ensure_non_empty(label: &str, value: &str) -> Result<()> {
 fn ensure_sha256_key(label: &str, value: &str) -> Result<()> {
     ensure_non_empty(label, value)?;
     ensure!(is_sha256_key(value), "{label} must use sha256:<hex>");
+    Ok(())
+}
+
+fn ensure_control_reason_code(value: &str) -> Result<()> {
+    ensure_non_empty("channel control reason code", value)?;
+    ensure!(
+        value.len() <= 96
+            && value.contains('.')
+            && value.chars().all(|character| {
+                character.is_ascii_lowercase()
+                    || character.is_ascii_digit()
+                    || matches!(character, '.' | '_' | '-')
+            })
+            && !contains_protocol_secret_marker(value),
+        "channel control reason code must be a stable redaction-safe code"
+    );
     Ok(())
 }
 
