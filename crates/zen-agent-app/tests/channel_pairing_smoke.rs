@@ -3,7 +3,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use hmac::{Hmac, Mac};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_app::{
@@ -686,5 +686,281 @@ async fn pairing_submit_disabled_policy_preserves_pending_bindings() -> Result<(
             .state,
         ChannelThreadBindingState::ReviewNeeded
     );
+    Ok(())
+}
+
+fn pairing_test_payload_hash(payload_json: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(payload_json.as_bytes());
+    format!("sha256:{:x}", hasher.finalize())
+}
+
+#[tokio::test]
+async fn pairing_delivery_materializes_code_without_persisting_it() -> Result<()> {
+    use zen_agent_ports::ChannelStorePort;
+
+    let fixture = pairing_submit_fixture(5).await?;
+    let queued = fixture.store.list_delivery_attempts(10).await?;
+    assert_eq!(queued.len(), 1);
+    let persisted_before = fixture
+        .store
+        .get_egress_event(&queued[0].egress_event_id)
+        .await?
+        .expect("challenge egress");
+    assert_eq!(
+        persisted_before.body_text,
+        "template:channel_pairing_challenge_v1"
+    );
+
+    let tick = fixture.app.channel().tick_channel_delivery(10).await?;
+    assert_eq!(tick.sent, 1);
+    let attempts = fixture.store.list_delivery_attempts(10).await?;
+    assert_eq!(attempts[0].state.as_str(), "SENT");
+    let ephemeral_text = format!(
+        "Use pairing code {} to approve or reject this channel connection.",
+        fixture.code.expose_for_verification()
+    );
+    let expected_payload = serde_json::json!({
+        "adapter_id": fixture.channel.adapter_id,
+        "message_type": "text",
+        "text": ephemeral_text,
+    })
+    .to_string();
+    assert_eq!(
+        attempts[0].adapter_payload_hash.as_deref(),
+        Some(pairing_test_payload_hash(&expected_payload).as_str())
+    );
+    let persisted_after = fixture
+        .store
+        .get_egress_event(&queued[0].egress_event_id)
+        .await?
+        .expect("challenge egress");
+    assert_eq!(persisted_after.body_text, persisted_before.body_text);
+    assert!(!persisted_after
+        .body_text
+        .contains(fixture.code.expose_for_verification()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_delivery_result_has_fixed_status_and_stale_challenge_is_not_sent() -> Result<()> {
+    use zen_agent_domain::ChannelDeliveryPurpose;
+    use zen_agent_ports::ChannelStorePort;
+
+    let fixture = pairing_submit_fixture(5).await?;
+    fixture
+        .app
+        .channel()
+        .submit_channel_pairing(SubmitChannelPairingRequest {
+            adapter_id: fixture.channel.adapter_id.clone(),
+            external_user_id: fixture.user.clone(),
+            external_thread_id: fixture.thread.clone(),
+            code: fixture.code.clone(),
+            action: ChannelPairingAction::Approve,
+        })
+        .await?;
+    let attempts_before = fixture.store.list_delivery_attempts(10).await?;
+    assert_eq!(attempts_before.len(), 2);
+    let mut result_attempt_id = None;
+    for attempt in &attempts_before {
+        let egress = fixture
+            .store
+            .get_egress_event(&attempt.egress_event_id)
+            .await?
+            .expect("pairing egress");
+        if egress.delivery_purpose == ChannelDeliveryPurpose::PairingResult {
+            assert_eq!(egress.body_text, "template:channel_pairing_result_v1");
+            result_attempt_id = Some(attempt.delivery_attempt_id.clone());
+        }
+    }
+
+    let tick = fixture.app.channel().tick_channel_delivery(10).await?;
+    assert_eq!(tick.sent, 1);
+    assert_eq!(tick.retry_scheduled, 1);
+    let result_attempt_id = result_attempt_id.expect("result attempt");
+    let result_attempt = fixture
+        .store
+        .get_delivery_attempt(&result_attempt_id)
+        .await?
+        .expect("result attempt");
+    assert_eq!(result_attempt.state.as_str(), "SENT");
+    let expected_payload = serde_json::json!({
+        "adapter_id": fixture.channel.adapter_id,
+        "message_type": "text",
+        "text": "Channel pairing approved.",
+    })
+    .to_string();
+    assert_eq!(
+        result_attempt.adapter_payload_hash.as_deref(),
+        Some(pairing_test_payload_hash(&expected_payload).as_str())
+    );
+    let persisted_result = fixture
+        .store
+        .get_egress_event(&result_attempt.egress_event_id)
+        .await?
+        .expect("result egress");
+    assert_eq!(
+        persisted_result.body_text,
+        "template:channel_pairing_result_v1"
+    );
+    assert!(!persisted_result
+        .body_text
+        .contains(fixture.code.expose_for_verification()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_delivery_transport_path_prepares_challenge_before_route_selection() -> Result<()> {
+    use zen_agent_ports::ChannelStorePort;
+
+    let fixture = pairing_submit_fixture(5).await?;
+    let tick = fixture
+        .app
+        .channel()
+        .tick_channel_transport_delivery(&fixture.channel.adapter_id, 10)
+        .await?;
+    assert_eq!(tick.retry_scheduled, 1);
+    let attempts = fixture.store.list_delivery_attempts(10).await?;
+    assert_eq!(
+        attempts[0].last_error.as_deref(),
+        Some("channel.registry.outbound_requires_feishu_tick")
+    );
+    let persisted = fixture
+        .store
+        .get_egress_event(&attempts[0].egress_event_id)
+        .await?
+        .expect("challenge egress");
+    assert_eq!(persisted.body_text, "template:channel_pairing_challenge_v1");
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_delivery_feishu_path_sends_ephemeral_code_and_keeps_template() -> Result<()> {
+    use zen_agent_adapters::{
+        FeishuHttpResponse, FeishuOutboundTransport, ScriptedFeishuHttpClient,
+        StaticFeishuOutboundSecretResolver,
+    };
+    use zen_agent_domain::{
+        FeishuCallbackEventMode, FeishuChannelConfig, FeishuChannelConfigId,
+        FeishuChannelReadinessState, FeishuChannelReasonCode,
+    };
+    use zen_agent_ports::{ChannelPairingStorePort, ChannelStorePort};
+
+    let db_url = pairing_test_database_url();
+    let workspace = tempfile::tempdir()?;
+    let transport = FeishuOutboundTransport::new(
+        StaticFeishuOutboundSecretResolver::new()
+            .with_app_secret("credential.channel.feishu.app_secret", "fixture-app-secret"),
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"tenant_access_token":"fixture-token"}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"data":{"message_id":"om_pairing"}}"#,
+            )),
+    );
+    let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
+        .with_feishu_outbound_for_test(Arc::new(transport.clone()));
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url.clone())
+        .with_workspace_root(workspace.path().to_path_buf())
+        .with_credential_pool(Arc::new(StaticPairingCredentialPool))
+        .with_channel_transport_registry(Arc::new(registry))
+        .build_app()
+        .await?;
+    app.channel().ensure_builtin_channel_seeds().await?;
+    app.channel()
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    app.channel()
+        .configure_channel_pairing(ConfigureChannelPairingRequest {
+            adapter_id: "feishu.default".to_owned(),
+            policy: ChannelPairingPolicy {
+                enabled: true,
+                ttl_seconds: 600,
+                max_attempts: 5,
+                code_derivation_key_ref: Some("credential.channel.pairing".to_owned()),
+            },
+        })
+        .await?;
+    let now = OffsetDateTime::now_utc();
+    app.channel()
+        .upsert_feishu_channel_config(FeishuChannelConfig {
+            config_id: FeishuChannelConfigId(Uuid::new_v4()),
+            adapter_id: "feishu.default".to_owned(),
+            tenant_key_summary: "tenant:default".to_owned(),
+            app_id_summary: "cli_a***prod".to_owned(),
+            app_secret_ref: "credential.channel.feishu.app_secret".to_owned(),
+            verification_token_ref: "credential.channel.feishu.verification_token".to_owned(),
+            encrypt_key_ref: Some("credential.channel.feishu.encrypt_key".to_owned()),
+            encrypted_callback_enabled: true,
+            bot_user_id_summary: "ou_***bot".to_owned(),
+            base_url_host_summary: "open.feishu.cn".to_owned(),
+            callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
+            event_mode: FeishuCallbackEventMode::CallbackHttp,
+            enabled_event_types: vec!["im.message.receive_v1".to_owned()],
+            allowed_chat_types: vec!["group".to_owned()],
+            outbound_text_enabled: true,
+            network_egress_policy_ref: Some("trust.channel.feishu.egress".to_owned()),
+            trust_policy_ref: Some("trust.channel.feishu.source".to_owned()),
+            readiness_state: FeishuChannelReadinessState::Ready,
+            reason_code: FeishuChannelReasonCode::ConfigReady,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let user = format!("pairing-feishu-user-{}", Uuid::new_v4());
+    let thread = format!("pairing-feishu-thread-{}", Uuid::new_v4());
+    app.channel()
+        .submit_channel_ingress(zen_agent_app::ChannelIngressRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: format!("pairing-feishu-message-{}", Uuid::new_v4()),
+            external_thread_id: thread.clone(),
+            external_user_id: user.clone(),
+            text: "request review".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: Vec::new(),
+        })
+        .await?;
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = store
+        .get_channel_by_adapter_id("feishu.default")
+        .await?
+        .expect("channel");
+    let challenge = store
+        .get_latest_pairing_challenge(&channel.channel_id, &user, &thread)
+        .await?
+        .expect("challenge");
+    let code = derive_test_pairing_code(&challenge)?;
+
+    let tick = app
+        .channel()
+        .tick_feishu_delivery("feishu.default", 10)
+        .await?;
+    assert_eq!(tick.sent, 1);
+    let calls = transport.http_calls();
+    assert_eq!(calls.len(), 2);
+    let content: serde_json::Value = serde_json::from_str(
+        calls[1]
+            .json_body
+            .get("content")
+            .and_then(serde_json::Value::as_str)
+            .expect("message content"),
+    )?;
+    assert!(content
+        .get("text")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|text| text.contains(code.expose_for_verification())));
+    let attempts = store.list_delivery_attempts(10).await?;
+    let persisted = store
+        .get_egress_event(&attempts[0].egress_event_id)
+        .await?
+        .expect("challenge egress");
+    assert_eq!(persisted.body_text, "template:channel_pairing_challenge_v1");
+    assert!(!persisted.body_text.contains(code.expose_for_verification()));
     Ok(())
 }

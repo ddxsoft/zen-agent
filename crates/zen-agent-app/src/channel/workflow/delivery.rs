@@ -2,16 +2,17 @@ use anyhow::{anyhow, Result};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    summarize_channel_delivery_tick_result, ChannelDeliverySource,
-    ChannelDeliveryWorkerLeaseRecord, ChannelKind, ChannelState, ChannelTaskDeliveryLink,
-    ChannelTaskDeliveryLinkId, ChannelThreadBinding, ChannelThreadBindingId,
-    ChannelThreadBindingState, ChannelTraceId, DeliveryAttempt, DeliveryAttemptId, EgressEvent,
-    EgressEventId, FeishuChannelReasonCode, TaskId, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
-    CHANNEL_DELIVERY_WORKER_LEASE_NAME,
+    summarize_channel_delivery_tick_result, ChannelDeliveryPurpose, ChannelDeliverySource,
+    ChannelDeliveryWorkerLeaseRecord, ChannelKind, ChannelPairingState, ChannelState,
+    ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding,
+    ChannelThreadBindingId, ChannelThreadBindingState, ChannelTraceId, DeliveryAttempt,
+    DeliveryAttemptId, EgressEvent, EgressEventId, FeishuChannelReasonCode, TaskId,
+    CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
 };
 use zen_agent_ports::{
-    ChannelOutboundHandle, ChannelStorePort, ChannelTransportRegistryPort,
-    ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseTickRecordRequest, FeishuSendTextRequest,
+    ChannelOutboundHandle, ChannelPairingStorePort, ChannelStorePort, ChannelTransportRegistryPort,
+    ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseTickRecordRequest, CredentialLookupRequest,
+    CredentialPoolPort, FeishuSendTextRequest,
 };
 
 use crate::{
@@ -283,9 +284,153 @@ fn summarize_provider_message_id(value: Option<&str>) -> Option<String> {
         format!("provider:***{suffix}")
     })
 }
+struct PreparedDeliveryEgress {
+    persisted: EgressEvent,
+    ephemeral_body_text: String,
+}
+
+impl PreparedDeliveryEgress {
+    fn ephemeral(&self) -> EgressEvent {
+        let mut event = self.persisted.clone();
+        event.body_text = self.ephemeral_body_text.clone();
+        event
+    }
+}
+
+async fn prepare_delivery_egress(
+    channels: &dyn ChannelStorePort,
+    pairings: &dyn ChannelPairingStorePort,
+    credential_pool: Option<&dyn CredentialPoolPort>,
+    channel: &zen_agent_domain::Channel,
+    egress: EgressEvent,
+    now: OffsetDateTime,
+) -> Result<PreparedDeliveryEgress> {
+    let thread = channels
+        .list_thread_bindings(Some(&channel.channel_id))
+        .await?
+        .into_iter()
+        .find(|binding| binding.thread_binding_id == egress.thread_binding_id)
+        .ok_or_else(|| anyhow!("channel delivery thread binding missing"))?;
+
+    let ephemeral_body_text = match egress.delivery_purpose {
+        ChannelDeliveryPurpose::PairingChallenge => {
+            anyhow::ensure!(channel.state == ChannelState::Enabled, "channel disabled");
+            anyhow::ensure!(channel.pairing_policy.enabled, "channel pairing disabled");
+            anyhow::ensure!(
+                thread.state == ChannelThreadBindingState::ReviewNeeded,
+                "pairing challenge binding is not review needed"
+            );
+            let challenge = referenced_pairing_challenge(pairings, &egress).await?;
+            validate_pairing_delivery_scope(&egress, &challenge)?;
+            anyhow::ensure!(
+                challenge.state == ChannelPairingState::Pending && challenge.expires_at > now,
+                "pairing challenge is not pending"
+            );
+            let credentials = credential_pool
+                .ok_or_else(|| anyhow!("channel pairing credential pool unavailable"))?;
+            let secret = credentials
+                .resolve_secret(CredentialLookupRequest {
+                    credential_ref: zen_agent_domain::CredentialReference::new(
+                        challenge.code_derivation_key_ref.clone(),
+                    )?,
+                })
+                .await?;
+            let material = crate::channel::workflow::pairing::derive_pairing_material(
+                secret.expose().as_bytes(),
+                &challenge.pairing_challenge_id,
+                &challenge.channel_id,
+                &challenge.external_user_id,
+                &challenge.external_thread_id,
+            )?;
+            anyhow::ensure!(
+                pairing_digest_matches(&material.code_digest, &challenge.code_digest),
+                "pairing derivation key no longer matches challenge"
+            );
+            format!(
+                "Use pairing code {} to approve or reject this channel connection.",
+                material.code.expose_for_verification()
+            )
+        }
+        ChannelDeliveryPurpose::PairingResult => {
+            let challenge = referenced_pairing_challenge(pairings, &egress).await?;
+            validate_pairing_delivery_scope(&egress, &challenge)?;
+            match challenge.state {
+                ChannelPairingState::Approved => "Channel pairing approved.".to_owned(),
+                ChannelPairingState::Rejected => "Channel pairing rejected.".to_owned(),
+                ChannelPairingState::Expired => "Channel pairing expired.".to_owned(),
+                ChannelPairingState::Locked => "Channel pairing locked.".to_owned(),
+                ChannelPairingState::Pending => {
+                    return Err(anyhow!("pairing result challenge is not terminal"));
+                }
+            }
+        }
+        _ => {
+            anyhow::ensure!(
+                thread.state == ChannelThreadBindingState::Active,
+                "channel delivery binding is not active"
+            );
+            egress.body_text.clone()
+        }
+    };
+
+    Ok(PreparedDeliveryEgress {
+        persisted: egress,
+        ephemeral_body_text,
+    })
+}
+
+async fn referenced_pairing_challenge(
+    pairings: &dyn ChannelPairingStorePort,
+    egress: &EgressEvent,
+) -> Result<zen_agent_domain::ChannelPairingChallenge> {
+    let reference = egress
+        .delivery_reference_id
+        .as_deref()
+        .ok_or_else(|| anyhow!("pairing delivery reference missing"))?;
+    pairings
+        .list_pairing_challenges(Some(&egress.channel_id), 100)
+        .await?
+        .into_iter()
+        .find(|challenge| challenge.pairing_challenge_id.0.to_string() == reference)
+        .ok_or_else(|| anyhow!("pairing delivery challenge missing"))
+}
+
+fn validate_pairing_delivery_scope(
+    egress: &EgressEvent,
+    challenge: &zen_agent_domain::ChannelPairingChallenge,
+) -> Result<()> {
+    anyhow::ensure!(
+        challenge.channel_id == egress.channel_id,
+        "pairing channel mismatch"
+    );
+    anyhow::ensure!(
+        challenge.thread_binding_id.as_ref() == Some(&egress.thread_binding_id),
+        "pairing thread mismatch"
+    );
+    anyhow::ensure!(
+        egress.channel_trace_id.as_ref() == Some(&challenge.channel_trace_id),
+        "pairing trace mismatch"
+    );
+    Ok(())
+}
+
+fn pairing_digest_matches(left: &str, right: &str) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.as_bytes()
+        .iter()
+        .zip(right.as_bytes())
+        .fold(0_u8, |difference, (left, right)| {
+            difference | (left ^ right)
+        })
+        == 0
+}
 
 pub async fn tick_channel_delivery(
     channels: &dyn ChannelStorePort,
+    pairings: &dyn ChannelPairingStorePort,
+    credential_pool: Option<&dyn CredentialPoolPort>,
     registry: &dyn ChannelTransportRegistryPort,
     limit: usize,
 ) -> Result<ChannelDeliveryTickResult> {
@@ -322,8 +467,32 @@ pub async fn tick_channel_delivery(
             continue;
         };
 
+        let prepared = match prepare_delivery_egress(
+            channels,
+            pairings,
+            credential_pool,
+            &channel,
+            egress,
+            now,
+        )
+        .await
+        {
+            Ok(prepared) => prepared,
+            Err(_) => {
+                apply_delivery_failure(
+                    channels,
+                    in_progress,
+                    "channel.delivery.preparation_failed".to_owned(),
+                    now,
+                    &mut result,
+                )
+                .await?;
+                continue;
+            }
+        };
+        let ephemeral = prepared.ephemeral();
         let adapter = registry.resolve_adapter(&channel.adapter_id).await?;
-        match adapter.render_outbound(&egress).await {
+        match adapter.render_outbound(&ephemeral).await {
             Ok(outbound) => {
                 let payload_hash = compute_payload_hash(&outbound.payload_json);
                 let _ = channels
@@ -343,6 +512,8 @@ pub async fn tick_channel_delivery(
 
 pub async fn tick_channel_delivery_under_worker_lease(
     channels: &dyn ChannelStorePort,
+    pairings: &dyn ChannelPairingStorePort,
+    credential_pool: Option<&dyn CredentialPoolPort>,
     registry: &dyn ChannelTransportRegistryPort,
     holder_id: String,
     ttl: Duration,
@@ -379,15 +550,32 @@ pub async fn tick_channel_delivery_under_worker_lease(
             failed: 0,
         };
         if adapter_ids.is_empty() {
-            aggregate = tick_channel_delivery(channels, registry, limit).await?;
+            aggregate =
+                tick_channel_delivery(channels, pairings, credential_pool, registry, limit).await?;
         } else {
             for adapter_id in adapter_ids {
                 let is_feishu_adapter =
                     adapter_id == "feishu.default" || adapter_id.starts_with("feishu.");
                 let result = if is_feishu_adapter {
-                    tick_feishu_delivery(channels, registry, &adapter_id, limit).await?
+                    tick_feishu_delivery(
+                        channels,
+                        pairings,
+                        credential_pool,
+                        registry,
+                        &adapter_id,
+                        limit,
+                    )
+                    .await?
                 } else {
-                    tick_channel_transport_delivery(channels, registry, &adapter_id, limit).await?
+                    tick_channel_transport_delivery(
+                        channels,
+                        pairings,
+                        credential_pool,
+                        registry,
+                        &adapter_id,
+                        limit,
+                    )
+                    .await?
                 };
                 aggregate.processed_attempts += result.processed_attempts;
                 aggregate.sent += result.sent;
@@ -466,6 +654,8 @@ fn worker_lease_heartbeat_interval(ttl: Duration) -> Result<std::time::Duration>
 
 pub async fn tick_channel_transport_delivery(
     channels: &dyn ChannelStorePort,
+    pairings: &dyn ChannelPairingStorePort,
+    credential_pool: Option<&dyn CredentialPoolPort>,
     registry: &dyn ChannelTransportRegistryPort,
     adapter_id: &str,
     limit: usize,
@@ -505,8 +695,32 @@ pub async fn tick_channel_transport_delivery(
         let in_progress = channels
             .update_delivery_attempt(attempt.clone().in_progress(now))
             .await?;
+        let prepared = match prepare_delivery_egress(
+            channels,
+            pairings,
+            credential_pool,
+            &channel,
+            egress,
+            now,
+        )
+        .await
+        {
+            Ok(prepared) => prepared,
+            Err(_) => {
+                apply_delivery_failure(
+                    channels,
+                    in_progress,
+                    "channel.delivery.preparation_failed".to_owned(),
+                    now,
+                    &mut result,
+                )
+                .await?;
+                continue;
+            }
+        };
+        let ephemeral = prepared.ephemeral();
         let adapter = registry.resolve_adapter(&channel.adapter_id).await?;
-        let outbound = match adapter.render_outbound(&egress).await {
+        let outbound = match adapter.render_outbound(&ephemeral).await {
             Ok(outbound) => outbound,
             Err(error) => {
                 apply_delivery_failure(channels, in_progress, error.to_string(), now, &mut result)
@@ -577,6 +791,8 @@ pub async fn tick_channel_transport_delivery(
 
 pub async fn tick_feishu_delivery(
     channels: &dyn ChannelStorePort,
+    pairings: &dyn ChannelPairingStorePort,
+    credential_pool: Option<&dyn CredentialPoolPort>,
     registry: &dyn ChannelTransportRegistryPort,
     adapter_id: &str,
     limit: usize,
@@ -650,33 +866,45 @@ pub async fn tick_feishu_delivery(
             continue;
         }
 
+        let prepared = match prepare_delivery_egress(
+            channels,
+            pairings,
+            credential_pool,
+            &channel,
+            egress,
+            now,
+        )
+        .await
+        {
+            Ok(prepared) => prepared,
+            Err(_) => {
+                apply_delivery_failure(
+                    channels,
+                    in_progress,
+                    "channel.delivery.preparation_failed".to_owned(),
+                    now,
+                    &mut result,
+                )
+                .await?;
+                continue;
+            }
+        };
         let Some(thread) = channels
             .list_thread_bindings(Some(&channel.channel_id))
             .await?
             .into_iter()
-            .find(|binding| binding.thread_binding_id == egress.thread_binding_id)
+            .find(|binding| binding.thread_binding_id == prepared.persisted.thread_binding_id)
         else {
-            mark_feishu_degraded(
+            apply_delivery_failure(
                 channels,
                 in_progress,
-                FeishuChannelReasonCode::DeliveryBindingUnapproved,
+                "channel.delivery.preparation_failed".to_owned(),
                 now,
                 &mut result,
             )
             .await?;
             continue;
         };
-        if thread.state != ChannelThreadBindingState::Active {
-            mark_feishu_degraded(
-                channels,
-                in_progress,
-                FeishuChannelReasonCode::DeliveryBindingUnapproved,
-                now,
-                &mut result,
-            )
-            .await?;
-            continue;
-        }
 
         let Some(ChannelOutboundHandle::Feishu(transport)) =
             registry.resolve_outbound_transport(adapter_id).await?
@@ -697,7 +925,7 @@ pub async fn tick_feishu_delivery(
                 config,
                 receive_id_type: "chat_id".to_owned(),
                 receive_id: thread.external_thread_id,
-                text: egress.body_text,
+                text: prepared.ephemeral_body_text,
                 timeout_ms: 1_000,
             })
             .await?;
