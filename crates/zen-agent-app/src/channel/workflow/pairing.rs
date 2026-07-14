@@ -350,6 +350,16 @@ pub(crate) async fn submit_channel_pairing(
     credentials: Option<&dyn zen_agent_ports::CredentialPoolPort>,
     request: crate::channel::api::SubmitChannelPairingRequest,
 ) -> Result<crate::channel::snapshot::ChannelPairingSnapshot> {
+    submit_channel_pairing_with_response_trace(channels, pairings, credentials, request, None).await
+}
+
+pub(crate) async fn submit_channel_pairing_with_response_trace(
+    channels: &dyn zen_agent_ports::ChannelStorePort,
+    pairings: &dyn zen_agent_ports::ChannelPairingStorePort,
+    credentials: Option<&dyn zen_agent_ports::CredentialPoolPort>,
+    request: crate::channel::api::SubmitChannelPairingRequest,
+    response_trace_id: Option<zen_agent_domain::ChannelTraceId>,
+) -> Result<crate::channel::snapshot::ChannelPairingSnapshot> {
     use crate::channel::api::ChannelPairingAction;
     use uuid::Uuid;
     use zen_agent_domain::{
@@ -540,7 +550,9 @@ pub(crate) async fn submit_channel_pairing(
                 pairings
                     .enqueue_pairing_delivery(ChannelPairingDeliveryEnqueueRequest {
                         pairing_challenge_id: terminal.pairing_challenge_id.clone(),
-                        channel_trace_id: terminal.channel_trace_id.clone(),
+                        channel_trace_id: response_trace_id
+                            .clone()
+                            .unwrap_or_else(|| terminal.channel_trace_id.clone()),
                         channel_id: terminal.channel_id.clone(),
                         thread_binding_id: thread_binding_id.clone(),
                         delivery_purpose: ChannelDeliveryPurpose::PairingResult,

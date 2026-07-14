@@ -625,6 +625,42 @@ async fn sqlite_channel_store_persists_im_controls_and_command_outcome() -> Resu
         projection.command_outcome.as_deref(),
         Some("control.status.ready")
     );
+    assert_eq!(projection.pairing_outcome, None);
+
+    let pairing_trace = store
+        .record_channel_trace(ChannelTraceRecord {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id: channel.channel_id.clone(),
+            external_message_id: "controls-audit-pairing-message".to_owned(),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    store
+        .record_ingress_diagnostic(
+            ChannelIngressDiagnostic::new(
+                ChannelIngressDiagnosticId(Uuid::new_v4()),
+                channel.channel_id.clone(),
+                "controls-audit-pairing-message",
+                "controls-audit-thread",
+                "controls-audit-user",
+                "controls-audit-pairing-cursor",
+                "sha256:controls-audit-pairing",
+                now,
+                now,
+            )
+            .with_channel_trace_id(pairing_trace.channel_trace_id.clone())
+            .with_command_outcome("pairing_approve", "pairing.approved"),
+        )
+        .await?;
+    let pairing_projection = store
+        .inspect_channel_trace(&pairing_trace.channel_trace_id)
+        .await?
+        .expect("pairing trace projection");
+    assert_eq!(
+        pairing_projection.pairing_outcome.as_deref(),
+        Some("pairing.approved")
+    );
     Ok(())
 }
 

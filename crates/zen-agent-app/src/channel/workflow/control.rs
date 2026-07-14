@@ -14,8 +14,11 @@ use zen_agent_ports::{
 use crate::{
     app::contracts::{ChannelControlSessionPort, ChannelSessionResolver, ChannelTaskReader},
     channel::{
-        api::ConfigureChannelImControlsRequest,
-        snapshot::{ChannelControlSnapshot, ChannelSnapshot},
+        api::{
+            ChannelPairingAction, ConfigureChannelImControlsRequest, SubmitChannelPairingRequest,
+        },
+        snapshot::{ChannelControlSnapshot, ChannelPairingSnapshot, ChannelSnapshot},
+        workflow::pairing::submit_channel_pairing_with_response_trace,
     },
     shared::time::format_rfc3339,
 };
@@ -65,6 +68,36 @@ pub(crate) async fn execute_channel_control(
                 "#zen control: disabled",
             )?,
         );
+    }
+
+    if matches!(
+        intent,
+        ChannelControlIntent::PairingApprove { .. } | ChannelControlIntent::PairingReject { .. }
+    ) {
+        let (code, action) = match intent {
+            ChannelControlIntent::PairingApprove { code } => (code, ChannelPairingAction::Approve),
+            ChannelControlIntent::PairingReject { code } => (code, ChannelPairingAction::Reject),
+            _ => unreachable!("pairing control was matched above"),
+        };
+        let pairing = submit_channel_pairing_with_response_trace(
+            channels,
+            pairings,
+            credentials,
+            SubmitChannelPairingRequest {
+                adapter_id: adapter_id.to_owned(),
+                external_user_id: external_user_id.to_owned(),
+                external_thread_id: external_thread_id.to_owned(),
+                code,
+                action,
+            },
+            trace_id.clone(),
+        )
+        .await?;
+        return Ok(map_pairing_control_snapshot(
+            command_kind,
+            trace_id.as_ref(),
+            pairing,
+        ));
     }
 
     let active_scope = identity_binding.is_some_and(|binding| {
@@ -124,13 +157,7 @@ pub(crate) async fn execute_channel_control(
         }
         ChannelControlIntent::PairingApprove { .. }
         | ChannelControlIntent::PairingReject { .. } => {
-            let _ = (pairings, credentials, adapter_id);
-            ChannelControlOutcome::new(
-                command_kind,
-                ChannelControlDisposition::Unavailable,
-                "control.unavailable",
-                "#zen control: unavailable",
-            )?
+            unreachable!("pairing controls return before active-session handling")
         }
     };
 
@@ -275,6 +302,30 @@ async fn queue_control_outcome(
     }
 }
 
+fn map_pairing_control_snapshot(
+    command_kind: ChannelControlKind,
+    command_trace_id: Option<&ChannelTraceId>,
+    snapshot: ChannelPairingSnapshot,
+) -> ChannelControlSnapshot {
+    let disposition = match snapshot.disposition.as_str() {
+        "approved" | "rejected" => ChannelControlDisposition::Succeeded,
+        "already_consumed" => ChannelControlDisposition::AlreadyApplied,
+        "credential_unavailable" | "disabled" => ChannelControlDisposition::Unavailable,
+        _ => ChannelControlDisposition::Denied,
+    };
+    ChannelControlSnapshot {
+        channel_trace_id: command_trace_id
+            .map(|value| value.0.to_string())
+            .or(snapshot.channel_trace_id),
+        command_kind: command_kind.as_str().to_owned(),
+        disposition: disposition.as_str().to_owned(),
+        reason_code: snapshot.reason_code,
+        response_queue_failed: snapshot.response_queue_failed,
+        egress_event_id: snapshot.egress_event_id,
+        delivery_attempt_id: snapshot.delivery_attempt_id,
+    }
+}
+
 fn outcome_snapshot(
     trace_id: Option<&ChannelTraceId>,
     outcome: ChannelControlOutcome,
@@ -292,7 +343,10 @@ fn outcome_snapshot(
 
 #[cfg(test)]
 mod tests {
-    use super::{build_delivery_outcome, build_status_outcome, build_stop_outcome};
+    use super::{
+        build_delivery_outcome, build_status_outcome, build_stop_outcome,
+        map_pairing_control_snapshot,
+    };
     use time::OffsetDateTime;
     use uuid::Uuid;
     use zen_agent_domain::{
@@ -300,6 +354,48 @@ mod tests {
         SessionLifecycleState,
     };
     use zen_agent_ports::LatestChannelDeliveryRecord;
+
+    #[test]
+    fn pairing_control_snapshot_uses_command_trace_and_redacted_outcome() {
+        use crate::channel::snapshot::ChannelPairingSnapshot;
+        use zen_agent_domain::{ChannelControlKind, ChannelTraceId};
+
+        let command_trace = ChannelTraceId(Uuid::new_v4());
+        let snapshot = ChannelPairingSnapshot {
+            pairing_challenge_id: Uuid::new_v4().to_string(),
+            channel_trace_id: Some(Uuid::new_v4().to_string()),
+            adapter_id: "feishu.pairing".to_owned(),
+            external_user_summary: "user:***1234".to_owned(),
+            external_thread_summary: "thread:***5678".to_owned(),
+            state: "APPROVED".to_owned(),
+            attempt_count: 0,
+            max_attempts: 5,
+            expires_at: "2026-07-14T00:00:00Z".to_owned(),
+            created_at: "2026-07-14T00:00:00Z".to_owned(),
+            consumed_at: Some("2026-07-14T00:00:01Z".to_owned()),
+            binding_decision_id: Some(Uuid::new_v4().to_string()),
+            egress_event_id: Some(Uuid::new_v4().to_string()),
+            delivery_attempt_id: Some(Uuid::new_v4().to_string()),
+            disposition: "approved".to_owned(),
+            reason_code: "pairing.approved".to_owned(),
+            response_queue_failed: false,
+        };
+        let control = map_pairing_control_snapshot(
+            ChannelControlKind::PairingApprove,
+            Some(&command_trace),
+            snapshot.clone(),
+        );
+        let command_trace_text = command_trace.0.to_string();
+        assert_eq!(
+            control.channel_trace_id.as_deref(),
+            Some(command_trace_text.as_str())
+        );
+        assert_eq!(control.command_kind, "pairing_approve");
+        assert_eq!(control.reason_code, "pairing.approved");
+        assert_eq!(control.egress_event_id, snapshot.egress_event_id);
+        assert_eq!(control.delivery_attempt_id, snapshot.delivery_attempt_id);
+        assert!(!format!("{control:?}").contains("ABCD2345"));
+    }
 
     #[test]
     fn stop_outcome_distinguishes_first_and_repeated_interrupt() {

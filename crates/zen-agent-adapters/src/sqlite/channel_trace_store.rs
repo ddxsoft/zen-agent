@@ -67,7 +67,7 @@ impl ChannelTraceStorePort for SqliteRuntimeStateStore {
             .await?;
         let diagnostic = sqlx::query(
             r#"
-            SELECT duplicate_reason, degraded_marker, command_outcome, normalized_at
+            SELECT duplicate_reason, degraded_marker, command_kind, command_outcome, normalized_at
             FROM channel_ingress_diagnostics
             WHERE channel_trace_id = ?1
             ORDER BY normalized_at DESC, ingress_diagnostic_id DESC
@@ -135,6 +135,16 @@ impl ChannelTraceStorePort for SqliteRuntimeStateStore {
         let binding_reason_summary = binding_decision_kind
             .as_ref()
             .map(|kind| format!("binding:{}", kind.to_ascii_lowercase()));
+        let command_kind = diagnostic
+            .as_ref()
+            .and_then(|row| row.get::<Option<String>, _>("command_kind"));
+        let command_outcome = diagnostic
+            .as_ref()
+            .and_then(|row| row.get::<Option<String>, _>("command_outcome"));
+        let pairing_outcome = command_kind
+            .as_deref()
+            .filter(|kind| matches!(*kind, "pairing_approve" | "pairing_reject"))
+            .and(command_outcome.clone());
 
         Ok(Some(ChannelTraceProjectionRecord {
             trace,
@@ -150,10 +160,8 @@ impl ChannelTraceStorePort for SqliteRuntimeStateStore {
                 row.get::<Option<String>, _>("task_id")
                     .map(|value| summarize_identifier("task", &value))
             }),
-            command_outcome: diagnostic
-                .as_ref()
-                .and_then(|row| row.get::<Option<String>, _>("command_outcome")),
-            pairing_outcome: None,
+            command_outcome,
+            pairing_outcome,
             egress_event_id: delivery
                 .as_ref()
                 .map(|row| row.get::<String, _>("egress_event_id")),
