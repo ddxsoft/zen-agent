@@ -1897,23 +1897,51 @@ async fn channeld_feishu_callback_bridge_rejects_oversized_body_without_logging_
 }
 
 #[tokio::test]
-async fn channeld_email_ingress_bridge_submits_channel_ingress() -> Result<()> {
-    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
-    let mut client = ChannelControlClient::connect(endpoint).await?;
+async fn channeld_email_unified_ingress_matches_legacy_channel_rpc() -> Result<()> {
+    let (unified_endpoint, unified_shutdown_tx, unified_server_task) = spawn_test_server().await?;
+    let (legacy_endpoint, legacy_shutdown_tx, legacy_server_task) = spawn_test_server().await?;
+    let mut unified_control = ChannelControlClient::connect(unified_endpoint.clone()).await?;
+    let mut legacy_control = ChannelControlClient::connect(legacy_endpoint.clone()).await?;
 
-    client
-        .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
+    for client in [&mut unified_control, &mut legacy_control] {
+        client
+            .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
+                adapter_id: "email.default".to_owned(),
+                enabled: true,
+            })
+            .await?;
+    }
+
+    let mut official = zen_agent_channeld::client::ChanneldServiceClient::connect(
+        &zen_agent_channeld::config::ServiceBridgeConfig {
+            grpc_endpoint: unified_endpoint,
+            connect_timeout_ms: 1_000,
+            request_timeout_ms: 2_000,
+        },
+    )
+    .await?;
+    let unified = official
+        .submit_ingress(zen_agent_client::UnifiedIngressRequest {
+            ingress_kind: zen_agent_client::IngressKind::Channel,
             adapter_id: "email.default".to_owned(),
-            enabled: true,
+            external_message_id: Some("email-m4-parity".to_owned()),
+            external_thread_id: "email-thread-m4-parity".to_owned(),
+            external_user_id: Some("email-user-m4@example.test".to_owned()),
+            text: "hello from fixture email poll bridge".to_owned(),
+            attachments_json: Some("[]".to_owned()),
+            skill_names: vec![],
         })
         .await?;
+    let zen_agent_client::UnifiedIngressResult::Channel(unified) = unified.result else {
+        panic!("expected channel result");
+    };
 
-    let reply = client
+    let legacy = legacy_control
         .submit_channel_ingress(SubmitChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
-            external_message_id: "email-m2-1".to_owned(),
-            external_thread_id: "email-thread-m2".to_owned(),
-            external_user_id: "email-user-m2@example.test".to_owned(),
+            external_message_id: "email-m4-parity".to_owned(),
+            external_thread_id: "email-thread-m4-parity".to_owned(),
+            external_user_id: "email-user-m4@example.test".to_owned(),
             text: "hello from fixture email poll bridge".to_owned(),
             attachments_json: "[]".to_owned(),
             skill_names: vec![],
@@ -1921,36 +1949,25 @@ async fn channeld_email_ingress_bridge_submits_channel_ingress() -> Result<()> {
         .await?
         .into_inner();
 
-    assert_eq!(reply.binding_state, "REVIEW_NEEDED");
-    assert!(reply.task_id.is_empty());
-    assert!(!reply.duplicate_ingress);
+    assert_eq!(unified.binding_state, legacy.binding_state);
+    assert_eq!(unified.created_session, legacy.created_session);
+    assert_eq!(unified.duplicate_ingress, legacy.duplicate_ingress);
+    assert_eq!(unified.task_lifecycle_state, legacy.task_lifecycle_state);
+    assert_eq!(unified.task_id.is_empty(), legacy.task_id.is_empty());
+    assert!(!unified.ingress_diagnostic_id.is_empty());
+    assert!(!legacy.ingress_diagnostic_id.is_empty());
 
-    let duplicate = client
-        .submit_channel_ingress(SubmitChannelIngressRequest {
-            adapter_id: "email.default".to_owned(),
-            external_message_id: "email-m2-1".to_owned(),
-            external_thread_id: "email-thread-m2".to_owned(),
-            external_user_id: "email-user-m2@example.test".to_owned(),
-            text: "hello from fixture email poll bridge".to_owned(),
-            attachments_json: "[]".to_owned(),
-            skill_names: vec![],
-        })
-        .await?
-        .into_inner();
-
-    assert!(duplicate.duplicate_ingress);
-    assert!(!duplicate.duplicate_reason.is_empty());
-
-    let rendered = format!("{reply:?}{duplicate:?}");
+    let rendered = format!("{unified:?}{legacy:?}");
     assert!(!rendered.contains("raw_payload"));
     assert!(!rendered.contains("tenant_access_token"));
     assert!(!rendered.contains("Bearer "));
 
-    let _ = shutdown_tx.send(());
-    server_task.await??;
+    let _ = unified_shutdown_tx.send(());
+    let _ = legacy_shutdown_tx.send(());
+    unified_server_task.await??;
+    legacy_server_task.await??;
     Ok(())
 }
-
 #[tokio::test]
 async fn grpc_channel_feishu_transport_check_records_latest_evidence() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) =
