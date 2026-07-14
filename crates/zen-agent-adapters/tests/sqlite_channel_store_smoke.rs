@@ -3,15 +3,15 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
-    ChannelIdentityBinding, ChannelIdentityBindingState, ChannelIngressDiagnostic,
-    ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState,
-    ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding, ChannelTraceId,
-    ChannelTraceRecord, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState, EgressEvent,
-    EgressEventId, FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackReceipt,
-    FeishuCallbackReceiptId, FeishuChannelCheckEvidence, FeishuChannelConfig,
-    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent,
-    SessionId, SessionLifecycleState, SessionRecord, TaskId,
+    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability,
+    ChannelDeliveryPurpose, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingState,
+    ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass,
+    ChannelState, ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding,
+    ChannelTraceId, ChannelTraceRecord, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState,
+    EgressEvent, EgressEventId, FeishuCallbackEventMode, FeishuCallbackEvidence,
+    FeishuCallbackReceipt, FeishuCallbackReceiptId, FeishuChannelCheckEvidence,
+    FeishuChannelConfig, FeishuChannelConfigId, FeishuChannelReadinessState,
+    FeishuChannelReasonCode, IngressEvent, SessionId, SessionLifecycleState, SessionRecord, TaskId,
     CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
 };
 use zen_agent_ports::{
@@ -556,6 +556,175 @@ async fn sqlite_channel_store_persists_binding_decisions_and_ingress_diagnostics
     assert_eq!(
         diagnostics[0].channel_trace_id,
         Some(trace.channel_trace_id)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_channel_store_persists_im_controls_and_command_outcome() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-controls-audit");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = store
+        .upsert_channel(Channel::new(
+            ChannelId(Uuid::new_v4()),
+            ChannelKind::Feishu,
+            "feishu.controls-audit",
+            ChannelRiskClass::TeamCollaboration,
+            vec![ChannelCapability::InboundText],
+            now,
+        ))
+        .await?;
+    assert!(!channel.im_controls_enabled);
+    let enabled = store
+        .update_channel_im_controls_enabled(&channel.channel_id, true)
+        .await?
+        .expect("updated channel");
+    assert!(enabled.im_controls_enabled);
+
+    let trace = store
+        .record_channel_trace(ChannelTraceRecord {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id: channel.channel_id.clone(),
+            external_message_id: "controls-audit-message".to_owned(),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let diagnostic = ChannelIngressDiagnostic::new(
+        ChannelIngressDiagnosticId(Uuid::new_v4()),
+        channel.channel_id.clone(),
+        "controls-audit-message",
+        "controls-audit-thread",
+        "controls-audit-user",
+        "controls-audit-cursor",
+        "sha256:controls-audit",
+        now,
+        now,
+    )
+    .with_channel_trace_id(trace.channel_trace_id.clone())
+    .with_command_outcome("status", "control.status.ready");
+    store.record_ingress_diagnostic(diagnostic).await?;
+
+    let round_trip = store
+        .get_latest_ingress_diagnostic(&channel.channel_id, "controls-audit-message")
+        .await?
+        .expect("diagnostic");
+    assert_eq!(round_trip.command_kind.as_deref(), Some("status"));
+    assert_eq!(
+        round_trip.command_outcome.as_deref(),
+        Some("control.status.ready")
+    );
+    let projection = store
+        .inspect_channel_trace(&trace.channel_trace_id)
+        .await?
+        .expect("trace projection");
+    assert_eq!(
+        projection.command_outcome.as_deref(),
+        Some("control.status.ready")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_channel_store_returns_latest_delivery_for_thread() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-latest-thread-delivery");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = store
+        .upsert_channel(Channel::new(
+            ChannelId(Uuid::new_v4()),
+            ChannelKind::Feishu,
+            "feishu.latest-thread-delivery",
+            ChannelRiskClass::TeamCollaboration,
+            vec![ChannelCapability::OutboundText],
+            now,
+        ))
+        .await?;
+
+    let first_session = store
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let second_session = store
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let first_thread = store
+        .upsert_thread_binding(ChannelThreadBinding::new(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            "thread-latest-target",
+            first_session.session_id,
+            "default",
+            now,
+        ))
+        .await?;
+    let second_thread = store
+        .upsert_thread_binding(ChannelThreadBinding::new(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            "thread-latest-other",
+            second_session.session_id,
+            "default",
+            now,
+        ))
+        .await?;
+
+    let target_egress = store
+        .record_egress_event(EgressEvent::assistant_response(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            first_thread.thread_binding_id.clone(),
+            "target reply",
+            now,
+        ))
+        .await?;
+    let target_attempt = store
+        .enqueue_delivery_attempt(DeliveryAttempt::queued(
+            Uuid::new_v4(),
+            target_egress.egress_event_id,
+            now,
+        ))
+        .await?;
+    let other_egress = store
+        .record_egress_event(EgressEvent::assistant_response(
+            Uuid::new_v4(),
+            channel.channel_id,
+            second_thread.thread_binding_id,
+            "newer other reply",
+            now + time::Duration::seconds(1),
+        ))
+        .await?;
+    store
+        .enqueue_delivery_attempt(DeliveryAttempt::queued(
+            Uuid::new_v4(),
+            other_egress.egress_event_id,
+            now + time::Duration::seconds(1),
+        ))
+        .await?;
+
+    let latest = store
+        .get_latest_delivery_for_thread(&first_thread.thread_binding_id)
+        .await?
+        .expect("latest target-thread delivery");
+    assert_eq!(
+        latest.delivery_attempt.delivery_attempt_id,
+        target_attempt.delivery_attempt_id
+    );
+    assert_eq!(
+        latest.delivery_purpose,
+        ChannelDeliveryPurpose::TaskCompletionReply
     );
     Ok(())
 }

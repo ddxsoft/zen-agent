@@ -1509,6 +1509,13 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     ensure_column(pool, "channels", "pairing_key_ref", "TEXT").await?;
     ensure_column(
         pool,
+        "channels",
+        "im_controls_enabled",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
         "channel_binding_decisions",
         "decision_kind_detail",
         "TEXT",
@@ -1525,6 +1532,14 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         pool,
         "channel_ingress_diagnostics",
         "channel_trace_id",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(pool, "channel_ingress_diagnostics", "command_kind", "TEXT").await?;
+    ensure_column(
+        pool,
+        "channel_ingress_diagnostics",
+        "command_outcome",
         "TEXT",
     )
     .await?;

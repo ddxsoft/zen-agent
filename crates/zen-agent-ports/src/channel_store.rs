@@ -2,15 +2,21 @@ use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelId, ChannelIdentityBinding,
-    ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
-    ChannelPairingPolicy, ChannelTaskDeliveryLink, ChannelThreadBinding, ChannelThreadBindingId,
-    ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, EgressEvent, EgressEventId,
-    FeishuCallbackEvidence, FeishuCallbackReceipt, FeishuChannelCheckEvidence, FeishuChannelConfig,
-    IngressEvent, SessionId, TaskId,
+    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelDeliveryPurpose, ChannelId,
+    ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
+    ChannelIngressDiagnostic, ChannelPairingPolicy, ChannelTaskDeliveryLink, ChannelThreadBinding,
+    ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId,
+    EgressEvent, EgressEventId, FeishuCallbackEvidence, FeishuCallbackReceipt,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, IngressEvent, SessionId, TaskId,
 };
 
 use crate::ChannelWorkerLeasePort;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestChannelDeliveryRecord {
+    pub delivery_attempt: DeliveryAttempt,
+    pub delivery_purpose: ChannelDeliveryPurpose,
+}
 
 #[async_trait]
 pub trait ChannelStorePort: ChannelWorkerLeasePort + Send + Sync {
@@ -20,6 +26,11 @@ pub trait ChannelStorePort: ChannelWorkerLeasePort + Send + Sync {
         &self,
         channel_id: &ChannelId,
         policy: ChannelPairingPolicy,
+    ) -> Result<Option<Channel>>;
+    async fn update_channel_im_controls_enabled(
+        &self,
+        channel_id: &ChannelId,
+        enabled: bool,
     ) -> Result<Option<Channel>>;
     async fn get_channel_by_adapter_id(&self, adapter_id: &str) -> Result<Option<Channel>>;
     async fn list_channels(&self) -> Result<Vec<Channel>>;
@@ -100,6 +111,10 @@ pub trait ChannelStorePort: ChannelWorkerLeasePort + Send + Sync {
         &self,
         attempt_id: &DeliveryAttemptId,
     ) -> Result<Option<DeliveryAttempt>>;
+    async fn get_latest_delivery_for_thread(
+        &self,
+        thread_binding_id: &ChannelThreadBindingId,
+    ) -> Result<Option<LatestChannelDeliveryRecord>>;
     async fn record_task_delivery_link(
         &self,
         link: ChannelTaskDeliveryLink,

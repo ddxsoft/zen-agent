@@ -67,7 +67,7 @@ impl ChannelTraceStorePort for SqliteRuntimeStateStore {
             .await?;
         let diagnostic = sqlx::query(
             r#"
-            SELECT duplicate_reason, degraded_marker, normalized_at
+            SELECT duplicate_reason, degraded_marker, command_outcome, normalized_at
             FROM channel_ingress_diagnostics
             WHERE channel_trace_id = ?1
             ORDER BY normalized_at DESC, ingress_diagnostic_id DESC
@@ -150,7 +150,9 @@ impl ChannelTraceStorePort for SqliteRuntimeStateStore {
                 row.get::<Option<String>, _>("task_id")
                     .map(|value| summarize_identifier("task", &value))
             }),
-            command_outcome: None,
+            command_outcome: diagnostic
+                .as_ref()
+                .and_then(|row| row.get::<Option<String>, _>("command_outcome")),
             pairing_outcome: None,
             egress_event_id: delivery
                 .as_ref()

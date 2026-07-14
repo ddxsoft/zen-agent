@@ -18,7 +18,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ChannelStorePort, ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult,
-    ChannelWorkerLeasePort, ChannelWorkerLeaseTickRecordRequest,
+    ChannelWorkerLeasePort, ChannelWorkerLeaseTickRecordRequest, LatestChannelDeliveryRecord,
 };
 
 use super::{
@@ -35,9 +35,9 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             INSERT INTO channels (
                 channel_id, kind, adapter_id, state, risk_class, capabilities_json,
                 pairing_enabled, pairing_ttl_seconds, pairing_max_attempts, pairing_key_ref,
-                created_at, updated_at
+                im_controls_enabled, created_at, updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
             ON CONFLICT(adapter_id) DO UPDATE SET
                 state = excluded.state,
                 risk_class = excluded.risk_class,
@@ -46,6 +46,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
                 pairing_ttl_seconds = excluded.pairing_ttl_seconds,
                 pairing_max_attempts = excluded.pairing_max_attempts,
                 pairing_key_ref = excluded.pairing_key_ref,
+                im_controls_enabled = excluded.im_controls_enabled,
                 updated_at = excluded.updated_at
             "#,
         )
@@ -59,6 +60,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .bind(i64::from(channel.pairing_policy.ttl_seconds))
         .bind(i64::from(channel.pairing_policy.max_attempts))
         .bind(channel.pairing_policy.code_derivation_key_ref.clone())
+        .bind(channel.im_controls_enabled)
         .bind(format_timestamp(channel.created_at)?)
         .bind(format_timestamp(channel.updated_at)?)
         .execute(&self.pool)
@@ -71,7 +73,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT channel_id, kind, adapter_id, state, risk_class, capabilities_json,
                    pairing_enabled, pairing_ttl_seconds, pairing_max_attempts, pairing_key_ref,
-                   created_at, updated_at
+                   im_controls_enabled, created_at, updated_at
             FROM channels
             WHERE channel_id = ?1
             "#,
@@ -109,12 +111,32 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         self.get_channel(channel_id).await
     }
 
+    async fn update_channel_im_controls_enabled(
+        &self,
+        channel_id: &ChannelId,
+        enabled: bool,
+    ) -> Result<Option<Channel>> {
+        sqlx::query(
+            r#"
+            UPDATE channels
+            SET im_controls_enabled = ?2,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE channel_id = ?1
+            "#,
+        )
+        .bind(channel_id.0.to_string())
+        .bind(enabled)
+        .execute(&self.pool)
+        .await?;
+        self.get_channel(channel_id).await
+    }
+
     async fn get_channel_by_adapter_id(&self, adapter_id: &str) -> Result<Option<Channel>> {
         let row = sqlx::query(
             r#"
             SELECT channel_id, kind, adapter_id, state, risk_class, capabilities_json,
                    pairing_enabled, pairing_ttl_seconds, pairing_max_attempts, pairing_key_ref,
-                   created_at, updated_at
+                   im_controls_enabled, created_at, updated_at
             FROM channels
             WHERE adapter_id = ?1
             "#,
@@ -130,7 +152,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT channel_id, kind, adapter_id, state, risk_class, capabilities_json,
                    pairing_enabled, pairing_ttl_seconds, pairing_max_attempts, pairing_key_ref,
-                   created_at, updated_at
+                   im_controls_enabled, created_at, updated_at
             FROM channels
             ORDER BY adapter_id ASC
             "#,
@@ -441,9 +463,9 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
                 ingress_diagnostic_id, channel_trace_id, channel_id, external_message_id, external_thread_id,
                 external_user_id, cursor, payload_hash, received_at, normalized_at,
                 duplicate_reason, out_of_order_reason, attachment_skipped_reason,
-                binding_decision_id, degraded_marker, created_at
+                binding_decision_id, degraded_marker, command_kind, command_outcome, created_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
             "#,
         )
         .bind(diagnostic.ingress_diagnostic_id.0.to_string())
@@ -466,6 +488,8 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
                 .map(|value| value.0.to_string()),
         )
         .bind(diagnostic.degraded_marker.clone())
+        .bind(diagnostic.command_kind.clone())
+        .bind(diagnostic.command_outcome.clone())
         .bind(format_timestamp(diagnostic.normalized_at)?)
         .execute(&self.pool)
         .await?;
@@ -482,7 +506,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
             SELECT ingress_diagnostic_id, channel_trace_id, channel_id, external_message_id, external_thread_id,
                    external_user_id, cursor, payload_hash, received_at, normalized_at,
                    duplicate_reason, out_of_order_reason, attachment_skipped_reason,
-                   binding_decision_id, degraded_marker, created_at
+                   binding_decision_id, degraded_marker, command_kind, command_outcome, created_at
             FROM channel_ingress_diagnostics
             WHERE channel_id = ?1 AND external_message_id = ?2
             ORDER BY created_at DESC, ingress_diagnostic_id DESC
@@ -507,7 +531,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
                 SELECT ingress_diagnostic_id, channel_trace_id, channel_id, external_message_id, external_thread_id,
                        external_user_id, cursor, payload_hash, received_at, normalized_at,
                        duplicate_reason, out_of_order_reason, attachment_skipped_reason,
-                       binding_decision_id, degraded_marker, created_at
+                       binding_decision_id, degraded_marker, command_kind, command_outcome, created_at
                 FROM channel_ingress_diagnostics
                 WHERE channel_id = ?1
                 ORDER BY created_at DESC, ingress_diagnostic_id DESC
@@ -524,7 +548,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
                 SELECT ingress_diagnostic_id, channel_trace_id, channel_id, external_message_id, external_thread_id,
                        external_user_id, cursor, payload_hash, received_at, normalized_at,
                        duplicate_reason, out_of_order_reason, attachment_skipped_reason,
-                       binding_decision_id, degraded_marker, created_at
+                       binding_decision_id, degraded_marker, command_kind, command_outcome, created_at
                 FROM channel_ingress_diagnostics
                 ORDER BY created_at DESC, ingress_diagnostic_id DESC
                 LIMIT ?1
@@ -638,6 +662,38 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .fetch_optional(&self.pool)
         .await?;
         row.map(map_delivery_attempt_row).transpose()
+    }
+
+    async fn get_latest_delivery_for_thread(
+        &self,
+        thread_binding_id: &ChannelThreadBindingId,
+    ) -> Result<Option<LatestChannelDeliveryRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT a.delivery_attempt_id, a.channel_trace_id, a.egress_event_id, a.state,
+                   a.details, a.retry_count, a.max_attempts, a.next_attempt_at, a.last_error,
+                   a.terminal_reason, a.adapter_payload_hash, a.provider_message_id_summary,
+                   a.created_at, a.updated_at, e.delivery_purpose
+            FROM channel_egress_events e
+            JOIN channel_delivery_attempts a ON a.egress_event_id = e.egress_event_id
+            WHERE e.thread_binding_id = ?1
+            ORDER BY a.updated_at DESC, a.delivery_attempt_id DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(thread_binding_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(|row| {
+            let delivery_purpose = parse_delivery_purpose(row.get::<&str, _>("delivery_purpose"))?;
+            let delivery_attempt = map_delivery_attempt_row(row)?;
+            Ok(LatestChannelDeliveryRecord {
+                delivery_attempt,
+                delivery_purpose,
+            })
+        })
+        .transpose()
     }
 
     async fn record_task_delivery_link(
@@ -1311,6 +1367,7 @@ fn map_channel_row(row: sqlx::sqlite::SqliteRow) -> Result<Channel> {
             max_attempts: row.get::<i64, _>("pairing_max_attempts") as u32,
             code_derivation_key_ref: row.get("pairing_key_ref"),
         },
+        im_controls_enabled: row.get("im_controls_enabled"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
     })
@@ -1409,6 +1466,8 @@ fn map_ingress_diagnostic_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelIng
             None => None,
         },
         degraded_marker: row.get("degraded_marker"),
+        command_kind: row.get("command_kind"),
+        command_outcome: row.get("command_outcome"),
     })
 }
 

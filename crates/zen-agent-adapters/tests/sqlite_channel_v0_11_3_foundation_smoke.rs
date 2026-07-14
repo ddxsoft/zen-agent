@@ -85,6 +85,9 @@ async fn schema_adds_v0_11_3_foundation_without_sensitive_columns() -> Result<()
         ("channel_egress_events", "delivery_reference_id"),
         ("channel_binding_decisions", "channel_trace_id"),
         ("channel_ingress_diagnostics", "channel_trace_id"),
+        ("channel_ingress_diagnostics", "command_kind"),
+        ("channel_ingress_diagnostics", "command_outcome"),
+        ("channels", "im_controls_enabled"),
         ("channel_delivery_attempts", "channel_trace_id"),
         ("channel_delivery_attempts", "provider_message_id_summary"),
         ("channel_delivery_attempts", "governance_decision"),
@@ -100,7 +103,7 @@ async fn schema_adds_v0_11_3_foundation_without_sensitive_columns() -> Result<()
 }
 
 #[tokio::test]
-async fn legacy_channel_schema_migrates_additively_and_preserves_rows() -> Result<()> {
+async fn legacy_channel_schema_migrates_im_controls_additively_and_preserves_rows() -> Result<()> {
     let db_url = temp_sqlite_database_url("channel-v0-11-3-legacy");
     let options = SqliteConnectOptions::from_str(&db_url)?.create_if_missing(true);
     let seed_pool = SqlitePoolOptions::new().connect_with(options).await?;
@@ -123,6 +126,11 @@ async fn legacy_channel_schema_migrates_additively_and_preserves_rows() -> Resul
     let channel_id = ChannelId(uuid::Uuid::parse_str(
         "00000000-0000-0000-0000-000000000001",
     )?);
+    let loaded_channel = store
+        .get_channel_by_adapter_id("feishu.legacy")
+        .await?
+        .expect("legacy channel");
+    assert!(!loaded_channel.im_controls_enabled);
     let loaded_ingress = store
         .get_ingress_event_by_external_message_id(&channel_id, "legacy-message")
         .await?
