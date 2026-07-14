@@ -42,6 +42,9 @@ pub(crate) async fn evaluate_and_admit_channel_delivery(
         Ok(policy) => policy.unwrap_or_default(),
         Err(_) => return dependency_unavailable(request.now),
     };
+    if !policy.enforcement_enabled {
+        return outcome_from_decision(ChannelDeliveryGovernanceDecision::Allow, request.now);
+    }
 
     let pairing_context_valid = match pairing_context_valid(pairings, &request).await {
         Ok(valid) => valid,
@@ -60,6 +63,10 @@ pub(crate) async fn evaluate_and_admit_channel_delivery(
     let autonomy_allowed = source.is_none_or(|evidence| evidence.autonomy_allowed);
     let delegation_allowed = source.is_none_or(|evidence| evidence.delegation_allowed);
 
+    let pairing_purpose = matches!(
+        request.egress.delivery_purpose,
+        ChannelDeliveryPurpose::PairingChallenge | ChannelDeliveryPurpose::PairingResult
+    );
     let mut input = ChannelDeliveryGovernanceInput {
         channel_exists: true,
         channel_enabled: request.channel.state == zen_agent_domain::ChannelState::Enabled,
@@ -67,7 +74,11 @@ pub(crate) async fn evaluate_and_admit_channel_delivery(
             .channel
             .capabilities
             .contains(&ChannelCapability::OutboundText),
-        binding_state: request.thread.state.clone(),
+        binding_state: if pairing_purpose && pairing_context_valid {
+            ChannelThreadBindingState::ReviewNeeded
+        } else {
+            request.thread.state.clone()
+        },
         delivery_purpose: request.egress.delivery_purpose,
         pairing_context_valid,
         outbound_enabled,

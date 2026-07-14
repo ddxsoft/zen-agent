@@ -1105,6 +1105,7 @@ impl ChannelService {
     ) -> Result<ChannelDeliveryTickResult> {
         delivery_workflow::tick_channel_delivery(
             self.deps.channels.as_ref(),
+            self.deps.delivery_governance.as_ref(),
             self.deps.channel_pairings.as_ref(),
             self.deps.credential_pool.as_deref(),
             self.deps.transport_registry.as_ref(),
@@ -1121,6 +1122,7 @@ impl ChannelService {
         self.ensure_builtin_channel_seeds().await?;
         delivery_workflow::tick_channel_transport_delivery(
             self.deps.channels.as_ref(),
+            self.deps.delivery_governance.as_ref(),
             self.deps.channel_pairings.as_ref(),
             self.deps.credential_pool.as_deref(),
             self.deps.transport_registry.as_ref(),
@@ -1139,6 +1141,7 @@ impl ChannelService {
     ) -> Result<ChannelDeliveryWorkerStatusSnapshot> {
         delivery_workflow::tick_channel_delivery_under_worker_lease(
             self.deps.channels.as_ref(),
+            self.deps.delivery_governance.as_ref(),
             self.deps.channel_pairings.as_ref(),
             self.deps.credential_pool.as_deref(),
             self.deps.transport_registry.as_ref(),
@@ -1191,6 +1194,7 @@ impl ChannelService {
     ) -> Result<ChannelDeliveryTickResult> {
         delivery_workflow::tick_feishu_delivery(
             self.deps.channels.as_ref(),
+            self.deps.delivery_governance.as_ref(),
             self.deps.channel_pairings.as_ref(),
             self.deps.credential_pool.as_deref(),
             self.deps.transport_registry.as_ref(),

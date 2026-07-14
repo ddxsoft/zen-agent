@@ -2,7 +2,8 @@ use anyhow::{anyhow, Result};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    summarize_channel_delivery_tick_result, ChannelDeliveryPurpose, ChannelDeliverySource,
+    summarize_channel_delivery_tick_result, ChannelDeliveryGovernanceDisposition,
+    ChannelDeliveryGovernanceReason, ChannelDeliveryPurpose, ChannelDeliverySource,
     ChannelDeliveryWorkerLeaseRecord, ChannelKind, ChannelPairingState, ChannelState,
     ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding,
     ChannelThreadBindingId, ChannelThreadBindingState, ChannelTraceId, DeliveryAttempt,
@@ -10,15 +11,22 @@ use zen_agent_domain::{
     CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
 };
 use zen_agent_ports::{
-    ChannelOutboundHandle, ChannelPairingStorePort, ChannelStorePort, ChannelTransportRegistryPort,
-    ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseTickRecordRequest, CredentialLookupRequest,
-    CredentialPoolPort, FeishuSendTextRequest,
+    ChannelDeliveryGovernanceStatePort, ChannelOutboundHandle, ChannelPairingStorePort,
+    ChannelStorePort, ChannelTransportRegistryPort, ChannelWorkerLeaseAcquireRequest,
+    ChannelWorkerLeaseTickRecordRequest, CredentialLookupRequest, CredentialPoolPort,
+    FeishuSendTextRequest,
 };
 
 use crate::{
-    channel::snapshot::{
-        ChannelDeliveryTickResult, ChannelDeliveryWorkerStatusSnapshot,
-        QueuedChannelDeliverySnapshot,
+    channel::{
+        snapshot::{
+            ChannelDeliveryTickResult, ChannelDeliveryWorkerStatusSnapshot,
+            QueuedChannelDeliverySnapshot,
+        },
+        workflow::governance::{
+            apply_governance_outcome, evaluate_and_admit_channel_delivery,
+            ChannelDeliveryGovernanceRequest,
+        },
     },
     shared::hashes::compute_payload_hash,
 };
@@ -427,8 +435,65 @@ fn pairing_digest_matches(left: &str, right: &str) -> bool {
         == 0
 }
 
+async fn govern_before_adapter(
+    channels: &dyn ChannelStorePort,
+    governance: &dyn ChannelDeliveryGovernanceStatePort,
+    pairings: &dyn ChannelPairingStorePort,
+    channel: &zen_agent_domain::Channel,
+    egress: &EgressEvent,
+    attempt: DeliveryAttempt,
+    now: OffsetDateTime,
+    result: &mut ChannelDeliveryTickResult,
+) -> Result<Option<DeliveryAttempt>> {
+    let Some(thread) = channels
+        .list_thread_bindings(Some(&channel.channel_id))
+        .await?
+        .into_iter()
+        .find(|binding| binding.thread_binding_id == egress.thread_binding_id)
+    else {
+        channels
+            .update_delivery_attempt(
+                attempt.governance_rejected(ChannelDeliveryGovernanceReason::BindingNotActive, now),
+            )
+            .await?;
+        result.failed += 1;
+        return Ok(None);
+    };
+    let outcome = evaluate_and_admit_channel_delivery(
+        channels,
+        pairings,
+        governance,
+        ChannelDeliveryGovernanceRequest {
+            channel,
+            thread: &thread,
+            egress,
+            delivery_attempt_id: attempt.delivery_attempt_id.clone(),
+            body_bytes: u64::try_from(egress.body_text.as_bytes().len())?,
+            now,
+        },
+    )
+    .await;
+    let audited = apply_governance_outcome(attempt, &outcome, now);
+    if outcome.disposition == ChannelDeliveryGovernanceDisposition::Allow {
+        return Ok(Some(
+            channels
+                .update_delivery_attempt(audited.in_progress(now))
+                .await?,
+        ));
+    }
+    channels.update_delivery_attempt(audited).await?;
+    match outcome.disposition {
+        ChannelDeliveryGovernanceDisposition::Paused
+        | ChannelDeliveryGovernanceDisposition::Retry => result.retry_scheduled += 1,
+        ChannelDeliveryGovernanceDisposition::DeadLetter => result.failed += 1,
+        ChannelDeliveryGovernanceDisposition::Allow => unreachable!(),
+    }
+    Ok(None)
+}
+
 pub async fn tick_channel_delivery(
     channels: &dyn ChannelStorePort,
+    governance: &dyn ChannelDeliveryGovernanceStatePort,
     pairings: &dyn ChannelPairingStorePort,
     credential_pool: Option<&dyn CredentialPoolPort>,
     registry: &dyn ChannelTransportRegistryPort,
@@ -446,24 +511,40 @@ pub async fn tick_channel_delivery(
 
     for attempt in attempts {
         result.processed_attempts += 1;
-        let in_progress = channels
-            .update_delivery_attempt(attempt.clone().in_progress(now))
-            .await?;
-        let Some(egress) = channels
-            .get_egress_event(&in_progress.egress_event_id)
-            .await?
-        else {
-            let _ = channels
-                .update_delivery_attempt(in_progress.failed("egress event missing", now))
+        let Some(egress) = channels.get_egress_event(&attempt.egress_event_id).await? else {
+            channels
+                .update_delivery_attempt(attempt.governance_deferred(
+                    ChannelDeliveryGovernanceDisposition::Paused,
+                    ChannelDeliveryGovernanceReason::DependencyUnavailable,
+                    now + Duration::seconds(60),
+                    now,
+                ))
+                .await?;
+            result.retry_scheduled += 1;
+            continue;
+        };
+        let Some(channel) = channels.get_channel(&egress.channel_id).await? else {
+            channels
+                .update_delivery_attempt(
+                    attempt
+                        .governance_rejected(ChannelDeliveryGovernanceReason::ChannelMissing, now),
+                )
                 .await?;
             result.failed += 1;
             continue;
         };
-        let Some(channel) = channels.get_channel(&egress.channel_id).await? else {
-            let _ = channels
-                .update_delivery_attempt(in_progress.failed("channel missing", now))
-                .await?;
-            result.failed += 1;
+        let Some(in_progress) = govern_before_adapter(
+            channels,
+            governance,
+            pairings,
+            &channel,
+            &egress,
+            attempt,
+            now,
+            &mut result,
+        )
+        .await?
+        else {
             continue;
         };
 
@@ -512,6 +593,7 @@ pub async fn tick_channel_delivery(
 
 pub async fn tick_channel_delivery_under_worker_lease(
     channels: &dyn ChannelStorePort,
+    governance: &dyn ChannelDeliveryGovernanceStatePort,
     pairings: &dyn ChannelPairingStorePort,
     credential_pool: Option<&dyn CredentialPoolPort>,
     registry: &dyn ChannelTransportRegistryPort,
@@ -550,8 +632,15 @@ pub async fn tick_channel_delivery_under_worker_lease(
             failed: 0,
         };
         if adapter_ids.is_empty() {
-            aggregate =
-                tick_channel_delivery(channels, pairings, credential_pool, registry, limit).await?;
+            aggregate = tick_channel_delivery(
+                channels,
+                governance,
+                pairings,
+                credential_pool,
+                registry,
+                limit,
+            )
+            .await?;
         } else {
             for adapter_id in adapter_ids {
                 let is_feishu_adapter =
@@ -559,6 +648,7 @@ pub async fn tick_channel_delivery_under_worker_lease(
                 let result = if is_feishu_adapter {
                     tick_feishu_delivery(
                         channels,
+                        governance,
                         pairings,
                         credential_pool,
                         registry,
@@ -569,6 +659,7 @@ pub async fn tick_channel_delivery_under_worker_lease(
                 } else {
                     tick_channel_transport_delivery(
                         channels,
+                        governance,
                         pairings,
                         credential_pool,
                         registry,
@@ -654,6 +745,7 @@ fn worker_lease_heartbeat_interval(ttl: Duration) -> Result<std::time::Duration>
 
 pub async fn tick_channel_transport_delivery(
     channels: &dyn ChannelStorePort,
+    governance: &dyn ChannelDeliveryGovernanceStatePort,
     pairings: &dyn ChannelPairingStorePort,
     credential_pool: Option<&dyn CredentialPoolPort>,
     registry: &dyn ChannelTransportRegistryPort,
@@ -692,9 +784,20 @@ pub async fn tick_channel_transport_delivery(
         }
 
         result.processed_attempts += 1;
-        let in_progress = channels
-            .update_delivery_attempt(attempt.clone().in_progress(now))
-            .await?;
+        let Some(in_progress) = govern_before_adapter(
+            channels,
+            governance,
+            pairings,
+            &channel,
+            &egress,
+            attempt,
+            now,
+            &mut result,
+        )
+        .await?
+        else {
+            continue;
+        };
         let prepared = match prepare_delivery_egress(
             channels,
             pairings,
@@ -791,6 +894,7 @@ pub async fn tick_channel_transport_delivery(
 
 pub async fn tick_feishu_delivery(
     channels: &dyn ChannelStorePort,
+    governance: &dyn ChannelDeliveryGovernanceStatePort,
     pairings: &dyn ChannelPairingStorePort,
     credential_pool: Option<&dyn CredentialPoolPort>,
     registry: &dyn ChannelTransportRegistryPort,
@@ -819,9 +923,20 @@ pub async fn tick_feishu_delivery(
         }
 
         result.processed_attempts += 1;
-        let in_progress = channels
-            .update_delivery_attempt(attempt.in_progress(now))
-            .await?;
+        let Some(in_progress) = govern_before_adapter(
+            channels,
+            governance,
+            pairings,
+            &channel,
+            &egress,
+            attempt,
+            now,
+            &mut result,
+        )
+        .await?
+        else {
+            continue;
+        };
 
         if channel.state != ChannelState::Enabled {
             mark_feishu_degraded(
