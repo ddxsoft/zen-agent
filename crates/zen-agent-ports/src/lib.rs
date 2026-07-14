@@ -74,7 +74,9 @@ pub use channel_delivery_governance::{
     ChannelDeliveryGovernanceStatePort, RecordChannelDeliveryQuotaChargeRequest,
 };
 pub use channel_pairing_store::{
-    ChannelPairingAttemptOutcome, ChannelPairingAttemptRequest, ChannelPairingStorePort,
+    ChannelPairingAttemptOutcome, ChannelPairingAttemptRequest, ChannelPairingCompletionOutcome,
+    ChannelPairingCompletionRequest, ChannelPairingDeliveryEnqueueOutcome,
+    ChannelPairingDeliveryEnqueueRequest, ChannelPairingStorePort,
 };
 pub use channel_store::ChannelStorePort;
 pub use channel_stream_delivery::{

@@ -7,17 +7,21 @@ use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelBindingDecisionKind,
-    ChannelCapability, ChannelDeliveryQuotaChargeId, ChannelDeliveryRateWindow, ChannelId,
-    ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind, ChannelPairingChallenge,
-    ChannelPairingChallengeId, ChannelPairingPolicy, ChannelPairingState, ChannelRiskClass,
-    ChannelThreadBinding, ChannelTraceId, ChannelTraceRecord, DeliveryAttempt, DeliveryAttemptId,
-    DeliveryAttemptState, EgressEvent, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SessionId, SessionLifecycleState, SessionRecord,
+    ChannelCapability, ChannelDeliveryPurpose, ChannelDeliveryQuotaChargeId,
+    ChannelDeliveryRateWindow, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
+    ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
+    ChannelPairingChallenge, ChannelPairingChallengeId, ChannelPairingPolicy, ChannelPairingState,
+    ChannelRiskClass, ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState,
+    ChannelTraceId, ChannelTraceRecord, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState,
+    EgressEvent, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
+    SessionLifecycleState, SessionRecord,
 };
 use zen_agent_ports::{
     ChannelDeliveryGovernanceStatePort, ChannelPairingAttemptOutcome, ChannelPairingAttemptRequest,
-    ChannelPairingStorePort, ChannelStorePort, ChannelTraceQuery, ChannelTraceStorePort,
-    RecordChannelDeliveryQuotaChargeRequest, RuntimeEventStorePort, SessionStorePort,
+    ChannelPairingCompletionOutcome, ChannelPairingCompletionRequest,
+    ChannelPairingDeliveryEnqueueRequest, ChannelPairingStorePort, ChannelStorePort,
+    ChannelTraceQuery, ChannelTraceStorePort, RecordChannelDeliveryQuotaChargeRequest,
+    RuntimeEventStorePort, SessionStorePort,
 };
 
 fn temp_sqlite_database_url(name: &str) -> String {
@@ -738,6 +742,278 @@ async fn pairing_concurrent_correct_attempt_consumes_exactly_once() -> Result<()
             .count(),
         1
     );
+    Ok(())
+}
+
+async fn create_pairing_completion_fixture(
+    store: &SqliteRuntimeStateStore,
+    suffix: &str,
+    now: OffsetDateTime,
+) -> Result<(
+    Channel,
+    ChannelPairingChallenge,
+    ChannelIdentityBindingId,
+    ChannelThreadBindingId,
+)> {
+    let channel =
+        create_trace_test_channel(store, &format!("feishu.completion-{suffix}"), now).await?;
+    let trace = store
+        .record_channel_trace(ChannelTraceRecord {
+            channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+            channel_id: channel.channel_id.clone(),
+            external_message_id: format!("completion-message-{suffix}"),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let mut identity = ChannelIdentityBinding::unbound(
+        Uuid::new_v4(),
+        channel.channel_id.clone(),
+        format!("completion-user-{suffix}"),
+        "default",
+        now,
+    );
+    identity.state = ChannelIdentityBindingState::ReviewNeeded;
+    let identity = store.upsert_identity_binding(identity).await?;
+    let session = store
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let thread = store
+        .upsert_thread_binding(ChannelThreadBinding::review_needed(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            format!("completion-thread-{suffix}"),
+            session.session_id,
+            "default",
+            now,
+        ))
+        .await?;
+    let challenge = ChannelPairingChallenge {
+        pairing_challenge_id: ChannelPairingChallengeId(Uuid::new_v4()),
+        channel_trace_id: trace.channel_trace_id,
+        channel_id: channel.channel_id.clone(),
+        external_user_id: identity.external_user_id.clone(),
+        external_thread_id: thread.external_thread_id.clone(),
+        identity_binding_id: Some(identity.identity_binding_id.clone()),
+        thread_binding_id: Some(thread.thread_binding_id.clone()),
+        code_digest: format!("hmac-sha256:{}", "a".repeat(64)),
+        code_derivation_key_ref: "credential.channel.pairing".to_owned(),
+        state: ChannelPairingState::Pending,
+        attempt_count: 0,
+        max_attempts: 5,
+        expires_at: now + time::Duration::minutes(10),
+        created_at: now,
+        consumed_at: None,
+    };
+    let challenge = store.create_or_reuse_pairing_challenge(challenge).await?;
+    Ok((
+        channel,
+        challenge,
+        identity.identity_binding_id,
+        thread.thread_binding_id,
+    ))
+}
+
+#[tokio::test]
+async fn pairing_outbox_is_idempotent_and_completion_is_atomic() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-v0-11-3-completion");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let (channel, challenge, _identity_id, thread_id) =
+        create_pairing_completion_fixture(&store, "approve", now).await?;
+
+    let enqueue = ChannelPairingDeliveryEnqueueRequest {
+        pairing_challenge_id: challenge.pairing_challenge_id.clone(),
+        channel_trace_id: challenge.channel_trace_id.clone(),
+        channel_id: channel.channel_id.clone(),
+        thread_binding_id: thread_id.clone(),
+        delivery_purpose: ChannelDeliveryPurpose::PairingChallenge,
+        template_key: "channel_pairing_challenge_v1".to_owned(),
+        now,
+    };
+    let first = store.enqueue_pairing_delivery(enqueue.clone()).await?;
+    let repeated = store.enqueue_pairing_delivery(enqueue).await?;
+    assert!(!first.reused);
+    assert!(repeated.reused);
+    assert_eq!(
+        first.egress_event.egress_event_id,
+        repeated.egress_event.egress_event_id
+    );
+    assert_eq!(
+        first.delivery_attempt.delivery_attempt_id,
+        repeated.delivery_attempt.delivery_attempt_id
+    );
+    assert_eq!(
+        first.egress_event.body_text,
+        "template:channel_pairing_challenge_v1"
+    );
+    assert!(!first.egress_event.body_text.contains("hmac-sha256:"));
+
+    let decision_id = ChannelBindingDecisionId(Uuid::new_v4());
+    let outcome = store
+        .complete_pairing_challenge(ChannelPairingCompletionRequest {
+            pairing_challenge_id: challenge.pairing_challenge_id.clone(),
+            channel_id: channel.channel_id.clone(),
+            channel_trace_id: challenge.channel_trace_id.clone(),
+            external_user_id: challenge.external_user_id.clone(),
+            external_thread_id: challenge.external_thread_id.clone(),
+            candidate_code_digest: challenge.code_digest.clone(),
+            requested_terminal_state: ChannelPairingState::Approved,
+            binding_decision_id: decision_id.clone(),
+            reason: "pairing approved".to_owned(),
+            operator_id: "pairing:self-service".to_owned(),
+            now,
+        })
+        .await?;
+    assert!(
+        matches!(outcome, ChannelPairingCompletionOutcome::Consumed { ref decision, .. } if decision.decision_kind == ChannelBindingDecisionKind::PairingApproved)
+    );
+    assert_eq!(
+        store
+            .get_identity_binding(&channel.channel_id, &challenge.external_user_id)
+            .await?
+            .expect("identity")
+            .state,
+        ChannelIdentityBindingState::Active
+    );
+    assert_eq!(
+        store
+            .get_thread_binding(&channel.channel_id, &challenge.external_thread_id)
+            .await?
+            .expect("thread")
+            .state,
+        ChannelThreadBindingState::Active
+    );
+    assert_eq!(
+        store
+            .get_binding_decision(&decision_id)
+            .await?
+            .expect("decision")
+            .decision_kind,
+        ChannelBindingDecisionKind::PairingApproved
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_completion_decision_failure_rolls_back_challenge_and_bindings() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-v0-11-3-completion-rollback");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let (channel, challenge, identity_id, thread_id) =
+        create_pairing_completion_fixture(&store, "rollback", now).await?;
+    let duplicate_id = ChannelBindingDecisionId(Uuid::new_v4());
+    store
+        .record_binding_decision(ChannelBindingDecision {
+            binding_decision_id: duplicate_id.clone(),
+            channel_trace_id: Some(challenge.channel_trace_id.clone()),
+            channel_id: channel.channel_id.clone(),
+            external_user_id: challenge.external_user_id.clone(),
+            external_thread_id: challenge.external_thread_id.clone(),
+            identity_binding_id: Some(identity_id),
+            thread_binding_id: Some(thread_id),
+            decision_kind: ChannelBindingDecisionKind::Observed,
+            reason: "existing decision".to_owned(),
+            operator_id: "operator:test".to_owned(),
+            created_at: now,
+        })
+        .await?;
+    let result = store
+        .complete_pairing_challenge(ChannelPairingCompletionRequest {
+            pairing_challenge_id: challenge.pairing_challenge_id.clone(),
+            channel_id: channel.channel_id.clone(),
+            channel_trace_id: challenge.channel_trace_id.clone(),
+            external_user_id: challenge.external_user_id.clone(),
+            external_thread_id: challenge.external_thread_id.clone(),
+            candidate_code_digest: challenge.code_digest.clone(),
+            requested_terminal_state: ChannelPairingState::Approved,
+            binding_decision_id: duplicate_id,
+            reason: "pairing approved".to_owned(),
+            operator_id: "pairing:self-service".to_owned(),
+            now,
+        })
+        .await;
+    assert!(result.is_err());
+    assert_eq!(
+        store
+            .get_latest_pairing_challenge(
+                &channel.channel_id,
+                &challenge.external_user_id,
+                &challenge.external_thread_id
+            )
+            .await?
+            .expect("challenge")
+            .state,
+        ChannelPairingState::Pending
+    );
+    assert_eq!(
+        store
+            .get_identity_binding(&channel.channel_id, &challenge.external_user_id)
+            .await?
+            .expect("identity")
+            .state,
+        ChannelIdentityBindingState::ReviewNeeded
+    );
+    assert_eq!(
+        store
+            .get_thread_binding(&channel.channel_id, &challenge.external_thread_id)
+            .await?
+            .expect("thread")
+            .state,
+        ChannelThreadBindingState::ReviewNeeded
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_completion_concurrent_correct_requests_consume_once() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-v0-11-3-completion-concurrent");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let (channel, challenge, _, _) =
+        create_pairing_completion_fixture(&store, "concurrent", now).await?;
+    let request = ChannelPairingCompletionRequest {
+        pairing_challenge_id: challenge.pairing_challenge_id.clone(),
+        channel_id: channel.channel_id.clone(),
+        channel_trace_id: challenge.channel_trace_id.clone(),
+        external_user_id: challenge.external_user_id.clone(),
+        external_thread_id: challenge.external_thread_id.clone(),
+        candidate_code_digest: challenge.code_digest.clone(),
+        requested_terminal_state: ChannelPairingState::Approved,
+        binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+        reason: "pairing approved".to_owned(),
+        operator_id: "pairing:self-service".to_owned(),
+        now,
+    };
+    let (left, right) = tokio::join!(
+        store.complete_pairing_challenge(request.clone()),
+        store.complete_pairing_challenge(request)
+    );
+    let outcomes = [left?, right?];
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, ChannelPairingCompletionOutcome::Consumed { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(
+                outcome,
+                ChannelPairingCompletionOutcome::AlreadyConsumed(_)
+            ))
+            .count(),
+        1
+    );
+    assert_eq!(store.list_binding_decisions(Some(&channel.channel_id), 10).await?.iter().filter(|decision| decision.decision_kind == ChannelBindingDecisionKind::PairingApproved).count(), 1);
     Ok(())
 }
 

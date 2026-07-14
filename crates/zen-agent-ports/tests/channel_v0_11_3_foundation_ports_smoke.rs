@@ -1,11 +1,13 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ChannelDeliveryQuotaChargeId, ChannelId, ChannelPairingChallengeId, ChannelPairingState,
-    ChannelTraceId, ChannelTraceRecord, DeliveryAttemptId,
+    ChannelBindingDecisionId, ChannelDeliveryPurpose, ChannelDeliveryQuotaChargeId, ChannelId,
+    ChannelPairingChallengeId, ChannelPairingState, ChannelThreadBindingId, ChannelTraceId,
+    ChannelTraceRecord, DeliveryAttemptId,
 };
 use zen_agent_ports::{
-    ChannelDeliveryGovernanceStatePort, ChannelPairingAttemptRequest, ChannelPairingStorePort,
+    ChannelDeliveryGovernanceStatePort, ChannelPairingAttemptRequest,
+    ChannelPairingCompletionRequest, ChannelPairingDeliveryEnqueueRequest, ChannelPairingStorePort,
     ChannelTraceProjectionRecord, ChannelTraceQuery, ChannelTraceStorePort,
     RecordChannelDeliveryQuotaChargeRequest,
 };
@@ -47,6 +49,30 @@ fn v0_11_3_foundation_request_shapes_are_stable() {
         requested_terminal_state: ChannelPairingState::Approved,
         now,
     };
+    let _completion = ChannelPairingCompletionRequest {
+        pairing_challenge_id: ChannelPairingChallengeId(Uuid::new_v4()),
+        channel_id: ChannelId(Uuid::new_v4()),
+        channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+        external_user_id: "user-a".to_owned(),
+        external_thread_id: "thread-a".to_owned(),
+        candidate_code_digest: "hmac-sha256:candidate".to_owned(),
+        requested_terminal_state: ChannelPairingState::Approved,
+        binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+        reason: "pairing approved".to_owned(),
+        operator_id: "pairing:self-service".to_owned(),
+        now,
+    };
+    _completion.validate().expect("completion request");
+    let _enqueue = ChannelPairingDeliveryEnqueueRequest {
+        pairing_challenge_id: ChannelPairingChallengeId(Uuid::new_v4()),
+        channel_trace_id: ChannelTraceId(Uuid::new_v4()),
+        channel_id: ChannelId(Uuid::new_v4()),
+        thread_binding_id: ChannelThreadBindingId(Uuid::new_v4()),
+        delivery_purpose: ChannelDeliveryPurpose::PairingChallenge,
+        template_key: "channel_pairing_challenge_v1".to_owned(),
+        now,
+    };
+    _enqueue.validate().expect("enqueue request");
     let _charge = RecordChannelDeliveryQuotaChargeRequest {
         quota_charge_id: ChannelDeliveryQuotaChargeId(Uuid::new_v4()),
         delivery_attempt_id: DeliveryAttemptId(Uuid::new_v4()),

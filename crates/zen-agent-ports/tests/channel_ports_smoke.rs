@@ -4,10 +4,11 @@ use uuid::Uuid;
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
     ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
-    ChannelIngressDiagnostic, ChannelKind, ChannelRiskClass, ChannelTaskDeliveryLink,
-    ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt,
-    DeliveryAttemptId, EgressEvent, EgressEventId, FeishuCallbackEventMode, FeishuCallbackEvidence,
-    FeishuCallbackReceipt, FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
+    ChannelIngressDiagnostic, ChannelKind, ChannelPairingPolicy, ChannelRiskClass,
+    ChannelTaskDeliveryLink, ChannelThreadBinding, ChannelThreadBindingId,
+    ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, EgressEvent, EgressEventId,
+    FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackReceipt,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
     FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, SessionId, TaskId,
 };
 use zen_agent_ports::{
@@ -166,6 +167,13 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
             Ok(channel)
         }
         async fn get_channel(&self, _channel_id: &ChannelId) -> anyhow::Result<Option<Channel>> {
+            Ok(None)
+        }
+        async fn update_channel_pairing_policy(
+            &self,
+            _channel_id: &ChannelId,
+            _policy: ChannelPairingPolicy,
+        ) -> anyhow::Result<Option<Channel>> {
             Ok(None)
         }
         async fn get_channel_by_adapter_id(
@@ -463,6 +471,13 @@ async fn feishu_channel_store_port_exposes_config_and_evidence_contracts() -> an
             Ok(channel)
         }
         async fn get_channel(&self, _channel_id: &ChannelId) -> anyhow::Result<Option<Channel>> {
+            Ok(None)
+        }
+        async fn update_channel_pairing_policy(
+            &self,
+            _channel_id: &ChannelId,
+            _policy: ChannelPairingPolicy,
+        ) -> anyhow::Result<Option<Channel>> {
             Ok(None)
         }
         async fn get_channel_by_adapter_id(
