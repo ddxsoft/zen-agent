@@ -1,16 +1,65 @@
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    Channel, ChannelBindingDecisionId, ChannelCapability, ChannelId, ChannelIdentityBinding,
-    ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
-    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
-    ChannelThreadBindingState, ChannelTraceId, DeliveryAttempt, DeliveryAttemptState, EgressEvent,
-    EgressEventId, EgressEventKind, FeishuCallbackEventMode, FeishuCallbackHandlerDisposition,
-    FeishuCallbackNormalizedTextEvent, FeishuCallbackReceipt, FeishuCallbackReceiptId,
-    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
-    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, IngressEventKind,
-    SessionId,
+    Channel, ChannelBindingDecisionId, ChannelCapability, ChannelDeliveryGovernanceDisposition,
+    ChannelDeliveryGovernancePolicy, ChannelDeliveryGovernanceReason, ChannelId,
+    ChannelIdentityBinding, ChannelIdentityBindingState, ChannelIngressDiagnostic,
+    ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState, ChannelThreadBinding,
+    ChannelThreadBindingId, ChannelThreadBindingState, ChannelTraceId, DeliveryAttempt,
+    DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind, FeishuCallbackEventMode,
+    FeishuCallbackHandlerDisposition, FeishuCallbackNormalizedTextEvent, FeishuCallbackReceipt,
+    FeishuCallbackReceiptId, FeishuChannelCheckEvidence, FeishuChannelConfig,
+    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent,
+    IngressEventKind, SessionId,
 };
+
+#[test]
+fn governance_policy_is_default_off_and_validates_enabled_limits() {
+    let disabled = ChannelDeliveryGovernancePolicy::default();
+    assert!(!disabled.enforcement_enabled);
+    assert!(disabled.validate().is_ok());
+
+    let enabled = ChannelDeliveryGovernancePolicy {
+        enforcement_enabled: true,
+        rate_window_seconds: 60,
+        rate_max_messages: 10,
+        rate_max_body_bytes: 64 * 1024,
+        quota_window_seconds: 86_400,
+        quota_max_messages: 1_000,
+        quota_max_body_bytes: 10 * 1024 * 1024,
+    };
+    assert!(enabled.validate().is_ok());
+    assert!(ChannelDeliveryGovernancePolicy {
+        rate_max_messages: 0,
+        ..enabled
+    }
+    .validate()
+    .is_err());
+}
+
+#[test]
+fn governance_attempt_dispositions_preserve_existing_storage_states() {
+    let now = OffsetDateTime::now_utc();
+    let egress_id = EgressEventId(Uuid::new_v4());
+    let deferred = DeliveryAttempt::queued(Uuid::new_v4(), egress_id.clone(), now)
+        .governance_deferred(
+            ChannelDeliveryGovernanceDisposition::Retry,
+            ChannelDeliveryGovernanceReason::RateLimited,
+            now + Duration::minutes(1),
+            now,
+        );
+    assert_eq!(deferred.state, DeliveryAttemptState::RetryScheduled);
+    assert_eq!(deferred.governance_decision.as_deref(), Some("RETRY"));
+    assert_eq!(
+        deferred.governance_reason_code.as_deref(),
+        Some("channel.delivery.rate_limited")
+    );
+
+    let rejected = DeliveryAttempt::queued(Uuid::new_v4(), egress_id, now)
+        .governance_rejected(ChannelDeliveryGovernanceReason::BindingNotActive, now);
+    assert_eq!(rejected.state, DeliveryAttemptState::Failed);
+    assert_eq!(rejected.governance_decision.as_deref(), Some("DEAD_LETTER"));
+}
 
 #[test]
 fn channel_domain_validates_ingress_identity_thread_and_delivery_contract() {

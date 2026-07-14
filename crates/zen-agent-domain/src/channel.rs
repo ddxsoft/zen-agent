@@ -906,6 +906,73 @@ impl Default for ChannelDeliveryPurpose {
         Self::TaskCompletionReply
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ChannelDeliveryGovernancePolicy {
+    pub enforcement_enabled: bool,
+    pub rate_window_seconds: u32,
+    pub rate_max_messages: u64,
+    pub rate_max_body_bytes: u64,
+    pub quota_window_seconds: u32,
+    pub quota_max_messages: u64,
+    pub quota_max_body_bytes: u64,
+}
+
+impl ChannelDeliveryGovernancePolicy {
+    pub fn validate(&self) -> Result<()> {
+        if !self.enforcement_enabled {
+            return Ok(());
+        }
+        ensure!(
+            (1..=86_400).contains(&self.rate_window_seconds),
+            "delivery governance rate window must be between 1 and 86400 seconds"
+        );
+        ensure!(
+            (60..=2_592_000).contains(&self.quota_window_seconds),
+            "delivery governance quota window must be between 60 and 2592000 seconds"
+        );
+        ensure!(
+            (1..=1_000_000).contains(&self.rate_max_messages)
+                && (1..=1_000_000).contains(&self.quota_max_messages),
+            "delivery governance message limits must be between 1 and 1000000"
+        );
+        ensure!(
+            (1..=1_073_741_824).contains(&self.rate_max_body_bytes)
+                && (1..=1_073_741_824).contains(&self.quota_max_body_bytes),
+            "delivery governance byte limits must be between 1 and 1073741824"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChannelDeliveryGovernanceDisposition {
+    Allow,
+    Paused,
+    Retry,
+    DeadLetter,
+}
+
+impl ChannelDeliveryGovernanceDisposition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "ALLOW",
+            Self::Paused => "PAUSED",
+            Self::Retry => "RETRY",
+            Self::DeadLetter => "DEAD_LETTER",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelDeliverySourceEvidence {
+    pub workspace_id: String,
+    pub source_reference_id: Option<String>,
+    pub scheduler_allowed: bool,
+    pub autonomy_allowed: bool,
+    pub delegation_allowed: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelDeliveryGovernanceReason {
     ChannelMissing,
@@ -921,6 +988,7 @@ pub enum ChannelDeliveryGovernanceReason {
     SchedulerDenied,
     AutonomyDenied,
     DelegationDenied,
+    DependencyUnavailable,
 }
 
 impl ChannelDeliveryGovernanceReason {
@@ -939,6 +1007,7 @@ impl ChannelDeliveryGovernanceReason {
             Self::SchedulerDenied => "channel.delivery.scheduler_denied",
             Self::AutonomyDenied => "channel.delivery.autonomy_denied",
             Self::DelegationDenied => "channel.delivery.delegation_denied",
+            Self::DependencyUnavailable => "channel.delivery.dependency_unavailable",
         }
     }
 }
@@ -1841,6 +1910,12 @@ pub struct DeliveryAttempt {
     pub adapter_payload_hash: Option<String>,
     #[serde(default)]
     pub provider_message_id_summary: Option<String>,
+    #[serde(default)]
+    pub governance_decision: Option<String>,
+    #[serde(default)]
+    pub governance_reason_code: Option<String>,
+    #[serde(default)]
+    pub next_eligible_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -1864,6 +1939,9 @@ impl DeliveryAttempt {
             terminal_reason: None,
             adapter_payload_hash: None,
             provider_message_id_summary: None,
+            governance_decision: None,
+            governance_reason_code: None,
+            next_eligible_at: None,
             created_at: now,
             updated_at: now,
         }
@@ -1871,6 +1949,47 @@ impl DeliveryAttempt {
 
     pub fn with_channel_trace_id(mut self, channel_trace_id: ChannelTraceId) -> Self {
         self.channel_trace_id = Some(channel_trace_id);
+        self
+    }
+
+    pub fn governance_deferred(
+        mut self,
+        disposition: ChannelDeliveryGovernanceDisposition,
+        reason: ChannelDeliveryGovernanceReason,
+        next_eligible_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Self {
+        debug_assert!(matches!(
+            disposition,
+            ChannelDeliveryGovernanceDisposition::Paused
+                | ChannelDeliveryGovernanceDisposition::Retry
+        ));
+        self.state = DeliveryAttemptState::RetryScheduled;
+        self.governance_decision = Some(disposition.as_str().to_owned());
+        self.governance_reason_code = Some(reason.as_str().to_owned());
+        self.next_eligible_at = Some(next_eligible_at);
+        self.next_attempt_at = Some(next_eligible_at);
+        self.last_error = Some(reason.as_str().to_owned());
+        self.updated_at = now;
+        self
+    }
+
+    pub fn governance_rejected(
+        mut self,
+        reason: ChannelDeliveryGovernanceReason,
+        now: OffsetDateTime,
+    ) -> Self {
+        self.state = DeliveryAttemptState::Failed;
+        self.governance_decision = Some(
+            ChannelDeliveryGovernanceDisposition::DeadLetter
+                .as_str()
+                .to_owned(),
+        );
+        self.governance_reason_code = Some(reason.as_str().to_owned());
+        self.next_eligible_at = None;
+        self.next_attempt_at = None;
+        self.terminal_reason = Some(reason.as_str().to_owned());
+        self.updated_at = now;
         self
     }
 
