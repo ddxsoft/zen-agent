@@ -1492,6 +1492,10 @@ pub struct ChannelSnapshot {
     pub state: String,
     pub risk_class: String,
     pub capabilities: Vec<String>,
+    pub channel_trace_id: Option<String>,
+    pub governance_decision: Option<String>,
+    pub governance_reason_code: Option<String>,
+    pub next_eligible_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1566,6 +1570,10 @@ pub struct ChannelDeliveryAttemptSnapshot {
     pub last_error: String,
     pub terminal_reason: String,
     pub adapter_payload_hash: String,
+    pub channel_trace_id: Option<String>,
+    pub governance_decision: Option<String>,
+    pub governance_reason_code: Option<String>,
+    pub next_eligible_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2788,4 +2796,49 @@ pub struct SkillAuthoringDryRunSnapshot {
     pub requirements: Vec<SkillAuthoringRequirementSnapshot>,
     pub would_require: Vec<SkillAuthoringWouldRequireSnapshot>,
     pub side_effects: SkillAuthoringReasonCode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelPairingChallengeSnapshot {
+    pub pairing_challenge_id: String,
+    pub channel_trace_id: Option<String>,
+    pub adapter_id: String,
+    pub external_user_summary: String,
+    pub external_thread_summary: String,
+    pub state: String,
+    pub attempt_count: u32,
+    pub max_attempts: u32,
+    pub expires_at: String,
+    pub disposition: String,
+    pub reason_code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelTraceSnapshot {
+    pub trace_state: String,
+    pub channel_trace_id: Option<String>,
+    pub adapter_id: Option<String>,
+    pub ingress_disposition: Option<String>,
+    pub delivery_state: Option<String>,
+    pub governance_reason_code: Option<String>,
+    pub provider_message_id_summary: Option<String>,
+    pub adapter_payload_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelTraceListItemSnapshot {
+    pub channel_trace_id: String,
+    pub adapter_id: String,
+    pub channel_kind: String,
+    pub ingress_disposition: Option<String>,
+    pub delivery_state: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelBindingStatusSnapshot {
+    pub identity_binding: Option<ChannelIdentityBindingSnapshot>,
+    pub thread_binding: Option<ChannelThreadBindingSnapshot>,
+    pub latest_decision: Option<ChannelBindingDecisionSnapshot>,
 }

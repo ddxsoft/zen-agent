@@ -29,7 +29,7 @@ use zen_agent_proto::control::{
     CanaryPromotionRecordSnapshot as ProtoCanaryPromotionRecordSnapshot, CancelChildTaskRequest,
     CancelFollowUpRequest, CancelRecurringTriggerRequest, CancelScheduleIntentRequest,
     CancelTaskGraphRequest, CancelTaskRequest,
-    ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
+    ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot, ChannelPairingChallengeSnapshot as ProtoChannelPairingChallengeSnapshot, ChannelTraceListItemSnapshot as ProtoChannelTraceListItemSnapshot, ChannelTraceSnapshot as ProtoChannelTraceSnapshot,
     ChannelDeliveryWorkerStatusSnapshot as ProtoChannelDeliveryWorkerStatusSnapshot,
     ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
     ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
@@ -446,6 +446,10 @@ pub(crate) fn map_channel_snapshot(channel: ProtoChannelSnapshot) -> ChannelSnap
         state: channel.state,
         risk_class: channel.risk_class,
         capabilities: channel.capabilities,
+        channel_trace_id: channel.channel_trace_id,
+        governance_decision: channel.governance_decision,
+        governance_reason_code: channel.governance_reason_code,
+        next_eligible_at: channel.next_eligible_at,
     }
 }
 
@@ -523,9 +527,57 @@ pub(crate) fn map_channel_delivery_attempt_snapshot(
         last_error: attempt.last_error,
         terminal_reason: attempt.terminal_reason,
         adapter_payload_hash: attempt.adapter_payload_hash,
+        channel_trace_id: attempt.channel_trace_id,
+        governance_decision: attempt.governance_decision,
+        governance_reason_code: attempt.governance_reason_code,
+        next_eligible_at: attempt.next_eligible_at,
     }
 }
 
+pub(crate) fn map_channel_pairing_challenge_snapshot(
+    snapshot: ProtoChannelPairingChallengeSnapshot,
+) -> ChannelPairingChallengeSnapshot {
+    ChannelPairingChallengeSnapshot {
+        pairing_challenge_id: snapshot.pairing_challenge_id,
+        channel_trace_id: snapshot.channel_trace_id,
+        adapter_id: snapshot.adapter_id,
+        external_user_summary: snapshot.external_user_summary,
+        external_thread_summary: snapshot.external_thread_summary,
+        state: snapshot.state,
+        attempt_count: snapshot.attempt_count,
+        max_attempts: snapshot.max_attempts,
+        expires_at: snapshot.expires_at,
+        disposition: snapshot.disposition,
+        reason_code: snapshot.reason_code,
+    }
+}
+
+pub(crate) fn map_channel_trace_snapshot(snapshot: ProtoChannelTraceSnapshot) -> ChannelTraceSnapshot {
+    ChannelTraceSnapshot {
+        trace_state: snapshot.trace_state,
+        channel_trace_id: snapshot.channel_trace_id,
+        adapter_id: snapshot.adapter_id,
+        ingress_disposition: snapshot.ingress_disposition,
+        delivery_state: snapshot.delivery_state,
+        governance_reason_code: snapshot.governance_reason_code,
+        provider_message_id_summary: snapshot.provider_message_id_summary,
+        adapter_payload_hash: snapshot.adapter_payload_hash,
+    }
+}
+
+pub(crate) fn map_channel_trace_list_item_snapshot(
+    snapshot: ProtoChannelTraceListItemSnapshot,
+) -> ChannelTraceListItemSnapshot {
+    ChannelTraceListItemSnapshot {
+        channel_trace_id: snapshot.channel_trace_id,
+        adapter_id: snapshot.adapter_id,
+        channel_kind: snapshot.channel_kind,
+        ingress_disposition: snapshot.ingress_disposition,
+        delivery_state: snapshot.delivery_state,
+        created_at: snapshot.created_at,
+        updated_at: snapshot.updated_at,
+    }
+}
 pub(crate) fn map_channel_delivery_tick_snapshot(
     reply: TickChannelDeliveryReply,
 ) -> ChannelDeliveryTickSnapshot {
