@@ -17,9 +17,9 @@ use zen_agent_ports::{
 
 use crate::{
     app::contracts::{
-        ChannelSessionResolver, MemorySessionReader, RuntimeEventJournal,
-        SessionDiagnosticsBaseInput, SessionDiagnosticsReader, SessionRuntimeReader,
-        StewardshipSessionReader,
+        ChannelControlSessionPort, ChannelSessionInterruptOutcome, ChannelSessionResolver,
+        MemorySessionReader, RuntimeEventJournal, SessionDiagnosticsBaseInput,
+        SessionDiagnosticsReader, SessionRuntimeReader, StewardshipSessionReader,
     },
     build_bootstrap_workspace,
     memory::workflow::retrieval::CapturedMessagesPort,
@@ -48,6 +48,27 @@ pub(crate) struct SessionServiceDeps {
 #[derive(Clone)]
 pub(crate) struct SessionService {
     deps: SessionServiceDeps,
+}
+
+#[async_trait]
+impl ChannelControlSessionPort for SessionService {
+    async fn interrupt_channel_session(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<ChannelSessionInterruptOutcome> {
+        let before = self
+            .deps
+            .sessions
+            .get_session(session_id)
+            .await?
+            .ok_or_else(|| anyhow!("session not found"))?;
+        let changed = before.lifecycle_state != SessionLifecycleState::Interrupted;
+        let interrupted = self.interrupt_session(session_id.0.to_string()).await?;
+        Ok(ChannelSessionInterruptOutcome {
+            lifecycle_state: interrupted.lifecycle_state,
+            changed,
+        })
+    }
 }
 
 impl SessionService {

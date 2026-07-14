@@ -11,8 +11,9 @@ use crate::{
     },
     channel::api::{
         ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
-        ConfigureChannelPairingRequest, FeishuCallbackIngressRequest, FeishuCallbackIngressResult,
-        FeishuTransportCheckRequest, GatewaySubmitPromptResult, SubmitChannelPairingRequest,
+        ConfigureChannelImControlsRequest, ConfigureChannelPairingRequest,
+        FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
+        GatewaySubmitPromptResult, SubmitChannelPairingRequest,
     },
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
@@ -54,6 +55,10 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         cursor: Option<String>,
         limit: usize,
     ) -> Result<ChannelTransportPollWorkflow>;
+    async fn configure_channel_im_controls(
+        &self,
+        request: ConfigureChannelImControlsRequest,
+    ) -> Result<ChannelSnapshot>;
     async fn configure_channel_pairing(
         &self,
         request: ConfigureChannelPairingRequest,
@@ -286,6 +291,13 @@ impl<'a> ChannelAppService<'a> {
                 .await?;
         }
         Ok(workflow.snapshot)
+    }
+
+    pub async fn configure_channel_im_controls(
+        &self,
+        request: ConfigureChannelImControlsRequest,
+    ) -> Result<ChannelSnapshot> {
+        self.runtime.configure_channel_im_controls(request).await
     }
 
     pub async fn configure_channel_pairing(

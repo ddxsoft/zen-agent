@@ -20,17 +20,18 @@ use zen_agent_ports::{
 use crate::{
     app::{
         contracts::{
-            AggregatedChannelDiagnosticsInput, ChannelDiagnosticsReader, ChannelSessionResolver,
-            ChannelTaskReader, SessionChannelDiagnosticsInput, StewardshipChannelReader,
+            AggregatedChannelDiagnosticsInput, ChannelControlSessionPort, ChannelDiagnosticsReader,
+            ChannelSessionResolver, ChannelTaskReader, SessionChannelDiagnosticsInput,
+            StewardshipChannelReader,
         },
         core_types::{GatewayIngressContext, PreparedSubmitForSessionInput, PromptExecutionMode},
     },
     channel::{
         api::{
             ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
-            ConfigureChannelPairingRequest, FeishuCallbackIngressRequest,
-            FeishuCallbackIngressResult, FeishuTransportCheckRequest, GatewaySubmitPromptResult,
-            SubmitChannelPairingRequest,
+            ConfigureChannelImControlsRequest, ConfigureChannelPairingRequest,
+            FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
+            GatewaySubmitPromptResult, SubmitChannelPairingRequest,
         },
         snapshot::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
@@ -42,8 +43,8 @@ use crate::{
             QueuedChannelDeliverySnapshot,
         },
         workflow::{
-            binding as binding_workflow, delivery as delivery_workflow,
-            feishu_callback as feishu_callback_workflow,
+            binding as binding_workflow, control as control_workflow,
+            delivery as delivery_workflow, feishu_callback as feishu_callback_workflow,
             feishu_transport_check as feishu_transport_check_workflow, ingress as ingress_workflow,
             pairing as pairing_workflow, stream as stream_workflow, trace as trace_workflow,
         },
@@ -65,6 +66,7 @@ pub(crate) struct ChannelServiceDeps {
     pub channel_traces: Arc<dyn ChannelTraceStorePort>,
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub sessions: Arc<dyn ChannelSessionResolver>,
+    pub control_sessions: Arc<dyn ChannelControlSessionPort>,
     pub tasks: Arc<dyn ChannelTaskReader>,
     pub extension_catalog: Arc<dyn ExtensionCatalogPort>,
     pub transport_registry: Arc<dyn ChannelTransportRegistryPort>,
@@ -153,11 +155,12 @@ impl ChannelService {
             &self.deps.channel_traces,
             &self.deps.credential_pool,
             &self.deps.sessions,
+            &self.deps.control_sessions,
             &self.deps.tasks,
             &self.deps.extension_catalog,
             &self.deps.transport_registry,
         );
-        9
+        10
     }
 
     pub(crate) async fn inspect_channel_trace(
@@ -465,6 +468,13 @@ impl ChannelService {
             details: result.details,
             checked_at: result.checked_at,
         })
+    }
+
+    pub(crate) async fn configure_channel_im_controls(
+        &self,
+        request: ConfigureChannelImControlsRequest,
+    ) -> Result<ChannelSnapshot> {
+        control_workflow::configure_channel_im_controls(self.deps.channels.as_ref(), request).await
     }
 
     pub(crate) async fn configure_channel_pairing(
@@ -1264,6 +1274,7 @@ pub(crate) fn build_channel_snapshot(channel: Channel) -> ChannelSnapshot {
             .into_iter()
             .map(|capability| capability.as_str().to_owned())
             .collect(),
+        im_controls_enabled: channel.im_controls_enabled,
     }
 }
 

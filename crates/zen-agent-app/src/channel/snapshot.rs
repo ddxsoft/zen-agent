@@ -96,6 +96,18 @@ pub struct ChannelSnapshot {
     pub state: String,
     pub risk_class: String,
     pub capabilities: Vec<String>,
+    pub im_controls_enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelControlSnapshot {
+    pub channel_trace_id: Option<String>,
+    pub command_kind: String,
+    pub disposition: String,
+    pub reason_code: String,
+    pub response_queue_failed: bool,
+    pub egress_event_id: Option<String>,
+    pub delivery_attempt_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

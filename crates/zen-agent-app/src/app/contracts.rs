@@ -802,6 +802,20 @@ pub(crate) trait McpCatalogRegistryReader: Send + Sync {
     ) -> Result<crate::mcp::catalog_projection::McpSnapshotRegistryProjection>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChannelSessionInterruptOutcome {
+    pub lifecycle_state: String,
+    pub changed: bool,
+}
+
+#[async_trait]
+pub(crate) trait ChannelControlSessionPort: Send + Sync {
+    async fn interrupt_channel_session(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<ChannelSessionInterruptOutcome>;
+}
+
 #[async_trait]
 pub(crate) trait ChannelSessionResolver: Send + Sync {
     async fn create_channel_session(&self) -> Result<SessionRecord>;
@@ -1100,5 +1114,39 @@ mod tests {
         }
 
         accepts_contracts(None, None, None, None, None, None, None, None, None);
+    }
+}
+
+#[cfg(test)]
+mod channel_control_contract_tests {
+    use super::{ChannelControlSessionPort, ChannelSessionInterruptOutcome};
+    use anyhow::Result;
+    use async_trait::async_trait;
+    use uuid::Uuid;
+    use zen_agent_domain::SessionId;
+
+    struct StubControlSessions;
+
+    #[async_trait]
+    impl ChannelControlSessionPort for StubControlSessions {
+        async fn interrupt_channel_session(
+            &self,
+            _session_id: &SessionId,
+        ) -> Result<ChannelSessionInterruptOutcome> {
+            Ok(ChannelSessionInterruptOutcome {
+                lifecycle_state: "INTERRUPTED".to_owned(),
+                changed: false,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn channel_control_session_port_shape_is_focused() -> Result<()> {
+        let outcome = StubControlSessions
+            .interrupt_channel_session(&SessionId(Uuid::new_v4()))
+            .await?;
+        assert_eq!(outcome.lifecycle_state, "INTERRUPTED");
+        assert!(!outcome.changed);
+        Ok(())
     }
 }

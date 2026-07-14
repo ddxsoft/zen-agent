@@ -484,6 +484,7 @@ impl RuntimeServices {
             channel_traces: handles.channel_traces.clone(),
             credential_pool: options.credential_pool.clone(),
             sessions: session.clone(),
+            control_sessions: session.clone(),
             tasks: task.clone(),
             extension_catalog: handles.extensions.clone(),
             transport_registry: handles.channel_transport_registry.clone(),
@@ -1032,6 +1033,16 @@ impl RuntimeArchitecture {
                 prompt_text,
                 skill_names,
             )
+            .await
+    }
+
+    pub(crate) async fn configure_channel_im_controls(
+        &self,
+        request: crate::channel::api::ConfigureChannelImControlsRequest,
+    ) -> anyhow::Result<crate::channel::snapshot::ChannelSnapshot> {
+        self.services
+            .channel
+            .configure_channel_im_controls(request)
             .await
     }
 

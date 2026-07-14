@@ -58,17 +58,18 @@ pub use autonomy::snapshot::{
 };
 pub use channel::api::{
     ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult, ChannelPairingAction,
-    ConfigureChannelPairingRequest, FeishuCallbackIngressRequest, FeishuCallbackIngressResult,
-    FeishuTransportCheckRequest, GatewaySubmitPromptResult, SubmitChannelPairingRequest,
+    ConfigureChannelImControlsRequest, ConfigureChannelPairingRequest,
+    FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
+    GatewaySubmitPromptResult, SubmitChannelPairingRequest,
 };
 pub use channel::snapshot::build_channel_pairing_snapshot;
 pub use channel::snapshot::{
-    ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
-    ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelPairingSnapshot,
-    ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
-    ChannelTraceListItemSnapshot, ChannelTraceSnapshot, ChannelTransportPollSnapshot,
-    ChannelTransportTestSnapshot, FeishuProductionConfigSnapshot, FeishuTransportCheckSnapshot,
-    QueuedChannelDeliverySnapshot,
+    ChannelBindingDecisionSnapshot, ChannelControlSnapshot, ChannelDeliveryAttemptSnapshot,
+    ChannelDeliveryTickResult, ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
+    ChannelPairingSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
+    ChannelThreadBindingSnapshot, ChannelTraceListItemSnapshot, ChannelTraceSnapshot,
+    ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, FeishuProductionConfigSnapshot,
+    FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
 };
 pub use channel::workflow::stream::{
     run_channel_stream_supervisor, ChannelStreamSupervisorConfig, ChannelStreamSupervisorInput,

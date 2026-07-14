@@ -494,3 +494,30 @@ fn sqlite_url_from_path(path: PathBuf) -> String {
     let normalized = path.to_string_lossy().replace('\\', "/");
     format!("sqlite://{normalized}")
 }
+
+#[tokio::test]
+async fn channel_control_interrupt_reuses_idempotent_session_workflow() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let first = service
+        .session()
+        .interrupt_session(started.session_id.clone())
+        .await?;
+    let repeated = service
+        .session()
+        .interrupt_session(started.session_id.clone())
+        .await?;
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 1)
+        .await?;
+
+    assert_eq!(first.lifecycle_state, "INTERRUPTED");
+    assert_eq!(repeated.lifecycle_state, "INTERRUPTED");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_kind, "SessionInterrupted");
+    Ok(())
+}

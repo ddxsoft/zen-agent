@@ -5,6 +5,7 @@ pub mod snapshot;
 
 pub mod workflow {
     pub mod binding;
+    pub mod control;
     pub mod delivery;
     pub mod feishu_callback;
     pub mod feishu_transport_check;

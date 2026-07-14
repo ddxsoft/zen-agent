@@ -71,6 +71,12 @@ pub struct FeishuTransportCheckRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigureChannelImControlsRequest {
+    pub adapter_id: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigureChannelPairingRequest {
     pub adapter_id: String,
     pub policy: zen_agent_domain::ChannelPairingPolicy,
