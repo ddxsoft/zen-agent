@@ -3380,12 +3380,46 @@ fn unified_ingress_proto_is_additive_and_route_specific() {
     ));
 
     let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    let request_block = proto
+        .split_once("message SubmitIngressRequest {")
+        .and_then(|(_, rest)| rest.split_once("\n}"))
+        .map(|(block, _)| block)
+        .expect("SubmitIngressRequest block");
     for declaration in [
+        "string ingress_kind = 1;",
+        "string adapter_id = 2;",
         "optional string external_message_id = 3;",
+        "string external_thread_id = 4;",
         "optional string external_user_id = 5;",
+        "string text = 6;",
         "optional string attachments_json = 7;",
+        "repeated string skill_names = 8;",
+    ] {
+        assert!(
+            request_block.contains(declaration),
+            "missing request declaration: {declaration}"
+        );
+    }
+
+    let reply_block = proto
+        .split_once("message SubmitIngressReply {")
+        .and_then(|(_, rest)| rest.split_once("\n}"))
+        .map(|(block, _)| block)
+        .expect("SubmitIngressReply block");
+    for declaration in [
+        "string ingress_kind = 1;",
+        "string adapter_id = 2;",
+        "oneof result {",
         "SubmitGatewayPromptReply gateway_result = 3;",
         "SubmitChannelIngressReply channel_result = 4;",
+    ] {
+        assert!(
+            reply_block.contains(declaration),
+            "missing reply declaration: {declaration}"
+        );
+    }
+
+    for declaration in [
         "rpc SubmitIngress(SubmitIngressRequest) returns (SubmitIngressReply);",
         "rpc SubmitGatewayPrompt(SubmitGatewayPromptRequest) returns (SubmitGatewayPromptReply);",
         "rpc SubmitChannelIngress(SubmitChannelIngressRequest) returns (SubmitChannelIngressReply);",
