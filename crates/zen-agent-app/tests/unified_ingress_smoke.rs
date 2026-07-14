@@ -177,3 +177,114 @@ async fn unified_gateway_preserves_interrupted_session_rejection() -> anyhow::Re
     assert!(error.to_string().contains("session interrupted"));
     Ok(())
 }
+
+#[tokio::test]
+async fn unified_channel_preserves_review_active_and_duplicate_lineage() -> anyhow::Result<()> {
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    app.channel().ensure_builtin_channel_seeds().await?;
+    app.channel()
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+
+    let SubmitIngressResult::Channel(review) = app
+        .channel()
+        .submit_ingress(channel_request(
+            "feishu.default",
+            "unified-review",
+            "unified-thread",
+        ))
+        .await?
+    else {
+        panic!("expected channel result");
+    };
+    assert_eq!(review.binding_state, "REVIEW_NEEDED");
+    assert!(review.task_id.is_empty());
+    assert!(review.channel_trace_id.is_some());
+
+    app.channel()
+        .approve_channel_binding(zen_agent_app::ChannelBindingReviewRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "unified-user".to_owned(),
+            external_thread_id: "unified-thread".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve unified ingress fixture".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let active_request = channel_request("feishu.default", "unified-active", "unified-thread");
+    let SubmitIngressResult::Channel(active) =
+        app.channel().submit_ingress(active_request.clone()).await?
+    else {
+        panic!("expected channel result");
+    };
+    let SubmitIngressResult::Channel(duplicate) =
+        app.channel().submit_ingress(active_request).await?
+    else {
+        panic!("expected channel result");
+    };
+
+    assert_eq!(active.binding_state, "ACTIVE");
+    assert!(!active.task_id.is_empty());
+    assert!(duplicate.duplicate_ingress);
+    assert_eq!(duplicate.task_id, active.task_id);
+    assert_eq!(duplicate.channel_trace_id, active.channel_trace_id);
+    assert_eq!(app.task().list_tasks().await?.len(), 1);
+    assert_eq!(
+        app.channel()
+            .list_channel_traces(Some("feishu.default"), 10)
+            .await?
+            .len(),
+        2
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn unified_channel_preserves_im_control_before_task_routing() -> anyhow::Result<()> {
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    app.channel().ensure_builtin_channel_seeds().await?;
+    app.channel()
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    app.channel()
+        .configure_channel_im_controls(zen_agent_app::ConfigureChannelImControlsRequest {
+            adapter_id: "feishu.default".to_owned(),
+            enabled: true,
+        })
+        .await?;
+    app.channel()
+        .approve_channel_binding(zen_agent_app::ChannelBindingReviewRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "unified-user".to_owned(),
+            external_thread_id: "unified-control".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve unified control fixture".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    let mut request = channel_request(
+        "feishu.default",
+        "unified-control-message",
+        "unified-control",
+    );
+    request.text = "#zen status".to_owned();
+
+    let SubmitIngressResult::Channel(result) = app.channel().submit_ingress(request).await? else {
+        panic!("expected channel result");
+    };
+    assert!(result.task_id.is_empty());
+    assert_eq!(result.command_kind.as_deref(), Some("status"));
+    assert_eq!(
+        result.command_outcome.as_deref(),
+        Some("control.status.ready")
+    );
+    assert!(app.task().list_tasks().await?.is_empty());
+    Ok(())
+}
