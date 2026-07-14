@@ -820,11 +820,32 @@ pub(crate) enum ChannelCommand {
         adapter_id: String,
         #[arg(long, default_value_t = 20)]
         limit: usize,
-    },    PairingList { adapter_id: Option<String>, #[arg(default_value_t = 20)] limit: usize },
-    PairingSubmit { adapter_id: String, external_user_id: String, external_thread_id: String, code: String, #[arg(default_value = "APPROVE")] action: String },
-    BindingStatus { adapter_id: String, external_user_id: String, external_thread_id: String },
-    TraceInspect { channel_trace_id: String },
-    TraceList { #[arg(default_value_t = 20)] limit: usize },
+    },
+    PairingList {
+        adapter_id: Option<String>,
+        #[arg(default_value_t = 20)]
+        limit: usize,
+    },
+    PairingSubmit {
+        adapter_id: String,
+        external_user_id: String,
+        external_thread_id: String,
+        code: String,
+        #[arg(default_value = "APPROVE")]
+        action: String,
+    },
+    BindingStatus {
+        adapter_id: String,
+        external_user_id: String,
+        external_thread_id: String,
+    },
+    TraceInspect {
+        channel_trace_id: String,
+    },
+    TraceList {
+        #[arg(default_value_t = 20)]
+        limit: usize,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -3675,11 +3696,53 @@ async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                     zen_agent_cli::run_channel_delivery_tick_command(endpoint, limit).await?
                 );
             }
-            ChannelCommand::PairingList { adapter_id, limit } => print!("{}", zen_agent_cli::run_channel_pairing_list_command(endpoint, adapter_id, limit).await?),
-            ChannelCommand::PairingSubmit { adapter_id, external_user_id, external_thread_id, code, action } => print!("{}", zen_agent_cli::run_channel_pairing_submit_command(endpoint, adapter_id, external_user_id, external_thread_id, code, action).await?),
-            ChannelCommand::BindingStatus { adapter_id, external_user_id, external_thread_id } => print!("{}", zen_agent_cli::run_channel_binding_status_command(endpoint, adapter_id, external_user_id, external_thread_id).await?),
-            ChannelCommand::TraceInspect { channel_trace_id } => print!("{}", zen_agent_cli::run_channel_trace_inspect_command(endpoint, channel_trace_id).await?),
-            ChannelCommand::TraceList { limit } => print!("{}", zen_agent_cli::run_channel_trace_list_command(endpoint, limit).await?),            ChannelCommand::TransportDeliveryTick { adapter_id, limit } => {
+            ChannelCommand::PairingList { adapter_id, limit } => print!(
+                "{}",
+                zen_agent_cli::run_channel_pairing_list_command(endpoint, adapter_id, limit)
+                    .await?
+            ),
+            ChannelCommand::PairingSubmit {
+                adapter_id,
+                external_user_id,
+                external_thread_id,
+                code,
+                action,
+            } => print!(
+                "{}",
+                zen_agent_cli::run_channel_pairing_submit_command(
+                    endpoint,
+                    adapter_id,
+                    external_user_id,
+                    external_thread_id,
+                    code,
+                    action
+                )
+                .await?
+            ),
+            ChannelCommand::BindingStatus {
+                adapter_id,
+                external_user_id,
+                external_thread_id,
+            } => print!(
+                "{}",
+                zen_agent_cli::run_channel_binding_status_command(
+                    endpoint,
+                    adapter_id,
+                    external_user_id,
+                    external_thread_id
+                )
+                .await?
+            ),
+            ChannelCommand::TraceInspect { channel_trace_id } => print!(
+                "{}",
+                zen_agent_cli::run_channel_trace_inspect_command(endpoint, channel_trace_id)
+                    .await?
+            ),
+            ChannelCommand::TraceList { limit } => print!(
+                "{}",
+                zen_agent_cli::run_channel_trace_list_command(endpoint, limit).await?
+            ),
+            ChannelCommand::TransportDeliveryTick { adapter_id, limit } => {
                 print!(
                     "{}",
                     zen_agent_cli::run_channel_transport_delivery_tick_command(

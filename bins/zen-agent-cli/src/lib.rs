@@ -6450,27 +6450,99 @@ pub async fn run_skills_dry_run_json_command(
     format_skill_authoring_dry_run_json(&snapshot)
 }
 
-pub async fn run_channel_pairing_list_command(endpoint: String, adapter_id: Option<String>, limit: usize) -> Result<String> {
+pub async fn run_channel_pairing_list_command(
+    endpoint: String,
+    adapter_id: Option<String>,
+    limit: usize,
+) -> Result<String> {
     let rows = client::list_channel_pairing_challenges(endpoint, adapter_id, limit).await?;
-    Ok(rows.into_iter().map(|row| format!("{} {} {} {}\n", row.pairing_challenge_id, row.state, row.disposition, row.reason_code)).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            format!(
+                "{} {} {} {}\n",
+                row.pairing_challenge_id, row.state, row.disposition, row.reason_code
+            )
+        })
+        .collect())
 }
 
-pub async fn run_channel_pairing_submit_command(endpoint: String, adapter_id: String, external_user_id: String, external_thread_id: String, code: String, action: String) -> Result<String> {
-    let row = client::submit_pairing_code(endpoint, adapter_id, external_user_id, external_thread_id, code, action).await?;
-    Ok(format!("{} {} {}\n", row.state, row.disposition, row.reason_code))
+pub async fn run_channel_pairing_submit_command(
+    endpoint: String,
+    adapter_id: String,
+    external_user_id: String,
+    external_thread_id: String,
+    code: String,
+    action: String,
+) -> Result<String> {
+    let row = client::submit_pairing_code(
+        endpoint,
+        adapter_id,
+        external_user_id,
+        external_thread_id,
+        code,
+        action,
+    )
+    .await?;
+    Ok(format!(
+        "{} {} {}\n",
+        row.state, row.disposition, row.reason_code
+    ))
 }
 
-pub async fn run_channel_binding_status_command(endpoint: String, adapter_id: String, external_user_id: String, external_thread_id: String) -> Result<String> {
-    let row = client::get_channel_binding_status(endpoint, adapter_id, external_user_id, external_thread_id).await?;
-    Ok(format!("identity={} thread={} decision={}\n", row.identity_binding.map(|value| value.state).unwrap_or_else(|| "UNAVAILABLE".to_owned()), row.thread_binding.map(|value| value.state).unwrap_or_else(|| "UNAVAILABLE".to_owned()), row.latest_decision.map(|value| value.decision_kind).unwrap_or_else(|| "UNAVAILABLE".to_owned())))
+pub async fn run_channel_binding_status_command(
+    endpoint: String,
+    adapter_id: String,
+    external_user_id: String,
+    external_thread_id: String,
+) -> Result<String> {
+    let row = client::get_channel_binding_status(
+        endpoint,
+        adapter_id,
+        external_user_id,
+        external_thread_id,
+    )
+    .await?;
+    Ok(format!(
+        "identity={} thread={} decision={}\n",
+        row.identity_binding
+            .map(|value| value.state)
+            .unwrap_or_else(|| "UNAVAILABLE".to_owned()),
+        row.thread_binding
+            .map(|value| value.state)
+            .unwrap_or_else(|| "UNAVAILABLE".to_owned()),
+        row.latest_decision
+            .map(|value| value.decision_kind)
+            .unwrap_or_else(|| "UNAVAILABLE".to_owned())
+    ))
 }
 
-pub async fn run_channel_trace_inspect_command(endpoint: String, channel_trace_id: String) -> Result<String> {
+pub async fn run_channel_trace_inspect_command(
+    endpoint: String,
+    channel_trace_id: String,
+) -> Result<String> {
     let row = client::inspect_channel_trace(endpoint, channel_trace_id).await?;
-    Ok(format!("trace={} ingress={} delivery={} governance={}\n", row.channel_trace_id.unwrap_or_else(|| "unavailable".to_owned()), row.ingress_disposition.unwrap_or_default(), row.delivery_state.unwrap_or_default(), row.governance_reason_code.unwrap_or_default()))
+    Ok(format!(
+        "trace={} ingress={} delivery={} governance={}\n",
+        row.channel_trace_id
+            .unwrap_or_else(|| "unavailable".to_owned()),
+        row.ingress_disposition.unwrap_or_default(),
+        row.delivery_state.unwrap_or_default(),
+        row.governance_reason_code.unwrap_or_default()
+    ))
 }
 
 pub async fn run_channel_trace_list_command(endpoint: String, limit: usize) -> Result<String> {
     let rows = client::list_channel_traces(endpoint, limit).await?;
-    Ok(rows.into_iter().map(|row| format!("{} {} {}\n", row.channel_trace_id, row.adapter_id, row.delivery_state.unwrap_or_default())).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            format!(
+                "{} {} {}\n",
+                row.channel_trace_id,
+                row.adapter_id,
+                row.delivery_state.unwrap_or_default()
+            )
+        })
+        .collect())
 }

@@ -1,28 +1,32 @@
 use crate::error::ClientError;
 use crate::mapping::{
-    map_channel_binding_decision_snapshot, map_channel_delivery_attempt_snapshot, map_channel_pairing_challenge_snapshot, map_channel_trace_list_item_snapshot, map_channel_trace_snapshot,
+    map_channel_binding_decision_snapshot, map_channel_delivery_attempt_snapshot,
     map_channel_delivery_tick_snapshot, map_channel_delivery_worker_status_snapshot,
     map_channel_identity_binding_snapshot, map_channel_ingress_diagnostic_snapshot,
-    map_channel_snapshot, map_channel_thread_binding_snapshot,
-    map_channel_transport_delivery_tick_snapshot, map_channel_transport_poll_snapshot,
-    map_channel_transport_test_snapshot,
+    map_channel_pairing_challenge_snapshot, map_channel_snapshot,
+    map_channel_thread_binding_snapshot, map_channel_trace_list_item_snapshot,
+    map_channel_trace_snapshot, map_channel_transport_delivery_tick_snapshot,
+    map_channel_transport_poll_snapshot, map_channel_transport_test_snapshot,
 };
 use crate::snapshots::{
-    ChannelBindingDecisionSnapshot, ChannelBindingResetSnapshot, ChannelBindingStatusSnapshot, ChannelBindingsSnapshot, ChannelPairingChallengeSnapshot, ChannelTraceListItemSnapshot, ChannelTraceSnapshot,
-    ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickSnapshot,
+    ChannelBindingDecisionSnapshot, ChannelBindingResetSnapshot, ChannelBindingStatusSnapshot,
+    ChannelBindingsSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickSnapshot,
     ChannelDeliveryWorkerStatusSnapshot, ChannelIngressDiagnosticSnapshot,
-    ChannelIngressSubmitSnapshot, ChannelSnapshot, ChannelTestResultSnapshot,
-    ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot, ChannelTransportTestResultSnapshot,
+    ChannelIngressSubmitSnapshot, ChannelPairingChallengeSnapshot, ChannelSnapshot,
+    ChannelTestResultSnapshot, ChannelThreadBindingSnapshot, ChannelTraceListItemSnapshot,
+    ChannelTraceSnapshot, ChannelTransportPollSnapshot, ChannelTransportTestResultSnapshot,
     FeishuCheckSnapshot,
 };
 use zen_agent_proto::control::{
     channel_control_client::ChannelControlClient, ApproveChannelBindingRequest,
-    GetChannelBindingStatusRequest, GetChannelDeliveryWorkerStatusRequest, InspectChannelTraceRequest, ListChannelBindingDecisionsRequest, ListChannelPairingChallengesRequest, ListChannelTracesRequest,
-    ListChannelBindingsRequest, ListChannelDeliveryAttemptsRequest,
-    ListChannelIngressDiagnosticsRequest, ListChannelThreadBindingsRequest, ListChannelsRequest,
-    PollChannelTransportRequest, RebindChannelThreadRequest, RejectChannelBindingRequest,
-    ResetChannelBindingRequest, RunFeishuTransportCheckRequest, SetChannelEnabledRequest,
-    SubmitChannelIngressRequest, SubmitPairingCodeRequest, TestChannelRequest, TestChannelTransportRequest,
+    GetChannelBindingStatusRequest, GetChannelDeliveryWorkerStatusRequest,
+    InspectChannelTraceRequest, ListChannelBindingDecisionsRequest, ListChannelBindingsRequest,
+    ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsRequest,
+    ListChannelPairingChallengesRequest, ListChannelThreadBindingsRequest,
+    ListChannelTracesRequest, ListChannelsRequest, PollChannelTransportRequest,
+    RebindChannelThreadRequest, RejectChannelBindingRequest, ResetChannelBindingRequest,
+    RunFeishuTransportCheckRequest, SetChannelEnabledRequest, SubmitChannelIngressRequest,
+    SubmitPairingCodeRequest, TestChannelRequest, TestChannelTransportRequest,
     TickChannelDeliveryRequest, TickChannelTransportDeliveryRequest,
 };
 
@@ -36,8 +40,24 @@ pub async fn submit_pairing_code(
 ) -> Result<ChannelPairingChallengeSnapshot, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut client = ChannelControlClient::new(channel);
-    let reply = client.submit_pairing_code(SubmitPairingCodeRequest { adapter_id, external_user_id, external_thread_id, code, action }).await.map_err(crate::connect::map_status)?.into_inner();
-    reply.snapshot.map(map_channel_pairing_challenge_snapshot).ok_or_else(|| ClientError::RpcFailed { code: "MISSING_FIELD".to_owned(), message: "channel pairing snapshot missing".to_owned() })
+    let reply = client
+        .submit_pairing_code(SubmitPairingCodeRequest {
+            adapter_id,
+            external_user_id,
+            external_thread_id,
+            code,
+            action,
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    reply
+        .snapshot
+        .map(map_channel_pairing_challenge_snapshot)
+        .ok_or_else(|| ClientError::RpcFailed {
+            code: "MISSING_FIELD".to_owned(),
+            message: "channel pairing snapshot missing".to_owned(),
+        })
 }
 
 pub async fn list_channel_pairing_challenges(
@@ -47,8 +67,19 @@ pub async fn list_channel_pairing_challenges(
 ) -> Result<Vec<ChannelPairingChallengeSnapshot>, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut client = ChannelControlClient::new(channel);
-    let reply = client.list_channel_pairing_challenges(ListChannelPairingChallengesRequest { adapter_id: adapter_id.unwrap_or_default(), limit: limit.clamp(1, 100) as u32 }).await.map_err(crate::connect::map_status)?.into_inner();
-    Ok(reply.challenges.into_iter().map(map_channel_pairing_challenge_snapshot).collect())
+    let reply = client
+        .list_channel_pairing_challenges(ListChannelPairingChallengesRequest {
+            adapter_id: adapter_id.unwrap_or_default(),
+            limit: limit.clamp(1, 100) as u32,
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    Ok(reply
+        .challenges
+        .into_iter()
+        .map(map_channel_pairing_challenge_snapshot)
+        .collect())
 }
 
 pub async fn get_channel_binding_status(
@@ -59,26 +90,66 @@ pub async fn get_channel_binding_status(
 ) -> Result<ChannelBindingStatusSnapshot, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut client = ChannelControlClient::new(channel);
-    let reply = client.get_channel_binding_status(GetChannelBindingStatusRequest { adapter_id, external_user_id, external_thread_id }).await.map_err(crate::connect::map_status)?.into_inner();
+    let reply = client
+        .get_channel_binding_status(GetChannelBindingStatusRequest {
+            adapter_id,
+            external_user_id,
+            external_thread_id,
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
     Ok(ChannelBindingStatusSnapshot {
-        identity_binding: reply.identity_binding.map(map_channel_identity_binding_snapshot),
-        thread_binding: reply.thread_binding.map(map_channel_thread_binding_snapshot),
-        latest_decision: reply.latest_decision.map(map_channel_binding_decision_snapshot),
+        identity_binding: reply
+            .identity_binding
+            .map(map_channel_identity_binding_snapshot),
+        thread_binding: reply
+            .thread_binding
+            .map(map_channel_thread_binding_snapshot),
+        latest_decision: reply
+            .latest_decision
+            .map(map_channel_binding_decision_snapshot),
     })
 }
 
-pub async fn inspect_channel_trace(endpoint: String, channel_trace_id: String) -> Result<ChannelTraceSnapshot, ClientError> {
+pub async fn inspect_channel_trace(
+    endpoint: String,
+    channel_trace_id: String,
+) -> Result<ChannelTraceSnapshot, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut client = ChannelControlClient::new(channel);
-    let reply = client.inspect_channel_trace(InspectChannelTraceRequest { channel_trace_id }).await.map_err(crate::connect::map_status)?.into_inner();
-    reply.snapshot.map(map_channel_trace_snapshot).ok_or_else(|| ClientError::RpcFailed { code: "MISSING_FIELD".to_owned(), message: "channel trace snapshot missing".to_owned() })
+    let reply = client
+        .inspect_channel_trace(InspectChannelTraceRequest { channel_trace_id })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    reply
+        .snapshot
+        .map(map_channel_trace_snapshot)
+        .ok_or_else(|| ClientError::RpcFailed {
+            code: "MISSING_FIELD".to_owned(),
+            message: "channel trace snapshot missing".to_owned(),
+        })
 }
 
-pub async fn list_channel_traces(endpoint: String, limit: usize) -> Result<Vec<ChannelTraceListItemSnapshot>, ClientError> {
+pub async fn list_channel_traces(
+    endpoint: String,
+    limit: usize,
+) -> Result<Vec<ChannelTraceListItemSnapshot>, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut client = ChannelControlClient::new(channel);
-    let reply = client.list_channel_traces(ListChannelTracesRequest { limit: limit.clamp(1, 100) as u32 }).await.map_err(crate::connect::map_status)?.into_inner();
-    Ok(reply.traces.into_iter().map(map_channel_trace_list_item_snapshot).collect())
+    let reply = client
+        .list_channel_traces(ListChannelTracesRequest {
+            limit: limit.clamp(1, 100) as u32,
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    Ok(reply
+        .traces
+        .into_iter()
+        .map(map_channel_trace_list_item_snapshot)
+        .collect())
 }
 pub async fn list_channels(endpoint: String) -> Result<Vec<ChannelSnapshot>, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;

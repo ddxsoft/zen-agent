@@ -1318,7 +1318,7 @@ fn proto_exposes_v051_channel_binding_review_contract() {
             operator_id: "operator:test".to_owned(),
             created_at: "2026-05-14T00:00:00Z".to_owned(),
             channel_trace_id: None,
-            }),
+        }),
     };
     let diagnostics = zen_agent_proto::control::ListChannelIngressDiagnosticsReply {
         diagnostics: vec![zen_agent_proto::control::ChannelIngressDiagnosticSnapshot {
@@ -3320,7 +3320,10 @@ fn channel_m6_operator_proto_is_additive_and_bounded() {
         "optional string channel_trace_id",
         "optional string governance_reason_code",
     ] {
-        assert!(proto.contains(required), "missing M6 proto contract: {required}");
+        assert!(
+            proto.contains(required),
+            "missing M6 proto contract: {required}"
+        );
     }
     assert!(proto.contains("message ListChannelsRequest {}"));
 }

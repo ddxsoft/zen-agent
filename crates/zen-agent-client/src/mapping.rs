@@ -29,12 +29,15 @@ use zen_agent_proto::control::{
     CanaryPromotionRecordSnapshot as ProtoCanaryPromotionRecordSnapshot, CancelChildTaskRequest,
     CancelFollowUpRequest, CancelRecurringTriggerRequest, CancelScheduleIntentRequest,
     CancelTaskGraphRequest, CancelTaskRequest,
-    ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot, ChannelPairingChallengeSnapshot as ProtoChannelPairingChallengeSnapshot, ChannelTraceListItemSnapshot as ProtoChannelTraceListItemSnapshot, ChannelTraceSnapshot as ProtoChannelTraceSnapshot,
+    ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
     ChannelDeliveryWorkerStatusSnapshot as ProtoChannelDeliveryWorkerStatusSnapshot,
     ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
     ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
+    ChannelPairingChallengeSnapshot as ProtoChannelPairingChallengeSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot,
-    ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot, CheckProviderProfileRequest,
+    ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot,
+    ChannelTraceListItemSnapshot as ProtoChannelTraceListItemSnapshot,
+    ChannelTraceSnapshot as ProtoChannelTraceSnapshot, CheckProviderProfileRequest,
     CloseStewardshipGoalRequest, CommitMemoryImportanceRequest,
     CompatibilityEntry as ProtoCompatibilityEntry, CreateDelegatedTaskPlanRequest,
     CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
@@ -552,7 +555,9 @@ pub(crate) fn map_channel_pairing_challenge_snapshot(
     }
 }
 
-pub(crate) fn map_channel_trace_snapshot(snapshot: ProtoChannelTraceSnapshot) -> ChannelTraceSnapshot {
+pub(crate) fn map_channel_trace_snapshot(
+    snapshot: ProtoChannelTraceSnapshot,
+) -> ChannelTraceSnapshot {
     ChannelTraceSnapshot {
         trace_state: snapshot.trace_state,
         channel_trace_id: snapshot.channel_trace_id,

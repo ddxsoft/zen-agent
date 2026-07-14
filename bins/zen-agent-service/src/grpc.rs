@@ -30,11 +30,12 @@ use zen_agent_adapters::{
 };
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
-    ChannelIngressRequest, ChannelPairingAction, CompatibilityAppService, McpOperatorConfigCatalogInput,
-    McpOperatorConfigErrorInput, McpOperatorConfigInput, McpOperatorOAuthRegistrationSummary,
-    ProviderCheckRequest as AppProviderCheckRequest, ProviderCheckRunInput, ProviderCheckRunOutput,
-    ProviderCheckRunner, ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder, SubmitChannelPairingRequest,
-    ServiceShellAppService, ZenAgentApp,
+    ChannelIngressRequest, ChannelPairingAction, CompatibilityAppService,
+    McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
+    McpOperatorOAuthRegistrationSummary, ProviderCheckRequest as AppProviderCheckRequest,
+    ProviderCheckRunInput, ProviderCheckRunOutput, ProviderCheckRunner,
+    ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder, ServiceShellAppService,
+    SubmitChannelPairingRequest, ZenAgentApp,
 };
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ContextPolicySource, CredentialKind,
@@ -121,8 +122,9 @@ use zen_agent_proto::control::{
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, ForwardFeishuCallbackReply,
     ForwardFeishuCallbackRequest, GetAggregatedDiagnosticsReply, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelReply, GetAutonomyLevelRequest, GetCanaryPromotionAssessmentReply,
-    GetCanaryPromotionAssessmentRequest, GetChannelDeliveryWorkerStatusReply,
-    GetChannelDeliveryWorkerStatusRequest, GetChannelBindingStatusReply, GetChannelBindingStatusRequest, GetFollowUpReply, GetFollowUpRequest,
+    GetCanaryPromotionAssessmentRequest, GetChannelBindingStatusReply,
+    GetChannelBindingStatusRequest, GetChannelDeliveryWorkerStatusReply,
+    GetChannelDeliveryWorkerStatusRequest, GetFollowUpReply, GetFollowUpRequest,
     GetMcpAuthorizationStatusReply, GetMcpAuthorizationStatusRequest, GetMemoryQualityReply,
     GetMemoryQualityRequest, GetProfileFactReply, GetProfileFactRequest, GetProviderStatusReply,
     GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest, GetScheduleIntentReply,
@@ -136,36 +138,38 @@ use zen_agent_proto::control::{
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
     GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
     ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
-    InspectChannelTraceReply, InspectChannelTraceRequest, InspectDependencyPreparationReply, InspectDependencyPreparationRequest,
-    InspectExecutableSourceLifecycleReply, InspectExecutableSourceLifecycleRequest,
-    InspectMcpServerReply, InspectMcpServerRequest, InspectRemoteCatalogEntryReply,
-    InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply, InspectRemoteRegistryRequest,
-    InspectRuntimeCacheEntryReply, InspectRuntimeCacheEntryRequest, InspectSkillPackageReply,
-    InspectSkillPackageRequest, InterruptSessionReply, InterruptSessionRequest,
+    InspectChannelTraceReply, InspectChannelTraceRequest, InspectDependencyPreparationReply,
+    InspectDependencyPreparationRequest, InspectExecutableSourceLifecycleReply,
+    InspectExecutableSourceLifecycleRequest, InspectMcpServerReply, InspectMcpServerRequest,
+    InspectRemoteCatalogEntryReply, InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply,
+    InspectRemoteRegistryRequest, InspectRuntimeCacheEntryReply, InspectRuntimeCacheEntryRequest,
+    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
+    InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
     ListAutonomyAuditEventsReply, ListAutonomyAuditEventsRequest,
     ListCanaryPromotionAssessmentsReply, ListCanaryPromotionAssessmentsRequest,
     ListChannelBindingDecisionsReply, ListChannelBindingDecisionsRequest, ListChannelBindingsReply,
-    ListChannelPairingChallengesReply, ListChannelPairingChallengesRequest, ListChannelTracesReply, ListChannelTracesRequest,
     ListChannelBindingsRequest, ListChannelDeliveryAttemptsReply,
     ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsReply,
-    ListChannelIngressDiagnosticsRequest, ListChannelThreadBindingsReply,
-    ListChannelThreadBindingsRequest, ListChannelsReply, ListChannelsRequest,
-    ListCompatibilityReply, ListCompatibilityRequest, ListDelegationScopesReply,
-    ListDelegationScopesRequest, ListExtensionsReply, ListExtensionsRequest,
-    ListExternalSourceTrustPoliciesReply, ListExternalSourceTrustPoliciesRequest,
-    ListFollowUpsReply, ListFollowUpsRequest, ListGoalMemoryLinksReply, ListGoalMemoryLinksRequest,
-    ListLearningIntentsReply, ListLearningIntentsRequest, ListManagedRuntimesReply,
-    ListManagedRuntimesRequest, ListMcpServersReply, ListMcpServersRequest,
-    ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListMemoryImportanceReply,
-    ListMemoryImportanceRequest, ListModelsReply, ListModelsRequest, ListProfileFactsReply,
-    ListProfileFactsRequest, ListProviderProfilesReply, ListProviderProfilesRequest,
-    ListRememberedApprovalsReply, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesReply,
-    ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply, ListRemoteRegistriesRequest,
-    ListRemoteRegistryStagedProposalsReply, ListRemoteRegistryStagedProposalsRequest,
-    ListRuntimeCacheEntriesReply, ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesReply,
+    ListChannelIngressDiagnosticsRequest, ListChannelPairingChallengesReply,
+    ListChannelPairingChallengesRequest, ListChannelThreadBindingsReply,
+    ListChannelThreadBindingsRequest, ListChannelTracesReply, ListChannelTracesRequest,
+    ListChannelsReply, ListChannelsRequest, ListCompatibilityReply, ListCompatibilityRequest,
+    ListDelegationScopesReply, ListDelegationScopesRequest, ListExtensionsReply,
+    ListExtensionsRequest, ListExternalSourceTrustPoliciesReply,
+    ListExternalSourceTrustPoliciesRequest, ListFollowUpsReply, ListFollowUpsRequest,
+    ListGoalMemoryLinksReply, ListGoalMemoryLinksRequest, ListLearningIntentsReply,
+    ListLearningIntentsRequest, ListManagedRuntimesReply, ListManagedRuntimesRequest,
+    ListMcpServersReply, ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
+    ListMemoryImportanceReply, ListMemoryImportanceRequest, ListModelsReply, ListModelsRequest,
+    ListProfileFactsReply, ListProfileFactsRequest, ListProviderProfilesReply,
+    ListProviderProfilesRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
+    ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply,
+    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
+    ListRemoteRegistryStagedProposalsRequest, ListRuntimeCacheEntriesReply,
+    ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesReply,
     ListRuntimeSourcePoliciesRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSessionItem,
     ListSessionsReply, ListSessionsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
@@ -233,10 +237,10 @@ use zen_agent_proto::control::{
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartMcpAuthorizationReply,
     StartMcpAuthorizationRequest, StartSessionReply, StartSessionRequest,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressReply,
-    SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPairingCodeReply, SubmitPairingCodeRequest,
-    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
-    SwitchProviderProfileReply, SwitchProviderProfileRequest, TaskEventSnapshot,
-    TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
+    SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
+    SubmitPairingCodeReply, SubmitPairingCodeRequest, SubmitPromptReply, SubmitPromptRequest,
+    SwitchModelReply, SwitchModelRequest, SwitchProviderProfileReply, SwitchProviderProfileRequest,
+    TaskEventSnapshot, TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
     TaskGraphResumeProjectionSnapshot, TaskSnapshot, TestChannelReply, TestChannelRequest,
     TestChannelTransportReply, TestChannelTransportRequest, TickChannelDeliveryReply,
     TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
@@ -2217,7 +2221,8 @@ impl ChannelControl for ControlPlaneGrpc {
         request: tonic::Request<SubmitPairingCodeRequest>,
     ) -> Result<tonic::Response<SubmitPairingCodeReply>, tonic::Status> {
         let request = request.into_inner();
-        let code = zen_agent_domain::ChannelPairingCode::parse(&request.code).map_err(|error| tonic::Status::invalid_argument(error.to_string()))?;
+        let code = zen_agent_domain::ChannelPairingCode::parse(&request.code)
+            .map_err(|error| tonic::Status::invalid_argument(error.to_string()))?;
         let action = match request.action.trim().to_ascii_uppercase().as_str() {
             "REJECT" => ChannelPairingAction::Reject,
             _ => ChannelPairingAction::Approve,
@@ -2249,12 +2254,19 @@ impl ChannelControl for ControlPlaneGrpc {
             .channel()
             .list_channel_pairing_challenges(
                 (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
-                if request.limit == 0 { 20 } else { request.limit as usize },
+                if request.limit == 0 {
+                    20
+                } else {
+                    request.limit as usize
+                },
             )
             .await
             .map_err(map_app_service_error)?;
         Ok(tonic::Response::new(ListChannelPairingChallengesReply {
-            challenges: challenges.into_iter().map(map_channel_pairing_snapshot).collect(),
+            challenges: challenges
+                .into_iter()
+                .map(map_channel_pairing_snapshot)
+                .collect(),
         }))
     }
 
@@ -2263,18 +2275,41 @@ impl ChannelControl for ControlPlaneGrpc {
         request: tonic::Request<GetChannelBindingStatusRequest>,
     ) -> Result<tonic::Response<GetChannelBindingStatusReply>, tonic::Status> {
         let request = request.into_inner();
-        let identities = self.app.channel().list_channel_identity_bindings(
-            (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
-        ).await.map_err(map_app_service_error)?;
-        let threads = self.app.channel().list_channel_thread_bindings(
-            (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
-        ).await.map_err(map_app_service_error)?;
-        let decisions = self.app.channel().list_channel_binding_decisions(
-            (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()), 20,
-        ).await.map_err(map_app_service_error)?;
-        let identity = identities.into_iter().find(|value| value.external_user_id == request.external_user_id);
-        let thread = threads.into_iter().find(|value| value.external_thread_id == request.external_thread_id);
-        let decision = decisions.into_iter().find(|value| value.external_user_id == request.external_user_id && value.external_thread_id == request.external_thread_id);
+        let identities = self
+            .app
+            .channel()
+            .list_channel_identity_bindings(
+                (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
+            )
+            .await
+            .map_err(map_app_service_error)?;
+        let threads = self
+            .app
+            .channel()
+            .list_channel_thread_bindings(
+                (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
+            )
+            .await
+            .map_err(map_app_service_error)?;
+        let decisions = self
+            .app
+            .channel()
+            .list_channel_binding_decisions(
+                (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
+                20,
+            )
+            .await
+            .map_err(map_app_service_error)?;
+        let identity = identities
+            .into_iter()
+            .find(|value| value.external_user_id == request.external_user_id);
+        let thread = threads
+            .into_iter()
+            .find(|value| value.external_thread_id == request.external_thread_id);
+        let decision = decisions.into_iter().find(|value| {
+            value.external_user_id == request.external_user_id
+                && value.external_thread_id == request.external_thread_id
+        });
         Ok(tonic::Response::new(GetChannelBindingStatusReply {
             identity_binding: identity.map(map_channel_identity_binding_snapshot),
             thread_binding: thread.map(map_channel_thread_binding_snapshot),
@@ -2287,8 +2322,15 @@ impl ChannelControl for ControlPlaneGrpc {
         request: tonic::Request<InspectChannelTraceRequest>,
     ) -> Result<tonic::Response<InspectChannelTraceReply>, tonic::Status> {
         let id = request.into_inner().channel_trace_id;
-        let snapshot = self.app.channel().inspect_channel_trace(&id).await.map_err(map_app_service_error)?;
-        Ok(tonic::Response::new(InspectChannelTraceReply { snapshot: Some(map_channel_trace_snapshot(snapshot)) }))
+        let snapshot = self
+            .app
+            .channel()
+            .inspect_channel_trace(&id)
+            .await
+            .map_err(map_app_service_error)?;
+        Ok(tonic::Response::new(InspectChannelTraceReply {
+            snapshot: Some(map_channel_trace_snapshot(snapshot)),
+        }))
     }
 
     async fn list_channel_traces(
@@ -2296,8 +2338,18 @@ impl ChannelControl for ControlPlaneGrpc {
         request: tonic::Request<ListChannelTracesRequest>,
     ) -> Result<tonic::Response<ListChannelTracesReply>, tonic::Status> {
         let limit = request.into_inner().limit;
-        let traces = self.app.channel().list_channel_traces(None, if limit == 0 { 20 } else { limit as usize }).await.map_err(map_app_service_error)?;
-        Ok(tonic::Response::new(ListChannelTracesReply { traces: traces.into_iter().map(map_channel_trace_list_item_snapshot).collect() }))
+        let traces = self
+            .app
+            .channel()
+            .list_channel_traces(None, if limit == 0 { 20 } else { limit as usize })
+            .await
+            .map_err(map_app_service_error)?;
+        Ok(tonic::Response::new(ListChannelTracesReply {
+            traces: traces
+                .into_iter()
+                .map(map_channel_trace_list_item_snapshot)
+                .collect(),
+        }))
     }
     async fn forward_feishu_callback(
         &self,
