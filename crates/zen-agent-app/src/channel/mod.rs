@@ -1,5 +1,6 @@
 pub mod api;
 pub mod diagnostics;
+pub mod ingress_facade;
 pub mod service;
 pub mod snapshot;
 

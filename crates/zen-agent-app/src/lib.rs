@@ -62,6 +62,10 @@ pub use channel::api::{
     FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
     GatewaySubmitPromptResult, SubmitChannelPairingRequest,
 };
+pub use channel::ingress_facade::{
+    GatewayIngressRequest, IngressField, IngressKind, SubmitIngressRequest, SubmitIngressResult,
+    SubmitIngressValidationError, ValidatedSubmitIngressRequest,
+};
 pub use channel::snapshot::build_channel_pairing_snapshot;
 pub use channel::snapshot::{
     ChannelBindingDecisionSnapshot, ChannelControlSnapshot, ChannelDeliveryAttemptSnapshot,
