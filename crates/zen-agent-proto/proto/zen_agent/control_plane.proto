@@ -1060,6 +1060,26 @@ message SubmitChannelIngressReply {
   string duplicate_reason = 9;
 }
 
+message SubmitIngressRequest {
+  string ingress_kind = 1;
+  string adapter_id = 2;
+  optional string external_message_id = 3;
+  string external_thread_id = 4;
+  optional string external_user_id = 5;
+  string text = 6;
+  optional string attachments_json = 7;
+  repeated string skill_names = 8;
+}
+
+message SubmitIngressReply {
+  string ingress_kind = 1;
+  string adapter_id = 2;
+  oneof result {
+    SubmitGatewayPromptReply gateway_result = 3;
+    SubmitChannelIngressReply channel_result = 4;
+  }
+}
+
 message ForwardFeishuCallbackRequest {
   string adapter_id = 1;
   string x_lark_request_timestamp = 2;
@@ -3876,6 +3896,7 @@ service ChannelControl {
   rpc TestChannel(TestChannelRequest) returns (TestChannelReply);
   rpc TestChannelTransport(TestChannelTransportRequest) returns (TestChannelTransportReply);
   rpc SubmitChannelIngress(SubmitChannelIngressRequest) returns (SubmitChannelIngressReply);
+  rpc SubmitIngress(SubmitIngressRequest) returns (SubmitIngressReply);
   rpc SubmitPairingCode(SubmitPairingCodeRequest) returns (SubmitPairingCodeReply);
   rpc ListChannelPairingChallenges(ListChannelPairingChallengesRequest) returns (ListChannelPairingChallengesReply);
   rpc GetChannelBindingStatus(GetChannelBindingStatusRequest) returns (GetChannelBindingStatusReply);

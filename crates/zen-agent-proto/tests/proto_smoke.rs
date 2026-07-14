@@ -3327,3 +3327,72 @@ fn channel_m6_operator_proto_is_additive_and_bounded() {
     }
     assert!(proto.contains("message ListChannelsRequest {}"));
 }
+#[test]
+fn unified_ingress_proto_is_additive_and_route_specific() {
+    use zen_agent_proto::control::{
+        submit_ingress_reply, SubmitChannelIngressReply, SubmitGatewayPromptReply,
+        SubmitIngressReply, SubmitIngressRequest,
+    };
+
+    let gateway = SubmitIngressRequest {
+        ingress_kind: "gateway".to_owned(),
+        adapter_id: "gateway.loopback".to_owned(),
+        external_message_id: None,
+        external_thread_id: "thread-1".to_owned(),
+        external_user_id: None,
+        text: "hello".to_owned(),
+        attachments_json: None,
+        skill_names: vec!["skill.safe-execution".to_owned()],
+    };
+    assert_eq!(gateway.ingress_kind, "gateway");
+    assert!(gateway.external_message_id.is_none());
+
+    let gateway_reply = SubmitIngressReply {
+        ingress_kind: "gateway".to_owned(),
+        adapter_id: "gateway.loopback".to_owned(),
+        result: Some(submit_ingress_reply::Result::GatewayResult(
+            SubmitGatewayPromptReply {
+                applied_skills: vec!["skill.safe-execution".to_owned()],
+                ..Default::default()
+            },
+        )),
+    };
+    assert!(matches!(
+        gateway_reply.result,
+        Some(submit_ingress_reply::Result::GatewayResult(_))
+    ));
+
+    let channel_reply = SubmitIngressReply {
+        ingress_kind: "channel".to_owned(),
+        adapter_id: "feishu.default".to_owned(),
+        result: Some(submit_ingress_reply::Result::ChannelResult(
+            SubmitChannelIngressReply {
+                duplicate_ingress: true,
+                binding_state: "ACTIVE".to_owned(),
+                ingress_diagnostic_id: "diagnostic-1".to_owned(),
+                ..Default::default()
+            },
+        )),
+    };
+    assert!(matches!(
+        channel_reply.result,
+        Some(submit_ingress_reply::Result::ChannelResult(_))
+    ));
+
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    for declaration in [
+        "optional string external_message_id = 3;",
+        "optional string external_user_id = 5;",
+        "optional string attachments_json = 7;",
+        "SubmitGatewayPromptReply gateway_result = 3;",
+        "SubmitChannelIngressReply channel_result = 4;",
+        "rpc SubmitIngress(SubmitIngressRequest) returns (SubmitIngressReply);",
+        "rpc SubmitGatewayPrompt(SubmitGatewayPromptRequest) returns (SubmitGatewayPromptReply);",
+        "rpc SubmitChannelIngress(SubmitChannelIngressRequest) returns (SubmitChannelIngressReply);",
+    ] {
+        assert!(
+            proto.contains(declaration),
+            "missing declaration: {declaration}"
+        );
+    }
+}
