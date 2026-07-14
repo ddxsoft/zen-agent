@@ -822,6 +822,10 @@ message ChannelSnapshot {
   string state = 3;
   string risk_class = 4;
   repeated string capabilities = 5;
+  optional string channel_trace_id = 6;
+  optional string governance_decision = 7;
+  optional string governance_reason_code = 8;
+  optional string next_eligible_at = 9;
 }
 
 message ChannelIdentityBindingSnapshot {
@@ -851,6 +855,10 @@ message DeliveryAttemptSnapshot {
   string last_error = 8;
   string terminal_reason = 9;
   string adapter_payload_hash = 10;
+  optional string channel_trace_id = 11;
+  optional string governance_decision = 12;
+  optional string governance_reason_code = 13;
+  optional string next_eligible_at = 14;
 }
 
 message ChannelDeliveryWorkerStatusSnapshot {
@@ -868,6 +876,109 @@ message ChannelDeliveryWorkerStatusSnapshot {
   string backoff_reason = 12;
 }
 
+message ChannelPairingChallengeSnapshot {
+  string pairing_challenge_id = 1;
+  optional string channel_trace_id = 2;
+  string adapter_id = 3;
+  string external_user_summary = 4;
+  string external_thread_summary = 5;
+  string state = 6;
+  uint32 attempt_count = 7;
+  uint32 max_attempts = 8;
+  string expires_at = 9;
+  string created_at = 10;
+  optional string consumed_at = 11;
+  optional string binding_decision_id = 12;
+  optional string egress_event_id = 13;
+  optional string delivery_attempt_id = 14;
+  string disposition = 15;
+  string reason_code = 16;
+  bool response_queue_failed = 17;
+}
+
+message ChannelTraceSnapshot {
+  string trace_state = 1;
+  optional string channel_trace_id = 2;
+  optional string adapter_id = 3;
+  optional string channel_kind = 4;
+  optional string ingress_disposition = 5;
+  optional string binding_decision_kind = 6;
+  optional string binding_reason_summary = 7;
+  optional string session_id_summary = 8;
+  optional string task_id_summary = 9;
+  optional string command_outcome = 10;
+  optional string pairing_outcome = 11;
+  optional string egress_event_id = 12;
+  optional string delivery_attempt_id = 13;
+  optional string delivery_state = 14;
+  optional string governance_reason_code = 15;
+  optional string provider_message_id_summary = 16;
+  optional string adapter_payload_hash = 17;
+  optional string created_at = 18;
+  optional string ingress_recorded_at = 19;
+  optional string binding_decided_at = 20;
+  optional string egress_created_at = 21;
+  optional string delivery_updated_at = 22;
+}
+
+message ChannelTraceListItemSnapshot {
+  string channel_trace_id = 1;
+  string adapter_id = 2;
+  string channel_kind = 3;
+  optional string ingress_disposition = 4;
+  optional string delivery_state = 5;
+  string created_at = 6;
+  string updated_at = 7;
+}
+
+message SubmitPairingCodeRequest {
+  string adapter_id = 1;
+  string external_user_id = 2;
+  string external_thread_id = 3;
+  string code = 4;
+  string action = 5;
+}
+
+message SubmitPairingCodeReply {
+  optional ChannelPairingChallengeSnapshot snapshot = 1;
+}
+
+message ListChannelPairingChallengesRequest {
+  string adapter_id = 1;
+  uint32 limit = 2;
+}
+
+message ListChannelPairingChallengesReply {
+  repeated ChannelPairingChallengeSnapshot challenges = 1;
+}
+
+message GetChannelBindingStatusRequest {
+  string adapter_id = 1;
+  string external_user_id = 2;
+  string external_thread_id = 3;
+}
+
+message GetChannelBindingStatusReply {
+  optional ChannelIdentityBindingSnapshot identity_binding = 1;
+  optional ChannelThreadBindingSnapshot thread_binding = 2;
+  optional ChannelBindingDecisionSnapshot latest_decision = 3;
+}
+
+message InspectChannelTraceRequest {
+  string channel_trace_id = 1;
+}
+
+message InspectChannelTraceReply {
+  optional ChannelTraceSnapshot snapshot = 1;
+}
+
+message ListChannelTracesRequest {
+  uint32 limit = 1;
+}
+
+message ListChannelTracesReply {
+  repeated ChannelTraceListItemSnapshot traces = 1;
+}
 message ListChannelsRequest {}
 
 message ListChannelsReply {
@@ -978,6 +1089,7 @@ message ChannelBindingDecisionSnapshot {
   string reason = 6;
   string operator_id = 7;
   string created_at = 8;
+  optional string channel_trace_id = 9;
 }
 
 message ChannelIngressDiagnosticSnapshot {
@@ -995,6 +1107,7 @@ message ChannelIngressDiagnosticSnapshot {
   string received_at = 12;
   string normalized_at = 13;
   string binding_decision_id = 14;
+  optional string channel_trace_id = 15;
 }
 
 message ChannelPromptEvidenceSnapshot {
@@ -3763,6 +3876,11 @@ service ChannelControl {
   rpc TestChannel(TestChannelRequest) returns (TestChannelReply);
   rpc TestChannelTransport(TestChannelTransportRequest) returns (TestChannelTransportReply);
   rpc SubmitChannelIngress(SubmitChannelIngressRequest) returns (SubmitChannelIngressReply);
+  rpc SubmitPairingCode(SubmitPairingCodeRequest) returns (SubmitPairingCodeReply);
+  rpc ListChannelPairingChallenges(ListChannelPairingChallengesRequest) returns (ListChannelPairingChallengesReply);
+  rpc GetChannelBindingStatus(GetChannelBindingStatusRequest) returns (GetChannelBindingStatusReply);
+  rpc InspectChannelTrace(InspectChannelTraceRequest) returns (InspectChannelTraceReply);
+  rpc ListChannelTraces(ListChannelTracesRequest) returns (ListChannelTracesReply);
   rpc ForwardFeishuCallback(ForwardFeishuCallbackRequest) returns (ForwardFeishuCallbackReply);
   rpc ListChannelBindings(ListChannelBindingsRequest) returns (ListChannelBindingsReply);
   rpc ApproveChannelBinding(ApproveChannelBindingRequest) returns (ApproveChannelBindingReply);

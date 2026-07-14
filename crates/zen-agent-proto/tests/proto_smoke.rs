@@ -1317,7 +1317,8 @@ fn proto_exposes_v051_channel_binding_review_contract() {
             reason: "operator approved".to_owned(),
             operator_id: "operator:test".to_owned(),
             created_at: "2026-05-14T00:00:00Z".to_owned(),
-        }),
+            channel_trace_id: None,
+            }),
     };
     let diagnostics = zen_agent_proto::control::ListChannelIngressDiagnosticsReply {
         diagnostics: vec![zen_agent_proto::control::ChannelIngressDiagnosticSnapshot {
@@ -1335,6 +1336,7 @@ fn proto_exposes_v051_channel_binding_review_contract() {
             received_at: "2026-05-14T00:00:00Z".to_owned(),
             normalized_at: "2026-05-14T00:00:00Z".to_owned(),
             binding_decision_id: "decision-1".to_owned(),
+            channel_trace_id: None,
         }],
     };
 
@@ -1361,6 +1363,10 @@ fn proto_exposes_v051_delivery_retry_and_tick_contract() {
         last_error: "render failed: simulated adapter failure".to_owned(),
         terminal_reason: String::new(),
         adapter_payload_hash: String::new(),
+        channel_trace_id: None,
+        governance_decision: None,
+        governance_reason_code: None,
+        next_eligible_at: None,
     };
     let tick = zen_agent_proto::control::TickChannelDeliveryReply {
         processed_attempts: 1,
@@ -3298,4 +3304,23 @@ fn proto_exposes_v0134_m4_typed_feedback_contracts() {
         assert!(proto.contains(contract), "missing {contract}");
     }
     assert!(!proto.contains("rpc RecordSkillFeedbackSignal"));
+}
+
+#[test]
+fn channel_m6_operator_proto_is_additive_and_bounded() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    for required in [
+        "rpc SubmitPairingCode",
+        "rpc ListChannelPairingChallenges",
+        "rpc GetChannelBindingStatus",
+        "rpc InspectChannelTrace",
+        "rpc ListChannelTraces",
+        "message ChannelPairingChallengeSnapshot",
+        "message ChannelTraceSnapshot",
+        "optional string channel_trace_id",
+        "optional string governance_reason_code",
+    ] {
+        assert!(proto.contains(required), "missing M6 proto contract: {required}");
+    }
+    assert!(proto.contains("message ListChannelsRequest {}"));
 }
