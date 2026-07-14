@@ -1,14 +1,15 @@
+use crate::app::contracts::ChannelDeliverySourceAuthorizationPort;
 use anyhow::{anyhow, Result};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
     summarize_channel_delivery_tick_result, ChannelDeliveryGovernanceDisposition,
     ChannelDeliveryGovernanceReason, ChannelDeliveryPurpose, ChannelDeliverySource,
-    ChannelDeliveryWorkerLeaseRecord, ChannelKind, ChannelPairingState, ChannelState,
-    ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId, ChannelThreadBinding,
-    ChannelThreadBindingId, ChannelThreadBindingState, ChannelTraceId, DeliveryAttempt,
-    DeliveryAttemptId, EgressEvent, EgressEventId, FeishuChannelReasonCode, TaskId,
-    CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
+    ChannelDeliverySourceEvidence, ChannelDeliveryWorkerLeaseRecord, ChannelKind,
+    ChannelPairingState, ChannelState, ChannelTaskDeliveryLink, ChannelTaskDeliveryLinkId,
+    ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, ChannelTraceId,
+    DeliveryAttempt, DeliveryAttemptId, EgressEvent, EgressEventId, FeishuChannelReasonCode,
+    TaskId, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY, CHANNEL_DELIVERY_WORKER_LEASE_NAME,
 };
 use zen_agent_ports::{
     ChannelDeliveryGovernanceStatePort, ChannelOutboundHandle, ChannelPairingStorePort,
@@ -56,6 +57,80 @@ pub async fn queue_channel_assistant_response(
     .await
 }
 
+pub async fn queue_scheduled_channel_response(
+    channels: &dyn ChannelStorePort,
+    session_id: &str,
+    workspace_id: String,
+    source_reference_id: String,
+    body_text: String,
+) -> Result<QueuedChannelDeliverySnapshot> {
+    queue_sourced_channel_assistant_response(
+        channels,
+        session_id,
+        workspace_id,
+        source_reference_id,
+        ChannelDeliveryPurpose::Scheduled,
+        body_text,
+    )
+    .await
+}
+
+pub async fn queue_delegated_channel_response(
+    channels: &dyn ChannelStorePort,
+    session_id: &str,
+    workspace_id: String,
+    source_reference_id: String,
+    body_text: String,
+) -> Result<QueuedChannelDeliverySnapshot> {
+    queue_sourced_channel_assistant_response(
+        channels,
+        session_id,
+        workspace_id,
+        source_reference_id,
+        ChannelDeliveryPurpose::Delegated,
+        body_text,
+    )
+    .await
+}
+
+async fn queue_sourced_channel_assistant_response(
+    channels: &dyn ChannelStorePort,
+    session_id: &str,
+    workspace_id: String,
+    source_reference_id: String,
+    purpose: ChannelDeliveryPurpose,
+    body_text: String,
+) -> Result<QueuedChannelDeliverySnapshot> {
+    let session_id = zen_agent_domain::SessionId(Uuid::parse_str(session_id)?);
+    let Some(thread) = channels
+        .list_thread_bindings(None)
+        .await?
+        .into_iter()
+        .find(|binding| binding.session_id == session_id)
+    else {
+        return Err(anyhow!("channel thread binding not found for session"));
+    };
+    anyhow::ensure!(
+        !workspace_id.trim().is_empty() && !source_reference_id.trim().is_empty(),
+        "channel delivery source evidence is required"
+    );
+    let evidence = ChannelDeliverySourceEvidence {
+        workspace_id,
+        source_reference_id: Some(source_reference_id),
+        scheduler_allowed: true,
+        autonomy_allowed: true,
+        delegation_allowed: true,
+    };
+    queue_channel_assistant_response_for_binding_with_source(
+        channels,
+        thread,
+        body_text,
+        None,
+        DeliveryAttemptId(Uuid::new_v4()),
+        Some((purpose, evidence)),
+    )
+    .await
+}
 pub async fn queue_channel_assistant_response_for_thread(
     channels: &dyn ChannelStorePort,
     thread_binding_id: &str,
@@ -341,6 +416,25 @@ async fn queue_channel_assistant_response_for_binding(
     channel_trace_id: Option<ChannelTraceId>,
     reservation_id: DeliveryAttemptId,
 ) -> Result<QueuedChannelDeliverySnapshot> {
+    queue_channel_assistant_response_for_binding_with_source(
+        channels,
+        thread,
+        body_text,
+        channel_trace_id,
+        reservation_id,
+        None,
+    )
+    .await
+}
+
+async fn queue_channel_assistant_response_for_binding_with_source(
+    channels: &dyn ChannelStorePort,
+    thread: ChannelThreadBinding,
+    body_text: String,
+    channel_trace_id: Option<ChannelTraceId>,
+    reservation_id: DeliveryAttemptId,
+    source: Option<(ChannelDeliveryPurpose, ChannelDeliverySourceEvidence)>,
+) -> Result<QueuedChannelDeliverySnapshot> {
     let now = OffsetDateTime::now_utc();
     let mut egress_record = EgressEvent::assistant_response(
         Uuid::new_v4(),
@@ -350,6 +444,11 @@ async fn queue_channel_assistant_response_for_binding(
         now,
     );
     egress_record.channel_trace_id = channel_trace_id.clone();
+    if let Some((purpose, evidence)) = source {
+        egress_record.delivery_purpose = purpose;
+        egress_record.delivery_reference_id = evidence.source_reference_id.clone();
+        egress_record.source_evidence = Some(evidence);
+    }
     let egress = channels.record_egress_event(egress_record).await?;
     let mut attempt_record =
         DeliveryAttempt::queued(reservation_id.0, egress.egress_event_id.clone(), now);
@@ -551,6 +650,7 @@ async fn govern_before_adapter(
     channels: &dyn ChannelStorePort,
     governance: &dyn ChannelDeliveryGovernanceStatePort,
     pairings: &dyn ChannelPairingStorePort,
+    source_authorization: &dyn ChannelDeliverySourceAuthorizationPort,
     channel: &zen_agent_domain::Channel,
     egress: &EgressEvent,
     attempt: DeliveryAttempt,
@@ -575,6 +675,7 @@ async fn govern_before_adapter(
         channels,
         pairings,
         governance,
+        source_authorization,
         ChannelDeliveryGovernanceRequest {
             channel,
             thread: &thread,
@@ -607,6 +708,7 @@ pub async fn tick_channel_delivery(
     channels: &dyn ChannelStorePort,
     governance: &dyn ChannelDeliveryGovernanceStatePort,
     pairings: &dyn ChannelPairingStorePort,
+    source_authorization: &dyn ChannelDeliverySourceAuthorizationPort,
     credential_pool: Option<&dyn CredentialPoolPort>,
     registry: &dyn ChannelTransportRegistryPort,
     limit: usize,
@@ -649,6 +751,7 @@ pub async fn tick_channel_delivery(
             channels,
             governance,
             pairings,
+            source_authorization,
             &channel,
             &egress,
             attempt,
@@ -707,6 +810,7 @@ pub async fn tick_channel_delivery_under_worker_lease(
     channels: &dyn ChannelStorePort,
     governance: &dyn ChannelDeliveryGovernanceStatePort,
     pairings: &dyn ChannelPairingStorePort,
+    source_authorization: &dyn ChannelDeliverySourceAuthorizationPort,
     credential_pool: Option<&dyn CredentialPoolPort>,
     registry: &dyn ChannelTransportRegistryPort,
     holder_id: String,
@@ -748,6 +852,7 @@ pub async fn tick_channel_delivery_under_worker_lease(
                 channels,
                 governance,
                 pairings,
+                source_authorization,
                 credential_pool,
                 registry,
                 limit,
@@ -762,6 +867,7 @@ pub async fn tick_channel_delivery_under_worker_lease(
                         channels,
                         governance,
                         pairings,
+                        source_authorization,
                         credential_pool,
                         registry,
                         &adapter_id,
@@ -773,6 +879,7 @@ pub async fn tick_channel_delivery_under_worker_lease(
                         channels,
                         governance,
                         pairings,
+                        source_authorization,
                         credential_pool,
                         registry,
                         &adapter_id,
@@ -859,6 +966,7 @@ pub async fn tick_channel_transport_delivery(
     channels: &dyn ChannelStorePort,
     governance: &dyn ChannelDeliveryGovernanceStatePort,
     pairings: &dyn ChannelPairingStorePort,
+    source_authorization: &dyn ChannelDeliverySourceAuthorizationPort,
     credential_pool: Option<&dyn CredentialPoolPort>,
     registry: &dyn ChannelTransportRegistryPort,
     adapter_id: &str,
@@ -900,6 +1008,7 @@ pub async fn tick_channel_transport_delivery(
             channels,
             governance,
             pairings,
+            source_authorization,
             &channel,
             &egress,
             attempt,
@@ -1008,6 +1117,7 @@ pub async fn tick_feishu_delivery(
     channels: &dyn ChannelStorePort,
     governance: &dyn ChannelDeliveryGovernanceStatePort,
     pairings: &dyn ChannelPairingStorePort,
+    source_authorization: &dyn ChannelDeliverySourceAuthorizationPort,
     credential_pool: Option<&dyn CredentialPoolPort>,
     registry: &dyn ChannelTransportRegistryPort,
     adapter_id: &str,
@@ -1039,6 +1149,7 @@ pub async fn tick_feishu_delivery(
             channels,
             governance,
             pairings,
+            source_authorization,
             &channel,
             &egress,
             attempt,

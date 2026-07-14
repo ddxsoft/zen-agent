@@ -11,10 +11,14 @@ use zen_agent_app::{
     GrantDelegationScopeRequest,
 };
 use zen_agent_domain::{
-    ChannelPromptEvidenceRecordedPayload, FeishuCallbackEventMode, FeishuChannelConfig,
-    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, TaskId,
+    ChannelDeliveryGovernancePolicy, ChannelPromptEvidenceRecordedPayload, EgressEventId,
+    FeishuCallbackEventMode, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, TaskId,
 };
-use zen_agent_ports::{ChannelTransportRegistryPort, StewardshipStorePort};
+use zen_agent_ports::{
+    ChannelDeliveryGovernanceStatePort, ChannelStorePort, ChannelTransportRegistryPort,
+    StewardshipStorePort,
+};
 
 #[test]
 fn feishu_callback_m2_does_not_enable_transport_send() {
@@ -1207,6 +1211,103 @@ async fn draft_resume_does_not_enqueue_channel_delivery() -> anyhow::Result<()> 
 }
 
 #[tokio::test]
+async fn delegated_delivery_revalidates_revoked_scope_before_adapter() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m5-delegated-revocation");
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_app()
+        .await?;
+    service.channel().ensure_builtin_channel_seeds().await?;
+    service
+        .channel()
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+    service
+        .autonomy()
+        .set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
+        .await?;
+    let session = service.session().start_session().await?;
+    let goal = service
+        .stewardship()
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Delegated delivery revocation".to_owned(),
+            success_criteria: "revocation blocks queued delivery".to_owned(),
+            stewardship_scope: "channel send".to_owned(),
+        })
+        .await?;
+    let scope = service
+        .autonomy()
+        .grant_delegation_scope(GrantDelegationScopeRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: goal.goal_id,
+            autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+            allowed_actions: vec!["CHANNEL_SEND".to_owned()],
+            allowed_tools: vec![],
+            allowed_channels: vec!["email.default".to_owned()],
+            starts_at: OffsetDateTime::now_utc() - Duration::minutes(1),
+            expires_at: OffsetDateTime::now_utc() + Duration::hours(1),
+            grant_reason: "queue delegated delivery".to_owned(),
+        })
+        .await?;
+    service
+        .channel()
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "delegated@example.com".to_owned(),
+            external_thread_id: "subject:delegated".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: Some(session.session_id.clone()),
+            reason: "delegated delivery fixture".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    service
+        .channel()
+        .queue_delegated_channel_response(
+            &session.session_id,
+            "default".to_owned(),
+            scope.delegation_scope_id.clone(),
+            "delegated update".to_owned(),
+        )
+        .await?;
+
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = store
+        .get_channel_by_adapter_id("email.default")
+        .await?
+        .expect("email channel");
+    store
+        .upsert_channel_delivery_governance_policy(
+            &channel.channel_id,
+            ChannelDeliveryGovernancePolicy {
+                enforcement_enabled: true,
+                rate_window_seconds: 60,
+                rate_max_messages: 100,
+                rate_max_body_bytes: 100_000,
+                quota_window_seconds: 3_600,
+                quota_max_messages: 1_000,
+                quota_max_body_bytes: 1_000_000,
+            },
+            OffsetDateTime::now_utc(),
+        )
+        .await?;
+    service
+        .autonomy()
+        .revoke_delegation_scope(&scope.delegation_scope_id, "revoked after queue".to_owned())
+        .await?;
+
+    let tick = service.channel().tick_channel_delivery(10).await?;
+    assert_eq!(tick.failed, 1);
+    assert_eq!(tick.sent, 0);
+    let attempts = service.channel().list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts[0].state, "FAILED");
+    assert_eq!(
+        attempts[0].governance_reason_code.as_deref(),
+        Some("channel.delivery.delegation_denied")
+    );
+    Ok(())
+}
+#[tokio::test]
 async fn scoped_auto_scheduled_send_enters_delivery_outbox_with_matching_delegation(
 ) -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m6-scheduled-send");
@@ -1249,6 +1350,20 @@ async fn scoped_auto_scheduled_send_enters_delivery_outbox_with_matching_delegat
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].state, "QUEUED");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let egress = store
+        .get_egress_event(&EgressEventId(uuid::Uuid::parse_str(
+            &attempts[0].egress_event_id,
+        )?))
+        .await?
+        .expect("scheduled egress");
+    assert_eq!(egress.delivery_purpose.as_str(), "scheduled");
+    assert!(egress
+        .delivery_reference_id
+        .as_deref()
+        .is_some_and(|reference| reference.starts_with("schedule_intent:")));
+    let source = egress.source_evidence.expect("scheduled source evidence");
+    assert_eq!(source.workspace_id, "default");
+    assert_eq!(source.source_reference_id, egress.delivery_reference_id);
     let runs = store
         .list_scheduled_automation_runs_for_goal(
             &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
@@ -1260,6 +1375,28 @@ async fn scoped_auto_scheduled_send_enters_delivery_outbox_with_matching_delegat
         runs[0].delivery_attempt_id.as_deref(),
         Some(attempts[0].delivery_attempt_id.as_str())
     );
+    let channel = store
+        .get_channel_by_adapter_id("email.default")
+        .await?
+        .expect("email channel");
+    store
+        .upsert_channel_delivery_governance_policy(
+            &channel.channel_id,
+            ChannelDeliveryGovernancePolicy {
+                enforcement_enabled: true,
+                rate_window_seconds: 60,
+                rate_max_messages: 100,
+                rate_max_body_bytes: 100_000,
+                quota_window_seconds: 3_600,
+                quota_max_messages: 1_000,
+                quota_max_body_bytes: 1_000_000,
+            },
+            OffsetDateTime::now_utc(),
+        )
+        .await?;
+    let delivery = service.channel().tick_channel_delivery(10).await?;
+    assert_eq!(delivery.sent, 1);
+    assert_eq!(delivery.failed, 0);
     Ok(())
 }
 

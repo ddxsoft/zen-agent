@@ -1,4 +1,8 @@
 use time::{Duration, OffsetDateTime};
+
+use crate::app::contracts::{
+    ChannelDeliverySourceAuthorization, ChannelDeliverySourceAuthorizationPort,
+};
 use zen_agent_domain::{
     evaluate_channel_delivery_governance, Channel, ChannelCapability,
     ChannelDeliveryGovernanceDecision, ChannelDeliveryGovernanceDisposition,
@@ -33,6 +37,7 @@ pub(crate) async fn evaluate_and_admit_channel_delivery(
     channels: &dyn ChannelStorePort,
     pairings: &dyn ChannelPairingStorePort,
     governance: &dyn ChannelDeliveryGovernanceStatePort,
+    source_authorization: &dyn ChannelDeliverySourceAuthorizationPort,
     request: ChannelDeliveryGovernanceRequest<'_>,
 ) -> ChannelDeliveryGovernanceOutcome {
     let policy = match governance
@@ -59,9 +64,35 @@ pub(crate) async fn evaluate_and_admit_channel_delivery(
     let workspace_id = source
         .map(|evidence| evidence.workspace_id.as_str())
         .unwrap_or(request.thread.workspace_id.as_str());
-    let scheduler_allowed = source.is_none_or(|evidence| evidence.scheduler_allowed);
-    let autonomy_allowed = source.is_none_or(|evidence| evidence.autonomy_allowed);
-    let delegation_allowed = source.is_none_or(|evidence| evidence.delegation_allowed);
+    let source_authorization = if matches!(
+        request.egress.delivery_purpose,
+        ChannelDeliveryPurpose::Scheduled | ChannelDeliveryPurpose::Delegated
+    ) {
+        let Some(evidence) = source else {
+            return outcome_from_decision(
+                ChannelDeliveryGovernanceDecision::Reject {
+                    reason: ChannelDeliveryGovernanceReason::SchedulerDenied,
+                },
+                request.now,
+            );
+        };
+        match source_authorization
+            .inspect_channel_delivery_source(evidence, request.now)
+            .await
+        {
+            Ok(authorization) => authorization,
+            Err(_) => return dependency_unavailable(request.now),
+        }
+    } else {
+        ChannelDeliverySourceAuthorization {
+            scheduler_allowed: true,
+            autonomy_allowed: true,
+            delegation_allowed: true,
+        }
+    };
+    let scheduler_allowed = source_authorization.scheduler_allowed;
+    let autonomy_allowed = source_authorization.autonomy_allowed;
+    let delegation_allowed = source_authorization.delegation_allowed;
 
     let pairing_purpose = matches!(
         request.egress.delivery_purpose,

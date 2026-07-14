@@ -2,14 +2,31 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
+use time::OffsetDateTime;
 use zen_agent_domain::{
-    AutonomyLevel, ContextGuardState, ExecutableSourceLifecycleEvidence, GoalMemoryLinkKind,
-    LearningIntent, LocalEcosystemSnapshot, LocalExecutableSourceSnapshot, MemoryEvidenceChunkId,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryQualitySnapshot,
-    MemoryRecallCitationPayload, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord,
-    StewardshipGoal, StewardshipGoalId, TaskId, TaskRecord,
+    AutonomyLevel, ChannelDeliverySourceEvidence, ContextGuardState,
+    ExecutableSourceLifecycleEvidence, GoalMemoryLinkKind, LearningIntent, LocalEcosystemSnapshot,
+    LocalExecutableSourceSnapshot, MemoryEvidenceChunkId, MemoryEvidenceRetrievalScope,
+    MemoryEvidenceSourceKind, MemoryQualitySnapshot, MemoryRecallCitationPayload, RuntimeEventKind,
+    RuntimeEventRecord, SessionId, SessionRecord, StewardshipGoal, StewardshipGoalId, TaskId,
+    TaskRecord,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChannelDeliverySourceAuthorization {
+    pub scheduler_allowed: bool,
+    pub autonomy_allowed: bool,
+    pub delegation_allowed: bool,
+}
+
+#[async_trait]
+pub(crate) trait ChannelDeliverySourceAuthorizationPort: Send + Sync {
+    async fn inspect_channel_delivery_source(
+        &self,
+        evidence: &ChannelDeliverySourceEvidence,
+        now: OffsetDateTime,
+    ) -> Result<ChannelDeliverySourceAuthorization>;
+}
 use super::core_types::{
     ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
     PolicyToolApprovalRequest, PreparedBackgroundPromptSubmit, PreparedInlinePromptSubmit,

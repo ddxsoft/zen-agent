@@ -1,3 +1,4 @@
+use crate::app::contracts::ChannelDeliverySourceAuthorizationPort;
 use anyhow::{anyhow, Result};
 use std::sync::Arc;
 use zen_agent_domain::{
@@ -85,6 +86,7 @@ pub struct ChannelStreamSupervisorSession {
     channels: Arc<dyn ChannelStorePort>,
     governance: Arc<dyn ChannelDeliveryGovernanceStatePort>,
     pairings: Arc<dyn ChannelPairingStorePort>,
+    source_authorization: Arc<dyn ChannelDeliverySourceAuthorizationPort>,
     channel: Channel,
     thread: ChannelThreadBinding,
     reservation_id: DeliveryAttemptId,
@@ -108,6 +110,7 @@ pub async fn begin_channel_stream_supervisor(
     channels: Arc<dyn ChannelStorePort>,
     governance: Arc<dyn ChannelDeliveryGovernanceStatePort>,
     pairings: Arc<dyn ChannelPairingStorePort>,
+    source_authorization: Arc<dyn ChannelDeliverySourceAuthorizationPort>,
     registry: &dyn ChannelTransportRegistryPort,
     task_id: TaskId,
     _session_id: SessionId,
@@ -157,6 +160,7 @@ pub async fn begin_channel_stream_supervisor(
         channels.as_ref(),
         pairings.as_ref(),
         governance.as_ref(),
+        source_authorization.as_ref(),
         ChannelDeliveryGovernanceRequest {
             channel: &channel,
             thread: &thread,
@@ -197,6 +201,7 @@ pub async fn begin_channel_stream_supervisor(
         channels,
         governance,
         pairings,
+        source_authorization,
         channel,
         thread,
         reservation_id,
@@ -218,6 +223,7 @@ impl ChannelStreamSupervisorSession {
             self.channels.as_ref(),
             self.pairings.as_ref(),
             self.governance.as_ref(),
+            self.source_authorization.as_ref(),
             ChannelDeliveryGovernanceRequest {
                 channel: &self.channel,
                 thread: &self.thread,
@@ -480,6 +486,41 @@ pub async fn run_channel_stream_supervisor(
     registry: &dyn ChannelTransportRegistryPort,
     input: ChannelStreamSupervisorInput,
 ) -> Result<ChannelStreamSupervisorOutcome> {
+    run_channel_stream_supervisor_with_source_authorization(
+        channels,
+        governance,
+        pairings,
+        Arc::new(TaskCompletionSourceAuthorization),
+        registry,
+        input,
+    )
+    .await
+}
+
+struct TaskCompletionSourceAuthorization;
+
+#[async_trait::async_trait]
+impl ChannelDeliverySourceAuthorizationPort for TaskCompletionSourceAuthorization {
+    async fn inspect_channel_delivery_source(
+        &self,
+        _evidence: &zen_agent_domain::ChannelDeliverySourceEvidence,
+        _now: time::OffsetDateTime,
+    ) -> Result<crate::app::contracts::ChannelDeliverySourceAuthorization> {
+        Ok(crate::app::contracts::ChannelDeliverySourceAuthorization {
+            scheduler_allowed: true,
+            autonomy_allowed: true,
+            delegation_allowed: true,
+        })
+    }
+}
+pub(crate) async fn run_channel_stream_supervisor_with_source_authorization(
+    channels: Arc<dyn ChannelStorePort>,
+    governance: Arc<dyn ChannelDeliveryGovernanceStatePort>,
+    pairings: Arc<dyn ChannelPairingStorePort>,
+    source_authorization: Arc<dyn ChannelDeliverySourceAuthorizationPort>,
+    registry: &dyn ChannelTransportRegistryPort,
+    input: ChannelStreamSupervisorInput,
+) -> Result<ChannelStreamSupervisorOutcome> {
     let final_text = final_text_from_events(&input.events, &input.final_assistant_text)?;
     if final_text.trim().is_empty() {
         return Ok(ChannelStreamSupervisorOutcome {
@@ -543,6 +584,7 @@ pub async fn run_channel_stream_supervisor(
         channels.as_ref(),
         pairings.as_ref(),
         governance.as_ref(),
+        source_authorization.as_ref(),
         ChannelDeliveryGovernanceRequest {
             channel: &channel,
             thread: &thread,
@@ -626,6 +668,7 @@ pub async fn run_channel_stream_supervisor(
         channels: channels.clone(),
         governance,
         pairings,
+        source_authorization,
         channel,
         thread,
         reservation_id,

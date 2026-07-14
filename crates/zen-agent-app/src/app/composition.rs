@@ -1,7 +1,8 @@
 use crate::{
     app::{
         contracts::{
-            AggregatedDiagnosticsReader, PromptSubmitExecutor, ReadinessSessionReader,
+            AggregatedDiagnosticsReader, ChannelDeliverySourceAuthorization,
+            ChannelDeliverySourceAuthorizationPort, PromptSubmitExecutor, ReadinessSessionReader,
             ReadinessSessionResolution, ReadinessSkillReader, RuntimeEventJournal,
             RuntimeSideEffects, SessionDiagnosticsReader,
         },
@@ -118,21 +119,22 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    AssistantTurnCompletedPayload, ChannelPromptEvidenceRecordedPayload, CompressionLayer,
+    AssistantTurnCompletedPayload, AutonomyActionKind, AutonomyLevel,
+    ChannelDeliverySourceEvidence, ChannelPromptEvidenceRecordedPayload, CompressionLayer,
     ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextGuardState, ContextPolicySource,
-    ContextReductionPolicy, ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
-    ExperienceRecord, ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask,
-    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy,
-    LlmCompactionMode, LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot,
-    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
+    ContextReductionPolicy, DelegationScopeId, ExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleSnapshot, ExperienceRecord, ExternalSourceId, ExternalSourceKind,
+    FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
+    LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy, McpAuthorizationState,
+    McpCatalogSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
     MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
     PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduledAutomationRun,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SessionId,
-    SkillContextAttachedPayload, SkillContextBlock, SkillVersionId, StewardshipGoal,
-    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
-    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord, WatchTrigger,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduleIntentId,
+    ScheduleIntentState, ScheduledAutomationRun, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SchedulerGatePolicy, SessionId, SkillContextAttachedPayload,
+    SkillContextBlock, SkillVersionId, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId,
+    TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, WatchTrigger, WatchTriggerState,
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
@@ -265,6 +267,111 @@ impl<T> TaskGraphRuntimeStore for T where
     T: TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort
 {
 }
+#[derive(Clone)]
+pub(crate) struct RuntimeChannelDeliverySourceAuthorization {
+    stewardship: Arc<dyn StewardshipStorePort>,
+    autonomy: Arc<dyn AutonomyStorePort>,
+}
+
+impl RuntimeChannelDeliverySourceAuthorization {
+    pub(crate) fn new(
+        stewardship: Arc<dyn StewardshipStorePort>,
+        autonomy: Arc<dyn AutonomyStorePort>,
+    ) -> Self {
+        Self {
+            stewardship,
+            autonomy,
+        }
+    }
+}
+
+#[async_trait]
+impl ChannelDeliverySourceAuthorizationPort for RuntimeChannelDeliverySourceAuthorization {
+    async fn inspect_channel_delivery_source(
+        &self,
+        evidence: &ChannelDeliverySourceEvidence,
+        now: time::OffsetDateTime,
+    ) -> anyhow::Result<ChannelDeliverySourceAuthorization> {
+        let Some(reference) = evidence.source_reference_id.as_deref() else {
+            return Ok(denied_channel_delivery_source());
+        };
+
+        if let Some(raw_id) = reference.strip_prefix("schedule_intent:") {
+            let intent_id = ScheduleIntentId(Uuid::parse_str(raw_id)?);
+            let Some(intent) = self.stewardship.get_schedule_intent(&intent_id).await? else {
+                return Ok(denied_channel_delivery_source());
+            };
+            if intent.workspace_id != evidence.workspace_id {
+                return Ok(denied_channel_delivery_source());
+            }
+            let scheduler_allowed = if let Some(goal_id) = intent.goal_id.as_ref() {
+                self.stewardship
+                    .list_watch_triggers_for_goal(goal_id, 100)
+                    .await?
+                    .into_iter()
+                    .any(|trigger| {
+                        trigger.origin_schedule_intent_id.as_ref() == Some(&intent_id)
+                            && trigger.state != WatchTriggerState::Canceled
+                            && trigger.scheduler_gate_policy == SchedulerGatePolicy::Normal
+                    })
+            } else {
+                false
+            } && intent.state == ScheduleIntentState::Approved;
+            let level = self
+                .autonomy
+                .get_workspace_autonomy_level(&evidence.workspace_id)
+                .await?;
+            return Ok(ChannelDeliverySourceAuthorization {
+                scheduler_allowed,
+                autonomy_allowed: autonomy_level_rank(&level)
+                    >= autonomy_level_rank(&intent.required_autonomy_level),
+                delegation_allowed: true,
+            });
+        }
+
+        if let Some(raw_id) = reference.strip_prefix("delegation_scope:") {
+            let scope_id = DelegationScopeId(Uuid::parse_str(raw_id)?);
+            let scope = self.autonomy.get_delegation_scope(&scope_id).await?;
+            let delegation_allowed = scope.is_some_and(|scope| {
+                scope.workspace_id == evidence.workspace_id
+                    && scope.is_active_at(now)
+                    && scope.autonomy_level == AutonomyLevel::ScopedAutoAction
+                    && scope
+                        .allowed_actions
+                        .contains(&AutonomyActionKind::ChannelSend)
+            });
+            let level = self
+                .autonomy
+                .get_workspace_autonomy_level(&evidence.workspace_id)
+                .await?;
+            return Ok(ChannelDeliverySourceAuthorization {
+                scheduler_allowed: true,
+                autonomy_allowed: level == AutonomyLevel::ScopedAutoAction,
+                delegation_allowed,
+            });
+        }
+
+        Ok(denied_channel_delivery_source())
+    }
+}
+
+fn denied_channel_delivery_source() -> ChannelDeliverySourceAuthorization {
+    ChannelDeliverySourceAuthorization {
+        scheduler_allowed: false,
+        autonomy_allowed: false,
+        delegation_allowed: false,
+    }
+}
+
+fn autonomy_level_rank(level: &AutonomyLevel) -> u8 {
+    match level {
+        AutonomyLevel::ObserveOnly => 0,
+        AutonomyLevel::DraftOnly => 1,
+        AutonomyLevel::AskBeforeAction => 2,
+        AutonomyLevel::ScopedAutoAction => 3,
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct RuntimeDependencyHandles {
     pub sessions: Arc<dyn SessionStorePort>,
@@ -478,12 +585,18 @@ impl RuntimeServices {
             workspace_root: workspace_root.clone(),
             local_approval_profile_id: "local".to_owned(),
         }));
+        let channel_delivery_source_authorization =
+            Arc::new(RuntimeChannelDeliverySourceAuthorization::new(
+                handles.stewardship.clone(),
+                handles.autonomy.clone(),
+            ));
         let channel = Arc::new(ChannelService::new(ChannelServiceDeps {
             gateway_bindings: handles.gateway_bindings.clone(),
             channels: handles.channels.clone(),
             channel_pairings: handles.channel_pairings.clone(),
             channel_traces: handles.channel_traces.clone(),
             delivery_governance: handles.channel_delivery_governance.clone(),
+            delivery_source_authorization: channel_delivery_source_authorization,
             credential_pool: options.credential_pool.clone(),
             sessions: session.clone(),
             control_sessions: session.clone(),
@@ -1494,6 +1607,23 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn queue_delegated_channel_response(
+        &self,
+        session_id: &str,
+        workspace_id: String,
+        delegation_scope_id: String,
+        body_text: String,
+    ) -> anyhow::Result<QueuedChannelDeliverySnapshot> {
+        self.services
+            .channel
+            .queue_delegated_channel_response(
+                session_id,
+                workspace_id,
+                format!("delegation_scope:{delegation_scope_id}"),
+                body_text,
+            )
+            .await
+    }
     pub(crate) async fn queue_channel_assistant_response_for_thread(
         &self,
         thread_binding_id: &str,
@@ -2096,8 +2226,10 @@ impl RuntimeArchitecture {
         let queued = self
             .services
             .channel
-            .queue_channel_assistant_response(
+            .queue_scheduled_channel_response(
                 &follow_up.session_id.0.to_string(),
+                schedule_intent.workspace_id.clone(),
+                format!("schedule_intent:{}", schedule_intent.schedule_intent_id.0),
                 format!(
                     "scheduled automation update\n\ngoal: {}\nfollow_up: {}\naction: {}",
                     goal.title, follow_up.follow_up_task_id.0, schedule_intent.action_summary

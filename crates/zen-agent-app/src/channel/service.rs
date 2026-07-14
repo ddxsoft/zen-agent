@@ -144,6 +144,13 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         task_id: &str,
         payload_json: String,
     ) -> Result<QueuedChannelDeliverySnapshot>;
+    async fn queue_delegated_channel_response(
+        &self,
+        session_id: &str,
+        workspace_id: String,
+        delegation_scope_id: String,
+        body_text: String,
+    ) -> Result<QueuedChannelDeliverySnapshot>;
     async fn queue_channel_assistant_response_for_thread(
         &self,
         thread_binding_id: &str,
@@ -475,6 +482,22 @@ impl<'a> ChannelAppService<'a> {
             .await
     }
 
+    pub async fn queue_delegated_channel_response(
+        &self,
+        session_id: &str,
+        workspace_id: String,
+        delegation_scope_id: String,
+        body_text: String,
+    ) -> Result<QueuedChannelDeliverySnapshot> {
+        self.runtime
+            .queue_delegated_channel_response(
+                session_id,
+                workspace_id,
+                delegation_scope_id,
+                body_text,
+            )
+            .await
+    }
     pub async fn queue_channel_assistant_response_for_thread(
         &self,
         thread_binding_id: &str,

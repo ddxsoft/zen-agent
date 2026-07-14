@@ -1877,15 +1877,29 @@ impl EgressEvent {
             ChannelDeliveryPurpose::PairingChallenge | ChannelDeliveryPurpose::PairingResult
         );
         let control = self.delivery_purpose == ChannelDeliveryPurpose::ControlResult;
-        let reference_required = pairing || control;
+        let source_bound = matches!(
+            self.delivery_purpose,
+            ChannelDeliveryPurpose::Scheduled | ChannelDeliveryPurpose::Delegated
+        );
+        let reference_required = pairing || control || source_bound;
         ensure!(
             reference_required
                 == self
                     .delivery_reference_id
                     .as_deref()
                     .is_some_and(|v| !v.trim().is_empty()),
-            "delivery reference must exist only for pairing and control purposes"
+            "delivery reference must match pairing, control, scheduled, or delegated purpose"
         );
+        if source_bound {
+            let evidence = self
+                .source_evidence
+                .as_ref()
+                .context("scheduled and delegated delivery requires source evidence")?;
+            ensure!(
+                evidence.source_reference_id == self.delivery_reference_id,
+                "delivery source reference must match delivery reference"
+            );
+        }
         if pairing {
             let expected = match self.delivery_purpose {
                 ChannelDeliveryPurpose::PairingChallenge => "template:channel_pairing_challenge_v1",

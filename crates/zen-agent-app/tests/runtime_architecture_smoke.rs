@@ -9537,7 +9537,8 @@ fn channel_service_dependency_count_includes_transport_registry() {
     assert!(count_method.contains("&self.deps.channel_traces"));
     assert!(count_method.contains("&self.deps.control_sessions"));
     assert!(count_method.contains("&self.deps.delivery_governance"));
-    assert!(count_method.contains("11"));
+    assert!(count_method.contains("&self.deps.delivery_source_authorization"));
+    assert!(count_method.contains("12"));
 }
 
 #[test]

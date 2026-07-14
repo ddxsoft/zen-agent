@@ -21,7 +21,8 @@ use zen_agent_ports::{
 use crate::{
     app::{
         contracts::{
-            AggregatedChannelDiagnosticsInput, ChannelControlSessionPort, ChannelDiagnosticsReader,
+            AggregatedChannelDiagnosticsInput, ChannelControlSessionPort,
+            ChannelDeliverySourceAuthorizationPort, ChannelDiagnosticsReader,
             ChannelSessionResolver, ChannelTaskReader, SessionChannelDiagnosticsInput,
             StewardshipChannelReader,
         },
@@ -67,6 +68,7 @@ pub(crate) struct ChannelServiceDeps {
     pub channel_pairings: Arc<dyn ChannelPairingStorePort>,
     pub channel_traces: Arc<dyn ChannelTraceStorePort>,
     pub delivery_governance: Arc<dyn ChannelDeliveryGovernanceStatePort>,
+    pub delivery_source_authorization: Arc<dyn ChannelDeliverySourceAuthorizationPort>,
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub sessions: Arc<dyn ChannelSessionResolver>,
     pub control_sessions: Arc<dyn ChannelControlSessionPort>,
@@ -157,6 +159,7 @@ impl ChannelService {
             &self.deps.channel_pairings,
             &self.deps.channel_traces,
             &self.deps.delivery_governance,
+            &self.deps.delivery_source_authorization,
             &self.deps.credential_pool,
             &self.deps.sessions,
             &self.deps.control_sessions,
@@ -164,7 +167,7 @@ impl ChannelService {
             &self.deps.extension_catalog,
             &self.deps.transport_registry,
         );
-        11
+        12
     }
 
     pub(crate) async fn inspect_channel_trace(
@@ -931,6 +934,39 @@ impl ChannelService {
         .await
     }
 
+    pub(crate) async fn queue_scheduled_channel_response(
+        &self,
+        session_id: &str,
+        workspace_id: String,
+        source_reference_id: String,
+        body_text: String,
+    ) -> Result<QueuedChannelDeliverySnapshot> {
+        delivery_workflow::queue_scheduled_channel_response(
+            self.deps.channels.as_ref(),
+            session_id,
+            workspace_id,
+            source_reference_id,
+            body_text,
+        )
+        .await
+    }
+
+    pub(crate) async fn queue_delegated_channel_response(
+        &self,
+        session_id: &str,
+        workspace_id: String,
+        source_reference_id: String,
+        body_text: String,
+    ) -> Result<QueuedChannelDeliverySnapshot> {
+        delivery_workflow::queue_delegated_channel_response(
+            self.deps.channels.as_ref(),
+            session_id,
+            workspace_id,
+            source_reference_id,
+            body_text,
+        )
+        .await
+    }
     pub(crate) async fn queue_channel_assistant_response_for_thread(
         &self,
         thread_binding_id: &str,
@@ -997,10 +1033,11 @@ impl ChannelService {
         &self,
         input: stream_workflow::ChannelStreamSupervisorInput,
     ) -> Result<stream_workflow::ChannelStreamSupervisorOutcome> {
-        stream_workflow::run_channel_stream_supervisor(
+        stream_workflow::run_channel_stream_supervisor_with_source_authorization(
             self.deps.channels.clone(),
             self.deps.delivery_governance.clone(),
             self.deps.channel_pairings.clone(),
+            self.deps.delivery_source_authorization.clone(),
             self.deps.transport_registry.as_ref(),
             input,
         )
@@ -1018,6 +1055,7 @@ impl ChannelService {
             self.deps.channels.clone(),
             self.deps.delivery_governance.clone(),
             self.deps.channel_pairings.clone(),
+            self.deps.delivery_source_authorization.clone(),
             self.deps.transport_registry.as_ref(),
             task_id,
             session_id,
@@ -1111,6 +1149,7 @@ impl ChannelService {
             self.deps.channels.as_ref(),
             self.deps.delivery_governance.as_ref(),
             self.deps.channel_pairings.as_ref(),
+            self.deps.delivery_source_authorization.as_ref(),
             self.deps.credential_pool.as_deref(),
             self.deps.transport_registry.as_ref(),
             limit,
@@ -1128,6 +1167,7 @@ impl ChannelService {
             self.deps.channels.as_ref(),
             self.deps.delivery_governance.as_ref(),
             self.deps.channel_pairings.as_ref(),
+            self.deps.delivery_source_authorization.as_ref(),
             self.deps.credential_pool.as_deref(),
             self.deps.transport_registry.as_ref(),
             adapter_id,
@@ -1147,6 +1187,7 @@ impl ChannelService {
             self.deps.channels.as_ref(),
             self.deps.delivery_governance.as_ref(),
             self.deps.channel_pairings.as_ref(),
+            self.deps.delivery_source_authorization.as_ref(),
             self.deps.credential_pool.as_deref(),
             self.deps.transport_registry.as_ref(),
             holder_id,
@@ -1200,6 +1241,7 @@ impl ChannelService {
             self.deps.channels.as_ref(),
             self.deps.delivery_governance.as_ref(),
             self.deps.channel_pairings.as_ref(),
+            self.deps.delivery_source_authorization.as_ref(),
             self.deps.credential_pool.as_deref(),
             self.deps.transport_registry.as_ref(),
             adapter_id,

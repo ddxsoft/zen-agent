@@ -77,3 +77,28 @@ async fn autonomous_tool_execution_preserves_policy_required_approval() -> anyho
     assert!(decision.reason.contains("policy") || decision.reason.contains("approval"));
     Ok(())
 }
+
+#[test]
+fn channel_delivery_source_authorization_is_explicit_and_revalidated() {
+    let contracts = include_str!("../src/app/contracts.rs");
+    let composition = include_str!("../src/app/composition.rs");
+    let governance = include_str!("../src/channel/workflow/governance.rs");
+    let delivery = include_str!("../src/channel/workflow/delivery.rs");
+
+    for required in [
+        "struct ChannelDeliverySourceAuthorization",
+        "trait ChannelDeliverySourceAuthorizationPort",
+        "inspect_channel_delivery_source",
+    ] {
+        assert!(
+            contracts.contains(required),
+            "missing source contract: {required}"
+        );
+    }
+    assert!(composition.contains("RuntimeChannelDeliverySourceAuthorization"));
+    assert!(governance.contains("ChannelDeliveryPurpose::Scheduled"));
+    assert!(governance.contains("ChannelDeliveryPurpose::Delegated"));
+    assert!(governance.contains("inspect_channel_delivery_source"));
+    assert!(delivery.contains("queue_scheduled_channel_response"));
+    assert!(delivery.contains("ChannelDeliverySourceEvidence"));
+}

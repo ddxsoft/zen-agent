@@ -258,6 +258,22 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
         RuntimeArchitecture::queue_channel_assistant_response(self, task_id, payload_json).await
     }
 
+    async fn queue_delegated_channel_response(
+        &self,
+        session_id: &str,
+        workspace_id: String,
+        delegation_scope_id: String,
+        body_text: String,
+    ) -> anyhow::Result<QueuedChannelDeliverySnapshot> {
+        RuntimeArchitecture::queue_delegated_channel_response(
+            self,
+            session_id,
+            workspace_id,
+            delegation_scope_id,
+            body_text,
+        )
+        .await
+    }
     async fn queue_channel_assistant_response_for_thread(
         &self,
         thread_binding_id: &str,
