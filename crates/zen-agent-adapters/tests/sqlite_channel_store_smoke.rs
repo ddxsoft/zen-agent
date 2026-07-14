@@ -1088,6 +1088,7 @@ async fn governance_audit_and_source_evidence_round_trip_without_sensitive_paylo
         now,
     );
     proposed.delivery_purpose = ChannelDeliveryPurpose::Scheduled;
+    proposed.delivery_reference_id = Some("schedule:nightly-summary".to_owned());
     proposed.source_evidence = Some(ChannelDeliverySourceEvidence {
         workspace_id: "default".to_owned(),
         source_reference_id: Some("schedule:nightly-summary".to_owned()),

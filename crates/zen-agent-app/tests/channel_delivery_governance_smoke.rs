@@ -35,6 +35,7 @@ fn governance_workflow_contract_is_centralized_and_utf8_exact() {
     }
     assert!(source.contains("body_bytes"));
     assert!(!source.contains(".chars().count()"));
+    assert!(source.contains("Err(_) => return dependency_unavailable"));
     assert_eq!("治理🙂".as_bytes().len(), 10);
 }
 
@@ -152,4 +153,39 @@ async fn non_allow_never_calls_adapter_for_utf8_rate_limit() -> Result<()> {
         Some("channel.delivery.rate_limited")
     );
     Ok(())
+}
+
+#[test]
+fn m5_public_lifecycle_acceptance_matrix_is_bound_to_behavioral_tests() {
+    let delivery = include_str!("channel_delivery_smoke.rs");
+    let stream = include_str!("channel_stream_delivery_smoke.rs");
+    let pairing = include_str!("channel_pairing_smoke.rs");
+    let trace = include_str!("channel_trace_smoke.rs");
+    for (source, required) in [
+        (
+            delivery,
+            "delegated_delivery_revalidates_revoked_scope_before_adapter",
+        ),
+        (
+            delivery,
+            "scoped_auto_scheduled_send_enters_delivery_outbox_with_matching_delegation",
+        ),
+        (
+            stream,
+            "governance_body_expansion_blocks_stream_adapter_mutations",
+        ),
+        (
+            pairing,
+            "pairing_delivery_result_has_fixed_status_and_stale_challenge_is_not_sent",
+        ),
+        (
+            trace,
+            "governance_delivery_snapshot_exposes_only_bounded_audit_fields",
+        ),
+    ] {
+        assert!(
+            source.contains(required),
+            "missing M5 lifecycle behavior: {required}"
+        );
+    }
 }
