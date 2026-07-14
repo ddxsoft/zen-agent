@@ -2,44 +2,51 @@ use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use zen_agent_channeld::config::EmailPollConfig;
 use zen_agent_channeld::email_poll::{
-    build_submit_channel_ingress_request, load_checkpoint, persist_checkpoint, poll_email_once,
-    ChannelIngressSubmitter, EmailPollCheckpoint,
+    build_submit_ingress_request, load_checkpoint, persist_checkpoint, poll_email_once,
+    EmailPollCheckpoint, UnifiedIngressSubmitter,
 };
 use zen_agent_channeld::registry::build_channeld_channel_registry;
+use zen_agent_client::{
+    ChannelIngressSubmitSnapshot, IngressKind, UnifiedIngressRequest, UnifiedIngressResult,
+    UnifiedIngressSnapshot,
+};
 use zen_agent_ports::{ChannelInboundHandle, ChannelTransportRegistryPort};
-use zen_agent_proto::control::{SubmitChannelIngressReply, SubmitChannelIngressRequest};
 
 #[derive(Default)]
 struct ScriptedSubmitter {
-    requests: Arc<Mutex<Vec<SubmitChannelIngressRequest>>>,
+    requests: Arc<Mutex<Vec<UnifiedIngressRequest>>>,
     fail_after: Option<usize>,
 }
 
 #[async_trait]
-impl ChannelIngressSubmitter for ScriptedSubmitter {
-    async fn submit_channel_ingress(
+impl UnifiedIngressSubmitter for ScriptedSubmitter {
+    async fn submit_ingress(
         &mut self,
-        request: SubmitChannelIngressRequest,
-    ) -> anyhow::Result<SubmitChannelIngressReply> {
+        request: UnifiedIngressRequest,
+    ) -> anyhow::Result<UnifiedIngressSnapshot> {
         let mut requests = self.requests.lock().unwrap();
         if self.fail_after.is_some_and(|limit| requests.len() >= limit) {
             return Err(anyhow::anyhow!("transport error: service unavailable"));
         }
+        let adapter_id = request.adapter_id.clone();
         requests.push(request);
-        Ok(SubmitChannelIngressReply {
-            session_id: "session-1".to_owned(),
-            task_id: "task-1".to_owned(),
-            task_lifecycle_state: "PENDING".to_owned(),
-            created_session: true,
-            duplicate_ingress: false,
-            binding_state: "APPROVED".to_owned(),
-            binding_decision_id: "decision-1".to_owned(),
-            ingress_diagnostic_id: "ingress-1".to_owned(),
-            duplicate_reason: String::new(),
+        Ok(UnifiedIngressSnapshot {
+            ingress_kind: IngressKind::Channel,
+            adapter_id,
+            result: UnifiedIngressResult::Channel(ChannelIngressSubmitSnapshot {
+                session_id: "session-1".to_owned(),
+                task_id: "task-1".to_owned(),
+                task_lifecycle_state: "PENDING".to_owned(),
+                created_session: true,
+                duplicate_ingress: false,
+                binding_state: "APPROVED".to_owned(),
+                binding_decision_id: "decision-1".to_owned(),
+                ingress_diagnostic_id: "ingress-1".to_owned(),
+                duplicate_reason: String::new(),
+            }),
         })
     }
 }
-
 #[tokio::test]
 async fn email_poll_builds_submit_ingress_from_registry_message() -> anyhow::Result<()> {
     let registry = build_channeld_channel_registry();
@@ -49,14 +56,22 @@ async fn email_poll_builds_submit_ingress_from_registry_message() -> anyhow::Res
         .expect("email inbound");
     let ChannelInboundHandle::ChannelTransport(transport) = inbound;
     let batch = transport.poll_inbound(None).await?;
-    let request = build_submit_channel_ingress_request("email.default", &batch.messages[0]);
+    let request = build_submit_ingress_request("email.default", &batch.messages[0]);
 
+    assert_eq!(request.ingress_kind, IngressKind::Channel);
     assert_eq!(request.adapter_id, "email.default");
-    assert_eq!(request.external_message_id, "fixture-mail-1");
+    assert_eq!(
+        request.external_message_id.as_deref(),
+        Some("fixture-mail-1")
+    );
     assert_eq!(request.external_thread_id, "subject:v0.5.2-pilot");
-    assert_eq!(request.external_user_id, "pilot@example.com");
+    assert_eq!(
+        request.external_user_id.as_deref(),
+        Some("pilot@example.com")
+    );
     assert_eq!(request.text, "hello from fixture email transport");
-    assert_eq!(request.attachments_json, "[]");
+    assert_eq!(request.attachments_json.as_deref(), Some("[]"));
+    assert!(request.skill_names.is_empty());
     Ok(())
 }
 
@@ -164,11 +179,45 @@ async fn email_poll_loop_runs_until_shutdown_without_advancing_failed_checkpoint
         ..Default::default()
     };
 
-    let outcome =
-        zen_agent_channeld::email_poll::run_email_poll_loop(config, registry, submitter, std::future::pending())
-            .await?;
+    let outcome = zen_agent_channeld::email_poll::run_email_poll_loop(
+        config,
+        registry,
+        submitter,
+        std::future::pending(),
+    )
+    .await?;
 
     assert!(!outcome.checkpoint_advanced);
     assert!(outcome.retryable);
+    Ok(())
+}
+
+#[tokio::test]
+async fn email_retry_reuses_provider_message_identity() -> anyhow::Result<()> {
+    let registry = build_channeld_channel_registry();
+    let config = EmailPollConfig {
+        enabled: true,
+        adapter_id: "email.default".to_owned(),
+        interval_ms: 5_000,
+        batch_limit: 20,
+        checkpoint_path: None,
+    };
+    let mut checkpoint = EmailPollCheckpoint::default();
+    let mut failed = ScriptedSubmitter {
+        fail_after: Some(0),
+        ..Default::default()
+    };
+    poll_email_once(&config, &registry, &mut checkpoint, &mut failed)
+        .await
+        .expect_err("first delivery fails");
+    assert!(checkpoint.cursor.is_none());
+
+    let mut retry = ScriptedSubmitter::default();
+    poll_email_once(&config, &registry, &mut checkpoint, &mut retry).await?;
+    let requests = retry.requests.lock().unwrap();
+    assert_eq!(
+        requests[0].external_message_id.as_deref(),
+        Some("fixture-mail-1")
+    );
     Ok(())
 }

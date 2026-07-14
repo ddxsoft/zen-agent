@@ -4,10 +4,10 @@ use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use serde::Serialize;
 use std::fs;
+use zen_agent_client::{IngressKind, UnifiedIngressRequest, UnifiedIngressSnapshot};
 use zen_agent_ports::{
     ChannelInboundHandle, ChannelTransportRegistryPort, NormalizedChannelInbound,
 };
-use zen_agent_proto::control::{SubmitChannelIngressReply, SubmitChannelIngressRequest};
 
 pub const CHANNELD_EMAIL_POLL_REDACTION_MARKER: &str = "redacted:channeld-email-poll:v1";
 
@@ -30,34 +30,35 @@ pub struct EmailPollBatchOutcome {
 }
 
 #[async_trait]
-pub trait ChannelIngressSubmitter {
-    async fn submit_channel_ingress(
+pub trait UnifiedIngressSubmitter {
+    async fn submit_ingress(
         &mut self,
-        request: SubmitChannelIngressRequest,
-    ) -> Result<SubmitChannelIngressReply>;
+        request: UnifiedIngressRequest,
+    ) -> Result<UnifiedIngressSnapshot>;
 }
 
 #[async_trait]
-impl ChannelIngressSubmitter for ChanneldServiceClient {
-    async fn submit_channel_ingress(
+impl UnifiedIngressSubmitter for ChanneldServiceClient {
+    async fn submit_ingress(
         &mut self,
-        request: SubmitChannelIngressRequest,
-    ) -> Result<SubmitChannelIngressReply> {
-        ChanneldServiceClient::submit_channel_ingress(self, request).await
+        request: UnifiedIngressRequest,
+    ) -> Result<UnifiedIngressSnapshot> {
+        ChanneldServiceClient::submit_ingress(self, request).await
     }
 }
 
-pub fn build_submit_channel_ingress_request(
+pub fn build_submit_ingress_request(
     adapter_id: &str,
     message: &NormalizedChannelInbound,
-) -> SubmitChannelIngressRequest {
-    SubmitChannelIngressRequest {
+) -> UnifiedIngressRequest {
+    UnifiedIngressRequest {
+        ingress_kind: IngressKind::Channel,
         adapter_id: adapter_id.to_owned(),
-        external_message_id: message.external_message_id.clone(),
+        external_message_id: Some(message.external_message_id.clone()),
         external_thread_id: message.external_thread_id.clone(),
-        external_user_id: message.external_user_id.clone(),
+        external_user_id: Some(message.external_user_id.clone()),
         text: message.text.clone(),
-        attachments_json: message.attachments_json.clone(),
+        attachments_json: Some(message.attachments_json.clone()),
         skill_names: Vec::new(),
     }
 }
@@ -70,7 +71,7 @@ pub async fn poll_email_once<R, S>(
 ) -> Result<EmailPollBatchOutcome>
 where
     R: ChannelTransportRegistryPort + ?Sized,
-    S: ChannelIngressSubmitter + Send,
+    S: UnifiedIngressSubmitter + Send,
 {
     let previous_cursor = checkpoint.cursor.clone();
     let inbound = registry
@@ -87,8 +88,8 @@ where
 
     let mut accepted = 0usize;
     for message in &messages {
-        let request = build_submit_channel_ingress_request(&config.adapter_id, message);
-        submitter.submit_channel_ingress(request).await?;
+        let request = build_submit_ingress_request(&config.adapter_id, message);
+        submitter.submit_ingress(request).await?;
         accepted += 1;
     }
 
@@ -138,7 +139,7 @@ pub async fn run_email_poll_loop<R, S, Shutdown>(
 ) -> Result<EmailPollBatchOutcome>
 where
     R: ChannelTransportRegistryPort + Send + Sync,
-    S: ChannelIngressSubmitter + Send,
+    S: UnifiedIngressSubmitter + Send,
     Shutdown: std::future::Future<Output = ()> + Send,
 {
     let mut checkpoint = load_checkpoint(config.checkpoint_path.as_deref())?;
