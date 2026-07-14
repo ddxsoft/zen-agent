@@ -1035,6 +1035,34 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn configure_channel_pairing(
+        &self,
+        request: crate::channel::api::ConfigureChannelPairingRequest,
+    ) -> anyhow::Result<crate::channel::snapshot::ChannelSnapshot> {
+        self.services
+            .channel
+            .configure_channel_pairing(request)
+            .await
+    }
+
+    pub(crate) async fn submit_channel_pairing(
+        &self,
+        request: crate::channel::api::SubmitChannelPairingRequest,
+    ) -> anyhow::Result<crate::channel::snapshot::ChannelPairingSnapshot> {
+        self.services.channel.submit_channel_pairing(request).await
+    }
+
+    pub(crate) async fn list_channel_pairing_challenges(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<crate::channel::snapshot::ChannelPairingSnapshot>> {
+        self.services
+            .channel
+            .list_channel_pairing_challenges(adapter_id, limit)
+            .await
+    }
+
     pub(crate) async fn submit_channel_ingress(
         &self,
         request: crate::channel::api::ChannelIngressRequest,

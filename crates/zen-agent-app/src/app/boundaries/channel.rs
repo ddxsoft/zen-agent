@@ -102,6 +102,28 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
         RuntimeArchitecture::poll_channel_transport(self, adapter_id, cursor, limit).await
     }
 
+    async fn configure_channel_pairing(
+        &self,
+        request: crate::channel::api::ConfigureChannelPairingRequest,
+    ) -> anyhow::Result<crate::channel::snapshot::ChannelSnapshot> {
+        RuntimeArchitecture::configure_channel_pairing(self, request).await
+    }
+
+    async fn submit_channel_pairing(
+        &self,
+        request: crate::channel::api::SubmitChannelPairingRequest,
+    ) -> anyhow::Result<crate::channel::snapshot::ChannelPairingSnapshot> {
+        RuntimeArchitecture::submit_channel_pairing(self, request).await
+    }
+
+    async fn list_channel_pairing_challenges(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<crate::channel::snapshot::ChannelPairingSnapshot>> {
+        RuntimeArchitecture::list_channel_pairing_challenges(self, adapter_id, limit).await
+    }
+
     async fn submit_channel_ingress(
         &self,
         request: crate::channel::api::ChannelIngressRequest,

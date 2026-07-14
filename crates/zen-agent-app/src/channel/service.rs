@@ -11,15 +11,16 @@ use crate::{
     },
     channel::api::{
         ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
-        FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
-        GatewaySubmitPromptResult,
+        ConfigureChannelPairingRequest, FeishuCallbackIngressRequest, FeishuCallbackIngressResult,
+        FeishuTransportCheckRequest, GatewaySubmitPromptResult, SubmitChannelPairingRequest,
     },
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
         ChannelDeliveryWorkerStatusSnapshot, ChannelIdentityBindingSnapshot,
-        ChannelIngressDiagnosticSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
-        ChannelTraceListItemSnapshot, ChannelTraceSnapshot, ChannelTransportPollSnapshot,
-        ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
+        ChannelIngressDiagnosticSnapshot, ChannelPairingSnapshot, ChannelSnapshot,
+        ChannelThreadBindingSnapshot, ChannelTraceListItemSnapshot, ChannelTraceSnapshot,
+        ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
+        QueuedChannelDeliverySnapshot,
     },
     channel::workflow::{feishu_callback as feishu_callback_workflow, stream as stream_workflow},
 };
@@ -53,6 +54,19 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         cursor: Option<String>,
         limit: usize,
     ) -> Result<ChannelTransportPollWorkflow>;
+    async fn configure_channel_pairing(
+        &self,
+        request: ConfigureChannelPairingRequest,
+    ) -> Result<ChannelSnapshot>;
+    async fn submit_channel_pairing(
+        &self,
+        request: SubmitChannelPairingRequest,
+    ) -> Result<ChannelPairingSnapshot>;
+    async fn list_channel_pairing_challenges(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ChannelPairingSnapshot>>;
     async fn submit_channel_ingress(
         &self,
         request: ChannelIngressRequest,
@@ -272,6 +286,30 @@ impl<'a> ChannelAppService<'a> {
                 .await?;
         }
         Ok(workflow.snapshot)
+    }
+
+    pub async fn configure_channel_pairing(
+        &self,
+        request: ConfigureChannelPairingRequest,
+    ) -> Result<ChannelSnapshot> {
+        self.runtime.configure_channel_pairing(request).await
+    }
+
+    pub async fn submit_channel_pairing(
+        &self,
+        request: SubmitChannelPairingRequest,
+    ) -> Result<ChannelPairingSnapshot> {
+        self.runtime.submit_channel_pairing(request).await
+    }
+
+    pub async fn list_channel_pairing_challenges(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ChannelPairingSnapshot>> {
+        self.runtime
+            .list_channel_pairing_challenges(adapter_id, limit)
+            .await
     }
 
     pub async fn submit_channel_ingress(

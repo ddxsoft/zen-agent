@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_app::{
@@ -75,6 +77,8 @@ fn pairing_snapshot_projection_is_redaction_safe() -> Result<()> {
 
 struct StaticPairingCredentialPool;
 
+const PAIRING_TEST_KEY: &str = "pairing-test-key-material";
+
 #[async_trait]
 impl zen_agent_ports::CredentialPoolPort for StaticPairingCredentialPool {
     async fn resolve_secret(
@@ -86,7 +90,7 @@ impl zen_agent_ports::CredentialPoolPort for StaticPairingCredentialPool {
             "credential.channel.pairing"
         );
         Ok(zen_agent_ports::ResolvedCredentialSecret::new(
-            "pairing-test-key-material".to_owned(),
+            PAIRING_TEST_KEY.to_owned(),
         ))
     }
 
@@ -301,6 +305,386 @@ async fn pairing_issue_missing_credential_degrades_without_challenge() -> Result
     assert_eq!(
         diagnostics[0].degraded_marker.as_deref(),
         Some("channel_pairing_issue_failed")
+    );
+    Ok(())
+}
+
+fn derive_test_pairing_code(challenge: &ChannelPairingChallenge) -> Result<ChannelPairingCode> {
+    type HmacSha256 = Hmac<Sha256>;
+
+    let mut mac = HmacSha256::new_from_slice(PAIRING_TEST_KEY.as_bytes())?;
+    mac.update(b"zen-agent/channel-pairing/code/v1\0");
+    mac.update(challenge.pairing_challenge_id.0.as_bytes());
+    mac.update(challenge.channel_id.0.as_bytes());
+    for value in [
+        challenge.external_user_id.as_bytes(),
+        challenge.external_thread_id.as_bytes(),
+    ] {
+        mac.update(&u32::try_from(value.len())?.to_be_bytes());
+        mac.update(value);
+    }
+    let output = mac.finalize().into_bytes();
+    let bits = output[..5]
+        .iter()
+        .fold(0_u64, |acc, byte| (acc << 8) | u64::from(*byte));
+    let alphabet = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let code: String = (0..8)
+        .map(|index| alphabet[((bits >> (35 - index * 5)) & 0x1f) as usize] as char)
+        .collect();
+    ChannelPairingCode::parse(&code)
+}
+
+struct PairingSubmitFixture {
+    _workspace: tempfile::TempDir,
+    app: zen_agent_app::ZenAgentApp,
+    store: zen_agent_adapters::SqliteRuntimeStateStore,
+    channel: zen_agent_domain::Channel,
+    challenge: ChannelPairingChallenge,
+    code: ChannelPairingCode,
+    user: String,
+    thread: String,
+}
+
+async fn pairing_submit_fixture(max_attempts: u32) -> Result<PairingSubmitFixture> {
+    use zen_agent_ports::{ChannelPairingStorePort, ChannelStorePort};
+
+    let db_url = pairing_test_database_url();
+    let workspace = tempfile::tempdir()?;
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url.clone())
+        .with_workspace_root(workspace.path().to_path_buf())
+        .with_credential_pool(Arc::new(StaticPairingCredentialPool))
+        .build_app()
+        .await?;
+    app.channel().ensure_builtin_channel_seeds().await?;
+    app.channel()
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    app.channel()
+        .configure_channel_pairing(ConfigureChannelPairingRequest {
+            adapter_id: "feishu.default".to_owned(),
+            policy: ChannelPairingPolicy {
+                enabled: true,
+                ttl_seconds: 600,
+                max_attempts,
+                code_derivation_key_ref: Some("credential.channel.pairing".to_owned()),
+            },
+        })
+        .await?;
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&db_url).await?;
+    let channel = store
+        .get_channel_by_adapter_id("feishu.default")
+        .await?
+        .expect("channel");
+    let user = format!("pairing-submit-user-{}", Uuid::new_v4());
+    let thread = format!("pairing-submit-thread-{}", Uuid::new_v4());
+    app.channel()
+        .submit_channel_ingress(zen_agent_app::ChannelIngressRequest {
+            adapter_id: channel.adapter_id.clone(),
+            external_message_id: format!("pairing-submit-message-{}", Uuid::new_v4()),
+            external_thread_id: thread.clone(),
+            external_user_id: user.clone(),
+            text: "request review".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: Vec::new(),
+        })
+        .await?;
+    let challenge = store
+        .get_latest_pairing_challenge(&channel.channel_id, &user, &thread)
+        .await?
+        .expect("pairing challenge");
+    let code = derive_test_pairing_code(&challenge)?;
+    Ok(PairingSubmitFixture {
+        _workspace: workspace,
+        app,
+        store,
+        channel,
+        challenge,
+        code,
+        user,
+        thread,
+    })
+}
+
+#[tokio::test]
+async fn pairing_submit_approval_is_atomic_and_idempotent() -> Result<()> {
+    use zen_agent_domain::{
+        ChannelBindingDecisionKind, ChannelIdentityBindingState, ChannelThreadBindingState,
+    };
+    use zen_agent_ports::ChannelStorePort;
+
+    let fixture = pairing_submit_fixture(5).await?;
+    let request = SubmitChannelPairingRequest {
+        adapter_id: fixture.channel.adapter_id.clone(),
+        external_user_id: fixture.user.clone(),
+        external_thread_id: fixture.thread.clone(),
+        code: fixture.code.clone(),
+        action: ChannelPairingAction::Approve,
+    };
+    let approved = fixture
+        .app
+        .channel()
+        .submit_channel_pairing(request.clone())
+        .await?;
+    assert_eq!(approved.disposition, "approved");
+    assert_eq!(approved.reason_code, "pairing.approved");
+    assert_eq!(approved.state, "APPROVED");
+    assert!(approved.binding_decision_id.is_some());
+    assert!(approved.egress_event_id.is_some());
+    assert!(approved.delivery_attempt_id.is_some());
+    assert!(!approved.response_queue_failed);
+
+    let identity = fixture
+        .store
+        .get_identity_binding(&fixture.channel.channel_id, &fixture.user)
+        .await?
+        .expect("identity binding");
+    let thread = fixture
+        .store
+        .get_thread_binding(&fixture.channel.channel_id, &fixture.thread)
+        .await?
+        .expect("thread binding");
+    assert_eq!(identity.state, ChannelIdentityBindingState::Active);
+    assert_eq!(thread.state, ChannelThreadBindingState::Active);
+    let decisions = fixture
+        .store
+        .list_binding_decisions(Some(&fixture.channel.channel_id), 20)
+        .await?;
+    let pairing_decisions: Vec<_> = decisions
+        .iter()
+        .filter(|decision| decision.decision_kind == ChannelBindingDecisionKind::PairingApproved)
+        .collect();
+    assert_eq!(pairing_decisions.len(), 1);
+    assert_eq!(
+        pairing_decisions[0].channel_trace_id.as_ref(),
+        Some(&fixture.challenge.channel_trace_id)
+    );
+
+    let repeated = fixture
+        .app
+        .channel()
+        .submit_channel_pairing(request)
+        .await?;
+    assert_eq!(repeated.reason_code, "pairing.already_consumed");
+    assert_eq!(repeated.egress_event_id, approved.egress_event_id);
+    assert_eq!(repeated.delivery_attempt_id, approved.delivery_attempt_id);
+    assert_eq!(
+        fixture
+            .store
+            .list_binding_decisions(Some(&fixture.channel.channel_id), 20)
+            .await?
+            .iter()
+            .filter(|decision| {
+                decision.decision_kind == ChannelBindingDecisionKind::PairingApproved
+            })
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_submit_invalid_locks_without_binding_transition_and_scope_is_exact() -> Result<()>
+{
+    use zen_agent_domain::{ChannelIdentityBindingState, ChannelThreadBindingState};
+    use zen_agent_ports::ChannelStorePort;
+
+    let fixture = pairing_submit_fixture(2).await?;
+    let wrong_code_text: String = fixture
+        .code
+        .expose_for_verification()
+        .chars()
+        .enumerate()
+        .map(|(index, ch)| {
+            if index == 0 {
+                if ch == 'A' {
+                    'B'
+                } else {
+                    'A'
+                }
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let wrong_code = ChannelPairingCode::parse(&wrong_code_text)?;
+    let cross_scope = fixture
+        .app
+        .channel()
+        .submit_channel_pairing(SubmitChannelPairingRequest {
+            adapter_id: fixture.channel.adapter_id.clone(),
+            external_user_id: format!("{}-other", fixture.user),
+            external_thread_id: fixture.thread.clone(),
+            code: wrong_code.clone(),
+            action: ChannelPairingAction::Approve,
+        })
+        .await?;
+    assert_eq!(cross_scope.reason_code, "pairing.scope_mismatch");
+    assert_eq!(cross_scope.attempt_count, 0);
+
+    let submit_wrong = || SubmitChannelPairingRequest {
+        adapter_id: fixture.channel.adapter_id.clone(),
+        external_user_id: fixture.user.clone(),
+        external_thread_id: fixture.thread.clone(),
+        code: wrong_code.clone(),
+        action: ChannelPairingAction::Approve,
+    };
+    let invalid = fixture
+        .app
+        .channel()
+        .submit_channel_pairing(submit_wrong())
+        .await?;
+    assert_eq!(invalid.reason_code, "pairing.invalid");
+    assert_eq!(invalid.attempt_count, 1);
+    let locked = fixture
+        .app
+        .channel()
+        .submit_channel_pairing(submit_wrong())
+        .await?;
+    assert_eq!(locked.reason_code, "pairing.locked");
+    assert_eq!(locked.state, "LOCKED");
+    assert_eq!(
+        fixture
+            .store
+            .get_identity_binding(&fixture.channel.channel_id, &fixture.user)
+            .await?
+            .expect("identity binding")
+            .state,
+        ChannelIdentityBindingState::ReviewNeeded
+    );
+    assert_eq!(
+        fixture
+            .store
+            .get_thread_binding(&fixture.channel.channel_id, &fixture.thread)
+            .await?
+            .expect("thread binding")
+            .state,
+        ChannelThreadBindingState::ReviewNeeded
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_list_is_bounded_newest_first_and_redacted() -> Result<()> {
+    let fixture = pairing_submit_fixture(5).await?;
+    let listed = fixture
+        .app
+        .channel()
+        .list_channel_pairing_challenges(Some(&fixture.channel.adapter_id), 500)
+        .await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        listed[0].pairing_challenge_id,
+        fixture.challenge.pairing_challenge_id.0.to_string()
+    );
+    let serialized = serde_json::to_string(&listed)?;
+    assert!(!serialized.contains(&fixture.user));
+    assert!(!serialized.contains(&fixture.thread));
+    assert!(!serialized.contains("hmac-sha256:"));
+    assert!(!serialized.contains("credential.channel.pairing"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_submit_rejection_transitions_both_bindings_once() -> Result<()> {
+    use zen_agent_domain::{
+        ChannelBindingDecisionKind, ChannelIdentityBindingState, ChannelThreadBindingState,
+    };
+    use zen_agent_ports::ChannelStorePort;
+
+    let fixture = pairing_submit_fixture(5).await?;
+    let rejected = fixture
+        .app
+        .channel()
+        .submit_channel_pairing(SubmitChannelPairingRequest {
+            adapter_id: fixture.channel.adapter_id.clone(),
+            external_user_id: fixture.user.clone(),
+            external_thread_id: fixture.thread.clone(),
+            code: fixture.code.clone(),
+            action: ChannelPairingAction::Reject,
+        })
+        .await?;
+    assert_eq!(rejected.disposition, "rejected");
+    assert_eq!(rejected.reason_code, "pairing.rejected");
+    assert_eq!(rejected.state, "REJECTED");
+    assert_eq!(
+        fixture
+            .store
+            .get_identity_binding(&fixture.channel.channel_id, &fixture.user)
+            .await?
+            .expect("identity binding")
+            .state,
+        ChannelIdentityBindingState::Rejected
+    );
+    assert_eq!(
+        fixture
+            .store
+            .get_thread_binding(&fixture.channel.channel_id, &fixture.thread)
+            .await?
+            .expect("thread binding")
+            .state,
+        ChannelThreadBindingState::Rejected
+    );
+    assert_eq!(
+        fixture
+            .store
+            .list_binding_decisions(Some(&fixture.channel.channel_id), 20)
+            .await?
+            .iter()
+            .filter(|decision| {
+                decision.decision_kind == ChannelBindingDecisionKind::PairingRejected
+            })
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_submit_disabled_policy_preserves_pending_bindings() -> Result<()> {
+    use zen_agent_domain::{ChannelIdentityBindingState, ChannelThreadBindingState};
+    use zen_agent_ports::ChannelStorePort;
+
+    let fixture = pairing_submit_fixture(5).await?;
+    fixture
+        .app
+        .channel()
+        .configure_channel_pairing(ConfigureChannelPairingRequest {
+            adapter_id: fixture.channel.adapter_id.clone(),
+            policy: ChannelPairingPolicy::default(),
+        })
+        .await?;
+    let result = fixture
+        .app
+        .channel()
+        .submit_channel_pairing(SubmitChannelPairingRequest {
+            adapter_id: fixture.channel.adapter_id.clone(),
+            external_user_id: fixture.user.clone(),
+            external_thread_id: fixture.thread.clone(),
+            code: fixture.code.clone(),
+            action: ChannelPairingAction::Approve,
+        })
+        .await?;
+    assert_eq!(result.reason_code, "pairing.disabled");
+    assert_eq!(
+        fixture
+            .store
+            .get_identity_binding(&fixture.channel.channel_id, &fixture.user)
+            .await?
+            .expect("identity binding")
+            .state,
+        ChannelIdentityBindingState::ReviewNeeded
+    );
+    assert_eq!(
+        fixture
+            .store
+            .get_thread_binding(&fixture.channel.channel_id, &fixture.thread)
+            .await?
+            .expect("thread binding")
+            .state,
+        ChannelThreadBindingState::ReviewNeeded
     );
     Ok(())
 }

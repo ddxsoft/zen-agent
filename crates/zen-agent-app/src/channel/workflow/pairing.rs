@@ -285,6 +285,284 @@ fn constant_time_digest_eq(left: &str, right: &str) -> bool {
         == 0
 }
 
+pub(crate) async fn configure_channel_pairing(
+    channels: &dyn zen_agent_ports::ChannelStorePort,
+    request: crate::channel::api::ConfigureChannelPairingRequest,
+) -> Result<crate::channel::snapshot::ChannelSnapshot> {
+    request.policy.validate()?;
+    let channel = channels
+        .get_channel_by_adapter_id(&request.adapter_id)
+        .await?
+        .ok_or_else(|| anyhow!("channel not found: {}", request.adapter_id))?;
+    let updated = channels
+        .update_channel_pairing_policy(&channel.channel_id, request.policy)
+        .await?
+        .ok_or_else(|| anyhow!("channel disappeared during pairing configuration"))?;
+    Ok(crate::app::services::channel::build_channel_snapshot(
+        updated,
+    ))
+}
+
+pub(crate) async fn list_channel_pairing_challenges(
+    channels: &dyn zen_agent_ports::ChannelStorePort,
+    pairings: &dyn zen_agent_ports::ChannelPairingStorePort,
+    adapter_id: Option<&str>,
+    limit: usize,
+) -> Result<Vec<crate::channel::snapshot::ChannelPairingSnapshot>> {
+    let channel = match adapter_id {
+        Some(adapter_id) => channels.get_channel_by_adapter_id(adapter_id).await?,
+        None => None,
+    };
+    if adapter_id.is_some() && channel.is_none() {
+        return Ok(Vec::new());
+    }
+    let challenges = pairings
+        .list_pairing_challenges(
+            channel.as_ref().map(|value| &value.channel_id),
+            limit.clamp(1, 100),
+        )
+        .await?;
+    let mut snapshots = Vec::with_capacity(challenges.len());
+    for challenge in challenges {
+        let adapter_id = if let Some(channel) = channel.as_ref() {
+            channel.adapter_id.clone()
+        } else {
+            channels
+                .get_channel(&challenge.channel_id)
+                .await?
+                .map(|value| value.adapter_id)
+                .unwrap_or_default()
+        };
+        snapshots.push(crate::channel::snapshot::build_channel_pairing_snapshot(
+            &adapter_id,
+            &challenge,
+            None,
+            None,
+            None,
+        )?);
+    }
+    Ok(snapshots)
+}
+
+pub(crate) async fn submit_channel_pairing(
+    channels: &dyn zen_agent_ports::ChannelStorePort,
+    pairings: &dyn zen_agent_ports::ChannelPairingStorePort,
+    credentials: Option<&dyn zen_agent_ports::CredentialPoolPort>,
+    request: crate::channel::api::SubmitChannelPairingRequest,
+) -> Result<crate::channel::snapshot::ChannelPairingSnapshot> {
+    use crate::channel::api::ChannelPairingAction;
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        ChannelDeliveryPurpose, ChannelPairingState, ChannelState, CredentialReference,
+    };
+    use zen_agent_ports::{
+        ChannelPairingCompletionOutcome, ChannelPairingCompletionRequest,
+        ChannelPairingDeliveryEnqueueRequest, CredentialLookupRequest,
+    };
+
+    let Some(channel) = channels
+        .get_channel_by_adapter_id(&request.adapter_id)
+        .await?
+    else {
+        return Ok(
+            crate::channel::snapshot::build_unavailable_channel_pairing_snapshot(
+                &request.adapter_id,
+                &request.external_user_id,
+                &request.external_thread_id,
+                "pairing.scope_mismatch",
+            ),
+        );
+    };
+    if channel.state != ChannelState::Enabled || !channel.pairing_policy.enabled {
+        return Ok(
+            crate::channel::snapshot::build_unavailable_channel_pairing_snapshot(
+                &request.adapter_id,
+                &request.external_user_id,
+                &request.external_thread_id,
+                "pairing.disabled",
+            ),
+        );
+    }
+    let Some(challenge) = pairings
+        .get_latest_pairing_challenge(
+            &channel.channel_id,
+            &request.external_user_id,
+            &request.external_thread_id,
+        )
+        .await?
+    else {
+        return Ok(
+            crate::channel::snapshot::build_unavailable_channel_pairing_snapshot(
+                &request.adapter_id,
+                &request.external_user_id,
+                &request.external_thread_id,
+                "pairing.scope_mismatch",
+            ),
+        );
+    };
+    let Some(credentials) = credentials else {
+        let mut snapshot = crate::channel::snapshot::build_channel_pairing_snapshot(
+            &channel.adapter_id,
+            &challenge,
+            None,
+            None,
+            None,
+        )?;
+        snapshot.disposition = "credential_unavailable".to_owned();
+        snapshot.reason_code = "pairing.credential_unavailable".to_owned();
+        return Ok(snapshot);
+    };
+    let secret = match credentials
+        .resolve_secret(CredentialLookupRequest {
+            credential_ref: CredentialReference::new(challenge.code_derivation_key_ref.clone())?,
+        })
+        .await
+    {
+        Ok(secret) => secret,
+        Err(_) => {
+            let mut snapshot = crate::channel::snapshot::build_channel_pairing_snapshot(
+                &channel.adapter_id,
+                &challenge,
+                None,
+                None,
+                None,
+            )?;
+            snapshot.disposition = "credential_unavailable".to_owned();
+            snapshot.reason_code = "pairing.credential_unavailable".to_owned();
+            return Ok(snapshot);
+        }
+    };
+    let material = derive_pairing_material(
+        secret.expose().as_bytes(),
+        &challenge.pairing_challenge_id,
+        &challenge.channel_id,
+        &challenge.external_user_id,
+        &challenge.external_thread_id,
+    )?;
+    if !constant_time_digest_eq(&material.code_digest, &challenge.code_digest) {
+        drop(material.code);
+        let expired = pairings
+            .expire_pairing_challenge(
+                &challenge.pairing_challenge_id,
+                time::OffsetDateTime::now_utc(),
+            )
+            .await?
+            .unwrap_or(challenge);
+        let mut snapshot = crate::channel::snapshot::build_channel_pairing_snapshot(
+            &channel.adapter_id,
+            &expired,
+            None,
+            None,
+            None,
+        )?;
+        snapshot.disposition = "expired".to_owned();
+        snapshot.reason_code = "pairing.expired".to_owned();
+        return Ok(snapshot);
+    }
+    drop(material.code);
+    let candidate_digest = digest_pairing_candidate(secret.expose().as_bytes(), &request.code)?;
+    let requested_terminal_state = match request.action {
+        ChannelPairingAction::Approve => ChannelPairingState::Approved,
+        ChannelPairingAction::Reject => ChannelPairingState::Rejected,
+    };
+    let outcome = pairings
+        .complete_pairing_challenge(ChannelPairingCompletionRequest {
+            pairing_challenge_id: challenge.pairing_challenge_id.clone(),
+            channel_id: challenge.channel_id.clone(),
+            channel_trace_id: challenge.channel_trace_id.clone(),
+            external_user_id: challenge.external_user_id.clone(),
+            external_thread_id: challenge.external_thread_id.clone(),
+            candidate_code_digest: candidate_digest,
+            requested_terminal_state,
+            binding_decision_id: zen_agent_domain::ChannelBindingDecisionId(Uuid::new_v4()),
+            reason: match request.action {
+                ChannelPairingAction::Approve => "self-service pairing approved".to_owned(),
+                ChannelPairingAction::Reject => "self-service pairing rejected".to_owned(),
+            },
+            operator_id: "pairing:self-service".to_owned(),
+            now: time::OffsetDateTime::now_utc(),
+        })
+        .await?;
+
+    let (terminal, decision_id, disposition, reason_code, queue_result) = match outcome {
+        ChannelPairingCompletionOutcome::Consumed {
+            challenge,
+            decision,
+        } => (
+            challenge,
+            Some(decision.binding_decision_id.0.to_string()),
+            match request.action {
+                ChannelPairingAction::Approve => "approved",
+                ChannelPairingAction::Reject => "rejected",
+            },
+            match request.action {
+                ChannelPairingAction::Approve => "pairing.approved",
+                ChannelPairingAction::Reject => "pairing.rejected",
+            },
+            true,
+        ),
+        ChannelPairingCompletionOutcome::AlreadyConsumed(challenge) => (
+            challenge,
+            None,
+            "already_consumed",
+            "pairing.already_consumed",
+            true,
+        ),
+        ChannelPairingCompletionOutcome::Invalid { challenge, .. } => {
+            (challenge, None, "invalid", "pairing.invalid", false)
+        }
+        ChannelPairingCompletionOutcome::Expired(challenge) => {
+            (challenge, None, "expired", "pairing.expired", false)
+        }
+        ChannelPairingCompletionOutcome::Locked(challenge) => {
+            (challenge, None, "locked", "pairing.locked", false)
+        }
+        ChannelPairingCompletionOutcome::ScopeMismatch(challenge) => (
+            challenge,
+            None,
+            "scope_mismatch",
+            "pairing.scope_mismatch",
+            false,
+        ),
+    };
+    let mut snapshot = crate::channel::snapshot::build_channel_pairing_snapshot(
+        &channel.adapter_id,
+        &terminal,
+        decision_id.as_deref(),
+        None,
+        None,
+    )?;
+    snapshot.disposition = disposition.to_owned();
+    snapshot.reason_code = reason_code.to_owned();
+    if queue_result {
+        let queue = match terminal.thread_binding_id.as_ref() {
+            Some(thread_binding_id) => {
+                pairings
+                    .enqueue_pairing_delivery(ChannelPairingDeliveryEnqueueRequest {
+                        pairing_challenge_id: terminal.pairing_challenge_id.clone(),
+                        channel_trace_id: terminal.channel_trace_id.clone(),
+                        channel_id: terminal.channel_id.clone(),
+                        thread_binding_id: thread_binding_id.clone(),
+                        delivery_purpose: ChannelDeliveryPurpose::PairingResult,
+                        template_key: "channel_pairing_result_v1".to_owned(),
+                        now: time::OffsetDateTime::now_utc(),
+                    })
+                    .await
+            }
+            None => Err(anyhow!("pairing terminal thread binding missing")),
+        };
+        match queue {
+            Ok(queued) => {
+                snapshot.egress_event_id = Some(queued.egress_event.egress_event_id.0.to_string());
+                snapshot.delivery_attempt_id =
+                    Some(queued.delivery_attempt.delivery_attempt_id.0.to_string());
+            }
+            Err(_) => snapshot.response_queue_failed = true,
+        }
+    }
+    Ok(snapshot)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -234,6 +234,9 @@ pub struct ChannelPairingSnapshot {
     pub binding_decision_id: Option<String>,
     pub egress_event_id: Option<String>,
     pub delivery_attempt_id: Option<String>,
+    pub disposition: String,
+    pub reason_code: String,
+    pub response_queue_failed: bool,
 }
 
 pub fn build_channel_pairing_snapshot(
@@ -264,7 +267,37 @@ pub fn build_channel_pairing_snapshot(
         binding_decision_id: binding_decision_id.map(str::to_owned),
         egress_event_id: egress_event_id.map(str::to_owned),
         delivery_attempt_id: delivery_attempt_id.map(str::to_owned),
+        disposition: challenge.state.as_str().to_ascii_lowercase(),
+        reason_code: format!("pairing.{}", challenge.state.as_str().to_ascii_lowercase()),
+        response_queue_failed: false,
     })
+}
+
+pub(crate) fn build_unavailable_channel_pairing_snapshot(
+    adapter_id: &str,
+    external_user_id: &str,
+    external_thread_id: &str,
+    reason_code: &str,
+) -> ChannelPairingSnapshot {
+    ChannelPairingSnapshot {
+        pairing_challenge_id: String::new(),
+        channel_trace_id: None,
+        adapter_id: adapter_id.to_owned(),
+        external_user_summary: pairing_scope_summary("user", external_user_id),
+        external_thread_summary: pairing_scope_summary("thread", external_thread_id),
+        state: "UNAVAILABLE".to_owned(),
+        attempt_count: 0,
+        max_attempts: 0,
+        expires_at: String::new(),
+        created_at: String::new(),
+        consumed_at: None,
+        binding_decision_id: None,
+        egress_event_id: None,
+        delivery_attempt_id: None,
+        disposition: "unavailable".to_owned(),
+        reason_code: reason_code.to_owned(),
+        response_queue_failed: false,
+    }
 }
 
 fn pairing_scope_summary(label: &str, value: &str) -> String {

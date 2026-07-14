@@ -28,22 +28,24 @@ use crate::{
     channel::{
         api::{
             ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
-            FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
-            GatewaySubmitPromptResult,
+            ConfigureChannelPairingRequest, FeishuCallbackIngressRequest,
+            FeishuCallbackIngressResult, FeishuTransportCheckRequest, GatewaySubmitPromptResult,
+            SubmitChannelPairingRequest,
         },
         snapshot::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
             ChannelDeliveryTickResult, ChannelDeliveryWorkerStatusSnapshot,
-            ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelSnapshot,
-            ChannelThreadBindingSnapshot, ChannelTraceListItemSnapshot, ChannelTraceSnapshot,
-            ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
-            FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
+            ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
+            ChannelPairingSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
+            ChannelTraceListItemSnapshot, ChannelTraceSnapshot, ChannelTransportPollSnapshot,
+            ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
+            QueuedChannelDeliverySnapshot,
         },
         workflow::{
             binding as binding_workflow, delivery as delivery_workflow,
             feishu_callback as feishu_callback_workflow,
             feishu_transport_check as feishu_transport_check_workflow, ingress as ingress_workflow,
-            stream as stream_workflow, trace as trace_workflow,
+            pairing as pairing_workflow, stream as stream_workflow, trace as trace_workflow,
         },
     },
     session::{api::SubmitPromptResult, workflow::skill_attachment::SkillAttachmentResolution},
@@ -463,6 +465,40 @@ impl ChannelService {
             details: result.details,
             checked_at: result.checked_at,
         })
+    }
+
+    pub(crate) async fn configure_channel_pairing(
+        &self,
+        request: ConfigureChannelPairingRequest,
+    ) -> Result<ChannelSnapshot> {
+        pairing_workflow::configure_channel_pairing(self.deps.channels.as_ref(), request).await
+    }
+
+    pub(crate) async fn submit_channel_pairing(
+        &self,
+        request: SubmitChannelPairingRequest,
+    ) -> Result<ChannelPairingSnapshot> {
+        pairing_workflow::submit_channel_pairing(
+            self.deps.channels.as_ref(),
+            self.deps.channel_pairings.as_ref(),
+            self.deps.credential_pool.as_deref(),
+            request,
+        )
+        .await
+    }
+
+    pub(crate) async fn list_channel_pairing_challenges(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ChannelPairingSnapshot>> {
+        pairing_workflow::list_channel_pairing_challenges(
+            self.deps.channels.as_ref(),
+            self.deps.channel_pairings.as_ref(),
+            adapter_id,
+            limit,
+        )
+        .await
     }
 
     pub(crate) async fn submit_channel_ingress(
@@ -1209,7 +1245,7 @@ impl ChannelDiagnosticsReader for ChannelService {
 }
 
 #[allow(dead_code)]
-fn build_channel_snapshot(channel: Channel) -> ChannelSnapshot {
+pub(crate) fn build_channel_snapshot(channel: Channel) -> ChannelSnapshot {
     ChannelSnapshot {
         adapter_id: channel.adapter_id,
         kind: channel.kind.as_str().to_owned(),
