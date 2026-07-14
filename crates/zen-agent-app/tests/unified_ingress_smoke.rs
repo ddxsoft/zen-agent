@@ -111,3 +111,69 @@ fn result_arms_remain_route_specific(result: SubmitIngressResult) {
         }
     }
 }
+
+#[tokio::test]
+async fn unified_gateway_preserves_create_reuse_and_skill_semantics() -> anyhow::Result<()> {
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let mut request = gateway_request("gateway.loopback", "unified-gateway", "summarize this");
+    request.skill_names = vec!["skill.safe-execution".to_owned()];
+
+    let SubmitIngressResult::Gateway(first) = app.channel().submit_ingress(request).await? else {
+        panic!("expected gateway result");
+    };
+    let captured = app.captured_messages_for_test();
+    assert!(captured[0].content.contains("Loaded skill blocks:"));
+    assert!(captured[0].content.contains("skill.safe-execution"));
+
+    let second = app
+        .channel()
+        .submit_gateway_prompt(
+            "gateway.loopback".to_owned(),
+            "unified-gateway".to_owned(),
+            "second turn".to_owned(),
+            vec![],
+        )
+        .await?;
+
+    assert!(first.created_session);
+    assert!(!second.created_session);
+    assert_eq!(first.session_id, second.session_id);
+    assert_eq!(first.applied_skills, ["skill.safe-execution"]);
+    assert!(!first.task_id.is_empty());
+    assert!(!second.task_id.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn unified_gateway_preserves_interrupted_session_rejection() -> anyhow::Result<()> {
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let SubmitIngressResult::Gateway(first) = app
+        .channel()
+        .submit_ingress(gateway_request(
+            "gateway.loopback",
+            "unified-interrupted",
+            "first turn",
+        ))
+        .await?
+    else {
+        panic!("expected gateway result");
+    };
+    app.session().interrupt_session(first.session_id).await?;
+
+    let error = app
+        .channel()
+        .submit_ingress(gateway_request(
+            "gateway.loopback",
+            "unified-interrupted",
+            "must fail",
+        ))
+        .await
+        .unwrap_err();
+    assert!(matches!(&error, SubmitIngressError::Delegated(_)));
+    assert!(error.to_string().contains("session interrupted"));
+    Ok(())
+}
