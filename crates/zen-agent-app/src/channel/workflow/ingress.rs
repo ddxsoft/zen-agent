@@ -13,13 +13,16 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        contracts::{ChannelSessionResolver, ChannelTaskReader},
+        contracts::{ChannelControlSessionPort, ChannelSessionResolver, ChannelTaskReader},
         core_types::{ChannelPromptEvidenceInput, GatewayIngressContext},
     },
-    channel::api::{ChannelIngressRequest, ChannelIngressResult},
     channel::workflow::{
         pairing as pairing_workflow,
         trace::{self as trace_workflow, ChannelTraceContext},
+    },
+    channel::{
+        api::{ChannelIngressRequest, ChannelIngressResult},
+        workflow::control as control_workflow,
     },
     shared::{hashes::compute_channel_payload_hash, time::parse_optional_rfc3339},
 };
@@ -51,6 +54,7 @@ pub async fn submit_channel_ingress(
     credentials: Option<&dyn CredentialPoolPort>,
     sessions: &dyn ChannelSessionResolver,
     tasks: &dyn ChannelTaskReader,
+    control_sessions: &dyn ChannelControlSessionPort,
     request: ChannelIngressRequest,
 ) -> Result<ChannelIngressWorkflowStep> {
     let Some(channel) = channels
@@ -91,29 +95,34 @@ pub async fn submit_channel_ingress(
         .get_thread_binding(&channel.channel_id, &request.external_thread_id)
         .await?;
 
-    if channels
+    if let Some(previous) = channels
         .get_latest_ingress_diagnostic(&channel.channel_id, &request.external_message_id)
         .await?
-        .is_some()
     {
+        let mut duplicate_diagnostic = ChannelIngressDiagnostic::new(
+            ChannelIngressDiagnosticId(Uuid::new_v4()),
+            channel.channel_id.clone(),
+            request.external_message_id.clone(),
+            request.external_thread_id.clone(),
+            request.external_user_id.clone(),
+            cursor,
+            payload_hash,
+            received_at,
+            now,
+        )
+        .with_duplicate_reason("external_message_id already recorded");
+        if let (Some(kind), Some(outcome)) = (
+            previous.command_kind.as_deref(),
+            previous.command_outcome.as_deref(),
+        ) {
+            duplicate_diagnostic = duplicate_diagnostic.with_command_outcome(kind, outcome);
+        }
         let diagnostic = channels
-            .record_ingress_diagnostic(attach_trace_to_diagnostic(
-                ChannelIngressDiagnostic::new(
-                    ChannelIngressDiagnosticId(Uuid::new_v4()),
-                    channel.channel_id.clone(),
-                    request.external_message_id.clone(),
-                    request.external_thread_id.clone(),
-                    request.external_user_id.clone(),
-                    cursor,
-                    payload_hash,
-                    received_at,
-                    now,
-                )
-                .with_duplicate_reason("external_message_id already recorded"),
-                &trace,
-            ))
+            .record_ingress_diagnostic(attach_trace_to_diagnostic(duplicate_diagnostic, &trace))
             .await?;
-        let (session_id, task_id, task_state) = if let Some(thread) = thread_binding.as_ref() {
+        let (session_id, task_id, task_state) = if previous.command_kind.is_some() {
+            (String::new(), String::new(), String::new())
+        } else if let Some(thread) = thread_binding.as_ref() {
             if let Some(task) = tasks
                 .latest_channel_task_for_session(&thread.session_id)
                 .await?
@@ -140,6 +149,62 @@ pub async fn submit_channel_ingress(
             binding_decision_id: None,
             ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
             duplicate_reason: Some("external_message_id already recorded".to_owned()),
+            command_kind: previous.command_kind,
+            command_outcome: previous.command_outcome,
+            response_queue_failed: previous.degraded_marker.as_deref()
+                == Some("control.response_queue_failed"),
+        }));
+    }
+
+    if let Some(intent) = zen_agent_domain::parse_channel_control_intent(&request.text) {
+        let control = control_workflow::execute_channel_control(
+            channels,
+            pairings,
+            credentials,
+            sessions,
+            tasks,
+            control_sessions,
+            &channel,
+            identity_binding.as_ref(),
+            thread_binding.as_ref(),
+            trace.channel_trace_id.clone(),
+            &request.adapter_id,
+            &request.external_user_id,
+            &request.external_thread_id,
+            intent,
+        )
+        .await?;
+        let mut diagnostic = ChannelIngressDiagnostic::new(
+            ChannelIngressDiagnosticId(Uuid::new_v4()),
+            channel.channel_id.clone(),
+            request.external_message_id.clone(),
+            request.external_thread_id.clone(),
+            request.external_user_id.clone(),
+            cursor,
+            payload_hash,
+            received_at,
+            now,
+        )
+        .with_command_outcome(&control.command_kind, &control.reason_code);
+        diagnostic = attach_trace_to_diagnostic(diagnostic, &trace);
+        if control.response_queue_failed && diagnostic.degraded_marker.is_none() {
+            diagnostic.degraded_marker = Some("control.response_queue_failed".to_owned());
+        }
+        let diagnostic = channels.record_ingress_diagnostic(diagnostic).await?;
+        return Ok(ChannelIngressWorkflowStep::Complete(ChannelIngressResult {
+            channel_trace_id: control.channel_trace_id,
+            session_id: String::new(),
+            task_id: String::new(),
+            task_lifecycle_state: String::new(),
+            created_session: false,
+            duplicate_ingress: false,
+            binding_state: derive_binding_state(identity_binding.as_ref(), thread_binding.as_ref()),
+            binding_decision_id: None,
+            ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
+            duplicate_reason: None,
+            command_kind: Some(control.command_kind),
+            command_outcome: Some(control.reason_code),
+            response_queue_failed: control.response_queue_failed,
         }));
     }
 
@@ -202,6 +267,9 @@ pub async fn submit_channel_ingress(
             binding_decision_id,
             ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
             duplicate_reason: None,
+            command_kind: None,
+            command_outcome: None,
+            response_queue_failed: false,
         }));
     }
 
@@ -299,6 +367,9 @@ pub async fn submit_channel_ingress(
             binding_decision_id: Some(decision.binding_decision_id.0.to_string()),
             ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
             duplicate_reason: None,
+            command_kind: None,
+            command_outcome: None,
+            response_queue_failed: false,
         }));
     }
 

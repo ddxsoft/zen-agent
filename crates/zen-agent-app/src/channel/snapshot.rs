@@ -178,6 +178,8 @@ pub struct ChannelIngressDiagnosticSnapshot {
     pub normalized_at: String,
     pub binding_decision_id: Option<String>,
     pub degraded_marker: Option<String>,
+    pub command_kind: Option<String>,
+    pub command_outcome: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

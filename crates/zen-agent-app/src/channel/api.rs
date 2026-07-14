@@ -32,6 +32,9 @@ pub struct ChannelIngressResult {
     pub binding_decision_id: Option<String>,
     pub ingress_diagnostic_id: Option<String>,
     pub duplicate_reason: Option<String>,
+    pub command_kind: Option<String>,
+    pub command_outcome: Option<String>,
+    pub response_queue_failed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

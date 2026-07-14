@@ -330,6 +330,9 @@ impl ChannelService {
             binding_decision_id: prepared.binding_decision_id,
             ingress_diagnostic_id: Some(prepared.ingress_diagnostic_id),
             duplicate_reason: None,
+            command_kind: None,
+            command_outcome: None,
+            response_queue_failed: false,
         })
     }
 
@@ -522,6 +525,7 @@ impl ChannelService {
             self.deps.credential_pool.as_deref(),
             self.deps.sessions.as_ref(),
             self.deps.tasks.as_ref(),
+            self.deps.control_sessions.as_ref(),
             request,
         )
         .await
@@ -1331,6 +1335,8 @@ fn build_channel_ingress_diagnostic_snapshot(
         normalized_at: format_rfc3339(diagnostic.normalized_at)?,
         binding_decision_id: diagnostic.binding_decision_id.map(|id| id.0.to_string()),
         degraded_marker: diagnostic.degraded_marker,
+        command_kind: diagnostic.command_kind,
+        command_outcome: diagnostic.command_outcome,
     })
 }
 
