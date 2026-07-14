@@ -12,13 +12,13 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    CanaryPromotionStorePort, ChannelPairingStorePort, ChannelStorePort, ChannelTraceStorePort,
-    ChannelTransportRegistryPort, ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort,
-    CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort,
-    HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort,
-    McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
-    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    CanaryPromotionStorePort, ChannelDeliveryGovernanceStatePort, ChannelPairingStorePort,
+    ChannelStorePort, ChannelTraceStorePort, ChannelTransportRegistryPort, ChatModelPort,
+    ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
+    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
+    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
+    HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
+    McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort,
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
@@ -713,6 +713,7 @@ where
         + ChannelStorePort
         + ChannelPairingStorePort
         + ChannelTraceStorePort
+        + ChannelDeliveryGovernanceStatePort
         + Clone
         + 'static,
     U: StewardshipStorePort + AutonomyStorePort + Clone + 'static,
@@ -766,8 +767,9 @@ where
             skill_package_state: skill_package_state_store,
             gateway_bindings: channel_handle.clone(),
             channels: channel_handle.clone(),
-            channel_pairings: channel_handle,
+            channel_pairings: channel_handle.clone(),
             channel_traces: channel_trace_handle,
+            channel_delivery_governance: channel_handle,
             channel_transport_registry,
             stewardship: stewardship_handle,
             autonomy: Arc::new(autonomy_store.clone()),

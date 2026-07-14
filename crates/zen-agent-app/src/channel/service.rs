@@ -11,9 +11,9 @@ use crate::{
     },
     channel::api::{
         ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
-        ConfigureChannelImControlsRequest, ConfigureChannelPairingRequest,
-        FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
-        GatewaySubmitPromptResult, SubmitChannelPairingRequest,
+        ConfigureChannelDeliveryGovernanceRequest, ConfigureChannelImControlsRequest,
+        ConfigureChannelPairingRequest, FeishuCallbackIngressRequest, FeishuCallbackIngressResult,
+        FeishuTransportCheckRequest, GatewaySubmitPromptResult, SubmitChannelPairingRequest,
     },
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
@@ -55,6 +55,10 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         cursor: Option<String>,
         limit: usize,
     ) -> Result<ChannelTransportPollWorkflow>;
+    async fn configure_channel_delivery_governance(
+        &self,
+        request: ConfigureChannelDeliveryGovernanceRequest,
+    ) -> Result<zen_agent_domain::ChannelDeliveryGovernancePolicy>;
     async fn configure_channel_im_controls(
         &self,
         request: ConfigureChannelImControlsRequest,

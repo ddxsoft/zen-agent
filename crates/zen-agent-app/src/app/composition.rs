@@ -137,14 +137,14 @@ use zen_agent_domain::{
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    CanaryPromotionStorePort, ChannelPairingStorePort, ChannelStorePort, ChannelTraceStorePort,
-    ChannelTransportRegistryPort, ChatModelCapabilityMetadata, ChatModelPort,
-    ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
-    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
-    ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort, GatewayBindingStorePort,
-    HookLifecycleObservationRequest, HookLifecycleObserverPort, HookRegistryPort,
-    LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
-    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    CanaryPromotionStorePort, ChannelDeliveryGovernanceStatePort, ChannelPairingStorePort,
+    ChannelStorePort, ChannelTraceStorePort, ChannelTransportRegistryPort,
+    ChatModelCapabilityMetadata, ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort,
+    CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
+    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
+    GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
+    HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
+    McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthPkceCallbackSessionPort, McpOAuthTokenStorePort, McpOperatorStorePort,
     McpRegistryStorePort, McpToolGrantStorePort, MemoryDepositionStorePort,
@@ -304,6 +304,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub channels: Arc<dyn ChannelStorePort>,
     pub channel_pairings: Arc<dyn ChannelPairingStorePort>,
     pub channel_traces: Arc<dyn ChannelTraceStorePort>,
+    pub channel_delivery_governance: Arc<dyn ChannelDeliveryGovernanceStatePort>,
     pub channel_transport_registry: Arc<dyn ChannelTransportRegistryPort>,
     pub stewardship: Arc<dyn StewardshipStorePort>,
     pub autonomy: Arc<dyn AutonomyStorePort>,
@@ -482,6 +483,7 @@ impl RuntimeServices {
             channels: handles.channels.clone(),
             channel_pairings: handles.channel_pairings.clone(),
             channel_traces: handles.channel_traces.clone(),
+            delivery_governance: handles.channel_delivery_governance.clone(),
             credential_pool: options.credential_pool.clone(),
             sessions: session.clone(),
             control_sessions: session.clone(),
@@ -1033,6 +1035,16 @@ impl RuntimeArchitecture {
                 prompt_text,
                 skill_names,
             )
+            .await
+    }
+
+    pub(crate) async fn configure_channel_delivery_governance(
+        &self,
+        request: crate::channel::api::ConfigureChannelDeliveryGovernanceRequest,
+    ) -> anyhow::Result<zen_agent_domain::ChannelDeliveryGovernancePolicy> {
+        self.services
+            .channel
+            .configure_channel_delivery_governance(request)
             .await
     }
 

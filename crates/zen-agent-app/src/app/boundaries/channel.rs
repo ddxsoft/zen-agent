@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use time::Duration;
-use zen_agent_domain::FeishuChannelConfig;
+use zen_agent_domain::{ChannelDeliveryGovernancePolicy, FeishuChannelConfig};
 use zen_agent_ports::FeishuCallbackVerifierPort;
 
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
         },
     },
     channel::{
-        api::ChannelIngressResult,
+        api::{ChannelIngressResult, ConfigureChannelDeliveryGovernanceRequest},
         service::{ChannelIngressPromptSubmitRunner, ChannelRuntimeBoundary},
         snapshot::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
@@ -100,6 +100,13 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
         limit: usize,
     ) -> anyhow::Result<ChannelTransportPollWorkflow> {
         RuntimeArchitecture::poll_channel_transport(self, adapter_id, cursor, limit).await
+    }
+
+    async fn configure_channel_delivery_governance(
+        &self,
+        request: ConfigureChannelDeliveryGovernanceRequest,
+    ) -> anyhow::Result<ChannelDeliveryGovernancePolicy> {
+        RuntimeArchitecture::configure_channel_delivery_governance(self, request).await
     }
 
     async fn configure_channel_im_controls(

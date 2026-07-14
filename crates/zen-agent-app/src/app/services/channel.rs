@@ -12,9 +12,10 @@ use zen_agent_domain::{
     SessionLifecycleState, TaskId,
 };
 use zen_agent_ports::{
-    ChannelCheckHandle, ChannelInboundHandle, ChannelPairingStorePort, ChannelStorePort,
-    ChannelTraceQuery, ChannelTraceStorePort, ChannelTransportRegistryPort, CredentialPoolPort,
-    ExtensionCatalogPort, FeishuCallbackVerifierPort, GatewayBindingStorePort,
+    ChannelCheckHandle, ChannelDeliveryGovernanceStatePort, ChannelInboundHandle,
+    ChannelPairingStorePort, ChannelStorePort, ChannelTraceQuery, ChannelTraceStorePort,
+    ChannelTransportRegistryPort, CredentialPoolPort, ExtensionCatalogPort,
+    FeishuCallbackVerifierPort, GatewayBindingStorePort,
 };
 
 use crate::{
@@ -29,9 +30,10 @@ use crate::{
     channel::{
         api::{
             ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
-            ConfigureChannelImControlsRequest, ConfigureChannelPairingRequest,
-            FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
-            GatewaySubmitPromptResult, SubmitChannelPairingRequest,
+            ConfigureChannelDeliveryGovernanceRequest, ConfigureChannelImControlsRequest,
+            ConfigureChannelPairingRequest, FeishuCallbackIngressRequest,
+            FeishuCallbackIngressResult, FeishuTransportCheckRequest, GatewaySubmitPromptResult,
+            SubmitChannelPairingRequest,
         },
         snapshot::{
             ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
@@ -64,6 +66,7 @@ pub(crate) struct ChannelServiceDeps {
     pub channels: Arc<dyn ChannelStorePort>,
     pub channel_pairings: Arc<dyn ChannelPairingStorePort>,
     pub channel_traces: Arc<dyn ChannelTraceStorePort>,
+    pub delivery_governance: Arc<dyn ChannelDeliveryGovernanceStatePort>,
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub sessions: Arc<dyn ChannelSessionResolver>,
     pub control_sessions: Arc<dyn ChannelControlSessionPort>,
@@ -153,6 +156,7 @@ impl ChannelService {
             &self.deps.channels,
             &self.deps.channel_pairings,
             &self.deps.channel_traces,
+            &self.deps.delivery_governance,
             &self.deps.credential_pool,
             &self.deps.sessions,
             &self.deps.control_sessions,
@@ -160,7 +164,7 @@ impl ChannelService {
             &self.deps.extension_catalog,
             &self.deps.transport_registry,
         );
-        10
+        11
     }
 
     pub(crate) async fn inspect_channel_trace(
@@ -471,6 +475,26 @@ impl ChannelService {
             details: result.details,
             checked_at: result.checked_at,
         })
+    }
+
+    pub(crate) async fn configure_channel_delivery_governance(
+        &self,
+        request: ConfigureChannelDeliveryGovernanceRequest,
+    ) -> Result<zen_agent_domain::ChannelDeliveryGovernancePolicy> {
+        let channel = self
+            .deps
+            .channels
+            .get_channel_by_adapter_id(&request.adapter_id)
+            .await?
+            .ok_or_else(|| anyhow!("channel adapter not found: {}", request.adapter_id))?;
+        self.deps
+            .delivery_governance
+            .upsert_channel_delivery_governance_policy(
+                &channel.channel_id,
+                request.policy,
+                OffsetDateTime::now_utc(),
+            )
+            .await
     }
 
     pub(crate) async fn configure_channel_im_controls(
