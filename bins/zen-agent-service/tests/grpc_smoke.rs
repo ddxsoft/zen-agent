@@ -74,6 +74,8 @@ use zen_agent_proto::control::{
     WaitForMcpPkceCallbackRequest, WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
 
+use zen_agent_proto::control::{submit_ingress_reply, SubmitIngressRequest};
+
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn env_lock() -> MutexGuard<'static, ()> {
@@ -1465,6 +1467,185 @@ async fn grpc_list_compatibility_returns_retirement_matrix() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn grpc_unified_ingress_preserves_gateway_and_channel_results() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut channels = ChannelControlClient::connect(endpoint.clone()).await?;
+
+    let gateway = channels
+        .submit_ingress(SubmitIngressRequest {
+            ingress_kind: "gateway".to_owned(),
+            adapter_id: "gateway.loopback".to_owned(),
+            external_message_id: None,
+            external_thread_id: "unified-grpc-gateway".to_owned(),
+            external_user_id: None,
+            text: "hello gateway".to_owned(),
+            attachments_json: None,
+            skill_names: vec!["skill.safe-execution".to_owned()],
+        })
+        .await?
+        .into_inner();
+    assert_eq!(gateway.ingress_kind, "gateway");
+    assert_eq!(gateway.adapter_id, "gateway.loopback");
+    let Some(submit_ingress_reply::Result::GatewayResult(gateway)) = gateway.result else {
+        panic!("expected gateway result");
+    };
+    assert!(gateway.created_session);
+    assert_eq!(gateway.applied_skills, ["skill.safe-execution"]);
+
+    channels
+        .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
+            adapter_id: "feishu.default".to_owned(),
+            enabled: true,
+        })
+        .await?;
+    let channel = channels
+        .submit_ingress(SubmitIngressRequest {
+            ingress_kind: "channel".to_owned(),
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: Some("unified-grpc-message".to_owned()),
+            external_thread_id: "unified-grpc-thread".to_owned(),
+            external_user_id: Some("unified-grpc-user".to_owned()),
+            text: "hello channel".to_owned(),
+            attachments_json: Some("[]".to_owned()),
+            skill_names: vec![],
+        })
+        .await?
+        .into_inner();
+    assert_eq!(channel.ingress_kind, "channel");
+    let Some(submit_ingress_reply::Result::ChannelResult(channel)) = channel.result else {
+        panic!("expected channel result");
+    };
+    assert_eq!(channel.binding_state, "REVIEW_NEEDED");
+    assert!(!channel.ingress_diagnostic_id.is_empty());
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_unified_ingress_maps_validation_and_delegated_errors() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut channels = ChannelControlClient::connect(endpoint.clone()).await?;
+
+    let invalid = channels
+        .submit_ingress(SubmitIngressRequest {
+            ingress_kind: "gateway".to_owned(),
+            adapter_id: "gateway.loopback".to_owned(),
+            external_message_id: Some("forbidden".to_owned()),
+            external_thread_id: "thread-invalid".to_owned(),
+            external_user_id: None,
+            text: "must fail".to_owned(),
+            attachments_json: None,
+            skill_names: vec![],
+        })
+        .await
+        .expect_err("gateway message id must be rejected");
+    assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
+
+    let unknown = channels
+        .submit_ingress(SubmitIngressRequest {
+            ingress_kind: "future".to_owned(),
+            adapter_id: "gateway.loopback".to_owned(),
+            external_message_id: None,
+            external_thread_id: "thread-no-side-effect".to_owned(),
+            external_user_id: None,
+            text: "must fail".to_owned(),
+            attachments_json: None,
+            skill_names: vec![],
+        })
+        .await
+        .expect_err("unknown ingress kind must be rejected");
+    assert_eq!(unknown.code(), tonic::Code::InvalidArgument);
+
+    let valid_after_invalid = channels
+        .submit_ingress(SubmitIngressRequest {
+            ingress_kind: "gateway".to_owned(),
+            adapter_id: "gateway.loopback".to_owned(),
+            external_message_id: None,
+            external_thread_id: "thread-no-side-effect".to_owned(),
+            external_user_id: None,
+            text: "first valid turn".to_owned(),
+            attachments_json: None,
+            skill_names: vec![],
+        })
+        .await?
+        .into_inner();
+    let Some(submit_ingress_reply::Result::GatewayResult(valid_after_invalid)) =
+        valid_after_invalid.result
+    else {
+        panic!("expected gateway result");
+    };
+    assert!(valid_after_invalid.created_session);
+
+    let missing_gateway = channels
+        .submit_ingress(SubmitIngressRequest {
+            ingress_kind: "gateway".to_owned(),
+            adapter_id: "gateway.missing".to_owned(),
+            external_message_id: None,
+            external_thread_id: "thread-missing".to_owned(),
+            external_user_id: None,
+            text: "must fail".to_owned(),
+            attachments_json: None,
+            skill_names: vec![],
+        })
+        .await
+        .expect_err("missing gateway must remain not found");
+    assert_eq!(missing_gateway.code(), tonic::Code::NotFound);
+
+    channels
+        .list_channels(zen_agent_proto::control::ListChannelsRequest {})
+        .await?;
+    let disabled_channel = channels
+        .submit_ingress(SubmitIngressRequest {
+            ingress_kind: "channel".to_owned(),
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: Some("disabled-message".to_owned()),
+            external_thread_id: "disabled-thread".to_owned(),
+            external_user_id: Some("disabled-user".to_owned()),
+            text: "must fail".to_owned(),
+            attachments_json: Some("[]".to_owned()),
+            skill_names: vec![],
+        })
+        .await
+        .expect_err("disabled channel must remain a precondition failure");
+    assert_eq!(disabled_channel.code(), tonic::Code::FailedPrecondition);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[test]
+fn grpc_unified_ingress_is_transport_mapping_only() {
+    let source = include_str!("../src/grpc.rs");
+    let body = source
+        .split("async fn submit_ingress(")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn submit_pairing_code(").next())
+        .expect("ChannelControl::submit_ingress body");
+
+    assert_eq!(body.matches(".submit_ingress(").count(), 1);
+    assert!(body.contains("zen_agent_app::SubmitIngressRequest"));
+    assert!(body.contains("SubmitIngressResult::Gateway"));
+    assert!(body.contains("SubmitIngressResult::Channel"));
+    for forbidden in [
+        ".submit_gateway_prompt(",
+        ".submit_channel_ingress(",
+        "gateway.loopback",
+        "feishu.default",
+        "get_gateway",
+        "get_channel_by_adapter_id",
+        "task_store",
+        "channel_traces",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "transport owns forbidden logic: {forbidden}"
+        );
+    }
+}
 #[tokio::test]
 async fn grpc_gateway_submit_reuses_session_binding() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

@@ -1634,13 +1634,7 @@ impl ExtensionControl for ControlPlaneGrpc {
             .await
             .map_err(map_app_service_error)?;
 
-        Ok(tonic::Response::new(SubmitGatewayPromptReply {
-            session_id: reply.session_id,
-            task_id: reply.task_id,
-            task_lifecycle_state: reply.task_lifecycle_state,
-            created_session: reply.created_session,
-            applied_skills: reply.applied_skills,
-        }))
+        Ok(tonic::Response::new(map_gateway_submit_reply(reply)))
     }
 
     async fn list_mcp_servers(
@@ -2203,19 +2197,51 @@ impl ChannelControl for ControlPlaneGrpc {
             })
             .await
             .map_err(map_app_service_error)?;
-        Ok(tonic::Response::new(SubmitChannelIngressReply {
-            session_id: result.session_id,
-            task_id: result.task_id,
-            task_lifecycle_state: result.task_lifecycle_state,
-            created_session: result.created_session,
-            duplicate_ingress: result.duplicate_ingress,
-            binding_state: result.binding_state,
-            binding_decision_id: result.binding_decision_id.unwrap_or_default(),
-            ingress_diagnostic_id: result.ingress_diagnostic_id.unwrap_or_default(),
-            duplicate_reason: result.duplicate_reason.unwrap_or_default(),
-        }))
+        Ok(tonic::Response::new(map_channel_ingress_reply(result)))
     }
 
+    async fn submit_ingress(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::SubmitIngressRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::SubmitIngressReply>, tonic::Status> {
+        use zen_agent_proto::control::submit_ingress_reply;
+
+        let request = request.into_inner();
+        let adapter_id = request.adapter_id.clone();
+        let result = self
+            .app
+            .channel()
+            .submit_ingress(zen_agent_app::SubmitIngressRequest {
+                ingress_kind: request.ingress_kind,
+                adapter_id: request.adapter_id,
+                external_message_id: request.external_message_id,
+                external_thread_id: request.external_thread_id,
+                external_user_id: request.external_user_id,
+                text: request.text,
+                attachments_json: request.attachments_json,
+                skill_names: request.skill_names,
+            })
+            .await
+            .map_err(map_submit_ingress_error)?;
+
+        let (ingress_kind, result) = match result {
+            zen_agent_app::SubmitIngressResult::Gateway(result) => (
+                "gateway",
+                submit_ingress_reply::Result::GatewayResult(map_gateway_submit_reply(result)),
+            ),
+            zen_agent_app::SubmitIngressResult::Channel(result) => (
+                "channel",
+                submit_ingress_reply::Result::ChannelResult(map_channel_ingress_reply(result)),
+            ),
+        };
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::SubmitIngressReply {
+                ingress_kind: ingress_kind.to_owned(),
+                adapter_id,
+                result: Some(result),
+            },
+        ))
+    }
     async fn submit_pairing_code(
         &self,
         request: tonic::Request<SubmitPairingCodeRequest>,
@@ -6509,6 +6535,79 @@ fn map_model_descriptor(model: ResolvedModelEntry) -> ModelDescriptor {
     }
 }
 
+fn map_gateway_submit_reply(
+    result: zen_agent_app::GatewaySubmitPromptResult,
+) -> SubmitGatewayPromptReply {
+    SubmitGatewayPromptReply {
+        session_id: result.session_id,
+        task_id: result.task_id,
+        task_lifecycle_state: result.task_lifecycle_state,
+        created_session: result.created_session,
+        applied_skills: result.applied_skills,
+    }
+}
+
+fn map_channel_ingress_reply(
+    result: zen_agent_app::ChannelIngressResult,
+) -> SubmitChannelIngressReply {
+    SubmitChannelIngressReply {
+        session_id: result.session_id,
+        task_id: result.task_id,
+        task_lifecycle_state: result.task_lifecycle_state,
+        created_session: result.created_session,
+        duplicate_ingress: result.duplicate_ingress,
+        binding_state: result.binding_state,
+        binding_decision_id: result.binding_decision_id.unwrap_or_default(),
+        ingress_diagnostic_id: result.ingress_diagnostic_id.unwrap_or_default(),
+        duplicate_reason: result.duplicate_reason.unwrap_or_default(),
+    }
+}
+
+fn map_submit_ingress_error(error: zen_agent_app::SubmitIngressError) -> tonic::Status {
+    match error {
+        zen_agent_app::SubmitIngressError::Validation(error) => {
+            tonic::Status::invalid_argument(error.to_string())
+        }
+        zen_agent_app::SubmitIngressError::Delegated(error) => {
+            let message = error.to_string();
+            if message == "gateway not found" || message.starts_with("channel not found:") {
+                tonic::Status::not_found(message)
+            } else if message == "session interrupted" || message.starts_with("channel disabled:") {
+                tonic::Status::failed_precondition(message)
+            } else {
+                internal_error(error)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod unified_ingress_status_tests {
+    use super::*;
+
+    #[test]
+    fn unified_ingress_error_mapping_preserves_status_classes() {
+        let validation = map_submit_ingress_error(zen_agent_app::SubmitIngressError::Validation(
+            zen_agent_app::SubmitIngressValidationError::UnsupportedIngressKind,
+        ));
+        assert_eq!(validation.code(), tonic::Code::InvalidArgument);
+
+        let not_found = map_submit_ingress_error(zen_agent_app::SubmitIngressError::Delegated(
+            anyhow::anyhow!("channel not found: missing.default"),
+        ));
+        assert_eq!(not_found.code(), tonic::Code::NotFound);
+
+        let precondition = map_submit_ingress_error(zen_agent_app::SubmitIngressError::Delegated(
+            anyhow::anyhow!("session interrupted"),
+        ));
+        assert_eq!(precondition.code(), tonic::Code::FailedPrecondition);
+
+        let internal = map_submit_ingress_error(zen_agent_app::SubmitIngressError::Delegated(
+            anyhow::anyhow!("store unavailable"),
+        ));
+        assert_eq!(internal.code(), tonic::Code::Internal);
+    }
+}
 fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {
     if let Some(normalized) = error.downcast_ref::<zen_agent_domain::NormalizedProviderError>() {
         return map_normalized_provider_status(normalized);
