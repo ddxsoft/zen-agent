@@ -808,6 +808,90 @@ fn channel_control_parser_is_trimmed_exact_and_pairing_code_is_redacted() {
 }
 
 #[test]
+fn channel_im_controls_are_default_off_and_parser_remains_exact() {
+    use zen_agent_domain::{parse_channel_control_intent, ChannelControlKind};
+
+    let now = OffsetDateTime::now_utc();
+    let channel = Channel::new(
+        ChannelId(Uuid::new_v4()),
+        ChannelKind::Feishu,
+        "feishu-primary",
+        ChannelRiskClass::TeamCollaboration,
+        vec![ChannelCapability::InboundText],
+        now,
+    );
+
+    assert!(!channel.im_controls_enabled);
+    assert_eq!(
+        parse_channel_control_intent("  #zen status  ")
+            .expect("status command")
+            .kind(),
+        ChannelControlKind::Status
+    );
+    for text in [
+        "#ZEN status",
+        "#zen status now",
+        "hello #zen stop",
+        "#zen pairing approve ABCD01IO",
+    ] {
+        assert!(parse_channel_control_intent(text).is_none(), "{text}");
+    }
+}
+
+#[test]
+fn channel_control_outcome_is_bounded_and_code_free() {
+    use zen_agent_domain::{ChannelControlDisposition, ChannelControlKind, ChannelControlOutcome};
+
+    let outcome = ChannelControlOutcome::new(
+        ChannelControlKind::Status,
+        ChannelControlDisposition::Succeeded,
+        "control.status.ready",
+        "#zen status: binding=ACTIVE session=IDLE task=COMPLETED",
+    )
+    .expect("redacted status outcome");
+    assert_eq!(outcome.reason_code, "control.status.ready");
+    assert!(ChannelControlOutcome::new(
+        ChannelControlKind::PairingApprove,
+        ChannelControlDisposition::Denied,
+        "pairing.invalid",
+        "ABCD2345",
+    )
+    .is_err());
+    assert!(ChannelControlOutcome::new(
+        ChannelControlKind::Status,
+        ChannelControlDisposition::Succeeded,
+        "control.status.ready",
+        &"x".repeat(513),
+    )
+    .is_err());
+}
+
+#[test]
+fn control_egress_requires_trace_reference_and_control_purpose() {
+    use zen_agent_domain::ChannelDeliveryPurpose;
+
+    let trace_id = ChannelTraceId(Uuid::new_v4());
+    let trace_reference = trace_id.0.to_string();
+    let event = EgressEvent::control_result(
+        Uuid::new_v4(),
+        trace_id,
+        ChannelId(Uuid::new_v4()),
+        ChannelThreadBindingId(Uuid::new_v4()),
+        "#zen stop: session=INTERRUPTED",
+        OffsetDateTime::now_utc(),
+    );
+    assert_eq!(
+        event.delivery_purpose,
+        ChannelDeliveryPurpose::ControlResult
+    );
+    assert_eq!(
+        event.delivery_reference_id.as_deref(),
+        Some(trace_reference.as_str())
+    );
+    event.validate().expect("valid control result egress");
+}
+
+#[test]
 fn channel_delivery_purpose_codes_include_control_pairing_and_automation() {
     use zen_agent_domain::ChannelDeliveryPurpose;
     assert_eq!(

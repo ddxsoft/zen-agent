@@ -1,4 +1,4 @@
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -201,6 +201,74 @@ impl std::fmt::Debug for ChannelPairingChallenge {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChannelControlKind {
+    Stop,
+    Status,
+    PairingApprove,
+    PairingReject,
+    Delivery,
+}
+
+impl ChannelControlKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stop => "stop",
+            Self::Status => "status",
+            Self::PairingApprove => "pairing_approve",
+            Self::PairingReject => "pairing_reject",
+            Self::Delivery => "delivery",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChannelControlDisposition {
+    Succeeded,
+    AlreadyApplied,
+    Denied,
+    Unavailable,
+}
+
+impl ChannelControlDisposition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Succeeded => "succeeded",
+            Self::AlreadyApplied => "already_applied",
+            Self::Denied => "denied",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelControlOutcome {
+    pub command_kind: ChannelControlKind,
+    pub disposition: ChannelControlDisposition,
+    pub reason_code: String,
+    pub response_text: String,
+}
+
+impl ChannelControlOutcome {
+    pub fn new(
+        command_kind: ChannelControlKind,
+        disposition: ChannelControlDisposition,
+        reason_code: impl Into<String>,
+        response_text: impl Into<String>,
+    ) -> Result<Self> {
+        let outcome = Self {
+            command_kind,
+            disposition,
+            reason_code: reason_code.into(),
+            response_text: response_text.into(),
+        };
+        ensure_non_empty("channel control reason code", &outcome.reason_code)?;
+        ensure_redaction_safe_summary("channel control reason code", &outcome.reason_code)?;
+        ensure_control_response_text(&outcome.response_text)?;
+        Ok(outcome)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelControlIntent {
     Stop,
@@ -208,6 +276,18 @@ pub enum ChannelControlIntent {
     PairingApprove { code: ChannelPairingCode },
     PairingReject { code: ChannelPairingCode },
     Delivery,
+}
+
+impl ChannelControlIntent {
+    pub fn kind(&self) -> ChannelControlKind {
+        match self {
+            Self::Stop => ChannelControlKind::Stop,
+            Self::Status => ChannelControlKind::Status,
+            Self::PairingApprove { .. } => ChannelControlKind::PairingApprove,
+            Self::PairingReject { .. } => ChannelControlKind::PairingReject,
+            Self::Delivery => ChannelControlKind::Delivery,
+        }
+    }
 }
 
 pub fn parse_channel_control_intent(text: &str) -> Option<ChannelControlIntent> {
@@ -1197,6 +1277,8 @@ pub struct Channel {
     pub capabilities: Vec<ChannelCapability>,
     #[serde(default)]
     pub pairing_policy: ChannelPairingPolicy,
+    #[serde(default)]
+    pub im_controls_enabled: bool,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -1217,6 +1299,7 @@ impl Channel {
             risk_class,
             capabilities,
             pairing_policy: ChannelPairingPolicy::default(),
+            im_controls_enabled: false,
             created_at: now,
             updated_at: now,
         }
@@ -1448,6 +1531,10 @@ pub struct ChannelIngressDiagnostic {
     pub attachment_skipped_reason: Option<String>,
     pub binding_decision_id: Option<ChannelBindingDecisionId>,
     pub degraded_marker: Option<String>,
+    #[serde(default)]
+    pub command_kind: Option<String>,
+    #[serde(default)]
+    pub command_outcome: Option<String>,
 }
 
 impl ChannelIngressDiagnostic {
@@ -1478,6 +1565,8 @@ impl ChannelIngressDiagnostic {
             attachment_skipped_reason: None,
             binding_decision_id: None,
             degraded_marker: None,
+            command_kind: None,
+            command_outcome: None,
         }
     }
 
@@ -1504,6 +1593,16 @@ impl ChannelIngressDiagnostic {
         self
     }
 
+    pub fn with_command_outcome(
+        mut self,
+        command_kind: impl Into<String>,
+        command_outcome: impl Into<String>,
+    ) -> Self {
+        self.command_kind = Some(command_kind.into());
+        self.command_outcome = Some(command_outcome.into());
+        self
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             !self.external_message_id.trim().is_empty(),
@@ -1520,6 +1619,16 @@ impl ChannelIngressDiagnostic {
         ensure!(
             !self.payload_hash.trim().is_empty(),
             "ingress diagnostic payload hash is required"
+        );
+        if let Some(command_kind) = self.command_kind.as_deref() {
+            ensure_redaction_safe_summary("channel command kind", command_kind)?;
+        }
+        if let Some(command_outcome) = self.command_outcome.as_deref() {
+            ensure_redaction_safe_summary("channel command outcome", command_outcome)?;
+        }
+        ensure!(
+            self.command_kind.is_some() == self.command_outcome.is_some(),
+            "channel command kind and outcome must be recorded together"
         );
         Ok(())
     }
@@ -1644,6 +1753,27 @@ impl EgressEvent {
             created_at: now,
         }
     }
+    pub fn control_result(
+        egress_event_id: Uuid,
+        channel_trace_id: ChannelTraceId,
+        channel_id: ChannelId,
+        thread_binding_id: ChannelThreadBindingId,
+        body_text: impl Into<String>,
+        now: OffsetDateTime,
+    ) -> Self {
+        let delivery_reference_id = channel_trace_id.0.to_string();
+        Self {
+            egress_event_id: EgressEventId(egress_event_id),
+            channel_trace_id: Some(channel_trace_id),
+            channel_id,
+            thread_binding_id,
+            kind: EgressEventKind::AssistantResponse,
+            delivery_purpose: ChannelDeliveryPurpose::ControlResult,
+            delivery_reference_id: Some(delivery_reference_id),
+            body_text: body_text.into(),
+            created_at: now,
+        }
+    }
     pub fn with_channel_trace_id(mut self, channel_trace_id: ChannelTraceId) -> Self {
         self.channel_trace_id = Some(channel_trace_id);
         self
@@ -1657,13 +1787,15 @@ impl EgressEvent {
             self.delivery_purpose,
             ChannelDeliveryPurpose::PairingChallenge | ChannelDeliveryPurpose::PairingResult
         );
+        let control = self.delivery_purpose == ChannelDeliveryPurpose::ControlResult;
+        let reference_required = pairing || control;
         ensure!(
-            pairing
+            reference_required
                 == self
                     .delivery_reference_id
                     .as_deref()
                     .is_some_and(|v| !v.trim().is_empty()),
-            "pairing delivery reference must exist only for pairing purposes"
+            "delivery reference must exist only for pairing and control purposes"
         );
         if pairing {
             let expected = match self.delivery_purpose {
@@ -1679,6 +1811,17 @@ impl EgressEvent {
                 self.channel_trace_id.is_some(),
                 "pairing egress requires channel trace id"
             );
+        }
+        if control {
+            let trace_id = self
+                .channel_trace_id
+                .as_ref()
+                .context("control egress requires channel trace id")?;
+            ensure!(
+                self.delivery_reference_id.as_deref() == Some(trace_id.0.to_string().as_str()),
+                "control delivery reference must equal channel trace id"
+            );
+            ensure_control_response_text(&self.body_text)?;
         }
         Ok(())
     }
@@ -1960,6 +2103,28 @@ fn ensure_non_empty(label: &str, value: &str) -> Result<()> {
 fn ensure_sha256_key(label: &str, value: &str) -> Result<()> {
     ensure_non_empty(label, value)?;
     ensure!(is_sha256_key(value), "{label} must use sha256:<hex>");
+    Ok(())
+}
+
+fn ensure_control_response_text(value: &str) -> Result<()> {
+    ensure_non_empty("channel control response", value)?;
+    ensure!(
+        value.len() <= 512,
+        "channel control response must be at most 512 UTF-8 bytes"
+    );
+    ensure!(
+        !contains_query_secret(value)
+            && !looks_like_raw_callback_json(value)
+            && !contains_protocol_secret_marker(value)
+            && !contains_bearer_token_marker(value),
+        "channel control response must be redaction safe"
+    );
+    ensure!(
+        !value
+            .split(|character: char| !character.is_ascii_alphanumeric())
+            .any(|token| ChannelPairingCode::parse(token).is_ok()),
+        "channel control response must not contain pairing-code-shaped tokens"
+    );
     Ok(())
 }
 
