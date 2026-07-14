@@ -10184,6 +10184,8 @@ fn unified_ingress_facade_only_validates_delegates_and_wraps() {
     let compact: String = body.split_whitespace().collect();
 
     assert!(compact.contains("validate_submit_ingress_request"));
+    assert_eq!(compact.matches("matchrequest{").count(), 1);
+    assert_eq!(compact.matches("self.").count(), 2);
     assert_eq!(compact.matches("self.submit_gateway_prompt(").count(), 1);
     assert_eq!(compact.matches("self.submit_channel_ingress(").count(), 1);
     assert!(compact.contains("SubmitIngressResult::Gateway"));
