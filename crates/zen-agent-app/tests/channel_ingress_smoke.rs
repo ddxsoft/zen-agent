@@ -740,7 +740,13 @@ async fn feishu_callback_text_event_with_approved_binding_hands_off_to_ingress(
         .as_deref()
         .unwrap_or("")
         .is_empty());
-    assert!(!service.task().list_tasks().await?.is_empty());
+    let tasks = service.task().list_tasks().await?;
+    assert_eq!(tasks.len(), 1);
+    let traces = service
+        .channel()
+        .list_channel_traces(Some("feishu.default"), 10)
+        .await?;
+    assert_eq!(traces.len(), 1);
     Ok(())
 }
 

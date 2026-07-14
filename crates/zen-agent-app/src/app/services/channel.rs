@@ -139,7 +139,7 @@ pub(crate) struct ChannelTransportPollWorkflow {
 #[derive(Debug, Clone)]
 pub(crate) enum FeishuCallbackIngressWorkflowStep {
     Complete(FeishuCallbackIngressResult),
-    SubmitPrompt(ChannelIngressPromptSubmit),
+    SubmitIngress(ChannelIngressRequest),
 }
 
 #[allow(dead_code)]
@@ -661,16 +661,7 @@ impl ChannelService {
                 Ok(FeishuCallbackIngressWorkflowStep::Complete(result))
             }
             feishu_callback_workflow::FeishuCallbackWorkflowStep::SubmitIngress(request) => {
-                match self.submit_channel_ingress(request).await? {
-                    ChannelIngressWorkflowStep::Complete(ingress) => {
-                        Ok(FeishuCallbackIngressWorkflowStep::Complete(
-                            feishu_callback_workflow::accepted_from_ingress(ingress),
-                        ))
-                    }
-                    ChannelIngressWorkflowStep::SubmitPrompt(prepared) => {
-                        Ok(FeishuCallbackIngressWorkflowStep::SubmitPrompt(prepared))
-                    }
-                }
+                Ok(FeishuCallbackIngressWorkflowStep::SubmitIngress(request))
             }
         }
     }

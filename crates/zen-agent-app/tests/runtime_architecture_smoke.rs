@@ -10207,3 +10207,28 @@ fn unified_ingress_facade_only_validates_delegates_and_wraps() {
         );
     }
 }
+
+#[test]
+fn verified_feishu_text_hands_off_through_unified_ingress_once() {
+    let public_service = include_str!("../src/channel/service.rs");
+    let body = public_service
+        .split("pub async fn submit_feishu_callback_ingress")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn run_feishu_transport_check").next())
+        .expect("public Feishu callback method");
+    assert_eq!(body.matches(".submit_ingress(").count(), 1);
+    assert!(body.contains("ingress_kind: \"channel\".to_owned()"));
+    assert!(!body.contains(".submit_channel_ingress("));
+
+    let runtime_service = include_str!("../src/app/services/channel.rs");
+    let body = runtime_service
+        .split("pub(crate) async fn submit_feishu_callback_ingress")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub(crate) async fn upsert_feishu_channel_config")
+                .next()
+        })
+        .expect("runtime Feishu callback method");
+    assert!(body.contains("FeishuCallbackIngressWorkflowStep::SubmitIngress(request)"));
+    assert!(!body.contains("self.submit_channel_ingress"));
+}

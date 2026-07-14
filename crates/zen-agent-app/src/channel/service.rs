@@ -425,11 +425,25 @@ impl<'a> ChannelAppService<'a> {
             .await?
         {
             FeishuCallbackIngressWorkflowStep::Complete(result) => Ok(result),
-            FeishuCallbackIngressWorkflowStep::SubmitPrompt(prepared) => {
+            FeishuCallbackIngressWorkflowStep::SubmitIngress(request) => {
                 let result = self
-                    .prompt_submit_runner
-                    .execute_channel_ingress_prompt_submit(prepared)
-                    .await?;
+                    .submit_ingress(SubmitIngressRequest {
+                        ingress_kind: "channel".to_owned(),
+                        adapter_id: request.adapter_id,
+                        external_message_id: Some(request.external_message_id),
+                        external_thread_id: request.external_thread_id,
+                        external_user_id: Some(request.external_user_id),
+                        text: request.text,
+                        attachments_json: Some(request.attachments_json),
+                        skill_names: request.skill_names,
+                    })
+                    .await
+                    .map_err(anyhow::Error::new)?;
+                let SubmitIngressResult::Channel(result) = result else {
+                    return Err(anyhow::anyhow!(
+                        "verified Feishu callback returned non-channel ingress result"
+                    ));
+                };
                 Ok(feishu_callback_workflow::accepted_from_ingress(result))
             }
         }
