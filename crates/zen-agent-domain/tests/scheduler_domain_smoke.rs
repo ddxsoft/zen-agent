@@ -1,7 +1,9 @@
 use time::macros::datetime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    BackgroundJobExecutionRecord, BackgroundJobId, BackgroundJobLifecycleState,
+    scheduled_action_identity, scheduled_action_uuid, BackgroundJobExecutionRecord,
+    BackgroundJobId, BackgroundJobLifecycleState, ScheduledActionState,
+    ScheduledAutomationExecutionRecord, ScheduledAutomationRunId, ScheduledAutomationRunKind,
     ScheduledAutomationRunState, SchedulerClaim, SchedulerClaimOutcome, SchedulerExecutionState,
     SchedulerFailureClass, SchedulerMutationOutcome, SchedulerRecoveryReasonCode,
     SchedulerRetryDisposition, SchedulerWorkKind,
@@ -116,4 +118,52 @@ fn scheduler_claim_and_background_execution_are_orthogonal_to_business_state() {
     assert_eq!(claim.work_id, execution.background_job_id.0.to_string());
     assert_eq!(claim.fencing_token, execution.fencing_token);
     assert_eq!(execution.execution_state, SchedulerExecutionState::Claimed);
+}
+#[test]
+fn scheduled_action_identity_is_stable_and_namespaced() {
+    let run_id = ScheduledAutomationRunId(Uuid::from_u128(7));
+    let draft = scheduled_action_identity(&run_id, &ScheduledAutomationRunKind::DraftOnly);
+    assert_eq!(
+        draft,
+        scheduled_action_identity(&run_id, &ScheduledAutomationRunKind::DraftOnly)
+    );
+    assert_ne!(
+        draft,
+        scheduled_action_identity(&run_id, &ScheduledAutomationRunKind::ApprovalRequired)
+    );
+    assert_eq!(
+        scheduled_action_uuid(&draft, "draft-task"),
+        scheduled_action_uuid(&draft, "draft-task")
+    );
+    assert_ne!(
+        scheduled_action_uuid(&draft, "draft-task"),
+        scheduled_action_uuid(&draft, "approval-task")
+    );
+}
+
+#[test]
+fn scheduled_automation_execution_validates_independently_from_business_state() {
+    let execution = ScheduledAutomationExecutionRecord {
+        scheduled_automation_run_id: ScheduledAutomationRunId(Uuid::from_u128(8)),
+        execution_state: SchedulerExecutionState::Ready,
+        action_state: ScheduledActionState::Reserved,
+        action_identity: "scheduled-action:8:OBSERVE_ONLY".to_owned(),
+        attempt_count: 0,
+        max_attempts: 3,
+        next_attempt_at: None,
+        claimed_by: None,
+        lease_expires_at: None,
+        last_heartbeat_at: None,
+        fencing_token: 0,
+        execution_timeout_at: None,
+        last_error_code: None,
+        failure_class: None,
+        dead_lettered_at: None,
+        recovery_note: None,
+    };
+    execution.validate().unwrap();
+
+    let mut invalid = execution;
+    invalid.action_state = ScheduledActionState::Completed;
+    assert!(invalid.validate().is_err());
 }

@@ -286,14 +286,15 @@ pub use skill_lifecycle::{
     SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
 };
 pub use stewardship::{
-    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkId,
-    GoalMemoryLinkKind, ScheduleAuthorizationSnapshot, ScheduleIntent, ScheduleIntentId,
-    ScheduleIntentRecurrence, ScheduleIntentReviewState, ScheduleIntentState,
-    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunPreview,
-    ScheduleRunReasonCode, ScheduledAutomationRun, ScheduledAutomationRunId,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
-    SchedulerGateReason, StewardshipGoal, StewardshipGoalId, StewardshipGoalState, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    scheduled_action_identity, scheduled_action_uuid, FollowUpTask, FollowUpTaskId,
+    FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkId, GoalMemoryLinkKind,
+    ScheduleAuthorizationSnapshot, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
+    ScheduleIntentReviewState, ScheduleIntentState, ScheduleIntentTargetAction,
+    ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunPreview, ScheduleRunReasonCode,
+    ScheduledActionState, ScheduledAutomationExecutionRecord, ScheduledAutomationRun,
+    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
+    SchedulerGatePolicy, SchedulerGateReason, StewardshipGoal, StewardshipGoalId,
+    StewardshipGoalState, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 pub use task::{
     DelegatedTaskPlanDecision, DelegatedTaskPlanId, DelegatedTaskPlanRecord,

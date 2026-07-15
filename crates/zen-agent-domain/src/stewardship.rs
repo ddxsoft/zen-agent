@@ -3,7 +3,10 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{AutonomyLevel, SessionId, TaskId};
+use crate::{
+    scheduler::{SchedulerExecutionState, SchedulerFailureClass},
+    AutonomyLevel, SessionId, TaskId,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StewardshipGoalId(pub Uuid);
@@ -276,6 +279,111 @@ impl ScheduledAutomationRunKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScheduledActionState {
+    Reserved,
+    Started,
+    Completed,
+    OutcomeUnknown,
+}
+
+impl ScheduledActionState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reserved => "RESERVED",
+            Self::Started => "STARTED",
+            Self::Completed => "COMPLETED",
+            Self::OutcomeUnknown => "OUTCOME_UNKNOWN",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "RESERVED" => Ok(Self::Reserved),
+            "STARTED" => Ok(Self::Started),
+            "COMPLETED" => Ok(Self::Completed),
+            "OUTCOME_UNKNOWN" => Ok(Self::OutcomeUnknown),
+            other => anyhow::bail!("unknown scheduled action state: {other}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledAutomationExecutionRecord {
+    pub scheduled_automation_run_id: ScheduledAutomationRunId,
+    pub execution_state: SchedulerExecutionState,
+    pub action_state: ScheduledActionState,
+    pub action_identity: String,
+    pub attempt_count: u32,
+    pub max_attempts: u32,
+    pub next_attempt_at: Option<OffsetDateTime>,
+    pub claimed_by: Option<String>,
+    pub lease_expires_at: Option<OffsetDateTime>,
+    pub last_heartbeat_at: Option<OffsetDateTime>,
+    pub fencing_token: u64,
+    pub execution_timeout_at: Option<OffsetDateTime>,
+    pub last_error_code: Option<String>,
+    pub failure_class: Option<SchedulerFailureClass>,
+    pub dead_lettered_at: Option<OffsetDateTime>,
+    pub recovery_note: Option<String>,
+}
+
+impl ScheduledAutomationExecutionRecord {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.action_identity.trim().is_empty(),
+            "scheduled action identity is required"
+        );
+        ensure!(
+            self.max_attempts > 0,
+            "scheduled automation max attempts must be positive"
+        );
+        ensure!(
+            self.attempt_count <= self.max_attempts,
+            "scheduled automation attempt count exceeds max attempts"
+        );
+        if self.claimed_by.is_some() {
+            ensure!(
+                self.lease_expires_at.is_some()
+                    && self.last_heartbeat_at.is_some()
+                    && self.execution_timeout_at.is_some(),
+                "claimed scheduled automation requires lease timestamps"
+            );
+        } else {
+            ensure!(
+                self.lease_expires_at.is_none()
+                    && self.last_heartbeat_at.is_none()
+                    && self.execution_timeout_at.is_none(),
+                "unclaimed scheduled automation cannot retain lease timestamps"
+            );
+        }
+        ensure!(
+            self.action_state != ScheduledActionState::Completed
+                || self.execution_state == SchedulerExecutionState::Succeeded,
+            "completed scheduled action requires succeeded execution"
+        );
+        ensure!(
+            self.execution_state != SchedulerExecutionState::Succeeded
+                || self.action_state == ScheduledActionState::Completed,
+            "succeeded scheduled execution requires completed action"
+        );
+        Ok(())
+    }
+}
+
+pub fn scheduled_action_identity(
+    run_id: &ScheduledAutomationRunId,
+    kind: &ScheduledAutomationRunKind,
+) -> String {
+    format!("scheduled-action:{}:{}", run_id.0, kind.as_str())
+}
+
+pub fn scheduled_action_uuid(action_identity: &str, component: &str) -> Uuid {
+    Uuid::new_v5(
+        &Uuid::NAMESPACE_URL,
+        format!("zen-agent:{action_identity}:{component}").as_bytes(),
+    )
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScheduledAutomationRunState {
     Pending,
