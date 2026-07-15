@@ -157,8 +157,10 @@ pub use learning::skill_effectiveness::{
     SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
 };
 pub use scheduler::{
-    SchedulerRetryConfig, SchedulerRuntimeConfig, SchedulerTickSummary, SchedulerWorkerConfig,
-    SchedulerWorkerKind,
+    SchedulerRetryConfig, SchedulerRuntimeConfig, SchedulerRuntimeSnapshot,
+    SchedulerShutdownOutcome, SchedulerSupervisor, SchedulerSupervisorHandle, SchedulerTickSummary,
+    SchedulerWorkerConfig, SchedulerWorkerKind, SchedulerWorkerRuntime, SchedulerWorkerSnapshot,
+    SchedulerWorkerState,
 };
 pub use zen_agent_domain::SkillAuthoringPosture;
 
