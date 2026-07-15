@@ -5,14 +5,14 @@ use async_trait::async_trait;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    AutonomyLevel, DelegationScope, ExperienceRecordId, FollowUpTask, FollowUpTaskId,
-    FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkKind, LearningIntent, MemoryEvidenceChunkId,
-    ProfileFactId, PromptGuardSourceKind, PromptGuardVerdictOutcome, RuntimeEventKind,
-    ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction,
-    ScheduleMissedRunPolicy, ScheduledAutomationRun, ScheduledAutomationRunState,
-    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionLifecycleState, SkillVersionId,
-    StewardshipGoal, StewardshipGoalId, TaskId, TaskLifecycleState, WatchTrigger, WatchTriggerId,
-    WatchTriggerKind, WatchTriggerState,
+    normalize_schedule_timezone, AutonomyLevel, DelegationScope, ExperienceRecordId, FollowUpTask,
+    FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkKind, LearningIntent,
+    MemoryEvidenceChunkId, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdictOutcome,
+    RuntimeEventKind, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
+    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
+    ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason, SessionId,
+    SessionLifecycleState, SkillVersionId, StewardshipGoal, StewardshipGoalId, TaskId,
+    TaskLifecycleState, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ExperienceRecordStorePort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
@@ -36,6 +36,7 @@ use crate::{
     build_bootstrap_workspace,
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     memory::workflow::write::sanitize_memory_write_text,
+    scheduler::recurrence::RecurrenceCalculator,
     session::{
         api::SubmitPromptResult,
         workflow::{
@@ -1303,6 +1304,14 @@ impl StewardshipService {
 
         let session = self.deps.sessions.create_stewardship_session().await?;
         let now = OffsetDateTime::now_utc();
+        let activation_timezone = normalize_schedule_timezone(&intent.timezone)?;
+        let activation_due_at = if intent.next_due_at > now {
+            intent.next_due_at
+        } else {
+            RecurrenceCalculator
+                .next_after(&intent.recurrence, &activation_timezone, now)?
+                .scheduled_at
+        };
         let follow_up = self
             .deps
             .stewardship
@@ -1323,8 +1332,8 @@ impl StewardshipService {
                 follow_up.follow_up_task_id.clone(),
                 schedule_intent_id.clone(),
                 intent.recurrence.clone(),
-                intent.timezone.clone(),
-                intent.next_due_at,
+                activation_timezone,
+                activation_due_at,
                 now,
             ))
             .await?;

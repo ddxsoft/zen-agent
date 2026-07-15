@@ -2,6 +2,7 @@ use chrono::{Datelike, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use time::OffsetDateTime;
 use zen_agent_domain::{
     normalize_schedule_timezone, validate_five_field_cron, ScheduleIntentRecurrence,
+    ScheduleMissedRunPolicy,
 };
 
 pub const MAX_MISSED_OCCURRENCES: usize = 512;
@@ -31,6 +32,34 @@ impl RecurrenceOccurrence {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissedRunAction {
+    None,
+    Skip,
+    RunLatest,
+    RequireReview,
+}
+
+impl MissedRunAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "NONE",
+            Self::Skip => "SKIP",
+            Self::RunLatest => "RUN_LATEST",
+            Self::RequireReview => "REQUIRE_REVIEW",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissedRunEvaluation {
+    pub action: MissedRunAction,
+    pub scanned_count: usize,
+    pub latest_due_at: Option<OffsetDateTime>,
+    pub next_due_at: OffsetDateTime,
+    pub truncated: bool,
+}
+
 pub struct RecurrenceCalculator;
 
 impl RecurrenceCalculator {
@@ -41,6 +70,64 @@ impl RecurrenceCalculator {
         after: OffsetDateTime,
     ) -> anyhow::Result<RecurrenceOccurrence> {
         next_occurrence(recurrence, timezone, after)
+    }
+
+    pub fn evaluate_missed_runs(
+        &self,
+        recurrence: &ScheduleIntentRecurrence,
+        timezone: &str,
+        due_at: OffsetDateTime,
+        now: OffsetDateTime,
+        policy: ScheduleMissedRunPolicy,
+    ) -> anyhow::Result<MissedRunEvaluation> {
+        let next_due_at = self.next_after(recurrence, timezone, now)?.scheduled_at;
+        if due_at > now {
+            return Ok(MissedRunEvaluation {
+                action: MissedRunAction::None,
+                scanned_count: 0,
+                latest_due_at: None,
+                next_due_at,
+                truncated: false,
+            });
+        }
+
+        let lookback_start = now - time::Duration::days(MAX_MISSED_LOOKBACK_DAYS);
+        let scan_start = due_at.max(lookback_start);
+        let mut scanned_count = 0;
+        let mut latest_due_at = None;
+        let mut cursor = scan_start;
+        if scan_start == due_at {
+            scanned_count = 1;
+            latest_due_at = Some(due_at);
+        }
+
+        while scanned_count < MAX_MISSED_OCCURRENCES {
+            let occurrence = self.next_after(recurrence, timezone, cursor)?;
+            if occurrence.scheduled_at > now {
+                break;
+            }
+            cursor = occurrence.scheduled_at;
+            latest_due_at = Some(cursor);
+            scanned_count += 1;
+        }
+
+        let truncated = if scanned_count == MAX_MISSED_OCCURRENCES {
+            self.next_after(recurrence, timezone, cursor)?.scheduled_at <= now
+        } else {
+            false
+        };
+        let action = match policy {
+            ScheduleMissedRunPolicy::SkipMissed => MissedRunAction::Skip,
+            ScheduleMissedRunPolicy::RunLatestOnly => MissedRunAction::RunLatest,
+            ScheduleMissedRunPolicy::RequireOperatorReview => MissedRunAction::RequireReview,
+        };
+        Ok(MissedRunEvaluation {
+            action,
+            scanned_count,
+            latest_due_at,
+            next_due_at,
+            truncated,
+        })
     }
 
     pub fn upcoming(

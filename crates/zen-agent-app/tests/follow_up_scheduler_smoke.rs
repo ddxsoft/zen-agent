@@ -2,12 +2,13 @@ use time::{Duration, OffsetDateTime};
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_app::{
     build_scheduled_automation_run_snapshot, compute_next_due_after_for_test,
-    parse_schedule_intent_text_for_test, ActivateScheduleIntentRequest,
-    CancelRecurringTriggerRequest, ChannelBindingReviewRequest, ChannelIngressRequest,
-    CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
-    CreateWatchTriggerRequest, DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
-    ListUpcomingSchedulesRequest, PauseRecurringTriggerRequest, PreviewScheduleRequest,
-    RejectScheduleIntentRequest, RespondApprovalOptions, ResumeRecurringTriggerRequest,
+    parse_schedule_intent_text_for_test, recurrence_next_after_for_test,
+    ActivateScheduleIntentRequest, CancelRecurringTriggerRequest, ChannelBindingReviewRequest,
+    ChannelIngressRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
+    CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
+    ExecuteScheduledAutomationRunsRequest, ListUpcomingSchedulesRequest,
+    PauseRecurringTriggerRequest, PreviewScheduleRequest, RejectScheduleIntentRequest,
+    RespondApprovalOptions, ResumeRecurringTriggerRequest,
 };
 use zen_agent_domain::{
     ScheduleIntentId, ScheduleIntentRecurrence, ScheduleMissedRunPolicy, ScheduledAutomationRun,
@@ -172,16 +173,13 @@ fn recurrence_weekly_monthly_and_simple_cron_compute_next_due() -> anyhow::Resul
     )?;
     assert_eq!(cron, time::macros::datetime!(2026-05-18 09:00 UTC));
 
-    let unsupported = compute_next_due_after_for_test(
+    let stepped = compute_next_due_after_for_test(
         &ScheduleIntentRecurrence::Cron {
             expression: "*/5 9 * * 1".to_owned(),
         },
         now,
-    );
-    assert!(unsupported
-        .unwrap_err()
-        .to_string()
-        .contains("unsupported cron recurrence"));
+    )?;
+    assert_eq!(stepped, time::macros::datetime!(2026-05-18 09:00 UTC));
     Ok(())
 }
 
@@ -226,7 +224,10 @@ fn schedule_preview_builder_projects_next_run_without_side_effects() -> anyhow::
     assert_eq!(preview.workspace_id, "workspace-1");
     assert_eq!(preview.reason_code, ScheduleRunReasonCode::PreviewReady);
     assert_eq!(preview.side_effects, "none");
-    assert_eq!(preview.missed_run_outcome, "no missed run");
+    assert_eq!(
+        preview.missed_run_outcome,
+        "action=NONE scanned_count=0 truncated=false"
+    );
     assert_eq!(preview.retry_posture, "no retry scheduled in preview");
     assert!(preview.next_due_at > now);
     assert_eq!(preview.upcoming_due_at.len(), 3);
@@ -688,6 +689,85 @@ async fn approved_schedule_intent_creates_recurring_watch_trigger_once() -> anyh
         .await?;
     assert!(links.iter().any(|link| link.kind == "SCHEDULE_INTENT"));
     assert!(links.iter().any(|link| link.kind == "WATCH_TRIGGER"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn activation_recalculates_a_stale_due_with_the_shared_calculator() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m1-activation-stale-due");
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_app()
+        .await?;
+    service
+        .autonomy()
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let goal = service
+        .stewardship()
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Timezone activation".to_owned(),
+            success_criteria: "activate a future local due".to_owned(),
+            stewardship_scope: "reporting".to_owned(),
+        })
+        .await?;
+    let local_now = OffsetDateTime::now_utc().to_offset(time::UtcOffset::from_hms(8, 0, 0)?);
+    let hour = (local_now + Duration::hours(2)).hour();
+    let intent = service
+        .stewardship()
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id),
+            natural_language: format!(
+                "daily at {hour:02}:00 Asia/Shanghai draft activation report"
+            ),
+            target_channel_id: None,
+            allowed_tools: vec![],
+            required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        })
+        .await?;
+    service
+        .stewardship()
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .await?
+        .expect("approved intent");
+
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let intent_id = ScheduleIntentId(uuid::Uuid::parse_str(&intent.schedule_intent_id)?);
+    let mut persisted = store
+        .get_schedule_intent(&intent_id)
+        .await?
+        .expect("persisted intent");
+    persisted.next_due_at = persisted.created_at + Duration::nanoseconds(1);
+    store.upsert_schedule_intent(persisted).await?;
+
+    let baseline = OffsetDateTime::now_utc();
+    let expected = recurrence_next_after_for_test(
+        &ScheduleIntentRecurrence::Daily { hour, minute: 0 },
+        "Asia/Shanghai",
+        baseline,
+    )?
+    .scheduled_at;
+    let activated = service
+        .stewardship()
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id,
+            operator_note: "recalculate stale due".to_owned(),
+        })
+        .await?;
+    let after = OffsetDateTime::now_utc();
+    let trigger = service
+        .stewardship()
+        .get_watch_trigger(&activated.watch_trigger_id)
+        .await?
+        .expect("trigger");
+    let due = OffsetDateTime::parse(
+        trigger.next_due_at.as_deref().expect("next due"),
+        &time::format_description::well_known::Rfc3339,
+    )?;
+    assert!(due > after);
+    assert_eq!(due, expected);
+    assert_eq!(trigger.timezone, "Asia/Shanghai");
     Ok(())
 }
 
@@ -1193,6 +1273,17 @@ async fn recurrence_compute_failure_increments_failure_count_and_degraded_reason
         trigger.next_due_at.as_deref().expect("next due"),
         &time::format_description::well_known::Rfc3339,
     )?;
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let trigger_id =
+        zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(&activated.watch_trigger_id)?);
+    let mut persisted_trigger = store
+        .get_watch_trigger(&trigger_id)
+        .await?
+        .expect("persisted trigger");
+    persisted_trigger.recurrence = Some(ScheduleIntentRecurrence::Cron {
+        expression: "0 9 ? * MON".to_owned(),
+    });
+    store.upsert_watch_trigger(persisted_trigger).await?;
 
     let tick = service
         .stewardship()
@@ -1207,7 +1298,7 @@ async fn recurrence_compute_failure_increments_failure_count_and_degraded_reason
     assert_eq!(degraded.failure_count, 1);
     assert!(degraded
         .degraded_reason
-        .contains("unsupported cron recurrence"));
+        .contains("cron extensions are unsupported"));
     Ok(())
 }
 

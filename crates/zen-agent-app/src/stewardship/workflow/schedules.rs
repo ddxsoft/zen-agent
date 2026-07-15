@@ -1,15 +1,17 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use time::{Date, Duration, Month, OffsetDateTime, Time};
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    AutonomyLevel, FollowUpTask, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
-    ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunPreview, ScheduleRunReasonCode,
-    ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState,
-    SchedulerGatePolicy, StewardshipGoal, WatchTrigger, WatchTriggerState,
+    normalize_schedule_timezone, AutonomyLevel, FollowUpTask, ScheduleIntent, ScheduleIntentId,
+    ScheduleIntentRecurrence, ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunPreview,
+    ScheduleRunReasonCode, ScheduledAutomationRun, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SchedulerGatePolicy, StewardshipGoal, WatchTrigger,
+    WatchTriggerState,
 };
 use zen_agent_ports::StewardshipStorePort;
 
+use crate::scheduler::recurrence::RecurrenceCalculator;
 use crate::stewardship::{
     api::{
         DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
@@ -88,6 +90,16 @@ pub fn compute_next_due_after_for_test(
     after: OffsetDateTime,
 ) -> Result<OffsetDateTime> {
     compute_next_due_after(recurrence, after)
+}
+
+pub fn compute_next_due_after_in_timezone_for_test(
+    recurrence: &ScheduleIntentRecurrence,
+    timezone: &str,
+    after: OffsetDateTime,
+) -> Result<OffsetDateTime> {
+    Ok(RecurrenceCalculator
+        .next_after(recurrence, timezone, after)?
+        .scheduled_at)
 }
 
 pub fn build_schedule_run_preview_for_test(
@@ -523,22 +535,27 @@ pub(crate) fn build_schedule_run_preview(
     missed_run_policy: ScheduleMissedRunPolicy,
     retry_policy: ScheduleRetryPolicy,
 ) -> Result<ScheduleRunPreview> {
-    let next_due_at = trigger
-        .and_then(|trigger| trigger.next_due_at.or(trigger.due_at))
+    let calculator = RecurrenceCalculator;
+    let persisted_due = trigger
+        .and_then(|value| value.next_due_at.or(value.due_at))
         .unwrap_or(intent.next_due_at);
-    let next_due_at = if next_due_at > now {
-        next_due_at
+    let missed = calculator.evaluate_missed_runs(
+        &intent.recurrence,
+        &intent.timezone,
+        persisted_due,
+        now,
+        missed_run_policy,
+    )?;
+    let next_due_at = if persisted_due > now {
+        persisted_due
     } else {
-        compute_next_due_after(&intent.recurrence, now)?
+        missed.next_due_at
     };
-
-    let mut upcoming_due_at = Vec::new();
-    let mut cursor = now;
-    for _ in 0..3 {
-        let due = compute_next_due_after(&intent.recurrence, cursor)?;
-        upcoming_due_at.push(due);
-        cursor = due;
-    }
+    let upcoming_due_at = calculator
+        .upcoming(&intent.recurrence, &intent.timezone, now, 3)?
+        .into_iter()
+        .map(|value| value.scheduled_at)
+        .collect();
 
     let scheduler_gate_policy = trigger
         .map(|trigger| trigger.scheduler_gate_policy.clone())
@@ -568,19 +585,12 @@ pub(crate) fn build_schedule_run_preview(
             }
         })
         .unwrap_or_default();
-    let missed_run_outcome = if trigger
-        .and_then(|trigger| trigger.last_fired_at)
-        .is_some_and(|last_fired_at| last_fired_at < now && next_due_at < now)
-    {
-        match missed_run_policy {
-            ScheduleMissedRunPolicy::SkipMissed => "missed runs will be skipped",
-            ScheduleMissedRunPolicy::RunLatestOnly => "latest missed run only",
-            ScheduleMissedRunPolicy::RequireOperatorReview => "missed run requires operator review",
-        }
-    } else {
-        "no missed run"
-    }
-    .to_owned();
+    let missed_run_outcome = format!(
+        "action={} scanned_count={} truncated={}",
+        missed.action.as_str(),
+        missed.scanned_count,
+        missed.truncated,
+    );
 
     let preview = ScheduleRunPreview {
         schedule_intent_id: intent.schedule_intent_id.clone(),
@@ -612,24 +622,9 @@ pub(crate) fn compute_next_due_after(
     recurrence: &ScheduleIntentRecurrence,
     after: OffsetDateTime,
 ) -> Result<OffsetDateTime> {
-    match recurrence {
-        ScheduleIntentRecurrence::Daily { hour, minute } => {
-            Ok(next_daily_due(after, *hour, *minute))
-        }
-        ScheduleIntentRecurrence::Weekly {
-            weekday,
-            hour,
-            minute,
-        } => Ok(next_weekly_due(after, *weekday, *hour, *minute)),
-        ScheduleIntentRecurrence::Monthly {
-            day_of_month,
-            hour,
-            minute,
-        } => next_monthly_due_after(after, *day_of_month, *hour, *minute),
-        ScheduleIntentRecurrence::Cron { expression } => {
-            compute_simple_cron_next_due(expression, after)
-        }
-    }
+    Ok(RecurrenceCalculator
+        .next_after(recurrence, "UTC", after)?
+        .scheduled_at)
 }
 
 pub(crate) fn parse_schedule_intent_text(
@@ -672,14 +667,11 @@ fn parse_daily(
     let (hour, minute) = parse_clock(tokens.get(at_index + 1).copied())
         .map_err(|err| format!("ambiguous schedule: {err}"))?;
     let timezone = parse_timezone_token(tokens.get(at_index + 2).copied()).unwrap_or("UTC");
-    ensure_supported_timezone(timezone)?;
-    let recurrence = ScheduleIntentRecurrence::Daily { hour, minute };
-    Ok(parsed_result(
-        recurrence,
+    calculated_parsed_result(
+        ScheduleIntentRecurrence::Daily { hour, minute },
         timezone,
         now,
-        next_daily_due(now, hour, minute),
-    ))
+    )
 }
 
 fn parse_weekly(
@@ -696,18 +688,15 @@ fn parse_weekly(
     let (hour, minute) = parse_clock(tokens.get(at_index + 1).copied())
         .map_err(|err| format!("ambiguous schedule: {err}"))?;
     let timezone = parse_timezone_token(tokens.get(at_index + 2).copied()).unwrap_or("UTC");
-    ensure_supported_timezone(timezone)?;
-    let recurrence = ScheduleIntentRecurrence::Weekly {
-        weekday,
-        hour,
-        minute,
-    };
-    Ok(parsed_result(
-        recurrence,
+    calculated_parsed_result(
+        ScheduleIntentRecurrence::Weekly {
+            weekday,
+            hour,
+            minute,
+        },
         timezone,
         now,
-        next_weekly_due(now, weekday, hour, minute),
-    ))
+    )
 }
 
 fn parse_monthly(
@@ -728,18 +717,15 @@ fn parse_monthly(
     let (hour, minute) = parse_clock(tokens.get(at_index + 1).copied())
         .map_err(|err| format!("ambiguous schedule: {err}"))?;
     let timezone = parse_timezone_token(tokens.get(at_index + 2).copied()).unwrap_or("UTC");
-    ensure_supported_timezone(timezone)?;
-    let recurrence = ScheduleIntentRecurrence::Monthly {
-        day_of_month,
-        hour,
-        minute,
-    };
-    Ok(parsed_result(
-        recurrence,
+    calculated_parsed_result(
+        ScheduleIntentRecurrence::Monthly {
+            day_of_month,
+            hour,
+            minute,
+        },
         timezone,
         now,
-        next_monthly_due(now, day_of_month, hour, minute),
-    ))
+    )
 }
 
 fn parse_cron(tokens: &[&str], now: OffsetDateTime) -> Result<ParsedScheduleIntent, String> {
@@ -747,21 +733,33 @@ fn parse_cron(tokens: &[&str], now: OffsetDateTime) -> Result<ParsedScheduleInte
         return Err("ambiguous schedule: cron recurrence requires five fields".to_owned());
     }
     let expression = tokens[1..6].join(" ");
-    let timezone = parse_timezone_token(tokens.get(6).copied()).unwrap_or("UTC");
-    ensure_supported_timezone(timezone)?;
-    let recurrence = ScheduleIntentRecurrence::Cron { expression };
-    Ok(parsed_result(
-        recurrence,
-        timezone,
-        now,
-        next_cron_due(tokens, now),
-    ))
+    let optional_timezone = tokens.get(6).copied();
+    if optional_timezone.is_some_and(|value| {
+        !looks_like_timezone_token(value) && looks_like_extra_cron_field(value)
+    }) {
+        return Err("ambiguous schedule: cron recurrence requires exactly five fields".to_owned());
+    }
+    let timezone = parse_timezone_token(optional_timezone).unwrap_or("UTC");
+    calculated_parsed_result(ScheduleIntentRecurrence::Cron { expression }, timezone, now)
+}
+
+fn calculated_parsed_result(
+    recurrence: ScheduleIntentRecurrence,
+    timezone: &str,
+    now: OffsetDateTime,
+) -> Result<ParsedScheduleIntent, String> {
+    let timezone = normalize_schedule_timezone(timezone)
+        .map_err(|error| format!("ambiguous schedule: {error}"))?;
+    let next_due_at = RecurrenceCalculator
+        .next_after(&recurrence, &timezone, now)
+        .map_err(|error| format!("ambiguous schedule: {error}"))?
+        .scheduled_at;
+    Ok(parsed_result(recurrence, &timezone, next_due_at))
 }
 
 fn parsed_result(
     recurrence: ScheduleIntentRecurrence,
     timezone: &str,
-    now: OffsetDateTime,
     next_due_at: OffsetDateTime,
 ) -> ParsedScheduleIntent {
     ParsedScheduleIntent {
@@ -769,11 +767,7 @@ fn parsed_result(
         recurrence_summary: recurrence.summary(),
         recurrence,
         timezone: timezone.to_owned(),
-        next_due_at: if next_due_at > now {
-            next_due_at
-        } else {
-            now + Duration::days(1)
-        },
+        next_due_at,
         action_summary: String::new(),
         state: "PENDING_REVIEW".to_owned(),
         review_note: if timezone == "UTC" {
@@ -824,33 +818,47 @@ fn parse_clock(value: Option<&str>) -> Result<(u8, u8)> {
 }
 
 fn parse_timezone_token(value: Option<&str>) -> Option<&str> {
-    let value = value?;
-    if is_supported_timezone(value) {
-        Some(value)
-    } else {
-        None
-    }
+    value.filter(|value| is_supported_timezone(value) || looks_like_timezone_token(value))
 }
 
-fn ensure_supported_timezone(value: &str) -> Result<(), String> {
-    if is_supported_timezone(value) {
-        Ok(())
-    } else {
-        Err(format!("ambiguous schedule: unsupported timezone {value}"))
-    }
+fn looks_like_timezone_token(value: &str) -> bool {
+    value.eq_ignore_ascii_case("UTC")
+        || value.contains('/')
+        || value.starts_with('+')
+        || value.starts_with('-')
+}
+
+fn looks_like_extra_cron_field(value: &str) -> bool {
+    value.parse::<u16>().is_ok()
+        || value
+            .chars()
+            .any(|character| matches!(character, '*' | ',' | '/' | '?' | '#' | '+'))
+        || matches!(
+            value.to_ascii_uppercase().as_str(),
+            "JAN"
+                | "FEB"
+                | "MAR"
+                | "APR"
+                | "MAY"
+                | "JUN"
+                | "JUL"
+                | "AUG"
+                | "SEP"
+                | "OCT"
+                | "NOV"
+                | "DEC"
+                | "SUN"
+                | "MON"
+                | "TUE"
+                | "WED"
+                | "THU"
+                | "FRI"
+                | "SAT"
+        )
 }
 
 fn is_supported_timezone(value: &str) -> bool {
-    if value == "UTC" || value == "Asia/Shanghai" {
-        return true;
-    }
-    let bytes = value.as_bytes();
-    if bytes.len() != 6 || !(bytes[0] == b'+' || bytes[0] == b'-') || bytes[3] != b':' {
-        return false;
-    }
-    let hour = value[1..3].parse::<u8>();
-    let minute = value[4..6].parse::<u8>();
-    matches!((hour, minute), (Ok(hour), Ok(minute)) if hour <= 23 && minute <= 59)
+    normalize_schedule_timezone(value).is_ok()
 }
 
 fn weekday_number(value: &str) -> Option<u8> {
@@ -864,133 +872,6 @@ fn weekday_number(value: &str) -> Option<u8> {
         "sunday" => Some(7),
         _ => None,
     }
-}
-
-fn next_daily_due(now: OffsetDateTime, hour: u8, minute: u8) -> OffsetDateTime {
-    let candidate = now
-        .replace_hour(hour)
-        .and_then(|value| value.replace_minute(minute))
-        .and_then(|value| value.replace_second(0))
-        .and_then(|value| value.replace_nanosecond(0))
-        .unwrap_or(now + Duration::days(1));
-    if candidate > now {
-        candidate
-    } else {
-        candidate + Duration::days(1)
-    }
-}
-
-fn next_weekly_due(now: OffsetDateTime, weekday: u8, hour: u8, minute: u8) -> OffsetDateTime {
-    let current = now.weekday().number_from_monday();
-    let time = match Time::from_hms(hour, minute, 0) {
-        Ok(time) => time,
-        Err(_) => return now + Duration::days(7),
-    };
-    for offset in 0..=7 {
-        let candidate_day = now + Duration::days(offset);
-        if candidate_day.weekday().number_from_monday() == weekday {
-            let candidate = candidate_day
-                .date()
-                .with_time(time)
-                .assume_offset(now.offset());
-            if candidate > now {
-                return candidate;
-            }
-        }
-    }
-    let days = i64::from((weekday + 7 - current) % 7).max(1);
-    now + Duration::days(days)
-}
-
-fn next_monthly_due(
-    now: OffsetDateTime,
-    _day_of_month: u8,
-    hour: u8,
-    minute: u8,
-) -> OffsetDateTime {
-    next_daily_due(now + Duration::days(30), hour, minute)
-}
-
-fn next_monthly_due_after(
-    after: OffsetDateTime,
-    day_of_month: u8,
-    hour: u8,
-    minute: u8,
-) -> Result<OffsetDateTime> {
-    let time = Time::from_hms(hour, minute, 0)?;
-    let mut year = after.year();
-    let mut month = after.month();
-    for _ in 0..24 {
-        if let Some(candidate) = calendar_candidate(year, month, day_of_month, time, after) {
-            if candidate > after {
-                return Ok(candidate);
-            }
-        }
-        (year, month) = next_month(year, month);
-    }
-    Err(anyhow!("unsupported monthly recurrence"))
-}
-
-fn calendar_candidate(
-    year: i32,
-    month: Month,
-    day_of_month: u8,
-    time: Time,
-    after: OffsetDateTime,
-) -> Option<OffsetDateTime> {
-    let date = Date::from_calendar_date(year, month, day_of_month).ok()?;
-    Some(date.with_time(time).assume_offset(after.offset()))
-}
-
-fn next_month(year: i32, month: Month) -> (i32, Month) {
-    match month.next() {
-        Month::January => (year + 1, Month::January),
-        next => (year, next),
-    }
-}
-
-fn next_cron_due(tokens: &[&str], now: OffsetDateTime) -> OffsetDateTime {
-    let minute = tokens.get(1).and_then(|value| value.parse::<u8>().ok());
-    let hour = tokens.get(2).and_then(|value| value.parse::<u8>().ok());
-    match (hour, minute) {
-        (Some(hour), Some(minute)) if hour <= 23 && minute <= 59 => {
-            next_daily_due(now, hour, minute)
-        }
-        _ => now + Duration::days(1),
-    }
-}
-
-fn compute_simple_cron_next_due(expression: &str, after: OffsetDateTime) -> Result<OffsetDateTime> {
-    let fields = expression.split_whitespace().collect::<Vec<_>>();
-    if fields.len() != 5 {
-        return Err(anyhow!("unsupported cron recurrence: expected five fields"));
-    }
-    let minute = fields[0]
-        .parse::<u8>()
-        .map_err(|_| anyhow!("unsupported cron recurrence: minute must be numeric"))?;
-    let hour = fields[1]
-        .parse::<u8>()
-        .map_err(|_| anyhow!("unsupported cron recurrence: hour must be numeric"))?;
-    if hour > 23 || minute > 59 {
-        return Err(anyhow!("unsupported cron recurrence: time out of range"));
-    }
-    if fields[2] != "*" || fields[3] != "*" {
-        return Err(anyhow!(
-            "unsupported cron recurrence: day and month fields must be wildcard"
-        ));
-    }
-    if fields[4] == "*" {
-        return Ok(next_daily_due(after, hour, minute));
-    }
-    let weekday = fields[4]
-        .parse::<u8>()
-        .map_err(|_| anyhow!("unsupported cron recurrence: weekday must be numeric"))?;
-    if !(1..=7).contains(&weekday) {
-        return Err(anyhow!(
-            "unsupported cron recurrence: weekday must be 1..=7"
-        ));
-    }
-    Ok(next_weekly_due(after, weekday, hour, minute))
 }
 
 fn infer_action_summary(source_text: &str) -> String {

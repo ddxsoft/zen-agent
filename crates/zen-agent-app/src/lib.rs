@@ -367,7 +367,9 @@ pub use session::workflow::submit_prompt::{
 pub use zen_agent_domain::McpOperatorOAuthRegistrationSummary;
 
 pub use app::services::memory::build_memory_quality_snapshot_from_rows as build_memory_quality_snapshot_from_rows_for_test;
-pub use scheduler::recurrence::{RecurrenceOccurrence, ScheduleTimeAdjustment};
+pub use scheduler::recurrence::{
+    MissedRunAction, MissedRunEvaluation, RecurrenceOccurrence, ScheduleTimeAdjustment,
+};
 pub use stewardship::api::{
     ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
     CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
@@ -385,8 +387,19 @@ pub use stewardship::snapshot::{
 };
 pub use stewardship::workflow::schedules::{
     build_schedule_run_preview_for_test, compute_next_due_after_for_test,
-    parse_schedule_intent_text_for_test,
+    compute_next_due_after_in_timezone_for_test, parse_schedule_intent_text_for_test,
 };
+
+pub fn evaluate_missed_runs_for_test(
+    recurrence: &zen_agent_domain::ScheduleIntentRecurrence,
+    timezone: &str,
+    due_at: time::OffsetDateTime,
+    now: time::OffsetDateTime,
+    policy: zen_agent_domain::ScheduleMissedRunPolicy,
+) -> anyhow::Result<MissedRunEvaluation> {
+    scheduler::recurrence::RecurrenceCalculator
+        .evaluate_missed_runs(recurrence, timezone, due_at, now, policy)
+}
 
 pub fn recurrence_next_after_for_test(
     recurrence: &zen_agent_domain::ScheduleIntentRecurrence,
