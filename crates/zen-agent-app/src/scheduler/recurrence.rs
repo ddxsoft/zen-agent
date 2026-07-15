@@ -1,6 +1,8 @@
-use chrono::{FixedOffset, NaiveDateTime, TimeZone, Utc};
+use chrono::{Datelike, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use time::OffsetDateTime;
-use zen_agent_domain::{normalize_schedule_timezone, ScheduleIntentRecurrence};
+use zen_agent_domain::{
+    normalize_schedule_timezone, validate_five_field_cron, ScheduleIntentRecurrence,
+};
 
 pub const MAX_MISSED_OCCURRENCES: usize = 512;
 pub const MAX_MISSED_LOOKBACK_DAYS: i64 = 366;
@@ -75,27 +77,133 @@ fn next_occurrence(
     let local_after = local_naive_from_utc(after, timezone)?;
     match recurrence {
         ScheduleIntentRecurrence::Daily { hour, minute } => {
-            let mut date = local_after.date();
-            for _ in 0..=370 {
-                let candidate = date
-                    .and_hms_opt(u32::from(*hour), u32::from(*minute), 0)
-                    .ok_or_else(|| anyhow::anyhow!("schedule local time is invalid"))?;
-                let occurrence = resolve_local_candidate(candidate, timezone)?;
-                if occurrence.scheduled_at > after {
-                    return Ok(occurrence);
-                }
-                date = date
-                    .succ_opt()
-                    .ok_or_else(|| anyhow::anyhow!("schedule date overflow"))?;
-            }
-            anyhow::bail!("daily next occurrence search exceeded 370 days")
+            next_daily(local_after, *hour, *minute, timezone, after)
         }
-        ScheduleIntentRecurrence::Weekly { .. }
-        | ScheduleIntentRecurrence::Monthly { .. }
-        | ScheduleIntentRecurrence::Cron { .. } => {
-            anyhow::bail!("recurrence kind is not implemented by the M1 timezone foundation")
+        ScheduleIntentRecurrence::Weekly {
+            weekday,
+            hour,
+            minute,
+        } => next_weekly(local_after, *weekday, *hour, *minute, timezone, after),
+        ScheduleIntentRecurrence::Monthly {
+            day_of_month,
+            hour,
+            minute,
+        } => next_monthly(local_after, *day_of_month, *hour, *minute, timezone, after),
+        ScheduleIntentRecurrence::Cron { expression } => {
+            next_cron(local_after, expression, timezone, after)
         }
     }
+}
+
+fn next_daily(
+    local_after: NaiveDateTime,
+    hour: u8,
+    minute: u8,
+    timezone: ScheduleTimezone,
+    after: OffsetDateTime,
+) -> anyhow::Result<RecurrenceOccurrence> {
+    let mut date = local_after.date();
+    for _ in 0..=370 {
+        let candidate = date
+            .and_hms_opt(u32::from(hour), u32::from(minute), 0)
+            .ok_or_else(|| anyhow::anyhow!("schedule local time is invalid"))?;
+        let occurrence = resolve_local_candidate(candidate, timezone)?;
+        if occurrence.scheduled_at > after {
+            return Ok(occurrence);
+        }
+        date = date
+            .succ_opt()
+            .ok_or_else(|| anyhow::anyhow!("schedule date overflow"))?;
+    }
+    anyhow::bail!("daily next occurrence search exceeded 370 days")
+}
+
+fn next_weekly(
+    local_after: NaiveDateTime,
+    weekday: u8,
+    hour: u8,
+    minute: u8,
+    timezone: ScheduleTimezone,
+    after: OffsetDateTime,
+) -> anyhow::Result<RecurrenceOccurrence> {
+    let mut date = local_after.date();
+    for _ in 0..=8 {
+        if date.weekday().number_from_monday() == u32::from(weekday) {
+            let candidate = date
+                .and_hms_opt(u32::from(hour), u32::from(minute), 0)
+                .ok_or_else(|| anyhow::anyhow!("schedule local time is invalid"))?;
+            let occurrence = resolve_local_candidate(candidate, timezone)?;
+            if occurrence.scheduled_at > after {
+                return Ok(occurrence);
+            }
+        }
+        date = date
+            .succ_opt()
+            .ok_or_else(|| anyhow::anyhow!("schedule date overflow"))?;
+    }
+    anyhow::bail!("weekly next occurrence search exceeded 8 days")
+}
+
+fn next_monthly(
+    local_after: NaiveDateTime,
+    day_of_month: u8,
+    hour: u8,
+    minute: u8,
+    timezone: ScheduleTimezone,
+    after: OffsetDateTime,
+) -> anyhow::Result<RecurrenceOccurrence> {
+    let base_month = local_after
+        .year()
+        .checked_mul(12)
+        .and_then(|value| value.checked_add(local_after.month0() as i32))
+        .ok_or_else(|| anyhow::anyhow!("schedule month overflow"))?;
+    for offset in 0..240_i32 {
+        let month_index = base_month
+            .checked_add(offset)
+            .ok_or_else(|| anyhow::anyhow!("schedule month overflow"))?;
+        let year = month_index.div_euclid(12);
+        let month = month_index.rem_euclid(12) as u32 + 1;
+        let Some(date) = NaiveDate::from_ymd_opt(year, month, u32::from(day_of_month)) else {
+            continue;
+        };
+        let candidate = date
+            .and_hms_opt(u32::from(hour), u32::from(minute), 0)
+            .ok_or_else(|| anyhow::anyhow!("schedule local time is invalid"))?;
+        let occurrence = resolve_local_candidate(candidate, timezone)?;
+        if occurrence.scheduled_at > after {
+            return Ok(occurrence);
+        }
+    }
+    anyhow::bail!("monthly next occurrence search exceeded 240 months")
+}
+
+fn next_cron(
+    local_after: NaiveDateTime,
+    expression: &str,
+    timezone: ScheduleTimezone,
+    after: OffsetDateTime,
+) -> anyhow::Result<RecurrenceOccurrence> {
+    let cron = strict_cron(expression)?;
+    let mut cursor = chrono::DateTime::<Utc>::from_naive_utc_and_offset(local_after, Utc);
+    for _ in 0..=4096 {
+        let matching_wall_clock = cron.find_next_occurrence(&cursor, false)?;
+        let occurrence = resolve_local_candidate(matching_wall_clock.naive_utc(), timezone)?;
+        if occurrence.scheduled_at > after {
+            return Ok(occurrence);
+        }
+        cursor = matching_wall_clock;
+    }
+    anyhow::bail!("cron next occurrence search exceeded 4096 candidates")
+}
+
+fn strict_cron(expression: &str) -> anyhow::Result<croner::Cron> {
+    validate_five_field_cron(expression)?;
+    croner::parser::CronParser::builder()
+        .seconds(croner::parser::Seconds::Disallowed)
+        .year(croner::parser::Year::Disallowed)
+        .build()
+        .parse(expression)
+        .map_err(|error| anyhow::anyhow!("invalid five-field cron: {error}"))
 }
 
 fn parse_timezone(value: &str) -> anyhow::Result<ScheduleTimezone> {

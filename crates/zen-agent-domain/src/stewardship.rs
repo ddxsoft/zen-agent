@@ -527,14 +527,7 @@ impl ScheduleIntentRecurrence {
                 );
                 validate_time_parts(*hour, *minute)
             }
-            Self::Cron { expression } => {
-                let field_count = expression
-                    .split_whitespace()
-                    .filter(|field| !field.trim().is_empty())
-                    .count();
-                ensure!(field_count == 5, "cron expression must have five fields");
-                Ok(())
-            }
+            Self::Cron { expression } => crate::validate_five_field_cron(expression),
         }
     }
 }

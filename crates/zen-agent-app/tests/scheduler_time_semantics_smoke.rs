@@ -66,3 +66,113 @@ fn invalid_timezone_and_fixed_offset_are_deterministic() {
     .unwrap();
     assert_eq!(fixed.scheduled_at, datetime!(2026-07-15 01:00 UTC));
 }
+#[test]
+fn monthly_missing_day_skips_month_instead_of_clamping() -> anyhow::Result<()> {
+    let next = recurrence_next_after_for_test(
+        &ScheduleIntentRecurrence::Monthly {
+            day_of_month: 31,
+            hour: 9,
+            minute: 0,
+        },
+        "UTC",
+        datetime!(2026-04-01 00:00 UTC),
+    )?;
+    assert_eq!(next.scheduled_at, datetime!(2026-05-31 09:00 UTC));
+    Ok(())
+}
+
+#[test]
+fn cron_lists_ranges_steps_and_names_compute_in_timezone() -> anyhow::Result<()> {
+    let cases = [
+        (
+            "*/15 9-10 * * MON-FRI",
+            datetime!(2026-07-15 01:00 UTC),
+            datetime!(2026-07-15 01:15 UTC),
+        ),
+        (
+            "0 9 1,15 * *",
+            datetime!(2026-07-15 01:01 UTC),
+            datetime!(2026-08-01 01:00 UTC),
+        ),
+        (
+            "0 9 * JAN,MAR MON",
+            datetime!(2026-01-01 00:00 UTC),
+            datetime!(2026-01-05 01:00 UTC),
+        ),
+    ];
+    for (expression, after, expected) in cases {
+        let next = recurrence_next_after_for_test(
+            &ScheduleIntentRecurrence::Cron {
+                expression: expression.to_owned(),
+            },
+            "Asia/Shanghai",
+            after,
+        )?;
+        assert_eq!(next.scheduled_at, expected, "{expression}");
+    }
+    Ok(())
+}
+
+#[test]
+fn cron_dst_candidates_use_the_common_local_time_resolver() -> anyhow::Result<()> {
+    let spring = recurrence_next_after_for_test(
+        &ScheduleIntentRecurrence::Cron {
+            expression: "30 2 * * *".to_owned(),
+        },
+        "America/New_York",
+        datetime!(2026-03-07 12:00 UTC),
+    )?;
+    assert_eq!(spring.scheduled_at, datetime!(2026-03-08 07:00 UTC));
+    assert_eq!(
+        spring.adjustment_code(),
+        "schedule.time.nonexistent_adjusted"
+    );
+
+    let autumn = recurrence_next_after_for_test(
+        &ScheduleIntentRecurrence::Cron {
+            expression: "30 1 * * *".to_owned(),
+        },
+        "America/New_York",
+        datetime!(2026-10-31 12:00 UTC),
+    )?;
+    assert_eq!(autumn.scheduled_at, datetime!(2026-11-01 05:30 UTC));
+    assert_eq!(autumn.adjustment_code(), "schedule.time.ambiguous_earlier");
+    Ok(())
+}
+
+#[test]
+fn cron_validation_rejects_non_five_field_and_extensions() {
+    for expression in [
+        "0 0 9 * * MON",
+        "0 9 * *",
+        "@daily",
+        "0 9 ? * MON",
+        "0 9 L * *",
+        "0 9 1W * *",
+        "0 9 * * MON#2",
+        "0 9 * * MON+TUE",
+    ] {
+        let result = recurrence_next_after_for_test(
+            &ScheduleIntentRecurrence::Cron {
+                expression: expression.to_owned(),
+            },
+            "UTC",
+            datetime!(2026-07-15 00:00 UTC),
+        );
+        assert!(result.is_err(), "accepted {expression}");
+    }
+}
+#[test]
+fn weekly_uses_local_weekday_and_wall_clock() -> anyhow::Result<()> {
+    let next = recurrence_next_after_for_test(
+        &ScheduleIntentRecurrence::Weekly {
+            weekday: 1,
+            hour: 9,
+            minute: 0,
+        },
+        "Asia/Shanghai",
+        datetime!(2026-07-15 00:30 UTC),
+    )?;
+    assert_eq!(next.scheduled_at, datetime!(2026-07-20 01:00 UTC));
+    Ok(())
+}

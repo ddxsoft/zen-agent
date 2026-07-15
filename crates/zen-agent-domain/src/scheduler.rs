@@ -126,3 +126,31 @@ fn parse_fixed_offset(value: &str) -> Option<(i8, u8, u8)> {
     }
     Some((if bytes[0] == b'-' { -1 } else { 1 }, hour, minute))
 }
+pub fn validate_five_field_cron(expression: &str) -> anyhow::Result<()> {
+    let fields = expression.split_whitespace().collect::<Vec<_>>();
+    anyhow::ensure!(fields.len() == 5, "cron expression must have five fields");
+    anyhow::ensure!(!expression.starts_with('@'), "cron aliases are unsupported");
+    anyhow::ensure!(
+        !expression
+            .chars()
+            .any(|value| matches!(value, '?' | '#' | '+')),
+        "cron extensions are unsupported"
+    );
+    anyhow::ensure!(
+        !fields[2]
+            .chars()
+            .any(|value| matches!(value, 'L' | 'l' | 'W' | 'w')),
+        "cron day-of-month extensions are unsupported"
+    );
+    anyhow::ensure!(
+        !fields[4].chars().any(|value| matches!(value, 'L' | 'l')),
+        "cron day-of-week extensions are unsupported"
+    );
+    croner::parser::CronParser::builder()
+        .seconds(croner::parser::Seconds::Disallowed)
+        .year(croner::parser::Year::Disallowed)
+        .build()
+        .parse(expression)
+        .map(|_| ())
+        .map_err(|error| anyhow::anyhow!("invalid five-field cron: {error}"))
+}
