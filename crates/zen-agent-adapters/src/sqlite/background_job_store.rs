@@ -441,9 +441,134 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
 
     async fn recover_expired_background_jobs(
         &self,
-        _request: BackgroundJobRecoveryRequest,
+        request: BackgroundJobRecoveryRequest,
     ) -> Result<BackgroundJobRecoverySummary> {
-        Err(anyhow!("background job lease recovery is not implemented"))
+        anyhow::ensure!(
+            (1..=100).contains(&request.limit),
+            "recovery limit must be between 1 and 100"
+        );
+        let now = format_timestamp(request.now)?;
+        let mut transaction = self.pool.begin().await?;
+        let rows = sqlx::query(
+            r#"
+            SELECT background_job_id, execution_state, attempt_count, max_attempts
+            FROM background_jobs
+            WHERE execution_state IN ('CLAIMED', 'EXECUTING')
+              AND (lease_expires_at <= ?1 OR execution_timeout_at <= ?1)
+            ORDER BY CASE
+                WHEN lease_expires_at IS NULL THEN execution_timeout_at
+                WHEN execution_timeout_at IS NULL THEN lease_expires_at
+                WHEN lease_expires_at <= execution_timeout_at THEN lease_expires_at
+                ELSE execution_timeout_at
+            END ASC,
+            background_job_id ASC
+            LIMIT ?2
+            "#,
+        )
+        .bind(&now)
+        .bind(i64::try_from(request.limit)?)
+        .fetch_all(&mut *transaction)
+        .await?;
+
+        let mut summary = BackgroundJobRecoverySummary::default();
+        for row in rows {
+            let background_job_id = row.get::<String, _>("background_job_id");
+            let execution_state = row.get::<String, _>("execution_state");
+            let attempt_count = u32::try_from(row.get::<i64, _>("attempt_count"))?;
+            let max_attempts = u32::try_from(row.get::<i64, _>("max_attempts"))?;
+            let result = match execution_state.as_str() {
+                "CLAIMED" if attempt_count < max_attempts => {
+                    sqlx::query(
+                        r#"
+                    UPDATE background_jobs
+                    SET execution_state = 'RETRY_SCHEDULED',
+                        next_attempt_at = ?2,
+                        last_error_code = 'scheduler.lease.expired',
+                        failure_class = 'LEASE_LOST',
+                        recovery_note = 'scheduler.recovery.lease_expired_before_effect',
+                        updated_at = ?2,
+                        claimed_by = NULL,
+                        lease_expires_at = NULL,
+                        last_heartbeat_at = NULL,
+                        execution_timeout_at = NULL
+                    WHERE background_job_id = ?1
+                      AND execution_state = 'CLAIMED'
+                      AND (lease_expires_at <= ?2 OR execution_timeout_at <= ?2)
+                    "#,
+                    )
+                    .bind(&background_job_id)
+                    .bind(&now)
+                    .execute(&mut *transaction)
+                    .await?
+                }
+                "CLAIMED" => {
+                    sqlx::query(
+                        r#"
+                    UPDATE background_jobs
+                    SET lifecycle_state = 'FAILED',
+                        execution_state = 'DEAD_LETTERED',
+                        next_attempt_at = NULL,
+                        last_error = 'background job lease expired before effect',
+                        last_error_code = 'scheduler.lease.expired',
+                        failure_class = 'LEASE_LOST',
+                        recovery_note = 'scheduler.recovery.lease_expired_before_effect',
+                        updated_at = ?2,
+                        finished_at = ?2,
+                        dead_lettered_at = ?2,
+                        claimed_by = NULL,
+                        lease_expires_at = NULL,
+                        last_heartbeat_at = NULL,
+                        execution_timeout_at = NULL
+                    WHERE background_job_id = ?1
+                      AND execution_state = 'CLAIMED'
+                      AND (lease_expires_at <= ?2 OR execution_timeout_at <= ?2)
+                    "#,
+                    )
+                    .bind(&background_job_id)
+                    .bind(&now)
+                    .execute(&mut *transaction)
+                    .await?
+                }
+                "EXECUTING" => {
+                    sqlx::query(
+                        r#"
+                    UPDATE background_jobs
+                    SET execution_state = 'RECOVERY_REQUIRED',
+                        next_attempt_at = NULL,
+                        last_error = 'background job outcome is unknown after lease expiry',
+                        last_error_code = 'scheduler.execution.outcome_unknown',
+                        failure_class = 'OUTCOME_UNKNOWN',
+                        recovery_note = 'scheduler.recovery.non_idempotent_outcome_unknown',
+                        updated_at = ?2,
+                        claimed_by = NULL,
+                        lease_expires_at = NULL,
+                        last_heartbeat_at = NULL,
+                        execution_timeout_at = NULL
+                    WHERE background_job_id = ?1
+                      AND execution_state = 'EXECUTING'
+                      AND (lease_expires_at <= ?2 OR execution_timeout_at <= ?2)
+                    "#,
+                    )
+                    .bind(&background_job_id)
+                    .bind(&now)
+                    .execute(&mut *transaction)
+                    .await?
+                }
+                _ => continue,
+            };
+            if result.rows_affected() == 1 {
+                match execution_state.as_str() {
+                    "CLAIMED" if attempt_count < max_attempts => {
+                        summary.retry_scheduled_count += 1;
+                    }
+                    "CLAIMED" => summary.dead_lettered_count += 1,
+                    "EXECUTING" => summary.recovery_required_count += 1,
+                    _ => {}
+                }
+            }
+        }
+        transaction.commit().await?;
+        Ok(summary)
     }
     async fn update_background_job(&self, job: BackgroundJobRecord) -> Result<BackgroundJobRecord> {
         sqlx::query(

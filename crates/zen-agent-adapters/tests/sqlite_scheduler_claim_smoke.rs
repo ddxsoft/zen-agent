@@ -12,7 +12,8 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     BackgroundJobClaimRequest, BackgroundJobCompletionRequest, BackgroundJobFailureRequest,
-    BackgroundJobLeaseRenewRequest, BackgroundJobStorePort, SessionStorePort, TaskStorePort,
+    BackgroundJobLeaseRenewRequest, BackgroundJobRecoveryRequest, BackgroundJobRecoverySummary,
+    BackgroundJobStorePort, ClaimedBackgroundJob, SessionStorePort, TaskStorePort,
 };
 
 #[tokio::test]
@@ -290,4 +291,311 @@ async fn seed_pending_job(
     store.create_task(task).await?;
     store.create_background_job(job.clone()).await?;
     Ok(job)
+}
+
+#[tokio::test]
+async fn recovery_matrix_handles_expired_and_active_leases() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("scheduler-recovery-matrix"))
+            .await?;
+    let now = datetime!(2026-07-15 04:00:00 UTC);
+
+    let expired_claimed_job = seed_pending_job(&store, now).await?;
+    let expired_claimed = claim_with_ttl(&store, "expired-claimed", now, 1).await?;
+    assert_eq!(
+        expired_claimed.job.background_job_id,
+        expired_claimed_job.background_job_id
+    );
+
+    let expired_executing_job = seed_pending_job(&store, now + Duration::seconds(1)).await?;
+    let expired_executing =
+        claim_with_ttl(&store, "expired-executing", now + Duration::seconds(1), 1).await?;
+    assert_eq!(
+        expired_executing.job.background_job_id,
+        expired_executing_job.background_job_id
+    );
+    assert_eq!(
+        store
+            .begin_background_job_execution(
+                expired_executing.claim.clone(),
+                now + Duration::seconds(1),
+            )
+            .await?,
+        SchedulerMutationOutcome::Applied
+    );
+
+    let active_claimed_job = seed_pending_job(&store, now + Duration::seconds(2)).await?;
+    let active_claimed = store
+        .claim_due_background_jobs(claim_request(
+            "active-claimed",
+            now + Duration::seconds(2),
+            1,
+        ))
+        .await?
+        .pop()
+        .expect("active claimed");
+    assert_eq!(
+        active_claimed.job.background_job_id,
+        active_claimed_job.background_job_id
+    );
+
+    let active_executing_job = seed_pending_job(&store, now + Duration::seconds(3)).await?;
+    let active_executing = store
+        .claim_due_background_jobs(claim_request(
+            "active-executing",
+            now + Duration::seconds(3),
+            1,
+        ))
+        .await?
+        .pop()
+        .expect("active executing");
+    assert_eq!(
+        active_executing.job.background_job_id,
+        active_executing_job.background_job_id
+    );
+    assert_eq!(
+        store
+            .begin_background_job_execution(
+                active_executing.claim.clone(),
+                now + Duration::seconds(3),
+            )
+            .await?,
+        SchedulerMutationOutcome::Applied
+    );
+
+    let summary = store
+        .recover_expired_background_jobs(BackgroundJobRecoveryRequest {
+            now: now + Duration::seconds(3),
+            limit: 10,
+        })
+        .await?;
+    assert_eq!(summary.retry_scheduled_count, 1);
+    assert_eq!(summary.recovery_required_count, 1);
+    assert_eq!(summary.dead_lettered_count, 0);
+    assert_eq!(
+        execution_state(&store, &expired_claimed_job.background_job_id).await?,
+        SchedulerExecutionState::RetryScheduled
+    );
+    let unknown = store
+        .get_background_job_execution(&expired_executing_job.background_job_id)
+        .await?
+        .expect("expired executing projection");
+    assert_eq!(
+        unknown.execution_state,
+        SchedulerExecutionState::RecoveryRequired
+    );
+    assert_eq!(
+        unknown.failure_class,
+        Some(SchedulerFailureClass::OutcomeUnknown)
+    );
+    assert_eq!(
+        execution_state(&store, &active_claimed_job.background_job_id).await?,
+        SchedulerExecutionState::Claimed
+    );
+    assert_eq!(
+        execution_state(&store, &active_executing_job.background_job_id).await?,
+        SchedulerExecutionState::Executing
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn recovery_is_idempotent_across_reopen() -> Result<()> {
+    let db_url = temp_sqlite_database_url("scheduler-recovery-reopen");
+    let now = datetime!(2026-07-15 05:00:00 UTC);
+    let first = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let job = seed_pending_job(&first, now).await?;
+    claim_with_ttl(&first, "reopen-holder", now, 1).await?;
+    drop(first);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let request = BackgroundJobRecoveryRequest {
+        now: now + Duration::seconds(2),
+        limit: 10,
+    };
+    assert_eq!(
+        reopened
+            .recover_expired_background_jobs(request.clone())
+            .await?,
+        BackgroundJobRecoverySummary {
+            retry_scheduled_count: 1,
+            recovery_required_count: 0,
+            dead_lettered_count: 0,
+        }
+    );
+    assert_eq!(
+        reopened.recover_expired_background_jobs(request).await?,
+        BackgroundJobRecoverySummary::default()
+    );
+    assert_eq!(
+        execution_state(&reopened, &job.background_job_id).await?,
+        SchedulerExecutionState::RetryScheduled
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn recovery_dead_letters_expired_exhausted_claim() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("scheduler-recovery-exhausted"))
+            .await?;
+    let now = datetime!(2026-07-15 06:00:00 UTC);
+    let job = seed_pending_job(&store, now).await?;
+    let first = store
+        .claim_due_background_jobs(claim_request("exhausted", now, 1))
+        .await?
+        .pop()
+        .expect("first claim");
+    fail_for_retry(&store, first, now, now + Duration::seconds(1), "first").await?;
+    let second = store
+        .claim_due_background_jobs(claim_request("exhausted", now + Duration::seconds(1), 1))
+        .await?
+        .pop()
+        .expect("second claim");
+    fail_for_retry(
+        &store,
+        second,
+        now + Duration::seconds(1),
+        now + Duration::seconds(2),
+        "second",
+    )
+    .await?;
+    let third = claim_with_ttl(&store, "exhausted", now + Duration::seconds(2), 1).await?;
+    assert_eq!(third.claim.attempt_no, 3);
+
+    let summary = store
+        .recover_expired_background_jobs(BackgroundJobRecoveryRequest {
+            now: now + Duration::seconds(4),
+            limit: 10,
+        })
+        .await?;
+    assert_eq!(summary.dead_lettered_count, 1);
+    let execution = store
+        .get_background_job_execution(&job.background_job_id)
+        .await?
+        .expect("exhausted execution");
+    assert_eq!(
+        execution.execution_state,
+        SchedulerExecutionState::DeadLettered
+    );
+    assert_eq!(execution.attempt_count, 3);
+    assert_eq!(
+        execution.last_error_code.as_deref(),
+        Some("scheduler.lease.expired")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn retry_exhaustion_preserves_terminal_error() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("scheduler-retry-exhaustion"))
+            .await?;
+    let now = datetime!(2026-07-15 07:00:00 UTC);
+    let job = seed_pending_job(&store, now).await?;
+    let first = store
+        .claim_due_background_jobs(claim_request("retry-holder", now, 1))
+        .await?
+        .pop()
+        .expect("first claim");
+    fail_for_retry(&store, first, now, now + Duration::seconds(1), "first").await?;
+    let second = store
+        .claim_due_background_jobs(claim_request("retry-holder", now + Duration::seconds(1), 1))
+        .await?
+        .pop()
+        .expect("second claim");
+    fail_for_retry(
+        &store,
+        second,
+        now + Duration::seconds(1),
+        now + Duration::seconds(2),
+        "second",
+    )
+    .await?;
+    let third = store
+        .claim_due_background_jobs(claim_request("retry-holder", now + Duration::seconds(2), 1))
+        .await?
+        .pop()
+        .expect("third claim");
+    assert_eq!(third.claim.attempt_no, 3);
+    assert_eq!(
+        store
+            .fail_background_job(BackgroundJobFailureRequest {
+                claim: third.claim,
+                failed_at: now + Duration::seconds(2),
+                error_code: "scheduler.test.third".to_owned(),
+                sanitized_error: "third terminal failure".to_owned(),
+                failure_class: SchedulerFailureClass::PermanentInput,
+                retry_disposition: SchedulerRetryDisposition::DeadLettered,
+                next_attempt_at: None,
+                recovery_note: None,
+            })
+            .await?,
+        SchedulerMutationOutcome::Applied
+    );
+    let execution = store
+        .get_background_job_execution(&job.background_job_id)
+        .await?
+        .expect("terminal execution");
+    assert_eq!(
+        execution.execution_state,
+        SchedulerExecutionState::DeadLettered
+    );
+    assert_eq!(execution.attempt_count, 3);
+    assert_eq!(
+        execution.last_error_code.as_deref(),
+        Some("scheduler.test.third")
+    );
+    Ok(())
+}
+
+async fn claim_with_ttl(
+    store: &SqliteRuntimeStateStore,
+    holder: &str,
+    now: OffsetDateTime,
+    lease_seconds: i64,
+) -> Result<ClaimedBackgroundJob> {
+    let mut request = claim_request(holder, now, 1);
+    request.lease_ttl = Duration::seconds(lease_seconds);
+    Ok(store
+        .claim_due_background_jobs(request)
+        .await?
+        .pop()
+        .expect("claim"))
+}
+
+async fn fail_for_retry(
+    store: &SqliteRuntimeStateStore,
+    claimed: ClaimedBackgroundJob,
+    failed_at: OffsetDateTime,
+    next_attempt_at: OffsetDateTime,
+    code: &str,
+) -> Result<()> {
+    assert_eq!(
+        store
+            .fail_background_job(BackgroundJobFailureRequest {
+                claim: claimed.claim,
+                failed_at,
+                error_code: format!("scheduler.test.{code}"),
+                sanitized_error: code.to_owned(),
+                failure_class: SchedulerFailureClass::RetryableDependency,
+                retry_disposition: SchedulerRetryDisposition::RetryScheduled,
+                next_attempt_at: Some(next_attempt_at),
+                recovery_note: None,
+            })
+            .await?,
+        SchedulerMutationOutcome::Applied
+    );
+    Ok(())
+}
+
+async fn execution_state(
+    store: &SqliteRuntimeStateStore,
+    job_id: &BackgroundJobId,
+) -> Result<SchedulerExecutionState> {
+    Ok(store
+        .get_background_job_execution(job_id)
+        .await?
+        .expect("execution projection")
+        .execution_state)
 }
