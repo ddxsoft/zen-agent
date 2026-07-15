@@ -1,12 +1,97 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use zen_agent_domain::{
     FollowUpTask, FollowUpTaskId, GoalMemoryLink, ScheduleIntent, ScheduleIntentId,
-    ScheduledAutomationRun, StewardshipGoal, StewardshipGoalId, TaskId, WatchTrigger,
+    ScheduleRetryPolicy, ScheduledAutomationExecutionRecord, ScheduledAutomationRun,
+    ScheduledAutomationRunId, SchedulerClaim, SchedulerFailureClass, SchedulerMutationOutcome,
+    SchedulerRetryDisposition, StewardshipGoal, StewardshipGoalId, TaskId, WatchTrigger,
     WatchTriggerId,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecurringTriggerOccurrenceReservationRequest {
+    pub watch_trigger_id: WatchTriggerId,
+    pub expected_run_count: u32,
+    pub occurrence_due_at: OffsetDateTime,
+    pub next_due_at: OffsetDateTime,
+    pub fired_at: OffsetDateTime,
+    pub fire_reason: String,
+    pub degraded_reason: String,
+    pub reservation: ScheduledAutomationRun,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecurringTriggerOccurrenceReservationOutcome {
+    Reserved {
+        trigger: WatchTrigger,
+        run: ScheduledAutomationRun,
+    },
+    Existing {
+        trigger: WatchTrigger,
+        run: ScheduledAutomationRun,
+    },
+    StaleTrigger,
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledAutomationClaimRequest {
+    pub workspace_id: String,
+    pub holder_id: String,
+    pub now: OffsetDateTime,
+    pub limit: usize,
+    pub lease_ttl: Duration,
+    pub execution_timeout: Duration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimedScheduledAutomationRun {
+    pub run: ScheduledAutomationRun,
+    pub claim: SchedulerClaim,
+    pub execution: ScheduledAutomationExecutionRecord,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledAutomationLeaseRenewRequest {
+    pub claim: SchedulerClaim,
+    pub now: OffsetDateTime,
+    pub renewed_until: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledAutomationCompletionRequest {
+    pub claim: SchedulerClaim,
+    pub completed_at: OffsetDateTime,
+    pub outcome: ScheduledAutomationRun,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledAutomationFailureRequest {
+    pub claim: SchedulerClaim,
+    pub failed_at: OffsetDateTime,
+    pub retry_policy: ScheduleRetryPolicy,
+    pub error_code: String,
+    pub sanitized_error: String,
+    pub failure_class: SchedulerFailureClass,
+    pub retry_disposition: SchedulerRetryDisposition,
+    pub next_attempt_at: Option<OffsetDateTime>,
+    pub recovery_note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledAutomationRecoveryRequest {
+    pub now: OffsetDateTime,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScheduledAutomationRecoverySummary {
+    pub retry_scheduled_count: usize,
+    pub reconciled_count: usize,
+    pub recovery_required_count: usize,
+    pub dead_lettered_count: usize,
+}
 #[async_trait]
 pub trait StewardshipStorePort: Send + Sync {
     async fn upsert_goal(&self, goal: StewardshipGoal) -> Result<StewardshipGoal>;
@@ -69,6 +154,46 @@ pub trait StewardshipStorePort: Send + Sync {
         limit: usize,
     ) -> Result<Vec<ScheduleIntent>>;
 
+    async fn reserve_recurring_trigger_occurrence(
+        &self,
+        request: RecurringTriggerOccurrenceReservationRequest,
+    ) -> Result<RecurringTriggerOccurrenceReservationOutcome>;
+
+    async fn claim_scheduled_automation_runs(
+        &self,
+        request: ScheduledAutomationClaimRequest,
+    ) -> Result<Vec<ClaimedScheduledAutomationRun>>;
+
+    async fn get_scheduled_automation_execution(
+        &self,
+        run_id: &ScheduledAutomationRunId,
+    ) -> Result<Option<ScheduledAutomationExecutionRecord>>;
+
+    async fn begin_scheduled_automation_action(
+        &self,
+        claim: SchedulerClaim,
+        now: OffsetDateTime,
+    ) -> Result<SchedulerMutationOutcome>;
+
+    async fn renew_scheduled_automation_lease(
+        &self,
+        request: ScheduledAutomationLeaseRenewRequest,
+    ) -> Result<SchedulerMutationOutcome>;
+
+    async fn complete_scheduled_automation_run(
+        &self,
+        request: ScheduledAutomationCompletionRequest,
+    ) -> Result<SchedulerMutationOutcome>;
+
+    async fn fail_scheduled_automation_run(
+        &self,
+        request: ScheduledAutomationFailureRequest,
+    ) -> Result<SchedulerMutationOutcome>;
+
+    async fn recover_expired_scheduled_automation_runs(
+        &self,
+        request: ScheduledAutomationRecoveryRequest,
+    ) -> Result<ScheduledAutomationRecoverySummary>;
     async fn upsert_scheduled_automation_run(
         &self,
         run: ScheduledAutomationRun,

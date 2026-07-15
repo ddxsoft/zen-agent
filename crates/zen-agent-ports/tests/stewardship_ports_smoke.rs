@@ -4,10 +4,17 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     FollowUpTask, FollowUpTaskId, GoalMemoryLink, ScheduleIntent, ScheduleIntentId,
-    ScheduledAutomationRun, StewardshipGoal, StewardshipGoalId, TaskId, WatchTrigger,
-    WatchTriggerId,
+    ScheduledAutomationExecutionRecord, ScheduledAutomationRun, ScheduledAutomationRunId,
+    SchedulerClaim, SchedulerMutationOutcome, StewardshipGoal, StewardshipGoalId, TaskId,
+    WatchTrigger, WatchTriggerId,
 };
-use zen_agent_ports::StewardshipStorePort;
+use zen_agent_ports::{
+    ClaimedScheduledAutomationRun, RecurringTriggerOccurrenceReservationOutcome,
+    RecurringTriggerOccurrenceReservationRequest, ScheduledAutomationClaimRequest,
+    ScheduledAutomationCompletionRequest, ScheduledAutomationFailureRequest,
+    ScheduledAutomationLeaseRenewRequest, ScheduledAutomationRecoveryRequest,
+    ScheduledAutomationRecoverySummary, StewardshipStorePort,
+};
 
 #[tokio::test]
 async fn stewardship_store_port_covers_goals_followups_triggers_and_memory_links() -> Result<()> {
@@ -126,6 +133,62 @@ async fn stewardship_store_port_covers_goals_followups_triggers_and_memory_links
             Ok(vec![])
         }
 
+        async fn reserve_recurring_trigger_occurrence(
+            &self,
+            _request: RecurringTriggerOccurrenceReservationRequest,
+        ) -> Result<RecurringTriggerOccurrenceReservationOutcome> {
+            Ok(RecurringTriggerOccurrenceReservationOutcome::StaleTrigger)
+        }
+
+        async fn claim_scheduled_automation_runs(
+            &self,
+            _request: ScheduledAutomationClaimRequest,
+        ) -> Result<Vec<ClaimedScheduledAutomationRun>> {
+            Ok(vec![])
+        }
+
+        async fn get_scheduled_automation_execution(
+            &self,
+            _run_id: &ScheduledAutomationRunId,
+        ) -> Result<Option<ScheduledAutomationExecutionRecord>> {
+            Ok(None)
+        }
+
+        async fn begin_scheduled_automation_action(
+            &self,
+            _claim: SchedulerClaim,
+            _now: OffsetDateTime,
+        ) -> Result<SchedulerMutationOutcome> {
+            Ok(SchedulerMutationOutcome::InvalidState)
+        }
+
+        async fn renew_scheduled_automation_lease(
+            &self,
+            _request: ScheduledAutomationLeaseRenewRequest,
+        ) -> Result<SchedulerMutationOutcome> {
+            Ok(SchedulerMutationOutcome::InvalidState)
+        }
+
+        async fn complete_scheduled_automation_run(
+            &self,
+            _request: ScheduledAutomationCompletionRequest,
+        ) -> Result<SchedulerMutationOutcome> {
+            Ok(SchedulerMutationOutcome::InvalidState)
+        }
+
+        async fn fail_scheduled_automation_run(
+            &self,
+            _request: ScheduledAutomationFailureRequest,
+        ) -> Result<SchedulerMutationOutcome> {
+            Ok(SchedulerMutationOutcome::InvalidState)
+        }
+
+        async fn recover_expired_scheduled_automation_runs(
+            &self,
+            _request: ScheduledAutomationRecoveryRequest,
+        ) -> Result<ScheduledAutomationRecoverySummary> {
+            Ok(ScheduledAutomationRecoverySummary::default())
+        }
         async fn upsert_scheduled_automation_run(
             &self,
             run: ScheduledAutomationRun,
@@ -183,4 +246,20 @@ async fn stewardship_store_port_covers_goals_followups_triggers_and_memory_links
     );
     assert_eq!(goal.workspace_id, "default");
     Ok(())
+}
+#[test]
+fn scheduled_automation_scheduler_contract_is_exported() {
+    fn assert_contract(
+        _reservation: Option<RecurringTriggerOccurrenceReservationRequest>,
+        _reservation_outcome: Option<RecurringTriggerOccurrenceReservationOutcome>,
+        _claim: Option<ScheduledAutomationClaimRequest>,
+        _claimed: Option<ClaimedScheduledAutomationRun>,
+        _renew: Option<ScheduledAutomationLeaseRenewRequest>,
+        _completion: Option<ScheduledAutomationCompletionRequest>,
+        _failure: Option<ScheduledAutomationFailureRequest>,
+        _recovery: Option<ScheduledAutomationRecoveryRequest>,
+        _summary: Option<ScheduledAutomationRecoverySummary>,
+    ) {
+    }
+    assert_contract(None, None, None, None, None, None, None, None, None);
 }

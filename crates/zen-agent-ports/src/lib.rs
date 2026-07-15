@@ -207,7 +207,13 @@ pub use skill_package_writer::{
     SkillPackageWriterPort,
 };
 pub use skill_registry_store::SkillRegistryStorePort;
-pub use stewardship_store::StewardshipStorePort;
+pub use stewardship_store::{
+    ClaimedScheduledAutomationRun, RecurringTriggerOccurrenceReservationOutcome,
+    RecurringTriggerOccurrenceReservationRequest, ScheduledAutomationClaimRequest,
+    ScheduledAutomationCompletionRequest, ScheduledAutomationFailureRequest,
+    ScheduledAutomationLeaseRenewRequest, ScheduledAutomationRecoveryRequest,
+    ScheduledAutomationRecoverySummary, StewardshipStorePort,
+};
 pub use task_delegation_plan_store::TaskDelegationPlanStorePort;
 pub use task_event_store::TaskEventStorePort;
 pub use task_graph_store::TaskGraphStorePort;
