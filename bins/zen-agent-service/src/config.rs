@@ -8,7 +8,8 @@ use zen_agent_core::{
     load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
     ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig, ChatModelProfileConfig,
     LocalProfileLayout, MemoryDepositionProfileConfig, ModelProfileEntry,
-    ProviderCapabilityProfileConfig, UnsupportedCapabilityReason,
+    ProviderCapabilityProfileConfig, SchedulerProfileConfig, SchedulerRetryProfileConfig,
+    SchedulerWorkerProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
     summarize_channel_delivery_worker_holder, MemoryArchivistMode, MemoryArchivistPreset,
@@ -21,6 +22,8 @@ pub struct ResolvedServiceConfig {
     pub database_url: String,
     pub profile_dir: PathBuf,
     pub workspace_root: PathBuf,
+    pub scheduler: ResolvedSchedulerConfig,
+    // Compatibility aliases retained until the legacy service loop is removed in M4 Task 5.
     pub background_scheduler_enabled: bool,
     pub background_scheduler_tick_interval_ms: u64,
     pub channel_delivery_ticker_enabled: bool,
@@ -33,6 +36,40 @@ pub struct ResolvedServiceConfig {
     pub channel_streaming: ResolvedChannelStreamingConfig,
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub chat_model: ResolvedChatModelConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedSchedulerWorkerConfig {
+    pub enabled: bool,
+    pub interval_ms: u64,
+    pub batch_limit: usize,
+    pub max_concurrency: usize,
+    pub lease_ttl_ms: u64,
+    pub execution_timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedStewardshipSchedulerConfig {
+    pub enabled: bool,
+    pub triggers: ResolvedSchedulerWorkerConfig,
+    pub automations: ResolvedSchedulerWorkerConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedSchedulerRetryConfig {
+    pub max_attempts: u32,
+    pub base_delay_ms: u64,
+    pub max_delay_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedSchedulerConfig {
+    pub enabled: bool,
+    pub holder_id: String,
+    pub shutdown_grace_ms: u64,
+    pub background_jobs: ResolvedSchedulerWorkerConfig,
+    pub stewardship: ResolvedStewardshipSchedulerConfig,
+    pub retry: ResolvedSchedulerRetryConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,6 +325,46 @@ pub fn default_background_scheduler_tick_interval_ms() -> u64 {
     100
 }
 
+pub fn default_scheduler_config() -> ResolvedSchedulerConfig {
+    ResolvedSchedulerConfig {
+        enabled: true,
+        holder_id: format!("zen-agent-service:{}", Uuid::new_v4()),
+        shutdown_grace_ms: 5_000,
+        background_jobs: ResolvedSchedulerWorkerConfig {
+            enabled: true,
+            interval_ms: default_background_scheduler_tick_interval_ms(),
+            batch_limit: 100,
+            max_concurrency: 1,
+            lease_ttl_ms: 30_000,
+            execution_timeout_ms: 300_000,
+        },
+        stewardship: ResolvedStewardshipSchedulerConfig {
+            enabled: false,
+            triggers: ResolvedSchedulerWorkerConfig {
+                enabled: true,
+                interval_ms: 1_000,
+                batch_limit: 20,
+                max_concurrency: 1,
+                lease_ttl_ms: 30_000,
+                execution_timeout_ms: 300_000,
+            },
+            automations: ResolvedSchedulerWorkerConfig {
+                enabled: true,
+                interval_ms: 1_000,
+                batch_limit: 20,
+                max_concurrency: 1,
+                lease_ttl_ms: 30_000,
+                execution_timeout_ms: 300_000,
+            },
+        },
+        retry: ResolvedSchedulerRetryConfig {
+            max_attempts: 3,
+            base_delay_ms: 5_000,
+            max_delay_ms: 300_000,
+        },
+    }
+}
+
 pub fn default_channel_delivery_ticker_enabled() -> bool {
     false
 }
@@ -380,16 +457,16 @@ pub fn resolve_service_config(
         None => std::env::current_dir()?,
     };
     let chat_model = resolve_chat_model_config(profile.as_ref().map(|config| &config.chat_model))?;
-    let background_scheduler_enabled = resolve_background_scheduler_enabled(
+    let scheduler = resolve_scheduler_config(
+        profile
+            .as_ref()
+            .and_then(|config| config.scheduler.as_ref()),
         profile
             .as_ref()
             .and_then(|config| config.background_scheduler.as_ref()),
     )?;
-    let background_scheduler_tick_interval_ms = resolve_background_scheduler_tick_interval_ms(
-        profile
-            .as_ref()
-            .and_then(|config| config.background_scheduler.as_ref()),
-    )?;
+    let background_scheduler_enabled = scheduler.enabled && scheduler.background_jobs.enabled;
+    let background_scheduler_tick_interval_ms = scheduler.background_jobs.interval_ms;
     let channel_delivery_ticker_enabled = resolve_channel_delivery_ticker_enabled(
         profile
             .as_ref()
@@ -441,6 +518,7 @@ pub fn resolve_service_config(
         database_url,
         profile_dir,
         workspace_root,
+        scheduler,
         background_scheduler_enabled,
         background_scheduler_tick_interval_ms,
         channel_delivery_ticker_enabled,
@@ -454,6 +532,227 @@ pub fn resolve_service_config(
         memory_deposition_policy,
         chat_model,
     })
+}
+
+fn resolve_scheduler_config(
+    profile: Option<&SchedulerProfileConfig>,
+    legacy: Option<&BackgroundSchedulerProfileConfig>,
+) -> Result<ResolvedSchedulerConfig> {
+    let defaults = default_scheduler_config();
+    let background_profile = profile.map(|value| &value.background_jobs);
+    let trigger_profile = profile.map(|value| &value.stewardship.triggers);
+    let automation_profile = profile.map(|value| &value.stewardship.automations);
+    let retry_profile = profile.map(|value| &value.retry);
+    let mut resolved = ResolvedSchedulerConfig {
+        enabled: resolve_bool(
+            "ZEN_AGENT_SCHEDULER_ENABLED",
+            profile.and_then(|value| value.enabled),
+            defaults.enabled,
+        )?,
+        holder_id: env::var("ZEN_AGENT_SCHEDULER_HOLDER_ID")
+            .ok()
+            .or_else(|| profile.and_then(|value| value.holder_id.clone()))
+            .unwrap_or(defaults.holder_id),
+        shutdown_grace_ms: resolve_u64(
+            "ZEN_AGENT_SCHEDULER_SHUTDOWN_GRACE_MS",
+            profile.and_then(|value| value.shutdown_grace_ms),
+            defaults.shutdown_grace_ms,
+        )?,
+        background_jobs: resolve_scheduler_worker(
+            "ZEN_AGENT_SCHEDULER_BACKGROUND_JOBS",
+            background_profile,
+            &defaults.background_jobs,
+            legacy.and_then(|value| value.enabled),
+            legacy.and_then(|value| value.tick_interval_ms),
+        )?,
+        stewardship: ResolvedStewardshipSchedulerConfig {
+            enabled: resolve_bool(
+                "ZEN_AGENT_SCHEDULER_STEWARDSHIP_ENABLED",
+                profile.and_then(|value| value.stewardship.enabled),
+                defaults.stewardship.enabled,
+            )?,
+            triggers: resolve_scheduler_worker(
+                "ZEN_AGENT_SCHEDULER_STEWARDSHIP_TRIGGERS",
+                trigger_profile,
+                &defaults.stewardship.triggers,
+                None,
+                None,
+            )?,
+            automations: resolve_scheduler_worker(
+                "ZEN_AGENT_SCHEDULER_STEWARDSHIP_AUTOMATIONS",
+                automation_profile,
+                &defaults.stewardship.automations,
+                None,
+                None,
+            )?,
+        },
+        retry: resolve_scheduler_retry(retry_profile, &defaults.retry)?,
+    };
+
+    // Existing variables remain the final compatibility fallback for Background Jobs.
+    if env::var_os("ZEN_AGENT_SCHEDULER_BACKGROUND_JOBS_ENABLED").is_none() {
+        resolved.background_jobs.enabled =
+            resolve_background_scheduler_enabled(Some(&BackgroundSchedulerProfileConfig {
+                enabled: Some(resolved.background_jobs.enabled),
+                tick_interval_ms: Some(resolved.background_jobs.interval_ms),
+            }))?;
+    }
+    if env::var_os("ZEN_AGENT_SCHEDULER_BACKGROUND_JOBS_INTERVAL_MS").is_none() {
+        resolved.background_jobs.interval_ms = resolve_background_scheduler_tick_interval_ms(
+            Some(&BackgroundSchedulerProfileConfig {
+                enabled: Some(resolved.background_jobs.enabled),
+                tick_interval_ms: Some(resolved.background_jobs.interval_ms),
+            }),
+        )?;
+    }
+    validate_scheduler_config(&resolved)?;
+    Ok(resolved)
+}
+
+fn resolve_scheduler_worker(
+    prefix: &str,
+    profile: Option<&SchedulerWorkerProfileConfig>,
+    defaults: &ResolvedSchedulerWorkerConfig,
+    legacy_enabled: Option<bool>,
+    legacy_interval_ms: Option<u64>,
+) -> Result<ResolvedSchedulerWorkerConfig> {
+    Ok(ResolvedSchedulerWorkerConfig {
+        enabled: resolve_bool(
+            &format!("{prefix}_ENABLED"),
+            profile.and_then(|value| value.enabled).or(legacy_enabled),
+            defaults.enabled,
+        )?,
+        interval_ms: resolve_u64(
+            &format!("{prefix}_INTERVAL_MS"),
+            profile
+                .and_then(|value| value.interval_ms)
+                .or(legacy_interval_ms),
+            defaults.interval_ms,
+        )?,
+        batch_limit: resolve_usize(
+            &format!("{prefix}_BATCH_LIMIT"),
+            profile.and_then(|value| value.batch_limit),
+            defaults.batch_limit,
+        )?,
+        max_concurrency: resolve_usize(
+            &format!("{prefix}_MAX_CONCURRENCY"),
+            profile.and_then(|value| value.max_concurrency),
+            defaults.max_concurrency,
+        )?,
+        lease_ttl_ms: resolve_u64(
+            &format!("{prefix}_LEASE_TTL_MS"),
+            profile.and_then(|value| value.lease_ttl_ms),
+            defaults.lease_ttl_ms,
+        )?,
+        execution_timeout_ms: resolve_u64(
+            &format!("{prefix}_EXECUTION_TIMEOUT_MS"),
+            profile.and_then(|value| value.execution_timeout_ms),
+            defaults.execution_timeout_ms,
+        )?,
+    })
+}
+
+fn resolve_scheduler_retry(
+    profile: Option<&SchedulerRetryProfileConfig>,
+    defaults: &ResolvedSchedulerRetryConfig,
+) -> Result<ResolvedSchedulerRetryConfig> {
+    Ok(ResolvedSchedulerRetryConfig {
+        max_attempts: resolve_u32(
+            "ZEN_AGENT_SCHEDULER_RETRY_MAX_ATTEMPTS",
+            profile.and_then(|value| value.max_attempts),
+            defaults.max_attempts,
+        )?,
+        base_delay_ms: resolve_u64(
+            "ZEN_AGENT_SCHEDULER_RETRY_BASE_DELAY_MS",
+            profile.and_then(|value| value.base_delay_ms),
+            defaults.base_delay_ms,
+        )?,
+        max_delay_ms: resolve_u64(
+            "ZEN_AGENT_SCHEDULER_RETRY_MAX_DELAY_MS",
+            profile.and_then(|value| value.max_delay_ms),
+            defaults.max_delay_ms,
+        )?,
+    })
+}
+
+fn resolve_bool(name: &str, profile: Option<bool>, default: bool) -> Result<bool> {
+    env::var(name)
+        .ok()
+        .map(|raw| parse_bool(name, &raw))
+        .transpose()
+        .map(|value| value.or(profile).unwrap_or(default))
+}
+
+fn resolve_u64(name: &str, profile: Option<u64>, default: u64) -> Result<u64> {
+    env::var(name)
+        .ok()
+        .map(|raw| {
+            raw.parse::<u64>()
+                .with_context(|| format!("invalid {name}"))
+        })
+        .transpose()
+        .map(|value| value.or(profile).unwrap_or(default))
+}
+
+fn resolve_u32(name: &str, profile: Option<u32>, default: u32) -> Result<u32> {
+    env::var(name)
+        .ok()
+        .map(|raw| {
+            raw.parse::<u32>()
+                .with_context(|| format!("invalid {name}"))
+        })
+        .transpose()
+        .map(|value| value.or(profile).unwrap_or(default))
+}
+
+fn resolve_usize(name: &str, profile: Option<usize>, default: usize) -> Result<usize> {
+    env::var(name)
+        .ok()
+        .map(|raw| {
+            raw.parse::<usize>()
+                .with_context(|| format!("invalid {name}"))
+        })
+        .transpose()
+        .map(|value| value.or(profile).unwrap_or(default))
+}
+
+fn validate_scheduler_config(config: &ResolvedSchedulerConfig) -> Result<()> {
+    let holder = config.holder_id.trim();
+    if holder.is_empty() || holder.len() > 128 {
+        return Err(anyhow!("scheduler holder_id must contain 1..=128 bytes"));
+    }
+    if config.shutdown_grace_ms == 0 {
+        return Err(anyhow!(
+            "scheduler shutdown_grace_ms must be greater than 0"
+        ));
+    }
+    for (name, worker) in [
+        ("background_jobs", &config.background_jobs),
+        ("stewardship.triggers", &config.stewardship.triggers),
+        ("stewardship.automations", &config.stewardship.automations),
+    ] {
+        if worker.interval_ms == 0
+            || worker.batch_limit == 0
+            || worker.max_concurrency == 0
+            || worker.lease_ttl_ms == 0
+            || worker.execution_timeout_ms == 0
+        {
+            return Err(anyhow!("scheduler {name} values must be greater than 0"));
+        }
+        if worker.batch_limit < worker.max_concurrency {
+            return Err(anyhow!(
+                "scheduler {name} batch_limit must be >= max_concurrency"
+            ));
+        }
+    }
+    if config.retry.max_attempts == 0
+        || config.retry.base_delay_ms == 0
+        || config.retry.max_delay_ms == 0
+        || config.retry.base_delay_ms > config.retry.max_delay_ms
+    {
+        return Err(anyhow!("scheduler retry values are invalid"));
+    }
+    Ok(())
 }
 
 fn resolve_memory_deposition_policy(

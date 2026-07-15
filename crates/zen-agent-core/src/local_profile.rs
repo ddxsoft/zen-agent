@@ -83,6 +83,8 @@ pub struct ServiceProfileConfig {
     pub workspace_root: Option<String>,
     pub background_scheduler: Option<BackgroundSchedulerProfileConfig>,
     #[serde(default)]
+    pub scheduler: Option<SchedulerProfileConfig>,
+    #[serde(default)]
     pub channel_delivery_ticker: Option<ChannelDeliveryTickerProfileConfig>,
     #[serde(default)]
     pub channel_streaming: Option<ChannelStreamingProfileConfig>,
@@ -131,6 +133,45 @@ pub struct MemoryArchivistThresholdProfileConfig {
 pub struct BackgroundSchedulerProfileConfig {
     pub enabled: Option<bool>,
     pub tick_interval_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SchedulerWorkerProfileConfig {
+    pub enabled: Option<bool>,
+    pub interval_ms: Option<u64>,
+    pub batch_limit: Option<usize>,
+    pub max_concurrency: Option<usize>,
+    pub lease_ttl_ms: Option<u64>,
+    pub execution_timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct StewardshipSchedulerProfileConfig {
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub triggers: SchedulerWorkerProfileConfig,
+    #[serde(default)]
+    pub automations: SchedulerWorkerProfileConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SchedulerRetryProfileConfig {
+    pub max_attempts: Option<u32>,
+    pub base_delay_ms: Option<u64>,
+    pub max_delay_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SchedulerProfileConfig {
+    pub enabled: Option<bool>,
+    pub holder_id: Option<String>,
+    pub shutdown_grace_ms: Option<u64>,
+    #[serde(default)]
+    pub background_jobs: SchedulerWorkerProfileConfig,
+    #[serde(default)]
+    pub stewardship: StewardshipSchedulerProfileConfig,
+    #[serde(default)]
+    pub retry: SchedulerRetryProfileConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,9 +271,43 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             bind_address: DEFAULT_BIND_ADDRESS.to_owned(),
             database_url: None,
             workspace_root: None,
-            background_scheduler: Some(BackgroundSchedulerProfileConfig {
-                enabled: Some(DEFAULT_BACKGROUND_SCHEDULER_ENABLED),
-                tick_interval_ms: Some(DEFAULT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS),
+            background_scheduler: None,
+            scheduler: Some(SchedulerProfileConfig {
+                enabled: Some(true),
+                holder_id: None,
+                shutdown_grace_ms: Some(5_000),
+                background_jobs: SchedulerWorkerProfileConfig {
+                    enabled: Some(DEFAULT_BACKGROUND_SCHEDULER_ENABLED),
+                    interval_ms: Some(DEFAULT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS),
+                    batch_limit: Some(100),
+                    max_concurrency: Some(1),
+                    lease_ttl_ms: Some(30_000),
+                    execution_timeout_ms: Some(300_000),
+                },
+                stewardship: StewardshipSchedulerProfileConfig {
+                    enabled: Some(false),
+                    triggers: SchedulerWorkerProfileConfig {
+                        enabled: Some(true),
+                        interval_ms: Some(1_000),
+                        batch_limit: Some(20),
+                        max_concurrency: Some(1),
+                        lease_ttl_ms: Some(30_000),
+                        execution_timeout_ms: Some(300_000),
+                    },
+                    automations: SchedulerWorkerProfileConfig {
+                        enabled: Some(true),
+                        interval_ms: Some(1_000),
+                        batch_limit: Some(20),
+                        max_concurrency: Some(1),
+                        lease_ttl_ms: Some(30_000),
+                        execution_timeout_ms: Some(300_000),
+                    },
+                },
+                retry: SchedulerRetryProfileConfig {
+                    max_attempts: Some(3),
+                    base_delay_ms: Some(5_000),
+                    max_delay_ms: Some(300_000),
+                },
             }),
             channel_delivery_ticker: None,
             channel_streaming: None,

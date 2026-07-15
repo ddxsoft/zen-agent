@@ -22,6 +22,19 @@ fn clear_service_env() {
         "ZEN_AGENT_WORKSPACE_ROOT",
         "ZEN_AGENT_BACKGROUND_SCHEDULER_ENABLED",
         "ZEN_AGENT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS",
+        "ZEN_AGENT_SCHEDULER_ENABLED",
+        "ZEN_AGENT_SCHEDULER_HOLDER_ID",
+        "ZEN_AGENT_SCHEDULER_SHUTDOWN_GRACE_MS",
+        "ZEN_AGENT_SCHEDULER_BACKGROUND_JOBS_ENABLED",
+        "ZEN_AGENT_SCHEDULER_BACKGROUND_JOBS_INTERVAL_MS",
+        "ZEN_AGENT_SCHEDULER_BACKGROUND_JOBS_BATCH_LIMIT",
+        "ZEN_AGENT_SCHEDULER_BACKGROUND_JOBS_MAX_CONCURRENCY",
+        "ZEN_AGENT_SCHEDULER_BACKGROUND_JOBS_LEASE_TTL_MS",
+        "ZEN_AGENT_SCHEDULER_BACKGROUND_JOBS_EXECUTION_TIMEOUT_MS",
+        "ZEN_AGENT_SCHEDULER_STEWARDSHIP_ENABLED",
+        "ZEN_AGENT_SCHEDULER_RETRY_MAX_ATTEMPTS",
+        "ZEN_AGENT_SCHEDULER_RETRY_BASE_DELAY_MS",
+        "ZEN_AGENT_SCHEDULER_RETRY_MAX_DELAY_MS",
         "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_ENABLED",
         "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_TTL_MS",
         "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_HOLDER_ID",
@@ -52,6 +65,124 @@ fn default_profile_dir_uses_workspace_local_profile_path() {
         zen_agent_service::config::default_profile_dir(),
         PathBuf::from(".zen-agent"),
     );
+}
+
+#[test]
+fn scheduler_profile_resolves_three_workers_and_safe_defaults() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50051",
+  "scheduler": {
+    "enabled": true, "holder_id": "service-a", "shutdown_grace_ms": 2500,
+    "background_jobs": {"enabled":true,"interval_ms":50,"batch_limit":8,"max_concurrency":2,"lease_ttl_ms":30000,"execution_timeout_ms":300000},
+    "stewardship": {
+      "enabled": true,
+      "triggers": {"enabled":true,"interval_ms":60,"batch_limit":6,"max_concurrency":1,"lease_ttl_ms":30000,"execution_timeout_ms":300000},
+      "automations": {"enabled":true,"interval_ms":70,"batch_limit":4,"max_concurrency":2,"lease_ttl_ms":30000,"execution_timeout_ms":300000}
+    },
+    "retry": {"max_attempts":3,"base_delay_ms":5000,"max_delay_ms":300000}
+  },
+  "chat_model":{"provider":"stub"}
+}"#,
+    )?;
+
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    assert_eq!(config.scheduler.holder_id, "service-a");
+    assert_eq!(config.scheduler.background_jobs.max_concurrency, 2);
+    assert!(config.scheduler.stewardship.enabled);
+    assert_eq!(config.scheduler.stewardship.automations.batch_limit, 4);
+    Ok(())
+}
+
+#[test]
+fn scheduler_defaults_keep_background_on_and_stewardship_off() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    assert!(config.scheduler.enabled);
+    assert!(config.scheduler.background_jobs.enabled);
+    assert!(!config.scheduler.stewardship.enabled);
+    Ok(())
+}
+
+#[test]
+fn scheduler_rejects_unbounded_or_inconsistent_values() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let cases = vec![
+        ("empty-holder", serde_json::json!({"holder_id":""})),
+        (
+            "long-holder",
+            serde_json::json!({"holder_id":"x".repeat(129)}),
+        ),
+        ("zero-grace", serde_json::json!({"shutdown_grace_ms":0})),
+        (
+            "zero-interval",
+            serde_json::json!({"background_jobs":{"interval_ms":0}}),
+        ),
+        (
+            "zero-batch",
+            serde_json::json!({"background_jobs":{"batch_limit":0}}),
+        ),
+        (
+            "zero-concurrency",
+            serde_json::json!({"background_jobs":{"max_concurrency":0}}),
+        ),
+        (
+            "zero-lease",
+            serde_json::json!({"background_jobs":{"lease_ttl_ms":0}}),
+        ),
+        (
+            "zero-timeout",
+            serde_json::json!({"background_jobs":{"execution_timeout_ms":0}}),
+        ),
+        (
+            "batch-below-concurrency",
+            serde_json::json!({"background_jobs":{"batch_limit":1,"max_concurrency":2}}),
+        ),
+        (
+            "zero-attempts",
+            serde_json::json!({"retry":{"max_attempts":0}}),
+        ),
+        (
+            "zero-retry-base",
+            serde_json::json!({"retry":{"base_delay_ms":0}}),
+        ),
+        (
+            "zero-retry-cap",
+            serde_json::json!({"retry":{"max_delay_ms":0}}),
+        ),
+        (
+            "retry-base-above-cap",
+            serde_json::json!({"retry":{"base_delay_ms":20,"max_delay_ms":10}}),
+        ),
+    ];
+
+    for (name, scheduler) in cases {
+        let temp = tempfile::tempdir()?;
+        let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+        std::fs::write(
+            &layout.service_config_path,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "bind_address":"127.0.0.1:50051",
+                "scheduler": scheduler,
+                "chat_model":{"provider":"stub"}
+            }))?,
+        )?;
+        let result =
+            zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir));
+        assert!(result.is_err(), "case {name} unexpectedly resolved");
+    }
+    Ok(())
 }
 
 #[test]

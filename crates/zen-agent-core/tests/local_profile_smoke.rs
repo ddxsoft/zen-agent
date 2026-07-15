@@ -79,20 +79,12 @@ fn initialize_profile_materializes_directories_and_default_config_files() -> Res
     assert_eq!(service_config.bind_address, "127.0.0.1:50051");
     assert_eq!(service_config.database_url, None);
     assert_eq!(service_config.workspace_root, None);
-    assert_eq!(
-        service_config
-            .background_scheduler
-            .as_ref()
-            .and_then(|scheduler| scheduler.enabled),
-        Some(true)
-    );
-    assert_eq!(
-        service_config
-            .background_scheduler
-            .as_ref()
-            .and_then(|scheduler| scheduler.tick_interval_ms),
-        Some(100)
-    );
+    assert!(service_config.background_scheduler.is_none());
+    let scheduler = service_config.scheduler.as_ref().expect("scheduler config");
+    assert_eq!(scheduler.enabled, Some(true));
+    assert_eq!(scheduler.background_jobs.enabled, Some(true));
+    assert_eq!(scheduler.background_jobs.interval_ms, Some(100));
+    assert_eq!(scheduler.stewardship.enabled, Some(false));
     assert_eq!(service_config.chat_model.provider, "stub");
     assert_eq!(service_config.chat_model.base_url, None);
     assert_eq!(service_config.chat_model.model, None);
@@ -134,6 +126,7 @@ fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
             enabled: Some(true),
             tick_interval_ms: Some(250),
         }),
+        scheduler: None,
         channel_delivery_ticker: None,
         channel_streaming: None,
         memory_deposition: None,
@@ -162,6 +155,7 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
         database_url: None,
         workspace_root: None,
         background_scheduler: None,
+        scheduler: None,
         channel_delivery_ticker: None,
         channel_streaming: None,
         memory_deposition: None,
@@ -224,6 +218,7 @@ fn service_profile_round_trips_model_level_capability_reasons() -> Result<()> {
         database_url: None,
         workspace_root: None,
         background_scheduler: None,
+        scheduler: None,
         channel_delivery_ticker: None,
         channel_streaming: None,
         memory_deposition: None,
@@ -259,6 +254,79 @@ fn service_profile_round_trips_model_level_capability_reasons() -> Result<()> {
             .tool_calls_unsupported_reason
             .as_deref(),
         Some("model_unsupported")
+    );
+    Ok(())
+}
+
+#[test]
+fn service_profile_round_trips_unified_scheduler_block() -> Result<()> {
+    let config = zen_agent_core::ServiceProfileConfig {
+        bind_address: "127.0.0.1:50051".to_owned(),
+        database_url: None,
+        workspace_root: None,
+        background_scheduler: None,
+        scheduler: Some(zen_agent_core::SchedulerProfileConfig {
+            enabled: Some(true),
+            holder_id: Some("service-a".to_owned()),
+            shutdown_grace_ms: Some(2_500),
+            background_jobs: zen_agent_core::SchedulerWorkerProfileConfig {
+                enabled: Some(true),
+                interval_ms: Some(50),
+                batch_limit: Some(8),
+                max_concurrency: Some(2),
+                lease_ttl_ms: Some(30_000),
+                execution_timeout_ms: Some(300_000),
+            },
+            stewardship: zen_agent_core::StewardshipSchedulerProfileConfig {
+                enabled: Some(true),
+                triggers: zen_agent_core::SchedulerWorkerProfileConfig {
+                    enabled: Some(true),
+                    interval_ms: Some(60),
+                    batch_limit: Some(6),
+                    max_concurrency: Some(1),
+                    lease_ttl_ms: Some(30_000),
+                    execution_timeout_ms: Some(300_000),
+                },
+                automations: zen_agent_core::SchedulerWorkerProfileConfig {
+                    enabled: Some(true),
+                    interval_ms: Some(70),
+                    batch_limit: Some(4),
+                    max_concurrency: Some(2),
+                    lease_ttl_ms: Some(30_000),
+                    execution_timeout_ms: Some(300_000),
+                },
+            },
+            retry: zen_agent_core::SchedulerRetryProfileConfig {
+                max_attempts: Some(3),
+                base_delay_ms: Some(5_000),
+                max_delay_ms: Some(300_000),
+            },
+        }),
+        channel_delivery_ticker: None,
+        channel_streaming: None,
+        memory_deposition: None,
+        chat_model: zen_agent_core::ChatModelProfileConfig {
+            provider: "stub".to_owned(),
+            base_url: None,
+            model: None,
+            api_key_env: None,
+            timeout_secs: None,
+            capabilities: None,
+            models: Vec::new(),
+        },
+    };
+
+    let encoded = serde_json::to_string_pretty(&config)?;
+    let decoded: zen_agent_core::ServiceProfileConfig = serde_json::from_str(&encoded)?;
+    assert_eq!(decoded, config);
+    assert_eq!(
+        decoded
+            .scheduler
+            .unwrap()
+            .stewardship
+            .automations
+            .batch_limit,
+        Some(4)
     );
     Ok(())
 }

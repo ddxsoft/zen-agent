@@ -14,7 +14,9 @@ pub use local_profile::{
     CapabilitySupportState, ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig,
     ChatModelProfileConfig, ClientProfileConfig, LocalProfileLayout,
     MemoryArchivistThresholdProfileConfig, MemoryDepositionProfileConfig, ModelProfileEntry,
-    ProviderCapabilityProfileConfig, ServiceProfileConfig, UnsupportedCapabilityReason,
+    ProviderCapabilityProfileConfig, SchedulerProfileConfig, SchedulerRetryProfileConfig,
+    SchedulerWorkerProfileConfig, ServiceProfileConfig, StewardshipSchedulerProfileConfig,
+    UnsupportedCapabilityReason,
 };
 use zen_agent_domain::WorkspaceId;
 
