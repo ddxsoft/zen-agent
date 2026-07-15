@@ -803,10 +803,12 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         &self,
         request: ScheduledAutomationClaimRequest,
     ) -> Result<Vec<ClaimedScheduledAutomationRun>> {
-        anyhow::ensure!(
-            !request.workspace_id.trim().is_empty(),
-            "workspace_id is required"
-        );
+        if let Some(workspace_id) = request.workspace_id.as_deref() {
+            anyhow::ensure!(
+                !workspace_id.trim().is_empty(),
+                "workspace_id cannot be empty"
+            );
+        }
         anyhow::ensure!(
             !request.holder_id.trim().is_empty(),
             "holder_id is required"
@@ -815,6 +817,7 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
             (1..=100).contains(&request.limit),
             "claim limit must be between 1 and 100"
         );
+        anyhow::ensure!(request.max_attempts > 0, "max_attempts must be positive");
         anyhow::ensure!(
             request.lease_ttl.is_positive(),
             "lease_ttl must be positive"
@@ -826,10 +829,16 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         let lease_expires_at = request.now + request.lease_ttl;
         let execution_timeout_at = request.now + request.execution_timeout;
         let now = format_timestamp(request.now)?;
-        let ids = sqlx::query_scalar::<_, String>(
-            r#"
+        let lease_expires_at = format_timestamp(lease_expires_at)?;
+        let execution_timeout_at = format_timestamp(execution_timeout_at)?;
+        let max_attempts = i64::from(request.max_attempts);
+        let limit = i64::try_from(request.limit)?;
+        let ids = if let Some(workspace_id) = request.workspace_id.as_deref() {
+            sqlx::query_scalar::<_, String>(
+                r#"
             UPDATE scheduled_automation_runs
             SET execution_state = 'CLAIMED',
+                max_attempts = CASE WHEN attempt_count = 0 THEN ?5 ELSE max_attempts END,
                 attempt_count = attempt_count + 1,
                 next_attempt_at = NULL,
                 claimed_by = ?1,
@@ -841,8 +850,45 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
             WHERE scheduled_automation_run_id IN (
                 SELECT scheduled_automation_run_id
                 FROM scheduled_automation_runs
-                WHERE workspace_id = ?5
+                WHERE workspace_id = ?6
                   AND execution_state IN ('READY', 'RETRY_SCHEDULED')
+                  AND attempt_count < max_attempts
+                  AND COALESCE(next_attempt_at, created_at) <= ?2
+                ORDER BY COALESCE(next_attempt_at, created_at), created_at,
+                         scheduled_automation_run_id
+                LIMIT ?7
+            )
+              AND execution_state IN ('READY', 'RETRY_SCHEDULED')
+            RETURNING scheduled_automation_run_id
+            "#,
+            )
+            .bind(&request.holder_id)
+            .bind(&now)
+            .bind(&lease_expires_at)
+            .bind(&execution_timeout_at)
+            .bind(max_attempts)
+            .bind(workspace_id)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            sqlx::query_scalar::<_, String>(
+                r#"
+            UPDATE scheduled_automation_runs
+            SET execution_state = 'CLAIMED',
+                max_attempts = CASE WHEN attempt_count = 0 THEN ?5 ELSE max_attempts END,
+                attempt_count = attempt_count + 1,
+                next_attempt_at = NULL,
+                claimed_by = ?1,
+                lease_expires_at = ?3,
+                last_heartbeat_at = ?2,
+                execution_timeout_at = ?4,
+                fencing_token = fencing_token + 1,
+                updated_at = ?2
+            WHERE scheduled_automation_run_id IN (
+                SELECT scheduled_automation_run_id
+                FROM scheduled_automation_runs
+                WHERE execution_state IN ('READY', 'RETRY_SCHEDULED')
                   AND attempt_count < max_attempts
                   AND COALESCE(next_attempt_at, created_at) <= ?2
                 ORDER BY COALESCE(next_attempt_at, created_at), created_at,
@@ -852,15 +898,16 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
               AND execution_state IN ('READY', 'RETRY_SCHEDULED')
             RETURNING scheduled_automation_run_id
             "#,
-        )
-        .bind(&request.holder_id)
-        .bind(&now)
-        .bind(format_timestamp(lease_expires_at)?)
-        .bind(format_timestamp(execution_timeout_at)?)
-        .bind(&request.workspace_id)
-        .bind(i64::try_from(request.limit)?)
-        .fetch_all(&self.pool)
-        .await?;
+            )
+            .bind(&request.holder_id)
+            .bind(&now)
+            .bind(&lease_expires_at)
+            .bind(&execution_timeout_at)
+            .bind(max_attempts)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?
+        };
         let mut claimed = Vec::with_capacity(ids.len());
         for id in ids {
             let run_id = ScheduledAutomationRunId(Uuid::parse_str(&id)?);

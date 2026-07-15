@@ -37,10 +37,11 @@ pub enum RecurringTriggerOccurrenceReservationOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduledAutomationClaimRequest {
-    pub workspace_id: String,
+    pub workspace_id: Option<String>,
     pub holder_id: String,
     pub now: OffsetDateTime,
     pub limit: usize,
+    pub max_attempts: u32,
     pub lease_ttl: Duration,
     pub execution_timeout: Duration,
 }

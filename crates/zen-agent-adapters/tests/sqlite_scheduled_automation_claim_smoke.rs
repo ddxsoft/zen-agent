@@ -166,10 +166,11 @@ async fn scheduled_run_claim_is_atomic_and_fenced() -> Result<()> {
     let (store, run, now) = seed_reserved_run(ScheduledAutomationRunKind::ObserveOnly).await?;
     let claimed = store
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
-            workspace_id: "default".to_owned(),
+            workspace_id: Some("default".to_owned()),
             holder_id: "holder-a".to_owned(),
             now,
             limit: 1,
+            max_attempts: 3,
             lease_ttl: Duration::seconds(30),
             execution_timeout: Duration::minutes(5),
         })
@@ -229,10 +230,11 @@ async fn two_holders_claim_one_reserved_run() -> Result<()> {
     let (store, _run, now) = seed_reserved_run(ScheduledAutomationRunKind::ObserveOnly).await?;
     let other = store.clone();
     let request = |holder: &str| ScheduledAutomationClaimRequest {
-        workspace_id: "default".to_owned(),
+        workspace_id: None,
         holder_id: holder.to_owned(),
         now,
         limit: 1,
+        max_attempts: 3,
         lease_ttl: Duration::seconds(30),
         execution_timeout: Duration::minutes(5),
     };
@@ -245,14 +247,182 @@ async fn two_holders_claim_one_reserved_run() -> Result<()> {
 }
 
 #[tokio::test]
+async fn global_claim_orders_runs_across_workspaces() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("scheduled-run-global-claim"))
+            .await?;
+    let now = OffsetDateTime::now_utc();
+    let first = seed_reserved_run_in(
+        &store,
+        "workspace-a",
+        ScheduledAutomationRunKind::ObserveOnly,
+        now - Duration::seconds(2),
+    )
+    .await?;
+    let second = seed_reserved_run_in(
+        &store,
+        "workspace-b",
+        ScheduledAutomationRunKind::ObserveOnly,
+        now - Duration::seconds(1),
+    )
+    .await?;
+
+    let claimed = store
+        .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
+            workspace_id: None,
+            holder_id: "global-holder".to_owned(),
+            now,
+            limit: 2,
+            max_attempts: 4,
+            lease_ttl: Duration::seconds(30),
+            execution_timeout: Duration::minutes(5),
+        })
+        .await?;
+    assert_eq!(claimed.len(), 2);
+    assert_eq!(
+        claimed[0].run.scheduled_automation_run_id,
+        first.scheduled_automation_run_id
+    );
+    assert_eq!(
+        claimed[1].run.scheduled_automation_run_id,
+        second.scheduled_automation_run_id
+    );
+    assert!(claimed
+        .iter()
+        .all(|claim| claim.execution.max_attempts == 4));
+    Ok(())
+}
+
+#[tokio::test]
+async fn filtered_claim_never_takes_another_workspace() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("scheduled-run-filtered-claim"))
+            .await?;
+    let now = OffsetDateTime::now_utc();
+    seed_reserved_run_in(
+        &store,
+        "workspace-b",
+        ScheduledAutomationRunKind::ObserveOnly,
+        now - Duration::seconds(2),
+    )
+    .await?;
+    seed_reserved_run_in(
+        &store,
+        "workspace-a",
+        ScheduledAutomationRunKind::ObserveOnly,
+        now - Duration::seconds(1),
+    )
+    .await?;
+
+    let claimed = store
+        .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
+            workspace_id: Some("workspace-a".to_owned()),
+            holder_id: "filtered-holder".to_owned(),
+            now,
+            limit: 2,
+            max_attempts: 3,
+            lease_ttl: Duration::seconds(30),
+            execution_timeout: Duration::minutes(5),
+        })
+        .await?;
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].run.workspace_id, "workspace-a");
+    Ok(())
+}
+
+#[tokio::test]
+async fn scheduled_claim_rejects_invalid_bounds_before_sql() -> Result<()> {
+    let (store, _run, now) = seed_reserved_run(ScheduledAutomationRunKind::ObserveOnly).await?;
+    let request = |workspace_id: Option<String>, limit: usize, max_attempts: u32| {
+        ScheduledAutomationClaimRequest {
+            workspace_id,
+            holder_id: "holder-a".to_owned(),
+            now,
+            limit,
+            max_attempts,
+            lease_ttl: Duration::seconds(30),
+            execution_timeout: Duration::minutes(5),
+        }
+    };
+    assert!(store
+        .claim_scheduled_automation_runs(request(Some("   ".to_owned()), 1, 3))
+        .await
+        .is_err());
+    assert!(store
+        .claim_scheduled_automation_runs(request(None, 0, 3))
+        .await
+        .is_err());
+    assert!(store
+        .claim_scheduled_automation_runs(request(None, 1, 0))
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn scheduled_attempt_budget_is_frozen_on_first_claim() -> Result<()> {
+    let (store, run, now) = seed_reserved_run(ScheduledAutomationRunKind::ObserveOnly).await?;
+    let mut first = store
+        .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
+            workspace_id: None,
+            holder_id: "holder-a".to_owned(),
+            now,
+            limit: 1,
+            max_attempts: 5,
+            lease_ttl: Duration::seconds(30),
+            execution_timeout: Duration::minutes(5),
+        })
+        .await?
+        .pop()
+        .expect("first claim");
+    assert_eq!(first.execution.max_attempts, 5);
+    assert_eq!(
+        store
+            .fail_scheduled_automation_run(ScheduledAutomationFailureRequest {
+                claim: first.claim,
+                failed_at: now,
+                retry_policy: zen_agent_domain::ScheduleRetryPolicy::RetryWithBackoff,
+                error_code: "scheduler.test.retryable".to_owned(),
+                sanitized_error: "temporary failure".to_owned(),
+                failure_class: SchedulerFailureClass::RetryableDependency,
+                retry_disposition: SchedulerRetryDisposition::RetryScheduled,
+                next_attempt_at: Some(now + Duration::seconds(1)),
+                recovery_note: None,
+            })
+            .await?,
+        SchedulerMutationOutcome::Applied
+    );
+    first = store
+        .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
+            workspace_id: None,
+            holder_id: "holder-b".to_owned(),
+            now: now + Duration::seconds(1),
+            limit: 1,
+            max_attempts: 2,
+            lease_ttl: Duration::seconds(30),
+            execution_timeout: Duration::minutes(5),
+        })
+        .await?
+        .pop()
+        .expect("second claim");
+    assert_eq!(
+        first.run.scheduled_automation_run_id,
+        run.scheduled_automation_run_id
+    );
+    assert_eq!(first.execution.max_attempts, 5);
+    Ok(())
+}
+
+#[tokio::test]
 async fn fenced_failure_persists_retry_schedule() -> Result<()> {
     let (store, run, now) = seed_reserved_run(ScheduledAutomationRunKind::ObserveOnly).await?;
     let claim = store
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
-            workspace_id: "default".to_owned(),
+            workspace_id: Some("default".to_owned()),
             holder_id: "holder-a".to_owned(),
             now,
             limit: 1,
+            max_attempts: 3,
             lease_ttl: Duration::seconds(30),
             execution_timeout: Duration::minutes(5),
         })
@@ -304,10 +474,11 @@ async fn expired_pre_effect_claim_is_retried_once() -> Result<()> {
     let (store, run, now) = seed_reserved_run(ScheduledAutomationRunKind::ObserveOnly).await?;
     let claimed = store
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
-            workspace_id: "default".to_owned(),
+            workspace_id: Some("default".to_owned()),
             holder_id: "holder-a".to_owned(),
             now,
             limit: 1,
+            max_attempts: 3,
             lease_ttl: Duration::seconds(1),
             execution_timeout: Duration::minutes(5),
         })
@@ -344,10 +515,11 @@ async fn expired_started_tool_action_requires_recovery() -> Result<()> {
         seed_reserved_run(ScheduledAutomationRunKind::ScopedToolExecution).await?;
     let claim = store
         .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
-            workspace_id: "default".to_owned(),
+            workspace_id: Some("default".to_owned()),
             holder_id: "holder-a".to_owned(),
             now,
             limit: 1,
+            max_attempts: 3,
             lease_ttl: Duration::seconds(1),
             execution_timeout: Duration::minutes(5),
         })
@@ -388,10 +560,20 @@ async fn seed_reserved_run(
     let store =
         SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("scheduled-run-claim")).await?;
     let now = OffsetDateTime::now_utc();
+    let run = seed_reserved_run_in(&store, "default", kind, now).await?;
+    Ok((store, run, now))
+}
+
+async fn seed_reserved_run_in(
+    store: &SqliteRuntimeStateStore,
+    workspace_id: &str,
+    kind: ScheduledAutomationRunKind,
+    now: OffsetDateTime,
+) -> Result<ScheduledAutomationRun> {
     let goal = store
         .upsert_goal(StewardshipGoal::new(
             StewardshipGoalId(Uuid::new_v4()),
-            "default",
+            workspace_id,
             "Claim scheduled run",
             "Claim before action.",
             "schedule",
@@ -410,7 +592,7 @@ async fn seed_reserved_run(
     let intent = store
         .upsert_schedule_intent(ScheduleIntent::new(
             ScheduleIntentId(Uuid::new_v4()),
-            "default",
+            workspace_id,
             Some(goal.goal_id.clone()),
             "",
             "scheduled action",
@@ -441,7 +623,7 @@ async fn seed_reserved_run(
     let run_id = ScheduledAutomationRunId(Uuid::new_v4());
     let run = ScheduledAutomationRun {
         scheduled_automation_run_id: run_id.clone(),
-        workspace_id: "default".to_owned(),
+        workspace_id: workspace_id.to_owned(),
         goal_id: goal.goal_id,
         follow_up_task_id: follow_up.follow_up_task_id,
         watch_trigger_id: trigger.watch_trigger_id.clone(),
@@ -480,7 +662,7 @@ async fn seed_reserved_run(
         store.reserve_recurring_trigger_occurrence(request).await?,
         RecurringTriggerOccurrenceReservationOutcome::Reserved { .. }
     ));
-    Ok((store, run, now))
+    Ok(run)
 }
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();

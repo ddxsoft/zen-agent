@@ -11,6 +11,7 @@ pub struct BackgroundJobClaimRequest {
     pub holder_id: String,
     pub now: OffsetDateTime,
     pub limit: usize,
+    pub max_attempts: u32,
     pub lease_ttl: Duration,
     pub execution_timeout: Duration,
 }

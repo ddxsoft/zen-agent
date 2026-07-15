@@ -126,6 +126,7 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
             (1..=100).contains(&request.limit),
             "claim limit must be between 1 and 100"
         );
+        anyhow::ensure!(request.max_attempts > 0, "max_attempts must be positive");
         anyhow::ensure!(
             request.lease_ttl.is_positive(),
             "lease_ttl must be positive"
@@ -142,6 +143,7 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
             UPDATE background_jobs
             SET lifecycle_state = 'RUNNING',
                 execution_state = 'CLAIMED',
+                max_attempts = CASE WHEN attempt_count = 0 THEN ?5 ELSE max_attempts END,
                 attempt_count = attempt_count + 1,
                 next_attempt_at = NULL,
                 claimed_by = ?1,
@@ -157,7 +159,7 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
                   AND attempt_count < max_attempts
                   AND COALESCE(next_attempt_at, due_at) <= ?2
                 ORDER BY COALESCE(next_attempt_at, due_at) ASC, background_job_id ASC
-                LIMIT ?5
+                LIMIT ?6
             )
               AND execution_state IN ('READY', 'RETRY_SCHEDULED')
             RETURNING background_job_id, task_id, session_id, job_type, payload_json, due_at,
@@ -172,6 +174,7 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
         .bind(&now)
         .bind(format_timestamp(lease_expires_at)?)
         .bind(format_timestamp(execution_timeout_at)?)
+        .bind(i64::from(request.max_attempts))
         .bind(i64::try_from(request.limit)?)
         .fetch_all(&self.pool)
         .await?;

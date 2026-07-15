@@ -225,10 +225,11 @@ pub(crate) async fn execute_due_scheduled_automation_runs(
     while remaining > 0 {
         let mut claimed = store
             .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
-                workspace_id: request.workspace_id.clone(),
+                workspace_id: Some(request.workspace_id.clone()),
                 holder_id: holder_id.clone(),
                 now: request.now,
                 limit: 1,
+                max_attempts: 3,
                 lease_ttl: Duration::minutes(5),
                 execution_timeout: Duration::minutes(10),
             })

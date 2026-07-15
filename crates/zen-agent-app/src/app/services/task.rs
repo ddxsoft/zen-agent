@@ -609,6 +609,7 @@ impl TaskService {
                     holder_id: holder_id.clone(),
                     now,
                     limit: 1,
+                    max_attempts: 3,
                     lease_ttl: BACKGROUND_JOB_LEASE_TTL,
                     execution_timeout: BACKGROUND_JOB_EXECUTION_TIMEOUT,
                 })

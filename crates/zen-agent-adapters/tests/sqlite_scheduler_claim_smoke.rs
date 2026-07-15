@@ -239,6 +239,42 @@ async fn claim_request_validation_rejects_invalid_bounds() -> Result<()> {
     let mut zero_timeout = claim_request("holder-a", now, 1);
     zero_timeout.execution_timeout = Duration::ZERO;
     assert!(store.claim_due_background_jobs(zero_timeout).await.is_err());
+    let mut zero_attempts = claim_request("holder-a", now, 1);
+    zero_attempts.max_attempts = 0;
+    assert!(store
+        .claim_due_background_jobs(zero_attempts)
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn configured_attempt_budget_is_frozen_on_first_claim() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "scheduler-claim-attempt-budget",
+    ))
+    .await?;
+    let now = datetime!(2026-07-15 03:30:00 UTC);
+    seed_pending_job(&store, now).await?;
+
+    let mut first_request = claim_request("holder-a", now, 1);
+    first_request.max_attempts = 5;
+    let first = store
+        .claim_due_background_jobs(first_request)
+        .await?
+        .pop()
+        .expect("first claim");
+    assert_eq!(first.execution.max_attempts, 5);
+    fail_for_retry(&store, first, now, now + Duration::seconds(1), "retry").await?;
+
+    let mut second_request = claim_request("holder-b", now + Duration::seconds(1), 1);
+    second_request.max_attempts = 2;
+    let second = store
+        .claim_due_background_jobs(second_request)
+        .await?
+        .pop()
+        .expect("second claim");
+    assert_eq!(second.execution.max_attempts, 5);
     Ok(())
 }
 
@@ -247,6 +283,7 @@ fn claim_request(holder_id: &str, now: OffsetDateTime, limit: usize) -> Backgrou
         holder_id: holder_id.to_owned(),
         now,
         limit,
+        max_attempts: 3,
         lease_ttl: Duration::seconds(30),
         execution_timeout: Duration::minutes(5),
     }

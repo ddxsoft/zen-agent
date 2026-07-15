@@ -245,6 +245,7 @@ fn claim_request(now: OffsetDateTime) -> BackgroundJobClaimRequest {
         holder_id: "worker-a".to_owned(),
         now,
         limit: 4,
+        max_attempts: 3,
         lease_ttl: Duration::seconds(30),
         execution_timeout: Duration::minutes(5),
     }
