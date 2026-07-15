@@ -7,6 +7,8 @@ use crate::{SessionId, TaskId};
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BackgroundJobId(pub Uuid);
 
+/// Legacy business lifecycle for background jobs. Durable scheduler execution
+/// state is added alongside this lifecycle in M2 without changing these values.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackgroundJobLifecycleState {
     Pending,

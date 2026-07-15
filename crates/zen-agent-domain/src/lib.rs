@@ -26,6 +26,7 @@ mod provider_profile;
 mod readiness;
 mod runtime_event;
 mod sandbox;
+mod scheduler;
 mod session;
 mod skill_candidate;
 mod skill_catalog;
@@ -247,6 +248,10 @@ pub use runtime_event::{
     UserPromptSubmittedPayload,
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
+pub use scheduler::{
+    SchedulerClaimOutcome, SchedulerExecutionState, SchedulerFailureClass,
+    SchedulerRecoveryReasonCode, SchedulerRetryDisposition, SchedulerWorkKind,
+};
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};
 pub use skill_candidate::{
     SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateReviewDecision,
