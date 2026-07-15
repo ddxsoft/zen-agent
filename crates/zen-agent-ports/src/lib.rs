@@ -63,7 +63,11 @@ use zen_agent_domain::WorkspaceId;
 
 pub use approval_request_store::ApprovalRequestStorePort;
 pub use autonomy_store::AutonomyStorePort;
-pub use background_job_store::BackgroundJobStorePort;
+pub use background_job_store::{
+    BackgroundJobClaimRequest, BackgroundJobCompletionRequest, BackgroundJobFailureRequest,
+    BackgroundJobLeaseRenewRequest, BackgroundJobRecoveryRequest, BackgroundJobRecoverySummary,
+    BackgroundJobStorePort, ClaimedBackgroundJob,
+};
 pub use budget::{BudgetLedgerPort, BudgetUsageQuery};
 pub use canary_promotion_store::CanaryPromotionStorePort;
 pub use channel_adapter::{

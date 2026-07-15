@@ -1,7 +1,65 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use time::OffsetDateTime;
-use zen_agent_domain::{BackgroundJobId, BackgroundJobRecord, SessionId, TaskId};
+use time::{Duration, OffsetDateTime};
+use zen_agent_domain::{
+    BackgroundJobExecutionRecord, BackgroundJobId, BackgroundJobRecord, SchedulerClaim,
+    SchedulerFailureClass, SchedulerMutationOutcome, SchedulerRetryDisposition, SessionId, TaskId,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundJobClaimRequest {
+    pub holder_id: String,
+    pub now: OffsetDateTime,
+    pub limit: usize,
+    pub lease_ttl: Duration,
+    pub execution_timeout: Duration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimedBackgroundJob {
+    pub job: BackgroundJobRecord,
+    pub claim: SchedulerClaim,
+    pub execution: BackgroundJobExecutionRecord,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundJobLeaseRenewRequest {
+    pub claim: SchedulerClaim,
+    pub now: OffsetDateTime,
+    pub renewed_until: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundJobCompletionRequest {
+    pub claim: SchedulerClaim,
+    pub completed_at: OffsetDateTime,
+    pub output_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundJobFailureRequest {
+    pub claim: SchedulerClaim,
+    pub failed_at: OffsetDateTime,
+    pub error_code: String,
+    pub sanitized_error: String,
+    pub failure_class: SchedulerFailureClass,
+    pub retry_disposition: SchedulerRetryDisposition,
+    pub next_attempt_at: Option<OffsetDateTime>,
+    pub recovery_note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundJobRecoveryRequest {
+    pub now: OffsetDateTime,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BackgroundJobRecoverySummary {
+    pub retry_scheduled_count: usize,
+    pub recovery_required_count: usize,
+    pub dead_lettered_count: usize,
+}
 
 #[async_trait]
 pub trait BackgroundJobStorePort: Send + Sync {
@@ -11,6 +69,42 @@ pub trait BackgroundJobStorePort: Send + Sync {
         &self,
         background_job_id: &BackgroundJobId,
     ) -> Result<Option<BackgroundJobRecord>>;
+
+    async fn get_background_job_execution(
+        &self,
+        background_job_id: &BackgroundJobId,
+    ) -> Result<Option<BackgroundJobExecutionRecord>>;
+
+    async fn claim_due_background_jobs(
+        &self,
+        request: BackgroundJobClaimRequest,
+    ) -> Result<Vec<ClaimedBackgroundJob>>;
+
+    async fn begin_background_job_execution(
+        &self,
+        claim: SchedulerClaim,
+        now: OffsetDateTime,
+    ) -> Result<SchedulerMutationOutcome>;
+
+    async fn renew_background_job_lease(
+        &self,
+        request: BackgroundJobLeaseRenewRequest,
+    ) -> Result<SchedulerMutationOutcome>;
+
+    async fn complete_background_job(
+        &self,
+        request: BackgroundJobCompletionRequest,
+    ) -> Result<SchedulerMutationOutcome>;
+
+    async fn fail_background_job(
+        &self,
+        request: BackgroundJobFailureRequest,
+    ) -> Result<SchedulerMutationOutcome>;
+
+    async fn recover_expired_background_jobs(
+        &self,
+        request: BackgroundJobRecoveryRequest,
+    ) -> Result<BackgroundJobRecoverySummary>;
 
     async fn update_background_job(&self, job: BackgroundJobRecord) -> Result<BackgroundJobRecord>;
 

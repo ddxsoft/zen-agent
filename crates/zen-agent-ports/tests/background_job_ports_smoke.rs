@@ -1,11 +1,17 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, SessionId, TaskId,
+    BackgroundJobExecutionRecord, BackgroundJobId, BackgroundJobLifecycleState,
+    BackgroundJobRecord, SchedulerClaim, SchedulerExecutionState, SchedulerFailureClass,
+    SchedulerMutationOutcome, SchedulerRetryDisposition, SchedulerWorkKind, SessionId, TaskId,
 };
-use zen_agent_ports::BackgroundJobStorePort;
+use zen_agent_ports::{
+    BackgroundJobClaimRequest, BackgroundJobCompletionRequest, BackgroundJobFailureRequest,
+    BackgroundJobLeaseRenewRequest, BackgroundJobRecoveryRequest, BackgroundJobRecoverySummary,
+    BackgroundJobStorePort, ClaimedBackgroundJob,
+};
 
 struct NoopBackgroundJobStore;
 
@@ -20,6 +26,69 @@ impl BackgroundJobStorePort for NoopBackgroundJobStore {
         background_job_id: &BackgroundJobId,
     ) -> Result<Option<BackgroundJobRecord>> {
         Ok(Some(make_background_job_record(background_job_id.clone())))
+    }
+
+    async fn get_background_job_execution(
+        &self,
+        background_job_id: &BackgroundJobId,
+    ) -> Result<Option<BackgroundJobExecutionRecord>> {
+        Ok(Some(make_execution_record(background_job_id.clone())))
+    }
+
+    async fn claim_due_background_jobs(
+        &self,
+        request: BackgroundJobClaimRequest,
+    ) -> Result<Vec<ClaimedBackgroundJob>> {
+        let job_id = BackgroundJobId(Uuid::nil());
+        let execution = make_execution_record(job_id.clone());
+        Ok(vec![ClaimedBackgroundJob {
+            job: make_background_job_record(job_id),
+            claim: SchedulerClaim {
+                work_kind: SchedulerWorkKind::BackgroundJob,
+                work_id: Uuid::nil().to_string(),
+                holder_id: request.holder_id,
+                attempt_no: 1,
+                lease_expires_at: request.now + request.lease_ttl,
+                fencing_token: 1,
+            },
+            execution,
+        }])
+    }
+
+    async fn begin_background_job_execution(
+        &self,
+        _claim: SchedulerClaim,
+        _now: OffsetDateTime,
+    ) -> Result<SchedulerMutationOutcome> {
+        Ok(SchedulerMutationOutcome::Applied)
+    }
+
+    async fn renew_background_job_lease(
+        &self,
+        _request: BackgroundJobLeaseRenewRequest,
+    ) -> Result<SchedulerMutationOutcome> {
+        Ok(SchedulerMutationOutcome::Applied)
+    }
+
+    async fn complete_background_job(
+        &self,
+        _request: BackgroundJobCompletionRequest,
+    ) -> Result<SchedulerMutationOutcome> {
+        Ok(SchedulerMutationOutcome::Applied)
+    }
+
+    async fn fail_background_job(
+        &self,
+        _request: BackgroundJobFailureRequest,
+    ) -> Result<SchedulerMutationOutcome> {
+        Ok(SchedulerMutationOutcome::Applied)
+    }
+
+    async fn recover_expired_background_jobs(
+        &self,
+        _request: BackgroundJobRecoveryRequest,
+    ) -> Result<BackgroundJobRecoverySummary> {
+        Ok(BackgroundJobRecoverySummary::default())
     }
 
     async fn update_background_job(&self, job: BackgroundJobRecord) -> Result<BackgroundJobRecord> {
@@ -107,7 +176,97 @@ async fn background_job_ports_smoke() -> Result<()> {
     assert_eq!(active.len(), 1);
     assert_eq!(active[0].session_id, session_id);
     assert_eq!(active[0].job_type, "memory_deposition.threshold_check");
+
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let claimed = store.claim_due_background_jobs(claim_request(now)).await?;
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].claim.work_kind, SchedulerWorkKind::BackgroundJob);
+    assert_eq!(claimed[0].execution.max_attempts, 3);
+    assert_eq!(
+        store
+            .begin_background_job_execution(claimed[0].claim.clone(), now)
+            .await?,
+        SchedulerMutationOutcome::Applied
+    );
+    assert_eq!(
+        store
+            .renew_background_job_lease(BackgroundJobLeaseRenewRequest {
+                claim: claimed[0].claim.clone(),
+                now,
+                renewed_until: now + Duration::seconds(30),
+            })
+            .await?,
+        SchedulerMutationOutcome::Applied
+    );
+    assert_eq!(
+        store
+            .complete_background_job(BackgroundJobCompletionRequest {
+                claim: claimed[0].claim.clone(),
+                completed_at: now,
+                output_json: "{}".to_owned(),
+            })
+            .await?,
+        SchedulerMutationOutcome::Applied
+    );
+    assert_eq!(
+        store
+            .fail_background_job(BackgroundJobFailureRequest {
+                claim: claimed[0].claim.clone(),
+                failed_at: now,
+                error_code: "scheduler.test".to_owned(),
+                sanitized_error: "test".to_owned(),
+                failure_class: SchedulerFailureClass::PermanentInput,
+                retry_disposition: SchedulerRetryDisposition::DeadLettered,
+                next_attempt_at: None,
+                recovery_note: None,
+            })
+            .await?,
+        SchedulerMutationOutcome::Applied
+    );
+    assert_eq!(
+        store
+            .recover_expired_background_jobs(BackgroundJobRecoveryRequest { now, limit: 4 })
+            .await?,
+        BackgroundJobRecoverySummary::default()
+    );
+    assert_eq!(
+        store
+            .get_background_job_execution(&job_id)
+            .await?
+            .expect("execution projection")
+            .attempt_count,
+        1
+    );
     Ok(())
+}
+
+fn claim_request(now: OffsetDateTime) -> BackgroundJobClaimRequest {
+    BackgroundJobClaimRequest {
+        holder_id: "worker-a".to_owned(),
+        now,
+        limit: 4,
+        lease_ttl: Duration::seconds(30),
+        execution_timeout: Duration::minutes(5),
+    }
+}
+
+fn make_execution_record(background_job_id: BackgroundJobId) -> BackgroundJobExecutionRecord {
+    BackgroundJobExecutionRecord {
+        background_job_id,
+        execution_state: SchedulerExecutionState::Claimed,
+        attempt_count: 1,
+        max_attempts: 3,
+        next_attempt_at: None,
+        claimed_by: Some("worker-a".to_owned()),
+        lease_expires_at: Some(OffsetDateTime::UNIX_EPOCH + Duration::seconds(30)),
+        last_heartbeat_at: Some(OffsetDateTime::UNIX_EPOCH),
+        fencing_token: 1,
+        execution_timeout_at: Some(OffsetDateTime::UNIX_EPOCH + Duration::minutes(5)),
+        last_error_code: None,
+        failure_class: None,
+        dead_lettered_at: None,
+        recovery_note: None,
+    }
 }
 
 fn make_background_job_record(background_job_id: BackgroundJobId) -> BackgroundJobRecord {
