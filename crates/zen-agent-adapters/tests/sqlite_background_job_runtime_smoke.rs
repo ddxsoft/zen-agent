@@ -4,8 +4,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, SessionId,
-    SessionLifecycleState, SessionRecord, TaskId, TaskLifecycleState, TaskRecord,
+    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, SchedulerExecutionState,
+    SessionId, SessionLifecycleState, SessionRecord, TaskId, TaskLifecycleState, TaskRecord,
 };
 use zen_agent_ports::{BackgroundJobStorePort, SessionStorePort, TaskStorePort};
 
@@ -25,6 +25,10 @@ async fn sqlite_store_persists_background_jobs_across_reopen() -> Result<()> {
 
     let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
     let loaded = reopened.get_background_job(&job.background_job_id).await?;
+    let execution = reopened
+        .get_background_job_execution(&job.background_job_id)
+        .await?
+        .expect("execution projection");
     let runnable = reopened
         .list_runnable_background_jobs(OffsetDateTime::now_utc(), 10)
         .await?;
@@ -35,6 +39,11 @@ async fn sqlite_store_persists_background_jobs_across_reopen() -> Result<()> {
         runnable[0].lifecycle_state,
         BackgroundJobLifecycleState::Pending
     );
+    assert_eq!(execution.execution_state, SchedulerExecutionState::Ready);
+    assert_eq!(execution.attempt_count, 0);
+    assert_eq!(execution.max_attempts, 3);
+    assert!(execution.claimed_by.is_none());
+    assert!(execution.lease_expires_at.is_none());
     Ok(())
 }
 

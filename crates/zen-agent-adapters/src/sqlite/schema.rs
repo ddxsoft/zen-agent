@@ -1245,9 +1245,85 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             updated_at TEXT NOT NULL,
             started_at TEXT,
             finished_at TEXT,
+            execution_state TEXT NOT NULL DEFAULT 'READY',
+            attempt_count INTEGER NOT NULL DEFAULT 0,
+            max_attempts INTEGER NOT NULL DEFAULT 3,
+            next_attempt_at TEXT,
+            claimed_by TEXT,
+            lease_expires_at TEXT,
+            last_heartbeat_at TEXT,
+            fencing_token INTEGER NOT NULL DEFAULT 0,
+            execution_timeout_at TEXT,
+            last_error_code TEXT,
+            failure_class TEXT,
+            dead_lettered_at TEXT,
+            recovery_note TEXT,
             FOREIGN KEY(task_id) REFERENCES tasks(task_id),
             FOREIGN KEY(session_id) REFERENCES sessions(session_id)
         );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    ensure_column(
+        pool,
+        "background_jobs",
+        "execution_state",
+        "TEXT NOT NULL DEFAULT 'READY'",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "background_jobs",
+        "attempt_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "background_jobs",
+        "max_attempts",
+        "INTEGER NOT NULL DEFAULT 3",
+    )
+    .await?;
+    ensure_column(pool, "background_jobs", "next_attempt_at", "TEXT").await?;
+    ensure_column(pool, "background_jobs", "claimed_by", "TEXT").await?;
+    ensure_column(pool, "background_jobs", "lease_expires_at", "TEXT").await?;
+    ensure_column(pool, "background_jobs", "last_heartbeat_at", "TEXT").await?;
+    ensure_column(
+        pool,
+        "background_jobs",
+        "fencing_token",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(pool, "background_jobs", "execution_timeout_at", "TEXT").await?;
+    ensure_column(pool, "background_jobs", "last_error_code", "TEXT").await?;
+    ensure_column(pool, "background_jobs", "failure_class", "TEXT").await?;
+    ensure_column(pool, "background_jobs", "dead_lettered_at", "TEXT").await?;
+    ensure_column(pool, "background_jobs", "recovery_note", "TEXT").await?;
+
+    sqlx::query(
+        r#"
+        UPDATE background_jobs
+        SET execution_state = 'RECOVERY_REQUIRED',
+            recovery_note = 'scheduler.recovery.legacy_running_without_lease'
+        WHERE lifecycle_state = 'RUNNING'
+          AND execution_state = 'READY'
+          AND claimed_by IS NULL
+          AND fencing_token = 0;
+
+        UPDATE background_jobs SET execution_state = 'SUCCEEDED'
+        WHERE lifecycle_state = 'SUCCEEDED' AND execution_state = 'READY';
+
+        UPDATE background_jobs
+        SET execution_state = 'DEAD_LETTERED',
+            dead_lettered_at = COALESCE(dead_lettered_at, finished_at)
+        WHERE lifecycle_state = 'FAILED' AND execution_state = 'READY';
+
+        UPDATE background_jobs SET execution_state = 'CANCELED'
+        WHERE lifecycle_state = 'CANCELED' AND execution_state = 'READY';
         "#,
     )
     .execute(pool)
@@ -3297,6 +3373,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_background_jobs_due_state
         ON background_jobs(lifecycle_state, due_at, background_job_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_background_jobs_scheduler_due
+        ON background_jobs(execution_state, next_attempt_at, due_at, background_job_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_background_jobs_scheduler_lease
+        ON background_jobs(execution_state, lease_expires_at, background_job_id);
         "#,
     )
     .execute(pool)
