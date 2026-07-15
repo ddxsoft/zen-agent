@@ -1339,8 +1339,8 @@ fn scheduled_automation_uses_stewardship_service_and_narrow_handoff() {
         .expect("StewardshipService execute scheduled automation body");
     assert!(
         service_body.contains("execute_due_scheduled_automation_runs")
-            && service_body.contains("upsert_scheduled_automation_run"),
-        "StewardshipService must own scheduled automation selection and persistence"
+            && !service_body.contains("upsert_scheduled_automation_run"),
+        "StewardshipService must use the fenced workflow without a second persistence path"
     );
 
     let runtime = runtime_impl_source();

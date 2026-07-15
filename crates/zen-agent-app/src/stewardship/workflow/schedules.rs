@@ -275,105 +275,109 @@ pub(crate) async fn execute_due_scheduled_automation_runs(
             continue;
         }
 
-        let dispatched: Result<ScheduledAutomationRun> = if let Some(reason) = dependency_error {
-            let mut outcome = claimed.run.clone();
-            outcome.state = ScheduledAutomationRunState::Blocked;
-            outcome.blocked_reason = reason.to_owned();
-            outcome.autonomy_decision_kind = "BLOCKED".to_owned();
-            outcome.updated_at = request.now;
-            Ok(outcome)
-        } else {
-            let follow_up = follow_up.expect("checked follow-up");
-            let goal = goal.expect("checked goal");
-            match claimed.run.kind {
-                ScheduledAutomationRunKind::ObserveOnly => {
-                    let mut outcome = claimed.run.clone();
-                    outcome.state = if claimed
-                        .run
-                        .degraded_reason
-                        .starts_with("schedule.run.missed")
-                        && schedule_intent.as_ref().is_some_and(|intent| {
-                            intent.missed_run_policy != ScheduleMissedRunPolicy::RunLatestOnly
-                        }) {
-                        ScheduledAutomationRunState::Degraded
-                    } else {
-                        ScheduledAutomationRunState::Observed
-                    };
-                    outcome.autonomy_decision_kind = "OBSERVE_ONLY".to_owned();
-                    outcome.updated_at = request.now;
-                    Ok(outcome)
-                }
-                ScheduledAutomationRunKind::DraftOnly => {
-                    let draft = handoff
-                        .execute_scheduled_draft_resume(
-                            &context,
-                            follow_up.clone(),
-                            goal.clone(),
-                            DraftFollowUpResumeRequest {
-                                follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
-                                operator_reason: format!(
-                                    "scheduled automation trigger {} run {}",
-                                    claimed.run.watch_trigger_id.0, claimed.run.trigger_run_count
-                                ),
-                            },
-                        )
-                        .await?;
-                    let mut outcome = claimed.run.clone();
-                    outcome.autonomy_decision_kind = draft.autonomy_decision_kind;
-                    outcome.updated_at = request.now;
-                    if draft.status == "DRAFT_CREATED" {
-                        outcome.state = ScheduledAutomationRunState::DraftCreated;
-                        outcome.draft_task_id = Some(draft.draft_task_id);
-                    } else {
-                        outcome.state = ScheduledAutomationRunState::Blocked;
-                        outcome.blocked_reason = draft.blocked_reason;
+        let dispatched: Result<ScheduledAutomationRun> = async {
+            if let Some(reason) = dependency_error {
+                let mut outcome = claimed.run.clone();
+                outcome.state = ScheduledAutomationRunState::Blocked;
+                outcome.blocked_reason = reason.to_owned();
+                outcome.autonomy_decision_kind = "BLOCKED".to_owned();
+                outcome.updated_at = request.now;
+                Ok(outcome)
+            } else {
+                let follow_up = follow_up.expect("checked follow-up");
+                let goal = goal.expect("checked goal");
+                match claimed.run.kind {
+                    ScheduledAutomationRunKind::ObserveOnly => {
+                        let mut outcome = claimed.run.clone();
+                        outcome.state = if claimed
+                            .run
+                            .degraded_reason
+                            .starts_with("schedule.run.missed")
+                            && schedule_intent.as_ref().is_some_and(|intent| {
+                                intent.missed_run_policy != ScheduleMissedRunPolicy::RunLatestOnly
+                            }) {
+                            ScheduledAutomationRunState::Degraded
+                        } else {
+                            ScheduledAutomationRunState::Observed
+                        };
+                        outcome.autonomy_decision_kind = "OBSERVE_ONLY".to_owned();
+                        outcome.updated_at = request.now;
+                        Ok(outcome)
                     }
-                    Ok(outcome)
-                }
-                ScheduledAutomationRunKind::ApprovalRequired => {
-                    let approval_request_id = handoff
-                        .create_scheduled_automation_approval_request(
-                            &goal,
-                            &follow_up,
-                            &claimed_trigger(&claimed.run, store).await?,
-                            schedule_intent.as_ref(),
-                            &context,
-                            request.now,
-                        )
-                        .await?;
-                    let mut outcome = claimed.run.clone();
-                    outcome.state = ScheduledAutomationRunState::ApprovalPending;
-                    outcome.autonomy_decision_kind = "REQUIRES_APPROVAL".to_owned();
-                    outcome.approval_request_id = Some(approval_request_id);
-                    outcome.updated_at = request.now;
-                    Ok(outcome)
-                }
-                ScheduledAutomationRunKind::ScopedChannelSend => {
-                    handoff
-                        .execute_scoped_scheduled_channel_send(
-                            &goal,
-                            &follow_up,
-                            &claimed_trigger(&claimed.run, store).await?,
-                            schedule_intent.as_ref().expect("checked schedule intent"),
-                            &context,
-                            request.now,
-                        )
-                        .await
-                }
-                ScheduledAutomationRunKind::ScopedToolExecution => {
-                    handoff
-                        .execute_scoped_scheduled_tool_execution(
-                            &goal,
-                            &follow_up,
-                            &claimed_trigger(&claimed.run, store).await?,
-                            schedule_intent.as_ref().expect("checked schedule intent"),
-                            &context,
-                            request.now,
-                        )
-                        .await
+                    ScheduledAutomationRunKind::DraftOnly => {
+                        let draft = handoff
+                            .execute_scheduled_draft_resume(
+                                &context,
+                                follow_up.clone(),
+                                goal.clone(),
+                                DraftFollowUpResumeRequest {
+                                    follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+                                    operator_reason: format!(
+                                        "scheduled automation trigger {} run {}",
+                                        claimed.run.watch_trigger_id.0,
+                                        claimed.run.trigger_run_count
+                                    ),
+                                },
+                            )
+                            .await?;
+                        let mut outcome = claimed.run.clone();
+                        outcome.autonomy_decision_kind = draft.autonomy_decision_kind;
+                        outcome.updated_at = request.now;
+                        if draft.status == "DRAFT_CREATED" {
+                            outcome.state = ScheduledAutomationRunState::DraftCreated;
+                            outcome.draft_task_id = Some(draft.draft_task_id);
+                        } else {
+                            outcome.state = ScheduledAutomationRunState::Blocked;
+                            outcome.blocked_reason = draft.blocked_reason;
+                        }
+                        Ok(outcome)
+                    }
+                    ScheduledAutomationRunKind::ApprovalRequired => {
+                        let approval_request_id = handoff
+                            .create_scheduled_automation_approval_request(
+                                &goal,
+                                &follow_up,
+                                &claimed_trigger(&claimed.run, store).await?,
+                                schedule_intent.as_ref(),
+                                &context,
+                                request.now,
+                            )
+                            .await?;
+                        let mut outcome = claimed.run.clone();
+                        outcome.state = ScheduledAutomationRunState::ApprovalPending;
+                        outcome.autonomy_decision_kind = "REQUIRES_APPROVAL".to_owned();
+                        outcome.approval_request_id = Some(approval_request_id);
+                        outcome.updated_at = request.now;
+                        Ok(outcome)
+                    }
+                    ScheduledAutomationRunKind::ScopedChannelSend => {
+                        handoff
+                            .execute_scoped_scheduled_channel_send(
+                                &goal,
+                                &follow_up,
+                                &claimed_trigger(&claimed.run, store).await?,
+                                schedule_intent.as_ref().expect("checked schedule intent"),
+                                &context,
+                                request.now,
+                            )
+                            .await
+                    }
+                    ScheduledAutomationRunKind::ScopedToolExecution => {
+                        handoff
+                            .execute_scoped_scheduled_tool_execution(
+                                &goal,
+                                &follow_up,
+                                &claimed_trigger(&claimed.run, store).await?,
+                                schedule_intent.as_ref().expect("checked schedule intent"),
+                                &context,
+                                request.now,
+                            )
+                            .await
+                    }
                 }
             }
-        };
+        }
+        .await;
 
         match dispatched {
             Ok(mut outcome) => {

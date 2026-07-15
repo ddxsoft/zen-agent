@@ -1516,6 +1516,82 @@ async fn prompt_guard_review_blocks_scoped_auto_scheduled_send() -> anyhow::Resu
     Ok(())
 }
 
+#[tokio::test]
+async fn scheduled_channel_handoff_failure_persists_retry_without_duplicate_delivery(
+) -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m3-scheduled-send-retry");
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_app()
+        .await?;
+    let (goal_id, trigger_id) = create_scoped_channel_schedule(&service, &db_url).await?;
+    service
+        .autonomy()
+        .grant_delegation_scope(GrantDelegationScopeRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: goal_id.clone(),
+            autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+            allowed_actions: vec!["CHANNEL_SEND".to_owned()],
+            allowed_tools: vec![],
+            allowed_channels: vec!["email.default".to_owned()],
+            starts_at: OffsetDateTime::now_utc() - Duration::minutes(1),
+            expires_at: OffsetDateTime::now_utc() + Duration::hours(1),
+            grant_reason: "allow retry evidence".to_owned(),
+        })
+        .await?;
+    let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
+    service
+        .stewardship()
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let trigger = store
+        .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(
+            &trigger_id,
+        )?))
+        .await?
+        .expect("trigger");
+    let mut follow_up = store
+        .get_follow_up(&trigger.follow_up_task_id)
+        .await?
+        .expect("follow-up");
+    follow_up.session_id = zen_agent_domain::SessionId(uuid::Uuid::new_v4());
+    store.upsert_follow_up(follow_up).await?;
+    let tick = service
+        .stewardship()
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::minutes(2),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.retry_scheduled_count, 1);
+    assert_eq!(tick.delivery_queued_count, 0);
+    assert!(service
+        .channel()
+        .list_channel_delivery_attempts(10)
+        .await?
+        .is_empty());
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(
+            &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+            10,
+        )
+        .await?;
+    let execution = store
+        .get_scheduled_automation_execution(&runs[0].scheduled_automation_run_id)
+        .await?
+        .expect("execution");
+    assert_eq!(
+        execution.execution_state,
+        zen_agent_domain::SchedulerExecutionState::RetryScheduled
+    );
+    assert_eq!(execution.attempt_count, 1);
+    assert!(execution.next_attempt_at.is_some());
+    Ok(())
+}
 async fn create_scoped_channel_schedule(
     service: &zen_agent_app::ZenAgentApp,
     db_url: &str,
