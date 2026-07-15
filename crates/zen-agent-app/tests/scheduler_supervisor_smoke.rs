@@ -195,6 +195,31 @@ async fn shutdown_waits_for_in_flight_tick_and_starts_no_new_tick() -> Result<()
 }
 
 #[tokio::test(start_paused = true)]
+async fn shutdown_timeout_preserves_in_flight_worker_ownership() -> Result<()> {
+    let runtime = Arc::new(BlockingRuntime::default());
+    let mut config = SchedulerRuntimeConfig::manual_background_defaults();
+    config.holder_id = "supervisor-timeout".to_owned();
+    config.background_jobs.interval = std::time::Duration::from_secs(1);
+    config.shutdown_grace = std::time::Duration::from_secs(2);
+    let handle = SchedulerSupervisor::start_with_runtime(runtime.clone(), config)?;
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    wait_for_calls(&runtime.calls, 1).await;
+
+    let shutdown = tokio::spawn(handle.shutdown());
+    tokio::task::yield_now().await;
+    assert!(!shutdown.is_finished());
+    tokio::time::advance(std::time::Duration::from_secs(2)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(
+        shutdown.await??,
+        SchedulerShutdownOutcome::TimedOutWithLeasesPreserved
+    );
+    assert_eq!(runtime.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
 async fn disabled_stewardship_starts_only_background_worker() -> Result<()> {
     let runtime = Arc::new(RecordingRuntime::default());
     let mut config = SchedulerRuntimeConfig::manual_automation_defaults();

@@ -3,10 +3,11 @@ use time::{Duration, OffsetDateTime};
 use tokio::{net::TcpListener, sync::oneshot};
 use zen_agent_app::SchedulerRuntimeConfig;
 use zen_agent_domain::{
-    AutonomyLevel, BackgroundJobId, BackgroundJobLifecycleState, FollowUpTask, FollowUpTaskId,
-    ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence, ScheduleIntentTargetAction,
-    ScheduledAutomationRun, ScheduledAutomationRunId, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SessionId, StewardshipGoal, StewardshipGoalId, WatchTrigger,
+    scheduled_action_identity, AutonomyLevel, BackgroundJobId, BackgroundJobLifecycleState,
+    FollowUpTask, FollowUpTaskId, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
+    ScheduleIntentTargetAction, ScheduledActionState, ScheduledAutomationRun,
+    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
+    SchedulerExecutionState, SessionId, StewardshipGoal, StewardshipGoalId, WatchTrigger,
 };
 use zen_agent_ports::{
     BackgroundJobStorePort, RecurringTriggerOccurrenceReservationOutcome,
@@ -153,6 +154,94 @@ async fn stewardship_switch_controls_unattended_automation() -> Result<()> {
         }
         assert_eq!(state, expected_state);
         let _ = shutdown_tx.send(());
+        server.await??;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_services_share_one_scheduled_automation_owner() -> Result<()> {
+    let database_url = temp_sqlite_database_url("two-service-owner");
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+    let run = seed_reserved_observe_run(&store, OffsetDateTime::now_utc()).await?;
+    let mut shutdowns = Vec::new();
+    let mut servers = Vec::new();
+
+    for instance in 0..2 {
+        let root = std::env::temp_dir().join(format!(
+            "zen-agent-m4-two-service-{instance}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root)?;
+        let layout = zen_agent_core::initialize_workspace_local_profile(&root)?;
+        let mut config = zen_agent_service::config::resolve_service_config(
+            None,
+            None,
+            Some(layout.profile_dir),
+        )?;
+        config.database_url = database_url.clone();
+        config.scheduler.enabled = true;
+        config.scheduler.holder_id = format!("m4-service-{instance}");
+        config.scheduler.background_jobs.enabled = false;
+        config.scheduler.stewardship.enabled = true;
+        config.scheduler.stewardship.triggers.enabled = false;
+        config.scheduler.stewardship.automations.enabled = true;
+        config.scheduler.stewardship.automations.interval_ms = 20;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = format!("http://{}", listener.local_addr()?);
+        let (shutdown_tx, shutdown_rx) = oneshot::channel();
+        servers.push(tokio::spawn(async move {
+            zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+                let _ = shutdown_rx.await;
+            })
+            .await
+        }));
+        shutdowns.push(shutdown_tx);
+        let _client = connect_session_client(&endpoint).await?;
+    }
+
+    let mut observed = false;
+    for _ in 0..80 {
+        observed = store
+            .list_scheduled_automation_runs_for_goal(&run.goal_id, 10)
+            .await?
+            .into_iter()
+            .any(|candidate| {
+                candidate.scheduled_automation_run_id == run.scheduled_automation_run_id
+                    && candidate.state == ScheduledAutomationRunState::Observed
+            });
+        if observed {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    anyhow::ensure!(observed, "shared scheduled automation did not complete");
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(&run.goal_id, 10)
+        .await?;
+    assert_eq!(runs.len(), 1);
+    let execution = store
+        .get_scheduled_automation_execution(&run.scheduled_automation_run_id)
+        .await?
+        .expect("scheduled execution");
+    assert_eq!(execution.attempt_count, 1);
+    assert_eq!(
+        execution.execution_state,
+        SchedulerExecutionState::Succeeded
+    );
+    assert_eq!(execution.action_state, ScheduledActionState::Completed);
+    assert_eq!(
+        execution.action_identity,
+        scheduled_action_identity(
+            &run.scheduled_automation_run_id,
+            &ScheduledAutomationRunKind::ObserveOnly
+        )
+    );
+
+    for shutdown in shutdowns {
+        let _ = shutdown.send(());
+    }
+    for server in servers {
         server.await??;
     }
     Ok(())
