@@ -9,10 +9,11 @@ use zen_agent_domain::{
     ScheduleIntentRecurrence, ScheduleIntentReviewState, ScheduleIntentState,
     ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduledActionState,
     ScheduledAutomationExecutionRecord, ScheduledAutomationRun, ScheduledAutomationRunId,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerExecutionState,
-    SchedulerFailureClass, SchedulerGatePolicy, SchedulerGateReason, SchedulerMutationOutcome,
-    SessionId, StewardshipGoal, StewardshipGoalId, StewardshipGoalState, TaskId, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerClaim,
+    SchedulerExecutionState, SchedulerFailureClass, SchedulerGatePolicy, SchedulerGateReason,
+    SchedulerMutationOutcome, SchedulerRetryDisposition, SchedulerWorkKind, SessionId,
+    StewardshipGoal, StewardshipGoalId, StewardshipGoalState, TaskId, WatchTrigger, WatchTriggerId,
+    WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ClaimedScheduledAutomationRun, RecurringTriggerOccurrenceReservationOutcome,
@@ -42,6 +43,20 @@ macro_rules! scheduled_automation_run_select_sql {
     };
 }
 
+impl SqliteRuntimeStateStore {
+    async fn get_scheduled_automation_run_by_id(
+        &self,
+        run_id: &ScheduledAutomationRunId,
+    ) -> Result<Option<ScheduledAutomationRun>> {
+        let row = sqlx::query(scheduled_automation_run_select_sql!(
+            "WHERE scheduled_automation_run_id = ?1"
+        ))
+        .bind(run_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_scheduled_automation_run_row).transpose()
+    }
+}
 #[async_trait]
 impl StewardshipStorePort for SqliteRuntimeStateStore {
     async fn upsert_goal(&self, goal: StewardshipGoal) -> Result<StewardshipGoal> {
@@ -782,9 +797,97 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
 
     async fn claim_scheduled_automation_runs(
         &self,
-        _request: ScheduledAutomationClaimRequest,
+        request: ScheduledAutomationClaimRequest,
     ) -> Result<Vec<ClaimedScheduledAutomationRun>> {
-        Ok(Vec::new())
+        anyhow::ensure!(
+            !request.workspace_id.trim().is_empty(),
+            "workspace_id is required"
+        );
+        anyhow::ensure!(
+            !request.holder_id.trim().is_empty(),
+            "holder_id is required"
+        );
+        anyhow::ensure!(
+            (1..=100).contains(&request.limit),
+            "claim limit must be between 1 and 100"
+        );
+        anyhow::ensure!(
+            request.lease_ttl.is_positive(),
+            "lease_ttl must be positive"
+        );
+        anyhow::ensure!(
+            request.execution_timeout.is_positive(),
+            "execution_timeout must be positive"
+        );
+        let lease_expires_at = request.now + request.lease_ttl;
+        let execution_timeout_at = request.now + request.execution_timeout;
+        let now = format_timestamp(request.now)?;
+        let ids = sqlx::query_scalar::<_, String>(
+            r#"
+            UPDATE scheduled_automation_runs
+            SET execution_state = 'CLAIMED',
+                attempt_count = attempt_count + 1,
+                next_attempt_at = NULL,
+                claimed_by = ?1,
+                lease_expires_at = ?3,
+                last_heartbeat_at = ?2,
+                execution_timeout_at = ?4,
+                fencing_token = fencing_token + 1,
+                updated_at = ?2
+            WHERE scheduled_automation_run_id IN (
+                SELECT scheduled_automation_run_id
+                FROM scheduled_automation_runs
+                WHERE workspace_id = ?5
+                  AND execution_state IN ('READY', 'RETRY_SCHEDULED')
+                  AND attempt_count < max_attempts
+                  AND COALESCE(next_attempt_at, created_at) <= ?2
+                ORDER BY COALESCE(next_attempt_at, created_at), created_at,
+                         scheduled_automation_run_id
+                LIMIT ?6
+            )
+              AND execution_state IN ('READY', 'RETRY_SCHEDULED')
+            RETURNING scheduled_automation_run_id
+            "#,
+        )
+        .bind(&request.holder_id)
+        .bind(&now)
+        .bind(format_timestamp(lease_expires_at)?)
+        .bind(format_timestamp(execution_timeout_at)?)
+        .bind(&request.workspace_id)
+        .bind(i64::try_from(request.limit)?)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut claimed = Vec::with_capacity(ids.len());
+        for id in ids {
+            let run_id = ScheduledAutomationRunId(Uuid::parse_str(&id)?);
+            let execution = self
+                .get_scheduled_automation_execution(&run_id)
+                .await?
+                .ok_or_else(|| anyhow!("claimed scheduled automation execution is missing"))?;
+            let run = self
+                .get_scheduled_automation_run_by_id(&run_id)
+                .await?
+                .ok_or_else(|| anyhow!("claimed scheduled automation run is missing"))?;
+            let claim = SchedulerClaim {
+                work_kind: SchedulerWorkKind::ScheduledAutomation,
+                work_id: id,
+                holder_id: execution
+                    .claimed_by
+                    .clone()
+                    .ok_or_else(|| anyhow!("claimed scheduled automation holder is missing"))?,
+                attempt_no: execution.attempt_count,
+                lease_expires_at: execution
+                    .lease_expires_at
+                    .ok_or_else(|| anyhow!("claimed scheduled automation lease is missing"))?,
+                fencing_token: execution.fencing_token,
+            };
+            claimed.push(ClaimedScheduledAutomationRun {
+                run,
+                claim,
+                execution,
+            });
+        }
+        Ok(claimed)
     }
 
     async fn get_scheduled_automation_execution(
@@ -809,38 +912,359 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
 
     async fn begin_scheduled_automation_action(
         &self,
-        _claim: zen_agent_domain::SchedulerClaim,
-        _now: OffsetDateTime,
+        claim: SchedulerClaim,
+        now: OffsetDateTime,
     ) -> Result<SchedulerMutationOutcome> {
-        Ok(SchedulerMutationOutcome::InvalidState)
+        if claim.work_kind != SchedulerWorkKind::ScheduledAutomation {
+            return Ok(SchedulerMutationOutcome::InvalidState);
+        }
+        let now = format_timestamp(now)?;
+        let result = sqlx::query(
+            r#"
+            UPDATE scheduled_automation_runs
+            SET execution_state = 'EXECUTING', action_state = 'STARTED', updated_at = ?4
+            WHERE scheduled_automation_run_id = ?1
+              AND execution_state = 'CLAIMED'
+              AND action_state = 'RESERVED'
+              AND claimed_by = ?2
+              AND fencing_token = ?3
+              AND lease_expires_at > ?4
+              AND execution_timeout_at > ?4
+            "#,
+        )
+        .bind(&claim.work_id)
+        .bind(&claim.holder_id)
+        .bind(i64::try_from(claim.fencing_token)?)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        if result.rows_affected() == 1 {
+            Ok(SchedulerMutationOutcome::Applied)
+        } else {
+            classify_scheduled_automation_mutation_miss(&self.pool, &claim).await
+        }
     }
 
     async fn renew_scheduled_automation_lease(
         &self,
-        _request: ScheduledAutomationLeaseRenewRequest,
+        request: ScheduledAutomationLeaseRenewRequest,
     ) -> Result<SchedulerMutationOutcome> {
-        Ok(SchedulerMutationOutcome::InvalidState)
+        if request.claim.work_kind != SchedulerWorkKind::ScheduledAutomation
+            || request.renewed_until <= request.now
+        {
+            return Ok(SchedulerMutationOutcome::InvalidState);
+        }
+        let now = format_timestamp(request.now)?;
+        let renewed_until = format_timestamp(request.renewed_until)?;
+        let result = sqlx::query(
+            r#"
+            UPDATE scheduled_automation_runs
+            SET lease_expires_at = ?4, last_heartbeat_at = ?5, updated_at = ?5
+            WHERE scheduled_automation_run_id = ?1
+              AND execution_state IN ('CLAIMED', 'EXECUTING')
+              AND claimed_by = ?2
+              AND fencing_token = ?3
+              AND lease_expires_at > ?5
+              AND execution_timeout_at > ?5
+              AND ?4 <= execution_timeout_at
+            "#,
+        )
+        .bind(&request.claim.work_id)
+        .bind(&request.claim.holder_id)
+        .bind(i64::try_from(request.claim.fencing_token)?)
+        .bind(renewed_until)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        if result.rows_affected() == 1 {
+            Ok(SchedulerMutationOutcome::Applied)
+        } else {
+            classify_scheduled_automation_mutation_miss(&self.pool, &request.claim).await
+        }
     }
 
     async fn complete_scheduled_automation_run(
         &self,
-        _request: ScheduledAutomationCompletionRequest,
+        request: ScheduledAutomationCompletionRequest,
     ) -> Result<SchedulerMutationOutcome> {
-        Ok(SchedulerMutationOutcome::InvalidState)
+        if request.claim.work_kind != SchedulerWorkKind::ScheduledAutomation
+            || request.outcome.scheduled_automation_run_id.0.to_string() != request.claim.work_id
+        {
+            return Ok(SchedulerMutationOutcome::InvalidState);
+        }
+        request.outcome.validate()?;
+        let completed_at = format_timestamp(request.completed_at)?;
+        let run = request.outcome;
+        let result = sqlx::query(
+            r#"
+            UPDATE scheduled_automation_runs
+            SET kind = ?4, state = ?5, autonomy_decision_kind = ?6,
+                scheduler_gate_policy = ?7, scheduler_gate_reason = ?8,
+                prompt_guard_verdict = ?9, approval_request_id = ?10,
+                delivery_attempt_id = ?11, tool_call_id = ?12, draft_task_id = ?13,
+                audit_event_id = ?14, blocked_reason = ?15, degraded_reason = ?16,
+                execution_state = 'SUCCEEDED', action_state = 'COMPLETED',
+                next_attempt_at = NULL, claimed_by = NULL, lease_expires_at = NULL,
+                last_heartbeat_at = NULL, execution_timeout_at = NULL,
+                last_error_code = NULL, sanitized_error = '', failure_class = NULL,
+                dead_lettered_at = NULL, recovery_note = NULL, updated_at = ?17
+            WHERE scheduled_automation_run_id = ?1
+              AND execution_state = 'EXECUTING'
+              AND action_state = 'STARTED'
+              AND claimed_by = ?2
+              AND fencing_token = ?3
+              AND lease_expires_at > ?17
+              AND execution_timeout_at > ?17
+            "#,
+        )
+        .bind(&request.claim.work_id)
+        .bind(&request.claim.holder_id)
+        .bind(i64::try_from(request.claim.fencing_token)?)
+        .bind(run.kind.as_str())
+        .bind(run.state.as_str())
+        .bind(run.autonomy_decision_kind)
+        .bind(run.scheduler_gate_policy)
+        .bind(run.scheduler_gate_reason)
+        .bind(run.prompt_guard_verdict)
+        .bind(run.approval_request_id)
+        .bind(run.delivery_attempt_id)
+        .bind(run.tool_call_id)
+        .bind(run.draft_task_id)
+        .bind(run.audit_event_id)
+        .bind(run.blocked_reason)
+        .bind(run.degraded_reason)
+        .bind(completed_at)
+        .execute(&self.pool)
+        .await?;
+        if result.rows_affected() == 1 {
+            Ok(SchedulerMutationOutcome::Applied)
+        } else {
+            classify_scheduled_automation_mutation_miss(&self.pool, &request.claim).await
+        }
     }
 
     async fn fail_scheduled_automation_run(
         &self,
-        _request: ScheduledAutomationFailureRequest,
+        request: ScheduledAutomationFailureRequest,
     ) -> Result<SchedulerMutationOutcome> {
-        Ok(SchedulerMutationOutcome::InvalidState)
+        if request.claim.work_kind != SchedulerWorkKind::ScheduledAutomation {
+            return Ok(SchedulerMutationOutcome::InvalidState);
+        }
+        anyhow::ensure!(
+            request.sanitized_error.len() <= 256,
+            "sanitized scheduler error exceeds 256 bytes"
+        );
+        let _retry_policy = request.retry_policy;
+        let failed_at = format_timestamp(request.failed_at)?;
+        let fence = i64::try_from(request.claim.fencing_token)?;
+        let result = match request.retry_disposition {
+            SchedulerRetryDisposition::RetryScheduled => {
+                let Some(next_attempt_at) = request.next_attempt_at else {
+                    return Ok(SchedulerMutationOutcome::InvalidState);
+                };
+                if next_attempt_at <= request.failed_at {
+                    return Ok(SchedulerMutationOutcome::InvalidState);
+                }
+                sqlx::query(
+                    r#"
+                    UPDATE scheduled_automation_runs
+                    SET execution_state = 'RETRY_SCHEDULED', action_state = 'RESERVED',
+                        next_attempt_at = ?7, last_error_code = ?4,
+                        sanitized_error = ?5, failure_class = ?6, recovery_note = ?8,
+                        claimed_by = NULL, lease_expires_at = NULL,
+                        last_heartbeat_at = NULL, execution_timeout_at = NULL,
+                        updated_at = ?9
+                    WHERE scheduled_automation_run_id = ?1
+                      AND execution_state IN ('CLAIMED', 'EXECUTING')
+                      AND claimed_by = ?2 AND fencing_token = ?3
+                      AND lease_expires_at > ?9 AND execution_timeout_at > ?9
+                      AND attempt_count < max_attempts
+                    "#,
+                )
+                .bind(&request.claim.work_id)
+                .bind(&request.claim.holder_id)
+                .bind(fence)
+                .bind(&request.error_code)
+                .bind(&request.sanitized_error)
+                .bind(request.failure_class.as_str())
+                .bind(format_timestamp(next_attempt_at)?)
+                .bind(request.recovery_note.as_deref())
+                .bind(&failed_at)
+                .execute(&self.pool)
+                .await?
+            }
+            SchedulerRetryDisposition::DeadLettered | SchedulerRetryDisposition::NoRetry => {
+                sqlx::query(
+                    r#"
+                    UPDATE scheduled_automation_runs
+                    SET execution_state = 'DEAD_LETTERED', next_attempt_at = NULL,
+                        last_error_code = ?4, sanitized_error = ?5, failure_class = ?6,
+                        recovery_note = ?7, dead_lettered_at = ?8,
+                        claimed_by = NULL, lease_expires_at = NULL,
+                        last_heartbeat_at = NULL, execution_timeout_at = NULL,
+                        updated_at = ?8
+                    WHERE scheduled_automation_run_id = ?1
+                      AND execution_state IN ('CLAIMED', 'EXECUTING')
+                      AND claimed_by = ?2 AND fencing_token = ?3
+                      AND lease_expires_at > ?8 AND execution_timeout_at > ?8
+                    "#,
+                )
+                .bind(&request.claim.work_id)
+                .bind(&request.claim.holder_id)
+                .bind(fence)
+                .bind(&request.error_code)
+                .bind(&request.sanitized_error)
+                .bind(request.failure_class.as_str())
+                .bind(request.recovery_note.as_deref())
+                .bind(&failed_at)
+                .execute(&self.pool)
+                .await?
+            }
+            SchedulerRetryDisposition::RecoveryRequired => {
+                sqlx::query(
+                    r#"
+                    UPDATE scheduled_automation_runs
+                    SET execution_state = 'RECOVERY_REQUIRED', action_state = 'OUTCOME_UNKNOWN',
+                        next_attempt_at = NULL, last_error_code = ?4,
+                        sanitized_error = ?5, failure_class = ?6, recovery_note = ?7,
+                        claimed_by = NULL, lease_expires_at = NULL,
+                        last_heartbeat_at = NULL, execution_timeout_at = NULL,
+                        updated_at = ?8
+                    WHERE scheduled_automation_run_id = ?1
+                      AND execution_state IN ('CLAIMED', 'EXECUTING')
+                      AND claimed_by = ?2 AND fencing_token = ?3
+                      AND lease_expires_at > ?8 AND execution_timeout_at > ?8
+                    "#,
+                )
+                .bind(&request.claim.work_id)
+                .bind(&request.claim.holder_id)
+                .bind(fence)
+                .bind(&request.error_code)
+                .bind(&request.sanitized_error)
+                .bind(request.failure_class.as_str())
+                .bind(request.recovery_note.as_deref())
+                .bind(&failed_at)
+                .execute(&self.pool)
+                .await?
+            }
+        };
+        if result.rows_affected() == 1 {
+            Ok(SchedulerMutationOutcome::Applied)
+        } else {
+            classify_scheduled_automation_mutation_miss(&self.pool, &request.claim).await
+        }
     }
 
     async fn recover_expired_scheduled_automation_runs(
         &self,
-        _request: ScheduledAutomationRecoveryRequest,
+        request: ScheduledAutomationRecoveryRequest,
     ) -> Result<ScheduledAutomationRecoverySummary> {
-        Ok(ScheduledAutomationRecoverySummary::default())
+        anyhow::ensure!(
+            (1..=100).contains(&request.limit),
+            "recovery limit must be between 1 and 100"
+        );
+        let now = format_timestamp(request.now)?;
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(
+            r#"
+            SELECT scheduled_automation_run_id, kind, execution_state, attempt_count, max_attempts
+            FROM scheduled_automation_runs
+            WHERE execution_state IN ('CLAIMED', 'EXECUTING')
+              AND (lease_expires_at <= ?1 OR execution_timeout_at <= ?1)
+            ORDER BY COALESCE(lease_expires_at, execution_timeout_at), scheduled_automation_run_id
+            LIMIT ?2
+            "#,
+        )
+        .bind(&now)
+        .bind(i64::try_from(request.limit)?)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut summary = ScheduledAutomationRecoverySummary::default();
+        for row in rows {
+            let run_id = row.get::<String, _>("scheduled_automation_run_id");
+            let kind = row.get::<String, _>("kind");
+            let state = row.get::<String, _>("execution_state");
+            let attempt = u32::try_from(row.get::<i64, _>("attempt_count"))?;
+            let max_attempts = u32::try_from(row.get::<i64, _>("max_attempts"))?;
+            let result = if state == "CLAIMED" && attempt < max_attempts {
+                sqlx::query(
+                    r#"
+                    UPDATE scheduled_automation_runs
+                    SET execution_state = 'RETRY_SCHEDULED', action_state = 'RESERVED',
+                        next_attempt_at = ?2, last_error_code = 'scheduler.lease.expired',
+                        sanitized_error = 'scheduled automation lease expired before effect',
+                        failure_class = 'LEASE_LOST',
+                        recovery_note = 'scheduler.recovery.lease_expired_before_effect',
+                        claimed_by = NULL, lease_expires_at = NULL,
+                        last_heartbeat_at = NULL, execution_timeout_at = NULL,
+                        updated_at = ?2
+                    WHERE scheduled_automation_run_id = ?1 AND execution_state = 'CLAIMED'
+                      AND (lease_expires_at <= ?2 OR execution_timeout_at <= ?2)
+                    "#,
+                )
+                .bind(&run_id)
+                .bind(&now)
+                .execute(&mut *tx)
+                .await?
+            } else if state == "CLAIMED" {
+                sqlx::query(
+                    r#"
+                    UPDATE scheduled_automation_runs
+                    SET execution_state = 'DEAD_LETTERED', next_attempt_at = NULL,
+                        last_error_code = 'scheduler.lease.expired',
+                        sanitized_error = 'scheduled automation lease expired before effect',
+                        failure_class = 'LEASE_LOST',
+                        recovery_note = 'scheduler.recovery.lease_expired_before_effect',
+                        dead_lettered_at = ?2, claimed_by = NULL, lease_expires_at = NULL,
+                        last_heartbeat_at = NULL, execution_timeout_at = NULL,
+                        updated_at = ?2
+                    WHERE scheduled_automation_run_id = ?1 AND execution_state = 'CLAIMED'
+                      AND (lease_expires_at <= ?2 OR execution_timeout_at <= ?2)
+                    "#,
+                )
+                .bind(&run_id)
+                .bind(&now)
+                .execute(&mut *tx)
+                .await?
+            } else {
+                let recovery_note = if kind == "SCOPED_TOOL_EXECUTION" {
+                    "scheduler.recovery.non_idempotent_outcome_unknown"
+                } else {
+                    "scheduler.recovery.idempotent_outcome_unknown"
+                };
+                sqlx::query(
+                    r#"
+                    UPDATE scheduled_automation_runs
+                    SET execution_state = 'RECOVERY_REQUIRED', action_state = 'OUTCOME_UNKNOWN',
+                        next_attempt_at = NULL,
+                        last_error_code = 'scheduler.execution.outcome_unknown',
+                        sanitized_error = 'scheduled automation outcome is unknown after lease expiry',
+                        failure_class = 'OUTCOME_UNKNOWN', recovery_note = ?3,
+                        claimed_by = NULL, lease_expires_at = NULL,
+                        last_heartbeat_at = NULL, execution_timeout_at = NULL,
+                        updated_at = ?2
+                    WHERE scheduled_automation_run_id = ?1 AND execution_state = 'EXECUTING'
+                      AND (lease_expires_at <= ?2 OR execution_timeout_at <= ?2)
+                    "#,
+                )
+                .bind(&run_id)
+                .bind(&now)
+                .bind(recovery_note)
+                .execute(&mut *tx)
+                .await?
+            };
+            if result.rows_affected() == 1 {
+                if state == "CLAIMED" && attempt < max_attempts {
+                    summary.retry_scheduled_count += 1;
+                } else if state == "CLAIMED" {
+                    summary.dead_lettered_count += 1;
+                } else {
+                    summary.recovery_required_count += 1;
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(summary)
     }
     async fn upsert_scheduled_automation_run(
         &self,
@@ -1137,6 +1561,33 @@ fn map_goal_memory_link_row(row: sqlx::sqlite::SqliteRow) -> Result<GoalMemoryLi
     })
 }
 
+async fn classify_scheduled_automation_mutation_miss(
+    pool: &sqlx::SqlitePool,
+    claim: &SchedulerClaim,
+) -> Result<SchedulerMutationOutcome> {
+    let row = sqlx::query(
+        r#"
+        SELECT claimed_by, fencing_token
+        FROM scheduled_automation_runs
+        WHERE scheduled_automation_run_id = ?1
+        "#,
+    )
+    .bind(&claim.work_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(SchedulerMutationOutcome::NotFound);
+    };
+    let claimed_by = row.get::<Option<String>, _>("claimed_by");
+    let fencing_token = u64::try_from(row.get::<i64, _>("fencing_token"))?;
+    if claimed_by.as_deref() != Some(claim.holder_id.as_str())
+        || fencing_token != claim.fencing_token
+    {
+        Ok(SchedulerMutationOutcome::StaleFence)
+    } else {
+        Ok(SchedulerMutationOutcome::InvalidState)
+    }
+}
 fn map_scheduled_automation_execution_row(
     row: sqlx::sqlite::SqliteRow,
 ) -> Result<ScheduledAutomationExecutionRecord> {
