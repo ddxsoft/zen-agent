@@ -9,6 +9,7 @@ use crate::{
     learning::service::LearningAppService,
     mcp::authorization::McpAuthorizationAppService,
     memory::service::MemoryAppService,
+    scheduler::{SchedulerRuntimeConfig, SchedulerTickSummary, SchedulerWorkerKind},
     session::service::{SessionAppService, SessionEventWatchRunner},
     stewardship::service::StewardshipAppService,
     task::service::{BackgroundSchedulerRunner, TaskAppService, TaskEventWatchRunner},
@@ -51,6 +52,82 @@ impl ZenAgentApp {
 
     pub fn background_scheduler_runner(&self) -> BackgroundSchedulerRunner {
         self.architecture().background_scheduler_runner()
+    }
+
+    pub async fn run_scheduler_worker_once(
+        &self,
+        kind: SchedulerWorkerKind,
+        runtime: &SchedulerRuntimeConfig,
+        now: time::OffsetDateTime,
+    ) -> anyhow::Result<SchedulerTickSummary> {
+        runtime.validate()?;
+        if !runtime.enabled {
+            return Ok(SchedulerTickSummary::default());
+        }
+        match kind {
+            SchedulerWorkerKind::BackgroundJob => {
+                self.architecture()
+                    .task_service()
+                    .run_configured_background_jobs_once(
+                        &format!("{}:background-job", runtime.holder_id),
+                        &runtime.background_jobs,
+                        &runtime.retry,
+                        now,
+                    )
+                    .await
+            }
+            SchedulerWorkerKind::StewardshipTrigger => {
+                if !runtime.stewardship_enabled || !runtime.stewardship_triggers.enabled {
+                    return Ok(SchedulerTickSummary::default());
+                }
+                let tick = self
+                    .architecture()
+                    .stewardship_service()
+                    .evaluate_follow_up_triggers(now, runtime.stewardship_triggers.batch_limit)
+                    .await?;
+                Ok(SchedulerTickSummary {
+                    inspected_count: tick.fired_trigger_count + tick.skipped_trigger_count,
+                    reserved_count: tick.ready_follow_up_count,
+                    executed_count: tick.fired_trigger_count,
+                    failed_count: tick.degraded_trigger_count,
+                    ..Default::default()
+                })
+            }
+            SchedulerWorkerKind::ScheduledAutomation => {
+                if !runtime.stewardship_enabled || !runtime.scheduled_automations.enabled {
+                    return Ok(SchedulerTickSummary::default());
+                }
+                let tick = self
+                    .architecture()
+                    .stewardship_service()
+                    .execute_configured_scheduled_automation_runs(
+                        self.architecture(),
+                        None,
+                        format!("{}:scheduled-automation", runtime.holder_id),
+                        now,
+                        runtime.scheduled_automations.clone(),
+                        runtime.retry.clone(),
+                    )
+                    .await?;
+                Ok(SchedulerTickSummary {
+                    claimed_count: tick.claimed_count,
+                    executed_count: tick.observed_count
+                        + tick.draft_created_count
+                        + tick.approval_created_count
+                        + tick.delivery_queued_count
+                        + tick.tool_executed_count
+                        + tick.blocked_count
+                        + tick.degraded_count,
+                    failed_count: tick.dead_lettered_count + tick.recovery_required_count,
+                    retry_scheduled_count: tick.retry_scheduled_count,
+                    dead_lettered_count: tick.dead_lettered_count,
+                    recovery_required_count: tick.recovery_required_count,
+                    stale_fence_count: tick.stale_fence_count,
+                    inspected_count: tick.inspected_count,
+                    ..Default::default()
+                })
+            }
+        }
     }
 
     pub fn task(&self) -> TaskAppService<'_, dyn TaskGraphRuntimeStore + '_> {

@@ -1001,6 +1001,10 @@ impl RuntimeArchitecture {
         crate::task::service::TaskEventWatchRunner::new(self.services.task.clone())
     }
 
+    pub(crate) fn task_service(&self) -> &TaskService {
+        self.services.task.as_ref()
+    }
+
     pub(crate) fn background_scheduler_runner(
         &self,
     ) -> crate::task::service::BackgroundSchedulerRunner {

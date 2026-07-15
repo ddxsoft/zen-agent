@@ -37,7 +37,10 @@ use crate::{
     build_bootstrap_workspace,
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     memory::workflow::write::sanitize_memory_write_text,
-    scheduler::recurrence::{MissedRunAction, RecurrenceCalculator},
+    scheduler::{
+        config::{SchedulerRetryConfig, SchedulerWorkerConfig},
+        recurrence::{MissedRunAction, RecurrenceCalculator},
+    },
     session::{
         api::SubmitPromptResult,
         workflow::{
@@ -64,9 +67,10 @@ use crate::{
             ScheduledAutomationTickResult, StewardshipGoalSnapshot, WatchTriggerSnapshot,
         },
         workflow::schedules::{
-            build_scheduled_automation_reservation, execute_due_scheduled_automation_runs,
-            list_upcoming_schedule_snapshots, parse_schedule_intent_text,
-            preview_schedule_snapshot, reject_schedule_intent_snapshot, DraftFollowUpResumeHandoff,
+            build_scheduled_automation_reservation, execute_configured_scheduled_automation_runs,
+            execute_due_scheduled_automation_runs, list_upcoming_schedule_snapshots,
+            parse_schedule_intent_text, preview_schedule_snapshot, reject_schedule_intent_snapshot,
+            ConfiguredScheduledAutomationRequest, DraftFollowUpResumeHandoff,
             ScheduledAutomationHandoff,
         },
     },
@@ -2325,6 +2329,57 @@ impl StewardshipService {
         let execution =
             execute_due_scheduled_automation_runs(self.deps.stewardship.as_ref(), handoff, request)
                 .await?;
+        for run in &execution.runs {
+            self.record_goal_memory_link_idempotent(
+                run.goal_id.clone(),
+                GoalMemoryLinkKind::ScheduledAutomationRun,
+                run.scheduled_automation_run_id.0.to_string(),
+                format!(
+                    "Scheduled automation run {} {} for trigger {} run {}",
+                    run.scheduled_automation_run_id.0,
+                    run.state.as_str(),
+                    run.watch_trigger_id.0,
+                    run.trigger_run_count
+                ),
+                format!("SCHEDULED_AUTOMATION_RUN:{}", run.dedupe_key),
+                90,
+            )
+            .await?;
+        }
+        let mut result =
+            ScheduledAutomationTickResult::from_runs(execution.inspected_count, &execution.runs);
+        result.deduped_count = execution.deduped_count;
+        result.missed_count = execution.missed_count;
+        result.claimed_count = execution.claimed_count;
+        result.retry_scheduled_count = execution.retry_scheduled_count;
+        result.dead_lettered_count = execution.dead_lettered_count;
+        result.recovery_required_count = execution.recovery_required_count;
+        result.reconciled_count = execution.reconciled_count;
+        result.stale_fence_count = execution.stale_fence_count;
+        Ok(result)
+    }
+
+    pub(crate) async fn execute_configured_scheduled_automation_runs(
+        &self,
+        handoff: &dyn ScheduledAutomationHandoff,
+        workspace_id: Option<String>,
+        holder_id: String,
+        now: OffsetDateTime,
+        worker: SchedulerWorkerConfig,
+        retry: SchedulerRetryConfig,
+    ) -> Result<ScheduledAutomationTickResult> {
+        let execution = execute_configured_scheduled_automation_runs(
+            self.deps.stewardship.as_ref(),
+            handoff,
+            ConfiguredScheduledAutomationRequest {
+                workspace_id,
+                holder_id,
+                now,
+                worker,
+                retry,
+            },
+        )
+        .await?;
         for run in &execution.runs {
             self.record_goal_memory_link_idempotent(
                 run.goal_id.clone(),

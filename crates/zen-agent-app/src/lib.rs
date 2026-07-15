@@ -156,6 +156,10 @@ pub use learning::skill_effectiveness::{
     SkillFeedbackFailureCategory, SkillFeedbackOperation, TerminalOutcomeFact,
     SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
 };
+pub use scheduler::{
+    SchedulerRetryConfig, SchedulerRuntimeConfig, SchedulerTickSummary, SchedulerWorkerConfig,
+    SchedulerWorkerKind,
+};
 pub use zen_agent_domain::SkillAuthoringPosture;
 
 pub use extensions::skill_prompt_renderer::{

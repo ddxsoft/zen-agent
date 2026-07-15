@@ -1,11 +1,7 @@
 use time::{Duration, OffsetDateTime};
 use zen_agent_domain::{BackgroundJobId, SchedulerFailureClass, SchedulerRetryDisposition};
 
-pub(crate) const BACKGROUND_JOB_BATCH_LIMIT: usize = 100;
-pub(crate) const BACKGROUND_JOB_LEASE_TTL: Duration = Duration::seconds(30);
-pub(crate) const BACKGROUND_JOB_EXECUTION_TIMEOUT: Duration = Duration::minutes(5);
-const RETRY_BASE_SECONDS: i64 = 5;
-const RETRY_MAX_SECONDS: i64 = 300;
+use super::config::SchedulerRetryConfig;
 
 pub(crate) fn retry_disposition(
     failure: SchedulerFailureClass,
@@ -27,20 +23,29 @@ pub(crate) fn retry_due_at(
     job_id: &BackgroundJobId,
     attempt_no: u32,
     now: OffsetDateTime,
+    retry: &SchedulerRetryConfig,
+) -> OffsetDateTime {
+    retry_due_at_for_uuid(&job_id.0, attempt_no, now, retry)
+}
+
+pub(crate) fn retry_due_at_for_uuid(
+    id: &uuid::Uuid,
+    attempt_no: u32,
+    now: OffsetDateTime,
+    retry: &SchedulerRetryConfig,
 ) -> OffsetDateTime {
     let exponent = attempt_no.saturating_sub(1).min(6);
-    let seconds = RETRY_BASE_SECONDS
-        .saturating_mul(1_i64 << exponent)
-        .min(RETRY_MAX_SECONDS);
+    let delay = retry
+        .base_delay
+        .saturating_mul(1_i32 << exponent)
+        .min(retry.max_delay);
     let jitter_ms = i64::from(
-        job_id
-            .0
-            .as_bytes()
+        id.as_bytes()
             .iter()
             .fold(0_u16, |sum, value| sum.wrapping_add(u16::from(*value)))
             % 1000,
     );
-    now + Duration::seconds(seconds) + Duration::milliseconds(jitter_ms)
+    now + delay + Duration::milliseconds(jitter_ms)
 }
 
 pub(crate) fn sanitize_scheduler_error(value: &str) -> String {
@@ -56,7 +61,7 @@ mod tests {
     use uuid::Uuid;
     use zen_agent_domain::{BackgroundJobId, SchedulerFailureClass, SchedulerRetryDisposition};
 
-    use super::{retry_disposition, retry_due_at, sanitize_scheduler_error};
+    use super::{retry_disposition, retry_due_at, sanitize_scheduler_error, SchedulerRetryConfig};
 
     #[test]
     fn retry_policy_uses_persisted_attempt_bounds() {
@@ -78,16 +83,33 @@ mod tests {
     fn retry_due_is_exponential_capped_and_deterministic() {
         let now = datetime!(2026-07-15 00:00:00 UTC);
         let zero = BackgroundJobId(Uuid::nil());
-        assert_eq!(retry_due_at(&zero, 1, now), now + Duration::seconds(5));
-        assert_eq!(retry_due_at(&zero, 2, now), now + Duration::seconds(10));
-        assert_eq!(retry_due_at(&zero, 20, now), now + Duration::seconds(300));
+        let retry = SchedulerRetryConfig {
+            max_attempts: 3,
+            base_delay: Duration::seconds(5),
+            max_delay: Duration::seconds(300),
+        };
+        assert_eq!(
+            retry_due_at(&zero, 1, now, &retry),
+            now + Duration::seconds(5)
+        );
+        assert_eq!(
+            retry_due_at(&zero, 2, now, &retry),
+            now + Duration::seconds(10)
+        );
+        assert_eq!(
+            retry_due_at(&zero, 20, now, &retry),
+            now + Duration::seconds(300)
+        );
 
         let one = BackgroundJobId(Uuid::from_u128(1));
         assert_eq!(
-            retry_due_at(&one, 1, now),
+            retry_due_at(&one, 1, now, &retry),
             now + Duration::seconds(5) + Duration::milliseconds(1)
         );
-        assert_eq!(retry_due_at(&one, 1, now), retry_due_at(&one, 1, now));
+        assert_eq!(
+            retry_due_at(&one, 1, now, &retry),
+            retry_due_at(&one, 1, now, &retry)
+        );
     }
 
     #[test]

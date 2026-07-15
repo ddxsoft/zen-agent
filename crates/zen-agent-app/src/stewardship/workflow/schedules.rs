@@ -12,10 +12,16 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ScheduledAutomationClaimRequest, ScheduledAutomationCompletionRequest,
-    ScheduledAutomationFailureRequest, ScheduledAutomationRecoveryRequest, StewardshipStorePort,
+    ScheduledAutomationFailureRequest, ScheduledAutomationLeaseRenewRequest,
+    ScheduledAutomationRecoveryRequest, StewardshipStorePort,
 };
 
-use crate::scheduler::recurrence::RecurrenceCalculator;
+use crate::scheduler::{
+    background_job::{retry_due_at_for_uuid, sanitize_scheduler_error},
+    config::{SchedulerRetryConfig, SchedulerWorkerConfig},
+    recurrence::RecurrenceCalculator,
+    worker::{run_with_lease_heartbeat, LeaseBoundWorkOutcome},
+};
 use crate::stewardship::{
     api::{
         DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
@@ -39,6 +45,15 @@ pub(crate) struct ScheduledAutomationExecution {
     pub reconciled_count: usize,
     pub stale_fence_count: usize,
     pub runs: Vec<ScheduledAutomationRun>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ConfiguredScheduledAutomationRequest {
+    pub workspace_id: Option<String>,
+    pub holder_id: String,
+    pub now: OffsetDateTime,
+    pub worker: SchedulerWorkerConfig,
+    pub retry: SchedulerRetryConfig,
 }
 
 #[async_trait]
@@ -202,10 +217,47 @@ pub(crate) async fn execute_due_scheduled_automation_runs(
     handoff: &dyn ScheduledAutomationHandoff,
     request: ExecuteScheduledAutomationRunsRequest,
 ) -> Result<ScheduledAutomationExecution> {
+    let runtime = crate::scheduler::config::SchedulerRuntimeConfig::manual_automation_defaults();
+    execute_configured_scheduled_automation_runs(
+        store,
+        handoff,
+        ConfiguredScheduledAutomationRequest {
+            workspace_id: Some(request.workspace_id),
+            holder_id: format!("{}:scheduled-automation", runtime.holder_id),
+            now: request.now,
+            worker: SchedulerWorkerConfig {
+                batch_limit: request.limit.max(1).min(100),
+                ..runtime.scheduled_automations
+            },
+            retry: runtime.retry,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn execute_configured_scheduled_automation_runs(
+    store: &(dyn StewardshipStorePort + Send + Sync),
+    handoff: &dyn ScheduledAutomationHandoff,
+    request: ConfiguredScheduledAutomationRequest,
+) -> Result<ScheduledAutomationExecution> {
+    if !request.worker.enabled {
+        return Ok(ScheduledAutomationExecution {
+            inspected_count: 0,
+            deduped_count: 0,
+            missed_count: 0,
+            claimed_count: 0,
+            retry_scheduled_count: 0,
+            dead_lettered_count: 0,
+            recovery_required_count: 0,
+            reconciled_count: 0,
+            stale_fence_count: 0,
+            runs: Vec::new(),
+        });
+    }
     let recovery = store
         .recover_expired_scheduled_automation_runs(ScheduledAutomationRecoveryRequest {
             now: request.now,
-            limit: 100,
+            limit: request.worker.batch_limit,
         })
         .await?;
     let mut execution = ScheduledAutomationExecution {
@@ -220,18 +272,17 @@ pub(crate) async fn execute_due_scheduled_automation_runs(
         stale_fence_count: 0,
         runs: Vec::new(),
     };
-    let holder_id = format!("scheduled-automation-tick:{}", Uuid::new_v4());
-    let mut remaining = request.limit.max(1);
+    let mut remaining = request.worker.batch_limit;
     while remaining > 0 {
         let mut claimed = store
             .claim_scheduled_automation_runs(ScheduledAutomationClaimRequest {
-                workspace_id: Some(request.workspace_id.clone()),
-                holder_id: holder_id.clone(),
+                workspace_id: request.workspace_id.clone(),
+                holder_id: request.holder_id.clone(),
                 now: request.now,
                 limit: 1,
-                max_attempts: 3,
-                lease_ttl: Duration::minutes(5),
-                execution_timeout: Duration::minutes(10),
+                max_attempts: request.retry.max_attempts,
+                lease_ttl: request.worker.lease_ttl,
+                execution_timeout: request.worker.execution_timeout,
             })
             .await?;
         let Some(claimed) = claimed.pop() else {
@@ -276,7 +327,7 @@ pub(crate) async fn execute_due_scheduled_automation_runs(
             continue;
         }
 
-        let dispatched: Result<ScheduledAutomationRun> = async {
+        let dispatched = async {
             if let Some(reason) = dependency_error {
                 let mut outcome = claimed.run.clone();
                 outcome.state = ScheduledAutomationRunState::Blocked;
@@ -377,8 +428,35 @@ pub(crate) async fn execute_due_scheduled_automation_runs(
                     }
                 }
             }
-        }
-        .await;
+        };
+        let heartbeat_claim = context.claim.clone();
+        let lease_ttl = request.worker.lease_ttl;
+        let dispatched = match run_with_lease_heartbeat(
+            lease_ttl,
+            move |heartbeat_now| {
+                let claim = heartbeat_claim.clone();
+                async move {
+                    store
+                        .renew_scheduled_automation_lease(ScheduledAutomationLeaseRenewRequest {
+                            claim,
+                            now: heartbeat_now,
+                            renewed_until: heartbeat_now + lease_ttl,
+                        })
+                        .await
+                }
+            },
+            dispatched,
+        )
+        .await
+        {
+            LeaseBoundWorkOutcome::Completed(result) => result,
+            LeaseBoundWorkOutcome::LeaseLost => {
+                execution.stale_fence_count += 1;
+                execution.recovery_required_count += 1;
+                continue;
+            }
+            LeaseBoundWorkOutcome::HeartbeatFailed(error) => Err(error),
+        };
 
         match dispatched {
             Ok(mut outcome) => {
@@ -429,7 +507,12 @@ pub(crate) async fn execute_due_scheduled_automation_runs(
                         },
                         retry_disposition: disposition,
                         next_attempt_at: (disposition == SchedulerRetryDisposition::RetryScheduled)
-                            .then_some(request.now + Duration::seconds(30)),
+                            .then(|| retry_due_at_for_uuid(
+                                &claimed.run.scheduled_automation_run_id.0,
+                                context.claim.attempt_no,
+                                request.now,
+                                &request.retry,
+                            )),
                         recovery_note: is_tool.then(|| {
                             "tool action started without terminal evidence; operator reconciliation required"
                                 .to_owned()
@@ -468,16 +551,6 @@ async fn claimed_trigger(
         .ok_or_else(|| anyhow!("scheduled automation trigger is missing"))
 }
 
-fn sanitize_scheduler_error(value: &str) -> String {
-    let mut sanitized = String::new();
-    for character in value.chars() {
-        if sanitized.len() + character.len_utf8() > 256 {
-            break;
-        }
-        sanitized.push(character);
-    }
-    sanitized
-}
 pub(crate) fn build_scheduled_automation_reservation(
     trigger: &WatchTrigger,
     follow_up: &FollowUpTask,

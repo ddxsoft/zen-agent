@@ -854,6 +854,37 @@ async fn observe_only_scheduled_automation_records_run_without_side_effects() ->
 }
 
 #[tokio::test]
+async fn configured_global_automation_worker_executes_reserved_run() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m4-configured-global-automation");
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_app()
+        .await?;
+    let (_goal_id, trigger_id) =
+        create_approved_recurring_trigger_for_level(&service, "OBSERVE_ONLY").await?;
+    let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
+    service
+        .stewardship()
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+    let mut runtime = zen_agent_app::SchedulerRuntimeConfig::manual_automation_defaults();
+    runtime.holder_id = "configured-global-test".to_owned();
+    runtime.scheduled_automations.batch_limit = 10;
+    runtime.scheduled_automations.max_concurrency = 2;
+
+    let tick = service
+        .run_scheduler_worker_once(
+            zen_agent_app::SchedulerWorkerKind::ScheduledAutomation,
+            &runtime,
+            due + Duration::minutes(2),
+        )
+        .await?;
+    assert_eq!(tick.claimed_count, 1);
+    assert_eq!(tick.executed_count, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn draft_only_scheduled_automation_creates_draft_and_no_delivery_attempt(
 ) -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m6-draft-only");

@@ -2,6 +2,9 @@ use anyhow::Result;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_app::{
+    SchedulerRetryConfig, SchedulerRuntimeConfig, SchedulerWorkerConfig, SchedulerWorkerKind,
+};
 use zen_agent_domain::{
     BackgroundJobId, BackgroundJobLifecycleState, SchedulerExecutionState, SchedulerMutationOutcome,
 };
@@ -9,6 +12,53 @@ use zen_agent_ports::{
     BackgroundJobClaimRequest, BackgroundJobCompletionRequest, BackgroundJobRecoveryRequest,
     BackgroundJobStorePort,
 };
+
+#[tokio::test]
+async fn configured_runner_honors_batch_limit_and_attempt_budget() -> Result<()> {
+    let db_url = temp_sqlite_database_url("app-configured-runner");
+    let app = build_app(&db_url).await?;
+    let started = app.session().start_session().await?;
+    for index in 0..3 {
+        app.session()
+            .submit_prompt(
+                started.session_id.clone(),
+                format!("background:echo configured {index}"),
+            )
+            .await?;
+    }
+    let worker = SchedulerWorkerConfig {
+        enabled: true,
+        interval: std::time::Duration::from_millis(100),
+        batch_limit: 2,
+        max_concurrency: 1,
+        lease_ttl: Duration::seconds(30),
+        execution_timeout: Duration::minutes(5),
+    };
+    let runtime = SchedulerRuntimeConfig {
+        enabled: true,
+        holder_id: "configured-test".to_owned(),
+        shutdown_grace: std::time::Duration::from_secs(5),
+        background_jobs: worker.clone(),
+        stewardship_enabled: false,
+        stewardship_triggers: worker.clone(),
+        scheduled_automations: worker,
+        retry: SchedulerRetryConfig {
+            max_attempts: 5,
+            base_delay: Duration::seconds(2),
+            max_delay: Duration::seconds(20),
+        },
+    };
+    let now = OffsetDateTime::now_utc() + Duration::seconds(1);
+    let first = app
+        .run_scheduler_worker_once(SchedulerWorkerKind::BackgroundJob, &runtime, now)
+        .await?;
+    assert_eq!(first.claimed_count, 2);
+    let second = app
+        .run_scheduler_worker_once(SchedulerWorkerKind::BackgroundJob, &runtime, now)
+        .await?;
+    assert_eq!(second.claimed_count, 1);
+    Ok(())
+}
 
 #[tokio::test]
 async fn two_runtimes_share_database_and_execute_one_job_once() -> Result<()> {

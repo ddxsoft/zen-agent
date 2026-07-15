@@ -26,9 +26,9 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobClaimRequest, BackgroundJobCompletionRequest,
-    BackgroundJobFailureRequest, BackgroundJobRecoveryRequest, BackgroundJobStorePort,
-    ClaimedBackgroundJob, LearningIntentStorePort, MemoryDepositionStorePort, MemoryStorePort,
-    TaskEventStorePort, TaskStorePort,
+    BackgroundJobFailureRequest, BackgroundJobLeaseRenewRequest, BackgroundJobRecoveryRequest,
+    BackgroundJobStorePort, ClaimedBackgroundJob, LearningIntentStorePort,
+    MemoryDepositionStorePort, MemoryStorePort, TaskEventStorePort, TaskStorePort,
 };
 
 use crate::{
@@ -52,9 +52,13 @@ use crate::{
         deposition::build_memory_deposition_candidate,
         write::admit_memory_record_write,
     },
-    scheduler::background_job::{
-        retry_disposition, retry_due_at, sanitize_scheduler_error, BACKGROUND_JOB_BATCH_LIMIT,
-        BACKGROUND_JOB_EXECUTION_TIMEOUT, BACKGROUND_JOB_LEASE_TTL,
+    scheduler::background_job::{retry_disposition, retry_due_at, sanitize_scheduler_error},
+    scheduler::{
+        config::{SchedulerRetryConfig, SchedulerRuntimeConfig, SchedulerWorkerConfig},
+        worker::{
+            run_with_lease_heartbeat, LeaseBoundWorkOutcome, SchedulerClaimOutcome,
+            SchedulerTickSummary,
+        },
     },
     session::api::SubmitPromptResult,
     shared::time::format_rfc3339,
@@ -583,46 +587,142 @@ impl TaskService {
         &self,
         now: OffsetDateTime,
     ) -> Result<SchedulerTickResult> {
+        let runtime = SchedulerRuntimeConfig::manual_background_defaults();
+        let summary = self
+            .run_configured_background_jobs_once(
+                &format!("{}:background-job", runtime.holder_id),
+                &runtime.background_jobs,
+                &runtime.retry,
+                now,
+            )
+            .await?;
+        Ok(SchedulerTickResult {
+            executed_job_count: summary.executed_count,
+            failed_job_count: summary.failed_count,
+            claimed_job_count: summary.claimed_count,
+            retry_scheduled_count: summary.retry_scheduled_count,
+            dead_lettered_count: summary.dead_lettered_count,
+            recovery_required_count: summary.recovery_required_count,
+            stale_fence_count: summary.stale_fence_count,
+        })
+    }
+
+    pub(crate) async fn run_configured_background_jobs_once(
+        &self,
+        holder_id: &str,
+        worker: &SchedulerWorkerConfig,
+        retry: &SchedulerRetryConfig,
+        now: OffsetDateTime,
+    ) -> Result<SchedulerTickSummary> {
+        if !worker.enabled {
+            return Ok(SchedulerTickSummary::default());
+        }
         let recovery = self
             .deps
             .background_jobs
             .recover_expired_background_jobs(BackgroundJobRecoveryRequest {
                 now,
-                limit: BACKGROUND_JOB_BATCH_LIMIT,
+                limit: worker.batch_limit,
             })
             .await?;
-        let mut result = SchedulerTickResult {
-            executed_job_count: 0,
-            failed_job_count: 0,
-            claimed_job_count: 0,
+        let mut summary = SchedulerTickSummary {
             retry_scheduled_count: recovery.retry_scheduled_count,
             dead_lettered_count: recovery.dead_lettered_count,
             recovery_required_count: recovery.recovery_required_count,
-            stale_fence_count: 0,
+            ..Default::default()
         };
-        let holder_id = format!("manual-background-tick:{}", Uuid::new_v4());
-        for _ in 0..BACKGROUND_JOB_BATCH_LIMIT {
-            let mut claims = self
+        let mut remaining = worker.batch_limit;
+        while remaining > 0 {
+            let slice = remaining.min(worker.max_concurrency);
+            let claims = self
                 .deps
                 .background_jobs
                 .claim_due_background_jobs(BackgroundJobClaimRequest {
-                    holder_id: holder_id.clone(),
+                    holder_id: holder_id.to_owned(),
                     now,
-                    limit: 1,
-                    max_attempts: 3,
-                    lease_ttl: BACKGROUND_JOB_LEASE_TTL,
-                    execution_timeout: BACKGROUND_JOB_EXECUTION_TIMEOUT,
+                    limit: slice,
+                    max_attempts: retry.max_attempts,
+                    lease_ttl: worker.lease_ttl,
+                    execution_timeout: worker.execution_timeout,
                 })
                 .await?;
-            let Some(claimed) = claims.pop() else {
+            if claims.is_empty() {
                 break;
-            };
-            result.claimed_job_count += 1;
-            result.executed_job_count += 1;
-            self.execute_claimed_background_job(claimed, now, &mut result)
-                .await;
+            }
+            remaining -= claims.len();
+            summary.claimed_count += claims.len();
+            let mut tasks = tokio::task::JoinSet::new();
+            for claimed in claims {
+                let service = self.clone();
+                let store = self.deps.background_jobs.clone();
+                let heartbeat_claim = claimed.claim.clone();
+                let lease_ttl = worker.lease_ttl;
+                let retry = retry.clone();
+                tasks.spawn(async move {
+                    let renew_claim = heartbeat_claim.clone();
+                    run_with_lease_heartbeat(
+                        lease_ttl,
+                        move |heartbeat_now| {
+                            let store = store.clone();
+                            let claim = renew_claim.clone();
+                            async move {
+                                store
+                                    .renew_background_job_lease(BackgroundJobLeaseRenewRequest {
+                                        claim,
+                                        now: heartbeat_now,
+                                        renewed_until: heartbeat_now + lease_ttl,
+                                    })
+                                    .await
+                            }
+                        },
+                        async move {
+                            let mut result = SchedulerTickResult {
+                                executed_job_count: 1,
+                                failed_job_count: 0,
+                                claimed_job_count: 1,
+                                retry_scheduled_count: 0,
+                                dead_lettered_count: 0,
+                                recovery_required_count: 0,
+                                stale_fence_count: 0,
+                            };
+                            service
+                                .execute_claimed_background_job(claimed, now, &retry, &mut result)
+                                .await;
+                            Ok(SchedulerClaimOutcome {
+                                executed_count: result.executed_job_count,
+                                failed_count: result.failed_job_count,
+                                retry_scheduled_count: result.retry_scheduled_count,
+                                dead_lettered_count: result.dead_lettered_count,
+                                recovery_required_count: result.recovery_required_count,
+                                stale_fence_count: result.stale_fence_count,
+                            })
+                        },
+                    )
+                    .await
+                });
+            }
+            while let Some(joined) = tasks.join_next().await {
+                match joined {
+                    Ok(LeaseBoundWorkOutcome::Completed(Ok(outcome))) => {
+                        summary.fold_claim(outcome)
+                    }
+                    Ok(LeaseBoundWorkOutcome::LeaseLost) => {
+                        summary.stale_fence_count += 1;
+                        summary.recovery_required_count += 1;
+                    }
+                    Ok(LeaseBoundWorkOutcome::HeartbeatFailed(error)) => {
+                        let _ = error;
+                        summary.failed_count += 1;
+                        summary.recovery_required_count += 1;
+                    }
+                    Ok(LeaseBoundWorkOutcome::Completed(Err(_))) | Err(_) => {
+                        summary.failed_count += 1;
+                        summary.recovery_required_count += 1;
+                    }
+                }
+            }
         }
-        Ok(result)
+        Ok(summary)
     }
     pub(crate) async fn register_memory_archivist_threshold_check(
         &self,
@@ -902,6 +1002,7 @@ impl TaskService {
         &self,
         claimed: ClaimedBackgroundJob,
         now: OffsetDateTime,
+        retry: &SchedulerRetryConfig,
         result: &mut SchedulerTickResult,
     ) {
         let task = match self.deps.tasks.get_task(&claimed.job.task_id).await {
@@ -913,6 +1014,7 @@ impl TaskService {
                     now,
                     "task not found for background job".to_owned(),
                     SchedulerFailureClass::PermanentInput,
+                    retry,
                     result,
                 )
                 .await;
@@ -925,6 +1027,7 @@ impl TaskService {
                     now,
                     error.to_string(),
                     SchedulerFailureClass::RetryableDependency,
+                    retry,
                     result,
                 )
                 .await;
@@ -938,6 +1041,7 @@ impl TaskService {
                 now,
                 error.to_string(),
                 SchedulerFailureClass::PermanentInput,
+                retry,
                 result,
             )
             .await;
@@ -970,6 +1074,7 @@ impl TaskService {
                     now,
                     error.to_string(),
                     SchedulerFailureClass::OutcomeUnknown,
+                    retry,
                     result,
                 )
                 .await;
@@ -996,6 +1101,7 @@ impl TaskService {
                             now,
                             error.to_string(),
                             SchedulerFailureClass::OutcomeUnknown,
+                            retry,
                             result,
                         )
                         .await;
@@ -1011,6 +1117,7 @@ impl TaskService {
                 now,
                 error.to_string(),
                 SchedulerFailureClass::OutcomeUnknown,
+                retry,
                 result,
             )
             .await;
@@ -1034,6 +1141,7 @@ impl TaskService {
                     now,
                     error.to_string(),
                     SchedulerFailureClass::OutcomeUnknown,
+                    retry,
                     result,
                 )
                 .await;
@@ -1070,6 +1178,7 @@ impl TaskService {
                                     now,
                                     error.to_string(),
                                     SchedulerFailureClass::OutcomeUnknown,
+                                    retry,
                                     result,
                                 )
                                 .await;
@@ -1085,6 +1194,7 @@ impl TaskService {
                         now,
                         error.to_string(),
                         SchedulerFailureClass::OutcomeUnknown,
+                        retry,
                         result,
                     )
                     .await;
@@ -1108,6 +1218,7 @@ impl TaskService {
                             now,
                             error.to_string(),
                             SchedulerFailureClass::OutcomeUnknown,
+                            retry,
                             result,
                         )
                         .await;
@@ -1159,6 +1270,7 @@ impl TaskService {
                     now,
                     error.to_string(),
                     SchedulerFailureClass::OutcomeUnknown,
+                    retry,
                     result,
                 )
                 .await;
@@ -1190,6 +1302,7 @@ impl TaskService {
         now: OffsetDateTime,
         error: String,
         failure_class: SchedulerFailureClass,
+        retry: &SchedulerRetryConfig,
         result: &mut SchedulerTickResult,
     ) {
         result.failed_job_count += 1;
@@ -1204,6 +1317,7 @@ impl TaskService {
                     &claimed.job.background_job_id,
                     claimed.claim.attempt_no,
                     now,
+                    retry,
                 )
             });
         let recovery_note = (disposition == SchedulerRetryDisposition::RecoveryRequired)
