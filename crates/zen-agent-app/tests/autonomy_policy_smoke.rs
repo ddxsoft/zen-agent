@@ -322,6 +322,15 @@ async fn ask_before_action_scheduled_automation_creates_approval_request() -> an
         .approval_request_id
         .clone()
         .expect("approval request id");
+    let execution = store
+        .get_scheduled_automation_execution(&runs[0].scheduled_automation_run_id)
+        .await?
+        .expect("execution");
+    assert_eq!(
+        approval_id,
+        zen_agent_domain::scheduled_action_uuid(&execution.action_identity, "approval-request")
+            .to_string()
+    );
     let approval = service
         .task()
         .get_approval_request(approval_id)

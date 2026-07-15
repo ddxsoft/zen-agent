@@ -1940,13 +1940,14 @@ impl TaskCommands for TaskService {
         &self,
         session: &zen_agent_domain::SessionRecord,
         prompt_text: String,
+        reserved_task_id: Option<TaskId>,
     ) -> Result<TaskExecutionState> {
         let now = OffsetDateTime::now_utc();
         let task = self
             .deps
             .tasks
             .create_task(TaskRecord {
-                task_id: TaskId(Uuid::new_v4()),
+                task_id: reserved_task_id.unwrap_or_else(|| TaskId(Uuid::new_v4())),
                 session_id: session.session_id.clone(),
                 workspace_id: session.workspace_id.clone(),
                 input_text: prompt_text.clone(),

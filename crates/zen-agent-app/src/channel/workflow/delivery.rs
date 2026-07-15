@@ -62,17 +62,47 @@ pub async fn queue_scheduled_channel_response(
     session_id: &str,
     workspace_id: String,
     source_reference_id: String,
+    reservation_id: DeliveryAttemptId,
     body_text: String,
 ) -> Result<QueuedChannelDeliverySnapshot> {
-    queue_sourced_channel_assistant_response(
+    if let Some(existing) = channels.get_delivery_attempt(&reservation_id).await? {
+        return Ok(QueuedChannelDeliverySnapshot {
+            channel_trace_id: existing
+                .channel_trace_id
+                .as_ref()
+                .map(|trace_id| trace_id.0.to_string()),
+            egress_event_id: existing.egress_event_id.0.to_string(),
+            delivery_attempt_id: existing.delivery_attempt_id.0.to_string(),
+            delivery_state: existing.state.as_str().to_owned(),
+        });
+    }
+    let queued = queue_sourced_channel_assistant_response(
         channels,
         session_id,
         workspace_id,
         source_reference_id,
         ChannelDeliveryPurpose::Scheduled,
         body_text,
+        reservation_id.clone(),
     )
-    .await
+    .await;
+    match queued {
+        Ok(snapshot) => Ok(snapshot),
+        Err(error) => {
+            if let Some(existing) = channels.get_delivery_attempt(&reservation_id).await? {
+                return Ok(QueuedChannelDeliverySnapshot {
+                    channel_trace_id: existing
+                        .channel_trace_id
+                        .as_ref()
+                        .map(|trace_id| trace_id.0.to_string()),
+                    egress_event_id: existing.egress_event_id.0.to_string(),
+                    delivery_attempt_id: existing.delivery_attempt_id.0.to_string(),
+                    delivery_state: existing.state.as_str().to_owned(),
+                });
+            }
+            Err(error)
+        }
+    }
 }
 
 pub async fn queue_delegated_channel_response(
@@ -89,6 +119,7 @@ pub async fn queue_delegated_channel_response(
         source_reference_id,
         ChannelDeliveryPurpose::Delegated,
         body_text,
+        DeliveryAttemptId(Uuid::new_v4()),
     )
     .await
 }
@@ -100,6 +131,7 @@ async fn queue_sourced_channel_assistant_response(
     source_reference_id: String,
     purpose: ChannelDeliveryPurpose,
     body_text: String,
+    reservation_id: DeliveryAttemptId,
 ) -> Result<QueuedChannelDeliverySnapshot> {
     let session_id = zen_agent_domain::SessionId(Uuid::parse_str(session_id)?);
     let Some(thread) = channels
@@ -126,7 +158,7 @@ async fn queue_sourced_channel_assistant_response(
         thread,
         body_text,
         None,
-        DeliveryAttemptId(Uuid::new_v4()),
+        reservation_id,
         Some((purpose, evidence)),
     )
     .await

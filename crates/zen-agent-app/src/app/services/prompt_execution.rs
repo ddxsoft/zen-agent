@@ -74,7 +74,7 @@ impl PromptExecutionEngine {
             .await?;
         let prompt_context = prompt_context.prompt_context;
         let planned_task = executor
-            .create_submit_prompt_task(&session, prompt_text.clone())
+            .create_submit_prompt_task(&session, prompt_text.clone(), None)
             .await?;
         let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
         next_sequence_no = executor
@@ -131,6 +131,7 @@ impl PromptExecutionEngine {
             gateway_ingress,
             channel_evidence,
             prompt_mode,
+            reserved_task_id,
         } = input;
         let prompt_context = executor
             .load_submit_prompt_context(PreparedSubmitPromptContextInput {
@@ -139,7 +140,7 @@ impl PromptExecutionEngine {
             .await?;
         let prompt_context = prompt_context.prompt_context;
         let planned_task = executor
-            .create_submit_prompt_task(&session, prompt_text.clone())
+            .create_submit_prompt_task(&session, prompt_text.clone(), reserved_task_id)
             .await?;
         let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
         let evidence = executor

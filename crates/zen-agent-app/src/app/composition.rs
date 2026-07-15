@@ -118,22 +118,23 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    AssistantTurnCompletedPayload, AutonomyActionKind, AutonomyLevel,
+    scheduled_action_uuid, ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState,
+    ApprovalSafetyContext, AssistantTurnCompletedPayload, AutonomyActionKind, AutonomyLevel,
     ChannelDeliverySourceEvidence, ChannelPromptEvidenceRecordedPayload, CompressionLayer,
     ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextGuardState, ContextPolicySource,
-    ContextReductionPolicy, DelegationScopeId, ExecutableSourceLifecycleEvidence,
-    ExecutableSourceLifecycleSnapshot, ExperienceRecord, ExternalSourceId, ExternalSourceKind,
-    FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
-    LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy, McpAuthorizationState,
-    McpCatalogSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
-    PersonalBudgetLimit, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduleIntentId,
-    ScheduleIntentState, ScheduledAutomationRun, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SchedulerGatePolicy, SessionId, SkillContextAttachedPayload,
-    SkillContextBlock, SkillVersionId, StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId,
-    TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
+    ContextReductionPolicy, DelegationScopeId, DeliveryAttemptId,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, ExperienceRecord,
+    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind,
+    HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionMode,
+    LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot, McpServerCheckEvidence,
+    McpServerOperatorSnapshot, MemoryDepositionPolicy, MemoryEvidenceRetrievalScope,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall, PersonalBudgetLimit,
+    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
+    ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState,
+    SchedulerGatePolicy, SessionId, SkillContextAttachedPayload, SkillContextBlock, SkillVersionId,
+    StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState,
+    ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
     ToolOutputCompactionRule, ToolOutputContextProjectionRecord, WatchTrigger, WatchTriggerState,
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
@@ -2118,9 +2119,10 @@ impl RuntimeArchitecture {
         follow_up: &FollowUpTask,
         trigger: &WatchTrigger,
         schedule_intent: &ScheduleIntent,
-        dedupe_key: &str,
+        context: &crate::stewardship::workflow::schedules::ScheduledActionContext,
         now: time::OffsetDateTime,
     ) -> anyhow::Result<ScheduledAutomationRun> {
+        let dedupe_key = &context.action_identity;
         let target_channel = schedule_intent
             .target_channel_id
             .as_deref()
@@ -2230,6 +2232,7 @@ impl RuntimeArchitecture {
                 &follow_up.session_id.0.to_string(),
                 schedule_intent.workspace_id.clone(),
                 format!("schedule_intent:{}", schedule_intent.schedule_intent_id.0),
+                DeliveryAttemptId(scheduled_action_uuid(dedupe_key, "delivery-attempt")),
                 format!(
                     "scheduled automation update\n\ngoal: {}\nfollow_up: {}\naction: {}",
                     goal.title, follow_up.follow_up_task_id.0, schedule_intent.action_summary
@@ -2262,30 +2265,49 @@ impl RuntimeArchitecture {
         follow_up: &FollowUpTask,
         trigger: &WatchTrigger,
         schedule_intent: Option<&ScheduleIntent>,
-        dedupe_key: &str,
+        context: &crate::stewardship::workflow::schedules::ScheduledActionContext,
         now: time::OffsetDateTime,
     ) -> anyhow::Result<String> {
-        let task = self
+        let dedupe_key = &context.action_identity;
+        let task_id = TaskId(scheduled_action_uuid(dedupe_key, "approval-task"));
+        let approval_request_id =
+            ApprovalRequestId(scheduled_action_uuid(dedupe_key, "approval-request"));
+        if let Some(existing) = self
             .handles
-            .tasks
-            .create_task(TaskRecord {
-                task_id: TaskId(Uuid::new_v4()),
-                session_id: follow_up.session_id.clone(),
-                workspace_id: schedule_intent
-                    .map(|intent| intent.workspace_id.clone())
-                    .unwrap_or_else(|| crate::build_bootstrap_workspace().0),
-                input_text: format!(
-                    "scheduled automation approval: goal={} follow_up={} trigger={} run={}",
-                    goal.goal_id.0,
-                    follow_up.follow_up_task_id.0,
-                    trigger.watch_trigger_id.0,
-                    trigger.run_count
-                ),
-                lifecycle_state: TaskLifecycleState::WaitingApproval,
-                created_at: now,
-                updated_at: now,
-            })
-            .await?;
+            .approvals
+            .get_approval_request(&approval_request_id)
+            .await?
+        {
+            return Ok(existing.approval_request_id.0.to_string());
+        }
+        if self.handles.tasks.get_task(&task_id).await?.is_none() {
+            let created = self
+                .handles
+                .tasks
+                .create_task(TaskRecord {
+                    task_id: task_id.clone(),
+                    session_id: follow_up.session_id.clone(),
+                    workspace_id: schedule_intent
+                        .map(|intent| intent.workspace_id.clone())
+                        .unwrap_or_else(|| crate::build_bootstrap_workspace().0),
+                    input_text: format!(
+                        "scheduled automation approval: goal={} follow_up={} trigger={} run={}",
+                        goal.goal_id.0,
+                        follow_up.follow_up_task_id.0,
+                        trigger.watch_trigger_id.0,
+                        trigger.run_count
+                    ),
+                    lifecycle_state: TaskLifecycleState::WaitingApproval,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .await;
+            if let Err(error) = created {
+                if self.handles.tasks.get_task(&task_id).await?.is_none() {
+                    return Err(error);
+                }
+            }
+        }
         let requested_action = serde_json::json!({
             "kind": "scheduled_automation",
             "dedupe_key": dedupe_key,
@@ -2311,8 +2333,8 @@ impl RuntimeArchitecture {
             .handles
             .approvals
             .create_approval_request(ApprovalRequestRecord {
-                approval_request_id: ApprovalRequestId(Uuid::new_v4()),
-                task_id: task.task_id,
+                approval_request_id: approval_request_id.clone(),
+                task_id: task_id,
                 session_id: follow_up.session_id.clone(),
                 requested_action,
                 reason: "scheduled automation requires operator approval".to_owned(),
@@ -2348,8 +2370,21 @@ impl RuntimeArchitecture {
                 updated_at: now,
                 resolved_at: None,
             })
-            .await?;
-        Ok(approval.approval_request_id.0.to_string())
+            .await;
+        match approval {
+            Ok(approval) => Ok(approval.approval_request_id.0.to_string()),
+            Err(error) => {
+                if let Some(existing) = self
+                    .handles
+                    .approvals
+                    .get_approval_request(&approval_request_id)
+                    .await?
+                {
+                    return Ok(existing.approval_request_id.0.to_string());
+                }
+                Err(error)
+            }
+        }
     }
 
     pub(crate) async fn execute_scoped_scheduled_tool_execution(
@@ -2360,9 +2395,10 @@ impl RuntimeArchitecture {
         follow_up: &FollowUpTask,
         trigger: &WatchTrigger,
         schedule_intent: &ScheduleIntent,
-        dedupe_key: &str,
+        context: &crate::stewardship::workflow::schedules::ScheduledActionContext,
         now: time::OffsetDateTime,
     ) -> anyhow::Result<ScheduledAutomationRun> {
+        let dedupe_key = &context.action_identity;
         let Some(tool_name) = schedule_intent.allowed_tools.first() else {
             return Ok(build_scheduled_automation_run(
                 goal,
@@ -2408,37 +2444,14 @@ impl RuntimeArchitecture {
             .map(|event| event.autonomy_audit_event_id.clone());
         match decision.decision_kind.as_str() {
             "ALLOWED" => {
-                let result = match self
+                let result = self
                     .coordinator
                     .submit_prompt(
                         executor,
                         follow_up.session_id.0.to_string(),
                         scheduled_tool_prompt(tool_name),
                     )
-                    .await
-                {
-                    Ok(result) => result,
-                    Err(error) => {
-                        return Ok(build_scheduled_automation_run(
-                            goal,
-                            follow_up,
-                            trigger,
-                            Some(schedule_intent),
-                            ScheduledAutomationRunKind::ScopedToolExecution,
-                            ScheduledAutomationRunState::Blocked,
-                            dedupe_key,
-                            &decision.decision_kind,
-                            None,
-                            None,
-                            None,
-                            None,
-                            audit_event_id,
-                            format!("policy/tool execution blocked scheduled tool: {error}"),
-                            String::new(),
-                            now,
-                        ));
-                    }
-                };
+                    .await?;
                 let tool_call_id = self
                     .list_task_tool_calls(result.task_id.clone())
                     .await?
@@ -2491,7 +2504,7 @@ impl RuntimeArchitecture {
                         follow_up,
                         trigger,
                         Some(schedule_intent),
-                        dedupe_key,
+                        context,
                         now,
                     )
                     .await?;
@@ -3439,11 +3452,13 @@ impl RuntimeArchitecture {
         &self,
         session: &SessionRecord,
         prompt_text: String,
+        reserved_task_id: Option<TaskId>,
     ) -> anyhow::Result<TaskRecord> {
         Ok(crate::app::contracts::TaskCommands::create_prompt_task(
             &*self.services.task,
             session,
             prompt_text,
+            reserved_task_id,
         )
         .await?
         .task)

@@ -681,6 +681,8 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                 next_due_at = ?2,
                 fire_reason = ?3,
                 degraded_reason = ?4,
+                scheduler_gate_policy = ?8,
+                scheduler_gate_reason = ?9,
                 updated_at = ?1
             WHERE watch_trigger_id = ?5
               AND state = 'ACTIVE'
@@ -697,6 +699,8 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         .bind(request.watch_trigger_id.0.to_string())
         .bind(i64::from(request.expected_run_count))
         .bind(format_timestamp(request.occurrence_due_at)?)
+        .bind(request.reservation.scheduler_gate_policy.clone())
+        .bind(request.reservation.scheduler_gate_reason.clone())
         .fetch_optional(&mut *tx)
         .await?;
 

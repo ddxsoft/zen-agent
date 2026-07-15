@@ -5,7 +5,7 @@ use std::sync::Arc;
 use zen_agent_domain::{
     ChatCompletionResult, MemoryEvidenceChunk, MemoryFailureCategory, MemoryRecallCitationPayload,
     MemoryRecord, ModelMessage, ModelToolCall, PolicyDecision, ProfileFact, PromptGuardSourceKind,
-    SessionId, SessionRecord, SkillContextBlock, TaskLifecycleState, TaskRecord,
+    SessionId, SessionRecord, SkillContextBlock, TaskId, TaskLifecycleState, TaskRecord,
 };
 use zen_agent_ports::ChatModelCapabilityMetadata;
 
@@ -194,6 +194,7 @@ pub(crate) struct PreparedSubmitForSessionInput {
     pub gateway_ingress: Option<GatewayIngressContext>,
     pub channel_evidence: Option<ChannelPromptEvidenceInput>,
     pub prompt_mode: PromptExecutionMode,
+    pub reserved_task_id: Option<TaskId>,
 }
 
 #[derive(Debug, Clone)]

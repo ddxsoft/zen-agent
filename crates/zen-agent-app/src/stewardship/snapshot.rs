@@ -190,7 +190,12 @@ pub struct ScheduledAutomationTickResult {
     pub degraded_count: usize,
     pub deduped_count: usize,
     pub missed_count: usize,
+    pub claimed_count: usize,
     pub retry_scheduled_count: usize,
+    pub dead_lettered_count: usize,
+    pub recovery_required_count: usize,
+    pub reconciled_count: usize,
+    pub stale_fence_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,7 +235,12 @@ impl ScheduledAutomationTickResult {
             degraded_count: 0,
             deduped_count: 0,
             missed_count: 0,
+            claimed_count: 0,
             retry_scheduled_count: 0,
+            dead_lettered_count: 0,
+            recovery_required_count: 0,
+            reconciled_count: 0,
+            stale_fence_count: 0,
         }
     }
 

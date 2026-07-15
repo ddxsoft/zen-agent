@@ -724,8 +724,10 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         &self,
         session: &SessionRecord,
         prompt_text: String,
+        reserved_task_id: Option<TaskId>,
     ) -> anyhow::Result<TaskRecord> {
-        self.create_prompt_task(session, prompt_text).await
+        self.create_prompt_task(session, prompt_text, reserved_task_id)
+            .await
     }
 
     async fn evaluate_prepared_submit_guard(

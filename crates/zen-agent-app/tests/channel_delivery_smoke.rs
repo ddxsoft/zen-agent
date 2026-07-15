@@ -1375,6 +1375,15 @@ async fn scoped_auto_scheduled_send_enters_delivery_outbox_with_matching_delegat
         runs[0].delivery_attempt_id.as_deref(),
         Some(attempts[0].delivery_attempt_id.as_str())
     );
+    let execution = store
+        .get_scheduled_automation_execution(&runs[0].scheduled_automation_run_id)
+        .await?
+        .expect("execution");
+    assert_eq!(
+        attempts[0].delivery_attempt_id,
+        zen_agent_domain::scheduled_action_uuid(&execution.action_identity, "delivery-attempt")
+            .to_string()
+    );
     let channel = store
         .get_channel_by_adapter_id("email.default")
         .await?

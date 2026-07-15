@@ -889,6 +889,18 @@ async fn draft_only_scheduled_automation_creates_draft_and_no_delivery_attempt(
         .await?;
     assert_eq!(runs[0].state, ScheduledAutomationRunState::DraftCreated);
     assert!(runs[0].draft_task_id.is_some());
+    let execution = store
+        .get_scheduled_automation_execution(&runs[0].scheduled_automation_run_id)
+        .await?
+        .expect("execution");
+    assert_eq!(
+        runs[0].draft_task_id.as_deref(),
+        Some(
+            zen_agent_domain::scheduled_action_uuid(&execution.action_identity, "draft-task")
+                .to_string()
+                .as_str()
+        )
+    );
     assert!(runs[0].delivery_attempt_id.is_none());
     let draft = service
         .task()
@@ -1208,7 +1220,9 @@ async fn missed_run_review_policy_blocks_until_operator_review() -> anyhow::Resu
             10,
         )
         .await?;
-    assert!(runs.is_empty());
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, ScheduledAutomationRunState::Pending);
+    assert!(runs[0].degraded_reason.contains("action=REQUIRE_REVIEW"));
     Ok(())
 }
 

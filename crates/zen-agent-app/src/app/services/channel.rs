@@ -280,6 +280,7 @@ impl ChannelService {
                 }),
                 channel_evidence: None,
                 prompt_mode: PromptExecutionMode::Normal,
+                reserved_task_id: None,
             })
             .await?;
 
@@ -315,6 +316,7 @@ impl ChannelService {
                 gateway_ingress: Some(prepared.gateway_ingress),
                 channel_evidence: Some(prepared.channel_evidence),
                 prompt_mode: PromptExecutionMode::Normal,
+                reserved_task_id: None,
             })
             .await?;
         executor
@@ -930,6 +932,7 @@ impl ChannelService {
         session_id: &str,
         workspace_id: String,
         source_reference_id: String,
+        reservation_id: zen_agent_domain::DeliveryAttemptId,
         body_text: String,
     ) -> Result<QueuedChannelDeliverySnapshot> {
         delivery_workflow::queue_scheduled_channel_response(
@@ -937,6 +940,7 @@ impl ChannelService {
             session_id,
             workspace_id,
             source_reference_id,
+            reservation_id,
             body_text,
         )
         .await

@@ -16,6 +16,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ExperienceRecordStorePort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
+    RecurringTriggerOccurrenceReservationOutcome, RecurringTriggerOccurrenceReservationRequest,
     SkillRegistryStorePort, StewardshipStorePort,
 };
 
@@ -63,9 +64,10 @@ use crate::{
             ScheduledAutomationTickResult, StewardshipGoalSnapshot, WatchTriggerSnapshot,
         },
         workflow::schedules::{
-            execute_due_scheduled_automation_runs, list_upcoming_schedule_snapshots,
-            parse_schedule_intent_text, preview_schedule_snapshot, reject_schedule_intent_snapshot,
-            DraftFollowUpResumeHandoff, ScheduledAutomationHandoff,
+            build_scheduled_automation_reservation, execute_due_scheduled_automation_runs,
+            list_upcoming_schedule_snapshots, parse_schedule_intent_text,
+            preview_schedule_snapshot, reject_schedule_intent_snapshot, DraftFollowUpResumeHandoff,
+            ScheduledAutomationHandoff,
         },
     },
 };
@@ -1447,6 +1449,7 @@ impl StewardshipService {
         follow_up: FollowUpTask,
         goal: StewardshipGoal,
         request: DraftFollowUpResumeRequest,
+        reserved_task_id: Option<TaskId>,
     ) -> Result<DraftFollowUpResumeSnapshot>
     where
         E: DraftFollowUpResumeExecutionPort + ?Sized,
@@ -1496,6 +1499,36 @@ impl StewardshipService {
             })
             .await?;
 
+        if let Some(task_id) = reserved_task_id.as_ref() {
+            if self.deps.tasks.get_task_record(task_id).await?.is_some() {
+                return Ok(DraftFollowUpResumeSnapshot {
+                    follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+                    goal_id: goal.goal_id.0.to_string(),
+                    source_session_id: follow_up.session_id.0.to_string(),
+                    draft_task_id: task_id.0.to_string(),
+                    status: "DRAFT_CREATED".to_owned(),
+                    autonomy_decision_kind: decision.decision_kind,
+                    blocked_reason: String::new(),
+                    delegation_scope_id: matching_scope
+                        .as_ref()
+                        .map(|scope| scope.delegation_scope_id.0.to_string())
+                        .unwrap_or_default(),
+                    channel_adapter_id: channel_evidence
+                        .as_ref()
+                        .map(|value| value.adapter_id.clone())
+                        .unwrap_or_default(),
+                    external_thread_id: channel_evidence
+                        .as_ref()
+                        .map(|value| value.external_thread_id.clone())
+                        .unwrap_or_default(),
+                    source_channel_message_id: channel_evidence
+                        .as_ref()
+                        .map(|value| value.external_message_id.clone())
+                        .unwrap_or_default(),
+                    trigger_evidence: trigger.trigger_evidence,
+                });
+            }
+        }
         match decision.decision_kind.as_str() {
             "DRAFT_ONLY" | "ALLOWED" => {
                 let prompt_text = build_draft_resume_prompt(
@@ -1576,6 +1609,7 @@ impl StewardshipService {
                         gateway_ingress: None,
                         channel_evidence: None,
                         prompt_mode: PromptExecutionMode::DraftOnlyNoTools,
+                        reserved_task_id: reserved_task_id.clone(),
                     })
                     .await?;
 
@@ -1934,6 +1968,14 @@ impl StewardshipService {
                 );
                 match evaluation.action {
                     MissedRunAction::Skip | MissedRunAction::RequireReview => {
+                        let expected_run_count = trigger.run_count;
+                        let occurrence_due_at = trigger.due_at.unwrap_or(due_at);
+                        let schedule_intent = match trigger.origin_schedule_intent_id.as_ref() {
+                            Some(intent_id) => {
+                                self.deps.stewardship.get_schedule_intent(intent_id).await?
+                            }
+                            None => None,
+                        };
                         trigger.mark_recurring_fired(
                             "recurring TIME trigger missed run advanced",
                             evaluation.next_due_at,
@@ -1946,28 +1988,61 @@ impl StewardshipService {
                                 missed_run_evidence.clone(),
                                 now,
                             );
-                            gated_trigger_count += 1;
-                        } else {
-                            trigger.degraded_reason = missed_run_evidence.clone();
                         }
-                        let trigger = self.deps.stewardship.upsert_watch_trigger(trigger).await?;
-                        self.record_goal_memory_link_idempotent(
-                            trigger.goal_id.clone(),
-                            GoalMemoryLinkKind::WatchTrigger,
-                            trigger.watch_trigger_id.0.to_string(),
-                            missed_run_evidence,
-                            format!(
-                                "WATCH_TRIGGER_MISSED:{}:{}",
-                                trigger.watch_trigger_id.0, trigger.run_count
-                            ),
-                            80,
-                        )
-                        .await?;
-                        rescheduled_trigger_count += 1;
-                        skipped_trigger_count += 1;
+                        trigger.degraded_reason = missed_run_evidence.clone();
+                        let mut reservation = build_scheduled_automation_reservation(
+                            &trigger,
+                            &follow_up,
+                            schedule_intent.as_ref(),
+                            now,
+                        );
+                        reservation.kind =
+                            zen_agent_domain::ScheduledAutomationRunKind::ObserveOnly;
+                        reservation.degraded_reason = missed_run_evidence.clone();
+                        match self
+                            .deps
+                            .stewardship
+                            .reserve_recurring_trigger_occurrence(
+                                RecurringTriggerOccurrenceReservationRequest {
+                                    watch_trigger_id: trigger.watch_trigger_id.clone(),
+                                    expected_run_count,
+                                    occurrence_due_at,
+                                    next_due_at: evaluation.next_due_at,
+                                    fired_at: now,
+                                    fire_reason: "recurring TIME trigger missed run advanced"
+                                        .to_owned(),
+                                    degraded_reason: missed_run_evidence.clone(),
+                                    reservation,
+                                },
+                            )
+                            .await?
+                        {
+                            RecurringTriggerOccurrenceReservationOutcome::Reserved { .. } => {
+                                rescheduled_trigger_count += 1;
+                                skipped_trigger_count += 1;
+                                if evaluation.action == MissedRunAction::RequireReview {
+                                    gated_trigger_count += 1;
+                                }
+                            }
+                            RecurringTriggerOccurrenceReservationOutcome::Existing { .. }
+                            | RecurringTriggerOccurrenceReservationOutcome::StaleTrigger => {
+                                skipped_trigger_count += 1;
+                            }
+                            RecurringTriggerOccurrenceReservationOutcome::NotFound => {
+                                degraded_trigger_count += 1;
+                            }
+                        }
                         continue;
                     }
                     MissedRunAction::None | MissedRunAction::RunLatest => {
+                        let expected_run_count = trigger.run_count;
+                        let occurrence_due_at = trigger.due_at.unwrap_or(due_at);
+                        let schedule_intent = match trigger.origin_schedule_intent_id.as_ref() {
+                            Some(intent_id) => {
+                                self.deps.stewardship.get_schedule_intent(intent_id).await?
+                            }
+                            None => None,
+                        };
                         trigger.mark_recurring_fired(
                             "recurring TIME trigger fired",
                             evaluation.next_due_at,
@@ -1976,8 +2051,65 @@ impl StewardshipService {
                         if evaluation.action == MissedRunAction::RunLatest {
                             trigger.degraded_reason = missed_run_evidence;
                         }
-                        follow_up.mark_ready("recurring TIME trigger fired", now);
-                        rescheduled_trigger_count += 1;
+                        let reservation = build_scheduled_automation_reservation(
+                            &trigger,
+                            &follow_up,
+                            schedule_intent.as_ref(),
+                            now,
+                        );
+                        match self
+                            .deps
+                            .stewardship
+                            .reserve_recurring_trigger_occurrence(
+                                RecurringTriggerOccurrenceReservationRequest {
+                                    watch_trigger_id: trigger.watch_trigger_id.clone(),
+                                    expected_run_count,
+                                    occurrence_due_at,
+                                    next_due_at: evaluation.next_due_at,
+                                    fired_at: now,
+                                    fire_reason: "recurring TIME trigger fired".to_owned(),
+                                    degraded_reason: trigger.degraded_reason.clone(),
+                                    reservation,
+                                },
+                            )
+                            .await?
+                        {
+                            RecurringTriggerOccurrenceReservationOutcome::Reserved {
+                                trigger: persisted_trigger,
+                                ..
+                            } => {
+                                follow_up.mark_ready("recurring TIME trigger fired", now);
+                                self.deps.stewardship.upsert_follow_up(follow_up).await?;
+                                fired_trigger_count += 1;
+                                ready_follow_up_count += 1;
+                                rescheduled_trigger_count += 1;
+                                self.record_goal_memory_link_idempotent(
+                                    persisted_trigger.goal_id.clone(),
+                                    GoalMemoryLinkKind::WatchTrigger,
+                                    persisted_trigger.watch_trigger_id.0.to_string(),
+                                    format!(
+                                        "Recurring watch trigger {} reserved run {} and rescheduled",
+                                        persisted_trigger.watch_trigger_id.0,
+                                        persisted_trigger.run_count
+                                    ),
+                                    format!(
+                                        "WATCH_TRIGGER_FIRE:{}:{}",
+                                        persisted_trigger.watch_trigger_id.0,
+                                        persisted_trigger.run_count
+                                    ),
+                                    85,
+                                )
+                                .await?;
+                            }
+                            RecurringTriggerOccurrenceReservationOutcome::Existing { .. }
+                            | RecurringTriggerOccurrenceReservationOutcome::StaleTrigger => {
+                                skipped_trigger_count += 1;
+                            }
+                            RecurringTriggerOccurrenceReservationOutcome::NotFound => {
+                                degraded_trigger_count += 1;
+                            }
+                        }
+                        continue;
                     }
                 }
             } else {
@@ -2193,13 +2325,7 @@ impl StewardshipService {
         let execution =
             execute_due_scheduled_automation_runs(self.deps.stewardship.as_ref(), handoff, request)
                 .await?;
-        let mut persisted_runs = Vec::with_capacity(execution.runs.len());
-        for run in execution.runs {
-            let run = self
-                .deps
-                .stewardship
-                .upsert_scheduled_automation_run(run)
-                .await?;
+        for run in &execution.runs {
             self.record_goal_memory_link_idempotent(
                 run.goal_id.clone(),
                 GoalMemoryLinkKind::ScheduledAutomationRun,
@@ -2215,15 +2341,19 @@ impl StewardshipService {
                 90,
             )
             .await?;
-            persisted_runs.push(run);
         }
         let mut result =
-            ScheduledAutomationTickResult::from_runs(execution.inspected_count, &persisted_runs);
+            ScheduledAutomationTickResult::from_runs(execution.inspected_count, &execution.runs);
         result.deduped_count = execution.deduped_count;
         result.missed_count = execution.missed_count;
+        result.claimed_count = execution.claimed_count;
+        result.retry_scheduled_count = execution.retry_scheduled_count;
+        result.dead_lettered_count = execution.dead_lettered_count;
+        result.recovery_required_count = execution.recovery_required_count;
+        result.reconciled_count = execution.reconciled_count;
+        result.stale_fence_count = execution.stale_fence_count;
         Ok(result)
     }
-
     async fn record_goal_memory_link_idempotent(
         &self,
         goal_id: StewardshipGoalId,

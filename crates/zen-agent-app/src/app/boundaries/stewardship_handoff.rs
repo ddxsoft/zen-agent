@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use zen_agent_domain::{
-    AutonomyActionKind, AutonomyLevel, DelegationScope, FollowUpTask, RuntimeEventKind,
-    ScheduleIntent, ScheduledAutomationRun, SessionId, StewardshipGoal, StewardshipGoalId,
-    WatchTrigger,
+    scheduled_action_uuid, AutonomyActionKind, AutonomyLevel, DelegationScope, FollowUpTask,
+    RuntimeEventKind, ScheduleIntent, ScheduledAutomationRun, SessionId, StewardshipGoal,
+    StewardshipGoalId, TaskId, WatchTrigger,
 };
 
 use crate::{
@@ -16,7 +16,9 @@ use crate::{
     stewardship::{
         api::DraftFollowUpResumeRequest,
         snapshot::DraftFollowUpResumeSnapshot,
-        workflow::schedules::{DraftFollowUpResumeHandoff, ScheduledAutomationHandoff},
+        workflow::schedules::{
+            DraftFollowUpResumeHandoff, ScheduledActionContext, ScheduledAutomationHandoff,
+        },
     },
     task::diagnostics::latest_channel_prompt_evidence,
 };
@@ -111,20 +113,40 @@ impl DraftFollowUpResumeHandoff for RuntimeArchitecture {
         request: DraftFollowUpResumeRequest,
     ) -> anyhow::Result<DraftFollowUpResumeSnapshot> {
         self.stewardship_service()
-            .execute_draft_resume_handoff(self, follow_up, goal, request)
+            .execute_draft_resume_handoff(self, follow_up, goal, request, None)
             .await
     }
 }
 
 #[async_trait]
 impl ScheduledAutomationHandoff for RuntimeArchitecture {
+    async fn execute_scheduled_draft_resume(
+        &self,
+        context: &ScheduledActionContext,
+        follow_up: FollowUpTask,
+        goal: StewardshipGoal,
+        request: DraftFollowUpResumeRequest,
+    ) -> anyhow::Result<DraftFollowUpResumeSnapshot> {
+        self.stewardship_service()
+            .execute_draft_resume_handoff(
+                self,
+                follow_up,
+                goal,
+                request,
+                Some(TaskId(scheduled_action_uuid(
+                    &context.action_identity,
+                    "draft-task",
+                ))),
+            )
+            .await
+    }
     async fn create_scheduled_automation_approval_request(
         &self,
         goal: &StewardshipGoal,
         follow_up: &FollowUpTask,
         trigger: &WatchTrigger,
         schedule_intent: Option<&ScheduleIntent>,
-        dedupe_key: &str,
+        context: &ScheduledActionContext,
         now: time::OffsetDateTime,
     ) -> anyhow::Result<String> {
         RuntimeArchitecture::create_scheduled_automation_approval_request(
@@ -133,7 +155,7 @@ impl ScheduledAutomationHandoff for RuntimeArchitecture {
             follow_up,
             trigger,
             schedule_intent,
-            dedupe_key,
+            context,
             now,
         )
         .await
@@ -145,7 +167,7 @@ impl ScheduledAutomationHandoff for RuntimeArchitecture {
         follow_up: &FollowUpTask,
         trigger: &WatchTrigger,
         schedule_intent: &ScheduleIntent,
-        dedupe_key: &str,
+        context: &ScheduledActionContext,
         now: time::OffsetDateTime,
     ) -> anyhow::Result<ScheduledAutomationRun> {
         RuntimeArchitecture::execute_scoped_scheduled_channel_send(
@@ -154,7 +176,7 @@ impl ScheduledAutomationHandoff for RuntimeArchitecture {
             follow_up,
             trigger,
             schedule_intent,
-            dedupe_key,
+            context,
             now,
         )
         .await
@@ -166,7 +188,7 @@ impl ScheduledAutomationHandoff for RuntimeArchitecture {
         follow_up: &FollowUpTask,
         trigger: &WatchTrigger,
         schedule_intent: &ScheduleIntent,
-        dedupe_key: &str,
+        context: &ScheduledActionContext,
         now: time::OffsetDateTime,
     ) -> anyhow::Result<ScheduledAutomationRun> {
         RuntimeArchitecture::execute_scoped_scheduled_tool_execution(
@@ -177,7 +199,7 @@ impl ScheduledAutomationHandoff for RuntimeArchitecture {
             follow_up,
             trigger,
             schedule_intent,
-            dedupe_key,
+            context,
             now,
         )
         .await

@@ -15,14 +15,18 @@ use zen_agent_domain::{
     MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
     MemoryRecallReason, MemoryRecallResult, MemoryRecallZeroMatchBucket, MemoryRecord, ProfileFact,
     ProfileFactId, ProfileFactState, RuntimeEventRecord, ScheduleIntent, ScheduleIntentId,
-    ScheduledAutomationRun, SessionId, StewardshipGoal, StewardshipGoalId, WatchTrigger,
-    WatchTriggerId,
+    ScheduledAutomationExecutionRecord, ScheduledAutomationRun, ScheduledAutomationRunId,
+    SchedulerClaim, SchedulerMutationOutcome, SessionId, StewardshipGoal, StewardshipGoalId,
+    WatchTrigger, WatchTriggerId,
 };
 use zen_agent_ports::{
-    AcceptedMemoryImportance, AutonomyStorePort, CommittedMemoryImportance,
-    MemoryDepositionStateCounts, MemoryDepositionStorePort, MemoryEvidenceStorePort,
-    MemoryQualityRecallEvent, MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort,
-    StewardshipStorePort,
+    AcceptedMemoryImportance, AutonomyStorePort, ClaimedScheduledAutomationRun,
+    CommittedMemoryImportance, MemoryDepositionStateCounts, MemoryDepositionStorePort,
+    MemoryEvidenceStorePort, MemoryQualityRecallEvent, MemoryStorePort, ProfileFactStorePort,
+    RecurringTriggerOccurrenceReservationOutcome, RecurringTriggerOccurrenceReservationRequest,
+    RuntimeEventStorePort, ScheduledAutomationClaimRequest, ScheduledAutomationCompletionRequest,
+    ScheduledAutomationFailureRequest, ScheduledAutomationLeaseRenewRequest,
+    ScheduledAutomationRecoveryRequest, ScheduledAutomationRecoverySummary, StewardshipStorePort,
 };
 #[derive(Debug, Clone)]
 pub struct ProjectionReadSpyRuntimeEventStore {
@@ -550,6 +554,69 @@ impl StewardshipStorePort for FaultInjectingAutonomyStore {
     ) -> Result<Vec<ScheduleIntent>> {
         self.inner
             .list_schedule_intents_for_goal(goal_id, limit)
+            .await
+    }
+
+    async fn reserve_recurring_trigger_occurrence(
+        &self,
+        request: RecurringTriggerOccurrenceReservationRequest,
+    ) -> Result<RecurringTriggerOccurrenceReservationOutcome> {
+        self.inner
+            .reserve_recurring_trigger_occurrence(request)
+            .await
+    }
+
+    async fn claim_scheduled_automation_runs(
+        &self,
+        request: ScheduledAutomationClaimRequest,
+    ) -> Result<Vec<ClaimedScheduledAutomationRun>> {
+        self.inner.claim_scheduled_automation_runs(request).await
+    }
+
+    async fn get_scheduled_automation_execution(
+        &self,
+        run_id: &ScheduledAutomationRunId,
+    ) -> Result<Option<ScheduledAutomationExecutionRecord>> {
+        self.inner.get_scheduled_automation_execution(run_id).await
+    }
+
+    async fn begin_scheduled_automation_action(
+        &self,
+        claim: SchedulerClaim,
+        now: time::OffsetDateTime,
+    ) -> Result<SchedulerMutationOutcome> {
+        self.inner
+            .begin_scheduled_automation_action(claim, now)
+            .await
+    }
+
+    async fn renew_scheduled_automation_lease(
+        &self,
+        request: ScheduledAutomationLeaseRenewRequest,
+    ) -> Result<SchedulerMutationOutcome> {
+        self.inner.renew_scheduled_automation_lease(request).await
+    }
+
+    async fn complete_scheduled_automation_run(
+        &self,
+        request: ScheduledAutomationCompletionRequest,
+    ) -> Result<SchedulerMutationOutcome> {
+        self.inner.complete_scheduled_automation_run(request).await
+    }
+
+    async fn fail_scheduled_automation_run(
+        &self,
+        request: ScheduledAutomationFailureRequest,
+    ) -> Result<SchedulerMutationOutcome> {
+        self.inner.fail_scheduled_automation_run(request).await
+    }
+
+    async fn recover_expired_scheduled_automation_runs(
+        &self,
+        request: ScheduledAutomationRecoveryRequest,
+    ) -> Result<ScheduledAutomationRecoverySummary> {
+        self.inner
+            .recover_expired_scheduled_automation_runs(request)
             .await
     }
 
