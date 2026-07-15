@@ -7,13 +7,20 @@ use zen_agent_domain::{
     AutonomyLevel, FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink,
     GoalMemoryLinkId, GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId,
     ScheduleIntentRecurrence, ScheduleIntentReviewState, ScheduleIntentState,
-    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
-    ScheduledAutomationRun, ScheduledAutomationRunId, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason, SessionId,
-    StewardshipGoal, StewardshipGoalId, StewardshipGoalState, TaskId, WatchTrigger, WatchTriggerId,
-    WatchTriggerKind, WatchTriggerState,
+    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduledActionState,
+    ScheduledAutomationExecutionRecord, ScheduledAutomationRun, ScheduledAutomationRunId,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerExecutionState,
+    SchedulerFailureClass, SchedulerGatePolicy, SchedulerGateReason, SchedulerMutationOutcome,
+    SessionId, StewardshipGoal, StewardshipGoalId, StewardshipGoalState, TaskId, WatchTrigger,
+    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
-use zen_agent_ports::StewardshipStorePort;
+use zen_agent_ports::{
+    ClaimedScheduledAutomationRun, RecurringTriggerOccurrenceReservationOutcome,
+    RecurringTriggerOccurrenceReservationRequest, ScheduledAutomationClaimRequest,
+    ScheduledAutomationCompletionRequest, ScheduledAutomationFailureRequest,
+    ScheduledAutomationLeaseRenewRequest, ScheduledAutomationRecoveryRequest,
+    ScheduledAutomationRecoverySummary, StewardshipStorePort,
+};
 
 use super::{
     session_store::{format_timestamp, parse_timestamp},
@@ -624,6 +631,75 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         rows.into_iter().map(map_schedule_intent_row).collect()
     }
 
+    async fn reserve_recurring_trigger_occurrence(
+        &self,
+        _request: RecurringTriggerOccurrenceReservationRequest,
+    ) -> Result<RecurringTriggerOccurrenceReservationOutcome> {
+        anyhow::bail!("recurring trigger occurrence reservation is not implemented")
+    }
+
+    async fn claim_scheduled_automation_runs(
+        &self,
+        _request: ScheduledAutomationClaimRequest,
+    ) -> Result<Vec<ClaimedScheduledAutomationRun>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_scheduled_automation_execution(
+        &self,
+        run_id: &ScheduledAutomationRunId,
+    ) -> Result<Option<ScheduledAutomationExecutionRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT scheduled_automation_run_id, execution_state, action_state, action_identity,
+                   attempt_count, max_attempts, next_attempt_at, claimed_by, lease_expires_at,
+                   last_heartbeat_at, fencing_token, execution_timeout_at, last_error_code,
+                   failure_class, dead_lettered_at, recovery_note
+            FROM scheduled_automation_runs
+            WHERE scheduled_automation_run_id = ?1
+            "#,
+        )
+        .bind(run_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_scheduled_automation_execution_row).transpose()
+    }
+
+    async fn begin_scheduled_automation_action(
+        &self,
+        _claim: zen_agent_domain::SchedulerClaim,
+        _now: OffsetDateTime,
+    ) -> Result<SchedulerMutationOutcome> {
+        Ok(SchedulerMutationOutcome::InvalidState)
+    }
+
+    async fn renew_scheduled_automation_lease(
+        &self,
+        _request: ScheduledAutomationLeaseRenewRequest,
+    ) -> Result<SchedulerMutationOutcome> {
+        Ok(SchedulerMutationOutcome::InvalidState)
+    }
+
+    async fn complete_scheduled_automation_run(
+        &self,
+        _request: ScheduledAutomationCompletionRequest,
+    ) -> Result<SchedulerMutationOutcome> {
+        Ok(SchedulerMutationOutcome::InvalidState)
+    }
+
+    async fn fail_scheduled_automation_run(
+        &self,
+        _request: ScheduledAutomationFailureRequest,
+    ) -> Result<SchedulerMutationOutcome> {
+        Ok(SchedulerMutationOutcome::InvalidState)
+    }
+
+    async fn recover_expired_scheduled_automation_runs(
+        &self,
+        _request: ScheduledAutomationRecoveryRequest,
+    ) -> Result<ScheduledAutomationRecoverySummary> {
+        Ok(ScheduledAutomationRecoverySummary::default())
+    }
     async fn upsert_scheduled_automation_run(
         &self,
         run: ScheduledAutomationRun,
@@ -919,6 +995,34 @@ fn map_goal_memory_link_row(row: sqlx::sqlite::SqliteRow) -> Result<GoalMemoryLi
     })
 }
 
+fn map_scheduled_automation_execution_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<ScheduledAutomationExecutionRecord> {
+    let failure_class = row
+        .get::<Option<String>, _>("failure_class")
+        .map(|value| SchedulerFailureClass::parse(&value))
+        .transpose()?;
+    Ok(ScheduledAutomationExecutionRecord {
+        scheduled_automation_run_id: ScheduledAutomationRunId(Uuid::parse_str(
+            row.get::<&str, _>("scheduled_automation_run_id"),
+        )?),
+        execution_state: SchedulerExecutionState::parse(row.get::<&str, _>("execution_state"))?,
+        action_state: ScheduledActionState::parse(row.get::<&str, _>("action_state"))?,
+        action_identity: row.get("action_identity"),
+        attempt_count: u32::try_from(row.get::<i64, _>("attempt_count"))?,
+        max_attempts: u32::try_from(row.get::<i64, _>("max_attempts"))?,
+        next_attempt_at: parse_optional_timestamp(row.get("next_attempt_at"))?,
+        claimed_by: row.get("claimed_by"),
+        lease_expires_at: parse_optional_timestamp(row.get("lease_expires_at"))?,
+        last_heartbeat_at: parse_optional_timestamp(row.get("last_heartbeat_at"))?,
+        fencing_token: u64::try_from(row.get::<i64, _>("fencing_token"))?,
+        execution_timeout_at: parse_optional_timestamp(row.get("execution_timeout_at"))?,
+        last_error_code: row.get("last_error_code"),
+        failure_class,
+        dead_lettered_at: parse_optional_timestamp(row.get("dead_lettered_at"))?,
+        recovery_note: row.get("recovery_note"),
+    })
+}
 fn map_scheduled_automation_run_row(
     row: sqlx::sqlite::SqliteRow,
 ) -> Result<ScheduledAutomationRun> {

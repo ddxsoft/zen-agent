@@ -2380,6 +2380,126 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+    ensure_column(
+        pool,
+        "scheduled_automation_runs",
+        "execution_state",
+        "TEXT NOT NULL DEFAULT 'SUCCEEDED'",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "scheduled_automation_runs",
+        "action_state",
+        "TEXT NOT NULL DEFAULT 'COMPLETED'",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "scheduled_automation_runs",
+        "action_identity",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "scheduled_automation_runs",
+        "attempt_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "scheduled_automation_runs",
+        "max_attempts",
+        "INTEGER NOT NULL DEFAULT 3",
+    )
+    .await?;
+    ensure_column(pool, "scheduled_automation_runs", "next_attempt_at", "TEXT").await?;
+    ensure_column(pool, "scheduled_automation_runs", "claimed_by", "TEXT").await?;
+    ensure_column(
+        pool,
+        "scheduled_automation_runs",
+        "lease_expires_at",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "scheduled_automation_runs",
+        "last_heartbeat_at",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "scheduled_automation_runs",
+        "fencing_token",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "scheduled_automation_runs",
+        "execution_timeout_at",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(pool, "scheduled_automation_runs", "last_error_code", "TEXT").await?;
+    ensure_column(
+        pool,
+        "scheduled_automation_runs",
+        "sanitized_error",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(pool, "scheduled_automation_runs", "failure_class", "TEXT").await?;
+    ensure_column(
+        pool,
+        "scheduled_automation_runs",
+        "dead_lettered_at",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(pool, "scheduled_automation_runs", "recovery_note", "TEXT").await?;
+
+    sqlx::query(
+        r#"
+        UPDATE scheduled_automation_runs
+        SET execution_state = 'SUCCEEDED',
+            action_state = 'COMPLETED',
+            action_identity = 'legacy:' || scheduled_automation_run_id,
+            max_attempts = 3
+        WHERE action_identity = ''
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_automation_occurrence
+        ON scheduled_automation_runs(watch_trigger_id, trigger_run_count)
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_scheduled_automation_due_claim
+        ON scheduled_automation_runs(workspace_id, execution_state, next_attempt_at, created_at, scheduled_automation_run_id)
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_scheduled_automation_expired_lease
+        ON scheduled_automation_runs(execution_state, lease_expires_at, scheduled_automation_run_id)
+        "#,
+    )
+    .execute(pool)
+    .await?;
 
     sqlx::query(
         r#"

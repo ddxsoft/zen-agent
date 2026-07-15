@@ -5,10 +5,10 @@ use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     AutonomyLevel, FollowUpTask, FollowUpTaskId, GoalMemoryLink, GoalMemoryLinkKind,
     ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence, ScheduleIntentTargetAction,
-    ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduledAutomationRun, ScheduledAutomationRunId,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
-    SchedulerGateReason, SessionId, StewardshipGoal, StewardshipGoalId, TaskId, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduledActionState, ScheduledAutomationRun,
+    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
+    SchedulerExecutionState, SchedulerGatePolicy, SchedulerGateReason, SessionId, StewardshipGoal,
+    StewardshipGoalId, TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -494,6 +494,69 @@ async fn sqlite_scheduled_automation_runs_are_idempotent_and_listed_by_goal() ->
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_scheduled_automation_scheduler_migration_projects_legacy_success() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "scheduled-automation-scheduler-migration",
+    ))
+    .await?;
+    let now = OffsetDateTime::now_utc();
+    let goal = store
+        .upsert_goal(StewardshipGoal::new(
+            StewardshipGoalId(Uuid::new_v4()),
+            "default",
+            "Legacy scheduled run",
+            "Preserve completed history.",
+            "schedule",
+            now,
+        ))
+        .await?;
+    let follow_up = store
+        .upsert_follow_up(FollowUpTask::new(
+            FollowUpTaskId(Uuid::new_v4()),
+            goal.goal_id.clone(),
+            SessionId(Uuid::new_v4()),
+            "observe history",
+            now,
+        ))
+        .await?;
+    let trigger = store
+        .upsert_watch_trigger(WatchTrigger::recurring_time_due(
+            Uuid::new_v4(),
+            goal.goal_id.clone(),
+            follow_up.follow_up_task_id.clone(),
+            ScheduleIntentId(Uuid::new_v4()),
+            ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+            "UTC",
+            now + Duration::days(1),
+            now,
+        ))
+        .await?;
+    let run = store
+        .upsert_scheduled_automation_run(scheduled_observe_run(
+            goal.goal_id,
+            follow_up.follow_up_task_id,
+            trigger.watch_trigger_id.clone(),
+            trigger.origin_schedule_intent_id,
+            format!("WATCH_TRIGGER:{}:RUN:1", trigger.watch_trigger_id.0),
+            now,
+        ))
+        .await?;
+
+    let execution = store
+        .get_scheduled_automation_execution(&run.scheduled_automation_run_id)
+        .await?
+        .expect("execution projection");
+    assert_eq!(
+        execution.execution_state,
+        SchedulerExecutionState::Succeeded
+    );
+    assert_eq!(execution.action_state, ScheduledActionState::Completed);
+    assert_eq!(execution.attempt_count, 0);
+    assert_eq!(execution.max_attempts, 3);
+    assert!(execution.claimed_by.is_none());
+    Ok(())
+}
 #[tokio::test]
 async fn sqlite_schedule_rows_remain_compatible_with_m1_preview_vocabulary() -> Result<()> {
     let db_url = temp_sqlite_database_url("stewardship-v074-m1-compat");
