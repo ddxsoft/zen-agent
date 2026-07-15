@@ -6,7 +6,7 @@ use uuid::Uuid;
 use zen_agent_domain::{
     BackgroundJobExecutionRecord, BackgroundJobId, BackgroundJobLifecycleState,
     BackgroundJobRecord, SchedulerClaim, SchedulerExecutionState, SchedulerFailureClass,
-    SchedulerMutationOutcome, SessionId, TaskId,
+    SchedulerMutationOutcome, SchedulerRetryDisposition, SchedulerWorkKind, SessionId, TaskId,
 };
 use zen_agent_ports::{
     BackgroundJobClaimRequest, BackgroundJobCompletionRequest, BackgroundJobFailureRequest,
@@ -116,40 +116,327 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
 
     async fn claim_due_background_jobs(
         &self,
-        _request: BackgroundJobClaimRequest,
+        request: BackgroundJobClaimRequest,
     ) -> Result<Vec<ClaimedBackgroundJob>> {
-        Err(anyhow!("background job atomic claim is not implemented"))
+        anyhow::ensure!(
+            !request.holder_id.trim().is_empty(),
+            "holder_id is required"
+        );
+        anyhow::ensure!(
+            (1..=100).contains(&request.limit),
+            "claim limit must be between 1 and 100"
+        );
+        anyhow::ensure!(
+            request.lease_ttl.is_positive(),
+            "lease_ttl must be positive"
+        );
+        anyhow::ensure!(
+            request.execution_timeout.is_positive(),
+            "execution_timeout must be positive"
+        );
+        let lease_expires_at = request.now + request.lease_ttl;
+        let execution_timeout_at = request.now + request.execution_timeout;
+        let now = format_timestamp(request.now)?;
+        let rows = sqlx::query(
+            r#"
+            UPDATE background_jobs
+            SET lifecycle_state = 'RUNNING',
+                execution_state = 'CLAIMED',
+                attempt_count = attempt_count + 1,
+                next_attempt_at = NULL,
+                claimed_by = ?1,
+                lease_expires_at = ?3,
+                last_heartbeat_at = ?2,
+                fencing_token = fencing_token + 1,
+                execution_timeout_at = ?4,
+                updated_at = ?2
+            WHERE background_job_id IN (
+                SELECT background_job_id
+                FROM background_jobs
+                WHERE execution_state IN ('READY', 'RETRY_SCHEDULED')
+                  AND attempt_count < max_attempts
+                  AND COALESCE(next_attempt_at, due_at) <= ?2
+                ORDER BY COALESCE(next_attempt_at, due_at) ASC, background_job_id ASC
+                LIMIT ?5
+            )
+              AND execution_state IN ('READY', 'RETRY_SCHEDULED')
+            RETURNING background_job_id, task_id, session_id, job_type, payload_json, due_at,
+                      lifecycle_state, output_json, last_error, created_at, updated_at,
+                      started_at, finished_at, execution_state, attempt_count, max_attempts,
+                      next_attempt_at, claimed_by, lease_expires_at, last_heartbeat_at,
+                      fencing_token, execution_timeout_at, last_error_code, failure_class,
+                      dead_lettered_at, recovery_note
+            "#,
+        )
+        .bind(&request.holder_id)
+        .bind(&now)
+        .bind(format_timestamp(lease_expires_at)?)
+        .bind(format_timestamp(execution_timeout_at)?)
+        .bind(i64::try_from(request.limit)?)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter().map(map_claimed_background_job_row).collect()
     }
 
     async fn begin_background_job_execution(
         &self,
-        _claim: SchedulerClaim,
-        _now: OffsetDateTime,
+        claim: SchedulerClaim,
+        now: OffsetDateTime,
     ) -> Result<SchedulerMutationOutcome> {
-        Err(anyhow!("background job fenced begin is not implemented"))
+        if claim.work_kind != SchedulerWorkKind::BackgroundJob {
+            return Ok(SchedulerMutationOutcome::InvalidState);
+        }
+        let now = format_timestamp(now)?;
+        let result = sqlx::query(
+            r#"
+            UPDATE background_jobs
+            SET execution_state = 'EXECUTING',
+                started_at = COALESCE(started_at, ?4),
+                updated_at = ?4
+            WHERE background_job_id = ?1
+              AND execution_state = 'CLAIMED'
+              AND claimed_by = ?2
+              AND fencing_token = ?3
+              AND lease_expires_at > ?4
+              AND execution_timeout_at > ?4
+            "#,
+        )
+        .bind(&claim.work_id)
+        .bind(&claim.holder_id)
+        .bind(i64::try_from(claim.fencing_token)?)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        if result.rows_affected() == 1 {
+            Ok(SchedulerMutationOutcome::Applied)
+        } else {
+            classify_scheduler_mutation_miss(&self.pool, &claim).await
+        }
     }
 
     async fn renew_background_job_lease(
         &self,
-        _request: BackgroundJobLeaseRenewRequest,
+        request: BackgroundJobLeaseRenewRequest,
     ) -> Result<SchedulerMutationOutcome> {
-        Err(anyhow!("background job lease renewal is not implemented"))
+        if request.claim.work_kind != SchedulerWorkKind::BackgroundJob {
+            return Ok(SchedulerMutationOutcome::InvalidState);
+        }
+        if request.renewed_until <= request.now {
+            return Ok(SchedulerMutationOutcome::InvalidState);
+        }
+        let now = format_timestamp(request.now)?;
+        let renewed_until = format_timestamp(request.renewed_until)?;
+        let result = sqlx::query(
+            r#"
+            UPDATE background_jobs
+            SET lease_expires_at = ?4,
+                last_heartbeat_at = ?5,
+                updated_at = ?5
+            WHERE background_job_id = ?1
+              AND execution_state IN ('CLAIMED', 'EXECUTING')
+              AND claimed_by = ?2
+              AND fencing_token = ?3
+              AND lease_expires_at > ?5
+              AND execution_timeout_at > ?5
+              AND ?4 <= execution_timeout_at
+            "#,
+        )
+        .bind(&request.claim.work_id)
+        .bind(&request.claim.holder_id)
+        .bind(i64::try_from(request.claim.fencing_token)?)
+        .bind(renewed_until)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        if result.rows_affected() == 1 {
+            Ok(SchedulerMutationOutcome::Applied)
+        } else {
+            classify_scheduler_mutation_miss(&self.pool, &request.claim).await
+        }
     }
 
     async fn complete_background_job(
         &self,
-        _request: BackgroundJobCompletionRequest,
+        request: BackgroundJobCompletionRequest,
     ) -> Result<SchedulerMutationOutcome> {
-        Err(anyhow!(
-            "background job fenced completion is not implemented"
-        ))
+        if request.claim.work_kind != SchedulerWorkKind::BackgroundJob {
+            return Ok(SchedulerMutationOutcome::InvalidState);
+        }
+        let completed_at = format_timestamp(request.completed_at)?;
+        let result = sqlx::query(
+            r#"
+            UPDATE background_jobs
+            SET lifecycle_state = 'SUCCEEDED',
+                execution_state = 'SUCCEEDED',
+                output_json = ?4,
+                last_error = NULL,
+                updated_at = ?5,
+                finished_at = ?5,
+                next_attempt_at = NULL,
+                claimed_by = NULL,
+                lease_expires_at = NULL,
+                last_heartbeat_at = NULL,
+                execution_timeout_at = NULL,
+                last_error_code = NULL,
+                failure_class = NULL,
+                dead_lettered_at = NULL,
+                recovery_note = NULL
+            WHERE background_job_id = ?1
+              AND execution_state = 'EXECUTING'
+              AND claimed_by = ?2
+              AND fencing_token = ?3
+              AND lease_expires_at > ?5
+              AND execution_timeout_at > ?5
+            "#,
+        )
+        .bind(&request.claim.work_id)
+        .bind(&request.claim.holder_id)
+        .bind(i64::try_from(request.claim.fencing_token)?)
+        .bind(request.output_json)
+        .bind(completed_at)
+        .execute(&self.pool)
+        .await?;
+        if result.rows_affected() == 1 {
+            Ok(SchedulerMutationOutcome::Applied)
+        } else {
+            classify_scheduler_mutation_miss(&self.pool, &request.claim).await
+        }
     }
 
     async fn fail_background_job(
         &self,
-        _request: BackgroundJobFailureRequest,
+        request: BackgroundJobFailureRequest,
     ) -> Result<SchedulerMutationOutcome> {
-        Err(anyhow!("background job fenced failure is not implemented"))
+        if request.claim.work_kind != SchedulerWorkKind::BackgroundJob {
+            return Ok(SchedulerMutationOutcome::InvalidState);
+        }
+        anyhow::ensure!(
+            request.sanitized_error.len() <= 256,
+            "sanitized scheduler error exceeds 256 bytes"
+        );
+        let failed_at = format_timestamp(request.failed_at)?;
+        let fence = i64::try_from(request.claim.fencing_token)?;
+        let result = match request.retry_disposition {
+            SchedulerRetryDisposition::RetryScheduled => {
+                let Some(next_attempt_at) = request.next_attempt_at else {
+                    return Ok(SchedulerMutationOutcome::InvalidState);
+                };
+                if next_attempt_at <= request.failed_at {
+                    return Ok(SchedulerMutationOutcome::InvalidState);
+                }
+                sqlx::query(
+                    r#"
+                    UPDATE background_jobs
+                    SET execution_state = 'RETRY_SCHEDULED',
+                        next_attempt_at = ?7,
+                        last_error = ?4,
+                        last_error_code = ?5,
+                        failure_class = ?6,
+                        recovery_note = ?8,
+                        updated_at = ?9,
+                        claimed_by = NULL,
+                        lease_expires_at = NULL,
+                        last_heartbeat_at = NULL,
+                        execution_timeout_at = NULL
+                    WHERE background_job_id = ?1
+                      AND execution_state IN ('CLAIMED', 'EXECUTING')
+                      AND claimed_by = ?2
+                      AND fencing_token = ?3
+                      AND lease_expires_at > ?9
+                      AND execution_timeout_at > ?9
+                      AND attempt_count < max_attempts
+                    "#,
+                )
+                .bind(&request.claim.work_id)
+                .bind(&request.claim.holder_id)
+                .bind(fence)
+                .bind(&request.sanitized_error)
+                .bind(&request.error_code)
+                .bind(request.failure_class.as_str())
+                .bind(format_timestamp(next_attempt_at)?)
+                .bind(request.recovery_note.as_deref())
+                .bind(&failed_at)
+                .execute(&self.pool)
+                .await?
+            }
+            SchedulerRetryDisposition::DeadLettered | SchedulerRetryDisposition::NoRetry => {
+                sqlx::query(
+                    r#"
+                    UPDATE background_jobs
+                    SET lifecycle_state = 'FAILED',
+                        execution_state = 'DEAD_LETTERED',
+                        next_attempt_at = NULL,
+                        last_error = ?4,
+                        last_error_code = ?5,
+                        failure_class = ?6,
+                        recovery_note = ?7,
+                        updated_at = ?8,
+                        finished_at = ?8,
+                        dead_lettered_at = ?8,
+                        claimed_by = NULL,
+                        lease_expires_at = NULL,
+                        last_heartbeat_at = NULL,
+                        execution_timeout_at = NULL
+                    WHERE background_job_id = ?1
+                      AND execution_state IN ('CLAIMED', 'EXECUTING')
+                      AND claimed_by = ?2
+                      AND fencing_token = ?3
+                      AND lease_expires_at > ?8
+                      AND execution_timeout_at > ?8
+                    "#,
+                )
+                .bind(&request.claim.work_id)
+                .bind(&request.claim.holder_id)
+                .bind(fence)
+                .bind(&request.sanitized_error)
+                .bind(&request.error_code)
+                .bind(request.failure_class.as_str())
+                .bind(request.recovery_note.as_deref())
+                .bind(&failed_at)
+                .execute(&self.pool)
+                .await?
+            }
+            SchedulerRetryDisposition::RecoveryRequired => {
+                sqlx::query(
+                    r#"
+                    UPDATE background_jobs
+                    SET execution_state = 'RECOVERY_REQUIRED',
+                        next_attempt_at = NULL,
+                        last_error = ?4,
+                        last_error_code = ?5,
+                        failure_class = ?6,
+                        recovery_note = ?7,
+                        updated_at = ?8,
+                        claimed_by = NULL,
+                        lease_expires_at = NULL,
+                        last_heartbeat_at = NULL,
+                        execution_timeout_at = NULL
+                    WHERE background_job_id = ?1
+                      AND execution_state IN ('CLAIMED', 'EXECUTING')
+                      AND claimed_by = ?2
+                      AND fencing_token = ?3
+                      AND lease_expires_at > ?8
+                      AND execution_timeout_at > ?8
+                    "#,
+                )
+                .bind(&request.claim.work_id)
+                .bind(&request.claim.holder_id)
+                .bind(fence)
+                .bind(&request.sanitized_error)
+                .bind(&request.error_code)
+                .bind(request.failure_class.as_str())
+                .bind(request.recovery_note.as_deref())
+                .bind(&failed_at)
+                .execute(&self.pool)
+                .await?
+            }
+        };
+        if result.rows_affected() == 1 {
+            Ok(SchedulerMutationOutcome::Applied)
+        } else {
+            classify_scheduler_mutation_miss(&self.pool, &request.claim).await
+        }
     }
 
     async fn recover_expired_background_jobs(
@@ -158,7 +445,6 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
     ) -> Result<BackgroundJobRecoverySummary> {
         Err(anyhow!("background job lease recovery is not implemented"))
     }
-
     async fn update_background_job(&self, job: BackgroundJobRecord) -> Result<BackgroundJobRecord> {
         sqlx::query(
             r#"
@@ -289,6 +575,98 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
 
         row.map(map_background_job_row).transpose()
     }
+}
+
+async fn classify_scheduler_mutation_miss(
+    pool: &sqlx::SqlitePool,
+    claim: &SchedulerClaim,
+) -> Result<SchedulerMutationOutcome> {
+    let row = sqlx::query(
+        r#"
+        SELECT execution_state, claimed_by, fencing_token
+        FROM background_jobs
+        WHERE background_job_id = ?1
+        "#,
+    )
+    .bind(&claim.work_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(SchedulerMutationOutcome::NotFound);
+    };
+    let claimed_by = row.get::<Option<String>, _>("claimed_by");
+    let fencing_token = u64::try_from(row.get::<i64, _>("fencing_token"))?;
+    if claimed_by.as_deref() != Some(claim.holder_id.as_str())
+        || fencing_token != claim.fencing_token
+    {
+        Ok(SchedulerMutationOutcome::StaleFence)
+    } else {
+        Ok(SchedulerMutationOutcome::InvalidState)
+    }
+}
+
+fn map_claimed_background_job_row(row: &sqlx::sqlite::SqliteRow) -> Result<ClaimedBackgroundJob> {
+    let background_job_id =
+        BackgroundJobId(Uuid::parse_str(row.get::<&str, _>("background_job_id"))?);
+    let attempt_no = u32::try_from(row.get::<i64, _>("attempt_count"))?;
+    let fencing_token = u64::try_from(row.get::<i64, _>("fencing_token"))?;
+    let holder_id = row
+        .get::<Option<String>, _>("claimed_by")
+        .ok_or_else(|| anyhow!("claimed background job is missing holder"))?;
+    let lease_expires_at = row
+        .get::<Option<String>, _>("lease_expires_at")
+        .as_deref()
+        .map(parse_timestamp)
+        .transpose()?
+        .ok_or_else(|| anyhow!("claimed background job is missing lease expiry"))?;
+    let execution = BackgroundJobExecutionRecord {
+        background_job_id: background_job_id.clone(),
+        execution_state: SchedulerExecutionState::parse(row.get::<&str, _>("execution_state"))?,
+        attempt_count: attempt_no,
+        max_attempts: u32::try_from(row.get::<i64, _>("max_attempts"))?,
+        next_attempt_at: parse_optional_timestamp(row, "next_attempt_at")?,
+        claimed_by: Some(holder_id.clone()),
+        lease_expires_at: Some(lease_expires_at),
+        last_heartbeat_at: parse_optional_timestamp(row, "last_heartbeat_at")?,
+        fencing_token,
+        execution_timeout_at: parse_optional_timestamp(row, "execution_timeout_at")?,
+        last_error_code: row.get("last_error_code"),
+        failure_class: row
+            .get::<Option<String>, _>("failure_class")
+            .as_deref()
+            .map(SchedulerFailureClass::parse)
+            .transpose()?,
+        dead_lettered_at: parse_optional_timestamp(row, "dead_lettered_at")?,
+        recovery_note: row.get("recovery_note"),
+    };
+    Ok(ClaimedBackgroundJob {
+        job: BackgroundJobRecord {
+            background_job_id: background_job_id.clone(),
+            task_id: TaskId(Uuid::parse_str(row.get::<&str, _>("task_id"))?),
+            session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
+            job_type: row.get("job_type"),
+            payload_json: row.get("payload_json"),
+            due_at: parse_timestamp(row.get::<&str, _>("due_at"))?,
+            lifecycle_state: parse_background_job_lifecycle_state(
+                row.get::<&str, _>("lifecycle_state"),
+            )?,
+            output_json: row.get("output_json"),
+            last_error: row.get("last_error"),
+            created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+            updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+            started_at: parse_optional_timestamp(row, "started_at")?,
+            finished_at: parse_optional_timestamp(row, "finished_at")?,
+        },
+        claim: SchedulerClaim {
+            work_kind: SchedulerWorkKind::BackgroundJob,
+            work_id: background_job_id.0.to_string(),
+            holder_id,
+            attempt_no,
+            lease_expires_at,
+            fencing_token,
+        },
+        execution,
+    })
 }
 
 fn scheduler_defaults_for_lifecycle(
