@@ -4511,6 +4511,58 @@ fn v0_11_4_boundary_audit_keeps_historical_closure_bounded() {
     }
 }
 #[test]
+fn v0_11_4_evidence_ledger_is_traceable_and_serialized_gate_is_deferred() {
+    let validation = read_workspace_file(
+        "docs/operations/2026-07-15-zen-agent-v0.11.4-release-validation-notes.md",
+    );
+    let evidence = read_workspace_file(
+        "docs/plans/v0.11.4/2026-07-15-zen-agent-v0.11.4-m5-implementation-evidence.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let matrix_row = matrix
+        .lines()
+        .find(|line| line.contains("`v0.11.4-M5-release-closure`"))
+        .expect("v0.11.4 M5 coverage row");
+    let source = format!("{validation}\n{evidence}\n{matrix_row}");
+
+    for marker in [
+        "v0.11.4-M5-release-closure",
+        "V0.11.4-M5",
+        "6f4b4b9d",
+        "604a7069",
+        "v0.11.0 carry-forward",
+        "v0.11.1 carry-forward",
+        "v0.11.2 carry-forward",
+        "v0.11.3 carry-forward",
+        "v0.11.4 focused",
+        "cargo fmt --all -- --check",
+        "cargo test -q -j 1",
+        "DEFERRED by explicit operator decision on 2026-07-15",
+        "command not run",
+        "no PASS claim",
+        "residual whole-workspace regression risk remains",
+        "not release-ready",
+    ] {
+        assert!(
+            source.contains(marker),
+            "missing v0.11.4 evidence marker: {marker}"
+        );
+    }
+
+    let lower = source.to_ascii_lowercase();
+    for forbidden in [
+        "cargo test -q -j 1 | pass",
+        "cargo test -q -j 1`: pass",
+        "serialized workspace regression passed",
+        "release-ready: yes",
+    ] {
+        assert!(
+            !lower.contains(forbidden),
+            "false M5 evidence claim: {forbidden}"
+        );
+    }
+}
+#[test]
 fn v0_12_0_m4_docs_freeze_json_output_and_zen_call_contract() {
     let design = read_workspace_file(
         "docs/architecture/v0.12/v0.12.0/2026-07-07-zen-agent-v0.12.0-shared-client-foundation-design.md",
