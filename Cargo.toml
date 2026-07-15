@@ -29,6 +29,9 @@ axum = "0.7"
 aes = "0.8"
 base64 = "0.22"
 cbc = { version = "0.1", features = ["alloc", "block-padding"] }
+chrono = "0.4.45"
+chrono-tz = "0.10.4"
+croner = "3.0.1"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 crossterm = "0.28"

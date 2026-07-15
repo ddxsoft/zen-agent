@@ -96,3 +96,33 @@ scheduler_code_enum! {
         LegacyRunningWithoutLease => "scheduler.recovery.legacy_running_without_lease",
     }
 }
+pub fn validate_schedule_timezone(value: &str) -> anyhow::Result<()> {
+    normalize_schedule_timezone(value).map(|_| ())
+}
+
+pub fn normalize_schedule_timezone(value: &str) -> anyhow::Result<String> {
+    let value = value.trim();
+    if value == "UTC" {
+        return Ok("UTC".to_owned());
+    }
+    if let Ok(timezone) = value.parse::<chrono_tz::Tz>() {
+        return Ok(timezone.to_string());
+    }
+    if parse_fixed_offset(value).is_some() {
+        return Ok(value.to_owned());
+    }
+    anyhow::bail!("schedule timezone is unsupported: {value}")
+}
+
+fn parse_fixed_offset(value: &str) -> Option<(i8, u8, u8)> {
+    let bytes = value.as_bytes();
+    if bytes.len() != 6 || !matches!(bytes[0], b'+' | b'-') || bytes[3] != b':' {
+        return None;
+    }
+    let hour = value[1..3].parse::<u8>().ok()?;
+    let minute = value[4..6].parse::<u8>().ok()?;
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    Some((if bytes[0] == b'-' { -1 } else { 1 }, hour, minute))
+}

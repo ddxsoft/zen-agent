@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+chrono-tz.workspace = true
+croner.workspace = true
 serde.workspace = true
 sha2.workspace = true
 time.workspace = true

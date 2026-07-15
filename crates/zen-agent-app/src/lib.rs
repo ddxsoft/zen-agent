@@ -12,6 +12,7 @@ mod memory;
 mod provider_check;
 mod provider_profile;
 pub mod readiness;
+mod scheduler;
 mod service_shell;
 mod session;
 mod shared;
@@ -366,6 +367,7 @@ pub use session::workflow::submit_prompt::{
 pub use zen_agent_domain::McpOperatorOAuthRegistrationSummary;
 
 pub use app::services::memory::build_memory_quality_snapshot_from_rows as build_memory_quality_snapshot_from_rows_for_test;
+pub use scheduler::recurrence::{RecurrenceOccurrence, ScheduleTimeAdjustment};
 pub use stewardship::api::{
     ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
     CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
@@ -385,6 +387,23 @@ pub use stewardship::workflow::schedules::{
     build_schedule_run_preview_for_test, compute_next_due_after_for_test,
     parse_schedule_intent_text_for_test,
 };
+
+pub fn recurrence_next_after_for_test(
+    recurrence: &zen_agent_domain::ScheduleIntentRecurrence,
+    timezone: &str,
+    after: time::OffsetDateTime,
+) -> anyhow::Result<RecurrenceOccurrence> {
+    scheduler::recurrence::RecurrenceCalculator.next_after(recurrence, timezone, after)
+}
+
+pub fn recurrence_upcoming_for_test(
+    recurrence: &zen_agent_domain::ScheduleIntentRecurrence,
+    timezone: &str,
+    after: time::OffsetDateTime,
+    limit: usize,
+) -> anyhow::Result<Vec<RecurrenceOccurrence>> {
+    scheduler::recurrence::RecurrenceCalculator.upcoming(recurrence, timezone, after, limit)
+}
 pub use task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
 pub use task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, DelegatedTaskPlanSnapshot,

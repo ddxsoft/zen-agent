@@ -1295,15 +1295,5 @@ fn validate_time_parts(hour: u8, minute: u8) -> Result<()> {
 }
 
 fn valid_schedule_timezone(value: &str) -> bool {
-    let value = value.trim();
-    if value == "UTC" || value == "Asia/Shanghai" {
-        return true;
-    }
-    let bytes = value.as_bytes();
-    if bytes.len() != 6 || !(bytes[0] == b'+' || bytes[0] == b'-') || bytes[3] != b':' {
-        return false;
-    }
-    let hour = value[1..3].parse::<u8>();
-    let minute = value[4..6].parse::<u8>();
-    matches!((hour, minute), (Ok(hour), Ok(minute)) if hour <= 23 && minute <= 59)
+    crate::validate_schedule_timezone(value).is_ok()
 }
