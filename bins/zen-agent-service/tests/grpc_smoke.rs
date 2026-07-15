@@ -293,7 +293,7 @@ async fn mcp_registry_apply_maps_redacted_cas_conflict() -> Result<()> {
         None,
         Some(layout.profile_dir.clone()),
     )?;
-    config.background_scheduler_enabled = false;
+    config.scheduler.enabled = false;
     config.database_url = db_url;
     let (endpoint, shutdown_tx, server_task) = spawn_service_with_resolved_config(config).await?;
     let mut client = ExtensionControlClient::connect(endpoint).await?;
@@ -6958,7 +6958,7 @@ async fn spawn_mcp_operator_service() -> Result<(
         None,
         Some(layout.profile_dir.clone()),
     )?;
-    config.background_scheduler_enabled = false;
+    config.scheduler.enabled = false;
     let mcp_dir = config.workspace_root.join(".zen-agent").join("mcp");
     std::fs::create_dir_all(&mcp_dir)?;
     std::fs::write(
@@ -7023,7 +7023,7 @@ async fn spawn_remote_registry_service() -> Result<(
         None,
         Some(layout.profile_dir.clone()),
     )?;
-    config.background_scheduler_enabled = false;
+    config.scheduler.enabled = false;
     spawn_service_with_resolved_config(config).await
 }
 
@@ -7042,7 +7042,7 @@ async fn spawn_mcp_operator_service_with_http_config() -> Result<(
         None,
         Some(layout.profile_dir.clone()),
     )?;
-    config.background_scheduler_enabled = false;
+    config.scheduler.enabled = false;
     let mcp_dir = config.workspace_root.join(".zen-agent").join("mcp");
     std::fs::create_dir_all(&mcp_dir)?;
     std::fs::write(
@@ -7089,7 +7089,7 @@ async fn spawn_mcp_operator_service_with_oauth_config() -> Result<(
         None,
         Some(layout.profile_dir.clone()),
     )?;
-    config.background_scheduler_enabled = false;
+    config.scheduler.enabled = false;
     let mcp_dir = config.workspace_root.join(".zen-agent").join("mcp");
     std::fs::create_dir_all(&mcp_dir)?;
     std::fs::write(
@@ -7208,7 +7208,7 @@ async fn spawn_executable_lifecycle_service() -> Result<(
         None,
         Some(layout.profile_dir.clone()),
     )?;
-    config.background_scheduler_enabled = false;
+    config.scheduler.enabled = false;
     spawn_service_with_resolved_config(config).await
 }
 
@@ -7226,7 +7226,7 @@ async fn spawn_test_server_without_background_scheduler() -> Result<(
         None,
         Some(layout.profile_dir.clone()),
     )?;
-    config.background_scheduler_enabled = false;
+    config.scheduler.enabled = false;
     spawn_service_with_resolved_config(config).await
 }
 
@@ -7258,7 +7258,7 @@ async fn spawn_test_server_with_channel_delivery_ticker() -> Result<(
         None,
         Some(layout.profile_dir.clone()),
     )?;
-    config.background_scheduler_enabled = false;
+    config.scheduler.enabled = false;
     config.channel_delivery_ticker_enabled = true;
     config.channel_delivery_tick_interval_ms = 50;
     config.channel_delivery_tick_batch_limit = 10;
@@ -7284,7 +7284,7 @@ async fn spawn_test_server_with_feishu_channel_delivery_ticker() -> Result<(
         None,
         Some(layout.profile_dir.clone()),
     )?;
-    config.background_scheduler_enabled = false;
+    config.scheduler.enabled = false;
     config.channel_delivery_ticker_enabled = true;
     config.channel_delivery_tick_interval_ms = 50;
     config.channel_delivery_tick_batch_limit = 10;
@@ -7340,7 +7340,7 @@ async fn spawn_test_server_with_feishu_transport_check() -> Result<(
         None,
         Some(layout.profile_dir.clone()),
     )?;
-    config.background_scheduler_enabled = false;
+    config.scheduler.enabled = false;
     config.channel_delivery_ticker_enabled = false;
 
     let transport = zen_agent_adapters::FeishuOutboundTransport::new(
@@ -7390,7 +7390,7 @@ async fn spawn_test_server_with_memory_deposition_policy(
         None,
         Some(layout.profile_dir.clone()),
     )?;
-    config.background_scheduler_enabled = false;
+    config.scheduler.enabled = false;
     config.memory_deposition_policy = memory_deposition_policy;
     spawn_service_with_resolved_config(config).await
 }

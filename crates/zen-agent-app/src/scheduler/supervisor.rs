@@ -80,6 +80,11 @@ pub struct SchedulerSupervisorHandle {
     shutdown_grace: std::time::Duration,
 }
 
+#[derive(Clone)]
+pub struct SchedulerSupervisorStopSignal {
+    stop_tx: tokio::sync::watch::Sender<bool>,
+}
+
 impl SchedulerSupervisor {
     pub fn start(
         app: ZenAgentApp,
@@ -149,6 +154,12 @@ impl SchedulerSupervisor {
 }
 
 impl SchedulerSupervisorHandle {
+    pub fn stop_signal(&self) -> SchedulerSupervisorStopSignal {
+        SchedulerSupervisorStopSignal {
+            stop_tx: self.stop_tx.clone(),
+        }
+    }
+
     pub fn snapshot(&self) -> SchedulerRuntimeSnapshot {
         self.snapshot
             .read()
@@ -169,6 +180,12 @@ impl SchedulerSupervisorHandle {
                 Ok(SchedulerShutdownOutcome::TimedOutWithLeasesPreserved)
             }
         }
+    }
+}
+
+impl SchedulerSupervisorStopSignal {
+    pub fn stop(&self) {
+        let _ = self.stop_tx.send(true);
     }
 }
 

@@ -34,7 +34,8 @@ use zen_agent_app::{
     McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
     McpOperatorOAuthRegistrationSummary, ProviderCheckRequest as AppProviderCheckRequest,
     ProviderCheckRunInput, ProviderCheckRunOutput, ProviderCheckRunner,
-    ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder, ServiceShellAppService,
+    ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder, SchedulerRuntimeConfig,
+    SchedulerShutdownOutcome, SchedulerSupervisor, ServiceShellAppService,
     SubmitChannelPairingRequest, ZenAgentApp,
 };
 use zen_agent_domain::{
@@ -5684,34 +5685,9 @@ where
     let grpc =
         ControlPlaneGrpc::new_with_feishu_transport_override(&config, feishu_transport_override)
             .await?;
-    let (scheduler_stop_tx, mut scheduler_stop_rx) = watch::channel(false);
-    let scheduler_task = if config.background_scheduler_enabled {
-        let scheduler_runtime = grpc.app.background_scheduler_runner();
-        let scheduler_interval =
-            Duration::from_millis(config.background_scheduler_tick_interval_ms);
-        Some(tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    changed = scheduler_stop_rx.changed() => {
-                        if changed.is_err() || *scheduler_stop_rx.borrow() {
-                            break;
-                        }
-                    }
-                    _ = sleep(scheduler_interval) => {
-                        if let Err(error) = scheduler_runtime
-                            .run_due_background_jobs_once(OffsetDateTime::now_utc())
-                            .await
-                        {
-                            tracing::warn!(%error, "background scheduler tick failed");
-                        }
-                    }
-                }
-            }
-        }))
-    } else {
-        None
-    };
-    let scheduler_stop_for_shutdown = scheduler_stop_tx.clone();
+    let scheduler_runtime = SchedulerRuntimeConfig::try_from(&config.scheduler)?;
+    let scheduler = SchedulerSupervisor::start(grpc.app.clone(), scheduler_runtime)?;
+    let scheduler_stop_for_shutdown = scheduler.stop_signal();
     let (delivery_stop_tx, mut delivery_stop_rx) = watch::channel(false);
     let delivery_ticker_task = if config.channel_delivery_ticker_enabled {
         let app = grpc.app.clone();
@@ -5769,16 +5745,13 @@ where
         .add_service(SessionControlServer::new(grpc))
         .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async move {
             shutdown.await;
-            let _ = scheduler_stop_for_shutdown.send(true);
+            scheduler_stop_for_shutdown.stop();
             let _ = delivery_stop_for_shutdown.send(true);
         })
         .await;
 
-    let _ = scheduler_stop_tx.send(true);
     let _ = delivery_stop_tx.send(true);
-    if let Some(scheduler_task) = scheduler_task {
-        let _ = scheduler_task.await;
-    }
+    let scheduler_result = scheduler.shutdown().await;
     if let Some(delivery_ticker_task) = delivery_ticker_task {
         let _ = delivery_ticker_task.await;
     }
@@ -5788,7 +5761,15 @@ where
             .release_channel_delivery_worker_lease(config.channel_delivery_worker_holder_id.clone())
             .await;
     }
-    server_result?;
+    if let Err(error) = server_result {
+        return Err(error.into());
+    }
+    match scheduler_result? {
+        SchedulerShutdownOutcome::Drained => {}
+        SchedulerShutdownOutcome::TimedOutWithLeasesPreserved => {
+            tracing::warn!(reason_code = "scheduler.shutdown.grace_timeout");
+        }
+    }
 
     Ok(())
 }

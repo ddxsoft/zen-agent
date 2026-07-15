@@ -3,6 +3,7 @@ pub mod feishu_callback_bridge;
 pub mod grpc;
 pub mod http;
 pub mod integration_test;
+pub mod scheduler;
 
 use anyhow::Result;
 use std::future::pending;

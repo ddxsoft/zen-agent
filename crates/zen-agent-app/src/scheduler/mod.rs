@@ -7,7 +7,7 @@ pub(crate) mod worker;
 pub use config::{SchedulerRetryConfig, SchedulerRuntimeConfig, SchedulerWorkerConfig};
 pub use supervisor::{
     SchedulerRuntimeSnapshot, SchedulerShutdownOutcome, SchedulerSupervisor,
-    SchedulerSupervisorHandle, SchedulerWorkerRuntime, SchedulerWorkerSnapshot,
-    SchedulerWorkerState,
+    SchedulerSupervisorHandle, SchedulerSupervisorStopSignal, SchedulerWorkerRuntime,
+    SchedulerWorkerSnapshot, SchedulerWorkerState,
 };
 pub use worker::{SchedulerTickSummary, SchedulerWorkerKind};

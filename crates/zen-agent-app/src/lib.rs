@@ -158,9 +158,9 @@ pub use learning::skill_effectiveness::{
 };
 pub use scheduler::{
     SchedulerRetryConfig, SchedulerRuntimeConfig, SchedulerRuntimeSnapshot,
-    SchedulerShutdownOutcome, SchedulerSupervisor, SchedulerSupervisorHandle, SchedulerTickSummary,
-    SchedulerWorkerConfig, SchedulerWorkerKind, SchedulerWorkerRuntime, SchedulerWorkerSnapshot,
-    SchedulerWorkerState,
+    SchedulerShutdownOutcome, SchedulerSupervisor, SchedulerSupervisorHandle,
+    SchedulerSupervisorStopSignal, SchedulerTickSummary, SchedulerWorkerConfig,
+    SchedulerWorkerKind, SchedulerWorkerRuntime, SchedulerWorkerSnapshot, SchedulerWorkerState,
 };
 pub use zen_agent_domain::SkillAuthoringPosture;
 

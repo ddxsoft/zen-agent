@@ -229,7 +229,7 @@ async fn spawn_service_with_feishu_channel_delivery_ticker() -> Result<(
         None,
         Some(layout.profile_dir.clone()),
     )?;
-    config.background_scheduler_enabled = false;
+    config.scheduler.enabled = false;
     config.channel_delivery_ticker_enabled = true;
     config.channel_delivery_tick_interval_ms = 50;
     config.channel_delivery_tick_batch_limit = 10;
