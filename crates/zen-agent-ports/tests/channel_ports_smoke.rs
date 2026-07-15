@@ -176,6 +176,13 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
         ) -> anyhow::Result<Option<Channel>> {
             Ok(None)
         }
+        async fn update_channel_im_controls_enabled(
+            &self,
+            _channel_id: &ChannelId,
+            _enabled: bool,
+        ) -> anyhow::Result<Option<Channel>> {
+            Ok(None)
+        }
         async fn get_channel_by_adapter_id(
             &self,
             _adapter_id: &str,
@@ -282,6 +289,18 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
             _attempt_id: &DeliveryAttemptId,
         ) -> anyhow::Result<Option<DeliveryAttempt>> {
             Ok(None)
+        }
+        async fn get_latest_delivery_for_thread(
+            &self,
+            _thread_binding_id: &ChannelThreadBindingId,
+        ) -> anyhow::Result<Option<zen_agent_ports::LatestChannelDeliveryRecord>> {
+            Ok(None)
+        }
+        async fn enqueue_control_delivery(
+            &self,
+            _request: zen_agent_ports::ChannelControlDeliveryEnqueueRequest,
+        ) -> anyhow::Result<zen_agent_ports::ChannelControlDeliveryEnqueueOutcome> {
+            unimplemented!("placeholder channel store")
         }
         async fn record_task_delivery_link(
             &self,
@@ -480,6 +499,13 @@ async fn feishu_channel_store_port_exposes_config_and_evidence_contracts() -> an
         ) -> anyhow::Result<Option<Channel>> {
             Ok(None)
         }
+        async fn update_channel_im_controls_enabled(
+            &self,
+            _channel_id: &ChannelId,
+            _enabled: bool,
+        ) -> anyhow::Result<Option<Channel>> {
+            Ok(None)
+        }
         async fn get_channel_by_adapter_id(
             &self,
             _adapter_id: &str,
@@ -606,6 +632,18 @@ async fn feishu_channel_store_port_exposes_config_and_evidence_contracts() -> an
             _attempt_id: &DeliveryAttemptId,
         ) -> anyhow::Result<Option<DeliveryAttempt>> {
             Ok(None)
+        }
+        async fn get_latest_delivery_for_thread(
+            &self,
+            _thread_binding_id: &ChannelThreadBindingId,
+        ) -> anyhow::Result<Option<zen_agent_ports::LatestChannelDeliveryRecord>> {
+            Ok(None)
+        }
+        async fn enqueue_control_delivery(
+            &self,
+            _request: zen_agent_ports::ChannelControlDeliveryEnqueueRequest,
+        ) -> anyhow::Result<zen_agent_ports::ChannelControlDeliveryEnqueueOutcome> {
+            unimplemented!("placeholder channel store")
         }
         async fn record_task_delivery_link(
             &self,
