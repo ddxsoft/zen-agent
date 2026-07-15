@@ -36,7 +36,7 @@ use crate::{
     build_bootstrap_workspace,
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     memory::workflow::write::sanitize_memory_write_text,
-    scheduler::recurrence::RecurrenceCalculator,
+    scheduler::recurrence::{MissedRunAction, RecurrenceCalculator},
     session::{
         api::SubmitPromptResult,
         workflow::{
@@ -63,10 +63,9 @@ use crate::{
             ScheduledAutomationTickResult, StewardshipGoalSnapshot, WatchTriggerSnapshot,
         },
         workflow::schedules::{
-            compute_next_due_after, execute_due_scheduled_automation_runs,
-            list_upcoming_schedule_snapshots, parse_schedule_intent_text,
-            preview_schedule_snapshot, reject_schedule_intent_snapshot, DraftFollowUpResumeHandoff,
-            ScheduledAutomationHandoff,
+            execute_due_scheduled_automation_runs, list_upcoming_schedule_snapshots,
+            parse_schedule_intent_text, preview_schedule_snapshot, reject_schedule_intent_snapshot,
+            DraftFollowUpResumeHandoff, ScheduledAutomationHandoff,
         },
     },
 };
@@ -1878,31 +1877,31 @@ impl StewardshipService {
                 let Some(recurrence) = trigger.recurrence.clone() else {
                     continue;
                 };
-                let missed_run_policy = match trigger.origin_schedule_intent_id.as_ref() {
-                    Some(intent_id) => self
-                        .deps
-                        .stewardship
-                        .get_schedule_intent(intent_id)
-                        .await?
-                        .map(|intent| intent.missed_run_policy)
-                        .unwrap_or(ScheduleMissedRunPolicy::RunLatestOnly),
-                    None => ScheduleMissedRunPolicy::RunLatestOnly,
+                let (missed_run_policy, timezone) = match trigger.origin_schedule_intent_id.as_ref()
+                {
+                    Some(intent_id) => {
+                        match self.deps.stewardship.get_schedule_intent(intent_id).await? {
+                            Some(intent) => (intent.missed_run_policy, intent.timezone),
+                            None => (
+                                ScheduleMissedRunPolicy::RunLatestOnly,
+                                trigger.timezone.clone(),
+                            ),
+                        }
+                    }
+                    None => (
+                        ScheduleMissedRunPolicy::RunLatestOnly,
+                        trigger.timezone.clone(),
+                    ),
                 };
-                let missed_run_reason = match trigger.due_at {
-                    Some(due_at) => compute_next_due_after(&recurrence, due_at)
-                        .ok()
-                        .filter(|next_after_due| *next_after_due <= now)
-                        .map(|_| {
-                            format!(
-                                "schedule.run.missed policy={} due_at={}",
-                                missed_run_policy.as_str(),
-                                format_rfc3339(due_at).unwrap_or_else(|_| "unknown".to_owned())
-                            )
-                        }),
-                    None => None,
-                };
-                let next_due = match compute_next_due_after(&recurrence, now) {
-                    Ok(next_due) => next_due,
+                let due_at = trigger.due_at.unwrap_or(now);
+                let evaluation = match RecurrenceCalculator.evaluate_missed_runs(
+                    &recurrence,
+                    &timezone,
+                    due_at,
+                    now,
+                    missed_run_policy,
+                ) {
+                    Ok(evaluation) => evaluation,
                     Err(error) => {
                         trigger.failure_count = trigger.failure_count.saturating_add(1);
                         trigger.degraded_reason = error.to_string();
@@ -1926,12 +1925,61 @@ impl StewardshipService {
                         continue;
                     }
                 };
-                trigger.mark_recurring_fired("recurring TIME trigger fired", next_due, now);
-                if let Some(missed_run_reason) = missed_run_reason {
-                    trigger.degraded_reason = missed_run_reason;
+                let missed_run_evidence = format!(
+                    "schedule.run.missed policy={} action={} scanned_count={} truncated={}",
+                    missed_run_policy.as_str(),
+                    evaluation.action.as_str(),
+                    evaluation.scanned_count,
+                    evaluation.truncated
+                );
+                match evaluation.action {
+                    MissedRunAction::Skip | MissedRunAction::RequireReview => {
+                        trigger.mark_recurring_fired(
+                            "recurring TIME trigger missed run advanced",
+                            evaluation.next_due_at,
+                            now,
+                        );
+                        if evaluation.action == MissedRunAction::RequireReview {
+                            trigger.mark_gate_delayed(
+                                SchedulerGatePolicy::Paused,
+                                SchedulerGateReason::Unknown,
+                                missed_run_evidence.clone(),
+                                now,
+                            );
+                            gated_trigger_count += 1;
+                        } else {
+                            trigger.degraded_reason = missed_run_evidence.clone();
+                        }
+                        let trigger = self.deps.stewardship.upsert_watch_trigger(trigger).await?;
+                        self.record_goal_memory_link_idempotent(
+                            trigger.goal_id.clone(),
+                            GoalMemoryLinkKind::WatchTrigger,
+                            trigger.watch_trigger_id.0.to_string(),
+                            missed_run_evidence,
+                            format!(
+                                "WATCH_TRIGGER_MISSED:{}:{}",
+                                trigger.watch_trigger_id.0, trigger.run_count
+                            ),
+                            80,
+                        )
+                        .await?;
+                        rescheduled_trigger_count += 1;
+                        skipped_trigger_count += 1;
+                        continue;
+                    }
+                    MissedRunAction::None | MissedRunAction::RunLatest => {
+                        trigger.mark_recurring_fired(
+                            "recurring TIME trigger fired",
+                            evaluation.next_due_at,
+                            now,
+                        );
+                        if evaluation.action == MissedRunAction::RunLatest {
+                            trigger.degraded_reason = missed_run_evidence;
+                        }
+                        follow_up.mark_ready("recurring TIME trigger fired", now);
+                        rescheduled_trigger_count += 1;
+                    }
                 }
-                follow_up.mark_ready("recurring TIME trigger fired", now);
-                rescheduled_trigger_count += 1;
             } else {
                 trigger.fire("TIME trigger fired", now);
                 follow_up.mark_ready("TIME trigger fired", now);

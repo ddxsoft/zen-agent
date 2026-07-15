@@ -984,6 +984,94 @@ async fn paused_recurring_trigger_does_not_fire_and_records_gate_evidence() -> a
 }
 
 #[tokio::test]
+async fn follow_up_missed_run_skip_advances_without_readying_work() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m1-follow-up-missed-skip");
+    let (service, _goal_id, trigger_id) =
+        create_approved_daily_recurring_trigger_with_database_url(&db_url).await?;
+    set_schedule_missed_run_policy(&db_url, &trigger_id, ScheduleMissedRunPolicy::SkipMissed)
+        .await?;
+    let now = time::macros::datetime!(2026-07-15 12:00 UTC);
+    force_recurring_trigger_due_at(&db_url, &trigger_id, now - Duration::days(2)).await?;
+
+    let tick = service
+        .stewardship()
+        .evaluate_follow_up_triggers(now, 10)
+        .await?;
+
+    assert_eq!(tick.ready_follow_up_count, 0);
+    assert_eq!(tick.rescheduled_trigger_count, 1);
+    let trigger = service
+        .stewardship()
+        .get_watch_trigger(&trigger_id)
+        .await?
+        .expect("trigger");
+    assert!(trigger.degraded_reason.contains("action=SKIP"));
+    assert!(
+        OffsetDateTime::parse(
+            trigger.next_due_at.as_deref().expect("next due"),
+            &time::format_description::well_known::Rfc3339,
+        )? > now
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn follow_up_missed_run_latest_readies_one_window_and_advances() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m1-follow-up-missed-latest");
+    let (service, _goal_id, trigger_id) =
+        create_approved_daily_recurring_trigger_with_database_url(&db_url).await?;
+    set_schedule_missed_run_policy(&db_url, &trigger_id, ScheduleMissedRunPolicy::RunLatestOnly)
+        .await?;
+    let now = time::macros::datetime!(2026-07-15 12:00 UTC);
+    force_recurring_trigger_due_at(&db_url, &trigger_id, now - Duration::days(2)).await?;
+
+    let tick = service
+        .stewardship()
+        .evaluate_follow_up_triggers(now, 10)
+        .await?;
+
+    assert_eq!(tick.ready_follow_up_count, 1);
+    assert_eq!(tick.rescheduled_trigger_count, 1);
+    let trigger = service
+        .stewardship()
+        .get_watch_trigger(&trigger_id)
+        .await?
+        .expect("trigger");
+    assert!(trigger.degraded_reason.contains("action=RUN_LATEST"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn follow_up_missed_run_review_pauses_for_operator() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m1-follow-up-missed-review");
+    let (service, _goal_id, trigger_id) =
+        create_approved_daily_recurring_trigger_with_database_url(&db_url).await?;
+    set_schedule_missed_run_policy(
+        &db_url,
+        &trigger_id,
+        ScheduleMissedRunPolicy::RequireOperatorReview,
+    )
+    .await?;
+    let now = time::macros::datetime!(2026-07-15 12:00 UTC);
+    force_recurring_trigger_due_at(&db_url, &trigger_id, now - Duration::days(2)).await?;
+
+    let tick = service
+        .stewardship()
+        .evaluate_follow_up_triggers(now, 10)
+        .await?;
+
+    assert_eq!(tick.ready_follow_up_count, 0);
+    assert_eq!(tick.gated_trigger_count, 1);
+    let trigger = service
+        .stewardship()
+        .get_watch_trigger(&trigger_id)
+        .await?
+        .expect("trigger");
+    assert_eq!(trigger.scheduler_gate_policy, "PAUSED");
+    assert!(trigger.degraded_reason.contains("action=REQUIRE_REVIEW"));
+    Ok(())
+}
+#[tokio::test]
 async fn missed_run_skip_policy_records_skipped_evidence() -> anyhow::Result<()> {
     let db_url = temp_sqlite_database_url("m3-missed-skip");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -1099,22 +1187,20 @@ async fn missed_run_review_policy_blocks_until_operator_review() -> anyhow::Resu
         OffsetDateTime::now_utc() - Duration::days(3),
     )
     .await?;
-    service
+    let tick = service
         .stewardship()
         .evaluate_follow_up_triggers(due + Duration::days(3), 10)
         .await?;
 
-    let tick = service
+    assert_eq!(tick.ready_follow_up_count, 0);
+    assert_eq!(tick.gated_trigger_count, 1);
+    let trigger = service
         .stewardship()
-        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
-            workspace_id: "default".to_owned(),
-            now: due + Duration::days(3) + Duration::minutes(1),
-            limit: 10,
-        })
-        .await?;
-
-    assert_eq!(tick.missed_count, 1);
-    assert_eq!(tick.degraded_count, 1);
+        .get_watch_trigger(&trigger_id)
+        .await?
+        .expect("trigger");
+    assert_eq!(trigger.scheduler_gate_policy, "PAUSED");
+    assert!(trigger.degraded_reason.contains("action=REQUIRE_REVIEW"));
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let runs = store
         .list_scheduled_automation_runs_for_goal(
@@ -1122,12 +1208,7 @@ async fn missed_run_review_policy_blocks_until_operator_review() -> anyhow::Resu
             10,
         )
         .await?;
-    assert_eq!(runs[0].state, ScheduledAutomationRunState::Degraded);
-    assert!(runs[0].degraded_reason.contains("operator review required"));
-    assert!(runs[0].draft_task_id.is_none());
-    assert!(runs[0].approval_request_id.is_none());
-    assert!(runs[0].delivery_attempt_id.is_none());
-    assert!(runs[0].tool_call_id.is_none());
+    assert!(runs.is_empty());
     Ok(())
 }
 
