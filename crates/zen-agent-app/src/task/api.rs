@@ -15,4 +15,9 @@ pub struct RespondApprovalOptions {
 pub struct SchedulerTickResult {
     pub executed_job_count: usize,
     pub failed_job_count: usize,
+    pub claimed_job_count: usize,
+    pub retry_scheduled_count: usize,
+    pub dead_lettered_count: usize,
+    pub recovery_required_count: usize,
+    pub stale_fence_count: usize,
 }

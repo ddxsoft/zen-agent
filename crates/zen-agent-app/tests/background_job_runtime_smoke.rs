@@ -525,6 +525,8 @@ async fn scheduler_tick_completes_due_background_job() -> Result<()> {
 
     assert_eq!(ran.executed_job_count, 1);
     assert_eq!(ran.failed_job_count, 0);
+    assert_eq!(ran.claimed_job_count, 1);
+    assert_eq!(ran.dead_lettered_count, 0);
     assert_eq!(task.lifecycle_state, "COMPLETED");
     assert!(transcript
         .items
@@ -607,6 +609,8 @@ async fn scheduler_tick_continues_after_failed_background_job() -> Result<()> {
 
     assert_eq!(ran.executed_job_count, 2);
     assert_eq!(ran.failed_job_count, 1);
+    assert_eq!(ran.claimed_job_count, 2);
+    assert_eq!(ran.dead_lettered_count, 1);
     assert_eq!(failed_task.lifecycle_state, "FAILED");
     assert_eq!(completed_task.lifecycle_state, "COMPLETED");
     Ok(())

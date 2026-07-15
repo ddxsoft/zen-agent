@@ -1,8 +1,16 @@
 use anyhow::{anyhow, Result};
 use serde_json::json;
 use zen_agent_domain::BackgroundJobRecord;
+use zen_agent_ports::BackgroundJobStorePort;
 
 use crate::{shared::time::format_rfc3339, task::snapshot::BackgroundJobSnapshot};
+
+pub(crate) async fn persist_background_job_administrative_change(
+    store: &dyn BackgroundJobStorePort,
+    job: BackgroundJobRecord,
+) -> Result<BackgroundJobRecord> {
+    store.update_background_job(job).await
+}
 
 pub(crate) fn build_background_job_snapshot(
     job: &BackgroundJobRecord,

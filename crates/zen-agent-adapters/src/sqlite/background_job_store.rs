@@ -584,7 +584,22 @@ impl BackgroundJobStorePort for SqliteRuntimeStateStore {
                 last_error = ?9,
                 updated_at = ?10,
                 started_at = ?11,
-                finished_at = ?12
+                finished_at = ?12,
+                execution_state = CASE ?7
+                    WHEN 'RUNNING' THEN 'RECOVERY_REQUIRED'
+                    WHEN 'SUCCEEDED' THEN 'SUCCEEDED'
+                    WHEN 'FAILED' THEN 'DEAD_LETTERED'
+                    WHEN 'CANCELED' THEN 'CANCELED'
+                    ELSE execution_state
+                END,
+                recovery_note = CASE
+                    WHEN ?7 = 'RUNNING' THEN 'scheduler.recovery.legacy_running_without_lease'
+                    ELSE recovery_note
+                END,
+                dead_lettered_at = CASE
+                    WHEN ?7 = 'FAILED' THEN COALESCE(dead_lettered_at, ?12)
+                    ELSE dead_lettered_at
+                END
             WHERE background_job_id = ?1
             "#,
         )
