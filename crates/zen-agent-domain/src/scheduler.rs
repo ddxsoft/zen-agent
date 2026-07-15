@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 macro_rules! scheduler_code_enum {
     ($(#[$meta:meta])* pub enum $name:ident { $($variant:ident => $code:literal),+ $(,)? }) => {
@@ -27,6 +28,25 @@ scheduler_code_enum! {
         RecurringTrigger => "RECURRING_TRIGGER",
         ScheduledAutomation => "SCHEDULED_AUTOMATION",
     }
+}
+
+scheduler_code_enum! {
+    pub enum SchedulerMutationOutcome {
+        Applied => "APPLIED",
+        StaleFence => "STALE_FENCE",
+        NotFound => "NOT_FOUND",
+        InvalidState => "INVALID_STATE",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchedulerClaim {
+    pub work_kind: SchedulerWorkKind,
+    pub work_id: String,
+    pub holder_id: String,
+    pub attempt_no: u32,
+    pub lease_expires_at: OffsetDateTime,
+    pub fencing_token: u64,
 }
 
 scheduler_code_enum! {
@@ -85,6 +105,24 @@ scheduler_code_enum! {
         DeadLettered => "DEAD_LETTERED",
         RecoveryRequired => "RECOVERY_REQUIRED",
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundJobExecutionRecord {
+    pub background_job_id: crate::BackgroundJobId,
+    pub execution_state: SchedulerExecutionState,
+    pub attempt_count: u32,
+    pub max_attempts: u32,
+    pub next_attempt_at: Option<OffsetDateTime>,
+    pub claimed_by: Option<String>,
+    pub lease_expires_at: Option<OffsetDateTime>,
+    pub last_heartbeat_at: Option<OffsetDateTime>,
+    pub fencing_token: u64,
+    pub execution_timeout_at: Option<OffsetDateTime>,
+    pub last_error_code: Option<String>,
+    pub failure_class: Option<SchedulerFailureClass>,
+    pub dead_lettered_at: Option<OffsetDateTime>,
+    pub recovery_note: Option<String>,
 }
 
 scheduler_code_enum! {

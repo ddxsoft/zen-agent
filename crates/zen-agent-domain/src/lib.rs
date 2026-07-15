@@ -250,8 +250,9 @@ pub use runtime_event::{
 pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use scheduler::{
     normalize_schedule_timezone, validate_five_field_cron, validate_schedule_timezone,
-    SchedulerClaimOutcome, SchedulerExecutionState, SchedulerFailureClass,
-    SchedulerRecoveryReasonCode, SchedulerRetryDisposition, SchedulerWorkKind,
+    BackgroundJobExecutionRecord, SchedulerClaim, SchedulerClaimOutcome, SchedulerExecutionState,
+    SchedulerFailureClass, SchedulerMutationOutcome, SchedulerRecoveryReasonCode,
+    SchedulerRetryDisposition, SchedulerWorkKind,
 };
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};
 pub use skill_candidate::{
