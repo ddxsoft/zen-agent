@@ -4412,6 +4412,105 @@ fn v0_11_2_boundary_audit_keeps_streaming_optional_and_redacted() {
 }
 
 #[test]
+fn v0_11_4_release_closure_links_unified_ingress_operator_limits_and_rollback() {
+    let paths = [
+        "docs/architecture/v0.11/v0.11.4/2026-07-14-zen-agent-v0.11.4-unified-ingress-expansion-template-design.md",
+        "docs/architecture/v0.11/v0.11.4/2026-07-14-zen-agent-v0.11.4-development-milestones.md",
+        "docs/superpowers/specs/2026-07-15-v0.11.4-m5-release-closure-design.md",
+        "docs/plans/v0.11.4/2026-07-14-zen-agent-v0.11.4-m1-unified-ingress-contract-foundation-implementation-plan.md",
+        "docs/plans/v0.11.4/2026-07-14-zen-agent-v0.11.4-m2-application-facade-delegation-implementation-plan.md",
+        "docs/plans/v0.11.4/2026-07-14-zen-agent-v0.11.4-m3-typed-transport-surface-implementation-plan.md",
+        "docs/plans/v0.11.4/2026-07-15-v0.11.4-m4-implementation-plan.md",
+        "docs/operations/2026-07-15-zen-agent-v0.11.4-connector-authoring-guide.md",
+        "docs/operations/2026-07-15-zen-agent-v0.11.4-operator-guide.md",
+        "docs/operations/2026-07-15-zen-agent-v0.11.4-known-limitations.md",
+        "docs/operations/2026-07-15-zen-agent-v0.11.4-rollback-boundary.md",
+        "docs/architecture/v0.11/v0.11.4/2026-07-15-zen-agent-v0.11.4-release-closure.md",
+    ];
+    let source = paths
+        .iter()
+        .map(|path| read_workspace_file(path))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    for marker in [
+        "V0.11.4-M1",
+        "V0.11.4-M2",
+        "V0.11.4-M3",
+        "V0.11.4-M4",
+        "V0.11.4-M5",
+        "SubmitIngress",
+        "SubmitGatewayPrompt",
+        "SubmitChannelIngress",
+        "ForwardFeishuCallback",
+        "gateway route-specific result",
+        "channel route-specific result",
+        "service-owned binding/task/trace/outbox/governance truth",
+        "Gate 1: Capability And Configuration",
+        "Gate 7: Release Evidence",
+        "historical planning-gap closure",
+        "not release-ready",
+        "Rollback",
+    ] {
+        assert!(source.contains(marker), "missing v0.11.4 marker: {marker}");
+    }
+}
+
+#[test]
+fn v0_11_4_boundary_audit_keeps_historical_closure_bounded() {
+    let operator =
+        read_workspace_file("docs/operations/2026-07-15-zen-agent-v0.11.4-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-15-zen-agent-v0.11.4-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-15-zen-agent-v0.11.4-rollback-boundary.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.11/v0.11.4/2026-07-15-zen-agent-v0.11.4-release-closure.md",
+    );
+    let source = format!("{operator}\n{limitations}\n{rollback}\n{closure}");
+    let lower = source.to_ascii_lowercase();
+
+    for required in [
+        "thin channeld",
+        "service-owned truth",
+        "legacy rollback surface",
+        "no binding-model merge",
+        "no new channel family",
+        "no rich media",
+        "no oauth marketplace",
+        "no data deletion",
+        "raw provider payload",
+        "raw email body",
+        "tenant access token",
+        "app secret",
+        "verification token",
+        "encrypt key",
+        "bearer token",
+        "credential",
+    ] {
+        assert!(
+            lower.contains(required),
+            "missing v0.11.4 boundary: {required}"
+        );
+    }
+
+    for forbidden in [
+        "submitgatewayprompt is deprecated and replaced by submittingress",
+        "submitchannelingress is deprecated and replaced by submittingress",
+        "gateway and channel binding models are unified",
+        "telegram is production-ready",
+        "dingtalk is production-ready",
+        "wecom is production-ready",
+        "slack is production-ready",
+        "current release: v0.11.4",
+    ] {
+        assert!(
+            !lower.contains(forbidden),
+            "forbidden v0.11.4 claim: {forbidden}"
+        );
+    }
+}
+#[test]
 fn v0_12_0_m4_docs_freeze_json_output_and_zen_call_contract() {
     let design = read_workspace_file(
         "docs/architecture/v0.12/v0.12.0/2026-07-07-zen-agent-v0.12.0-shared-client-foundation-design.md",
