@@ -4,8 +4,8 @@ use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    AutonomyLevel, FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink,
-    GoalMemoryLinkId, GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId,
+    scheduled_action_identity, AutonomyLevel, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
+    GoalMemoryLink, GoalMemoryLinkId, GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId,
     ScheduleIntentRecurrence, ScheduleIntentReviewState, ScheduleIntentState,
     ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduledActionState,
     ScheduledAutomationExecutionRecord, ScheduledAutomationRun, ScheduledAutomationRunId,
@@ -633,9 +633,151 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
 
     async fn reserve_recurring_trigger_occurrence(
         &self,
-        _request: RecurringTriggerOccurrenceReservationRequest,
+        request: RecurringTriggerOccurrenceReservationRequest,
     ) -> Result<RecurringTriggerOccurrenceReservationOutcome> {
-        anyhow::bail!("recurring trigger occurrence reservation is not implemented")
+        anyhow::ensure!(
+            !request.fire_reason.trim().is_empty(),
+            "recurring trigger fire reason is required"
+        );
+        anyhow::ensure!(
+            request.next_due_at > request.occurrence_due_at,
+            "recurring trigger next due must be after occurrence due"
+        );
+        request.reservation.validate()?;
+        anyhow::ensure!(
+            request.reservation.watch_trigger_id == request.watch_trigger_id,
+            "reservation trigger does not match request"
+        );
+        anyhow::ensure!(
+            request.reservation.trigger_run_count == request.expected_run_count.saturating_add(1),
+            "reservation run count does not follow expected trigger revision"
+        );
+        let action_identity = scheduled_action_identity(
+            &request.reservation.scheduled_automation_run_id,
+            &request.reservation.kind,
+        );
+        let mut tx = self.pool.begin().await?;
+        let changed = sqlx::query_scalar::<_, String>(
+            r#"
+            UPDATE watch_triggers
+            SET run_count = run_count + 1,
+                last_fired_at = ?1,
+                due_at = ?2,
+                next_due_at = ?2,
+                fire_reason = ?3,
+                degraded_reason = ?4,
+                updated_at = ?1
+            WHERE watch_trigger_id = ?5
+              AND state = 'ACTIVE'
+              AND kind = 'TIME'
+              AND run_count = ?6
+              AND due_at = ?7
+            RETURNING watch_trigger_id
+            "#,
+        )
+        .bind(format_timestamp(request.fired_at)?)
+        .bind(format_timestamp(request.next_due_at)?)
+        .bind(request.fire_reason.clone())
+        .bind(request.degraded_reason.clone())
+        .bind(request.watch_trigger_id.0.to_string())
+        .bind(i64::from(request.expected_run_count))
+        .bind(format_timestamp(request.occurrence_due_at)?)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if changed.is_none() {
+            tx.rollback().await?;
+            if let Some(run) = self
+                .get_scheduled_automation_run_by_dedupe_key(&request.reservation.dedupe_key)
+                .await?
+            {
+                let trigger = self
+                    .get_watch_trigger(&request.watch_trigger_id)
+                    .await?
+                    .ok_or_else(|| anyhow!("watch trigger missing for existing reservation"))?;
+                return Ok(RecurringTriggerOccurrenceReservationOutcome::Existing { trigger, run });
+            }
+            return Ok(
+                if self
+                    .get_watch_trigger(&request.watch_trigger_id)
+                    .await?
+                    .is_some()
+                {
+                    RecurringTriggerOccurrenceReservationOutcome::StaleTrigger
+                } else {
+                    RecurringTriggerOccurrenceReservationOutcome::NotFound
+                },
+            );
+        }
+
+        let run = &request.reservation;
+        let inserted = sqlx::query_scalar::<_, String>(
+            r#"
+            INSERT INTO scheduled_automation_runs (
+                scheduled_automation_run_id, workspace_id, goal_id, follow_up_task_id,
+                watch_trigger_id, origin_schedule_intent_id, trigger_run_count, kind, state,
+                dedupe_key, action_summary, autonomy_level, autonomy_decision_kind,
+                scheduler_gate_policy, scheduler_gate_reason, prompt_guard_verdict,
+                approval_request_id, delivery_attempt_id, tool_call_id, draft_task_id,
+                audit_event_id, blocked_reason, degraded_reason, created_at, updated_at,
+                execution_state, action_state, action_identity, attempt_count, max_attempts,
+                fencing_token
+            ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+                ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25,
+                'READY', 'RESERVED', ?26, 0, 3, 0
+            )
+            ON CONFLICT(watch_trigger_id, trigger_run_count) DO NOTHING
+            RETURNING scheduled_automation_run_id
+            "#,
+        )
+        .bind(run.scheduled_automation_run_id.0.to_string())
+        .bind(run.workspace_id.clone())
+        .bind(run.goal_id.0.to_string())
+        .bind(run.follow_up_task_id.0.to_string())
+        .bind(run.watch_trigger_id.0.to_string())
+        .bind(
+            run.origin_schedule_intent_id
+                .as_ref()
+                .map(|id| id.0.to_string()),
+        )
+        .bind(i64::from(run.trigger_run_count))
+        .bind(run.kind.as_str())
+        .bind(run.state.as_str())
+        .bind(run.dedupe_key.clone())
+        .bind(run.action_summary.clone())
+        .bind(run.autonomy_level.clone())
+        .bind(run.autonomy_decision_kind.clone())
+        .bind(run.scheduler_gate_policy.clone())
+        .bind(run.scheduler_gate_reason.clone())
+        .bind(run.prompt_guard_verdict.clone())
+        .bind(run.approval_request_id.clone())
+        .bind(run.delivery_attempt_id.clone())
+        .bind(run.tool_call_id.clone())
+        .bind(run.draft_task_id.clone())
+        .bind(run.audit_event_id.clone())
+        .bind(run.blocked_reason.clone())
+        .bind(run.degraded_reason.clone())
+        .bind(format_timestamp(run.created_at)?)
+        .bind(format_timestamp(run.updated_at)?)
+        .bind(action_identity)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+
+        let trigger = self
+            .get_watch_trigger(&request.watch_trigger_id)
+            .await?
+            .ok_or_else(|| anyhow!("watch trigger missing after occurrence reservation"))?;
+        let run = self
+            .get_scheduled_automation_run_by_dedupe_key(&request.reservation.dedupe_key)
+            .await?
+            .ok_or_else(|| anyhow!("scheduled automation reservation missing after commit"))?;
+        Ok(if inserted.is_some() {
+            RecurringTriggerOccurrenceReservationOutcome::Reserved { trigger, run }
+        } else {
+            RecurringTriggerOccurrenceReservationOutcome::Existing { trigger, run }
+        })
     }
 
     async fn claim_scheduled_automation_runs(
