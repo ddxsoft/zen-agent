@@ -29,6 +29,7 @@ mod reduction_metrics_store;
 mod remote_registry_evidence_store;
 mod remote_registry_review_store;
 mod runtime_event_store;
+mod scheduler_operations_store;
 mod schema;
 mod session_store;
 mod skill_candidate_store;

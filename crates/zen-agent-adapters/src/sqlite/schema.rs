@@ -3705,6 +3705,49 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS scheduler_recovery_previews (
+            token_digest TEXT PRIMARY KEY,
+            work_kind TEXT NOT NULL,
+            work_id TEXT NOT NULL,
+            expected_state TEXT NOT NULL,
+            expected_updated_at TEXT NOT NULL,
+            recovery_reason_code TEXT NOT NULL,
+            proposed_disposition TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            consumed_at TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_scheduler_recovery_previews_expiry
+        ON scheduler_recovery_previews(consumed_at, expires_at);
+
+        CREATE TABLE IF NOT EXISTS scheduler_operator_audit_events (
+            audit_event_id TEXT PRIMARY KEY,
+            action TEXT NOT NULL,
+            work_kind TEXT NOT NULL,
+            work_id TEXT NOT NULL,
+            expected_state TEXT,
+            expected_updated_at TEXT,
+            observed_state TEXT,
+            observed_updated_at TEXT,
+            result_code TEXT NOT NULL,
+            resulting_state TEXT,
+            reason_code TEXT,
+            operator_reason TEXT,
+            preview_token_digest TEXT,
+            preview_expires_at TEXT,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_scheduler_operator_audit_work_created
+        ON scheduler_operator_audit_events(work_kind, work_id, created_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
     Ok(())
 }
 
