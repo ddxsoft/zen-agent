@@ -3830,6 +3830,240 @@ message ListAutonomyAuditEventsReply {
   repeated AutonomyAuditEventSnapshot events = 1;
 }
 
+enum SchedulerHealthState {
+  SCHEDULER_HEALTH_STATE_UNSPECIFIED = 0;
+  SCHEDULER_HEALTH_STATE_DISABLED = 1;
+  SCHEDULER_HEALTH_STATE_HEALTHY = 2;
+  SCHEDULER_HEALTH_STATE_DEGRADED = 3;
+  SCHEDULER_HEALTH_STATE_STALLED = 4;
+  SCHEDULER_HEALTH_STATE_RECOVERY_REQUIRED = 5;
+}
+
+enum SchedulerWorkerState {
+  SCHEDULER_WORKER_STATE_UNSPECIFIED = 0;
+  SCHEDULER_WORKER_STATE_DISABLED = 1;
+  SCHEDULER_WORKER_STATE_STARTING = 2;
+  SCHEDULER_WORKER_STATE_IDLE = 3;
+  SCHEDULER_WORKER_STATE_RUNNING = 4;
+  SCHEDULER_WORKER_STATE_THROTTLED = 5;
+  SCHEDULER_WORKER_STATE_STOPPING = 6;
+  SCHEDULER_WORKER_STATE_STOPPED = 7;
+}
+
+enum SchedulerExecutionState {
+  SCHEDULER_EXECUTION_STATE_UNSPECIFIED = 0;
+  SCHEDULER_EXECUTION_STATE_READY = 1;
+  SCHEDULER_EXECUTION_STATE_CLAIMED = 2;
+  SCHEDULER_EXECUTION_STATE_EXECUTING = 3;
+  SCHEDULER_EXECUTION_STATE_SUCCEEDED = 4;
+  SCHEDULER_EXECUTION_STATE_RETRY_SCHEDULED = 5;
+  SCHEDULER_EXECUTION_STATE_DEAD_LETTERED = 6;
+  SCHEDULER_EXECUTION_STATE_RECOVERY_REQUIRED = 7;
+  SCHEDULER_EXECUTION_STATE_CANCELED = 8;
+}
+
+enum SchedulerLeaseState {
+  SCHEDULER_LEASE_STATE_UNSPECIFIED = 0;
+  SCHEDULER_LEASE_STATE_NONE = 1;
+  SCHEDULER_LEASE_STATE_ACTIVE = 2;
+  SCHEDULER_LEASE_STATE_EXPIRED = 3;
+}
+
+enum SchedulerOperationResult {
+  SCHEDULER_OPERATION_RESULT_UNSPECIFIED = 0;
+  SCHEDULER_OPERATION_RESULT_APPLIED = 1;
+  SCHEDULER_OPERATION_RESULT_NOT_FOUND = 2;
+  SCHEDULER_OPERATION_RESULT_INVALID_STATE = 3;
+  SCHEDULER_OPERATION_RESULT_STALE_EXPECTATION = 4;
+  SCHEDULER_OPERATION_RESULT_PREVIEW_EXPIRED = 5;
+  SCHEDULER_OPERATION_RESULT_UNSUPPORTED_KIND = 6;
+}
+
+enum SchedulerRetryDisposition {
+  SCHEDULER_RETRY_DISPOSITION_UNSPECIFIED = 0;
+  SCHEDULER_RETRY_DISPOSITION_NO_RETRY = 1;
+  SCHEDULER_RETRY_DISPOSITION_RETRY_SCHEDULED = 2;
+  SCHEDULER_RETRY_DISPOSITION_DEAD_LETTERED = 3;
+  SCHEDULER_RETRY_DISPOSITION_RECOVERY_REQUIRED = 4;
+}
+
+message SchedulerHealthStateValue {
+  SchedulerHealthState value = 1;
+  string code = 2;
+}
+
+message SchedulerWorkerStateValue {
+  SchedulerWorkerState value = 1;
+  string code = 2;
+}
+
+message SchedulerExecutionStateValue {
+  SchedulerExecutionState value = 1;
+  string code = 2;
+}
+
+message SchedulerLeaseStateValue {
+  SchedulerLeaseState value = 1;
+  string code = 2;
+}
+
+message SchedulerOperationResultValue {
+  SchedulerOperationResult value = 1;
+  string code = 2;
+}
+
+message SchedulerRetryDispositionValue {
+  SchedulerRetryDisposition value = 1;
+  string code = 2;
+}
+
+message SchedulerWorkRef {
+  string kind_code = 1;
+  string work_id = 2;
+}
+
+message SchedulerHealthReasonSnapshot {
+  string code = 1;
+  optional string worker_kind_code = 2;
+}
+
+message SchedulerWorkerSnapshot {
+  string kind_code = 1;
+  SchedulerWorkerStateValue state = 2;
+  optional string last_tick_at = 3;
+  optional string last_success_at = 4;
+  optional string last_heartbeat_at = 5;
+  optional string last_error_code = 6;
+  optional uint64 last_duration_ms = 7;
+  uint64 completed_tick_count = 8;
+  uint64 failed_tick_count = 9;
+  uint64 skipped_overlap_count = 10;
+  uint32 throttle_multiplier = 11;
+}
+
+message SchedulerQueueMetricsSnapshot {
+  uint64 due_count = 1;
+  uint64 running_count = 2;
+  uint64 retry_scheduled_count = 3;
+  uint64 recovery_required_count = 4;
+  uint64 dead_lettered_count = 5;
+  optional uint64 oldest_due_age_ms = 6;
+  uint64 active_lease_count = 7;
+  uint64 expired_lease_count = 8;
+}
+
+message SchedulerProcessMetricsSnapshot {
+  uint64 claimed_count = 1;
+  uint64 executed_count = 2;
+  uint64 failed_count = 3;
+  uint64 retry_scheduled_count = 4;
+  uint64 dead_lettered_count = 5;
+  uint64 recovery_required_count = 6;
+  uint64 stale_fence_count = 7;
+  uint64 claim_conflict_count = 8;
+  uint64 deduplicated_count = 9;
+  uint64 skipped_overlap_count = 10;
+}
+
+message SchedulerStatusSnapshot {
+  string observed_at = 1;
+  SchedulerHealthStateValue health = 2;
+  repeated SchedulerHealthReasonSnapshot health_reasons = 3;
+  bool enabled = 4;
+  optional string started_at = 5;
+  repeated SchedulerWorkerSnapshot workers = 6;
+  SchedulerQueueMetricsSnapshot queue = 7;
+  SchedulerProcessMetricsSnapshot process = 8;
+}
+
+message SchedulerQueueItemSnapshot {
+  SchedulerWorkRef work = 1;
+  SchedulerExecutionStateValue execution_state = 2;
+  string business_state_code = 3;
+  optional string action_state_code = 4;
+  optional string effective_due_at = 5;
+  uint32 attempt_count = 6;
+  uint32 max_attempts = 7;
+  SchedulerLeaseStateValue lease_state = 8;
+  optional string lease_expires_at = 9;
+  optional string last_heartbeat_at = 10;
+  optional string last_error_code = 11;
+  optional string failure_class_code = 12;
+  optional string recovery_note_code = 13;
+  string updated_at = 14;
+}
+
+message SchedulerWorkDetailSnapshot {
+  SchedulerQueueItemSnapshot item = 1;
+  optional string safe_summary = 2;
+}
+
+message SchedulerRecoveryPreviewSnapshot {
+  string preview_token = 1;
+  SchedulerWorkRef work = 2;
+  SchedulerExecutionStateValue expected_state = 3;
+  string expected_updated_at = 4;
+  string recovery_reason_code = 5;
+  SchedulerRetryDispositionValue proposed_disposition = 6;
+  string expires_at = 7;
+}
+
+message SchedulerOperationSnapshot {
+  SchedulerOperationResultValue result = 1;
+  optional SchedulerWorkDetailSnapshot work = 2;
+}
+
+message GetSchedulerStatusRequest {}
+message GetSchedulerStatusReply { SchedulerStatusSnapshot status = 1; }
+
+message ListSchedulerQueueRequest {
+  optional string kind_code = 1;
+  optional SchedulerExecutionStateValue execution_state = 2;
+  uint32 limit = 3;
+}
+message ListSchedulerQueueReply { repeated SchedulerQueueItemSnapshot items = 1; }
+
+message InspectSchedulerWorkRequest { SchedulerWorkRef work = 1; }
+message InspectSchedulerWorkReply { optional SchedulerWorkDetailSnapshot work = 1; }
+
+message RetrySchedulerWorkRequest {
+  SchedulerWorkRef work = 1;
+  SchedulerExecutionStateValue expected_state = 2;
+  string expected_updated_at = 3;
+  string operator_reason = 4;
+}
+message RetrySchedulerWorkReply { SchedulerOperationSnapshot operation = 1; }
+
+message CancelSchedulerWorkRequest {
+  SchedulerWorkRef work = 1;
+  SchedulerExecutionStateValue expected_state = 2;
+  string expected_updated_at = 3;
+  string operator_reason = 4;
+}
+message CancelSchedulerWorkReply { SchedulerOperationSnapshot operation = 1; }
+
+message PreviewRecoverStaleSchedulerWorkRequest {
+  optional string kind_code = 1;
+  uint32 limit = 2;
+}
+message PreviewRecoverStaleSchedulerWorkReply { repeated SchedulerRecoveryPreviewSnapshot candidates = 1; }
+
+message ApplyRecoverStaleSchedulerWorkRequest {
+  string preview_token = 1;
+  string operator_reason = 2;
+}
+message ApplyRecoverStaleSchedulerWorkReply { SchedulerOperationSnapshot operation = 1; }
+
+service SchedulerControl {
+  rpc GetSchedulerStatus(GetSchedulerStatusRequest) returns (GetSchedulerStatusReply);
+  rpc ListSchedulerQueue(ListSchedulerQueueRequest) returns (ListSchedulerQueueReply);
+  rpc InspectSchedulerWork(InspectSchedulerWorkRequest) returns (InspectSchedulerWorkReply);
+  rpc RetrySchedulerWork(RetrySchedulerWorkRequest) returns (RetrySchedulerWorkReply);
+  rpc CancelSchedulerWork(CancelSchedulerWorkRequest) returns (CancelSchedulerWorkReply);
+  rpc PreviewRecoverStaleSchedulerWork(PreviewRecoverStaleSchedulerWorkRequest) returns (PreviewRecoverStaleSchedulerWorkReply);
+  rpc ApplyRecoverStaleSchedulerWork(ApplyRecoverStaleSchedulerWorkRequest) returns (ApplyRecoverStaleSchedulerWorkReply);
+}
+
 service HealthControl {
   rpc Check(HealthCheckRequest) returns (HealthCheckReply);
 }

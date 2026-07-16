@@ -77,6 +77,38 @@ fn proto_contains_memory_importance_review_surface() {
 }
 
 #[test]
+fn scheduler_control_is_additive_typed_and_keeps_lease_authority_private() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    for declaration in [
+        "service SchedulerControl {",
+        "rpc GetSchedulerStatus(GetSchedulerStatusRequest) returns (GetSchedulerStatusReply);",
+        "rpc ListSchedulerQueue(ListSchedulerQueueRequest) returns (ListSchedulerQueueReply);",
+        "rpc InspectSchedulerWork(InspectSchedulerWorkRequest) returns (InspectSchedulerWorkReply);",
+        "rpc RetrySchedulerWork(RetrySchedulerWorkRequest) returns (RetrySchedulerWorkReply);",
+        "rpc CancelSchedulerWork(CancelSchedulerWorkRequest) returns (CancelSchedulerWorkReply);",
+        "rpc PreviewRecoverStaleSchedulerWork(PreviewRecoverStaleSchedulerWorkRequest) returns (PreviewRecoverStaleSchedulerWorkReply);",
+        "rpc ApplyRecoverStaleSchedulerWork(ApplyRecoverStaleSchedulerWorkRequest) returns (ApplyRecoverStaleSchedulerWorkReply);",
+        "message SchedulerExecutionStateValue {",
+        "SchedulerExecutionState value = 1;",
+        "string code = 2;",
+    ] {
+        assert!(proto.contains(declaration), "missing declaration: {declaration}");
+    }
+    for message in ["RetrySchedulerWorkRequest", "CancelSchedulerWorkRequest"] {
+        let block = proto
+            .split_once(&format!("message {message} {{"))
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .map(|(block, _)| block)
+            .expect("scheduler mutation request block");
+        for required in ["expected_state", "expected_updated_at", "operator_reason"] {
+            assert!(block.contains(required), "{message} missing {required}");
+        }
+        assert!(!block.contains("fencing_token"));
+        assert!(!block.contains("holder_id"));
+    }
+}
+
+#[test]
 fn skill_catalog_proto_constructs_read_only_projection() {
     use zen_agent_proto::control::{
         ExplainSkillCatalogRequest, ListSkillCatalogRequest, SkillCatalogDiagnosticsSummary,
