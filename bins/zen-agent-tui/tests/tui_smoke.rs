@@ -1800,6 +1800,10 @@ fn tui_renders_channel_status_panel() {
         state: "DISABLED".to_owned(),
         risk_class: "ASYNC_PERSONAL".to_owned(),
         capabilities: vec!["INBOUND_TEXT".to_owned()],
+        channel_trace_id: None,
+        governance_decision: None,
+        governance_reason_code: None,
+        next_eligible_at: None,
     }];
     let rendered = zen_agent_tui::ui::render_channel_status_for_test(&channels);
     assert!(rendered.contains("email.default"));
@@ -1843,6 +1847,10 @@ fn tui_renders_feishu_readiness_and_latest_check() {
         state: "READY".to_owned(),
         risk_class: "ASYNC_WORKSPACE".to_owned(),
         capabilities: vec!["OUTBOUND_TEXT".to_owned()],
+        channel_trace_id: None,
+        governance_decision: None,
+        governance_reason_code: None,
+        next_eligible_at: None,
     }];
     let check = feishu_check_fixture();
 
@@ -1872,6 +1880,10 @@ fn tui_renders_feishu_delivery_attempt_reason_and_payload_hash() {
         last_error: "channel.feishu.delivery.schema_mismatch".to_owned(),
         terminal_reason: "channel.feishu.delivery.schema_mismatch".to_owned(),
         adapter_payload_hash: "sha256:abc123".to_owned(),
+        channel_trace_id: None,
+        governance_decision: None,
+        governance_reason_code: None,
+        next_eligible_at: None,
     }];
 
     let rendered = zen_agent_tui::ui::render_channel_delivery_attempts_for_test(&attempts);
@@ -1933,6 +1945,10 @@ fn tui_renders_channel_delivery_retry_diagnostics_panel() {
         last_error: "render failed: simulated adapter failure".to_owned(),
         terminal_reason: String::new(),
         adapter_payload_hash: String::new(),
+        channel_trace_id: None,
+        governance_decision: None,
+        governance_reason_code: None,
+        next_eligible_at: None,
     }];
     let rendered = zen_agent_tui::ui::render_channel_delivery_attempts_for_test(&attempts);
     assert!(rendered.contains("RETRY_SCHEDULED"));

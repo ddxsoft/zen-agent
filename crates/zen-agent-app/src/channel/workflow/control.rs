@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn delivery_outcome_contains_only_allowlisted_delivery_fields() {
-        let now = OffsetDateTime::now_utc();
+        let now = OffsetDateTime::UNIX_EPOCH;
         let latest = LatestChannelDeliveryRecord {
             delivery_attempt: DeliveryAttempt::queued(
                 Uuid::new_v4(),

@@ -2779,6 +2779,10 @@ fn cli_formats_channel_list_and_delivery_attempts() {
         state: "ENABLED".to_owned(),
         risk_class: "TEAM_COLLABORATION".to_owned(),
         capabilities: vec!["INBOUND_TEXT".to_owned(), "OUTBOUND_TEXT".to_owned()],
+        channel_trace_id: None,
+        governance_decision: None,
+        governance_reason_code: None,
+        next_eligible_at: None,
     }];
     let output = zen_agent_cli::format_channels(&channels);
     assert!(output.contains("feishu.default"));
@@ -2795,6 +2799,10 @@ fn cli_formats_channel_list_and_delivery_attempts() {
         last_error: String::new(),
         terminal_reason: String::new(),
         adapter_payload_hash: String::new(),
+        channel_trace_id: None,
+        governance_decision: None,
+        governance_reason_code: None,
+        next_eligible_at: None,
     }];
     assert!(zen_agent_cli::format_channel_delivery_attempts(&attempts).contains("QUEUED"));
 }
@@ -2812,6 +2820,10 @@ fn cli_formats_channel_delivery_retry_diagnostics() {
         last_error: "render failed: simulated adapter failure".to_owned(),
         terminal_reason: "retry exhausted after 3 attempts".to_owned(),
         adapter_payload_hash: String::new(),
+        channel_trace_id: None,
+        governance_decision: None,
+        governance_reason_code: None,
+        next_eligible_at: None,
     }];
     let rendered = zen_agent_cli::format_channel_delivery_attempts(&attempts);
     assert!(rendered.contains("DEGRADED"));
