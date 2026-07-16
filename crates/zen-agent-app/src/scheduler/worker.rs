@@ -68,6 +68,8 @@ pub struct SchedulerTickSummary {
     pub dead_lettered_count: usize,
     pub recovery_required_count: usize,
     pub stale_fence_count: usize,
+    pub claim_conflict_count: usize,
+    pub deduplicated_count: usize,
     pub inspected_count: usize,
     pub reserved_count: usize,
 }

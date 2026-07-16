@@ -46,6 +46,55 @@ struct SequenceRuntime {
     failures: Mutex<VecDeque<bool>>,
 }
 
+struct SummaryRuntime;
+
+#[async_trait]
+impl SchedulerWorkerRuntime for SummaryRuntime {
+    async fn run_scheduler_worker_once(
+        &self,
+        _kind: SchedulerWorkerKind,
+        _runtime: &SchedulerRuntimeConfig,
+        _now: OffsetDateTime,
+    ) -> Result<SchedulerTickSummary> {
+        Ok(SchedulerTickSummary {
+            claimed_count: 2,
+            executed_count: 1,
+            retry_scheduled_count: 1,
+            stale_fence_count: 1,
+            claim_conflict_count: 3,
+            deduplicated_count: 4,
+            ..Default::default()
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn scheduler_snapshot_reader_observes_folded_metrics_without_shutdown_authority() -> Result<()>
+{
+    let mut config = SchedulerRuntimeConfig::manual_background_defaults();
+    config.background_jobs.interval = std::time::Duration::from_secs(1);
+    let handle = SchedulerSupervisor::start_with_runtime(Arc::new(SummaryRuntime), config)?;
+    let reader = handle.snapshot_reader();
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    tokio::task::yield_now().await;
+    let worker = reader
+        .snapshot()
+        .workers
+        .into_iter()
+        .find(|worker| worker.kind == SchedulerWorkerKind::BackgroundJob)
+        .expect("background worker");
+    assert_eq!(worker.claimed_count, 2);
+    assert_eq!(worker.executed_count, 1);
+    assert_eq!(worker.retry_scheduled_count, 1);
+    assert_eq!(worker.stale_fence_count, 1);
+    assert_eq!(worker.claim_conflict_count, 3);
+    assert_eq!(worker.deduplicated_count, 4);
+    assert!(worker.last_duration_ms.is_some());
+    assert_eq!(handle.shutdown().await?, SchedulerShutdownOutcome::Drained);
+    Ok(())
+}
+
 #[async_trait]
 impl SchedulerWorkerRuntime for SequenceRuntime {
     async fn run_scheduler_worker_once(

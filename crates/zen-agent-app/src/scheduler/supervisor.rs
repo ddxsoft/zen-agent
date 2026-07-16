@@ -33,6 +33,16 @@ pub struct SchedulerWorkerSnapshot {
     pub failed_tick_count: u64,
     pub skipped_overlap_count: u64,
     pub throttle_multiplier: u8,
+    pub last_duration_ms: Option<u64>,
+    pub claimed_count: u64,
+    pub executed_count: u64,
+    pub failed_count: u64,
+    pub retry_scheduled_count: u64,
+    pub dead_lettered_count: u64,
+    pub recovery_required_count: u64,
+    pub stale_fence_count: u64,
+    pub claim_conflict_count: u64,
+    pub deduplicated_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +91,25 @@ pub struct SchedulerSupervisorHandle {
 }
 
 #[derive(Clone)]
+pub struct SchedulerSupervisorSnapshotReader {
+    snapshot: Arc<RwLock<SchedulerRuntimeSnapshot>>,
+}
+
+impl SchedulerSupervisorSnapshotReader {
+    pub fn from_snapshot(snapshot: SchedulerRuntimeSnapshot) -> Self {
+        Self {
+            snapshot: Arc::new(RwLock::new(snapshot)),
+        }
+    }
+    pub fn snapshot(&self) -> SchedulerRuntimeSnapshot {
+        self.snapshot
+            .read()
+            .expect("scheduler snapshot poisoned")
+            .clone()
+    }
+}
+
+#[derive(Clone)]
 pub struct SchedulerSupervisorStopSignal {
     stop_tx: tokio::sync::watch::Sender<bool>,
 }
@@ -120,6 +149,16 @@ impl SchedulerSupervisor {
                     failed_tick_count: 0,
                     skipped_overlap_count: 0,
                     throttle_multiplier: 1,
+                    last_duration_ms: None,
+                    claimed_count: 0,
+                    executed_count: 0,
+                    failed_count: 0,
+                    retry_scheduled_count: 0,
+                    dead_lettered_count: 0,
+                    recovery_required_count: 0,
+                    stale_fence_count: 0,
+                    claim_conflict_count: 0,
+                    deduplicated_count: 0,
                 })
                 .collect(),
         }));
@@ -154,6 +193,11 @@ impl SchedulerSupervisor {
 }
 
 impl SchedulerSupervisorHandle {
+    pub fn snapshot_reader(&self) -> SchedulerSupervisorSnapshotReader {
+        SchedulerSupervisorSnapshotReader {
+            snapshot: self.snapshot.clone(),
+        }
+    }
     pub fn stop_signal(&self) -> SchedulerSupervisorStopSignal {
         SchedulerSupervisorStopSignal {
             stop_tx: self.stop_tx.clone(),
@@ -221,7 +265,7 @@ async fn run_worker_loop(
                     state.last_heartbeat_at = Some(tick_at);
                 });
                 match runtime.run_scheduler_worker_once(kind, &runtime_config, tick_at).await {
-                    Ok(_) => {
+                    Ok(summary) => {
                         throttle_multiplier = 1;
                         let finished = OffsetDateTime::now_utc();
                         update_worker(&snapshot, kind, |state| {
@@ -231,6 +275,16 @@ async fn run_worker_loop(
                             state.last_error_code = None;
                             state.completed_tick_count = state.completed_tick_count.saturating_add(1);
                             state.throttle_multiplier = 1;
+                            state.last_duration_ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+                            state.claimed_count = state.claimed_count.saturating_add(u64::try_from(summary.claimed_count).unwrap_or(u64::MAX));
+                            state.executed_count = state.executed_count.saturating_add(u64::try_from(summary.executed_count).unwrap_or(u64::MAX));
+                            state.failed_count = state.failed_count.saturating_add(u64::try_from(summary.failed_count).unwrap_or(u64::MAX));
+                            state.retry_scheduled_count = state.retry_scheduled_count.saturating_add(u64::try_from(summary.retry_scheduled_count).unwrap_or(u64::MAX));
+                            state.dead_lettered_count = state.dead_lettered_count.saturating_add(u64::try_from(summary.dead_lettered_count).unwrap_or(u64::MAX));
+                            state.recovery_required_count = state.recovery_required_count.saturating_add(u64::try_from(summary.recovery_required_count).unwrap_or(u64::MAX));
+                            state.stale_fence_count = state.stale_fence_count.saturating_add(u64::try_from(summary.stale_fence_count).unwrap_or(u64::MAX));
+                            state.claim_conflict_count = state.claim_conflict_count.saturating_add(u64::try_from(summary.claim_conflict_count).unwrap_or(u64::MAX));
+                            state.deduplicated_count = state.deduplicated_count.saturating_add(u64::try_from(summary.deduplicated_count).unwrap_or(u64::MAX));
                             state.skipped_overlap_count = state.skipped_overlap_count.saturating_add(
                                 elapsed_intervals(started.elapsed(), worker.interval),
                             );
@@ -243,6 +297,7 @@ async fn run_worker_loop(
                             state.last_error_code = Some("scheduler.worker.infrastructure_failure".to_owned());
                             state.failed_tick_count = state.failed_tick_count.saturating_add(1);
                             state.throttle_multiplier = throttle_multiplier;
+                            state.last_duration_ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
                             state.skipped_overlap_count = state.skipped_overlap_count.saturating_add(
                                 elapsed_intervals(started.elapsed(), worker.interval),
                             );
