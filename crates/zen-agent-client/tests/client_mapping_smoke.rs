@@ -237,3 +237,103 @@ fn connected_unified_ingress_helper_is_public() {
     let _ = zen_agent_client::submit_ingress;
     let _ = zen_agent_client::submit_channel_ingress;
 }
+
+#[test]
+fn scheduler_unknown_values_are_preserved_without_panics() {
+    use zen_agent_client::scheduler::{
+        map_execution_state, map_health, map_lease_state, SchedulerExecutionState, SchedulerHealth,
+        SchedulerLeaseState,
+    };
+
+    assert_eq!(
+        map_health(777, "FUTURE_HEALTH"),
+        SchedulerHealth::Unknown("FUTURE_HEALTH".to_owned())
+    );
+    assert_eq!(
+        map_execution_state(778, "FUTURE_STATE"),
+        SchedulerExecutionState::Unknown("FUTURE_STATE".to_owned())
+    );
+    assert_eq!(
+        map_lease_state(779, "FUTURE_LEASE"),
+        SchedulerLeaseState::Unknown("FUTURE_LEASE".to_owned())
+    );
+
+    let missing_codes = std::panic::catch_unwind(|| {
+        assert_eq!(
+            map_health(777, ""),
+            SchedulerHealth::Unknown("UNKNOWN_777".to_owned())
+        );
+        assert_eq!(
+            map_execution_state(778, ""),
+            SchedulerExecutionState::Unknown("UNKNOWN_778".to_owned())
+        );
+        assert_eq!(
+            map_lease_state(779, ""),
+            SchedulerLeaseState::Unknown("UNKNOWN_779".to_owned())
+        );
+    });
+    assert!(missing_codes.is_ok());
+}
+
+#[test]
+fn scheduler_client_surface_is_public_and_serializable() {
+    use zen_agent_client::scheduler::{
+        SchedulerMutationRequest, SchedulerQueueQuery, SchedulerWorkDetail, SchedulerWorkRef,
+    };
+
+    fn assert_inspect_signature<F, Fut>(_f: F)
+    where
+        F: Fn(String, SchedulerWorkRef) -> Fut,
+        Fut: std::future::Future<
+            Output = Result<SchedulerWorkDetail, zen_agent_client::ClientError>,
+        >,
+    {
+    }
+
+    let query = SchedulerQueueQuery {
+        kind: Some("BACKGROUND_JOB".to_owned()),
+        execution_state: Some("RETRY_SCHEDULED".to_owned()),
+        limit: 20,
+    };
+    assert!(serde_json::to_string(&query).is_ok());
+
+    let mutation = SchedulerMutationRequest {
+        work: SchedulerWorkRef {
+            kind: "BACKGROUND_JOB".to_owned(),
+            work_id: "job-1".to_owned(),
+        },
+        expected_state: "RETRY_SCHEDULED".to_owned(),
+        expected_updated_at: "2026-07-16T00:00:00Z".to_owned(),
+        operator_reason: "operator requested retry".to_owned(),
+    };
+    assert!(serde_json::to_string(&mutation).is_ok());
+
+    let _: fn(String) -> _ = zen_agent_client::get_scheduler_status;
+    let _: fn(String, SchedulerQueueQuery) -> _ = zen_agent_client::list_scheduler_queue;
+    let _: fn(String, SchedulerWorkRef) -> _ = zen_agent_client::inspect_scheduler_work;
+    assert_inspect_signature(zen_agent_client::inspect_scheduler_work);
+    let _: fn(String, SchedulerMutationRequest) -> _ = zen_agent_client::retry_scheduler_work;
+    let _: fn(String, SchedulerMutationRequest) -> _ = zen_agent_client::cancel_scheduler_work;
+    let _: fn(String, Option<String>, usize) -> _ =
+        zen_agent_client::preview_recover_stale_scheduler_work;
+    let _: fn(String, String, String) -> _ = zen_agent_client::apply_recover_stale_scheduler_work;
+}
+
+#[test]
+fn scheduler_snapshot_mapping_tolerates_missing_optional_proto_fields() {
+    use zen_agent_client::scheduler::{map_status_snapshot, SchedulerHealth};
+    use zen_agent_proto::control::SchedulerStatusSnapshot as ProtoSchedulerStatusSnapshot;
+
+    let mapped = std::panic::catch_unwind(|| {
+        map_status_snapshot(ProtoSchedulerStatusSnapshot {
+            observed_at: "2026-07-16T00:00:00Z".to_owned(),
+            ..Default::default()
+        })
+    });
+
+    assert!(mapped.is_ok());
+    assert_eq!(
+        mapped.unwrap().health,
+        SchedulerHealth::Unknown("MISSING".to_owned())
+    );
+}
