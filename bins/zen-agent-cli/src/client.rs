@@ -10,6 +10,7 @@ pub use zen_agent_client::mcp::*;
 pub use zen_agent_client::memory::*;
 pub use zen_agent_client::profile::*;
 pub use zen_agent_client::provider::*;
+pub use zen_agent_client::scheduler::*;
 pub use zen_agent_client::session::*;
 pub use zen_agent_client::skill::*;
 pub use zen_agent_client::skill_effectiveness::*;

@@ -155,6 +155,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ChannelCommand,
     },
+    Scheduler {
+        #[command(subcommand)]
+        command: SchedulerCommand,
+    },
     Stewardship {
         #[command(subcommand)]
         command: StewardshipCommand,
@@ -845,6 +849,84 @@ pub(crate) enum ChannelCommand {
     TraceList {
         #[arg(default_value_t = 20)]
         limit: usize,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum SchedulerCommand {
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    Queue {
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        state: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    Inspect {
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Retry {
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        expected_state: String,
+        #[arg(long)]
+        expected_updated_at: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Cancel {
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        expected_state: String,
+        #[arg(long)]
+        expected_updated_at: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        json: bool,
+    },
+    RecoverStale {
+        #[command(subcommand)]
+        command: SchedulerRecoverStaleCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum SchedulerRecoverStaleCommand {
+    Preview {
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    Apply {
+        #[arg(long)]
+        preview_token: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -3751,6 +3833,118 @@ async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                     .await?
                 );
             }
+        },
+        Command::Scheduler { command } => match command {
+            SchedulerCommand::Status { json } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_scheduler_status_command(endpoint, json).await?
+                );
+            }
+            SchedulerCommand::Queue {
+                kind,
+                state,
+                limit,
+                json,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_scheduler_queue_command(
+                        endpoint,
+                        zen_agent_cli::client::SchedulerQueueQuery {
+                            kind,
+                            execution_state: state,
+                            limit,
+                        },
+                        json,
+                    )
+                    .await?
+                );
+            }
+            SchedulerCommand::Inspect { kind, id, json } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_scheduler_inspect_command(
+                        endpoint,
+                        zen_agent_cli::client::SchedulerWorkRef { kind, work_id: id },
+                        json,
+                    )
+                    .await?
+                );
+            }
+            SchedulerCommand::Retry {
+                kind,
+                id,
+                expected_state,
+                expected_updated_at,
+                reason,
+                json,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_scheduler_retry_command(
+                        endpoint,
+                        zen_agent_cli::client::SchedulerMutationRequest {
+                            work: zen_agent_cli::client::SchedulerWorkRef { kind, work_id: id },
+                            expected_state,
+                            expected_updated_at,
+                            operator_reason: reason,
+                        },
+                        json,
+                    )
+                    .await?
+                );
+            }
+            SchedulerCommand::Cancel {
+                kind,
+                id,
+                expected_state,
+                expected_updated_at,
+                reason,
+                json,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_scheduler_cancel_command(
+                        endpoint,
+                        zen_agent_cli::client::SchedulerMutationRequest {
+                            work: zen_agent_cli::client::SchedulerWorkRef { kind, work_id: id },
+                            expected_state,
+                            expected_updated_at,
+                            operator_reason: reason,
+                        },
+                        json,
+                    )
+                    .await?
+                );
+            }
+            SchedulerCommand::RecoverStale { command } => match command {
+                SchedulerRecoverStaleCommand::Preview { kind, limit, json } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_scheduler_recover_stale_preview_command(
+                            endpoint, kind, limit, json,
+                        )
+                        .await?
+                    );
+                }
+                SchedulerRecoverStaleCommand::Apply {
+                    preview_token,
+                    reason,
+                    json,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_scheduler_recover_stale_apply_command(
+                            endpoint,
+                            preview_token,
+                            reason,
+                            json,
+                        )
+                        .await?
+                    );
+                }
+            },
         },
         Command::Stewardship { command } => match command {
             StewardshipCommand::Goal { command } => match command {

@@ -2550,6 +2550,340 @@ pub fn format_readiness_json(snapshot: &client::ReadinessSnapshot) -> Result<Str
     }))? + "\n")
 }
 
+pub fn format_scheduler_health_label(value: &client::SchedulerHealth) -> String {
+    match value {
+        client::SchedulerHealth::Unspecified => "UNSPECIFIED".to_owned(),
+        client::SchedulerHealth::Disabled => "DISABLED".to_owned(),
+        client::SchedulerHealth::Healthy => "HEALTHY".to_owned(),
+        client::SchedulerHealth::Degraded => "DEGRADED".to_owned(),
+        client::SchedulerHealth::Stalled => "STALLED".to_owned(),
+        client::SchedulerHealth::RecoveryRequired => "RECOVERY_REQUIRED".to_owned(),
+        client::SchedulerHealth::Unknown(code) => code.clone(),
+    }
+}
+
+pub fn format_scheduler_status(snapshot: &client::SchedulerStatus) -> String {
+    let mut lines = Vec::new();
+    lines.push(format!("observed_at: {}", snapshot.observed_at));
+    lines.push(format!(
+        "health: {}",
+        format_scheduler_health_label(&snapshot.health)
+    ));
+    lines.push(format!("enabled: {}", snapshot.enabled));
+    lines.push(format!(
+        "started_at: {}",
+        snapshot.started_at.as_deref().unwrap_or("none")
+    ));
+    if !snapshot.health_reasons.is_empty() {
+        lines.push("health_reasons:".to_owned());
+        lines.extend(snapshot.health_reasons.iter().map(|reason| {
+            format!(
+                "- {}{}",
+                reason.code,
+                reason
+                    .worker_kind
+                    .as_ref()
+                    .map(|kind| format!(" worker={kind}"))
+                    .unwrap_or_default()
+            )
+        }));
+    }
+    if let Some(queue) = &snapshot.queue {
+        lines.push(format!(
+            "queue: due={} running={} retry_scheduled={} recovery_required={} dead_lettered={} oldest_due_age_ms={} leases active={} expired={}",
+            queue.due_count,
+            queue.running_count,
+            queue.retry_scheduled_count,
+            queue.recovery_required_count,
+            queue.dead_lettered_count,
+            queue
+                .oldest_due_age_ms
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "unknown".to_owned()),
+            queue.active_lease_count,
+            queue.expired_lease_count,
+        ));
+    }
+    if let Some(process) = &snapshot.process {
+        lines.push(format!(
+            "process: claimed={} executed={} failed={} retry_scheduled={} dead_lettered={} recovery_required={} stale_fence={} claim_conflict={} deduplicated={} skipped_overlap={}",
+            process.claimed_count,
+            process.executed_count,
+            process.failed_count,
+            process.retry_scheduled_count,
+            process.dead_lettered_count,
+            process.recovery_required_count,
+            process.stale_fence_count,
+            process.claim_conflict_count,
+            process.deduplicated_count,
+            process.skipped_overlap_count,
+        ));
+    }
+    for worker in &snapshot.workers {
+        lines.push(format!(
+            "worker {} state={} completed={} failed={} skipped_overlap={} throttle={} last_tick={} last_success={} last_heartbeat={} last_error={} last_duration_ms={}",
+            worker.kind,
+            format_scheduler_worker_state_label(&worker.state),
+            worker.completed_tick_count,
+            worker.failed_tick_count,
+            worker.skipped_overlap_count,
+            worker.throttle_multiplier,
+            worker.last_tick_at.as_deref().unwrap_or("none"),
+            worker.last_success_at.as_deref().unwrap_or("none"),
+            worker.last_heartbeat_at.as_deref().unwrap_or("none"),
+            worker.last_error_code.as_deref().unwrap_or("none"),
+            worker
+                .last_duration_ms
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "unknown".to_owned()),
+        ));
+    }
+    lines.join("\n") + "\n"
+}
+
+pub fn format_scheduler_status_json(snapshot: &client::SchedulerStatus) -> Result<String> {
+    Ok(serde_json::to_string_pretty(snapshot)? + "\n")
+}
+
+pub fn format_scheduler_queue(items: &[client::SchedulerQueueItem]) -> String {
+    items
+        .iter()
+        .map(format_scheduler_queue_item)
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn format_scheduler_queue_json(items: &[client::SchedulerQueueItem]) -> Result<String> {
+    Ok(serde_json::to_string_pretty(items)? + "\n")
+}
+
+pub fn format_scheduler_work_detail(detail: &client::SchedulerWorkDetail) -> String {
+    let mut out = format_scheduler_queue_item(&detail.item);
+    out.push_str(&format!(
+        "safe_summary: {}\n",
+        detail.safe_summary.as_deref().unwrap_or("none")
+    ));
+    out
+}
+
+pub fn format_scheduler_work_detail_json(detail: &client::SchedulerWorkDetail) -> Result<String> {
+    Ok(serde_json::to_string_pretty(detail)? + "\n")
+}
+
+pub fn format_scheduler_operation(operation: &client::SchedulerOperation) -> String {
+    let mut out = format!(
+        "result: {}\n",
+        format_scheduler_operation_result_label(&operation.result)
+    );
+    if let Some(detail) = &operation.work {
+        out.push_str(&format_scheduler_work_detail(detail));
+    }
+    out
+}
+
+pub fn format_scheduler_operation_json(operation: &client::SchedulerOperation) -> Result<String> {
+    Ok(serde_json::to_string_pretty(operation)? + "\n")
+}
+
+pub fn format_scheduler_recovery_previews(previews: &[client::SchedulerRecoveryPreview]) -> String {
+    previews
+        .iter()
+        .map(|preview| {
+            format!(
+                "{} {} {} {} expected_updated_at={} reason={} disposition={} expires_at={}\n",
+                preview.preview_token,
+                preview.work.kind,
+                preview.work.work_id,
+                format_scheduler_execution_state_label(&preview.expected_state),
+                preview.expected_updated_at,
+                preview.recovery_reason_code,
+                format_scheduler_retry_disposition_label(&preview.proposed_disposition),
+                preview.expires_at,
+            )
+        })
+        .collect()
+}
+
+pub fn format_scheduler_recovery_previews_json(
+    previews: &[client::SchedulerRecoveryPreview],
+) -> Result<String> {
+    Ok(serde_json::to_string_pretty(previews)? + "\n")
+}
+
+fn format_scheduler_queue_item(item: &client::SchedulerQueueItem) -> String {
+    format!(
+        "{} {} {} business={} action={} due={} attempts={}/{} lease={} lease_expires={} heartbeat={} error={} failure={} recovery={} updated_at={}\n",
+        item.work.kind,
+        item.work.work_id,
+        format_scheduler_execution_state_label(&item.execution_state),
+        item.business_state_code,
+        item.action_state_code.as_deref().unwrap_or("none"),
+        item.effective_due_at.as_deref().unwrap_or("none"),
+        item.attempt_count,
+        item.max_attempts,
+        format_scheduler_lease_state_label(&item.lease_state),
+        item.lease_expires_at.as_deref().unwrap_or("none"),
+        item.last_heartbeat_at.as_deref().unwrap_or("none"),
+        item.last_error_code.as_deref().unwrap_or("none"),
+        item.failure_class_code.as_deref().unwrap_or("none"),
+        item.recovery_note_code.as_deref().unwrap_or("none"),
+        item.updated_at,
+    )
+}
+
+fn format_scheduler_worker_state_label(value: &client::SchedulerWorkerState) -> String {
+    match value {
+        client::SchedulerWorkerState::Unspecified => "UNSPECIFIED".to_owned(),
+        client::SchedulerWorkerState::Disabled => "DISABLED".to_owned(),
+        client::SchedulerWorkerState::Starting => "STARTING".to_owned(),
+        client::SchedulerWorkerState::Idle => "IDLE".to_owned(),
+        client::SchedulerWorkerState::Running => "RUNNING".to_owned(),
+        client::SchedulerWorkerState::Throttled => "THROTTLED".to_owned(),
+        client::SchedulerWorkerState::Stopping => "STOPPING".to_owned(),
+        client::SchedulerWorkerState::Stopped => "STOPPED".to_owned(),
+        client::SchedulerWorkerState::Unknown(code) => code.clone(),
+    }
+}
+
+fn format_scheduler_execution_state_label(value: &client::SchedulerExecutionState) -> String {
+    match value {
+        client::SchedulerExecutionState::Unspecified => "UNSPECIFIED".to_owned(),
+        client::SchedulerExecutionState::Ready => "READY".to_owned(),
+        client::SchedulerExecutionState::Claimed => "CLAIMED".to_owned(),
+        client::SchedulerExecutionState::Executing => "EXECUTING".to_owned(),
+        client::SchedulerExecutionState::Succeeded => "SUCCEEDED".to_owned(),
+        client::SchedulerExecutionState::RetryScheduled => "RETRY_SCHEDULED".to_owned(),
+        client::SchedulerExecutionState::DeadLettered => "DEAD_LETTERED".to_owned(),
+        client::SchedulerExecutionState::RecoveryRequired => "RECOVERY_REQUIRED".to_owned(),
+        client::SchedulerExecutionState::Canceled => "CANCELED".to_owned(),
+        client::SchedulerExecutionState::Unknown(code) => code.clone(),
+    }
+}
+
+fn format_scheduler_lease_state_label(value: &client::SchedulerLeaseState) -> String {
+    match value {
+        client::SchedulerLeaseState::Unspecified => "UNSPECIFIED".to_owned(),
+        client::SchedulerLeaseState::None => "NONE".to_owned(),
+        client::SchedulerLeaseState::Active => "ACTIVE".to_owned(),
+        client::SchedulerLeaseState::Expired => "EXPIRED".to_owned(),
+        client::SchedulerLeaseState::Unknown(code) => code.clone(),
+    }
+}
+
+fn format_scheduler_operation_result_label(value: &client::SchedulerOperationResult) -> String {
+    match value {
+        client::SchedulerOperationResult::Unspecified => "UNSPECIFIED".to_owned(),
+        client::SchedulerOperationResult::Applied => "APPLIED".to_owned(),
+        client::SchedulerOperationResult::NotFound => "NOT_FOUND".to_owned(),
+        client::SchedulerOperationResult::InvalidState => "INVALID_STATE".to_owned(),
+        client::SchedulerOperationResult::StaleExpectation => "STALE_EXPECTATION".to_owned(),
+        client::SchedulerOperationResult::PreviewExpired => "PREVIEW_EXPIRED".to_owned(),
+        client::SchedulerOperationResult::UnsupportedKind => "UNSUPPORTED_KIND".to_owned(),
+        client::SchedulerOperationResult::Unknown(code) => code.clone(),
+    }
+}
+
+fn format_scheduler_retry_disposition_label(value: &client::SchedulerRetryDisposition) -> String {
+    match value {
+        client::SchedulerRetryDisposition::Unspecified => "UNSPECIFIED".to_owned(),
+        client::SchedulerRetryDisposition::NoRetry => "NO_RETRY".to_owned(),
+        client::SchedulerRetryDisposition::RetryScheduled => "RETRY_SCHEDULED".to_owned(),
+        client::SchedulerRetryDisposition::DeadLettered => "DEAD_LETTERED".to_owned(),
+        client::SchedulerRetryDisposition::RecoveryRequired => "RECOVERY_REQUIRED".to_owned(),
+        client::SchedulerRetryDisposition::Unknown(code) => code.clone(),
+    }
+}
+
+pub async fn run_scheduler_status_command(endpoint: String, json: bool) -> Result<String> {
+    let status = client::get_scheduler_status(endpoint).await?;
+    if json {
+        format_scheduler_status_json(&status)
+    } else {
+        Ok(format_scheduler_status(&status))
+    }
+}
+
+pub async fn run_scheduler_queue_command(
+    endpoint: String,
+    query: client::SchedulerQueueQuery,
+    json: bool,
+) -> Result<String> {
+    let items = client::list_scheduler_queue(endpoint, query).await?;
+    if json {
+        format_scheduler_queue_json(&items)
+    } else {
+        Ok(format_scheduler_queue(&items))
+    }
+}
+
+pub async fn run_scheduler_inspect_command(
+    endpoint: String,
+    work: client::SchedulerWorkRef,
+    json: bool,
+) -> Result<String> {
+    let detail = client::inspect_scheduler_work(endpoint, work).await?;
+    if json {
+        format_scheduler_work_detail_json(&detail)
+    } else {
+        Ok(format_scheduler_work_detail(&detail))
+    }
+}
+
+pub async fn run_scheduler_retry_command(
+    endpoint: String,
+    request: client::SchedulerMutationRequest,
+    json: bool,
+) -> Result<String> {
+    let operation = client::retry_scheduler_work(endpoint, request).await?;
+    if json {
+        format_scheduler_operation_json(&operation)
+    } else {
+        Ok(format_scheduler_operation(&operation))
+    }
+}
+
+pub async fn run_scheduler_cancel_command(
+    endpoint: String,
+    request: client::SchedulerMutationRequest,
+    json: bool,
+) -> Result<String> {
+    let operation = client::cancel_scheduler_work(endpoint, request).await?;
+    if json {
+        format_scheduler_operation_json(&operation)
+    } else {
+        Ok(format_scheduler_operation(&operation))
+    }
+}
+
+pub async fn run_scheduler_recover_stale_preview_command(
+    endpoint: String,
+    kind: Option<String>,
+    limit: usize,
+    json: bool,
+) -> Result<String> {
+    let previews = client::preview_recover_stale_scheduler_work(endpoint, kind, limit).await?;
+    if json {
+        format_scheduler_recovery_previews_json(&previews)
+    } else {
+        Ok(format_scheduler_recovery_previews(&previews))
+    }
+}
+
+pub async fn run_scheduler_recover_stale_apply_command(
+    endpoint: String,
+    preview_token: String,
+    reason: String,
+    json: bool,
+) -> Result<String> {
+    let operation =
+        client::apply_recover_stale_scheduler_work(endpoint, preview_token, reason).await?;
+    if json {
+        format_scheduler_operation_json(&operation)
+    } else {
+        Ok(format_scheduler_operation(&operation))
+    }
+}
+
 pub fn format_follow_up_explanation(follow_up_task_id: &str, explanation: &str) -> String {
     format!("follow_up_task_id: {follow_up_task_id}\nexplanation: {explanation}\n")
 }

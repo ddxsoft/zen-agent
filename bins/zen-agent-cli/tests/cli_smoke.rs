@@ -224,6 +224,238 @@ fn cli_parser_accepts_external_source_trust_upsert_command() {
 }
 
 #[test]
+fn cli_parser_accepts_scheduler_command_family_without_unsafe_shortcuts() {
+    assert_cli_help_ok(["scheduler", "status", "--json"]);
+    assert_cli_help_ok([
+        "scheduler",
+        "queue",
+        "--kind",
+        "BACKGROUND_JOB",
+        "--state",
+        "SCHEDULER_EXECUTION_STATE_RETRY_SCHEDULED",
+        "--limit",
+        "10",
+        "--json",
+    ]);
+    assert_cli_help_ok([
+        "scheduler",
+        "inspect",
+        "--kind",
+        "BACKGROUND_JOB",
+        "--id",
+        "job-1",
+        "--json",
+    ]);
+    assert_cli_help_ok([
+        "scheduler",
+        "retry",
+        "--kind",
+        "BACKGROUND_JOB",
+        "--id",
+        "job-1",
+        "--expected-state",
+        "SCHEDULER_EXECUTION_STATE_RETRY_SCHEDULED",
+        "--expected-updated-at",
+        "2026-07-16T00:00:00Z",
+        "--reason",
+        "operator requested retry",
+        "--json",
+    ]);
+    assert_cli_help_ok([
+        "scheduler",
+        "cancel",
+        "--kind",
+        "BACKGROUND_JOB",
+        "--id",
+        "job-1",
+        "--expected-state",
+        "SCHEDULER_EXECUTION_STATE_READY",
+        "--expected-updated-at",
+        "2026-07-16T00:00:00Z",
+        "--reason",
+        "operator requested cancel",
+        "--json",
+    ]);
+    assert_cli_help_ok([
+        "scheduler",
+        "recover-stale",
+        "preview",
+        "--kind",
+        "BACKGROUND_JOB",
+        "--limit",
+        "10",
+        "--json",
+    ]);
+    assert_cli_help_ok([
+        "scheduler",
+        "recover-stale",
+        "apply",
+        "--preview-token",
+        "preview-1",
+        "--reason",
+        "operator applies recovery",
+        "--json",
+    ]);
+
+    let retry_help = cli_help_text(["scheduler", "retry"]);
+    for forbidden in ["--force", "delete", "assume-succeeded", "tui"] {
+        assert!(
+            !retry_help.to_ascii_lowercase().contains(forbidden),
+            "scheduler retry help exposed forbidden shortcut {forbidden}: {retry_help}"
+        );
+    }
+}
+
+#[test]
+fn scheduler_mutation_rejects_missing_required_fields_without_echoing_reason() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
+        .args([
+            "scheduler",
+            "retry",
+            "--kind",
+            "BACKGROUND_JOB",
+            "--id",
+            "job-1",
+            "--expected-state",
+            "SCHEDULER_EXECUTION_STATE_RETRY_SCHEDULED",
+            "--reason",
+            "RAW_PROTECTED_SENTINEL",
+        ])
+        .output()
+        .expect("run zen scheduler retry");
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("expected-updated-at"));
+    assert!(!stderr.contains("RAW_PROTECTED_SENTINEL"));
+}
+
+#[test]
+fn scheduler_renderers_preserve_unknown_codes_and_safe_operational_fields() -> Result<()> {
+    use zen_agent_cli::client::{
+        SchedulerExecutionState, SchedulerHealth, SchedulerHealthReason, SchedulerLeaseState,
+        SchedulerProcessMetrics, SchedulerQueueItem, SchedulerQueueMetrics,
+        SchedulerRetryDisposition, SchedulerStatus, SchedulerWorkRef, SchedulerWorkerSnapshot,
+        SchedulerWorkerState,
+    };
+
+    let status = SchedulerStatus {
+        observed_at: "2026-07-16T00:00:00Z".to_owned(),
+        health: SchedulerHealth::Healthy,
+        health_reasons: vec![
+            SchedulerHealthReason {
+                code: "scheduler.worker.future_reason".to_owned(),
+                worker_kind: Some("BACKGROUND_JOB".to_owned()),
+            },
+            SchedulerHealthReason {
+                code: format!(
+                    "states={},{},{},{},{}",
+                    zen_agent_cli::format_scheduler_health_label(&SchedulerHealth::Disabled),
+                    zen_agent_cli::format_scheduler_health_label(&SchedulerHealth::Healthy),
+                    zen_agent_cli::format_scheduler_health_label(&SchedulerHealth::Degraded),
+                    zen_agent_cli::format_scheduler_health_label(&SchedulerHealth::Stalled),
+                    zen_agent_cli::format_scheduler_health_label(
+                        &SchedulerHealth::RecoveryRequired
+                    )
+                ),
+                worker_kind: None,
+            },
+        ],
+        enabled: true,
+        started_at: Some("2026-07-16T00:00:01Z".to_owned()),
+        workers: vec![SchedulerWorkerSnapshot {
+            kind: "BACKGROUND_JOB".to_owned(),
+            state: SchedulerWorkerState::Running,
+            last_tick_at: Some("2026-07-16T00:00:02Z".to_owned()),
+            last_success_at: Some("2026-07-16T00:00:03Z".to_owned()),
+            last_heartbeat_at: Some("2026-07-16T00:00:04Z".to_owned()),
+            last_error_code: Some("none".to_owned()),
+            last_duration_ms: Some(42),
+            completed_tick_count: 7,
+            failed_tick_count: 1,
+            skipped_overlap_count: 2,
+            throttle_multiplier: 3,
+        }],
+        queue: Some(SchedulerQueueMetrics {
+            due_count: 5,
+            running_count: 2,
+            retry_scheduled_count: 3,
+            recovery_required_count: 4,
+            dead_lettered_count: 1,
+            oldest_due_age_ms: Some(9000),
+            active_lease_count: 6,
+            expired_lease_count: 8,
+        }),
+        process: Some(SchedulerProcessMetrics {
+            claimed_count: 10,
+            executed_count: 9,
+            failed_count: 1,
+            retry_scheduled_count: 3,
+            dead_lettered_count: 1,
+            recovery_required_count: 4,
+            stale_fence_count: 2,
+            claim_conflict_count: 1,
+            deduplicated_count: 11,
+            skipped_overlap_count: 2,
+        }),
+    };
+
+    let item = SchedulerQueueItem {
+        work: SchedulerWorkRef {
+            kind: "BACKGROUND_JOB".to_owned(),
+            work_id: "job-1".to_owned(),
+        },
+        execution_state: SchedulerExecutionState::Unknown("FUTURE_STATE".to_owned()),
+        business_state_code: "business.ready".to_owned(),
+        action_state_code: Some("action.pending".to_owned()),
+        effective_due_at: Some("2026-07-16T00:00:05Z".to_owned()),
+        attempt_count: 2,
+        max_attempts: 5,
+        lease_state: SchedulerLeaseState::Expired,
+        lease_expires_at: Some("2026-07-16T00:00:06Z".to_owned()),
+        last_heartbeat_at: Some("2026-07-16T00:00:07Z".to_owned()),
+        last_error_code: Some("safe.error".to_owned()),
+        failure_class_code: Some("transient".to_owned()),
+        recovery_note_code: Some("needs_retry".to_owned()),
+        updated_at: "2026-07-16T00:00:08Z".to_owned(),
+    };
+
+    let rendered_status = zen_agent_cli::format_scheduler_status(&status);
+    assert!(rendered_status.contains("health: HEALTHY"));
+    assert!(rendered_status.contains("states=DISABLED,HEALTHY,DEGRADED,STALLED,RECOVERY_REQUIRED"));
+    assert!(rendered_status.contains("scheduler.worker.future_reason"));
+    assert!(rendered_status.contains("due=5 running=2 retry_scheduled=3"));
+    assert!(rendered_status.contains("leases active=6 expired=8"));
+    assert!(rendered_status.contains("claimed=10 executed=9 failed=1"));
+    assert!(rendered_status.contains("worker BACKGROUND_JOB state=RUNNING"));
+
+    let rendered_queue = zen_agent_cli::format_scheduler_queue(&[item.clone()]);
+    assert!(rendered_queue.contains("BACKGROUND_JOB job-1 FUTURE_STATE"));
+    assert!(rendered_queue.contains("attempts=2/5"));
+    assert!(rendered_queue.contains("lease=EXPIRED"));
+    assert!(rendered_queue.contains("failure=transient"));
+
+    let rendered_preview = zen_agent_cli::format_scheduler_recovery_previews(&[
+        zen_agent_cli::client::SchedulerRecoveryPreview {
+            preview_token: "preview-1".to_owned(),
+            work: item.work.clone(),
+            expected_state: item.execution_state.clone(),
+            expected_updated_at: item.updated_at.clone(),
+            recovery_reason_code: "stale_lease".to_owned(),
+            proposed_disposition: SchedulerRetryDisposition::RetryScheduled,
+            expires_at: "2026-07-16T00:01:00Z".to_owned(),
+        },
+    ]);
+    assert!(rendered_preview.contains("preview-1 BACKGROUND_JOB job-1 FUTURE_STATE"));
+    assert!(rendered_preview.contains("disposition=RETRY_SCHEDULED"));
+
+    let json = zen_agent_cli::format_scheduler_status_json(&status)?;
+    let decoded: SchedulerStatus = serde_json::from_str(&json)?;
+    assert_eq!(decoded.health, SchedulerHealth::Healthy);
+    Ok(())
+}
+
+#[test]
 fn cli_formats_memory_quality_metadata_without_content() {
     let rendered = zen_agent_cli::format_memory_quality_snapshot(
         &zen_agent_cli::client::MemoryQualitySnapshot {
@@ -283,6 +515,20 @@ fn assert_cli_help_ok<const N: usize>(args: [&str; N]) {
         "expected CLI help to succeed, stderr={}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+fn cli_help_text<const N: usize>(args: [&str; N]) -> String {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
+        .args(args)
+        .arg("--help")
+        .output()
+        .expect("run zen --help");
+    assert!(
+        output.status.success(),
+        "expected CLI help to succeed, stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 #[test]
