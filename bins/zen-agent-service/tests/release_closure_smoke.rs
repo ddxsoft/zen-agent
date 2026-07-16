@@ -5534,9 +5534,44 @@ fn v0_14_0_release_closure_links_scheduler_evidence_limits_and_rollback() {
         "docs/plans/v0.14.0/2026-07-16-zen-agent-v0.14.0-m6-implementation-evidence.md",
         "docs/quality/test-coverage-matrix.md",
     ];
-    let content = paths.iter().map(|path| read_workspace_file(path)).collect::<Vec<_>>().join("\n");
-    for marker in ["V0.14.0-M1", "V0.14.0-M2", "V0.14.0-M3", "V0.14.0-M4", "V0.14.0-M5", "V0.14.0-M6", "service-owned unified scheduler supervisor", "atomic claim", "lease", "fencing", "durable reservation", "idempotent action", "retry/dead-letter", "recover-stale preview/apply", "SchedulerControl", "zen scheduler status", "zen scheduler queue", "zen scheduler inspect", "zen scheduler retry", "zen scheduler cancel", "zen scheduler recover-stale preview", "zen scheduler recover-stale apply", "scheduler_runtime_smoke", "release_closure_smoke", "known limitations", "rollback boundary", "preserve scheduler evidence"] {
-        assert!(content.contains(marker), "missing v0.14.0 release marker: {marker}");
+    let content = paths
+        .iter()
+        .map(|path| read_workspace_file(path))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for marker in [
+        "V0.14.0-M1",
+        "V0.14.0-M2",
+        "V0.14.0-M3",
+        "V0.14.0-M4",
+        "V0.14.0-M5",
+        "V0.14.0-M6",
+        "service-owned unified scheduler supervisor",
+        "atomic claim",
+        "lease",
+        "fencing",
+        "durable reservation",
+        "idempotent action",
+        "retry/dead-letter",
+        "recover-stale preview/apply",
+        "SchedulerControl",
+        "zen scheduler status",
+        "zen scheduler queue",
+        "zen scheduler inspect",
+        "zen scheduler retry",
+        "zen scheduler cancel",
+        "zen scheduler recover-stale preview",
+        "zen scheduler recover-stale apply",
+        "scheduler_runtime_smoke",
+        "release_closure_smoke",
+        "known limitations",
+        "rollback boundary",
+        "preserve scheduler evidence",
+    ] {
+        assert!(
+            content.contains(marker),
+            "missing v0.14.0 release marker: {marker}"
+        );
     }
 }
 
@@ -5548,29 +5583,113 @@ fn v0_14_0_boundary_audit_freezes_scheduler_authority_privacy_and_false_claims()
     let cli_lib = read_workspace_file("bins/zen-agent-cli/src/lib.rs");
     let app_service = read_workspace_file("crates/zen-agent-app/src/scheduler/service.rs");
     let app_snapshot = read_workspace_file("crates/zen-agent-app/src/scheduler/snapshot.rs");
-    let closure = read_workspace_file("docs/architecture/v0.14/v0.14.0/2026-07-15-zen-agent-v0.14.0-release-closure.md");
-    let limitations = read_workspace_file("docs/operations/2026-07-15-zen-agent-v0.14.0-known-limitations.md");
-    let rollback = read_workspace_file("docs/operations/2026-07-15-zen-agent-v0.14.0-rollback-boundary.md");
-    let validation = read_workspace_file("docs/operations/2026-07-15-zen-agent-v0.14.0-release-validation-notes.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.14/v0.14.0/2026-07-15-zen-agent-v0.14.0-release-closure.md",
+    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-07-15-zen-agent-v0.14.0-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-07-15-zen-agent-v0.14.0-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-07-15-zen-agent-v0.14.0-release-validation-notes.md",
+    );
 
-    let cli_scheduler = cli_main.split("pub(crate) enum SchedulerCommand").nth(1).and_then(|tail| tail.split("async fn run_command").next()).unwrap_or_default();
-    let cli_rendering = cli_lib.split("pub fn format_scheduler_health_label").nth(1).and_then(|tail| tail.split("pub async fn run_status_command").next()).unwrap_or_default();
+    let cli_scheduler = cli_main
+        .split("pub(crate) enum SchedulerCommand")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn run_command").next())
+        .unwrap_or_default();
+    let cli_rendering = cli_lib
+        .split("pub fn format_scheduler_health_label")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn run_status_command").next())
+        .unwrap_or_default();
     let client_surface = format!("{client}\n{cli_scheduler}\n{cli_rendering}");
-    for forbidden in ["sqlx::", "Sqlite", "fencing_token", "claimed_by", "holder_id", "claim_due", "recover_expired", "--force", "assume-succeeded", "replay-anyway"] {
-        assert!(!client_surface.contains(forbidden), "scheduler client/CLI owns forbidden authority: {forbidden}");
+    for forbidden in [
+        "sqlx::",
+        "Sqlite",
+        "fencing_token",
+        "claimed_by",
+        "holder_id",
+        "claim_due",
+        "recover_expired",
+        "--force",
+        "assume-succeeded",
+        "replay-anyway",
+    ] {
+        assert!(
+            !client_surface.contains(forbidden),
+            "scheduler client/CLI owns forbidden authority: {forbidden}"
+        );
     }
 
-    let scheduler_proto = proto.split("enum SchedulerHealthState").nth(1).and_then(|tail| tail.split("service HealthControl").next()).unwrap_or_default();
-    let exposed_scheduler_surface = format!("{scheduler_proto}\n{client}\n{cli_rendering}\n{app_service}\n{app_snapshot}");
-    for forbidden in ["payload_json", "output_json", "prompt_text", "tool_args", "tool_result", "provider_response", "credential", "raw_error", "fencing_token", "holder_id"] {
-        assert!(!exposed_scheduler_surface.contains(forbidden), "scheduler release surface exposes protected data: {forbidden}");
+    let scheduler_proto = proto
+        .split("enum SchedulerHealthState")
+        .nth(1)
+        .and_then(|tail| tail.split("service HealthControl").next())
+        .unwrap_or_default();
+    let exposed_scheduler_surface =
+        format!("{scheduler_proto}\n{client}\n{cli_rendering}\n{app_service}\n{app_snapshot}");
+    for forbidden in [
+        "payload_json",
+        "output_json",
+        "prompt_text",
+        "tool_args",
+        "tool_result",
+        "provider_response",
+        "credential",
+        "raw_error",
+        "fencing_token",
+        "holder_id",
+    ] {
+        assert!(
+            !exposed_scheduler_surface.contains(forbidden),
+            "scheduler release surface exposes protected data: {forbidden}"
+        );
     }
 
     let docs = format!("{closure}\n{limitations}\n{rollback}\n{validation}");
-    for required in ["No provider global exactly-once", "No arbitrary cron shell", "No scheduled subagent executor", "No external scheduler", "No HA database", "No cross-region coordination", "No default-on scheduled side effects", "Stewardship unattended worker remains opt-in/default-off", "No approval bypass", "No prompt guard bypass", "No autonomy bypass", "No budget bypass", "No sandbox bypass", "No channel/tool scope bypass", "preserve Background Job rows", "preserve Scheduled Automation rows", "preserve leases", "preserve fencing evidence", "preserve dead-letter evidence", "preserve scheduler operator audit events", "preserve recovery preview/audit evidence"] {
-        assert!(docs.contains(required), "missing v0.14.0 boundary text: {required}");
+    for required in [
+        "No provider global exactly-once",
+        "No arbitrary cron shell",
+        "No scheduled subagent executor",
+        "No external scheduler",
+        "No HA database",
+        "No cross-region coordination",
+        "No default-on scheduled side effects",
+        "Stewardship unattended worker remains opt-in/default-off",
+        "No approval bypass",
+        "No prompt guard bypass",
+        "No autonomy bypass",
+        "No budget bypass",
+        "No sandbox bypass",
+        "No channel/tool scope bypass",
+        "preserve Background Job rows",
+        "preserve Scheduled Automation rows",
+        "preserve leases",
+        "preserve fencing evidence",
+        "preserve dead-letter evidence",
+        "preserve scheduler operator audit events",
+        "preserve recovery preview/audit evidence",
+    ] {
+        assert!(
+            docs.contains(required),
+            "missing v0.14.0 boundary text: {required}"
+        );
     }
-    for forbidden_claim in ["provider global exactly-once is available", "arbitrary cron shell is available", "scheduled subagent executor is available", "external scheduler is required", "HA database is implemented", "scheduled side effects are default-on", "approval bypass is supported", "rollback deletes scheduler evidence"] {
-        assert!(!docs.contains(forbidden_claim), "forbidden v0.14.0 release claim: {forbidden_claim}");
+    for forbidden_claim in [
+        "provider global exactly-once is available",
+        "arbitrary cron shell is available",
+        "scheduled subagent executor is available",
+        "external scheduler is required",
+        "HA database is implemented",
+        "scheduled side effects are default-on",
+        "approval bypass is supported",
+        "rollback deletes scheduler evidence",
+    ] {
+        assert!(
+            !docs.contains(forbidden_claim),
+            "forbidden v0.14.0 release claim: {forbidden_claim}"
+        );
     }
 }
