@@ -43,6 +43,7 @@ mod remote_registry;
 mod runtime_event_store;
 mod runtime_resolver;
 mod sandbox_profile;
+mod scheduler_operations;
 mod session_store;
 mod skill_candidate_store;
 mod skill_effectiveness_feedback_store;
@@ -194,6 +195,13 @@ pub use runtime_resolver::{
     RuntimeCachePruneProposalRequest, RuntimeResolveRequest, RuntimeResolverPort,
 };
 pub use sandbox_profile::SandboxProfileCatalogPort;
+pub use scheduler_operations::{
+    validate_scheduler_operator_reason, validate_scheduler_queue_limit, SchedulerMutationRequest,
+    SchedulerMutationResult, SchedulerOperationalRecord, SchedulerOperationsStorePort,
+    SchedulerQueueMetricsRecord, SchedulerQueueQuery, SchedulerRecoveryPreviewCandidate,
+    SchedulerRecoveryPreviewRequest, SCHEDULER_OPERATOR_REASON_MAX_CHARS,
+    SCHEDULER_QUEUE_LIMIT_MAX,
+};
 pub use session_store::{SessionListQuery, SessionStorePort, SESSION_LIST_LIMIT_MAX};
 pub use skill_candidate_store::SkillCandidateStorePort;
 pub use skill_effectiveness_feedback_store::{

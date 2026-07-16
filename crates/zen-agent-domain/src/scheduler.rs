@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 macro_rules! scheduler_code_enum {
     ($(#[$meta:meta])* pub enum $name:ident { $($variant:ident => $code:literal),+ $(,)? }) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub enum $name { $($variant),+ }
 
         impl $name {
@@ -27,6 +27,44 @@ scheduler_code_enum! {
         BackgroundJob => "BACKGROUND_JOB",
         RecurringTrigger => "RECURRING_TRIGGER",
         ScheduledAutomation => "SCHEDULED_AUTOMATION",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SchedulerWorkRef {
+    pub kind: SchedulerWorkKind,
+    pub work_id: String,
+}
+
+impl SchedulerWorkRef {
+    pub fn new(kind: SchedulerWorkKind, work_id: impl Into<String>) -> anyhow::Result<Self> {
+        let work_id = work_id.into().trim().to_owned();
+        anyhow::ensure!(!work_id.is_empty(), "scheduler work id is required");
+        anyhow::ensure!(
+            work_id.chars().count() <= 512,
+            "scheduler work id exceeds 512 characters"
+        );
+        Ok(Self { kind, work_id })
+    }
+}
+
+scheduler_code_enum! {
+    pub enum SchedulerOperatorAction {
+        Retry => "RETRY",
+        Cancel => "CANCEL",
+        RecoverStalePreview => "RECOVER_STALE_PREVIEW",
+        RecoverStaleApply => "RECOVER_STALE_APPLY",
+    }
+}
+
+scheduler_code_enum! {
+    pub enum SchedulerOperationResultCode {
+        Applied => "APPLIED",
+        NotFound => "NOT_FOUND",
+        InvalidState => "INVALID_STATE",
+        StaleExpectation => "STALE_EXPECTATION",
+        PreviewExpired => "PREVIEW_EXPIRED",
+        UnsupportedKind => "UNSUPPORTED_KIND",
     }
 }
 
